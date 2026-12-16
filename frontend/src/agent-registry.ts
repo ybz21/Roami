@@ -191,3 +191,77 @@ export async function agentSettings(kind: string, signal?: AbortSignal): Promise
 export async function saveAgentSettings(kind: string, input: { name: string; content: string; revision: string }): Promise<AgentSettingsView> {
   return api('PUT', `/agent/professional/${encodeURIComponent(kind)}/native-settings`, input)
 }
+
+export type AgentGatewayInjectLastRun = {
+  runAt?: string
+  status?: 'ok' | 'error'
+  trigger?: string
+  changed: boolean
+  durationMs?: number
+  summary?: string
+  error?: string
+}
+
+export type AgentGatewayInjectView = {
+  kind: string
+  script: string
+  isDefault: boolean
+  enabled: boolean
+  autoSync: boolean
+  autoOnLaunch: boolean
+  revision: string
+  targetPaths: string[]
+  lastRun?: AgentGatewayInjectLastRun
+  gatewayReady: boolean
+  gatewayConnected: boolean
+  gatewayBaseUrl: string
+  gatewayModelsUrl: string
+  defaultModel: string
+  providerId: string
+  keyDisabled: boolean
+}
+
+export type AgentGatewayInjectFileDiff = {
+  name: string
+  path: string
+  format: 'json' | 'jsonc' | 'toml' | 'yaml'
+  changed: boolean
+  diff: string
+}
+
+export type AgentGatewayInjectResult = {
+  kind: string
+  dryRun: boolean
+  applied: boolean
+  changed: boolean
+  exitCode: number
+  durationMs: number
+  stdout: string
+  stderr: string
+  files: AgentGatewayInjectFileDiff[]
+  errorCode?: string
+  errorDetail?: string
+  settingsRevision?: string
+}
+
+export async function agentGatewayInject(kind: string, signal?: AbortSignal): Promise<AgentGatewayInjectView> {
+  return api('GET', `/agent/model-gateway/inject-scripts/${encodeURIComponent(kind)}`, undefined, { signal })
+}
+
+export async function saveAgentGatewayInject(kind: string, input: {
+  script?: string
+  reset?: boolean
+  enabled?: boolean
+  autoSync?: boolean
+  autoOnLaunch?: boolean
+}): Promise<AgentGatewayInjectView> {
+  return api('PUT', `/agent/model-gateway/inject-scripts/${encodeURIComponent(kind)}`, input)
+}
+
+export async function previewAgentGatewayInject(kind: string, script?: string): Promise<AgentGatewayInjectResult> {
+  return api('POST', `/agent/model-gateway/inject-scripts/${encodeURIComponent(kind)}/preview`, script ? { script } : {})
+}
+
+export async function runAgentGatewayInject(kind: string, script?: string): Promise<AgentGatewayInjectResult> {
+  return api('POST', `/agent/model-gateway/inject-scripts/${encodeURIComponent(kind)}/run`, script ? { script } : {})
+}

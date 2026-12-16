@@ -3,12 +3,23 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { message } from 'antd'
 import AgentNativeSettings from './AgentNativeSettings'
-import { agentSettings, saveAgentSettings } from '../../../agent-registry'
+import {
+  agentGatewayInject,
+  agentSettings,
+  previewAgentGatewayInject,
+  runAgentGatewayInject,
+  saveAgentGatewayInject,
+  saveAgentSettings,
+} from '../../../agent-registry'
 
 vi.mock('../../../agent-registry', async importOriginal => ({
   ...(await importOriginal<typeof import('../../../agent-registry')>()),
   agentSettings: vi.fn(),
   saveAgentSettings: vi.fn(),
+  agentGatewayInject: vi.fn(),
+  saveAgentGatewayInject: vi.fn(),
+  previewAgentGatewayInject: vi.fn(),
+  runAgentGatewayInject: vi.fn(),
 }))
 vi.mock('../../../i18n', () => ({
   useI18n: () => ({ locale: 'en-US', t: (key: string, vars?: unknown) => key + (vars ? JSON.stringify(vars) : '') }),
@@ -119,4 +130,101 @@ it('shows syntax validation details and reload recovery on revision conflict', a
   const reload = await screen.findByRole('button', { name: 'capabilities.models.reread' })
   fireEvent.click(reload)
   await waitFor(() => expect(editor.value).toBe('{"updated":true}\n'))
+})
+
+it('switches to gateway inject script tab, previews diff, runs inject, and saves custom script', async () => {
+  vi.mocked(agentSettings).mockResolvedValue({
+    kind: 'mcode',
+    revision: 'rev-1',
+    files: [{ name: 'config', path: '~/.minimax/config.yaml', format: 'yaml', content: 'permissionMode: off\n', exists: true }],
+  })
+  vi.mocked(agentGatewayInject).mockResolvedValue({
+    kind: 'mcode',
+    script: '#!/usr/bin/env bash\necho default\n',
+    isDefault: true,
+    enabled: true,
+    autoSync: true,
+    autoOnLaunch: true,
+    revision: 's-1',
+    targetPaths: ['~/.minimax/config.yaml'],
+    gatewayReady: true,
+    gatewayConnected: true,
+    gatewayBaseUrl: 'http://127.0.0.1:41155/v1',
+    gatewayModelsUrl: 'http://127.0.0.1:41155/v1/models',
+    defaultModel: 'roami-default',
+    providerId: 'roami_demo',
+    keyDisabled: false,
+  })
+  vi.mocked(previewAgentGatewayInject).mockResolvedValue({
+    kind: 'mcode',
+    dryRun: true,
+    applied: false,
+    changed: true,
+    exitCode: 0,
+    durationMs: 42,
+    stdout: 'mcode: injected 2 live models',
+    stderr: '',
+    files: [{
+      name: 'config',
+      path: '~/.minimax/config.yaml',
+      format: 'yaml',
+      changed: true,
+      diff: '--- ~/.minimax/config.yaml\n+++ ~/.minimax/config.yaml\n@@ -1,1 +1,2 @@\n permissionMode: off\n+defaultModel: custom_provider:roami_demo/roami-default',
+    }],
+  })
+  vi.mocked(runAgentGatewayInject).mockResolvedValue({
+    kind: 'mcode',
+    dryRun: false,
+    applied: true,
+    changed: true,
+    exitCode: 0,
+    durationMs: 55,
+    stdout: 'mcode: injected 2 live models',
+    stderr: '',
+    files: [],
+  })
+  vi.mocked(saveAgentGatewayInject).mockResolvedValue({
+    kind: 'mcode',
+    script: '#!/usr/bin/env bash\necho custom\n',
+    isDefault: false,
+    enabled: true,
+    autoSync: true,
+    autoOnLaunch: true,
+    revision: 's-2',
+    targetPaths: ['~/.minimax/config.yaml'],
+    gatewayReady: true,
+    gatewayConnected: true,
+    gatewayBaseUrl: 'http://127.0.0.1:41155/v1',
+    gatewayModelsUrl: 'http://127.0.0.1:41155/v1/models',
+    defaultModel: 'roami-default',
+    providerId: 'roami_demo',
+    keyDisabled: false,
+  })
+
+  const changed = vi.fn()
+  window.addEventListener('roam:agent-models-changed', changed)
+  try {
+    render(<AgentNativeSettings kind="mcode" />)
+    await screen.findByText('~/.minimax/config.yaml')
+
+    fireEvent.click(screen.getByText('capabilities.settings.tabInject'))
+    const scriptEditor = await screen.findByRole('textbox', { name: 'capabilities.settings.inject.editorLabel' }) as HTMLTextAreaElement
+    expect(scriptEditor.value).toContain('echo default')
+
+    fireEvent.change(scriptEditor, { target: { value: '#!/usr/bin/env bash\necho custom\n' } })
+    fireEvent.click(screen.getByRole('button', { name: 'capabilities.settings.inject.preview' }))
+    await waitFor(() => expect(previewAgentGatewayInject).toHaveBeenCalledWith('mcode', '#!/usr/bin/env bash\necho custom\n'))
+    expect(await screen.findByText('capabilities.settings.inject.previewTitle')).toBeTruthy()
+    expect(screen.getByText('mcode: injected 2 live models')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'capabilities.settings.inject.run' }))
+    await waitFor(() => expect(runAgentGatewayInject).toHaveBeenCalledWith('mcode', '#!/usr/bin/env bash\necho custom\n'))
+    await waitFor(() => expect(changed).toHaveBeenCalledTimes(1))
+
+    fireEvent.click(screen.getByRole('button', { name: 'capabilities.save' }))
+    await waitFor(() => expect(saveAgentGatewayInject).toHaveBeenCalledWith('mcode', { script: '#!/usr/bin/env bash\necho custom\n' }))
+    expect(await screen.findByRole('button', { name: 'capabilities.settings.inject.reset' })).toBeTruthy()
+  } finally {
+    window.removeEventListener('roam:agent-models-changed', changed)
+  }
 })

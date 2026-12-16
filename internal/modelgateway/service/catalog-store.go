@@ -80,6 +80,7 @@ func (s *CatalogStore) persist(value ModelCatalog) error {
 			if refreshErr := s.agents.RefreshGatewayModels(context.Background(), s.baseURL+"/v1", s.modelOptions(value)); refreshErr != nil {
 				log.Print("model gateway: failed to refresh native provider catalog")
 			}
+			s.scheduleInjectSync()
 		}
 	}
 	return err
