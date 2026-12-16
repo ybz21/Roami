@@ -1225,3 +1225,57 @@ async def test_swarm_member_chat_continuation_uses_direct_chat_prompt(
         "# Roami 本机能力",
     ):
         assert boilerplate not in launch_spec["prompt"]
+
+
+async def test_swarm_member_first_turn_chat_wakeup_skips_heavy_boilerplate(
+    minimal_swarm, store, tmp_path
+):
+    from types import SimpleNamespace
+
+    from roami_agent.executors.roami_cli import CodingExecutor
+
+    runtime, created = minimal_swarm
+    sid = created["id"]
+    await register_member(runtime, sid, "X维护", executor="claude", duty="负责 X 平台发布")
+    sent = await runtime.swarms.send(
+        "alice", sid, {"commandKey": "x-first-1", "text": "@X维护 今天准备发什么推文？"}
+    )
+    assert sent["kind"] == "assigned"
+    await advance(runtime.swarms, created, key="x-first-adv")
+    work = await store.call(
+        lambda db: row(
+            db,
+            "SELECT task_id FROM swarm_work_items WHERE swarm_id=? AND member_name='X维护'",
+            (sid,),
+        )
+    )
+    assert work and work["task_id"]
+    task = await store.call(
+        lambda db: row(db, "SELECT * FROM tasks WHERE id=?", (work["task_id"],))
+    )
+    launched = []
+
+    class _FakeExecutor(CodingExecutor):
+        async def launch(self, task_arg, run_arg, spec_arg):
+            launched.append(spec_arg)
+            return {"state": "running", "sessionId": "sess-x-1"}
+
+        async def wait(self, task_arg, run_arg, receipt_arg):
+            return {"state": "succeeded", "summary": "ok"}
+
+    executor = _FakeExecutor(store, SimpleNamespace(cli_bin="roami", coding_directory=tmp_path))
+    run = {"id": "run-x-1", "launch_id": "launch-x-1", "task_revision": 1}
+    await executor.run(task, run)
+    assert len(launched) == 1
+    assert launched[0]["promptFormat"] == "chat"
+    assert launched[0]["shortExecutionLabel"] is False
+    assert "@X维护 今天准备发什么推文？" in launched[0]["prompt"]
+    for boilerplate in (
+        "# 任务：",
+        "# 开工准备",
+        "# 执行约定",
+        "## 产物交付",
+        "# 回报通道",
+        "# Roami 本机能力",
+    ):
+        assert boilerplate not in launched[0]["prompt"]
