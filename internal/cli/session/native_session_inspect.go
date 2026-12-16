@@ -1,0 +1,150 @@
+package session
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"strings"
+	"time"
+
+	"github.com/ybz21/Roami/internal/session"
+	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
+	sessmeta "github.com/ybz21/Roami/internal/session/store"
+	"github.com/ybz21/Roami/internal/storage"
+)
+
+func nativeCLIList(cli *sessionbackend.Router, paths storage.Paths, args []string, hostRows bool, out, errOut io.Writer) int {
+	var asJSON, tree, liveOnly bool
+	for _, arg := range args {
+		switch strings.ToLower(arg) {
+		case "--json":
+			asJSON = true
+		case "--tree":
+			tree = true
+		case "--live":
+			liveOnly = true
+		}
+	}
+	if liveOnly && (!asJSON || tree) {
+		fmt.Fprintln(errOut, "--live requires --json and cannot be combined with --tree")
+		return 2
+	}
+
+	list := []sessionbackend.SessionSummary{}
+	if cli != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		rows, err := cli.ListByKind(ctx, sessionbackend.BackendNative)
+		if err != nil {
+			fmt.Fprintln(errOut, err)
+			return 1
+		}
+		for _, row := range rows {
+			if liveOnly && row.Status == sessionbackend.StatusUnknown {
+				fmt.Fprintln(errOut, "SESSION_OBSERVATION_FAILED")
+				return 1
+			}
+			if !liveOnly || row.Status == sessionbackend.StatusAlive {
+				list = append(list, row)
+			}
+		}
+	}
+
+	var err error
+	if hostRows && asJSON && !tree {
+		enc := json.NewEncoder(out)
+		enc.SetIndent("", "  ")
+		err = enc.Encode(list)
+	} else {
+		meta := sessmeta.New(paths.Home)
+		meta.DataDir = paths.Data
+		items := session.NativeRoster(list, meta, liveOnly, hostRows)
+		if tree {
+			err = session.WriteSessionTree(items, asJSON, out)
+		} else {
+			err = session.WriteSessionList(items, asJSON, out)
+		}
+	}
+	if err != nil {
+		fmt.Fprintln(errOut, err)
+		return 1
+	}
+	return 0
+}
+
+func nativeCLIResolve(cli nativeTerminalBackend, args []string, out, errOut io.Writer) (bool, int) {
+	var token string
+	strict, asJSON := false, false
+	for _, a := range args {
+		switch a {
+		case "--strict":
+			strict = true
+		case "--json":
+			asJSON = true
+		default:
+			if !strings.HasPrefix(a, "-") && token == "" {
+				token = a
+			}
+		}
+	}
+	if token == "" {
+		fmt.Fprintln(errOut, "usage: roami session resolve <session> [--strict] [--json]")
+		return true, 2
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	list, err := cli.List(ctx)
+	if err != nil {
+		fmt.Fprintln(errOut, err)
+		return true, 1
+	}
+	var exact *sessionbackend.SessionSummary
+	var labelMatches []sessionbackend.SessionSummary
+	for i := range list {
+		if list[i].ID == token {
+			exact = &list[i]
+			break
+		}
+		if list[i].Label == token {
+			labelMatches = append(labelMatches, list[i])
+		}
+	}
+	var hit *sessionbackend.SessionSummary
+	if exact != nil {
+		hit = exact
+	} else if len(labelMatches) == 1 {
+		hit = &labelMatches[0]
+	} else if len(labelMatches) > 1 {
+		if strict {
+			ids := make([]string, len(labelMatches))
+			for i, m := range labelMatches {
+				ids[i] = m.ID
+			}
+			fmt.Fprintf(errOut, "ambiguous session %q: %s\n", token, strings.Join(ids, ", "))
+			return true, 1
+		}
+		hit = &labelMatches[0]
+	}
+	if hit == nil {
+		fmt.Fprintf(errOut, "session not found: %s\n", token)
+		return true, 1
+	}
+	if asJSON {
+		label := hit.Label
+		if label == "" {
+			label = hit.ID
+		}
+		_ = json.NewEncoder(out).Encode(map[string]any{
+			"id":             hit.ID,
+			"session":        hit.ID,
+			"label":          label,
+			"backend":        string(hit.Backend),
+			"hostInstanceId": hit.HostInstanceID,
+			"identity":       "native:" + hit.HostInstanceID + ":" + hit.ID,
+		})
+		return true, 0
+	}
+	fmt.Fprintln(out, hit.ID)
+	return true, 0
+}
