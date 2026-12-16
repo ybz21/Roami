@@ -6,7 +6,7 @@ import (
 	"github.com/ybz21/Roami/internal/agent/execution/record"
 )
 
-var claudePastedInput = regexp.MustCompile(`(?s)^\n\n<pasted_content id="([A-Za-z0-9_-]{1,64})">\n(.*)\n</pasted_content id="([A-Za-z0-9_-]{1,64})">\n$`)
+var claudePastedInput = regexp.MustCompile(`(?s)^(?:\n\n)?<pasted_content id="([A-Za-z0-9_-]{1,64})">\n(.*)\n</pasted_content id="([A-Za-z0-9_-]{1,64})">\n?$`)
 
 // Claude can wrap a long bracketed paste; only the exact expected payload qualifies.
 func ClaudeInputHash(input, expected string) string {
