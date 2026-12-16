@@ -10,6 +10,7 @@ import (
 	"github.com/ybz21/Roami/internal/api/projects"
 	"github.com/ybz21/Roami/internal/api/sessions"
 	"github.com/ybz21/Roami/internal/api/settings"
+	"github.com/ybz21/Roami/internal/application"
 )
 
 func (a *API) gitRoutes() *git.Handler {
@@ -45,7 +46,7 @@ func (a *API) projectsRoutes() *projects.Handler {
 
 func (a *API) okrRoutes() *projects.OKRHandler {
 	return &projects.OKRHandler{CLI: a.CLI, Projects: a.Projects, ProjectOKR: a.ProjectOKR,
-		Meta: a.Meta, GitHub: a.projectOKRGitHub}
+		Meta: legacyMetaReader{meta: a.Meta}, GitHub: a.projectOKRGitHub}
 }
 
 func (a *API) searchRoutes() *projects.SearchHandler {
@@ -55,7 +56,7 @@ func (a *API) searchRoutes() *projects.SearchHandler {
 // Install NativeBackend before starting the background loops, which retain this handler.
 func (a *API) sessionsRoutes() *sessions.Handler {
 	h := &sessions.Handler{State: &a.sessionState, CLI: a.CLI, Lifecycle: a.Lifecycle, Live: &a.Live,
-		Meta: a.Meta, NativeBackend: a.NativeBackend, Projects: a.Projects, WT: a.WT, Races: a.Races,
+		Ledger: application.NewSessionLedger(a.Meta), NativeBackend: a.NativeBackend, Projects: a.Projects, WT: a.WT, Races: a.Races,
 		Footprints: a.Footprints, PublishEvent: a.inboxRoutes().PublishSessionEvent}
 	if a.Prefs != nil {
 		h.Prefs = a.Prefs

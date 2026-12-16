@@ -3,6 +3,7 @@ package sessions
 import (
 	"github.com/ybz21/Roami/internal/api/race"
 	"github.com/ybz21/Roami/internal/api/settings"
+	"github.com/ybz21/Roami/internal/application"
 	app "github.com/ybz21/Roami/internal/cli"
 	"github.com/ybz21/Roami/internal/metadb"
 	"github.com/ybz21/Roami/internal/project"
@@ -14,7 +15,7 @@ func newSessionFixture(dataDir string) *Handler {
 	meta := metadb.Open()
 	state := NewState()
 	h := &Handler{
-		State: &state, Live: &LiveState{}, CLI: app.SessionClient{}, Meta: meta,
+		State: &state, Live: &LiveState{}, CLI: app.SessionClient{}, Ledger: application.NewSessionLedger(meta),
 		WT: worktree.New(dataDir, meta), Projects: project.NewStore(dataDir, meta),
 		Races: race.NewStore(dataDir, meta), Prefs: settings.NewPreferencesStore(dataDir),
 	}

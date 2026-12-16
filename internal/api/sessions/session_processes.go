@@ -7,14 +7,13 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	"github.com/ybz21/Roami/internal/session"
 )
 
 func (a *Handler) SessionProcesses(c *gin.Context) {
 	ctx := c.Request.Context()
 	if state, ok := a.NativeSession(ctx, c.Param("name")); ok {
 		c.Header("Cache-Control", "no-store")
-		result, err := session.InspectNativeProcesses(ctx, state)
+		result, err := a.sessionService(ctx).InspectNativeProcesses(ctx, state)
 		if err != nil {
 			sessionProcessError(c, err.Error())
 			return
@@ -37,12 +36,8 @@ func (a *Handler) SessionProcessStop(c *gin.Context) {
 	}
 	if state, ok := a.NativeSession(c.Request.Context(), c.Param("name")); ok {
 		c.Header("Cache-Control", "no-store")
-		release, err := lifecycleRuntime(c.Request.Context()).InputLease("=" + state.SessionID)
-		if err == nil {
-			defer release()
-			err = session.StopNativeProcess(state, pid, req.Start, req.Force)
-		}
-		if err != nil {
+		ctx := c.Request.Context()
+		if err := a.sessionService(ctx).StopNativeProcess(ctx, state, pid, req.Start, req.Force); err != nil {
 			sessionProcessError(c, err.Error())
 			return
 		}

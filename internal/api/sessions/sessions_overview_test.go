@@ -10,6 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/ybz21/Roami/internal/api/internal/apitest"
+	"github.com/ybz21/Roami/internal/application"
 	"github.com/ybz21/Roami/internal/project"
 	"github.com/ybz21/Roami/internal/worktree"
 )
@@ -17,7 +18,7 @@ import (
 func TestOverviewRetainsAncestryActivityAndDirectoryWithoutWorktree(t *testing.T) {
 	root := t.TempDir()
 	meta := apitest.OpenDB(t, root)
-	a := &Handler{State: &State{}, Live: &LiveState{}, Meta: meta, Projects: project.NewStore(root, meta)}
+	a := &Handler{State: &State{}, Live: &LiveState{}, Ledger: application.NewSessionLedger(meta), Projects: project.NewStore(root, meta)}
 	router := gin.New()
 	bin := filepath.Join(t.TempDir(), "overview-cli")
 	script := "#!/bin/sh\n[ \"$*\" = 'ls --json' ] || exit 1\ncat <<'JSON'\n" +
@@ -26,7 +27,7 @@ func TestOverviewRetainsAncestryActivityAndDirectoryWithoutWorktree(t *testing.T
 		t.Fatal(err)
 	}
 	a.CLI = apitest.Command{Bin: bin}
-	a.WT = worktree.New(t.TempDir(), a.Meta)
+	a.WT = worktree.New(t.TempDir(), meta)
 	router.GET("/sessions/overview", a.SessionsOverview)
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, httptest.NewRequest("GET", "/sessions/overview", nil))

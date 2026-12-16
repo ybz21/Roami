@@ -26,7 +26,6 @@ import (
 func e2eSetup(t *testing.T) (*gin.Engine, string, *sessionhost.Host) {
 	t.Helper()
 	tmp := t.TempDir()
-	gin.SetMode(gin.TestMode)
 	h := newSessionFixture(os.Getenv("ROAMI_DATA"))
 	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir(), TerminateGrace: 50 * time.Millisecond})
 	t.Cleanup(func() { host.Shutdown(context.Background()) })
@@ -321,7 +320,6 @@ func TestWorktreeCreateAutoBaseFollowsRemote(t *testing.T) {
 // 能看到 mergedInto/mergedKind。不依赖终端宿主/CLI（session join 优雅降级为空）。
 func TestWorktreeSyncRoute(t *testing.T) {
 	t.Parallel()
-	gin.SetMode(gin.TestMode)
 	tmp := t.TempDir()
 	h := newSessionFixture(tmp)
 	r := gin.New()

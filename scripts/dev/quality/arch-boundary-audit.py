@@ -268,6 +268,10 @@ def go_session_layer_violations(file, line, local_target, target):
     ) and matches_go_package(local_target, "internal/runtime"):
         yield f"{location}: {source_pkg} cannot import {target}"
 
+    # 7. HTTP API packages must route root session operations through internal/application.
+    if matches_go_package(source_pkg, "internal/api") and local_target == "internal/session":
+        yield f"{location}: {source_pkg} cannot import {target}"
+
 
 def local_go_package(target):
     if target == GO_MODULE_ROOT:

@@ -2,6 +2,7 @@ package projects
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -14,11 +15,28 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/ybz21/Roami/internal/api/internal/apitest"
+	"github.com/ybz21/Roami/internal/metadb"
 	"github.com/ybz21/Roami/internal/okr"
 	"github.com/ybz21/Roami/internal/project"
 
 	"github.com/ybz21/Roami/internal/storage"
 )
+
+type testLegacyMetaReader struct {
+	meta *metadb.DB
+}
+
+func (r testLegacyMetaReader) OK() bool { return r.meta.OK() }
+
+func (r testLegacyMetaReader) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	return r.meta.SQL().QueryContext(ctx, query, args...)
+}
+
+func (r testLegacyMetaReader) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	return r.meta.SQL().QueryRowContext(ctx, query, args...)
+}
+
+func (r testLegacyMetaReader) DBPath() string { return r.meta.Info().Path }
 
 func init() {
 	gin.SetMode(gin.TestMode)
@@ -34,6 +52,12 @@ func fastTempDir(t *testing.T) string {
 }
 
 func projectOKRFixture(t *testing.T) (*OKRHandler, *gin.Engine, string) {
+	t.Helper()
+	a, r, projectID, _ := projectOKRFixtureWithMeta(t)
+	return a, r, projectID
+}
+
+func projectOKRFixtureWithMeta(t *testing.T) (*OKRHandler, *gin.Engine, string, *metadb.DB) {
 	t.Helper()
 	root := fastTempDir(t)
 	paths := storage.Paths{Home: root, Data: root, Database: filepath.Join(root, "database"), Backup: filepath.Join(root, "backups")}
@@ -54,7 +78,7 @@ func projectOKRFixture(t *testing.T) (*OKRHandler, *gin.Engine, string) {
 		}
 		return result
 	})
-	a := &OKRHandler{Projects: projects, ProjectOKR: store, Meta: meta}
+	a := &OKRHandler{Projects: projects, ProjectOKR: store, Meta: testLegacyMetaReader{meta: meta}}
 	r := gin.New()
 	r.GET("/okr", a.ProjectOKROverview)
 	r.GET("/projects/:key/okr", a.ProjectOKRGet)
@@ -66,7 +90,7 @@ func projectOKRFixture(t *testing.T) (*OKRHandler, *gin.Engine, string) {
 	r.POST("/projects/:key/okr/collect", a.ProjectOKRCollect)
 	r.POST("/projects/:key/okr/reviews", a.ProjectOKRReview)
 	r.GET("/projects/:key/okr/reviews/:reviewID/evidence", a.ProjectOKREvidence)
-	return a, r, projectID
+	return a, r, projectID, meta
 }
 
 func TestProjectOKROverviewOnlyListsSavedObjectives(t *testing.T) {
@@ -247,8 +271,8 @@ func TestProjectOKRAPIBindsManagedSwarmByStableID(t *testing.T) {
 		{"legacy only", "legacy-group", `{"data":[]}`, 400},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			a, router, projectID := projectOKRFixture(t)
-			if _, err := a.Meta.Exec(`INSERT INTO swarms(id,name,goal,status,created,dir,supervisor) VALUES('legacy','legacy-group','test','running','','','')`); err != nil {
+			a, router, projectID, meta := projectOKRFixtureWithMeta(t)
+			if _, err := meta.Exec(`INSERT INTO swarms(id,name,goal,status,created,dir,supervisor) VALUES('legacy','legacy-group','test','running','','','')`); err != nil {
 				t.Fatal(err)
 			}
 			directory := strings.NewReplacer("OWN", `{"kind":"project","projectId":"`+projectID+`"}`,

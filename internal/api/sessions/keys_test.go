@@ -47,7 +47,6 @@ func (s *inputSessionBackend) Submit(_ context.Context, target sessionbackend.Ta
 
 func keysSetup(t *testing.T) (*gin.Engine, *inputSessionBackend) {
 	t.Helper()
-	gin.SetMode(gin.TestMode)
 	terminal := &inputSessionBackend{name: "2026-0101-0000-tabc"}
 	h := &Handler{NativeBackend: terminal}
 	r := gin.New()

@@ -22,7 +22,6 @@ import (
 	"sync"
 
 	"github.com/ybz21/Roami/internal/id"
-	"github.com/ybz21/Roami/internal/metadb"
 )
 
 type Contestant struct {
@@ -55,8 +54,19 @@ type Race struct {
 	Contestants []Contestant `json:"contestants"`
 }
 
+// DB is the narrow ledger persistence contract satisfied by *metadb.DB.
+type DB interface {
+	OK() bool
+	Query(query string, args ...any) (*sql.Rows, error)
+	Tx(fn func(*sql.Tx) error) error
+}
+
+func dbOK(db DB) bool {
+	return db != nil && db.OK()
+}
+
 type Store struct {
-	db    *metadb.DB // 直连时的真相源；nil/降级则写 races.json
+	db    DB // 直连时的真相源；nil/降级则写 races.json
 	mu    sync.Mutex
 	path  string
 	races []*Race
@@ -64,9 +74,9 @@ type Store struct {
 
 // NewStore 建竞赛台账。db 直连可用时以库为准，否则退回 races.json。
 // 同 project.Store：只换 load/save 两端，业务方法（crown 状态机等）一行没动。
-func NewStore(dataDir string, db *metadb.DB) *Store {
+func NewStore(dataDir string, db DB) *Store {
 	s := &Store{db: db}
-	if db.OK() {
+	if dbOK(db) {
 		s.loadDB()
 		s.normalizeIDs()
 		return s
@@ -83,7 +93,7 @@ func NewStore(dataDir string, db *metadb.DB) *Store {
 
 // save 持久化全量列表（调用方须持锁）。
 func (s *Store) save() {
-	if s.db.OK() {
+	if dbOK(s.db) {
 		s.saveDB()
 		return
 	}

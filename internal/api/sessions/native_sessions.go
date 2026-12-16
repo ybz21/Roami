@@ -13,7 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/ybz21/Roami/internal/api/conversations"
-	"github.com/ybz21/Roami/internal/session"
+	"github.com/ybz21/Roami/internal/application"
 	"github.com/ybz21/Roami/internal/terminal"
 
 	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
@@ -316,27 +316,14 @@ func (a *Handler) createNativeSessionRef(ctx context.Context, sessionID, label, 
 }
 
 func (a *Handler) writeNativeKeys(c *gin.Context, name string, keys []string) {
-	var buf []byte
-	for _, k := range keys {
-		if !session.ValidKey(k) {
-			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_KEY", "message": k}})
-			return
-		}
-		b, _ := sessionbackend.KeyBytes(k)
-		buf = append(buf, b...)
-	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
 	defer cancel()
-	target := sessionbackend.Target{SessionID: name}
-	lease, err := a.NativeBackend.ClaimControl(ctx, target, "api-keys-"+uuid.NewString())
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "NATIVE_ERROR", "message": err.Error()}})
-		return
-	}
-	defer func() {
-		_ = a.NativeBackend.ReleaseControl(context.Background(), target, lease.Controller, lease.ControlGen)
-	}()
-	if err := a.NativeBackend.WriteInput(ctx, target, lease.ControlGen, buf); err != nil {
+	if err := a.sessionService(ctx).SendKeys(ctx, name, keys); err != nil {
+		var invalidKey *application.InvalidKeyError
+		if errors.As(err, &invalidKey) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_KEY", "message": invalidKey.Key}})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "NATIVE_ERROR", "message": err.Error()}})
 		return
 	}

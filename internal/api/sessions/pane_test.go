@@ -39,7 +39,6 @@ func TestNativeTerminalActionAndWindowsAPI(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("unix shell integration test")
 	}
-	gin.SetMode(gin.TestMode)
 	host := sessionhost.NewHost(sessionhost.Config{HostID: "api-pane-test", LogsDir: t.TempDir(), TerminateGrace: 50 * time.Millisecond})
 	defer host.Shutdown(context.Background())
 
@@ -211,7 +210,6 @@ func TestNativeSendForkAndIdentityResolution(t *testing.T) {
 		t.Fatalf("create native session: %v", err)
 	}
 
-	gin.SetMode(gin.TestMode)
 	h := newSessionFixture(tmp)
 	h.CLI = apitest.Command{Bin: filepath.Join(tmp, "roami-absent")}
 	h.NativeBackend = host
