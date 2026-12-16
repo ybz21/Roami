@@ -358,3 +358,57 @@ async def test_standalone_native_session_trace_avoids_cycle(store, tmp_path):
             assert trace_after["traceId"] == task_id
     finally:
         await runtime.close()
+
+
+async def test_standalone_native_session_supports_blank_interactive_start(store, tmp_path):
+    workdir = tmp_path / "worktree"
+    workdir.mkdir()
+    runtime = Runtime(store, ConversationModel())
+    await runtime.start()
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=create_app(runtime)),
+            base_url="http://test",
+            headers={"X-Roami-Owner": "alice"},
+        ) as client:
+            created = await client.post(
+                "/v1/native-sessions",
+                json={
+                    "requestKey": "blank-native-1",
+                    "title": "feat-demo",
+                    "task": "",
+                    "directory": str(workdir),
+                },
+            )
+            assert created.status_code == 202
+            receipt = created.json()["data"]
+            session_id = receipt["session"][6:]
+            task_id = receipt["taskId"]
+
+            meta = (await client.get(f"/v1/native-sessions/{session_id}")).json()["data"]
+            assert meta["directory"] == str(workdir)
+            assert meta["taskState"] == "succeeded"
+            convo = (await client.get(f"/v1/native-sessions/{session_id}/conversation")).json()[
+                "data"
+            ]
+            assert convo["messages"] == []
+
+            steered = await client.post(
+                f"/v1/tasks/{task_id}/steer",
+                json={"requestKey": "blank-native-first-msg", "revision": 1, "text": "Hello Roami"},
+            )
+            assert steered.status_code == 202
+            await until(
+                store,
+                lambda db: row(
+                    db,
+                    "SELECT id FROM tasks WHERE id=? AND revision=2 AND state='succeeded'",
+                    (task_id,),
+                ),
+            )
+            convo_after = (
+                await client.get(f"/v1/native-sessions/{session_id}/conversation")
+            ).json()["data"]
+            assert any(m["role"] == "assistant" for m in convo_after["messages"])
+    finally:
+        await runtime.close()

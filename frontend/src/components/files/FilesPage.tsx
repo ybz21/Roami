@@ -14,6 +14,7 @@ import { agentName, type AgentKind } from '../../agent-kind'
 import { agentLaunch } from '../../agent-command'
 import { loadAgentCapabilities, sessionContext, taskWithCapabilities } from '../sessions/kickoff-brief'
 import { lifecycleLaunchIntent, lifecycleRequestError, submitLifecycle } from '../sessions/session-lifecycle'
+import { createNativeSession, sessionCreateError } from '../sessions/native-session-create'
 import { App as AntApp } from 'antd'
 
 export default function FilesPage({ openTerm }: { openTerm: (name: string) => void }) {
@@ -46,6 +47,12 @@ function FilesPageContent({ openTerm }: { openTerm: (name: string) => void }) {
     const name = `${kind}-${base}-${Date.now().toString(36).slice(-5)}`
     const dir = pathDirname(file)
     try {
+      if (kind === 'native') {
+        const { session, onCurrentNode } = await createNativeSession(base, t('file.agentPrompt', { path: file }), dir)
+        if (onCurrentNode) openTerm(session)
+        else message.info(t('modelSelection.createdOnOriginalNode'))
+        return
+      }
       if (kind === 'mcode' || kind === 'antigravity') {
         const op = await submitLifecycle('create', {
           name,
@@ -63,7 +70,7 @@ function FilesPageContent({ openTerm }: { openTerm: (name: string) => void }) {
       message.success(t('file.openedInAgent', { agent: kind === 'claude' ? 'Claude Code' : agentName(kind) }))
       openTerm(actual)
     } catch (e: any) {
-      message.error(t('file.openFailed', { message: e.apiError?.code === 'CAPABILITIES_READ_ERROR' ? t('session.capabilitiesReadFailed') : lifecycleRequestError(e, t) }))
+      message.error(t('file.openFailed', { message: e.apiError?.code === 'CAPABILITIES_READ_ERROR' ? t('session.capabilitiesReadFailed') : kind === 'native' ? sessionCreateError(e, t) : lifecycleRequestError(e, t) }))
     }
   }
   if (isMobile) {

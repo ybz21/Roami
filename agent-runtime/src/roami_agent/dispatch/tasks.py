@@ -91,7 +91,13 @@ class Tasks:
         resolve_member_instance=None,
         standalone=False,
     ):
-        if not key or len(key) > 200 or not goal.strip() or not is_executor(executor):
+        idle_standalone = standalone and not goal.strip()
+        if (
+            not key
+            or len(key) > 200
+            or (not goal.strip() and not standalone)
+            or not is_executor(executor)
+        ):
             raise DomainError("INVALID_TASK")
         if standalone and (
             executor != "native"
@@ -369,7 +375,7 @@ class Tasks:
                 db.execute("INSERT OR IGNORE INTO owner_versions(owner_id) VALUES(?)", (owner,))
                 db.execute(
                     "INSERT INTO conversations(id,owner_id,title,created_ms,updated_ms) VALUES(?,?,?,?,?)",
-                    (standalone_child, owner, (title or goal)[:100], now_ms(), now_ms()),
+                    (standalone_child, owner, (title or goal or "Roami")[:100], now_ms(), now_ms()),
                 )
                 db.execute(
                     "INSERT INTO branches(id,conversation_id,parent_branch_id,fork_message_id,created_ms) VALUES(?,?,NULL,NULL,?)",
@@ -382,12 +388,16 @@ class Tasks:
                 origin_cid, origin_branch_id = standalone_child, standalone_branch
                 # Insert as pending first so updating to completed after register_native_session
                 # emits message.committed in seq order after session.created.
+                # Blank standalone sessions anchor on a hidden user message so the chat starts empty
+                # while keeping the task's origin_message_id contract intact for subsequent steering.
                 mid = message(
                     db,
                     standalone_child,
                     standalone_branch,
                     "user",
-                    {"text": goal, "displayText": goal},
+                    {"text": "", "hidden": True}
+                    if idle_standalone
+                    else {"text": goal, "displayText": goal},
                     status="pending",
                 )
                 origin = row(db, "SELECT * FROM messages WHERE id=?", (mid,))
@@ -480,7 +490,7 @@ class Tasks:
             tid, rid = identity(), identity()
             db.execute(
                 "INSERT INTO tasks(id,owner_id,origin_conversation_id,origin_branch_id,origin_message_id,"
-                "parent_task_id,intent_json,state,budget_json,created_ms,updated_ms) VALUES(?,?,?,?,?,?,?,'queued',?,?,?)",
+                "parent_task_id,intent_json,state,budget_json,created_ms,updated_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     tid,
                     owner,
@@ -489,6 +499,7 @@ class Tasks:
                     origin["id"],
                     parent_task_id,
                     encoded(task_spec),
+                    "succeeded" if idle_standalone else "queued",
                     encoded(
                         {
                             "depth": depth,
@@ -564,8 +575,18 @@ class Tasks:
                     message(db, child, branch_id, "user", child_content)
             db.execute(
                 "INSERT INTO task_attempts(id,task_id,task_revision,attempt_no,executor_kind,launch_id,"
-                "state,native_branch_id,lease_epoch) VALUES(?,?,1,1,?,?,'accepted',?,1)",
-                (rid, tid, "native" if executor == "native" else "cli", launch_id, branch_id),
+                "state,result_json,native_branch_id,lease_epoch) VALUES(?,?,1,1,?,?,?,?,?,1)",
+                (
+                    rid,
+                    tid,
+                    "native" if executor == "native" else "cli",
+                    launch_id,
+                    "succeeded" if idle_standalone else "accepted",
+                    encoded({"outcomeKnown": True, "inputStopped": True, "summary": ""})
+                    if idle_standalone
+                    else None,
+                    branch_id,
+                ),
             )
             if instance_id:
                 changed = db.execute(
@@ -574,11 +595,12 @@ class Tasks:
                 )
                 if changed.rowcount != 1:
                     raise DomainError("MEMBER_INSTANCE_BINDING_CONFLICT", 409)
-            db.execute(
-                "INSERT INTO jobs(id,kind,aggregate_id,dedupe_key,payload_json,state,available_ms) "
-                "VALUES(?,'task.run',?,?,?,'queued',?)",
-                (identity(), tid, "run:" + rid, encoded({"runId": rid}), now_ms()),
-            )
+            if not idle_standalone:
+                db.execute(
+                    "INSERT INTO jobs(id,kind,aggregate_id,dedupe_key,payload_json,state,available_ms) "
+                    "VALUES(?,'task.run',?,?,?,'queued',?)",
+                    (identity(), tid, "run:" + rid, encoded({"runId": rid}), now_ms()),
+                )
             event(
                 db,
                 origin_cid,

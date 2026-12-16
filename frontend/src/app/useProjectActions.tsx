@@ -6,6 +6,7 @@ import {
 } from 'antd'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { submitLifecycle, lifecycleLaunchIntent } from '../components/sessions/session-lifecycle'
+import { createNativeSession, sessionCreateError } from '../components/sessions/native-session-create'
 import { useAgentKinds, type AgentKind } from '../agent-kind'
 import { api } from '../api'
 import { nativeSessionId } from '../components/sessions/session-record'
@@ -127,6 +128,13 @@ export function useProjectActions({ data, directory, workspace, runtime, isMobil
   }
   const newTerminalAt = async (kind: 'shell' | AgentKind, dir: string, key?: TaskKey, parentArg?: string) => {
     try {
+      if (kind === 'native') {
+        const label = dir.split('/').filter(Boolean).pop() || 'Roami'
+        const { session, onCurrentNode } = await createNativeSession(label, '', dir)
+        if (onCurrentNode) openTerm(session, key)
+        else antMessage.info(t('modelSelection.createdOnOriginalNode'))
+        return
+      }
       const candidate = parentArg || firstParent(tree.projects.flatMap(project => project.tasks).find(task => task.path === dir))
       const parent = candidate && !nativeSessionId(candidate) ? candidate : undefined
       const projectId = projectIdForDir(treeSrcRef.current.projects, dir) || (parent ? sessionProject(parent)?.key : undefined)
@@ -136,7 +144,7 @@ export function useProjectActions({ data, directory, workspace, runtime, isMobil
       })
       const actual = op.resourceId
       openTerm(actual, key)
-    } catch (e: any) { antMessage.error(e.message) }
+    } catch (e: any) { antMessage.error(sessionCreateError(e, t)) }
   }
   const renameOpenTerm = (oldName: string, newName: string) => { workspace.renameOpenTerm(oldName, newName); runtime.rename(oldName, newName) }
   function closeTerm(name: string) { workspace.closeTerm(name); delete termRefs.current[name] }
@@ -192,7 +200,7 @@ export function useProjectActions({ data, directory, workspace, runtime, isMobil
       options={treeSrc.projects.map(p => ({ value: p.dir, projectName: p.name, label: isMobile ? p.name : <span>{p.name} <span className="tt-project-task-path">{p.dir}</span></span> }))} />
     <TaskComposer dir={newTaskDir} projectId={treeSrc.projects.find(p => p.dir === newTaskDir)?.key}
       isGit={treeSrc.projects.find(p => p.dir === newTaskDir)?.git !== false}
-      allowNative openTerm={workspace.openTerm} onCreated={() => { directory.refresh(); closeTaskForm() }} autoFocus={!isMobile} />
+      openTerm={workspace.openTerm} onCreated={() => { directory.refresh(); closeTaskForm() }} autoFocus={!isMobile} />
   </>
   const dialogs = <>
     {isMobile ? taskForm && <MobileSubPage title={taskFormTitle} dialogLabel={taskFormTitle} onBack={closeTaskForm} search={false}>

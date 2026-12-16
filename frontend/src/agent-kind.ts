@@ -1,4 +1,4 @@
-import { agentDefinition } from './agent-registry'
+import { agentDefinition, type AgentDefinition } from './agent-registry'
 import { createSessionPoll } from './session-poll'
 
 // Kinds are registered by the host; this layer validates wire identifiers only.
@@ -9,6 +9,19 @@ export const isAgentKind = (value: unknown): value is AgentKind =>
 const names: Record<string, string> = { native: 'Roami', claude: 'Claude', codex: 'Codex', gemini: 'CLI', opencode: 'OpenCode', pi: 'Pi', antigravity: 'Antigravity CLI', mcode: 'MiniMax Code' }
 export const agentName = (kind: string): string => names[kind] || agentDefinition(kind)?.displayName || kind
 export const hasRenderedChat = (kind: string): boolean => ['claude', 'codex', 'opencode', 'pi'].includes(kind)
+
+export const NATIVE_AGENT: AgentDefinition = {
+  kind: 'native',
+  displayName: 'Roami',
+  command: '',
+  interactive: true,
+  managed: true,
+  models: true,
+  canInstall: false,
+}
+
+export const withNativeAgent = (agents: AgentDefinition[]): AgentDefinition[] =>
+  agents.some(agent => agent.kind === 'native') ? agents : [NATIVE_AGENT, ...agents]
 
 type Inventory = { kinds: Record<string, AgentKind>; alternatives: Record<string, AgentKind[]>; antigravityChat?: Record<string, string>; mcodeChat?: Record<string, string> }
 const empty: Inventory = { kinds: {}, alternatives: {}, antigravityChat: {}, mcodeChat: {} }

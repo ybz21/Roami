@@ -35,6 +35,11 @@ it('shows the Antigravity logo in the session derive menu and keeps the selected
   expect(entry.querySelector('img')?.getAttribute('src')).toBe(antigravityLogo)
   fireEvent.click(entry)
   expect(derive).toHaveBeenCalledWith(worktree.key, 'antigravity', 'parent')
+
+  fireEvent.contextMenu(screen.getByRole('button', { name: 'Parent session' }))
+  const roamiEntry = await screen.findByRole('menuitem', { name: 'Roami' })
+  fireEvent.click(roamiEntry)
+  expect(derive).toHaveBeenCalledWith(worktree.key, 'native', 'parent')
 })
 
 it('shows recorded descendants under their parent and opens a child in its actual workspace', () => {

@@ -13,6 +13,7 @@ vi.mock('../../preferences', () => ({ usePreferences: () => [{ agentCommands: { 
 vi.mock('./FileWorkspace', () => ({
   default: ({ onOpenAgent }: { onOpenAgent: (kind: string, path: string) => void }) => (
     <>
+      <button type="button" onClick={() => onOpenAgent('native', '/project/notes.md')}>Open in Roami</button>
       <button type="button" onClick={() => onOpenAgent('mcode', '/project/notes.md')}>Open in MiniMax Code</button>
       <button type="button" onClick={() => onOpenAgent('antigravity', '/project/notes.md')}>Open in Antigravity CLI</button>
     </>
@@ -45,6 +46,19 @@ it('opens a file with MiniMax Code through scoped session creation', async () =>
   }))
 })
 
+it('opens a file with Roami through native session creation', async () => {
+  vi.mocked(api).mockResolvedValue({ data: { session: 'roami:file-session' } })
+  const openTerm = vi.fn()
+  render(<WorkspaceStateProvider><I18nProvider><AntApp><FilesPage openTerm={openTerm} /></AntApp></I18nProvider></WorkspaceStateProvider>)
+
+  fireEvent.click(screen.getByRole('button', { name: 'Open in Roami' }))
+  await waitFor(() => expect(openTerm).toHaveBeenCalledWith('roami:file-session'))
+  expect(api).toHaveBeenCalledWith('POST', '/agent/native-sessions', expect.objectContaining({
+    directory: '/project',
+    task: expect.stringContaining('/project/notes.md'),
+  }))
+})
+
 it('opens a file with Antigravity CLI through scoped session creation', async () => {
   vi.mocked(api).mockResolvedValue({ data: { operationId: 'operation-2', resourceId: 'agy-file-session' } })
   const openTerm = vi.fn()
@@ -63,5 +77,18 @@ it('opens a file with Antigravity CLI through scoped session creation', async ()
         task: expect.stringContaining('/project/notes.md'),
       }),
     }),
+  }))
+})
+
+it('opens a file with Roami through native session creation', async () => {
+  vi.mocked(api).mockResolvedValue({ data: { session: 'roami:file-session' } })
+  const openTerm = vi.fn()
+  render(<WorkspaceStateProvider><I18nProvider><AntApp><FilesPage openTerm={openTerm} /></AntApp></I18nProvider></WorkspaceStateProvider>)
+
+  fireEvent.click(screen.getByRole('button', { name: 'Open in Roami' }))
+  await waitFor(() => expect(openTerm).toHaveBeenCalledWith('roami:file-session'))
+  expect(api).toHaveBeenCalledWith('POST', '/agent/native-sessions', expect.objectContaining({
+    directory: '/project',
+    task: expect.stringContaining('/project/notes.md'),
   }))
 })

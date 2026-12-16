@@ -12,7 +12,7 @@ export function useReviewDraft(author: string, agents: AgentDefinition[], eligib
   const [enabled, setEnabled] = useState(false)
   const [choice, setChoice] = useState('')
   const [trigger, setTrigger] = useState<ReviewIntent['trigger']>('submit')
-  const reviewers = agents.filter(item => item.kind !== 'mcode')
+  const reviewers = agents.filter(item => item.kind !== 'mcode' && item.kind !== 'native')
   const suggested = reviewers.find(item => item.kind === (author === 'codex' ? 'claude' : 'codex'))
     || reviewers.find(item => item.kind !== author) || reviewers[0]
   const selected = reviewers.find(item => item.kind === choice) || suggested

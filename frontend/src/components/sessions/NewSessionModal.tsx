@@ -4,14 +4,14 @@
 import { useLayout } from '../../layout'
 import MobileSubPage from '../MobileSubPage'
 import './new-session-modal.css'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { api } from '../../api'
 import { nativeSessionId } from './session-record'
 import { DirPicker, pushRecentDir, recentDirs } from './DirPicker'
 import { useI18n } from '../../i18n'
 import { usePreferences } from '../../preferences'
 import { useRegisteredAgents } from '../../agent-registry'
-import type { AgentKind } from '../../agent-kind'
+import { withNativeAgent, type AgentKind } from '../../agent-kind'
 import { sessionLabel } from './session-label'
 import { AutoComplete, Button, Input, Modal, Radio, Segmented, Select, Space, Tag, Tooltip, App as AntApp } from 'antd'
 import { BranchIcon } from '../git/parts'
@@ -26,7 +26,8 @@ import { taskNameFromPrompt } from './task-name'
 
 export function NewSessionModal({ open, parent, onClose, onDone }: { open: boolean; parent?: string | null; onClose: () => void; onDone: (name: string) => void }) {
   const { phone } = useLayout()
-  const agents = useRegisteredAgents(open)
+  const registeredAgents = useRegisteredAgents(open)
+  const agents = useMemo(() => withNativeAgent(registeredAgents), [registeredAgents])
   const nativeSession = useNativeSessionCreate()
   const [prompt, setPrompt] = useState('')
   const [name, setName] = useState('')
@@ -104,7 +105,6 @@ export function NewSessionModal({ open, parent, onClose, onDone }: { open: boole
   const pickable = branches.filter((b) => !b.worktree || b.worktree === mainPath)
   const ok = async () => {
     if (creating || setup.blocked) return
-    if (agent === 'native' && !prompt.trim()) return message.error(t('session.promptOrNameRequired'))
     const explicitName = name.trim()
     if (!explicitName && !prompt.trim()) return message.error(t('session.promptOrNameRequired'))
     try {
@@ -143,7 +143,7 @@ export function NewSessionModal({ open, parent, onClose, onDone }: { open: boole
     finally { setCreating(false) }
   }
   const form = <Space direction="vertical" style={{ width: '100%' }}>
-          <Input placeholder={t(agent === 'native' ? 'session.namePlaceholder2' : 'session.namePlaceholderId')} value={name} autoFocus
+          <Input placeholder={t('session.namePlaceholderId')} value={name} autoFocus
             onChange={(e) => setName(e.target.value)} />
           {/* 顺序（交互修订 5）：先定位置——名字 → 目录 → 在哪干活；再定执行——Agent → 需求。
               派生模式目录固定 = 父会话 cwd（派生的语义就是在父目录干活），只读展示 */}
@@ -254,7 +254,6 @@ export function NewSessionModal({ open, parent, onClose, onDone }: { open: boole
           </div>
           <Radio.Group value={agent} onChange={(e) => setAgent(e.target.value)} optionType="button" buttonStyle="solid"
             style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-            {!parent && <Radio.Button value="native">Roami</Radio.Button>}
             <Radio.Button value="none">{t('session.agentNone')}</Radio.Button>
             {agents.map(row => <Radio.Button key={row.kind} value={row.kind} disabled={!row.interactive && !prompt.trim()}>{row.displayName}</Radio.Button>)}
           </Radio.Group>
