@@ -19,9 +19,10 @@
 
 /* 控制条：组内 6、组间 16，分组只靠间距不画线——换行之后竖分隔线会孤零零吊在行尾。
    一条工具条只有一种控件长相：全是 26 高的 pill，下拉也做成 pill 形。 */
-.tt-cbar { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; padding: 8px 10px 0; }
+.tt-cbar { display: flex; align-items: center; gap: var(--sp-2) var(--sp-3); flex-wrap: wrap; padding: 8px 10px 0; }
 .tt-cgrp { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
-.tt-cend { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; }
+.tt-cgrp.agents { gap: var(--sp-1); }
+.tt-cend { margin-left: auto; display: inline-flex; align-items: center; gap: var(--sp-2); }
 
 .tt-pill { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 11px;
   border-radius: var(--r-pill); border: 1px solid var(--border); background: rgba(177, 186, 196, .03);

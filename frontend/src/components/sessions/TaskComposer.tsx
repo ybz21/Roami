@@ -148,19 +148,11 @@ export const TaskComposer = forwardRef<TaskComposerHandle, {
   })()
 
   const goCreate = async () => {
-    if (!dir || creating || (!native && setup.blocked)) return
+    if (!dir || creating || setup.blocked) return
     if (!prompt.trim()) { message.error(t('session.promptOrNameRequired')); return }
-    if (!native && isGit && wtMode === 'existing' && !existing) { message.error(t('project.where.pickFirst')); return }
+    if (isGit && wtMode === 'existing' && !existing) { message.error(t('project.where.pickFirst')); return }
     try {
       setCreating(true)
-      if (native) {
-        const { session, onCurrentNode } = await nativeSession.create(taskNameFromPrompt(prompt), prompt, dir)
-        setPrompt('')
-        if (onCurrentNode) openTerm(session)
-        else message.info(t('modelSelection.createdOnOriginalNode'))
-        onCreated?.(session)
-        return
-      }
       const wantWt = isGit && wtMode === 'new'
       const adopt = isGit && wtMode === 'existing' ? pickedBranch(existing) : ''
       const sessionDir = (isGit && wtMode === 'existing' ? pickedWtPath(existing) : '') || dir
@@ -168,6 +160,19 @@ export const TaskComposer = forwardRef<TaskComposerHandle, {
       if (base.startsWith('remote:')) {
         const rest = base.slice('remote:'.length), sep = rest.indexOf(':')
         baseReq = { base: rest.slice(sep + 1), remote: rest.slice(0, sep) }
+      }
+      if (native) {
+        const wtReq = wantWt
+          ? { dir: sessionDir, ...baseReq }
+          : adopt
+            ? { dir: sessionDir, branch: adopt, existing: true }
+            : undefined
+        const { session, onCurrentNode } = await nativeSession.create(taskNameFromPrompt(prompt), prompt, sessionDir, wtReq)
+        setPrompt('')
+        if (onCurrentNode) openTerm(session)
+        else message.info(t('modelSelection.createdOnOriginalNode'))
+        onCreated?.(session)
+        return
       }
       const op = await submitLifecycle('create', {
         review: review.intent(prefs),
@@ -181,17 +186,17 @@ export const TaskComposer = forwardRef<TaskComposerHandle, {
   }
 
   return (
-    <div className="tt-composer prj-in" ref={composerRef} style={{ animationDelay: '60ms' }}>
-      {draftNotice}{!native && <RepositorySetup setup={setup} />}
+    <div className="tt-composer" ref={composerRef}>
+      {draftNotice}<RepositorySetup setup={setup} />
       <Input.TextArea ref={promptRef} value={prompt} onChange={(e) => setPrompt(e.target.value)} aria-label={t('project.taskPrompt')}
-        placeholder={t(phone || native ? 'project.taskPrompt' : isGit ? 'project.composerPlaceholder' : 'project.composerPlain')} autoSize={{ minRows: 2, maxRows: 6 }} variant="borderless"
+        placeholder={t(phone ? 'project.taskPrompt' : isGit ? 'project.composerPlaceholder' : 'project.composerPlain')} autoSize={{ minRows: 2, maxRows: 6 }} variant="borderless"
         onPaste={onPaste}
         onKeyDown={(e) => { if (!phone && e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void goCreate() } }} />
       <input ref={fileRef} type="file" accept="image/*" multiple style={{ display: 'none' }}
         onChange={(e) => { const fs = e.target.files ? Array.from(e.target.files) : []; e.target.value = ''; if (fs.length) void uploadImages(fs) }} />
-      {/* 控制条按「在哪干活 / 谁来干 / 动作」三组排，组内 6px、组间 16px，不画分隔线 */}
+      {/* 控制条按「在哪干活 / 谁来干 / 动作」三组排，组内 6px、组间 12px，不画分隔线 */}
       <div className="tt-cbar">
-        {isGit && !native && (
+        {isGit && (
           <span className="tt-cgrp where">
             <button type="button" className={`tt-pill${wtMode === 'new' ? ' on' : ''}`} aria-pressed={wtMode === 'new'} onClick={() => setWtMode('new')}><BranchIcon size={11} />{t('project.where.new')}</button>
             <button type="button" className={`tt-pill${wtMode === 'existing' ? ' on' : ''}`} aria-pressed={wtMode === 'existing'}
@@ -237,7 +242,7 @@ export const TaskComposer = forwardRef<TaskComposerHandle, {
             disabled={uploading} onClick={() => fileRef.current?.click()}>
             <PaperclipIcon size={13} />
           </button>
-          <Button type="primary" size="small" className="prj-go" loading={creating} disabled={!native && setup.blocked} onClick={goCreate}>{t('project.go')}</Button>
+          <Button type="primary" size="small" className="prj-go" loading={creating} disabled={setup.blocked} onClick={goCreate}>{t('project.go')}</Button>
         </span>
       </div>
       {reviewControls.row}

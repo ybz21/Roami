@@ -197,7 +197,7 @@ export function useProjectActions({ data, directory, workspace, runtime, isMobil
   const dialogs = <>
     {isMobile ? taskForm && <MobileSubPage title={taskFormTitle} dialogLabel={taskFormTitle} onBack={closeTaskForm} search={false}>
       <div className="tt-project-task-page">{taskForm}</div>
-    </MobileSubPage> : <Modal open={!!taskForm} footer={null} width={860} destroyOnClose onCancel={closeTaskForm} title={taskFormTitle}>
+    </MobileSubPage> : <Modal open={!!taskForm} footer={null} width={900} destroyOnClose onCancel={closeTaskForm} title={taskFormTitle}>
       {taskForm}
     </Modal>}
     {/* 建完立刻刷树：项目列表 15s 一轮、worktree 60s 一轮，不刷就得等 */}

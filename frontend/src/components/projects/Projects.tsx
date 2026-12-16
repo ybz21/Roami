@@ -1235,8 +1235,8 @@ function ProjectHome({ proj, allProjects, loaded, openTerm, closeTerm, refresh, 
         </div>
 
         {/* Composer（hero）：需求 ⏎ 开干——抽成 TaskComposer，项目行「+」/ ⌘N 的弹窗用同一份 */}
-        <div ref={composerRef} className="prj-task-composer">
-          <TaskComposer ref={composerApi} dir={dir} projectId={proj.key} isGit={isGit} openTerm={openTerm} onCreated={() => refresh()} />
+        <div ref={composerRef} className="prj-task-composer prj-in" style={{ animationDelay: '60ms' }}>
+          <TaskComposer ref={composerApi} dir={dir} projectId={proj.key} isGit={isGit} allowNative openTerm={openTerm} onCreated={() => refresh()} />
         </div>
 
         {/* Tabs：任务 | Worktree | 编队 | 活动（非 git 只有任务）。同样 sticky，贴在项目头下面 */}
