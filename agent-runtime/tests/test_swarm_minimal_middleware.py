@@ -1279,3 +1279,44 @@ async def test_swarm_member_first_turn_chat_wakeup_skips_heavy_boilerplate(
         "# Roami 本机能力",
     ):
         assert boilerplate not in launched[0]["prompt"]
+
+
+async def test_dead_session_member_auto_detaches_and_rebuilds_on_chat_mention(minimal_swarm, store):
+    runtime, created = minimal_swarm
+    sid = created["id"]
+    member = await register_member(runtime, sid, "B站维护", executor="claude", duty="B站内容运营")
+    old_task_id, old_run_id = await _setup_running_member(
+        runtime, store, created, "B站维护", key="bili-dead-session"
+    )
+    dead_result = {
+        "state": "failed",
+        "summary": "SESSION_TARGET_NOT_FOUND",
+        "executionStarted": False,
+        "inputStopped": True,
+        "outcomeKnown": True,
+    }
+    await store.call(
+        lambda db: (
+            db.execute("UPDATE tasks SET state='failed' WHERE id=?", (old_task_id,)),
+            db.execute(
+                "UPDATE task_attempts SET state='failed',result_json=? WHERE id=?",
+                (json.dumps(dead_result), old_run_id),
+            ),
+        ),
+        write=True,
+    )
+
+    res = await runtime.swarms.send(
+        "alice", sid, {"commandKey": "bili-revive-1", "text": "@B站维护 帮看看今天的视频数据"}
+    )
+    assert res["kind"] == "assigned"
+    assert res["memberId"] == member["id"]
+    work = await store.call(
+        lambda db: row(
+            db,
+            "SELECT task_id,execution_generation FROM swarm_work_items WHERE swarm_id=? AND member_name='B站维护'",
+            (sid,),
+        )
+    )
+    assert work["task_id"] is None
+    assert work["execution_generation"] == 2

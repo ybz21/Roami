@@ -39,6 +39,7 @@ from roami_agent.storage.swarm_state_machine import (
 from roami_agent.storage.transcript_repository import owned
 
 CHAT_MEMBER_ACCEPTANCE = "Respond clearly to the message and share verifiable outputs in the group."
+DEAD_SESSION_FAILURE_CODES = frozenset({"SESSION_TARGET_NOT_FOUND", "TASK_SESSION_CLOSED"})
 
 
 class SwarmPlans:
@@ -2052,6 +2053,21 @@ class SwarmPlans:
                 (task["id"], task["revision"]),
             )
             result = json.loads(run["result_json"]) if run and run["result_json"] else {}
+            if (
+                task["state"] == "failed"
+                and str(result.get("summary") or "").strip() in DEAD_SESSION_FAILURE_CODES
+                and result.get("outcomeKnown") is not False
+                and result.get("inputStopped") is not False
+            ):
+                work, _ = SwarmPlans._assign_member_work_in_transaction(
+                    db, team, member, text, detach_closed_task=True
+                )
+                return {
+                    "memberId": member["id"],
+                    "workId": work["id"],
+                    "taskId": None,
+                    "action": "assigned",
+                }
             if (
                 result.get("outcomeKnown") is False
                 or result.get("inputStopped") is False
