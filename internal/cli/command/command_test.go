@@ -330,6 +330,13 @@ func TestDispatcherRunEntrypoints(t *testing.T) {
 
 	t.Run("help switch branches", func(t *testing.T) {
 		withArgv0(t, "roami")
+		// Stub adb in PATH so CI runners without Android SDK tools still exercise the adb help branch.
+		stubBin := t.TempDir()
+		adbStub := filepath.Join(stubBin, "adb")
+		if err := os.WriteFile(adbStub, []byte("#!/bin/sh\necho 'adb stub help'\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", stubBin+string(os.PathListSeparator)+os.Getenv("PATH"))
 		// Using "-h <topic>" bypasses ShowHelp and exercises Run's switch word/rest[0] directly.
 		topics := []string{"session", "swarm", "chrome", "adb", "speech", "agent", "project", "auth", "db", "server", "other"}
 		for _, topic := range topics {
