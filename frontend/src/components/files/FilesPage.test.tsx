@@ -47,7 +47,10 @@ it('opens a file with MiniMax Code through scoped session creation', async () =>
 })
 
 it('opens a file with Roami through native session creation', async () => {
-  vi.mocked(api).mockResolvedValue({ data: { session: 'roami:file-session' } })
+  vi.mocked(api).mockImplementation(async (method, path) => {
+    if (method === 'GET' && path === '/agent/capabilities') return { data: { executionGuide: 'guide', content: 'caps' } }
+    return { data: { session: 'roami:file-session' } }
+  })
   const openTerm = vi.fn()
   render(<WorkspaceStateProvider><I18nProvider><AntApp><FilesPage openTerm={openTerm} /></AntApp></I18nProvider></WorkspaceStateProvider>)
 
@@ -56,6 +59,7 @@ it('opens a file with Roami through native session creation', async () => {
   expect(api).toHaveBeenCalledWith('POST', '/agent/native-sessions', expect.objectContaining({
     directory: '/project',
     task: expect.stringContaining('/project/notes.md'),
+    startupPrompt: expect.stringContaining('roami session rename {{SESSION}}'),
   }))
 })
 
@@ -77,18 +81,5 @@ it('opens a file with Antigravity CLI through scoped session creation', async ()
         task: expect.stringContaining('/project/notes.md'),
       }),
     }),
-  }))
-})
-
-it('opens a file with Roami through native session creation', async () => {
-  vi.mocked(api).mockResolvedValue({ data: { session: 'roami:file-session' } })
-  const openTerm = vi.fn()
-  render(<WorkspaceStateProvider><I18nProvider><AntApp><FilesPage openTerm={openTerm} /></AntApp></I18nProvider></WorkspaceStateProvider>)
-
-  fireEvent.click(screen.getByRole('button', { name: 'Open in Roami' }))
-  await waitFor(() => expect(openTerm).toHaveBeenCalledWith('roami:file-session'))
-  expect(api).toHaveBeenCalledWith('POST', '/agent/native-sessions', expect.objectContaining({
-    directory: '/project',
-    task: expect.stringContaining('/project/notes.md'),
   }))
 })

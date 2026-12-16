@@ -29,6 +29,15 @@ from roami_agent.storage.transcript_repository import message, owned
 STABLE = {"succeeded", "failed", "cancelled", "interrupted", "waiting_user"}
 
 
+def compose_startup_prompt(text: str, startup_prompt: str) -> str:
+    prompt = startup_prompt.strip()
+    if not prompt:
+        return text
+    if "{{TASK}}" in prompt:
+        return prompt.replace("{{TASK}}", text, 1)
+    return f"{text}\n\n{prompt}" if text.strip() else prompt
+
+
 class TaskRevisions:
     def __init__(self, database):
         self.db = database
@@ -259,6 +268,16 @@ class TaskRevisions:
                 if intent["goal"].strip()
                 else text_for_execution
             )
+            pending_startup = (
+                intent.get("pendingStartupPrompt")
+                if not private_member_id and isinstance(intent.get("pendingStartupPrompt"), str)
+                else ""
+            )
+            user_message_text = (
+                compose_startup_prompt(text_for_execution, pending_startup)
+                if pending_startup
+                else text_for_execution
+            )
             # A private instruction is durable in the steer job and member post.
             # The task keeps its original authorization anchor in Main.
             mid = (
@@ -270,7 +289,7 @@ class TaskRevisions:
                     task["origin_branch_id"],
                     "user",
                     {
-                        "text": text_for_execution,
+                        "text": user_message_text,
                         "displayText": text_for_execution,
                         "taskSteer": task_id,
                         "operationId": operation,
@@ -582,6 +601,7 @@ class TaskRevisions:
                         )
                     ),
                 )
+                intent.pop("pendingStartupPrompt", None)
                 if intent["target"]["kind"] == "new_project":
                     intent.setdefault("provisionLaunchId", run["launch_id"])
                 target = json.loads(task["target_json"]) if task["target_json"] else {}

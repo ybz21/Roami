@@ -176,6 +176,8 @@ def model_entries(messages, projection=LITERAL_CONTENT):
         if m["status"] != "completed" or m["role"] not in {"user", "assistant", "tool"}:
             continue
         content = json.loads(m["content_json"])
+        if content.get("hidden"):
+            continue
         entry = {
             "role": m["role"],
             "content": projection.human_text(content)

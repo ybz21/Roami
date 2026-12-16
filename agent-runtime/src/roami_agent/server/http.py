@@ -773,6 +773,7 @@ def create_app(
             record_intent=False,
             standalone=True,
             title=body.title or None,
+            startup_prompt=body.startupPrompt,
         )
         detail = await runtime.tasks.get(owner, task["id"])
         native = detail["task"]["nativeSession"]

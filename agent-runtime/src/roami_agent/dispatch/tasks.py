@@ -8,7 +8,7 @@ from roami_agent.conversation.activity_events import activity_event as event
 from roami_agent.conversation.activity_payloads import activity_payload
 from roami_agent.dispatch.navigation_recovery import stopped_navigation
 from roami_agent.dispatch.task_cancellation import request_task_cancellation
-from roami_agent.dispatch.task_revisions import TaskRevisions
+from roami_agent.dispatch.task_revisions import TaskRevisions, compose_startup_prompt
 from roami_agent.dispatch.task_sessions import session_closure
 from roami_agent.executors.task_directory import automatic_task_directory
 from roami_agent.protocol.errors import DomainError
@@ -90,6 +90,7 @@ class Tasks:
         member_instance_id=None,
         resolve_member_instance=None,
         standalone=False,
+        startup_prompt="",
     ):
         idle_standalone = standalone and not goal.strip()
         if (
@@ -97,6 +98,9 @@ class Tasks:
             or len(key) > 200
             or (not goal.strip() and not standalone)
             or not is_executor(executor)
+            or not isinstance(startup_prompt, str)
+            or len(startup_prompt) > 100_000
+            or (startup_prompt and not standalone)
         ):
             raise DomainError("INVALID_TASK")
         if standalone and (
@@ -193,6 +197,8 @@ class Tasks:
             spec["title"] = title
         if standalone:
             spec["standalone"] = True
+        if startup_prompt:
+            spec["startupPrompt"] = startup_prompt
         if routing_decision is not None:
             spec["routingDecision"] = routing_decision
         if source_turn_id or source_assistant_message_id:
@@ -235,6 +241,7 @@ class Tasks:
                 stored_spec = json.loads(task["intent_json"])
                 stored_spec = dict(stored_spec.get("initialIntent", stored_spec))
                 stored_spec.pop("parentTaskRevision", None)
+                stored_spec.pop("pendingStartupPrompt", None)
                 owner_matches = (
                     task["owner_id"] == owner
                     if standalone
@@ -518,7 +525,30 @@ class Tasks:
             if executor == "native":
                 if standalone:
                     child, branch_id = standalone_child, standalone_branch
-                    register_native_session(db, tid, child, branch_id)
+                    session = register_native_session(db, tid, child, branch_id)
+                    resolved_startup = startup_prompt.replace(
+                        "{{SESSION}}", "roami:" + session["id"]
+                    ).strip()
+                    if resolved_startup:
+                        if idle_standalone:
+                            task_spec["pendingStartupPrompt"] = resolved_startup
+                            db.execute(
+                                "UPDATE tasks SET intent_json=? WHERE id=?",
+                                (encoded(task_spec), tid),
+                            )
+                        else:
+                            db.execute(
+                                "UPDATE messages SET content_json=? WHERE id=?",
+                                (
+                                    encoded(
+                                        {
+                                            "text": compose_startup_prompt(goal, resolved_startup),
+                                            "displayText": goal,
+                                        }
+                                    ),
+                                    origin["id"],
+                                ),
+                            )
                     db.execute("UPDATE messages SET status='completed' WHERE id=?", (origin["id"],))
                 else:
                     if instance_id:

@@ -130,7 +130,13 @@ export function useProjectActions({ data, directory, workspace, runtime, isMobil
     try {
       if (kind === 'native') {
         const label = dir.split('/').filter(Boolean).pop() || 'Roami'
-        const { session, onCurrentNode } = await createNativeSession(label, '', dir)
+        const matchedTask = tree.projects.flatMap(project => project.tasks).find(task => task.path === dir)
+        const where = matchedTask?.branch
+          ? { kind: 'repo' as const, path: dir, branch: matchedTask.branch }
+          : dir
+            ? { kind: 'plain' as const, path: dir }
+            : undefined
+        const { session, onCurrentNode } = await createNativeSession(label, '', dir, { t, where })
         if (onCurrentNode) openTerm(session, key)
         else antMessage.info(t('modelSelection.createdOnOriginalNode'))
         return

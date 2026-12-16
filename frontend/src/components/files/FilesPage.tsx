@@ -48,7 +48,10 @@ function FilesPageContent({ openTerm }: { openTerm: (name: string) => void }) {
     const dir = pathDirname(file)
     try {
       if (kind === 'native') {
-        const { session, onCurrentNode } = await createNativeSession(base, t('file.agentPrompt', { path: file }), dir)
+        const { session, onCurrentNode } = await createNativeSession(base, t('file.agentPrompt', { path: file }), dir, {
+          t,
+          where: { kind: 'plain', path: dir },
+        })
         if (onCurrentNode) openTerm(session)
         else message.info(t('modelSelection.createdOnOriginalNode'))
         return

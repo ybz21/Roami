@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -139,4 +141,34 @@ func nativeSessionNewRequested(args []string) bool {
 		}
 	}
 	return false
+}
+
+func nativeSessionRenameRequested(args []string) bool {
+	if len(args) < 3 || args[0] != "rename" || isHelpInvocation("rename", args[1:]) {
+		return false
+	}
+	return strings.HasPrefix(args[1], "roami:")
+}
+
+func runNativeSessionRename(args []string, errOut io.Writer) int {
+	if len(args) < 2 {
+		fmt.Fprintln(errOut, "usage: roami session rename roami:<id> <name>")
+		return 2
+	}
+	id := strings.TrimSpace(strings.TrimPrefix(args[0], "roami:"))
+	name := strings.TrimSpace(strings.Join(args[1:], " "))
+	if id == "" || name == "" {
+		fmt.Fprintln(errOut, "usage: roami session rename roami:<id> <name>")
+		return 2
+	}
+	paths, err := agentruntime.Resolve("", "")
+	if err != nil {
+		fmt.Fprintln(errOut, err)
+		return 1
+	}
+	if _, err := daemon.Request(paths.Socket, "PATCH", "/v1/native-sessions/"+url.PathEscape(id), map[string]string{"name": name}); err != nil {
+		fmt.Fprintln(errOut, err)
+		return 1
+	}
+	return 0
 }

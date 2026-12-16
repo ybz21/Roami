@@ -54,7 +54,16 @@ describe('开任务 · 「已有」选择器', () => {
       if (u.includes('/git/worktrees')) return jsonResponse({ data: WORKTREES })
       if (u.endsWith('/git/worktree')) {
         const req = JSON.parse(String((init as RequestInit)?.body || '{}'))
-        return jsonResponse({ data: { path: `${req.dir}/.worktrees/${req.branch || 'new-wt'}` } })
+        return jsonResponse({
+          data: {
+            path: `${req.dir}/.worktrees/${req.branch || 'new-wt'}`,
+            branch: req.branch || 'task-placeholder',
+            base: req.base || 'main',
+          },
+        })
+      }
+      if (u.endsWith('/agent/capabilities')) {
+        return jsonResponse({ data: { executionGuide: '执行规范 {{FILE_BASE}}', content: '平台能力说明' } })
       }
       if (u.includes('/git/branches')) return jsonResponse({ data: BRANCHES })
       if (u.endsWith('/session-lifecycle/operations')) {
@@ -154,8 +163,13 @@ describe('开任务 · 「已有」选择器', () => {
     await waitFor(() => expect(openTerm).toHaveBeenCalledWith('native:session-1'))
     expect(body('/git/worktree')).toEqual([{ dir: '/other-project' }])
     expect(body('/agent/native-sessions')).toEqual([expect.objectContaining({
-      task: '检查项目选择', directory: '/other-project/.worktrees/new-wt',
+      task: '检查项目选择',
+      directory: '/other-project/.worktrees/new-wt',
+      startupPrompt: expect.stringContaining('git branch -m'),
     })])
+    expect(body('/agent/native-sessions')[0].startupPrompt).toContain('{{TASK}}')
+    expect(body('/agent/native-sessions')[0].startupPrompt).toContain('roami session rename {{SESSION}}')
+    expect(body('/agent/native-sessions')[0].startupPrompt).toContain('平台能力说明')
     expect(body('/agent/native-sessions')[0].model).toBeUndefined()
     expect(body('/session-lifecycle/operations')).toHaveLength(0)
   })
@@ -173,7 +187,11 @@ describe('开任务 · 「已有」选择器', () => {
 
     await waitFor(() => expect(openTerm).toHaveBeenCalledTimes(1))
     expect(body('/git/worktree')).toHaveLength(0)
-    expect(body('/agent/native-sessions')[0]).toMatchObject({ directory: '/repo/.worktrees/a' })
+    expect(body('/agent/native-sessions')[0]).toMatchObject({
+      directory: '/repo/.worktrees/a',
+      startupPrompt: expect.stringContaining('feat/a'),
+    })
+    expect(body('/agent/native-sessions')[0].startupPrompt).toContain('roami session rename {{SESSION}}')
 
     fireEvent.change(screen.getByRole('textbox', { name: '描述任务' }), { target: { value: '收养分支跑 Roami' } })
     fireEvent.click(await screen.findByLabelText('选一个工作区，或一条分支'))
@@ -182,6 +200,10 @@ describe('开任务 · 「已有」选择器', () => {
 
     await waitFor(() => expect(openTerm).toHaveBeenCalledTimes(2))
     expect(body('/git/worktree')).toEqual([{ dir: '/repo', branch: 'feat/old', existing: true }])
-    expect(body('/agent/native-sessions')[1]).toMatchObject({ directory: '/repo/.worktrees/feat/old' })
+    expect(body('/agent/native-sessions')[1]).toMatchObject({
+      directory: '/repo/.worktrees/feat/old',
+      startupPrompt: expect.stringContaining('别改名'),
+    })
+    expect(body('/agent/native-sessions')[1].startupPrompt).toContain('roami session rename {{SESSION}}')
   })
 })
