@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ybz21/Roami/internal/envcfg"
 	"github.com/ybz21/Roami/internal/storage"
 )
 
@@ -31,14 +32,13 @@ func NewReadOnly() Runtime { return newRuntime(false) }
 
 func newRuntime(migrate bool) Runtime {
 	BridgeEnvAliases() // ROAMI_* 与 ROAM_* 互为别名（改名前写好的脚本继续有效）
-	home, _ := os.UserHomeDir()
 	// Roami 主目录 ~/.roami（数据/配置根）。优先 ROAMI_HOME，兼容旧 ROAM_HOME / TTMUX_HOME。
-	homeDir := envOr("ROAMI_HOME", envOr("ROAM_HOME", envOr("TTMUX_HOME", filepath.Join(home, ".roami"))))
+	homeDir := envcfg.HomeDir()
 	if migrate {
 		MigrateLegacyHome(homeDir)
 	}
-	// 运行时数据默认与主目录同根；可用 ROAM_DATA 覆盖（兼容旧 TTMUX_DATA）。
-	dataDir := envOr("ROAMI_DATA", envOr("ROAM_DATA", envOr("TTMUX_DATA", homeDir)))
+	// 运行时数据默认与主目录同根；可用 ROAMI_DATA/ROAMI_DATA_DIR/ROAM_DATA/TTMUX_DATA 覆盖。
+	dataDir := envcfg.DataDir(homeDir)
 	if paths, e := storage.ResolvePaths(homeDir, dataDir); e == nil {
 		homeDir, dataDir = paths.Home, paths.Data
 	}
@@ -60,10 +60,8 @@ func newRuntime(migrate bool) Runtime {
 //
 // 幂等：目标已存在即跳过。设置了任一自定义路径（ROAMI_/ROAM_/TTMUX_ 的 HOME/DATA）时不迁移。
 func MigrateLegacyHome(roamHome string) {
-	for _, k := range []string{"ROAMI_HOME", "ROAM_HOME", "TTMUX_HOME", "ROAMI_DATA", "ROAM_DATA", "TTMUX_DATA"} {
-		if os.Getenv(k) != "" {
-			return
-		}
+	if envcfg.First(envcfg.KeyHome, "ROAM_HOME", "TTMUX_HOME", envcfg.KeyData, envcfg.KeyDataDir, "ROAM_DATA", "TTMUX_DATA") != "" {
+		return
 	}
 	if _, err := os.Stat(roamHome); err == nil {
 		return // 已迁移
@@ -122,7 +120,7 @@ func SanitizeLabel(label string) string {
 
 // EnvValue 读一个全局配置项：**进程环境变量优先**，然后才是 env 文件。
 func (r Runtime) EnvValue(key string) string {
-	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+	if v := strings.TrimSpace(envcfg.String(key, "")); v != "" {
 		return v
 	}
 	for _, line := range r.EnvPairs() {
@@ -259,11 +257,4 @@ func (r Runtime) GroupSessions(group string) ([]string, error) {
 		}
 	}
 	return sessions, nil
-}
-
-func envOr(key, fallback string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return fallback
 }

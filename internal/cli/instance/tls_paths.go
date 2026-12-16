@@ -2,13 +2,14 @@ package instance
 
 import (
 	"cmp"
-	"os"
 	"path/filepath"
+
+	"github.com/ybz21/Roami/internal/envcfg"
 )
 
 func TLSCertPath(explicit string) string {
 	return cmp.Or(explicit,
-		os.Getenv("ROAM_WEB_TLS_CERT"), os.Getenv("ROAMI_WEB_TLS_CERT"), os.Getenv("TTMUX_WEB_TLS_CERT"),
+		envcfg.First("ROAMI_WEB_TLS_CERT", "ROAM_WEB_TLS_CERT", "TTMUX_WEB_TLS_CERT"),
 		filepath.Join(DataDir(), "tls", "cert.pem"))
 }
 
