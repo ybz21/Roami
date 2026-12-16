@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"strings"
 	"sync"
@@ -342,6 +343,9 @@ func writePolicyError(c *gin.Context, err error) {
 		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": gin.H{"code": "UPLOAD_TOO_LARGE", "message": err.Error()}})
 	case errors.Is(err, sdk.ErrWorkspaceNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "WORKSPACE_NOT_FOUND", "message": err.Error()}})
+	case errors.Is(err, sdk.ErrStoragePersistence):
+		log.Printf("sdk api: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "STORAGE_ERROR", "message": "failed to persist workspace state"}})
 	default:
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_REQUEST", "message": err.Error()}})
 	}

@@ -42,7 +42,15 @@ type Catalog struct {
 }
 
 func ResolvePaths(home, data string) (Paths, error) {
-	defaultHome := envcfg.HomeDir()
+	defaultHome := envcfg.First(envcfg.KeyHome, "ROAM_HOME", "TTMUX_HOME")
+	var userHomeErr error
+	if defaultHome == "" {
+		if userHome, err := os.UserHomeDir(); err == nil {
+			defaultHome = filepath.Join(userHome, ".roami")
+		} else {
+			userHomeErr = err
+		}
+	}
 	// Stores handed an explicit instance root must not inherit another instance's overrides.
 	if home != "" && home == data {
 		var l Layout
@@ -50,7 +58,7 @@ func ResolvePaths(home, data string) (Paths, error) {
 			home = l.Paths.Home
 		}
 	}
-	explicitInstance := home != "" && filepath.Clean(home) != filepath.Clean(defaultHome)
+	explicitInstance := home != "" && (defaultHome == "" || filepath.Clean(home) != filepath.Clean(defaultHome))
 	envVal := func(resolve func() string) string {
 		if explicitInstance {
 			return ""
@@ -59,8 +67,8 @@ func ResolvePaths(home, data string) (Paths, error) {
 	}
 
 	if home == "" {
-		if _, e := os.UserHomeDir(); e != nil {
-			return Paths{}, e
+		if defaultHome == "" {
+			return Paths{}, userHomeErr
 		}
 		home = defaultHome
 	}

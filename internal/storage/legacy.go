@@ -412,8 +412,9 @@ func copySwarmDetail(tx *sql.Tx, dbPath, swarmID string, rep *Report) error {
 				for i := range vals {
 					ptrs[i] = &vals[i]
 				}
-				if rows.Scan(ptrs...) != nil {
-					continue
+				if err := rows.Scan(ptrs...); err != nil {
+					rows.Close()
+					return err
 				}
 				res, err := tx.Exec(ins, append([]any{swarmID}, vals...)...)
 				if err != nil {
@@ -429,6 +430,10 @@ func copySwarmDetail(tx *sql.Tx, dbPath, swarmID string, rep *Report) error {
 					rep.Members++
 				}
 			}
+			if err := rows.Err(); err != nil {
+				rows.Close()
+				return err
+			}
 			rows.Close()
 		}
 	}
@@ -442,8 +447,8 @@ func copySwarmDetail(tx *sql.Tx, dbPath, swarmID string, rep *Report) error {
 		defer rows.Close()
 		for rows.Next() {
 			var cid, title, descr, assignee, col, deps, created, updated string
-			if rows.Scan(&cid, &title, &descr, &assignee, &col, &deps, &created, &updated) != nil {
-				continue
+			if err := rows.Scan(&cid, &title, &descr, &assignee, &col, &deps, &created, &updated); err != nil {
+				return err
 			}
 			res, err := tx.Exec(`INSERT OR IGNORE INTO swarm_cards
 				(swarm_id,id,title,descr,assignee,col,deps,created,updated)
@@ -459,6 +464,9 @@ func copySwarmDetail(tx *sql.Tx, dbPath, swarmID string, rep *Report) error {
 			if n > 0 {
 				rep.Cards++
 			}
+		}
+		if err := rows.Err(); err != nil {
+			return err
 		}
 	}
 	return nil

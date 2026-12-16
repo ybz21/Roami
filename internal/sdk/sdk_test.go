@@ -1,6 +1,7 @@
 package sdk
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -242,16 +243,51 @@ func TestWorkspaceStorePropagatesPersistenceErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	ws := NewWorkspaceStoreWithDB(dataDir, db)
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
 	owner := Principal{AppID: "app", TenantID: "tenant", UserID: "user"}
-	_, err = ws.CreateForOwner(owner, WorkspaceRequest{Mode: "managed"}, Policy{
+	existing, err := ws.CreateForOwner(owner, WorkspaceRequest{Mode: "managed"}, Policy{
 		AllowCreateEphemeral: true,
 		MaxUploadBytes:       1 << 20,
 	})
-	if err == nil || !strings.Contains(err.Error(), "persist workspace") {
-		t.Fatalf("expected persist workspace error when DB is closed, got %v", err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = ws.CreateForOwner(owner, WorkspaceRequest{
+		Mode: "managed",
+		Files: []VirtualFileEntry{
+			{Path: "hello.txt", Content: "world"},
+		},
+		Folders: []FolderMount{
+			{
+				Alias: "ctx",
+				Type:  "virtual",
+				Files: []VirtualFileEntry{{Path: "note.txt", Content: "note"}},
+			},
+		},
+	}, Policy{
+		AllowCreateEphemeral: true,
+		MaxUploadBytes:       1 << 20,
+	})
+	if err == nil || !errors.Is(err, ErrStoragePersistence) || !strings.Contains(err.Error(), "persist workspace") {
+		t.Fatalf("expected ErrStoragePersistence when DB is closed, got %v", err)
+	}
+	managedEntries, err := os.ReadDir(owner.ManagedWorkspacesDir(dataDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(managedEntries) != 1 || managedEntries[0].Name() != existing.ID {
+		t.Fatalf("expected failed create to clean up orphan managed dir, got %v", managedEntries)
+	}
+	if virtualEntries, err := os.ReadDir(filepath.Join(dataDir, "sdk-workspaces")); err == nil && len(virtualEntries) != 0 {
+		t.Fatalf("expected failed create to clean up orphan virtual mount dir, got %v", virtualEntries)
+	}
+
+	_, err = ws.PutFilesForOwner(owner, existing.ID, []VirtualFileEntry{{Path: "a.txt", Content: "abc"}}, 1<<20)
+	if err == nil || !errors.Is(err, ErrStoragePersistence) {
+		t.Fatalf("expected PutFilesForOwner to return ErrStoragePersistence, got %v", err)
 	}
 }
 

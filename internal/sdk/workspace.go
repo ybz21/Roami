@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -14,8 +15,9 @@ import (
 )
 
 var (
-	ErrWorkspaceNotFound = errors.New("WORKSPACE_NOT_FOUND")
-	ErrReadOnlyWorkspace = errors.New("WORKSPACE_READ_ONLY")
+	ErrWorkspaceNotFound  = errors.New("WORKSPACE_NOT_FOUND")
+	ErrReadOnlyWorkspace  = errors.New("WORKSPACE_READ_ONLY")
+	ErrStoragePersistence = errors.New("STORAGE_PERSISTENCE_FAILED")
 )
 
 // WorkspaceRequest describes how to establish an SDK session's working directory and mounted folders.
@@ -106,6 +108,16 @@ func (s *WorkspaceStore) CreateForOwner(owner Principal, req WorkspaceRequest, p
 		CreatedAt: time.Now().UTC(),
 		Folders:   make([]FolderMount, 0, len(req.Folders)),
 	}
+	var cleanupDirs []string
+	committed := false
+	defer func() {
+		if committed {
+			return
+		}
+		for _, dir := range cleanupDirs {
+			_ = os.RemoveAll(dir)
+		}
+	}()
 
 	switch mode {
 	case "path":
@@ -134,9 +146,9 @@ func (s *WorkspaceStore) CreateForOwner(owner Principal, req WorkspaceRequest, p
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return nil, err
 		}
+		cleanupDirs = append(cleanupDirs, filepath.Dir(dir))
 		written, err := writeVirtualFiles(dir, req.Files, policy.MaxUploadBytes)
 		if err != nil {
-			_ = os.RemoveAll(filepath.Dir(dir))
 			return nil, err
 		}
 		rec.Workdir = dir
@@ -163,6 +175,7 @@ func (s *WorkspaceStore) CreateForOwner(owner Principal, req WorkspaceRequest, p
 	}
 
 	// Materialize or validate mounted context folders.
+	virtualRootAdded := false
 	for idx, f := range req.Folders {
 		alias := strings.TrimSpace(f.Alias)
 		if alias == "" {
@@ -198,9 +211,14 @@ func (s *WorkspaceStore) CreateForOwner(owner Principal, req WorkspaceRequest, p
 			}
 			mount.RealDir = resolved
 		case "virtual":
-			mountDir := filepath.Join(s.dataDir, "sdk-workspaces", wsID, "mounts", alias)
+			wsMountRoot := filepath.Join(s.dataDir, "sdk-workspaces", wsID)
+			mountDir := filepath.Join(wsMountRoot, "mounts", alias)
 			if err := os.MkdirAll(mountDir, 0o700); err != nil {
 				return nil, err
+			}
+			if !virtualRootAdded {
+				cleanupDirs = append(cleanupDirs, wsMountRoot)
+				virtualRootAdded = true
 			}
 			written, err := writeVirtualFiles(mountDir, f.Files, policy.MaxUploadBytes-rec.TotalBytes)
 			if err != nil {
@@ -216,12 +234,13 @@ func (s *WorkspaceStore) CreateForOwner(owner Principal, req WorkspaceRequest, p
 
 	if s.db != nil {
 		if err := s.db.SaveWorkspace(owner, rec); err != nil {
-			return nil, fmt.Errorf("persist workspace %s: %w", wsID, err)
+			return nil, fmt.Errorf("%w: persist workspace %s: %w", ErrStoragePersistence, wsID, err)
 		}
 	}
 	s.mu.Lock()
 	s.records[wsID] = rec
 	s.mu.Unlock()
+	committed = true
 	return rec, nil
 }
 
@@ -245,6 +264,9 @@ func (s *WorkspaceStore) GetForOwner(owner Principal, id string) (*WorkspaceReco
 	}
 	if s.db != nil {
 		loaded, err := s.db.GetWorkspace(owner, id)
+		if err != nil && !errors.Is(err, ErrWorkspaceNotFound) {
+			log.Printf("sdk workspace: load %s: %v", id, err)
+		}
 		if err == nil && loaded != nil {
 			s.mu.Lock()
 			s.records[id] = loaded
@@ -349,7 +371,7 @@ func (s *WorkspaceStore) PutFilesForOwner(owner Principal, id string, files []Vi
 	cached.TotalBytes += written
 	if s.db != nil {
 		if err := s.db.SaveWorkspace(owner, cached); err != nil {
-			return written, fmt.Errorf("persist workspace %s: %w", id, err)
+			return written, fmt.Errorf("%w: persist workspace %s: %w", ErrStoragePersistence, id, err)
 		}
 	}
 	return written, nil
