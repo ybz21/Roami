@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>多形态发版打包方案 · 产品与体验设计</title>
+  <link rel="stylesheet" href="design.css">
+</head>
+<body>
+  <header class="tt-pagehead">
+    <nav aria-label="设计文档">
+      <a href="index.html">设计总览</a>
+      <a href="product.html" aria-current="page">产品与体验设计</a>
+      <a href="tech.html">技术实现设计</a>
+    </nav>
+  </header>
+  <main>
+    <article>
+      <h1>产品与体验设计</h1>
+      <p class="lead">面向四类真实部署场景（服务器/容器、Debian/Ubuntu 开发机、Mac 笔记本、Windows 开发机），定义每种形态的安装、首启、日常管理、升级与卸载体验，并明确未签名阶段的透明引导。</p>
+
+      <section aria-labelledby="personas">
+        <h2 id="personas">场景与选型矩阵</h2>
+        <div class="grid-4">
+          <div class="card">
+            <h3>1. 二进制 + 启动脚本</h3>
+            <p><span class="tag ok">最通用 / 免 root</span></p>
+            <p>适合非 Debian 系 Linux（Arch、Fedora、Alpine 之外的 glibc 发行版）、受限容器、内网离线机，以及不想改系统目录、希望整包拷走的高级用户。</p>
+          </div>
+          <div class="card">
+            <h3>2. Linux <code>.deb</code></h3>
+            <p><span class="tag accent">Ubuntu / Debian 主力</span></p>
+            <p>适合 Ubuntu / Debian / WSL2 桌面与云服务器。一次 <code>apt install</code> 搞定命令 PATH、systemd 常驻与桌面图标，用系统包管理器统一审计与卸载。</p>
+          </div>
+          <div class="card">
+            <h3>3. macOS <code>.dmg</code></h3>
+            <p><span class="tag accent">Mac 零终端上手</span></p>
+            <p>适合日常使用 MacBook / Mac Studio 的开发者。拖进「应用程序」双击即出现菜单栏图标，无需记命令行或手写 <code>launchctl</code>。</p>
+          </div>
+          <div class="card">
+            <h3>4. Windows <code>.msi</code></h3>
+            <p><span class="tag warn">Windows 桌面原生</span></p>
+            <p>适合 Windows 10/11 开发者。标准安装向导，免 UAC 安装到当前用户目录，自动配置 PATH、开始菜单与登录自启，支持「应用和功能」一键卸载。</p>
+          </div>
+        </div>
+      </section>
+
+      <section aria-labelledby="portable">
+        <h2 id="portable">形态 1：二进制 + 启动脚本体验</h2>
+        <p>现有 <code>start.sh</code> 强依赖源码仓库（检查 <code>go.mod</code>、<code>frontend/</code>、<code>backend/roami-web</code>），无法直接给发版用户用。发版包内的便携启动脚本是完全自包含的运行管理器。</p>
+        <h3>Linux / macOS 用户路径</h3>
+        <pre>mkdir -p ~/roami &amp;&amp; tar -xzf roami-linux-amd64.tar.gz -C ~/roami
+cd ~/roami
+./start.sh              # 首次自动离线初始化 runtime/.venv，随后后台启动并打印本机与局域网地址
+./start.sh status       # 查看运行状态、PID、端口、访问地址与 Agent 状态
+./start.sh logs         # 跟踪运行日志
+./start.sh fg           # 前台运行（容器 / 调试场景）
+./start.sh stop         # 优雅排空并停止（保留独立 roami-term 会话）
+./start.sh install-cli  # 可选：软链 roami / roami-term 到 ~/.local/bin</pre>
+        <h3>Windows 便携包（<code>roami-windows-amd64.zip</code>）用户路径</h3>
+        <pre># 解压到任意目录（例如 D:\Tools\Roami）后：
+.\start.cmd             # 双击或命令行直接启动（内部调用 PowerShell start.ps1）
+.\start.ps1 status      # 查看服务状态与访问地址
+.\start.ps1 stop        # 停止后台服务
+.\start.ps1 fg          # 前台调试运行</pre>
+        <div class="callout">
+          <strong>首启等待体验：</strong>首次运行离线创建 <code>.venv</code> 约需 5–15 秒。启动脚本必须输出清晰的分步提示（「校验运行包 → 准备离线 Python 环境 → 启动 Roami 控制台 → 就绪：https://...」），并写入版本标记文件，后续重启跳过环境构建，1 秒内拉起。
+        </div>
+      </section>
+
+      <section aria-labelledby="deb">
+        <h2 id="deb">形态 2：Linux <code>.deb</code> 安装与服务体验</h2>
+        <ul>
+          <li><strong>桌面 Ubuntu 用户：</strong>双击 <code>.deb</code>（软件中心）或执行 <code>sudo apt install ./roami_1.2.0_amd64.deb</code>。安装完成后可在应用菜单点击「Roami」直接拉起用户态服务并在浏览器打开控制台，或在终端执行 <code>systemctl --user enable --now roami</code> 开启登录常驻。</li>
+          <li><strong>无头 Ubuntu / Debian 服务器：</strong><code>sudo apt install ./roami_1.2.0_amd64.deb</code> 后，按需启用多用户模板服务 <code>sudo systemctl enable --now roami@ubuntu</code>（服务以 <code>ubuntu</code> 用户运行，数据落在 <code>/home/ubuntu/.roami</code>，与个人 SSH / Agent 凭证一致）。</li>
+          <li><strong>升级体验：</strong>执行新版本 <code>sudo apt install ./roami_1.3.0_amd64.deb</code>。若当前有受管 Agent 正在执行任务，<code>preinst</code> 先调用 <code>roami agent prepare-upgrade</code> 等待排空（超时则返回明确错误并中止安装，不破坏旧版本）；升级完成后自动重建新版 <code>.venv</code> 并拉起原先处于活跃状态的 systemd 实例。</li>
+          <li><strong>卸载体验：</strong><code>sudo apt remove roami</code> 停止服务并清理 <code>/usr/lib/roami</code> 与 <code>/usr/bin/roami</code>，<strong>绝不删除</strong>任何用户的 <code>~/.roami</code> 配置、会话日志与数据库；并在终端输出提示告知数据保留路径。</li>
+        </ul>
+      </section>
+
+      <section aria-labelledby="dmg">
+        <h2 id="dmg">形态 3：macOS <code>.dmg</code> 与菜单栏 <code>Roami.app</code> 体验</h2>
+        <p>挂载 <code>Roami-&lt;ver&gt;-darwin-arm64.dmg</code> 后呈现标准拖拽窗口：左侧 <code>Roami.app</code>（Roami 品牌图标），右侧 <code>Applications</code> 快捷替身。拖入「应用程序」双击即在顶部状态栏驻留，不占 Dock 栏（<code>LSUIElement = true</code>）。</p>
+
+        <h3>菜单栏交互原型</h3>
+        <div class="mac-demo" aria-label="macOS 菜单栏 Roami.app 交互示意">
+          <div class="mac-topbar">
+            <span>Wi-Fi</span>
+            <span class="active-pill">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M8 10l3 2.5L8 15"/><path d="M13 15h3"/></svg>
+              Roami
+            </span>
+            <span>20:56</span>
+          </div>
+          <div class="mac-body">
+            <div class="mac-menu" role="menu" aria-label="Roami 菜单栏菜单">
+              <div class="mac-menu-head">
+                <span><span class="mac-status-dot"></span><strong>运行中</strong> · :13579</span>
+                <span class="tag ok">Agent 就绪</span>
+              </div>
+              <div class="mac-item dim">https://192.168.1.24:13579</div>
+              <div class="mac-sep"></div>
+              <div class="mac-item"><span>打开控制台</span><span class="shortcut">⌘O</span></div>
+              <div class="mac-item"><span>复制局域网地址（手机访问）</span><span class="shortcut">⌘C</span></div>
+              <div class="mac-sep"></div>
+              <div class="mac-item"><span>重启服务</span></div>
+              <div class="mac-item"><span>停止服务</span></div>
+              <div class="mac-item"><span>查看运行日志…</span></div>
+              <div class="mac-sep"></div>
+              <div class="mac-item"><span>登录时自动启动</span><span class="check">开</span></div>
+              <div class="mac-item"><span>安装命令行工具（roami）…</span></div>
+              <div class="mac-item"><span>打开数据目录（~/.roami）</span></div>
+              <div class="mac-sep"></div>
+              <div class="mac-item dim"><span>版本 v1.2.0（darwin-arm64）</span></div>
+              <div class="mac-item"><span>退出 Roami</span><span class="shortcut">⌘Q</span></div>
+            </div>
+          </div>
+        </div>
+
+        <h3>关键交互细节</h3>
+        <ul>
+          <li><strong>首次启动引导：</strong>双击 <code>Roami.app</code> 后菜单栏立即显示「准备运行环境中…」（约 5–15 秒离线初始化 <code>.venv</code> 至 <code>~/Library/Application Support/Roami/runtime/&lt;ver&gt;/.venv</code>）；就绪后自动在默认浏览器打开控制台首页（首次引导设口令），后续启动仅静默驻留菜单栏，不打扰用户。</li>
+          <li><strong>安装命令行工具：</strong>点击菜单「安装命令行工具（<code>roami</code>）」后，默认优先软链到 <code>~/.local/bin/roami</code>（免密码）或经系统授权弹框写入 <code>/usr/local/bin/roami</code>，同时链接 <code>roami-term</code> 并写入 zsh/bash 补全，让终端里的 Claude Code / Codex / 用户脚本直接调用 <code>roami</code>。</li>
+          <li><strong>替换升级：</strong>下载新版 <code>.dmg</code> 覆盖拖入 <code>/Applications</code> 并重新打开。新版启动时自动检测旧版本缓存并按新 <code>manifest.json</code> 初始化独立版本槽，数据库先做只读 schema 校验，异常时弹出可读告警并指向日志路径。</li>
+          <li><strong>退出与终端会话保护：</strong>退出 <code>Roami.app</code> 时关闭 <code>roami</code> 主进程与受管 Python 运行时；原生 <code>roami-term</code> 终端会话保持独立进程组，用户选择重启服务时终端会话不断线。</li>
+        </ul>
+
+        <div class="callout warn">
+          <strong>未签名阶段 Gatekeeper 提示（在 Release Notes 与文档中显著标注）：</strong>
+          接入 Apple Developer ID 与公证之前，macOS 首次打开未签名 <code>Roami.app</code> 会触发 Gatekeeper 拦截。引导用户在「系统设置 → 隐私与安全性」点击「仍要打开」，或在终端执行一次：<code>xattr -dr com.apple.quarantine /Applications/Roami.app</code>。
+        </div>
+      </section>
+
+      <section aria-labelledby="msi">
+        <h2 id="msi">形态 4：Windows <code>.msi</code> 安装体验</h2>
+        <ul>
+          <li><strong>零 UAC Per-User 安装（默认）：</strong>双击 <code>Roami-&lt;ver&gt;-windows-amd64.msi</code>，默认安装到 <code>%LOCALAPPDATA%\Programs\Roami</code>。安装过程无需管理员弹窗，并保证服务运行在当前用户会话下，天然继承用户的 Git 凭证、SSH Agent、Node/Chrome 与 Claude/Codex 登录态。</li>
+          <li><strong>安装选项：</strong>向导提供三项清晰复选框（均默认勾选）：
+            <ol>
+              <li>将 <code>roami</code> 加入当前用户 <code>PATH</code></li>
+              <li>登录 Windows 时后台自动启动 Roami</li>
+              <li>安装完成后立即启动并打开控制台</li>
+            </ol>
+          </li>
+          <li><strong>开始菜单与命令行：</strong>开始菜单创建「Roami」（启动或唤醒已有实例并在默认浏览器打开控制台）与「Roami 日志目录」；PowerShell / Windows Terminal 直接执行 <code>roami</code>、<code>roami session ls</code> 等全部 CLI 命令。</li>
+          <li><strong>覆盖升级与卸载：</strong>双击高版本 <code>.msi</code> 自动触发 <code>MajorUpgrade</code>，先排空并停止旧实例，再替换程序文件、更新版本化 <code>.venv</code> 并恢复运行；通过 Windows「设置 → 应用」卸载时完整清理程序、PATH、自启项与缓存 <code>.venv</code>，<strong>完整保留</strong> <code>%USERPROFILE%\.roami</code> 用户数据。</li>
+        </ul>
+
+        <div class="callout warn">
+          <strong>未签名阶段 SmartScreen 提示：</strong>
+          接入 Authenticode / Azure Trusted Signing 之前，Windows Defender SmartScreen 会提示「未知发布者」。在 Release Notes 明确提供「更多信息 → 仍要运行」指引与 <code>.sha256</code> 校验命令（<code>Get-FileHash</code>）。
+        </div>
+      </section>
+
+      <section aria-labelledby="release-notes">
+        <h2 id="release-notes">GitHub Release 页面呈现规范</h2>
+        <p>避免十几个平铺文件让用户无从下手，发版脚本自动在 Release 说明顶部生成精简的「按平台选包」表格：</p>
+        <div class="table">
+          <table>
+            <thead>
+              <tr>
+                <th>你的系统</th>
+                <th>推荐下载</th>
+                <th>备选（便携 / 命令行）</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Ubuntu / Debian</strong></td>
+                <td><code>roami_&lt;ver&gt;_amd64.deb</code> / <code>arm64.deb</code></td>
+                <td><code>roami-linux-&lt;arch&gt;.tar.gz</code> 或 <code>install.sh</code></td>
+              </tr>
+              <tr>
+                <td><strong>其他 Linux / 服务器</strong></td>
+                <td><code>roami-linux-&lt;arch&gt;.tar.gz</code>（内置 <code>start.sh</code>）</td>
+                <td><code>curl ... install.sh | bash</code></td>
+              </tr>
+              <tr>
+                <td><strong>macOS（Apple Silicon / Intel）</strong></td>
+                <td><code>Roami-&lt;ver&gt;-darwin-arm64.dmg</code> / <code>amd64.dmg</code></td>
+                <td><code>roami-darwin-&lt;arch&gt;.tar.gz</code> 或 <code>install.sh</code></td>
+              </tr>
+              <tr>
+                <td><strong>Windows 10 / 11（x64）</strong></td>
+                <td><code>Roami-&lt;ver&gt;-windows-amd64.msi</code></td>
+                <td><code>roami-windows-amd64.zip</code>（内置 <code>start.cmd</code>）</td>
+              </tr>
+              <tr>
+                <td><strong>Android 手机客户端</strong></td>
+                <td><code>roami.apk</code></td>
+                <td>控制台「添加到手机」页下载</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </article>
+  </main>
+</body>
+</html>

@@ -49,8 +49,15 @@ mkdir -p "$WORK/package/install"
 cp scripts/install/retire-session-entries.sh "$WORK/package/install/"
 cp internal/agent/inventory/install-antigravity-cli.sh "$WORK/package/install/"
 cp agent-runtime/pyproject.toml "$WORK/package/runtime/pyproject.toml"
+cp packaging/portable/start.sh "$WORK/package/start.sh"
+chmod +x "$WORK/package/start.sh"
 uv run --no-project --python "$PYTHON_EXE" python scripts/build/agent-bundle-manifest.py "$WORK/package" "$PYTHON_EXE" "$VERSION" "$TARGET" "$(git rev-parse HEAD)"
-tar -czf "$ROOT/backend/dist/$ASSET.tar.gz" -C "$WORK/package" bin runtime install licenses manifest.json
+if [ -n "${ROAMI_STAGE_OUT:-}" ]; then
+  rm -rf "$ROAMI_STAGE_OUT"
+  mkdir -p "$(dirname "$ROAMI_STAGE_OUT")"
+  cp -a "$WORK/package" "$ROAMI_STAGE_OUT"
+fi
+tar -czf "$ROOT/backend/dist/$ASSET.tar.gz" -C "$WORK/package" bin runtime install licenses start.sh manifest.json
 if command -v sha256sum >/dev/null; then
  (cd backend/dist && sha256sum "$ASSET.tar.gz" > "$ASSET.tar.gz.sha256")
 else

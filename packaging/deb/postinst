@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+UPGRADE_STATE="/run/roami-deb-upgrade.units"
+
+if [ "${1:-}" = "configure" ]; then
+  if [ -x /usr/lib/roami/bin/roami ] && [ -f /usr/lib/roami/runtime/requirements.txt ]; then
+    echo "Preparing offline Roami Python runtime..."
+    /usr/lib/roami/bin/roami agent setup \
+      --runtime-dir /usr/lib/roami/runtime \
+      --venv-dir /usr/lib/roami/runtime/.venv
+    chmod -R a+rX /usr/lib/roami/runtime/.venv
+  fi
+
+  if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+    systemctl daemon-reload || true
+    if [ -f "$UPGRADE_STATE" ]; then
+      while IFS= read -r unit; do
+        [ -n "$unit" ] || continue
+        systemctl start "$unit" || true
+      done < "$UPGRADE_STATE"
+      rm -f "$UPGRADE_STATE"
+    fi
+  fi
+
+  if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database -q /usr/share/applications || true
+  fi
+  if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true
+  fi
+fi

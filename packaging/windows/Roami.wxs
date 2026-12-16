@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package
+    Name="Roami"
+    Manufacturer="Roami"
+    Version="$(var.MsiVersion)"
+    UpgradeCode="8D8B3B6D-9B3C-4A94-9E71-0F3C8912E5A1"
+    Scope="perUser"
+    InstallerVersion="500">
+
+    <SummaryInformation Description="Roami remote console and native agent runtime" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Roami is already installed." Schedule="afterInstallInitialize" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <?ifdef var.IconPath?>
+    <Icon Id="RoamiIcon.ico" SourceFile="$(var.IconPath)" />
+    <Property Id="ARPPRODUCTICON" Value="RoamiIcon.ico" />
+    <?endif?>
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/ybz21/Roami" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="ProgramsDir" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="Roami" />
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="RoamiMenuDir" Name="Roami" />
+    </StandardDirectory>
+
+    <ComponentGroup Id="RoamiBundleFiles" Directory="INSTALLFOLDER">
+      <Files Include="$(var.StageDir)\**" />
+    </ComponentGroup>
+
+    <ComponentGroup Id="RoamiShortcuts" Directory="RoamiMenuDir">
+      <Component Id="StartMenuShortcuts" Guid="C2B5712A-D8B2-4F55-9D5E-8B1B88E46F10">
+        <Shortcut
+          Id="RoamiLaunchShortcut"
+          Name="Roami"
+          Description="Start Roami web console"
+          Target="[INSTALLFOLDER]start.cmd"
+          WorkingDirectory="INSTALLFOLDER" />
+        <RemoveFolder Id="RemoveRoamiMenuDir" On="uninstall" />
+        <RegistryValue Root="HKCU" Key="Software\Roami" Name="StartMenuInstalled" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <ComponentGroup Id="RoamiPathComponent" Directory="INSTALLFOLDER">
+      <Component Id="UserPathEnv" Guid="5E37A7B2-6C74-4D1F-A8D0-6E40E4903A22">
+        <Environment
+          Id="RoamiUserPath"
+          Name="PATH"
+          Value="[INSTALLFOLDER]bin"
+          Permanent="no"
+          Part="last"
+          Action="set"
+          System="no" />
+        <RegistryValue Root="HKCU" Key="Software\Roami" Name="PathInstalled" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <ComponentGroup Id="RoamiAutoStartComponent" Directory="INSTALLFOLDER">
+      <Component Id="UserAutoStart" Guid="3D0A86AF-0D91-48F6-88DF-3C8F4B9504B7">
+        <RegistryValue
+          Root="HKCU"
+          Key="Software\Microsoft\Windows\CurrentVersion\Run"
+          Name="Roami"
+          Type="string"
+          Value="powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]start.ps1&quot; start"
+          KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <CustomAction
+      Id="StopRoamiBeforeChange"
+      ExeCommand="powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]start.ps1&quot; stop"
+      Directory="INSTALLFOLDER"
+      Execute="immediate"
+      Return="ignore" />
+
+    <CustomAction
+      Id="SetupBundledPython"
+      ExeCommand="&quot;[INSTALLFOLDER]bin\roami.exe&quot; agent setup --runtime-dir &quot;[INSTALLFOLDER]runtime&quot;"
+      Directory="INSTALLFOLDER"
+      Execute="deferred"
+      Impersonate="yes"
+      Return="check" />
+
+    <InstallExecuteSequence>
+      <Custom Action="StopRoamiBeforeChange" Before="InstallValidate" Condition="Installed OR UPGRADINGPRODUCTCODE" />
+      <Custom Action="SetupBundledPython" After="InstallFiles" Condition="NOT Installed OR REINSTALL" />
+    </InstallExecuteSequence>
+
+    <Feature Id="Core" Title="Roami Core Runtime" Level="1" AllowAbsent="no">
+      <ComponentGroupRef Id="RoamiBundleFiles" />
+      <ComponentGroupRef Id="RoamiShortcuts" />
+    </Feature>
+    <Feature Id="AddToPath" Title="Add roami CLI to User PATH" Level="1">
+      <ComponentGroupRef Id="RoamiPathComponent" />
+    </Feature>
+    <Feature Id="AutoStart" Title="Start Roami Automatically at Sign-in" Level="1">
+      <ComponentGroupRef Id="RoamiAutoStartComponent" />
+    </Feature>
+  </Package>
+</Wix>

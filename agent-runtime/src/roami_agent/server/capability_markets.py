@@ -5,12 +5,12 @@ import copy
 import json
 import os
 import re
-import stat
 import tempfile
 import time
 from pathlib import Path
 
 from roami_agent.protocol.errors import DomainError
+from roami_agent.protocol.local_ipc import chmod_private_fd, is_private_dir, is_private_file
 from roami_agent.server import market_catalogs, skills_sh_api
 from roami_agent.server.market_installations import MarketInstallations
 from roami_agent.server.model_settings import ModelSettings
@@ -28,12 +28,7 @@ class CapabilityMarkets:
         self.sources = copy.deepcopy(market_catalogs.DEFAULT_SOURCES)
         if self.path.exists() or self.path.is_symlink():
             info = self.path.lstat()
-            if (
-                not stat.S_ISREG(info.st_mode)
-                or info.st_uid != os.getuid()
-                or info.st_mode & 0o077
-                or info.st_size > 32000
-            ):
+            if not is_private_file(info) or info.st_size > 32000:
                 raise DomainError("MARKET_PRIVATE_FILE_REQUIRED", 503)
             try:
                 self.sources = self.validate(json.loads(self.path.read_text()))
@@ -86,12 +81,12 @@ class CapabilityMarkets:
         async with self.lock:
             self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             info = self.path.parent.lstat()
-            if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            if not is_private_dir(info):
                 raise DomainError("MARKET_PRIVATE_FILE_REQUIRED", 503)
             descriptor, temporary = tempfile.mkstemp(prefix=".markets-", dir=self.path.parent)
             try:
                 with os.fdopen(descriptor, "w") as output:
-                    os.fchmod(output.fileno(), 0o600)
+                    chmod_private_fd(output.fileno(), 0o600)
                     json.dump(updated, output)
                     output.flush()
                     os.fsync(output.fileno())

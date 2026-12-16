@@ -1,0 +1,16 @@
+[Unit]
+Description=Roami web console
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Environment="ROAMI_AGENT_RUNTIME=/usr/lib/roami/runtime"
+ExecStart=/usr/lib/roami/bin/roami
+Restart=always
+RestartSec=3
+TimeoutStopSec=25
+# Preserve native roami-term sessions across web console restarts.
+KillMode=process
+
+[Install]
+WantedBy=default.target

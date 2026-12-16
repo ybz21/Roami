@@ -1,8 +1,11 @@
+//go:build !windows
+
 package httpapi
 
 import (
 	"fmt"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +13,10 @@ import (
 	"github.com/ybz21/Roami/internal/filelock"
 	"github.com/ybz21/Roami/internal/fsguard"
 )
+
+func ProtectManagement(_ string, handler http.Handler) http.Handler {
+	return handler
+}
 
 func Socket(agentSocket string) string {
 	return filepath.Join(filepath.Dir(agentSocket), "model-"+strings.TrimPrefix(filepath.Base(agentSocket), "agent-"))

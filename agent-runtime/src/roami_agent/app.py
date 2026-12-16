@@ -803,11 +803,56 @@ async def serve(args, *, runtime_factory, create_app):
         review_replies=True,
         require_final_tool=True,
     )
-    runtime.managed_parent = getattr(args, "parent_fd", None) is not None
+    runtime.managed_parent = getattr(args, "parent_fd", None) is not None or getattr(
+        args, "parent_stdin", False
+    )
     protect_signing_process()
     socket_auth = SwarmSocketAuth(os.getppid() if runtime.managed_parent else None)
     try:
+        from roami_agent.protocol.local_ipc import (
+            is_windows,
+            protect_asgi_local_token,
+            watch_parent_stdin,
+            write_local_endpoint,
+        )
+
         args.socket.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if is_windows():
+            import secrets
+
+            token = secrets.token_hex(32)
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as bound:
+                bound.bind(("127.0.0.1", 0))
+                port = bound.getsockname()[1]
+                bound.listen(128)
+                bound.setblocking(False)
+                app = protect_asgi_local_token(
+                    create_app(runtime, socket_auth=socket_auth),
+                    token,
+                    parent_pid=os.getppid() if runtime.managed_parent else None,
+                )
+                write_local_endpoint(args.socket, port, token)
+                server = uvicorn.Server(
+                    uvicorn.Config(
+                        app,
+                        host="127.0.0.1",
+                        port=port,
+                        proxy_headers=False,
+                        log_level="info",
+                        timeout_graceful_shutdown=3,
+                    )
+                )
+                if getattr(args, "parent_stdin", False):
+                    watch_parent_stdin(server)
+                try:
+                    await server.serve(sockets=[bound])
+                finally:
+                    try:
+                        args.socket.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+            return
+
         os.chmod(args.socket.parent, 0o700)
         os.umask(0o077)
         if args.socket.exists():
@@ -871,6 +916,7 @@ def main():
     parser.add_argument("--initialize", action="store_true")
     parser.add_argument("--application", help=argparse.SUPPRESS)
     parser.add_argument("--parent-fd", type=int)
+    parser.add_argument("--parent-stdin", action="store_true")
     args = parser.parse_args()
     if not args.initialize and not args.socket:
         parser.error("--socket is required when serving")

@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+UPGRADE_STATE="/run/roami-deb-upgrade.units"
+
+if [ "${1:-}" = "upgrade" ] && [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+  rm -f "$UPGRADE_STATE"
+  active_units="$(systemctl list-units --type=service --state=active --no-legend 'roami@*.service' 2>/dev/null | awk '{print $1}' || true)"
+  if [ -n "$active_units" ]; then
+    for unit in $active_units; do
+      user="${unit#roami@}"
+      user="${user%.service}"
+      home_dir="$(getent passwd "$user" 2>/dev/null | cut -d: -f6 || true)"
+      if [ -x /usr/lib/roami/bin/roami ] && [ -n "$home_dir" ] && command -v runuser >/dev/null 2>&1; then
+        if ! runuser -u "$user" -- env "HOME=$home_dir" /usr/lib/roami/bin/roami agent prepare-upgrade; then
+          echo "Roami agent for user $user is busy or unknown; aborting upgrade safely." >&2
+          exit 1
+        fi
+      fi
+      printf '%s\n' "$unit" >> "$UPGRADE_STATE"
+    done
+    for unit in $active_units; do
+      systemctl stop "$unit" || true
+    done
+  fi
+fi

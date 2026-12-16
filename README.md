@@ -85,9 +85,13 @@ roami
 ```
 
 Download complete packages and Android APKs from
-[Releases](https://github.com/ybz21/Roami/releases). Pre-release builds are listed
-there too. The standalone server binary does **not** include the Python runtime;
-use the complete bundle for the built-in assistant.
+[Releases](https://github.com/ybz21/Roami/releases). Every desktop/server
+release asset bundles `roami`, `roami-term`, and the offline Python runtime:
+
+- **Portable archive + startup script**: `roami-<os>-<arch>.tar.gz` (`./start.sh`) and `roami-windows-amd64.zip` (`start.cmd`)
+- **Linux `.deb`**: `roami_<ver>_amd64.deb` / `arm64.deb` (with systemd units and desktop launcher)
+- **macOS `.dmg`**: `Roami-<ver>-darwin-arm64.dmg` / `amd64.dmg` (native menu-bar `Roami.app`)
+- **Windows `.msi`**: `Roami-<ver>-windows-amd64.msi` (Per-User, no UAC)
 
 ### 2. Open the console and configure your assistant
 

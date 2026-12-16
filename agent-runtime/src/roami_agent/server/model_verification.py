@@ -4,12 +4,12 @@ import asyncio
 import hashlib
 import json
 import os
-import stat
 import tempfile
 from contextlib import suppress
 from pathlib import Path
 
 from roami_agent.protocol.errors import DomainError
+from roami_agent.protocol.local_ipc import is_private_file
 
 
 def route_fingerprint(settings, role):
@@ -44,12 +44,7 @@ def verified_routes(settings, root):
     path = verification_path(root)
     try:
         info = path.lstat()
-        if (
-            not stat.S_ISREG(info.st_mode)
-            or info.st_mode & 0o077
-            or info.st_uid != os.getuid()
-            or info.st_size > 4096
-        ):
+        if not is_private_file(info) or info.st_size > 4096:
             return False
         proof = json.loads(path.read_text())
         return proof.get("catalog", "") == catalog_revision(settings, root) and all(

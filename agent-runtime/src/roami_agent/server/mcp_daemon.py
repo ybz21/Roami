@@ -2,11 +2,11 @@
 
 import argparse
 import asyncio
-import fcntl
 import hashlib
 import json
 import os
 import re
+import secrets
 import socket
 import stat
 import time
@@ -20,6 +20,14 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from mcp import types
 
 from roami_agent.protocol.errors import DomainError
+from roami_agent.protocol.local_ipc import (
+    is_private_dir,
+    is_private_file,
+    is_windows,
+    lock_file,
+    protect_asgi_local_token,
+    write_local_endpoint,
+)
 from roami_agent.protocol.serialization import encoded
 from roami_agent.server.capability_imports import CapabilityImports
 from roami_agent.tools.mcp import Connection, MCPConnections, validate_servers
@@ -32,12 +40,7 @@ def private_json(path, default):
         info = path.lstat()
     except FileNotFoundError:
         return default
-    if (
-        not stat.S_ISREG(info.st_mode)
-        or info.st_uid != os.geteuid()
-        or info.st_mode & 0o077
-        or info.st_size > 1048576
-    ):
+    if not is_private_file(info, effective=True) or info.st_size > 1048576:
         raise DomainError("MCP_CONFIGURATION_INVALID")
     return json.loads(path.read_text())
 
@@ -357,16 +360,45 @@ def create_app(daemon):
 
 
 async def serve(args):
-    os.umask(0o077)
     path = args.socket
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     info = path.parent.lstat()
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+    if not is_private_dir(info, effective=True):
         raise RuntimeError("MCP_SOCKET_DIRECTORY_UNSAFE")
+    if is_windows():
+        token = secrets.token_hex(32)
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as bound:
+            bound.bind(("127.0.0.1", 0))
+            port = bound.getsockname()[1]
+            bound.listen(128)
+            bound.setblocking(False)
+            app = protect_asgi_local_token(
+                create_app(MCPDaemon(args.data_root, args.config)), token
+            )
+            write_local_endpoint(path, port, token)
+            server = uvicorn.Server(
+                uvicorn.Config(
+                    app,
+                    host="127.0.0.1",
+                    port=port,
+                    log_level="warning",
+                    timeout_graceful_shutdown=3,
+                )
+            )
+            try:
+                await server.serve(sockets=[bound])
+            finally:
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+        return
+
+    os.umask(0o077)
     descriptor = os.open(path.with_suffix(".lock"), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     try:
         try:
-            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            lock_file(descriptor, exclusive=True, nonblocking=True)
         except BlockingIOError:
             raise RuntimeError("MCP_DAEMON_ALREADY_RUNNING") from None
         if path.exists() or path.is_symlink():

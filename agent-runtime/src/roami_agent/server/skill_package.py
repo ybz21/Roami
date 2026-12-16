@@ -9,6 +9,7 @@ import tempfile
 from pathlib import Path, PurePosixPath
 
 from roami_agent.protocol.errors import DomainError
+from roami_agent.protocol.local_ipc import chmod_private_fd, is_private_dir
 from roami_agent.protocol.serialization import encoded
 
 MAX_PACKAGE_BYTES = 8_000_000
@@ -61,12 +62,7 @@ def materialize_package(root, value, *, force=False):
     for directory in (agents, parent):
         directory.mkdir(exist_ok=True, mode=0o700)
         info = directory.lstat()
-        if (
-            directory.is_symlink()
-            or not directory.is_dir()
-            or info.st_uid != os.getuid()
-            or info.st_mode & 0o077
-        ):
+        if directory.is_symlink() or not is_private_dir(info):
             raise DomainError("CAPABILITY_IMPORT_PRIVATE_FILE_REQUIRED", 503)
     target = parent / digest
     if target.exists() or target.is_symlink():
@@ -87,7 +83,7 @@ def materialize_package(root, value, *, force=False):
             path = temporary / name
             path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             with path.open("xb") as output:
-                os.fchmod(output.fileno(), 0o600)
+                chmod_private_fd(output.fileno(), 0o600)
                 output.write(content)
                 output.flush()
                 os.fsync(output.fileno())

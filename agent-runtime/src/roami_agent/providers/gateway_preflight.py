@@ -5,6 +5,7 @@ import hashlib
 import httpx
 
 from roami_agent.protocol.errors import DomainError
+from roami_agent.protocol.local_ipc import LocalEndpointTransport
 from roami_agent.providers.local_gateway import gateway_socket
 
 
@@ -25,7 +26,7 @@ async def check_route(settings, route):
         raise DomainError("MODEL_GATEWAY_REQUIRED", 503)
     try:
         async with httpx.AsyncClient(
-            transport=httpx.AsyncHTTPTransport(uds=socket),
+            transport=LocalEndpointTransport(socket),
             timeout=28,
         ) as client:
             response = await client.post("http://roami-model/internal/route-preflight", json=route)

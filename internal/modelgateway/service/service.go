@@ -89,7 +89,7 @@ func Start(paths storage.Paths, socket string) (func(), error) {
 	publicDone := make(chan struct{})
 	go func() { defer close(publicDone); _ = publicServer.Serve(public) }()
 	catalog.startInjectSyncWorker()
-	server := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}
+	server := &http.Server{Handler: httpapi.ProtectManagement(socket, handler), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}
 	done := make(chan struct{})
 	go func() { defer close(done); _ = server.Serve(listener) }()
 	maintenanceStop, maintenanceDone := make(chan struct{}), make(chan struct{})

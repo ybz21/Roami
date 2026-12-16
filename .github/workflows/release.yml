@@ -2,10 +2,17 @@ name: release
 on:
   push:
     tags: ['v*']
-  schedule:
-    - cron: '40 23 * * *'
-      timezone: Asia/Shanghai
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release version tag (e.g. v1.2.0; leave empty for dry-run build on commit SHA)'
+        required: false
+        default: ''
+      publish:
+        description: 'Publish GitHub Release (requires tag starting with v)'
+        type: boolean
+        required: false
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -15,29 +22,41 @@ jobs:
   plan:
     runs-on: ubuntu-latest
     permissions:
-      actions: read
       contents: read
     outputs:
       version: ${{ steps.version.outputs.version }}
+      should_publish: ${{ steps.version.outputs.should_publish }}
     steps:
-      - uses: actions/checkout@v4
-        if: github.event_name == 'schedule'
       - name: Select build version
         id: version
         env:
-          GH_TOKEN: ${{ github.token }}
-          REF_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_PUBLISH: ${{ inputs.publish }}
         run: |
-          version="$REF_VERSION"
-          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
-            started_at="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)"
-            tag="$(TZ=Asia/Shanghai date --date="$started_at" +dev-%Y%m%d)"
-            version="$(bash scripts/build/daily-release-tag.sh "$tag" "$GITHUB_SHA")"
+          if [[ "$REF_TYPE" == "tag" ]]; then
+            version="$REF_NAME"
+            should_publish="true"
+          elif [[ -n "$INPUT_TAG" ]]; then
+            version="$INPUT_TAG"
+            if [[ "$INPUT_PUBLISH" == "true" ]]; then
+              [[ "$version" == v* ]] || { echo "Publish requires tag starting with v" >&2; exit 1; }
+              should_publish="true"
+            else
+              should_publish="false"
+            fi
+          else
+            version="${SHA:0:7}"
+            should_publish="false"
           fi
           printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+          printf 'should_publish=%s\n' "$should_publish" >> "$GITHUB_OUTPUT"
+
   frontend:
     needs: plan
-    if: needs.plan.outputs.version != ''
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -52,20 +71,76 @@ jobs:
         with:
           name: frontend
           path: frontend/dist
-  bundle:
+
+  linux:
     needs: [plan, frontend]
     strategy:
       fail-fast: false
       matrix:
         include:
           - runner: ubuntu-22.04
-            target: linux-amd64
+            arch: amd64
           - runner: ubuntu-22.04-arm
-            target: linux-arm64
-          - runner: macos-15-intel
-            target: darwin-amd64
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: '0.11.2'
+      - uses: actions/download-artifact@v4
+        with:
+          name: frontend
+          path: frontend/dist
+      - name: Build canonical Linux bundle (.tar.gz + start.sh)
+        env:
+          SKIP_FRONTEND: '1'
+          ROAMI_BUILD_VERSION: ${{ needs.plan.outputs.version }}
+          ROAMI_STAGE_OUT: ${{ runner.temp }}/roami-stage
+        run: |
+          test "$(go env GOOS)-$(go env GOARCH)" = 'linux-${{ matrix.arch }}'
+          bash scripts/build/build-roami.sh
+          bash scripts/build/build-agent-bundle.sh
+      - name: Exercise install.sh and portable start.sh
+        env:
+          ROAMI_TEST_VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          bash scripts/dev/selftest/agent-install.sh backend/dist/roami-linux-${{ matrix.arch }}.tar.gz
+          bash scripts/dev/selftest/portable-start-test.sh backend/dist/roami-linux-${{ matrix.arch }}.tar.gz
+      - name: Build and verify Linux .deb package
+        env:
+          ROAMI_BUILD_VERSION: ${{ needs.plan.outputs.version }}
+          DEB_GPG_PRIVATE_KEY: ${{ secrets.DEB_GPG_PRIVATE_KEY }}
+          DEB_GPG_PASSPHRASE: ${{ secrets.DEB_GPG_PASSPHRASE }}
+        run: |
+          bash scripts/build/build-deb.sh \
+            --bundle-dir "${{ runner.temp }}/roami-stage" \
+            --arch "${{ matrix.arch }}" \
+            --version "${{ needs.plan.outputs.version }}"
+          deb_file="$(ls backend/dist/roami_*_${{ matrix.arch }}.deb)"
+          sudo bash scripts/dev/selftest/deb-package-test.sh "$deb_file" --install
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux-${{ matrix.arch }}
+          path: |
+            backend/dist/roami-linux-${{ matrix.arch }}.tar.gz
+            backend/dist/roami-linux-${{ matrix.arch }}.tar.gz.sha256
+            backend/dist/roami_*_${{ matrix.arch }}.deb
+            backend/dist/roami_*_${{ matrix.arch }}.deb.sha256
+
+  macos:
+    needs: [plan, frontend]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
           - runner: macos-15
-            target: darwin-arm64
+            arch: arm64
+          - runner: macos-15-intel
+            arch: amd64
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -80,34 +155,111 @@ jobs:
           name: frontend
           path: frontend/dist
       - name: Prepare Intel macOS wheel compiler
-        if: matrix.target == 'darwin-amd64'
+        if: matrix.arch == 'amd64'
         run: command -v rustc || brew install rust
-      - name: Build native binary and complete Python runtime
+      - name: Build canonical macOS bundle (.tar.gz + start.sh)
         env:
           SKIP_FRONTEND: '1'
           ROAMI_BUILD_VERSION: ${{ needs.plan.outputs.version }}
+          ROAMI_STAGE_OUT: ${{ runner.temp }}/roami-stage
         run: |
-          test "$(go env GOOS)-$(go env GOARCH)" = '${{ matrix.target }}'
+          test "$(go env GOOS)-$(go env GOARCH)" = 'darwin-${{ matrix.arch }}'
           bash scripts/build/build-roami.sh
           bash scripts/build/build-agent-bundle.sh
-      - name: Install and exercise the published package
+      - name: Exercise install.sh and portable start.sh
         env:
           ROAMI_TEST_VERSION: ${{ needs.plan.outputs.version }}
-        run: bash scripts/dev/selftest/agent-install.sh backend/dist/roami-${{ matrix.target }}.tar.gz
+        run: |
+          bash scripts/dev/selftest/agent-install.sh backend/dist/roami-darwin-${{ matrix.arch }}.tar.gz
+          bash scripts/dev/selftest/portable-start-test.sh backend/dist/roami-darwin-${{ matrix.arch }}.tar.gz
+      - name: Build and verify macOS .dmg (Roami.app)
+        env:
+          ROAMI_BUILD_VERSION: ${{ needs.plan.outputs.version }}
+          APPLE_SIGN_IDENTITY: ${{ secrets.APPLE_SIGN_IDENTITY }}
+          APPLE_CERT_P12_BASE64: ${{ secrets.APPLE_CERT_P12_BASE64 }}
+          APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+          APPLE_NOTARY_KEY_P8: ${{ secrets.APPLE_NOTARY_KEY_P8 }}
+        run: |
+          bash scripts/build/build-dmg.sh \
+            --bundle-dir "${{ runner.temp }}/roami-stage" \
+            --arch "${{ matrix.arch }}" \
+            --version "${{ needs.plan.outputs.version }}"
+          dmg_file="$(ls backend/dist/Roami-*-darwin-${{ matrix.arch }}.dmg)"
+          bash scripts/dev/selftest/dmg-package-test.sh "$dmg_file"
       - uses: actions/upload-artifact@v4
         with:
-          name: release-${{ matrix.target }}
-          path: backend/dist/roami-*
+          name: release-darwin-${{ matrix.arch }}
+          path: |
+            backend/dist/roami-darwin-${{ matrix.arch }}.tar.gz
+            backend/dist/roami-darwin-${{ matrix.arch }}.tar.gz.sha256
+            backend/dist/Roami-*-darwin-${{ matrix.arch }}.dmg
+            backend/dist/Roami-*-darwin-${{ matrix.arch }}.dmg.sha256
+
+  windows:
+    needs: [plan, frontend]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: '0.11.2'
+      - uses: actions/download-artifact@v4
+        with:
+          name: frontend
+          path: frontend/dist
+      - name: Install WiX Toolset v5
+        shell: pwsh
+        run: dotnet tool install --global wix --version 5.0.2
+      - name: Build Windows portable .zip bundle and Per-User .msi
+        shell: pwsh
+        env:
+          SKIP_FRONTEND: '1'
+          ROAMI_BUILD_VERSION: ${{ needs.plan.outputs.version }}
+          WINDOWS_SIGN_CERT_BASE64: ${{ secrets.WINDOWS_SIGN_CERT_BASE64 }}
+          WINDOWS_SIGN_CERT_PASSWORD: ${{ secrets.WINDOWS_SIGN_CERT_PASSWORD }}
+          WINDOWS_TIMESTAMP_URL: ${{ secrets.WINDOWS_TIMESTAMP_URL }}
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP "roami-stage"
+          & packaging/windows/build-windows-bundle.ps1 `
+            -Version "${{ needs.plan.outputs.version }}" `
+            -Arch amd64 `
+            -StageOut $stage `
+            -SkipFrontend
+          & packaging/windows/build-msi.ps1 `
+            -Version "${{ needs.plan.outputs.version }}" `
+            -Arch amd64 `
+            -StageDir $stage
+      - name: Exercise Windows portable .zip and .msi lifecycle
+        shell: pwsh
+        run: |
+          $msi = (Get-ChildItem backend/dist/Roami-*-windows-amd64.msi | Select-Object -First 1).FullName
+          & scripts/dev/selftest/windows-package-test.ps1 `
+            -ZipPath "backend/dist/roami-windows-amd64.zip" `
+            -MsiPath $msi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows-amd64
+          path: |
+            backend/dist/roami-windows-amd64.zip
+            backend/dist/roami-windows-amd64.zip.sha256
+            backend/dist/Roami-*-windows-amd64.msi
+            backend/dist/Roami-*-windows-amd64.msi.sha256
+
   android:
     needs: plan
-    if: needs.plan.outputs.version != ''
     uses: ./.github/workflows/android-apk.yml
     with:
-      release: ${{ github.ref_type == 'tag' || github.event_name == 'schedule' }}
+      release: ${{ needs.plan.outputs.should_publish == 'true' }}
     secrets: inherit
+
   publish:
-    if: github.ref_type == 'tag' || github.event_name == 'schedule'
-    needs: [plan, bundle, android]
+    if: needs.plan.outputs.should_publish == 'true'
+    needs: [plan, linux, macos, windows, android]
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -119,21 +271,16 @@ jobs:
           merge-multiple: true
           path: dist
       - run: bash scripts/build/build-chrome.sh dist/chrome
-      - name: Publish daily prerelease
-        if: github.event_name == 'schedule'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.plan.outputs.version }}
+      - name: Generate categorized release notes
         run: |
-          tag="$(bash scripts/build/daily-release-tag.sh "$TAG" "$GITHUB_SHA")"
-          if [[ -n "$tag" ]]; then
-            gh release create "$tag" dist/* --target "$GITHUB_SHA" --title "$tag" \
-              --prerelease --latest=false --generate-notes
-          fi
-      - uses: softprops/action-gh-release@v2
-        if: github.ref_type == 'tag'
+          python3 scripts/build/release-notes.py "${{ needs.plan.outputs.version }}" dist --output release-notes.md
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ needs.plan.outputs.version }}
           files: dist/*
           fail_on_unmatched_files: true
-          prerelease: ${{ contains(github.ref_name, '-') }}
+          prerelease: ${{ contains(needs.plan.outputs.version, '-') }}
+          body_path: release-notes.md
+          append_body: true
           generate_release_notes: true

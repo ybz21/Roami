@@ -6,13 +6,14 @@ import os
 import httpx
 
 from roami_agent.protocol.errors import DomainError
+from roami_agent.protocol.local_ipc import LocalEndpointTransport
 
 
 async def require_gateway_model(socket, model, *, allow_metered):
     socket = socket or os.environ.get("ROAMI_MODEL_GATEWAY_SOCKET")
     if not socket:
         raise DomainError("MODEL_GATEWAY_REQUIRED", 503)
-    transport = httpx.AsyncHTTPTransport(uds=socket, retries=0)
+    transport = LocalEndpointTransport(socket)
     params = {"route": model, "enabled": "true"}
     if not allow_metered:
         params["free"] = "true"

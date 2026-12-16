@@ -11,7 +11,7 @@ import (
 // agent-runtime Unix domain socket and storage layout without touching PTYs.
 type RuntimeBridge struct {
 	Paths     agentruntime.Paths
-	Transport *http.Transport
+	Transport *agentruntime.LocalTransport
 }
 
 // ResolveRuntime resolves the agent-runtime socket/database paths and builds

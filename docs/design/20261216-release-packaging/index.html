@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>多形态发版打包方案 · 设计总览</title>
+  <link rel="stylesheet" href="design.css">
+</head>
+<body>
+  <header class="tt-pagehead">
+    <nav aria-label="设计文档">
+      <a href="index.html" aria-current="page">设计总览</a>
+      <a href="product.html">产品与体验设计</a>
+      <a href="tech.html">技术实现设计</a>
+    </nav>
+  </header>
+  <main>
+    <article>
+      <h1>多形态发版打包方案（Release Packaging）</h1>
+      <p class="lead">从单一规范完整运行包派生四种发版形态：便携二进制 + 启动脚本、Linux <code>.deb</code>、macOS <code>.dmg</code>（含原生菜单栏 <code>Roami.app</code>）与 Windows <code>.msi</code>，目标机零 Python / Go / Node 预装依赖，并预留商业签名与公证钩子。</p>
+      <p class="meta">日期：2026-12-16 · 状态：方案已确认，按 Phase 0–4 实施 · 关联基线：<a href="../20261120-native-pty/README.md">20261120-native-pty</a></p>
+
+      <div class="callout ok">
+        <strong>核心原则：单一数据源派生 + 只读载荷与可写环境分离。</strong>
+        四种产物共用同一份按平台构建的完整运行时载荷（<code>roami</code> + <code>roami-term</code> + 独立 Python 3.12 + 哈希锁定的离线 wheels + <code>manifest.json</code>），杜绝四套打包逻辑漂移；同时将 <code>.venv</code> 物化目录与只读程序目录解耦，满足 macOS <code>.app</code> 签名不可变性、Linux <code>/usr/lib</code> FHS 规范与 Windows 免 UAC 升级要求。
+      </div>
+
+      <section aria-labelledby="matrix">
+        <h2 id="matrix">发版产物矩阵</h2>
+        <p>现有 <code>.github/workflows/release.yml</code> 仅产出 Linux/macOS 的 <code>.tar.gz</code>、裸二进制与 Android APK。本方案升级为以下统一产物矩阵（所有压缩包与安装包均附带同名 <code>.sha256</code>）：</p>
+        <div class="table">
+          <table>
+            <thead>
+              <tr>
+                <th>形态</th>
+                <th>目标平台与文件名</th>
+                <th>封装内容</th>
+                <th>安装 / 运行方式</th>
+                <th>前置阻塞与状态</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>1. 二进制 + 启动脚本</strong><br><span class="tag ok">兼容 install.sh</span></td>
+                <td>
+                  <code>roami-linux-amd64.tar.gz</code><br>
+                  <code>roami-linux-arm64.tar.gz</code><br>
+                  <code>roami-darwin-arm64.tar.gz</code><br>
+                  <code>roami-darwin-amd64.tar.gz</code><br>
+                  <code>roami-windows-amd64.zip</code>
+                </td>
+                <td>完整运行包 + 根目录便携启动脚本（<code>start.sh</code> 或 <code>start.ps1</code> / <code>start.cmd</code>）</td>
+                <td>解压即用 <code>./start.sh</code>（自动离线初始化 <code>runtime/.venv</code>）；Linux/macOS 包同时 100% 兼容现有 <code>curl | bash</code> 的 <code>install.sh</code></td>
+                <td>无阻塞，Phase 1 直接交付</td>
+              </tr>
+              <tr>
+                <td><strong>2. Linux <code>.deb</code></strong><br><span class="tag accent">Debian / Ubuntu</span></td>
+                <td>
+                  <code>roami_&lt;ver&gt;_amd64.deb</code><br>
+                  <code>roami_&lt;ver&gt;_arm64.deb</code>
+                </td>
+                <td>完整运行包落盘 <code>/usr/lib/roami</code>、<code>/usr/bin/{roami,roami-term,roam}</code>、systemd 单元、<code>.desktop</code> 与图标、bash 补全</td>
+                <td><code>sudo apt install ./roami_*.deb</code>；<code>postinst</code> 离线构建 <code>.venv</code>；用户态 <code>systemctl --user enable --now roami</code> 或多用户 <code>roami@.service</code></td>
+                <td>无阻塞，Phase 2 交付（用 Ubuntu 原生 <code>dpkg-deb</code>）</td>
+              </tr>
+              <tr>
+                <td><strong>3. macOS <code>.dmg</code></strong><br><span class="tag accent">含菜单栏 .app</span></td>
+                <td>
+                  <code>Roami-&lt;ver&gt;-darwin-arm64.dmg</code><br>
+                  <code>Roami-&lt;ver&gt;-darwin-amd64.dmg</code>
+                </td>
+                <td>原生轻量 Swift 菜单栏 <code>Roami.app</code>（内嵌完整运行包）+ <code>/Applications</code> 拖拽视图</td>
+                <td>拖入「应用程序」双击启动，菜单栏一键开控制台、复制局域网地址、管启停与登录自启、可选安装 CLI</td>
+                <td>需补充只读 <code>--venv-dir</code> 支持 + Swift 菜单栏壳，Phase 3 交付</td>
+              </tr>
+              <tr>
+                <td><strong>4. Windows <code>.msi</code></strong><br><span class="tag warn">需先补 Windows 缺口</span></td>
+                <td>
+                  <code>Roami-&lt;ver&gt;-windows-amd64.msi</code><br>
+                  <span class="tag">arm64 后续跟进</span>
+                </td>
+                <td>WiX v5 Per-User 安装包（含完整运行包、启动脚本、开始菜单快捷方式、用户 PATH 与登录自启项）</td>
+                <td>双击向导安装至 <code>%LOCALAPPDATA%\Programs\Roami</code>（免 UAC），自动初始化离线 <code>.venv</code> 并拉起控制台</td>
+                <td>需先完成 1 处 Go 编译适配 + Windows Agent IPC/托管改造，Phase 4 交付</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="meta">保留项：<code>roami.apk</code>（+ <code>.sha256</code> / <code>.version</code>）与 <code>chrome</code> 启动脚本保持现有发布链路不变；裸二进制（<code>roami-&lt;os&gt;-&lt;arch&gt;</code>）因不含 Python 运行时容易误导用户，建议在 <code>scripts/install/install-roami.sh</code> 切换或退役后从公开 Release 附件中移除（过渡期可显式标注或收敛）。</p>
+      </section>
+
+      <section aria-labelledby="arch">
+        <h2 id="arch">统一派生架构</h2>
+        <figure class="figure">
+          <img src="architecture.svg" alt="Roami 四形态统一发版打包架构图">
+          <figcaption>图 1：所有发版形态统一消费 Stage 1 的规范完整运行包树，再由各平台原生封装器注入系统集成层（启动脚本 / systemd / 菜单栏 App / MSI），共享同一套升级排空与用户数据隔离契约。</figcaption>
+        </figure>
+      </section>
+
+      <section aria-labelledby="decisions">
+        <h2 id="decisions">四项关键架构决策</h2>
+        <div class="grid-2">
+          <div class="card">
+            <h3>1. 只读载荷 vs 可写 <code>.venv</code> 解耦</h3>
+            <p>当前 <code>bundle.go</code> 假定 <code>.venv</code> 就地建在 <code>runtime/.venv</code>。但在 macOS <code>/Applications/Roami.app</code>（只读、且未来签名后不可变）和 Windows <code>Program Files</code> 中不能原地写文件。</p>
+            <p>方案：为 <code>roami</code> 增加 <code>--venv-dir</code> 与 <code>ROAMI_AGENT_VENV</code>，并将默认回退策略定为：若载荷目录可写则就地创建（便携包、<code>install.sh</code>、<code>.deb</code> <code>postinst</code>）；若只读则自动物化到按版本号隔离的用户缓存目录（macOS <code>~/Library/Application Support/Roami/runtime/&lt;ver&gt;/.venv</code>，Windows <code>%LOCALAPPDATA%\Roami\runtime\&lt;ver&gt;\.venv</code>）。</p>
+          </div>
+          <div class="card">
+            <h3>2. 为什么 macOS <code>.app</code> 选原生 Swift 而非 Electron</h3>
+            <p>Roami 本身就是本地 Web 控制台 + CLI + 终端宿主，浏览器已经承担渲染。再打入一套 Electron 会把 <code>.dmg</code> 额外膨胀 120–180 MB，并引入 Node/Chromium 额外维护面。</p>
+            <p>原生 Swift + AppKit 菜单栏壳仅约 300–500 行代码、产物 &lt; 2 MB，直接用 GitHub <code>macos-15</code> 自带 Xcode 命令行工具 <code>swiftc</code> 编译，原生支持明暗模板图标、<code>LaunchAgent</code> 登录自启与系统通知。</p>
+          </div>
+          <div class="card">
+            <h3>3. Windows 编译与运行时缺口实测结论</h3>
+            <p>本轮已对仓库执行真实 <code>GOOS=windows GOARCH=amd64</code> 全包编译检查与 Python 运行时审计：</p>
+            <ul>
+              <li><code>cmd/roami-term</code> 已<strong>零错误直接编译通过</strong>。</li>
+              <li><code>cmd/roami</code> 全仓仅 <strong>1 个包</strong>直接阻断编译：<code>internal/agent/mcode</code>（使用了 <code>syscall.Stat_t</code> / <code>unix.Openat</code> / <code>unix.Fchmod</code>）。</li>
+              <li>运行时主缺口集中在 <code>agent-runtime</code> 与 <code>modelgateway</code> 的 <code>AF_UNIX</code>/<code>SO_PEERCRED</code>、<code>ExtraFiles</code>/<code>SIGTERM</code> 与 <code>fcntl</code>/<code>os.getuid</code>，可直接复用 <code>internal/session/ipc/transport_windows.go</code> 已验证的「<code>127.0.0.1:0</code> + 256-bit 私有 Token」模式。</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>4. 未签名先行 + 标准签名钩子预留</h3>
+            <p>四类打包脚本均通过「条件检测环境变量/Secrets」接入签名步骤：未配置凭证时产出完整可用的未签名产物并在日志清晰提示 <code>UNSIGNED</code>，配置对应 GitHub Secrets 后无需改架构即可自动启用签名与公证：</p>
+            <ul>
+              <li><code>.deb</code>：<code>DEB_GPG_PRIVATE_KEY</code>（预留 <code>dpkg-sig</code> / APT 仓库索引签名）</li>
+              <li><code>.dmg</code>：<code>APPLE_SIGN_IDENTITY</code> + <code>APPLE_CERT_P12_BASE64</code> + <code>APPLE_NOTARY_*</code>（<code>codesign</code> + <code>notarytool</code> + <code>stapler</code>）</li>
+              <li><code>.msi</code>：<code>WINDOWS_SIGN_CERT_BASE64</code> + <code>WINDOWS_TIMESTAMP_URL</code>（<code>signtool</code> / Azure Trusted Signing）</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section aria-labelledby="roadmap">
+        <h2 id="roadmap">分阶段实施路线（供确认）</h2>
+        <div class="table">
+          <table>
+            <thead>
+              <tr>
+                <th>阶段</th>
+                <th>交付范围</th>
+                <th>可验证里程碑</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Phase 0</strong><br><span class="tag accent">公共底座</span></td>
+                <td>Go 侧支持 <code>--venv-dir</code> / <code>ROAMI_AGENT_VENV</code> 只读载荷解耦；<code>bundle.go</code> 抽象跨平台路径（支持 <code>.exe</code> / <code>Scripts/python.exe</code>）；规范化版本格式转换工具（SemVer → deb / macOS / MSI 四段号）</td>
+                <td>单测覆盖只读目录物化 <code>.venv</code>、<code>install.sh</code> 回归全绿</td>
+              </tr>
+              <tr>
+                <td><strong>Phase 1</strong><br><span class="tag ok">二进制 + 启动脚本</span></td>
+                <td>编写独立于源码树的便携 <code>start.sh</code>，纳入 <code>roami-&lt;os&gt;-&lt;arch&gt;.tar.gz</code> 与 <code>manifest.json</code>；CI 增加「裸解压 → <code>./start.sh</code> → 健康检查 → <code>stop</code>」自测</td>
+                <td>任意干净 Linux/macOS 机器解压即起，且 <code>install.sh</code> 100% 兼容</td>
+              </tr>
+              <tr>
+                <td><strong>Phase 2</strong><br><span class="tag ok">Linux .deb</span></td>
+                <td>新增 <code>scripts/build/build-deb.sh</code> 与 <code>packaging/deb/</code>（<code>control</code>、生命周期钩子、systemd user + <code>roami@.service</code>、<code>.desktop</code> 与多尺寸图标），接入 <code>release.yml</code></td>
+                <td>CI 在全新 Ubuntu 22.04/24.04 容器实测 <code>apt install</code> → 启停 → 升级 → <code>remove</code>（保留 <code>~/.roami</code>）</td>
+              </tr>
+              <tr>
+                <td><strong>Phase 3</strong><br><span class="tag accent">macOS .dmg (.app)</span></td>
+                <td>实现 <code>packaging/macos/RoamiApp/</code> 原生 Swift 菜单栏 App 与 <code>scripts/build/build-dmg.sh</code>，生成 <code>.icns</code>、<code>Roami.app</code> 与拖拽 <code>.dmg</code>，预留 <code>codesign</code>/<code>notarytool</code> 钩子</td>
+                <td>CI <code>macos-15</code> / <code>macos-15-intel</code> 挂载 <code>.dmg</code> 验证 <code>.app</code> 结构与只读离线启动；真机验证菜单栏交互</td>
+              </tr>
+              <tr>
+                <td><strong>Phase 4</strong><br><span class="tag warn">Windows 适配 + .msi</span></td>
+                <td>补齐 <code>internal/agent/mcode</code> Windows build tag、<code>agent-runtime</code>/<code>modelgateway</code> 回环 TCP + Token IPC、Job Object 托管、Python <code>os.name == "nt"</code> 锁/权限适配；新增 <code>build-windows-bundle.ps1</code>、便携 <code>.zip</code> + <code>start.ps1/.cmd</code> 与 WiX v5 <code>.msi</code></td>
+                <td>CI <code>windows-latest</code> 编译通过、执行 <code>msiexec /i /qn</code> 静默安装 → 启服务 → <code>/api/version</code> + Agent 探活 → 静默升级 → 卸载</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section aria-labelledby="open-questions">
+        <h2 id="open-questions">已确认发版策略</h2>
+        <ul>
+          <li><strong>发版触发策略（已确认）：</strong>取消每日定时发布（移除 <code>release.yml</code> 的 <code>schedule</code> 触发器与每日 <code>dev-YYYYMMDD</code> 预发布），改为<strong>仅在手动发 Release 时触发</strong>（推送 <code>v*</code> Tag 或手动 <code>workflow_dispatch</code>），每次发版全量构建并发布四类产物。</li>
+          <li><strong>Windows <code>.msi</code> 默认安装范围（已确认）：</strong>采用 <strong>Per-User</strong>（<code>%LOCALAPPDATA%\Programs\Roami</code>，免 UAC，与用户级 <code>%USERPROFILE%\.roami</code>、Git/SSH/Agent CLI 凭证一致）。</li>
+          <li><strong>裸二进制附件（已确认）：</strong>不再将不含 Python 的裸二进制（<code>roami-&lt;os&gt;-&lt;arch&gt;</code> / <code>roami-term-&lt;os&gt;-&lt;arch&gt;</code>）作为公开 Release 附件发布，统一由完整运行包（内置 <code>start.sh</code> / <code>start.ps1</code>）承接。</li>
+        </ul>
+      </section>
+    </article>
+  </main>
+</body>
+</html>

@@ -147,12 +147,13 @@ func (build Build) installBundle(archive, destination string, expectedVersion ..
 	if err != nil {
 		return err
 	}
-	for _, required := range []string{"bin/roami", "bin/roami-term", "runtime/python/bin/python3", "runtime/requirements.txt", "runtime/pyproject.toml", "install/retire-session-entries.sh"} {
+	for _, required := range requiredBundleFiles() {
 		if manifest.Files[required] == "" {
 			return fmt.Errorf("BUNDLE_MISSING_FILE: %s", required)
 		}
 	}
-	if err = setupBundledAgent(filepath.Join(destination, "runtime")); err != nil {
+	runtimeDir := filepath.Join(destination, "runtime")
+	if err = setupBundledAgent(runtimeDir, filepath.Join(runtimeDir, ".venv")); err != nil {
 		return err
 	}
 	return os.WriteFile(filepath.Join(destination, "ready"), raw, 0600)
@@ -223,10 +224,25 @@ func extractAgentBundle(archive, destination string) error {
 	}
 }
 
-func setupBundledAgent(dir string) error {
-	python := filepath.Join(dir, "python", "bin", "python3")
-	venv := filepath.Join(dir, ".venv")
-	envPython := filepath.Join(venv, "bin", "python")
+func setupBundledAgent(dir, venv string) error {
+	var err error
+	if venv == "" {
+		venv, err = resolveVenvDir(dir, "")
+		if err != nil {
+			return fmt.Errorf("AGENT_ENVIRONMENT_SETUP_FAILED: %w", err)
+		}
+	}
+	if venvIsReady(dir, venv) {
+		return nil
+	}
+	if err := os.RemoveAll(venv); err != nil {
+		return fmt.Errorf("AGENT_ENVIRONMENT_SETUP_FAILED: %w", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(venv), 0755); err != nil {
+		return fmt.Errorf("AGENT_ENVIRONMENT_SETUP_FAILED: %w", err)
+	}
+	python := bundledPythonPath(dir)
+	envPython := venvPythonPath(venv)
 	commands := [][]string{
 		{python, "-I", "-m", "venv", venv},
 		{envPython, "-I", "-m", "pip", "--isolated", "install", "--no-index", "--no-cache-dir", "--only-binary=:all:", "--require-hashes", "--find-links", filepath.Join(dir, "wheels"), "-r", filepath.Join(dir, "requirements.txt")},
@@ -240,8 +256,12 @@ func setupBundledAgent(dir string) error {
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
 		if err := cmd.Run(); err != nil {
+			_ = os.RemoveAll(venv)
 			return fmt.Errorf("AGENT_ENVIRONMENT_SETUP_FAILED: %w", err)
 		}
+	}
+	if err := writeVenvReadyStamp(dir, venv); err != nil {
+		return fmt.Errorf("AGENT_ENVIRONMENT_SETUP_FAILED: %w", err)
 	}
 	return nil
 }
@@ -251,7 +271,11 @@ func checkAgentBundle(destination string) error {
 	if err != nil {
 		return err
 	}
-	python := filepath.Join(destination, "runtime", ".venv", "bin", "python")
+	venvDir, err := resolveVenvDir(filepath.Join(destination, "runtime"), "")
+	if err != nil {
+		return err
+	}
+	python := venvPythonPath(venvDir)
 	cmd := exec.Command(python, "-I", "-c", `import pathlib,sqlite3,sys
 from roami_agent.storage.migrations import SCHEMA_VERSION
 p=pathlib.Path(sys.argv[1])
@@ -299,7 +323,9 @@ func activateAgentBundle(destination, binDir string) error {
 			return err
 		}
 	}
-	entry := filepath.Join(binDir, "roami")
+	roamiBin := binaryName("roami")
+	termBin := binaryName("roami-term")
+	entry := filepath.Join(binDir, roamiBin)
 	if info, err := os.Lstat(entry); err == nil && info.Mode().IsRegular() {
 		// Keep the original single-binary install until the replacement is usable.
 		old, err := os.ReadFile(entry)
@@ -320,14 +346,14 @@ func activateAgentBundle(destination, binDir string) error {
 	if err := replaceAgentLink(destination, current); err != nil {
 		return err
 	}
-	if err := replaceAgentLink(filepath.Join(root, "current", "bin", "roami"), entry); err != nil {
+	if err := replaceAgentLink(filepath.Join(root, "current", "bin", roamiBin), entry); err != nil {
 		rollbackCurrent()
 		return err
 	}
-	termDest := filepath.Join(destination, "bin", "roami-term")
+	termDest := filepath.Join(destination, "bin", termBin)
 	if _, err := os.Stat(termDest); err == nil {
-		termEntry := filepath.Join(binDir, "roami-term")
-		if err := replaceAgentLink(filepath.Join(root, "current", "bin", "roami-term"), termEntry); err != nil {
+		termEntry := filepath.Join(binDir, termBin)
+		if err := replaceAgentLink(filepath.Join(root, "current", "bin", termBin), termEntry); err != nil {
 			rollbackCurrent()
 			return err
 		}

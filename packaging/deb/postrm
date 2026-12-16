@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+case "${1:-}" in
+  remove|purge)
+    # Remove postinst-generated venv; never delete any user's ~/.roami data.
+    rm -rf /usr/lib/roami/runtime/.venv /run/roami-deb-upgrade.units
+    if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+      systemctl daemon-reload || true
+    fi
+    if [ "${1:-}" = "remove" ]; then
+      echo "Roami removed. User configuration and data in ~/.roami were preserved."
+    fi
+    ;;
+esac

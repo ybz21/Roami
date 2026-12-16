@@ -7,7 +7,6 @@ import (
 	"os"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/ybz21/Roami/internal/modelgateway"
@@ -69,21 +68,20 @@ func (build Build) StartSupervisor() (func(), error) {
 					report(err)
 					return
 				}
-				reader, writer, err := os.Pipe()
+				closePipe, afterStart, err := attachParentLifetime(cmd)
 				if err != nil {
 					report(err)
 					return
 				}
-				cmd.ExtraFiles = []*os.File{reader}
-				cmd.Args = append(cmd.Args, "--parent-fd", "3")
 				startedAt := time.Now()
 				err = cmd.Start()
-				reader.Close()
 				if err != nil {
-					writer.Close()
+					closeChildReaderOnStartFailure(cmd)
+					closePipe()
 					report(err)
 					return
 				}
+				releaseJob := afterStart(cmd.Process)
 				exited := make(chan error, 1)
 				go func() { exited <- cmd.Wait() }()
 				started := false
@@ -93,11 +91,11 @@ func (build Build) StartSupervisor() (func(), error) {
 				for {
 					select {
 					case <-ctx.Done():
-						writer.Close()
+						closePipe()
 						select {
 						case <-exited:
 						case <-time.After(10 * time.Second):
-							_ = cmd.Process.Signal(syscall.SIGTERM)
+							signalGracefulStop(cmd.Process)
 							select {
 							case <-exited:
 							case <-time.After(5 * time.Second):
@@ -111,7 +109,7 @@ func (build Build) StartSupervisor() (func(), error) {
 						break running
 					case <-deadline.C:
 						if !started {
-							writer.Close()
+							closePipe()
 						}
 					case <-ticker.C:
 						if !started && agentReady(paths.Socket) {
@@ -124,7 +122,8 @@ func (build Build) StartSupervisor() (func(), error) {
 				}
 				ticker.Stop()
 				deadline.Stop()
-				writer.Close()
+				closePipe()
+				releaseJob()
 				if time.Since(startedAt) >= 30*time.Second {
 					delay = time.Second
 				}

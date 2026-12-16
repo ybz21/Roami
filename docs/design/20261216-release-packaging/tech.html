@@ -1,0 +1,410 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>多形态发版打包方案 · 技术实现设计</title>
+  <link rel="stylesheet" href="design.css">
+</head>
+<body>
+  <header class="tt-pagehead">
+    <nav aria-label="设计文档">
+      <a href="index.html">设计总览</a>
+      <a href="product.html">产品与体验设计</a>
+      <a href="tech.html" aria-current="page">技术实现设计</a>
+    </nav>
+  </header>
+  <main>
+    <article>
+      <h1>技术实现设计</h1>
+      <p class="lead">覆盖公共运行时与清单契约、四类打包实现细节、Windows 真实编译与运行时改造清单、签名预留接口、CI/CD 流水线拓扑及自动化验收矩阵。</p>
+
+      <section aria-labelledby="canonical">
+        <h2 id="canonical">1. 统一底座：只读载荷、可写 <code>.venv</code> 与版本规范化</h2>
+
+        <h3>1.1 运行时目录与 <code>.venv</code> 解耦（<code>internal/cli/agent/</code>）</h3>
+        <p>当前 <code>agent.go:338</code> 固定查找 <code>&lt;runtimeDir&gt;/.venv/bin/python</code>，<code>bundle.go:226</code> 也把 <code>.venv</code> 创建在 <code>&lt;runtimeDir&gt;/.venv</code>。为了支持只读目录（macOS <code>.app</code>、只读容器挂载、受限 <code>Program Files</code>）以及 Windows，引入以下统一解析规则：</p>
+        <ol>
+          <li><strong>载荷目录（<code>runtimeDir</code>，只读）：</strong><code>--runtime-dir</code> &gt; <code>ROAMI_AGENT_RUNTIME</code> &gt; <code>&lt;exeDir&gt;/../runtime</code> &gt; <code>&lt;exeDir&gt;/../Resources/bundle/runtime</code>（macOS <code>.app</code>） &gt; <code>&lt;exeDir&gt;/agent-runtime</code>。</li>
+          <li><strong>虚拟环境目录（<code>venvDir</code>，可写）：</strong>
+            <ul>
+              <li>显式优先级：<code>--venv-dir</code> &gt; <code>ROAMI_AGENT_VENV</code>；</li>
+              <li>若未显式指定：先检查 <code>&lt;runtimeDir&gt;/.venv</code> 是否已就绪（满足便携包、<code>install.sh</code>、<code>.deb</code> <code>postinst</code>）；</li>
+              <li>若 <code>&lt;runtimeDir&gt;</code> 只读或不存在 <code>.venv</code>，按载荷 <code>manifest.json</code> 的 <code>version + manifestHash[:12]</code> 映射到用户级可写槽：
+                <ul>
+                  <li>Linux：<code>${XDG_DATA_HOME:-~/.local/share}/roami/venv/&lt;slot&gt;</code></li>
+                  <li>macOS：<code>~/Library/Application Support/Roami/venv/&lt;slot&gt;</code></li>
+                  <li>Windows：<code>%LOCALAPPDATA%\Roami\venv\&lt;slot&gt;</code></li>
+                </ul>
+              </li>
+            </ul>
+          </li>
+          <li><strong>跨平台解释器路径辅助（<code>runtime_paths_unix.go</code> / <code>runtime_paths_windows.go</code>）：</strong>
+            <ul>
+              <li>Unix：基座 <code>runtime/python/bin/python3</code>，虚拟环境 <code>&lt;venv&gt;/bin/python</code>，主程序 <code>bin/roami</code> / <code>bin/roami-term</code></li>
+              <li>Windows：基座 <code>runtime/python/python.exe</code>，虚拟环境 <code>&lt;venv&gt;/Scripts/python.exe</code>，主程序 <code>bin/roami.exe</code> / <code>bin/roami-term.exe</code></li>
+            </ul>
+          </li>
+          <li><strong>幂等准备标记：</strong><code>setupBundledAgent(runtimeDir, venvDir)</code> 完成后在 <code>&lt;venvDir&gt;/.ready.json</code> 写入 <code>manifest.json</code> 的 SHA-256；下次启动比对一致直接跳过，避免重复 <code>pip install</code>。</li>
+        </ol>
+
+        <h3>1.2 跨格式版本号映射（<code>scripts/build/release-version.py</code>）</h3>
+        <p>Git Tag（如 <code>v1.2.3</code>、<code>v1.2.3-rc.1</code>、<code>dev-20261216</code>）不能直接喂给 Debian / macOS / MSI 字段，统一由单一脚本确定性换算：</p>
+        <div class="table">
+          <table>
+            <thead>
+              <tr>
+                <th>输入 Tag</th>
+                <th>Go <code>main.version</code> / 便携包</th>
+                <th>Debian <code>Version</code></th>
+                <th>macOS <code>CFBundleShortVersionString</code> / <code>CFBundleVersion</code></th>
+                <th>MSI <code>ProductVersion</code>（3/4 段数值，单段 ≤ 65534）</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>v1.2.3</code></td>
+                <td><code>v1.2.3</code></td>
+                <td><code>1.2.3</code></td>
+                <td><code>1.2.3</code> / <code>1.2.3</code></td>
+                <td><code>1.2.3.0</code></td>
+              </tr>
+              <tr>
+                <td><code>v1.2.3-rc.1</code></td>
+                <td><code>v1.2.3-rc.1</code></td>
+                <td><code>1.2.3~rc.1</code>（确保 <code>&lt; 1.2.3</code>）</td>
+                <td><code>1.2.3-rc.1</code> / <code>1.2.3.1</code></td>
+                <td><code>1.2.2.9001</code> 或 <code>1.2.3.1</code>（预发通道明确约束）</td>
+              </tr>
+              <tr>
+                <td>手动 <code>workflow_dispatch</code>（指定 <code>version</code> 或短 SHA）</td>
+                <td>传入版本号或 <code>0.0.0-&lt;sha7&gt;</code></td>
+                <td><code>0.0.0~git&lt;yyyymmdd&gt;.&lt;sha7&gt;</code></td>
+                <td><code>0.0.0-&lt;sha7&gt;</code> / <code>&lt;yyyymmdd&gt;</code></td>
+                <td><code>0.0.&lt;mmdd&gt;.&lt;run_num&gt;</code>（满足 MSI 单段 ≤ 65534）</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>1.3 仓库目录规划</h3>
+        <pre>packaging/
+├── portable/
+│   ├── start.sh                 # Linux/macOS 自包含便携启动脚本（不依赖源码树）
+│   ├── start.ps1                # Windows PowerShell 启动脚本
+│   └── start.cmd                # Windows 双击/CMD 入口（透传至 start.ps1）
+├── deb/
+│   ├── control.tmpl             # dpkg control 模板
+│   ├── preinst                  # 升级前排空检查 + schema 只读检查
+│   ├── postinst                 # 离线建 /usr/lib/roami/runtime/.venv + 重启活跃服务
+│   ├── prerm                    # 停止受管服务
+│   ├── postrm                   # 清理 .venv，严禁触碰 ~/.roami
+│   ├── roami.user.service       # /usr/lib/systemd/user/roami.service
+│   ├── roami@.service           # /usr/lib/systemd/system/roami@.service
+│   ├── roami.desktop            # /usr/share/applications/roami.desktop
+│   └── roami-open-desktop.sh    # 桌面入口：确保用户服务运行后打开浏览器
+├── macos/
+│   ├── Info.plist.tmpl
+│   ├── RoamiApp/                # 原生 Swift 菜单栏 App（Package / swiftc 单目标）
+│   │   ├── main.swift
+│   │   ├── ServiceController.swift
+│   │   ├── MenuBarController.swift
+│   │   └── LaunchAgentManager.swift
+│   └── dmg-layout.applescript   # 可选窗口图标排布（无头 runner 自动降级纯 hdiutil）
+└── windows/
+    ├── Roami.wxs                # WiX v5 Per-User 安装定义
+    ├── build-msi.ps1            # WiX 编译 + 可选 signtool 钩子
+    └── build-windows-bundle.ps1 # Windows 规范运行包 + .zip 构建脚本
+
+scripts/build/
+├── build-roami.sh               # 现有：Go 二进制（含内嵌前端）
+├── build-agent-bundle.sh        # 升级：输出规范运行包目录 + 含 start.sh 的 .tar.gz
+├── agent-bundle-manifest.py     # 升级：支持 Windows 路径与 start 脚本校验
+├── release-version.py           # 新增：跨平台版本号规范化
+├── build-icons.sh               # 新增：从 frontend/public/logo-mark-512.png 派生 png/icns/ico
+├── build-deb.sh                 # 新增：dpkg-deb 打包 + 可选 GPG 签名钩子
+└── build-dmg.sh                 # 新增：swiftc 编译 Roami.app + hdiutil 打包 + 签名/公证钩子</pre>
+      </section>
+
+      <section aria-labelledby="format-1">
+        <h2 id="format-1">2. 形态 1：二进制 + 启动脚本（便携包）</h2>
+        <h3>2.1 与现有 <code>install.sh</code> 100% 兼容的设计</h3>
+        <p>已核查 <code>install.sh:209</code>：它直接执行 <code>tar -xOf bundle.tar.gz bin/roami</code>，要求 <code>bin/roami</code> 与 <code>manifest.json</code> 位于压缩包根目录。因此：</p>
+        <ul>
+          <li><strong>不改动</strong> <code>roami-&lt;os&gt;-&lt;arch&gt;.tar.gz</code> 的文件名与根目录布局，而是在 <code>build-agent-bundle.sh</code> 打包时直接将 <code>packaging/portable/start.sh</code> 放入包根目录并写入 <code>manifest.json</code>（<code>bundle.go</code> 校验全部列明文件，无冲突）。</li>
+          <li>这样只需上传一份 <code>.tar.gz</code>，同时满足 <code>curl | bash</code> 安装器与「手工解压 + <code>./start.sh</code>」用户，不把 Release 体积翻倍。</li>
+          <li>Windows 对应产出 <code>roami-windows-amd64.zip</code>，根目录包含 <code>start.cmd</code>、<code>start.ps1</code>、<code>bin/roami.exe</code>、<code>bin/roami-term.exe</code>、<code>runtime/</code>、<code>licenses/</code>、<code>manifest.json</code>。</li>
+        </ul>
+
+        <h3>2.2 便携 <code>start.sh</code> 核心行为</h3>
+        <pre>#!/usr/bin/env bash
+# 1. 定位包根目录 ROOT="$(cd "$(dirname "$0")" &amp;&amp; pwd)"
+# 2. 若 runtime/.venv 缺失或 .ready.json 与 manifest.json 不匹配：
+#    "$ROOT/bin/roami" agent setup --runtime-dir "$ROOT/runtime"
+#    "$ROOT/bin/roami" agent install-probe --runtime-dir "$ROOT/runtime"
+# 3. 导出 ROAMI_AGENT_RUNTIME="$ROOT/runtime"，优先 PATH="$ROOT/bin:$PATH"
+# 4. 子命令：start（默认 setsid/nohup 后台）| fg | stop | restart | status | logs | install-cli
+# 5. PID / 日志默认落在 ${ROAMI_DATA:-$HOME/.roami}/run/roami-portable.{pid,log}，不污染 /tmp</pre>
+      </section>
+
+      <section aria-labelledby="format-2">
+        <h2 id="format-2">3. 形态 2：Linux <code>.deb</code></h2>
+        <h3>3.1 文件系统布局（FHS 兼容）</h3>
+        <div class="table">
+          <table>
+            <thead>
+              <tr>
+                <th>路径</th>
+                <th>内容与职责</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>/usr/lib/roami/bin/{roami,roami-term}</code></td>
+                <td>规范二进制主体（与 <code>manifest.json</code> 绑定）</td>
+              </tr>
+              <tr>
+                <td><code>/usr/lib/roami/runtime/{python,wheels,requirements.txt,pyproject.toml}</code></td>
+                <td>只读 Python 运行时与离线 wheels；<code>postinst</code> 在 <code>/usr/lib/roami/runtime/.venv</code> 离线物化共享只读 venv</td>
+              </tr>
+              <tr>
+                <td><code>/usr/lib/roami/{licenses,install,manifest.json}</code></td>
+                <td>许可协议、辅助脚本与完整性清单</td>
+              </tr>
+              <tr>
+                <td><code>/usr/bin/roami</code>, <code>/usr/bin/roami-term</code>, <code>/usr/bin/roam</code></td>
+                <td>指向 <code>/usr/lib/roami/bin/*</code> 的相对符号链接</td>
+              </tr>
+              <tr>
+                <td><code>/usr/lib/systemd/user/roami.service</code></td>
+                <td>用户级常驻服务（含 <code>KillMode=process</code> 保护 <code>roami-term</code>）</td>
+              </tr>
+              <tr>
+                <td><code>/usr/lib/systemd/system/roami@.service</code></td>
+                <td>服务器多用户模板服务（<code>User=%i</code>，<code>systemctl enable --now roami@&lt;user&gt;</code>）</td>
+              </tr>
+              <tr>
+                <td><code>/usr/share/applications/roami.desktop</code> + <code>icons/hicolor/*/apps/roami.*</code></td>
+                <td>桌面启动器与图标（来自 <code>frontend/public/logo-mark*.png/svg</code>）</td>
+              </tr>
+              <tr>
+                <td><code>/usr/share/bash-completion/completions/roami</code></td>
+                <td>构建时由 <code>roami completion</code> 预生成的静态补全脚本</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>3.2 <code>DEBIAN/control</code> 与生命周期脚本</h3>
+        <ul>
+          <li><strong>依赖声明：</strong><code>Depends: libc6</code>（Go 静态编译 + Python standalone 自包含，几乎零硬依赖）；<code>Recommends: chromium | chromium-browser, adb, ca-certificates</code>；<code>Suggests: zram-tools</code>。</li>
+          <li><strong><code>preinst</code>（<code>upgrade</code>）：</strong>检测活跃的 <code>roami@*.service</code>，若存在则以对应用户身份调用旧版 <code>roami agent prepare-upgrade</code>，并记录活跃实例列表到 <code>/run/roami-deb-upgrade.units</code>；无法安全排空时非零退出，中止升级不损现状。</li>
+          <li><strong><code>postinst</code>（<code>configure</code>）：</strong>
+            <ol>
+              <li>执行 <code>/usr/lib/roami/bin/roami agent setup --runtime-dir /usr/lib/roami/runtime</code>（离线 <code>--no-index --require-hashes</code>，无网可装）；</li>
+              <li><code>chmod -R a+rX /usr/lib/roami/runtime/.venv</code> 确保普通用户可读可执行；</li>
+              <li>若存在 systemd（<code>[ -d /run/systemd/system ]</code>），执行 <code>systemctl daemon-reload</code> 并重启 <code>/run/roami-deb-upgrade.units</code> 记录的活跃实例（容器无 systemd 时静默跳过不报错）。</li>
+            </ol>
+          </li>
+          <li><strong><code>prerm</code>（<code>remove</code>）：</strong>优雅停止正在运行的 <code>roami@*.service</code>。</li>
+          <li><strong><code>postrm</code>（<code>remove|purge</code>）：</strong>删除 <code>postinst</code> 生成的 <code>/usr/lib/roami/runtime/.venv</code> 与 <code>/run/roami-deb-upgrade.units</code>，<strong>严禁扫描或删除任何用户 <code>$HOME/.roami</code></strong>。</li>
+          <li><strong>签名钩子：</strong><code>scripts/build/build-deb.sh</code> 检查 <code>DEB_GPG_PRIVATE_KEY</code>；配置时导入临时 keyring 并用 <code>dpkg-sig --sign builder</code> 签名（未配置时跳过并打印提示）。</li>
+        </ul>
+      </section>
+
+      <section aria-labelledby="format-3">
+        <h2 id="format-3">4. 形态 3：macOS <code>.dmg</code> 与原生 <code>Roami.app</code></h2>
+        <h3>4.1 <code>Roami.app</code> 目录结构（严格只读、签名友好）</h3>
+        <pre>Roami.app/
+└── Contents/
+    ├── Info.plist                     # CFBundleIdentifier=io.roami.desktop, LSUIElement=true
+    ├── MacOS/
+    │   └── Roami                      # swiftc 编译的原生 AppKit 菜单栏宿主页
+    └── Resources/
+        ├── AppIcon.icns               # iconutil 从 logo-mark-512.png 生成
+        ├── MenuBarIconTemplate.pdf    # 单色模板图，自动适配浅色/深色状态栏
+        └── bundle/                    # 完整的 Stage 1 只读载荷
+            ├── bin/roami
+            ├── bin/roami-term
+            ├── runtime/{python,wheels,requirements.txt,pyproject.toml}
+            ├── install/
+            ├── licenses/
+            └── manifest.json</pre>
+
+        <h3>4.2 Swift 菜单栏宿主核心模块（<code>packaging/macos/RoamiApp/</code>）</h3>
+        <ul>
+          <li><strong><code>ServiceController.swift</code>：</strong>
+            <ul>
+              <li>计算只读载荷路径 <code>Bundle.main.resourceURL!/bundle/runtime</code> 与可写 venv 路径 <code>~/Library/Application Support/Roami/venv/&lt;version-hash&gt;</code>；</li>
+              <li>启动前先异步执行 <code>roami agent setup --runtime-dir ... --venv-dir ...</code>（若已 <code>.ready.json</code> 则毫秒返回），随后以子进程方式托管 <code>roami</code>（绑定日志至 <code>~/.roami/roami.log</code>）；</li>
+              <li>轮询本机 <code>/api/version</code> 与 <code>roami agent installed-status</code>，维护状态机：<code>preparing → starting → running(port, scheme, lanIP) → error(logPath) → stopped</code>；</li>
+              <li>支持优雅停止（<code>SIGTERM</code> + 25s 超时保护，与 <code>install.sh</code> <code>ExitTimeOut</code> 一致）与崩溃指数退避重拉。</li>
+            </ul>
+          </li>
+          <li><strong><code>MenuBarController.swift</code>：</strong>驱动 <code>NSStatusItem</code> 菜单（打开控制台、复制局域网地址、重启/停止、查看日志、登录自启开关、安装 CLI、打开 <code>~/.roami</code>、退出）。</li>
+          <li><strong><code>LaunchAgentManager.swift</code>：</strong>优先在 macOS 13+ 使用 <code>SMAppService.mainApp</code>（若因未签名受限则自动回退写 <code>~/Library/LaunchAgents/io.roami.desktop.plist</code>，启动 <code>/Applications/Roami.app/Contents/MacOS/Roami</code>）；并检测是否已存在旧 <code>install.sh</code> 的 <code>com.roami.console.plist</code>，若冲突则在菜单中给出明确提示而非静默抢端口。</li>
+          <li><strong>CLI 安装动作：</strong>将 <code>~/.local/bin/{roami,roami-term,roam}</code>（默认免提权）或 <code>/usr/local/bin/*</code>（可选提权）软链至 <code>Roami.app/Contents/Resources/bundle/bin/*</code>。</li>
+        </ul>
+
+        <h3>4.3 <code>build-dmg.sh</code> 与签名/公证钩子</h3>
+        <pre># 1. swiftc -O -target &lt;arm64|x86_64&gt;-apple-macosx13.0 -framework Cocoa -framework ServiceManagement ...
+# 2. 组装 Roami.app（复制 Stage 1 载荷至 Contents/Resources/bundle）
+# 3. 签名钩子（仅当 APPLE_SIGN_IDENTITY 非空时执行）：
+#    - 从内向外逐个签名：runtime/python/**/*.so|dylib → bin/roami-term → bin/roami → MacOS/Roami → Roami.app
+#    - 均加 --options runtime --timestamp（Hardened Runtime，公证必需）
+# 4. 创建只读压缩 DMG：staging 目录放 Roami.app + ln -s /Applications，执行：
+#    hdiutil create -volname "Roami" -srcfolder "$STAGE" -ov -format UDZO "$OUT_DMG"
+# 5. 公证钩子（仅当 APPLE_NOTARY_KEY_ID 非空时执行）：
+#    codesign --sign "$APPLE_SIGN_IDENTITY" --timestamp "$OUT_DMG"
+#    xcrun notarytool submit "$OUT_DMG" --key ... --key-id ... --issuer ... --wait
+#    xcrun stapler staple "$OUT_DMG"</pre>
+      </section>
+
+      <section aria-labelledby="format-4">
+        <h2 id="format-4">5. 形态 4：Windows 适配缺口与 <code>.msi</code> 实现</h2>
+        <h3>5.1 前置改造清单（基于本轮实测，精确到文件）</h3>
+        <div class="table">
+          <table>
+            <thead>
+              <tr>
+                <th>模块</th>
+                <th>现状阻塞</th>
+                <th>目标改造方案</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Go 编译阻断</strong><br><code>internal/agent/mcode/</code></td>
+                <td><code>directory.go</code>、<code>profile_config.go</code>、<code>profile_hooks.go</code> 直接调用 <code>syscall.Stat_t</code>、<code>unix.Openat</code>、<code>unix.Fchmod</code>（全仓唯一阻断 <code>GOOS=windows</code> 编译的包）</td>
+                <td>拆分为 <code>*_unix.go</code> 与 <code>*_windows.go</code>；Windows 侧用 <code>os.Lstat</code> + 重解析点检查 + 普通打开/写原子替换实现同级目录校验</td>
+              </tr>
+              <tr>
+                <td><strong>Agent &amp; Gateway IPC</strong><br><code>internal/agent/runtime/</code><br><code>internal/modelgateway/</code><br><code>agent-runtime/.../app.py</code></td>
+                <td>全部硬编码 <code>AF_UNIX</code> 与 <code>SO_PEERCRED</code>（<code>UnixPeerHTTP</code>）；Python Windows <code>asyncio</code> 不支持 UDS 服务端</td>
+                <td>完全复刻 <code>internal/session/ipc/transport_windows.go</code> 模式：Windows 绑定 <code>127.0.0.1:0</code> + 256-bit 私有 Bearer Token，写入用户私有描述文件 <code>%LOCALAPPDATA%\Roami\run\agent-&lt;hash&gt;.json</code>；<code>Transport()</code> 与 Python <code>uvicorn</code> 按 <code>os.name == "nt"</code> 切换回环 TCP + Header Token 鉴权</td>
+              </tr>
+              <tr>
+                <td><strong>子进程托管与退出</strong><br><code>internal/cli/agent/supervisor.go</code><br><code>internal/cli/agent/agent.go</code></td>
+                <td>使用 Go 在 Windows 不支持的 <code>cmd.ExtraFiles</code>（<code>--parent-fd 3</code>）与 <code>syscall.SIGTERM</code>；硬编码 <code>.venv/bin/python</code></td>
+                <td>Windows 使用 <code>JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE</code> 绑定父进程生命周期 + <code>stdin</code> EOF 监控 + <code>POST /internal/shutdown</code> 优雅退出（超时再 <code>Process.Kill</code>）；虚拟环境路径走 <code>.venv\Scripts\python.exe</code></td>
+              </tr>
+              <tr>
+                <td><strong>Python 运行时 Unix 调用</strong><br><code>roami_agent/server/*.py</code></td>
+                <td><code>mcp_daemon.py</code>、<code>capability_*.py</code>、<code>model_settings.py</code>、<code>skill_package.py</code> 使用 <code>fcntl.flock</code>、<code>os.getuid()</code>、<code>os.geteuid()</code>、<code>os.fchmod()</code></td>
+                <td>抽象 <code>roami_agent/platform/local_security.py</code>：POSIX 保持现有严格 uid/mode/flock 校验；Windows 使用 <code>msvcrt</code>/<code>LockFileEx</code> 锁与 <code>os.name == "nt"</code> 目录归属校验（注：<code>roami_rsi</code> 在 <code>ROAMI_AGENT_PRODUCT_BUNDLE=1</code> 时不入包，不阻断 Windows 发版）</td>
+              </tr>
+              <tr>
+                <td><strong>运行包与切换逻辑</strong><br><code>internal/cli/agent/bundle.go</code></td>
+                <td>硬编码 <code>bin/roami</code>、<code>runtime/python/bin/python3</code>，并依赖非管理员不可用的 <code>os.Symlink</code></td>
+                <td>清单必选文件按 <code>target</code> 平台区分；Windows 跳过 <code>install/retire-session-entries.sh</code>，安装/升级由 MSI <code>MajorUpgrade</code> 或便携目录直接管理，不强依赖 symlink</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>5.2 Windows 规范运行包与 WiX v5 <code>.msi</code></h3>
+        <ul>
+          <li><strong>Windows 载荷构建（<code>packaging/windows/build-windows-bundle.ps1</code>）：</strong>
+            <ul>
+              <li>在 <code>windows-latest</code> 上使用 Go 编译 <code>bin\roami.exe</code>、<code>bin\roami-term.exe</code>（嵌入 <code>frontend/dist</code>）；</li>
+              <li><code>uv python install 3.12.13 --install-dir ...</code> 拷贝独立 Windows Python 至 <code>runtime\python\</code>；</li>
+              <li><code>ROAMI_AGENT_PRODUCT_BUNDLE=1 uv build --wheel</code> + <code>pip wheel --require-hashes --only-binary=:all:</code> 下载 Windows <code>win_amd64</code> 离线 wheels（注意 <code>python-xlib</code> 已在 <code>pyproject.toml</code> 通过 <code>sys_platform == 'linux'</code> 排除）；</li>
+              <li>运行 <code>agent-bundle-manifest.py</code> 生成 <code>manifest.json</code>，打包 <code>roami-windows-amd64.zip</code>（含 <code>start.cmd</code> / <code>start.ps1</code>）。</li>
+            </ul>
+          </li>
+          <li><strong>WiX v5 MSI 定义（<code>packaging/windows/Roami.wxs</code>）：</strong>
+            <ul>
+              <li><code>Package Scope="perUser"</code>，固定 <code>UpgradeCode</code> GUID，配置 <code>&lt;MajorUpgrade DowngradeErrorMessage="..." /&gt;</code>；</li>
+              <li>安装目录：<code>[LocalAppDataFolder]Programs\Roami\</code>，使用 WiX v5 原生 <code>&lt;Files Include="..." /&gt;</code> 收录规范载荷（免去旧版 <code>heat.exe</code>）；</li>
+              <li>组件功能树（Features）：核心运行包（必选）、用户 <code>PATH</code> 注入（<code>&lt;Environment Action="set" Part="last" Name="PATH" Value="[INSTALLFOLDER]bin" /&gt;</code>，默认勾选）、开始菜单快捷方式、登录自启注册表项（<code>HKCU\Software\Microsoft\Windows\CurrentVersion\Run</code>，调用无黑框启动器，默认勾选）；</li>
+              <li>CustomAction 钩子：升级前执行 <code>roami.exe agent prepare-upgrade</code> 并停止旧进程；安装后执行 <code>roami.exe agent setup --runtime-dir "[INSTALLFOLDER]runtime"</code> 完成离线 <code>.venv</code> 物化；卸载前停止运行实例并清理 <code>%LOCALAPPDATA%\Roami\venv</code>，保留 <code>%USERPROFILE%\.roami</code>。</li>
+            </ul>
+          </li>
+          <li><strong>签名钩子：</strong><code>packaging/windows/build-msi.ps1</code> 检测 <code>WINDOWS_SIGN_CERT_BASE64</code>（或 Azure Trusted Signing 变量），存在时先签 <code>roami.exe</code> / <code>roami-term.exe</code> 再签 <code>.msi</code>（<code>signtool sign /fd SHA256 /tr "$env:WINDOWS_TIMESTAMP_URL" /td SHA256</code>）。</li>
+        </ul>
+      </section>
+
+      <section aria-labelledby="ci">
+        <h2 id="ci">6. CI/CD 流水线架构（<code>.github/workflows/release.yml</code>）</h2>
+        <pre>plan ──▶ frontend (ubuntu-latest, 1x)
+            │
+            ├──▶ linux-package (ubuntu-22.04, ubuntu-22.04-arm)
+            │       ├─ build-roami.sh + build-agent-bundle.sh  → roami-linux-&lt;arch&gt;.tar.gz (+ .sha256)
+            │       ├─ selftest: install.sh 回归 + 便携 start.sh 端到端冒烟
+            │       ├─ build-deb.sh                            → roami_&lt;ver&gt;_&lt;arch&gt;.deb (+ .sha256)
+            │       └─ selftest: 干净容器 dpkg -i → setup → 启停 → remove（保 ~/.roami）
+            │
+            ├──▶ macos-package (macos-15, macos-15-intel)
+            │       ├─ build-roami.sh + build-agent-bundle.sh  → roami-darwin-&lt;arch&gt;.tar.gz (+ .sha256)
+            │       ├─ selftest: install.sh 回归 + 便携 start.sh 冒烟
+            │       ├─ build-dmg.sh (swiftc + hdiutil + 签名钩子) → Roami-&lt;ver&gt;-darwin-&lt;arch&gt;.dmg (+ .sha256)
+            │       └─ selftest: hdiutil attach → 只读目录 --venv-dir 启动探活 → detach
+            │
+            ├──▶ windows-package (windows-latest)
+            │       ├─ build-windows-bundle.ps1                → roami-windows-amd64.zip (+ .sha256)
+            │       ├─ selftest: 解压 → start.ps1 启动 → /api/version + Agent 探活 → stop
+            │       ├─ build-msi.ps1 (WiX v5 + 签名钩子)        → Roami-&lt;ver&gt;-windows-amd64.msi (+ .sha256)
+            │       └─ selftest: msiexec /i /qn → CLI + 服务探活 → msiexec /x /qn（保 .roami）
+            │
+            ├──▶ android (现有 android-apk.yml 不变)            → roami.apk (+ .sha256, .version)
+            │
+            └──▶ publish (汇总全部产物、校验 SHA-256、生成分类选包说明、创建 Release)</pre>
+        <div class="callout ok">
+          <strong>触发策略（已确认）：</strong>
+          移除 <code>.github/workflows/release.yml</code> 中的每日 <code>schedule</code> 定时发布与 <code>daily-release-tag.sh</code> 自动预发链路；仅保留<strong>手动发 Release</strong>触发方式：
+          <ul>
+            <li>推送 <code>v*</code> Tag（如 <code>v1.2.0</code>、<code>v1.2.0-rc.1</code>）→ 全量构建四类产物 + Android APK 并自动创建/发布 GitHub Release（含 <code>-</code> 的 Tag 自动标记为 prerelease）；</li>
+            <li>手动触发 <code>workflow_dispatch</code>（支持填写可选 <code>tag</code> 与 <code>publish</code> 开关，默认仅构建校验上传 Actions Artifacts，勾选发布且指定 <code>v*</code> Tag 时可直接发 Release）。</li>
+          </ul>
+        </div>
+      </section>
+
+      <section aria-labelledby="acceptance">
+        <h2 id="acceptance">7. 验收门禁与风险清单</h2>
+        <h3>7.1 自动化验收门禁</h3>
+        <div class="table">
+          <table>
+            <thead>
+              <tr>
+                <th>产物</th>
+                <th>CI 自动验收项</th>
+                <th>手工 / 真机补充验收</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>便携包 + 启动脚本</strong></td>
+                <td>无 Python/Node 环境下解压 → <code>./start.sh</code>（Windows <code>start.ps1</code>）→ <code>/api/version</code> 非 <code>dev</code> → <code>roami agent installed-status</code> 通过 → <code>stop</code>；同时原 <code>agent-install.sh</code>（<code>install.sh</code> 路径）全绿</td>
+                <td>升级覆盖与端口占用提示确认</td>
+              </tr>
+              <tr>
+                <td><strong>Linux <code>.deb</code></strong></td>
+                <td>干净 Ubuntu 22.04/24.04 容器 <code>apt-get install -y ./roami_*.deb</code> → 断网验证 <code>postinst</code> 离线建 <code>.venv</code> → <code>roami version</code> &amp; <code>install-probe</code> → 模拟升版 → <code>apt remove</code> 验证 <code>~/.roami</code> 完好</td>
+                <td>真实带 systemd 的 Ubuntu 桌面/服务器验证 <code>systemctl --user</code> 与应用图标启动</td>
+              </tr>
+              <tr>
+                <td><strong>macOS <code>.dmg</code></strong></td>
+                <td><code>hdiutil attach</code> → 拷贝 <code>Roami.app</code> 至只读权限目录 → 验证 <code>Roami.app</code> 内未产生任何写入且 <code>.venv</code> 落盘 <code>~/Library/Application Support/Roami/venv/</code> → 服务与 Agent 探活</td>
+                <td>真实 Mac（Apple Silicon）验证菜单栏明暗图标、打开浏览器、复制局域网 IP、登录自启、安装 CLI 与重启不杀 <code>roami-term</code></td>
+              </tr>
+              <tr>
+                <td><strong>Windows <code>.msi</code></strong></td>
+                <td><code>windows-latest</code> 执行 <code>msiexec /i ... /qn</code> → 新开 shell 验证 <code>roami.exe</code> 在 PATH → 启服务 + <code>roami-term.exe</code> + Agent 探活 → 同 <code>UpgradeCode</code> 覆盖升级 → <code>msiexec /x /qn</code> 确认保留 <code>%USERPROFILE%\.roami</code></td>
+                <td>真实 Windows 11 双击向导验证无 UAC 弹窗、开始菜单、登录自启与 SmartScreen 引导文案</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>7.2 已知风险与缓解</h3>
+        <ul>
+          <li><strong>风险 1：Windows 第三方 Python wheel 缺失或编原生扩展失败。</strong>缓解：Phase 4 首步即在 <code>windows-latest</code> 跑通 <code>uv export</code> + <code>pip wheel --only-binary=:all:</code>，提前锁定全部 <code>win_amd64</code> 轮子；若出现仅源码包则评估替换或静态编译。</li>
+          <li><strong>风险 2：macOS App Translocation（未签名应用直接从下载目录运行）。</strong>缓解：DMG 强制引导拖入 <code>/Applications</code>；<code>Roami.app</code> 检测到运行路径含 <code>/AppTranslocation/</code> 时弹窗提示「请先将 Roami 拖入应用程序文件夹后再打开」。</li>
+          <li><strong>风险 3：<code>.deb</code> 安装后用户仍混用旧 <code>install.sh</code>（<code>~/.local/bin/roami</code> 优先级高于 <code>/usr/bin/roami</code>）。</strong>缓解：在 <code>postinst</code> 或 <code>roami doctor</code> 检测重复副本并给出清理提示，避免两个版本并存造成困惑。</li>
+          <li><strong>风险 4：单包体积膨胀（内嵌 Python + wheels 约 120–180 MB）。</strong>缓解：同一平台 Stage 1 只构建一次；构建时剔除 <code>__pycache__</code> 与 <code>test/</code> 目录；GitHub Releases 单文件上限 2 GB，远在安全范围内。</li>
+        </ul>
+      </section>
+    </article>
+  </main>
+</body>
+</html>

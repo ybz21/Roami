@@ -14,8 +14,10 @@ from pathlib import Path
 package, python_exe, version, target, commit = sys.argv[1:]
 root = Path(package)
 runtime = root / "runtime"
+python_path = Path(python_exe)
+python_home = python_path.parent if target.startswith("windows-") else python_path.parent.parent
 # Dereference interpreter symlinks so the release never contains external link targets.
-shutil.copytree(Path(python_exe).parent.parent, runtime / "python", symlinks=False)
+shutil.copytree(python_home, runtime / "python", symlinks=False)
 requirements = runtime / "requirements.txt"
 wheels = sorted((runtime / "wheels").glob("*.whl"))
 assert any(wheel.name.startswith("roami_agent-") for wheel in wheels)
@@ -61,9 +63,9 @@ for filename in ("LICENSE", "LICENSE.md", "LICENSE.txt"):
         shutil.copy2(filename, license_dir / filename)
 python_licenses = runtime / "python" / "licenses"
 if python_licenses.is_dir():
-    shutil.copytree(python_licenses, license_dir / "python")
+    shutil.copytree(python_licenses, license_dir / "python", dirs_exist_ok=True)
 files = {
-    str(path.relative_to(root)): hashlib.sha256(path.read_bytes()).hexdigest()
+    path.relative_to(root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
     for path in sorted(root.rglob("*"))
     if path.is_file()
 }
