@@ -412,3 +412,167 @@ async def test_standalone_native_session_supports_blank_interactive_start(store,
             assert any(m["role"] == "assistant" for m in convo_after["messages"])
     finally:
         await runtime.close()
+
+
+async def test_standalone_native_session_startup_prompt_expands_session_and_preserves_display_text(
+    store, tmp_path
+):
+    seen_prompts = []
+
+    class CaptureModel(ConversationModel):
+        async def stream(self, messages, tools):
+            if tools:
+                seen_prompts.append(messages)
+            async for event in super().stream(messages, tools):
+                yield event
+
+    workdir = tmp_path / "wt"
+    workdir.mkdir()
+    runtime = Runtime(store, CaptureModel())
+    await runtime.start()
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=create_app(runtime)),
+            base_url="http://test",
+            headers={"X-Roami-Owner": "alice"},
+        ) as client:
+            payload = {
+                "requestKey": "startup-1",
+                "title": "Fix login",
+                "task": "Fix login",
+                "directory": str(workdir),
+                "startupPrompt": (
+                    "# 任务：\n\n{{TASK}}\n\n# 开工准备：\n\n"
+                    "当前会话 ID：`{{SESSION}}`\n"
+                    "用 `roami session rename {{SESSION}} <name>` 改名。"
+                ),
+            }
+            created = await client.post("/v1/native-sessions", json=payload)
+            assert created.status_code == 202, created.text
+            receipt = created.json()["data"]
+            full_session = receipt["session"]
+            session_id = full_session[6:]
+            task_id = receipt["taskId"]
+
+            # Idempotent retry with the same requestKey must succeed cleanly.
+            retried = await client.post("/v1/native-sessions", json=payload)
+            assert retried.status_code == 202, retried.text
+            assert retried.json()["data"]["session"] == full_session
+
+            await until(
+                store,
+                lambda db: row(
+                    db, "SELECT id FROM tasks WHERE id=? AND state='succeeded'", (task_id,)
+                ),
+            )
+            assert seen_prompts
+            user_msgs = [m["content"] for m in seen_prompts[0] if m["role"] == "user"]
+            assert len(user_msgs) == 1
+            assert "# 任务：\n\nFix login" in user_msgs[0]
+            assert f"roami session rename {full_session}" in user_msgs[0]
+            assert "{{SESSION}}" not in user_msgs[0]
+            assert "{{TASK}}" not in user_msgs[0]
+
+            convo = (await client.get(f"/v1/native-sessions/{session_id}/conversation")).json()[
+                "data"
+            ]
+            assert [m["content"]["text"] for m in convo["messages"] if m["role"] == "user"] == [
+                "Fix login"
+            ]
+    finally:
+        await runtime.close()
+
+
+async def test_blank_standalone_native_session_injects_startup_prompt_once_on_first_turn(
+    store, tmp_path
+):
+    seen_prompts = []
+
+    class CaptureModel(ConversationModel):
+        async def stream(self, messages, tools):
+            if tools:
+                seen_prompts.append(messages)
+            async for event in super().stream(messages, tools):
+                yield event
+
+    workdir = tmp_path / "wt-blank"
+    workdir.mkdir()
+    runtime = Runtime(store, CaptureModel())
+    await runtime.start()
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=create_app(runtime)),
+            base_url="http://test",
+            headers={"X-Roami-Owner": "alice"},
+        ) as client:
+            payload = {
+                "requestKey": "blank-startup-1",
+                "title": "feat-blank",
+                "task": "",
+                "directory": str(workdir),
+                "startupPrompt": (
+                    "# 任务：\n\n{{TASK}}\n\n# 开工准备：\n\n"
+                    "当前会话 ID：`{{SESSION}}`\n"
+                    "用 `roami session rename {{SESSION}} <name>` 改名。"
+                ),
+            }
+            created = await client.post("/v1/native-sessions", json=payload)
+            assert created.status_code == 202, created.text
+            receipt = created.json()["data"]
+            full_session = receipt["session"]
+            session_id = full_session[6:]
+            task_id = receipt["taskId"]
+
+            # Idempotent retry before first steer must not conflict with pendingStartupPrompt.
+            retried = await client.post("/v1/native-sessions", json=payload)
+            assert retried.status_code == 202, retried.text
+            assert retried.json()["data"]["session"] == full_session
+
+            convo = (await client.get(f"/v1/native-sessions/{session_id}/conversation")).json()[
+                "data"
+            ]
+            assert convo["messages"] == []
+
+            first = await client.post(
+                f"/v1/tasks/{task_id}/steer",
+                json={"requestKey": "blank-turn-1", "revision": 1, "text": "First task"},
+            )
+            assert first.status_code == 202, first.text
+            await until(
+                store,
+                lambda db: row(
+                    db,
+                    "SELECT id FROM tasks WHERE id=? AND revision=2 AND state='succeeded'",
+                    (task_id,),
+                ),
+            )
+            first_users = [m["content"] for m in seen_prompts[0] if m["role"] == "user"]
+            assert len(first_users) == 1
+            assert "# 任务：\n\nFirst task" in first_users[0]
+            assert f"roami session rename {full_session}" in first_users[0]
+
+            second = await client.post(
+                f"/v1/tasks/{task_id}/steer",
+                json={"requestKey": "blank-turn-2", "revision": 2, "text": "Second follow-up"},
+            )
+            assert second.status_code == 202, second.text
+            await until(
+                store,
+                lambda db: row(
+                    db,
+                    "SELECT id FROM tasks WHERE id=? AND revision=3 AND state='succeeded'",
+                    (task_id,),
+                ),
+            )
+            second_users = [m["content"] for m in seen_prompts[-1] if m["role"] == "user"]
+            assert len(second_users) == 2
+            assert second_users[1] == "Second follow-up"
+
+            convo_after = (
+                await client.get(f"/v1/native-sessions/{session_id}/conversation")
+            ).json()["data"]
+            assert [
+                m["content"]["text"] for m in convo_after["messages"] if m["role"] == "user"
+            ] == ["First task", "Second follow-up"]
+    finally:
+        await runtime.close()

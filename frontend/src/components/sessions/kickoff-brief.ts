@@ -40,10 +40,18 @@ export function taskWithCapabilities(task: string, t: T, capabilities: string): 
   return `${t('session.wt.briefTask')}\n\n${task.trim()}${guide ? `\n\n${guide}` : ''}`
 }
 
+export function startupBrief(where: BriefWhere, sess: string, autoReview: boolean, t: T, capabilities = ''): string {
+  const instructions = `${t('session.wt.briefSetup')}\n\n${briefPreamble(where, sess, autoReview, t)}`
+  return [instructions, capabilities.trim()].filter(Boolean).join('\n\n')
+}
+
+export function startupTemplate(where: BriefWhere, sess: string, autoReview: boolean, t: T, capabilities = ''): string {
+  return taskWithCapabilities('{{TASK}}', t, startupBrief(where, sess, autoReview, t, capabilities))
+}
+
 /** 任务为空不发送准备事项或能力说明。 */
 export function kickoffBrief(where: BriefWhere, sess: string, autoReview: boolean, task: string, t: T, capabilities = ''): string {
   const body = task.trim()
   if (!body) return ''
-  const instructions = `${t('session.wt.briefSetup')}\n\n${briefPreamble(where, sess, autoReview, t)}`
-  return taskWithCapabilities(body, t, [instructions, capabilities.trim()].filter(Boolean).join('\n\n'))
+  return taskWithCapabilities(body, t, startupBrief(where, sess, autoReview, t, capabilities))
 }

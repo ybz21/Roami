@@ -21,6 +21,7 @@ class CreateNativeSession(Payload):
     requestKey: str = Field(min_length=1, max_length=200)
     title: str = Field(default="", max_length=80)
     task: str = Field(default="", max_length=100_000)
+    startupPrompt: str = Field(default="", max_length=100_000)
     directory: str | None = None
     model: str | None = Field(default=None, min_length=1, max_length=200)
     freeOnly: bool = False

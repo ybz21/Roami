@@ -914,7 +914,10 @@ function ProjectHome({ proj, allProjects, loaded, openTerm, closeTerm, refresh, 
     const name = `${base}-${kind === 'shell' ? 'sh' : kind}`
     try {
       if (kind === 'native') {
-        const { session, onCurrentNode } = await createNativeSession(w.branch || base, '', w.path)
+        const where = w.branch
+          ? { kind: 'repo' as const, path: w.path, branch: w.branch }
+          : { kind: 'plain' as const, path: w.path }
+        const { session, onCurrentNode } = await createNativeSession(w.branch || base, '', w.path, { t, where })
         if (onCurrentNode) openTerm(session)
         else message.info(t('modelSelection.createdOnOriginalNode'))
         refresh()

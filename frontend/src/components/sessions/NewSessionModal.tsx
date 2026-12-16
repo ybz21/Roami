@@ -123,7 +123,15 @@ export function NewSessionModal({ open, parent, onClose, onDone }: { open: boole
           : adopt
             ? { dir: sessionDir, branch: adopt, existing: true }
             : undefined
-        const { session, onCurrentNode } = await nativeSession.create(explicitName || taskNameFromPrompt(prompt), prompt, sessionDir, wtReq)
+        const pickedWt = isGitRepo && !wtReq ? existingWts.find((w: any) => w.path === sessionDir) : undefined
+        const where = isGitRepo && !wtReq
+          ? { kind: 'repo' as const, path: sessionDir, branch: pickedWt?.branch || 'HEAD' }
+          : { kind: 'plain' as const, path: sessionDir }
+        const { session, onCurrentNode } = await nativeSession.create(explicitName || taskNameFromPrompt(prompt), prompt, sessionDir, {
+          worktree: wtReq,
+          t,
+          where,
+        })
         pushRecentDir(dir)
         onClose()
         if (onCurrentNode) onDone(session)

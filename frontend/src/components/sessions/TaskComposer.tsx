@@ -167,7 +167,15 @@ export const TaskComposer = forwardRef<TaskComposerHandle, {
           : adopt
             ? { dir: sessionDir, branch: adopt, existing: true }
             : undefined
-        const { session, onCurrentNode } = await nativeSession.create(taskNameFromPrompt(prompt), prompt, sessionDir, wtReq)
+        const pickedWt = isGit && !wtReq ? wts.find((w: any) => w.path === sessionDir) : undefined
+        const where = isGit && !wtReq
+          ? { kind: 'repo' as const, path: sessionDir, branch: pickedWt?.branch || 'HEAD' }
+          : { kind: 'plain' as const, path: sessionDir }
+        const { session, onCurrentNode } = await nativeSession.create(taskNameFromPrompt(prompt), prompt, sessionDir, {
+          worktree: wtReq,
+          t,
+          where,
+        })
         setPrompt('')
         if (onCurrentNode) openTerm(session)
         else message.info(t('modelSelection.createdOnOriginalNode'))
