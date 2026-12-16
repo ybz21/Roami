@@ -32,6 +32,7 @@ fi
 # 2) 前端产物 → 后端内嵌目录
 rm -rf "$WEBUI_DIST"; mkdir -p "$WEBUI_DIST"
 cp -r frontend/dist/. "$WEBUI_DIST/"
+[ -s "$WEBUI_DIST/index.html" ] || { echo "内嵌前端失败: $WEBUI_DIST/index.html 缺失" >&2; exit 1; }
 
 # 4) 编译 roami（内嵌前端 + CLI）与原生终端宿主 roami-term
 mkdir -p "$(dirname "$OUT")" "$(dirname "$TERM_OUT")"

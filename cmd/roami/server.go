@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"log"
 	"net"
 	"os"
@@ -32,6 +33,7 @@ func runServer() {
 	configFlag := flag.String("config", "", "配置文件路径（覆盖 ROAMI_CONFIG / ~/.roami/config.yaml）")
 	addrFlag := flag.String("addr", "", "监听地址，如 0.0.0.0:13579（覆盖配置里的 web.bind）")
 	webFlag := flag.String("web", "", "前端构建产物目录 frontend/dist（覆盖自动探测；留空用内嵌前端）")
+	allowNoWebFlag := flag.Bool("allow-no-web", false, "允许在缺少前端构建产物时仅启动 API 服务（调试用）")
 	tlsFlag := flag.Bool("tls", false, "强制启用自签 HTTPS（覆盖配置里的 web.tls=false）")
 	tlsCertFlag := flag.String("tls-cert", "", "TLS 证书路径（缺省 <home>/tls/cert.pem，缺失则自动生成）")
 	tlsKeyFlag := flag.String("tls-key", "", "TLS 私钥路径（缺省 <home>/tls/key.pem，缺失则自动生成）")
@@ -65,13 +67,17 @@ func runServer() {
 		log.Fatal(err)
 	}
 	bind := firstNonEmpty(*addrFlag, conf.Web.Bind)
-	// 前端目录：显式 -web > 磁盘探测（开发）> 内嵌产物解压（单一二进制发行）。
-	fdir := *webFlag
-	if fdir == "" {
-		fdir = frontendDir()
-	}
-	if fdir == "" {
-		fdir = webui.Ensure(instance.DataDir())
+	// 前端目录：显式 -web / 环境变量 > 磁盘探测（开发）> 内嵌产物解压（单一二进制发行）。
+	// 缺少有效前端产物时默认拒绝启动，防止误部署未内嵌前端的裸二进制。
+	fdir, err := resolveFrontendDir(
+		firstNonEmpty(*webFlag, envOr("ROAMI_WEB_FRONTEND", os.Getenv("TTMUX_WEB_FRONTEND"))),
+		instance.DataDir(),
+		*allowNoWebFlag,
+		frontendDir,
+		webui.Ensure,
+	)
+	if err != nil {
+		log.Fatal(err)
 	}
 
 	// 登录口令来自配置（明文）。为空表示未设置 → 前端进入首次设置流程，此处不再随机生成。
@@ -301,12 +307,39 @@ func migrateLegacyHome() {
 	}
 }
 
-// frontendDir 解析前端构建产物目录（仓库根 frontend/dist，与后端分离）。
-// 优先 TTMUX_WEB_FRONTEND；否则在可执行文件与工作目录附近探测。
-func frontendDir() string {
-	if d := os.Getenv("TTMUX_WEB_FRONTEND"); d != "" {
-		return d
+func hasIndexHTML(dir string) bool {
+	if dir == "" {
+		return false
 	}
+	st, err := os.Stat(filepath.Join(dir, "index.html"))
+	return err == nil && !st.IsDir()
+}
+
+func resolveFrontendDir(explicit, dataDir string, allowNoWeb bool, probeDisk func() string, ensureEmbedded func(string) string) (string, error) {
+	if explicit != "" {
+		if hasIndexHTML(explicit) {
+			return explicit, nil
+		}
+		return "", fmt.Errorf("前端目录缺少 index.html: %s", explicit)
+	}
+	if probeDisk != nil {
+		if d := probeDisk(); hasIndexHTML(d) {
+			return d, nil
+		}
+	}
+	if ensureEmbedded != nil {
+		if d := ensureEmbedded(dataDir); hasIndexHTML(d) {
+			return d, nil
+		}
+	}
+	if allowNoWeb {
+		return "", nil
+	}
+	return "", fmt.Errorf("未找到前端构建产物（既未找到 frontend/dist，当前二进制也未内嵌 WebUI）；请使用 scripts/build/build-roami.sh 构建自包含二进制，或通过 -web 指定 frontend/dist（纯 API 调试请加 -allow-no-web）")
+}
+
+// frontendDir 在可执行文件与工作目录附近探测前端构建产物目录（frontend/dist）。
+func frontendDir() string {
 	candidates := []string{}
 	if exe, err := os.Executable(); err == nil {
 		base := filepath.Dir(exe)
@@ -322,7 +355,7 @@ func frontendDir() string {
 		)
 	}
 	for _, d := range candidates {
-		if st, err := os.Stat(filepath.Join(d, "index.html")); err == nil && !st.IsDir() {
+		if hasIndexHTML(d) {
 			return d
 		}
 	}

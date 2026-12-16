@@ -35,6 +35,18 @@ export ROAMI_WEB_TLS="0"
 
 "$WORK/app/start.sh" start
 "$WORK/app/start.sh" status
+python3 - "http://127.0.0.1:${PORT}" <<'PY'
+import json, sys, urllib.request
+base = sys.argv[1]
+with urllib.request.urlopen(base + "/", timeout=10) as resp:
+    assert resp.status == 200, f"unexpected root status: {resp.status}"
+    html = resp.read().decode("utf-8", errors="replace")
+    assert "Roami" in html and "ttmux 控制台" not in html, "embedded React WebUI missing"
+with urllib.request.urlopen(base + "/api/version", timeout=10) as resp:
+    assert resp.status == 200, f"unexpected version status: {resp.status}"
+    payload = json.loads(resp.read().decode("utf-8"))
+    assert payload.get("data", {}).get("webui") is True, f"webui flag not true: {payload}"
+PY
 "$WORK/app/bin/roami" agent installed-status
 "$WORK/app/start.sh" stop
 echo "Portable bundle smoke test passed."
