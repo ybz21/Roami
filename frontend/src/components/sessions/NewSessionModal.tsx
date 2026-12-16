@@ -11,7 +11,7 @@ import { DirPicker, pushRecentDir, recentDirs } from './DirPicker'
 import { useI18n } from '../../i18n'
 import { usePreferences } from '../../preferences'
 import { useRegisteredAgents } from '../../agent-registry'
-import { withNativeAgent, type AgentKind } from '../../agent-kind'
+import { type AgentKind } from '../../agent-kind'
 import { sessionLabel } from './session-label'
 import { AutoComplete, Button, Input, Modal, Radio, Segmented, Select, Space, Tag, Tooltip, App as AntApp } from 'antd'
 import { BranchIcon } from '../git/parts'
@@ -26,8 +26,7 @@ import { taskNameFromPrompt } from './task-name'
 
 export function NewSessionModal({ open, parent, onClose, onDone }: { open: boolean; parent?: string | null; onClose: () => void; onDone: (name: string) => void }) {
   const { phone } = useLayout()
-  const registeredAgents = useRegisteredAgents(open)
-  const agents = useMemo(() => withNativeAgent(registeredAgents), [registeredAgents])
+  const agents = useRegisteredAgents(open)
   const [prompt, setPrompt] = useState('')
   const [name, setName] = useState('')
   const [dir, setDir] = useState('')
@@ -119,7 +118,7 @@ export function NewSessionModal({ open, parent, onClose, onDone }: { open: boole
       const op = await submitLifecycle('create', {
         review: review.intent(prefs),
         name: explicitName || (agent === 'native' ? taskNameFromPrompt(prompt) : undefined),
-        task: prompt, dir: sessionDir, parent: agent !== 'native' && parent && !nativeSessionId(parent) ? parent : undefined,
+        task: prompt, dir: sessionDir, parent: parent || undefined,
         worktree: !!(madeWt || adopt),
         ...(adopt ? { branch: adopt, existing: true } : madeWt ? baseReq : pickedWt?.branch ? { branch: pickedWt.branch } : {}),
         launch: lifecycleLaunchIntent(agent, prefs, prompt, madeWt ? 'new' : adopt ? 'adopt' : isGitRepo ? 'repo' : 'plain', false, t),

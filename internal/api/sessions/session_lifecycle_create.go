@@ -44,7 +44,9 @@ type lifecycleSession struct {
 	Pane     *sessionbackend.PaneProcess `json:"pane,omitempty"`
 }
 type lifecycleLaunchResult struct {
-	HandedOff bool `json:"handedOff,omitempty"`
+	HandedOff bool   `json:"handedOff,omitempty"`
+	AgentUUID string `json:"agentUuid,omitempty"`
+	TaskID    string `json:"taskId,omitempty"`
 }
 
 type lifecycleWorkspaceIntent struct {
@@ -101,13 +103,6 @@ func (a *Handler) lifecycleSteps(o life.Operation) []life.Step {
 	if o.Kind == "close" {
 		return a.lifecycleCloseSteps()
 	}
-	if isNativeAgentCreate(o.Intent) {
-		return []life.Step{
-			{Name: "workspace", Timeout: worktree.DefaultRemoteBudget().WorkspaceTimeout(), Run: a.lifecyclePrepareWorkspace},
-			{Name: "session", Run: a.lifecyclePrepareNativeAgentSession},
-			{Name: "compensate", Run: a.lifecycleCompensateNativeAgent},
-		}
-	}
 	steps := []life.Step{
 		{Name: "workspace", Timeout: worktree.DefaultRemoteBudget().WorkspaceTimeout(), Run: a.lifecyclePrepareWorkspace},
 		{Name: "session", Run: a.lifecyclePrepareSession},
@@ -143,7 +138,7 @@ func (a *Handler) lifecyclePrepareWorkspace(ctx context.Context, o life.Operatio
 	prepared := lifecycleWorkspace{CreateResp: worktree.CreateResp{Path: o.Intent.Dir, Branch: o.Intent.Branch, Base: o.Intent.Base}}
 	if o.Intent.Worktree {
 		planned := lifecycleWorkspaceIntent{}
-		slug := lifecycleWorktreeSlug(o)
+		slug := o.ResourceID
 		if o.Has("workspace-intent") {
 			if err = o.Receipt("workspace-intent", &planned); err != nil {
 				return nil, err
@@ -232,23 +227,30 @@ func (a *Handler) lifecyclePrepareSession(ctx context.Context, o life.Operation)
 		return lifecycleSession{}, nil
 	}
 
-	// Older receipts cannot attest that a native host owns this operation.
-	if o.Has("session-intent") && backend != sessionbackend.BackendNative {
+	// Older receipts cannot attest that a known backend owns this operation.
+	if o.Has("session-intent") && backend != sessionbackend.BackendNative && backend != sessionbackend.BackendAgentAPI {
 		return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_RESULT_UNKNOWN"))
 	}
 
 	if o.CancelRequested {
+		if backend == sessionbackend.BackendAgentAPI || isAPIAgentCreate(o.Intent) {
+			if row, ok := func() (sessmeta.Row, bool) {
+				meta := sessmeta.New(rt.HomeDir)
+				meta.DataDir = rt.DataDir
+				return meta.Get(o.ResourceID)
+			}(); ok && row.AgentUUID != "" {
+				return lifecycleSession{Identity: "agent-native:" + row.AgentUUID}, nil
+			}
+			return lifecycleSession{}, nil
+		}
 		return a.resolveCancelledNativeCreate(ctx, rt, o)
-	}
-	if a.NativeBackend == nil {
-		return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_UNAVAILABLE"))
 	}
 	prepared, err := life.Result[lifecycleWorkspace](o, "workspace")
 	if err != nil {
 		return nil, err
 	}
 	if o.Intent.Parent != "" {
-		if !conversations.IsNativeIdentity(o.Intent.ParentIdentity) {
+		if !conversations.IsNativeIdentity(o.Intent.ParentIdentity) && !isAPIBackendIdentity(o.Intent.ParentIdentity) {
 			release, e := rt.InputLease("=" + o.Intent.Parent)
 			if e != nil {
 				return nil, lifecycleFailure(e)
@@ -259,6 +261,12 @@ func (a *Handler) lifecyclePrepareSession(ctx context.Context, o life.Operation)
 		if e != nil || identity == "" || (o.Intent.ParentIdentity != "" && identity != o.Intent.ParentIdentity) {
 			return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_PARENT_UNAVAILABLE"))
 		}
+	}
+	if isAPIAgentCreate(o.Intent) {
+		return a.lifecyclePrepareAPISession(ctx, o, rt, prepared)
+	}
+	if a.NativeBackend == nil {
+		return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_UNAVAILABLE"))
 	}
 	return a.lifecyclePrepareNativeSession(ctx, o, rt, prepared)
 }
@@ -365,18 +373,24 @@ func (a *Handler) lifecycleTrack(ctx context.Context, o life.Operation) (any, er
 
 // The dispatch marker is committed before submission. Unknown delivery is never blindly replayed.
 func (a *Handler) lifecycleLaunch(ctx context.Context, o life.Operation) (any, error) {
-	if o.CancelRequested || o.Intent.Launch == nil || o.Intent.Launch.Command == "" {
+	if o.CancelRequested || o.Intent.Launch == nil {
 		return nil, nil
 	}
 	prepared, err := life.Result[lifecycleWorkspace](o, "workspace")
 	if err != nil {
 		return nil, err
 	}
+	rt := lifecycleRuntime(ctx)
+	if isAPIAgentCreate(o.Intent) {
+		return a.lifecycleLaunchAPIAgent(ctx, o, rt, prepared)
+	}
+	if o.Intent.Launch.Command == "" {
+		return nil, nil
+	}
 	session, err := life.Result[lifecycleSession](o, "session")
 	if err != nil {
 		return nil, err
 	}
-	rt := lifecycleRuntime(ctx)
 	st, ok := a.NativeSession(ctx, o.ResourceID)
 	if !ok || conversations.NativeIdentity(st.HostInstanceID, st.SessionID) != session.Identity {
 		return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_IDENTITY_CHANGED"))
@@ -577,15 +591,27 @@ func (a *Handler) lifecycleCompensate(ctx context.Context, o life.Operation) (an
 	}
 	var backend sessionbackend.BackendKind
 	_ = o.Receipt("session-intent", &backend)
-	if backend != sessionbackend.BackendNative {
+	if backend != sessionbackend.BackendNative && backend != sessionbackend.BackendAgentAPI {
 		return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_STOP_UNCONFIRMED"))
 	}
 	session, err := life.Result[lifecycleSession](o, "session")
 	if err != nil {
 		return nil, err
 	}
-	if session.Identity != "" {
-		if err := a.lifecycleStopNative(ctx, o.ResourceID, session.Identity); err != nil {
+	identity := session.Identity
+	if backend == sessionbackend.BackendAgentAPI {
+		rt := lifecycleRuntime(ctx)
+		meta := sessmeta.New(rt.HomeDir)
+		meta.DataDir = rt.DataDir
+		if row, ok := meta.Get(o.ResourceID); ok && row.AgentUUID != "" {
+			identity = "agent-native:" + row.AgentUUID
+		} else {
+			_ = meta.OnKill(o.ResourceID)
+			identity = ""
+		}
+	}
+	if identity != "" {
+		if err := a.lifecycleStopNative(ctx, o.ResourceID, identity); err != nil {
 			return nil, err
 		}
 	}

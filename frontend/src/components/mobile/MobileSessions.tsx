@@ -15,7 +15,7 @@ import SessionHierarchy from '../sessions/SessionHierarchy'
 import { absTime, relTime } from '../../time-format'
 import MobileProjectDetail from './MobileProjectDetail'
 import { useNativeSessionList, refreshSessionLists } from '../sessions/native-session-list'
-import { nativeSessionRecord } from '../sessions/session-record'
+import { nativeSessionRecord, unmanagedNativeSessions } from '../sessions/session-record'
 import { renameSession, stopSession, sessionActionError } from '../sessions/session-actions'
 import { useSessionCloser } from '../sessions/session-closer'
 import MobilePageSearch from './MobilePageSearch'
@@ -55,7 +55,8 @@ export default function MobileSessions({ onOpen, onNewTask, onNewInWorktree, ope
   usePageEffect(() => pollWhileVisible(async () => { setActivityTick(tick => tick + 1) }, 30000).stop, [])
   const [projects, setProjects] = useState<MobileProject[] | null>(() => readMobileProjects())
   const native = useNativeSessionList()
-  const allItems = useMemo<OverviewItem[]>(() => [...(items || []), ...native.value.map(session => {
+  const unmanagedNative = useMemo(() => unmanagedNativeSessions(native.value, items || overview.value), [native.value, items, overview.value])
+  const allItems = useMemo<OverviewItem[]>(() => [...(items || []), ...unmanagedNative.map(session => {
     const record = nativeSessionRecord(session), project = projects?.find(project => project.key === session.projectId)
     return { ...record, project: project?.name, projectDir: project?.dir }
   })].filter(session => !managedSwarmSessions?.has(session.name))
@@ -63,7 +64,7 @@ export default function MobileSessions({ onOpen, onNewTask, onNewInWorktree, ope
       ...session,
       label: formatSessionLabel(session.label, { createdBy: 'createdBy' in session ? session.createdBy : undefined, agent: session.agent || undefined, name: session.name }) || session.name,
     }))
-    .sort((a, b) => b.lastActivity - a.lastActivity || a.name.localeCompare(b.name)), [items, native.value, projects, managedSwarmSessions, locale, labelRevision])
+    .sort((a, b) => b.lastActivity - a.lastActivity || a.name.localeCompare(b.name)), [items, unmanagedNative, projects, managedSwarmSessions, locale, labelRevision])
   const loadError = overview.failed
   const [q, setQ] = useState('')
   const [searchOpen, setSearchOpen] = useState(false)

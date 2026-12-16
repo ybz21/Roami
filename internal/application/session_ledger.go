@@ -13,6 +13,9 @@ type SessionLedgerRow struct {
 	Home      string
 	RepoRoot  string
 	ProjectID string
+	AgentKind string
+	AgentUUID string
+	Backend   string
 }
 
 type SessionLedger interface {
@@ -63,7 +66,8 @@ func (l metaSessionLedger) LoadSessionLedger(names []string) map[string]SessionL
 		args[i] = n
 	}
 	rows, err := l.meta.Query(`SELECT id, IFNULL(parent_id,''), IFNULL(created_by,''),
-		COALESCE(NULLIF(home_dir,''), initial_cwd, ''), IFNULL(repo_root,''), IFNULL(project_id,'')
+		COALESCE(NULLIF(home_dir,''), initial_cwd, ''), IFNULL(repo_root,''), IFNULL(project_id,''),
+		IFNULL(agent_kind,''), IFNULL(agent_session_uuid,''), IFNULL(NULLIF(backend,''),'native')
 		FROM sessions WHERE id IN (`+placeholders+`)`, args...)
 	if err != nil {
 		return nil
@@ -73,7 +77,7 @@ func (l metaSessionLedger) LoadSessionLedger(names []string) map[string]SessionL
 	for rows.Next() {
 		var id string
 		var r SessionLedgerRow
-		if rows.Scan(&id, &r.Parent, &r.CreatedBy, &r.Home, &r.RepoRoot, &r.ProjectID) == nil && id != "" {
+		if rows.Scan(&id, &r.Parent, &r.CreatedBy, &r.Home, &r.RepoRoot, &r.ProjectID, &r.AgentKind, &r.AgentUUID, &r.Backend) == nil && id != "" {
 			out[id] = r
 		}
 	}

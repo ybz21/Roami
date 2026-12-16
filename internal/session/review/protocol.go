@@ -27,13 +27,13 @@ func (s *Store) QueueCLINative(ctx context.Context, rt runtime.Runtime, source, 
 	if !ok || strings.TrimSpace(body) == "" {
 		return true, errors.New("review message requires a type and text")
 	}
-	if source == "" || sourcePane == "" || sourceIdentity == "" || rootPID <= 1 || !memguard.ProcessDescendsFrom(os.Getpid(), rootPID) {
-		return true, errors.New("cannot verify the source review pane")
+	if source == "" || sourceIdentity == "" {
+		return true, errors.New("cannot verify the source review session")
 	}
-	return true, s.queueVerified(ctx, rt, source, sourcePane, sourceIdentity, target, header, body)
+	return true, s.queueVerified(ctx, rt, source, sourcePane, sourceIdentity, rootPID, target, header, body)
 }
 
-func (s *Store) queueVerified(ctx context.Context, rt runtime.Runtime, source, sourcePane, actual, target, header, body string) error {
+func (s *Store) queueVerified(ctx context.Context, rt runtime.Runtime, source, sourcePane, actual string, rootPID int, target, header, body string) error {
 	author := source
 	meta := sessmeta.New(rt.HomeDir)
 	meta.DataDir = rt.DataDir
@@ -45,7 +45,12 @@ func (s *Store) queueVerified(ctx context.Context, rt runtime.Runtime, source, s
 		if source == p.Reviewer.Session {
 			from, to = p.Reviewer, p.Author
 		}
-		if actual != from.Identity || source != from.Session || sourcePane != from.Pane || target != to.Session {
+		if from.RequiresPaneVerification() {
+			if sourcePane == "" || sourcePane != from.Pane || rootPID <= 1 || !memguard.ProcessDescendsFrom(os.Getpid(), rootPID) {
+				return false, errors.New("cannot verify the source review pane")
+			}
+		}
+		if actual != from.Identity || source != from.Session || target != to.Session {
 			return false, errors.New("review message does not match the bound sessions")
 		}
 		if p.Pending != nil {

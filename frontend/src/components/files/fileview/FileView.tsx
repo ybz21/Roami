@@ -12,7 +12,7 @@ import { api } from '../../../api'
 import ErrorBoundary from '../../ErrorBoundary'
 import { useI18n } from '../../../i18n'
 import { useRegisteredAgents } from '../../../agent-registry'
-import { withNativeAgent, type AgentKind } from '../../../agent-kind'
+import { type AgentKind } from '../../../agent-kind'
 import { useThemeMode } from '../../../theme'
 import { MD_EXT, extOf, fileKind, fileNameOf, fmtSize, localPathFromRef, monacoLangOf } from '../file-format'
 import { CloseIcon, ExternalLinkIcon, IconButton, PreviewIcon, PreviewSideIcon } from '../file-icons'
@@ -88,7 +88,7 @@ function FileViewBody({
   const [data, setData] = useState<any>(() => savedEdit?.data || null)
   const [err, setErr] = useState('')
   const [source, setSource] = useViewState('source', !!tabbed && MD_EXT.includes(extOf(path))) // 源码/渲染切换
-  const agents = withNativeAgent(useRegisteredAgents())
+  const agents = useRegisteredAgents()
   const [agentPick, setAgentPick] = useState(false)
   const [draft, setDraft] = useState(() => savedEdit?.draft || '') // 编辑器当前文本
   const [saving, setSaving] = useState(false)

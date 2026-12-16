@@ -722,3 +722,73 @@ async def test_native_session_http_accepts_preallocated_session_id(store):
             assert invalid.status_code == 422
     finally:
         await runtime.close()
+
+
+async def test_native_session_forwards_host_env_without_reserved_override(store, tmp_path):
+    from types import SimpleNamespace
+
+    import httpx
+    from test_runtime import ConversationModel
+
+    from roami_agent.app import Runtime
+    from roami_agent.server.http import create_app
+    from roami_agent.tools.registry import Tools
+    from roami_agent.tools.shell import register_shell
+
+    workdir = tmp_path / "work"
+    workdir.mkdir()
+    runtime = Runtime(store, ConversationModel())
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=create_app(runtime, manage_lifecycle=False)),
+            base_url="http://test",
+        ) as client:
+            created = await client.post(
+                "/v1/native-sessions",
+                json={
+                    "requestKey": "env-pass-1",
+                    "title": "Env check",
+                    "task": "Run checks",
+                    "directory": str(workdir),
+                    "env": {
+                        "ROAMI_SESSION": "2026-1217-1058-abcd",
+                        "ROAMI_AGENT_CALLER_ROLE": "spoofed",
+                    },
+                },
+                headers={"X-Roami-Owner": "alice"},
+            )
+            assert created.status_code == 202
+            assert created.json()["data"]["nativeSessionId"]
+
+            # Agent runtime rejects host metadata fields so host concepts stay external.
+            rejected = await client.post(
+                "/v1/native-sessions",
+                json={
+                    "requestKey": "env-pass-2",
+                    "task": "Run",
+                    "projectId": "proj-1",
+                },
+                headers={"X-Roami-Owner": "alice"},
+            )
+            assert rejected.status_code == 422
+
+        tools = Tools()
+        register_shell(
+            tools,
+            SimpleNamespace(shell_roots=[workdir], provider_key_environments=lambda: set()),
+        )
+        shell = tools.registry["shell"]
+        result = await shell.handler(
+            {"argv": ["sh", "-c", 'printf \'%s|%s\' "$ROAMI_SESSION" "$ROAMI_AGENT_CALLER_ROLE"']},
+            {
+                "role": "worker",
+                "workspace": {"directory": str(workdir)},
+                "env": {
+                    "ROAMI_SESSION": "2026-1217-1058-abcd",
+                    "ROAMI_AGENT_CALLER_ROLE": "spoofed",
+                },
+            },
+        )
+        assert result["stdout"] == "2026-1217-1058-abcd|worker"
+    finally:
+        await runtime.close()

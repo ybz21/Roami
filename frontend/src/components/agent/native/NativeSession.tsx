@@ -13,6 +13,7 @@ import { buildTaskIndex } from '../../chat/tasks'
 import { pairToolResults } from '../../chat/useTranscript'
 import RenameSessionModal from '../../sessions/RenameSessionModal'
 import { updateSessionLabel, useSessionLabel } from '../../sessions/session-label'
+import { useSessionProject } from '../../sessions/session-project'
 import { nativeSessionName } from '../../sessions/session-record'
 import AgentMessageView from '../chat/AgentMessageView'
 import AgentModelPicker from '../chat/AgentModelPicker'
@@ -39,33 +40,35 @@ type Metadata = {
 }
 type Page = AgentSnapshot & { before: number | null }
 
-export default function NativeSession({ id, node, projects, onChanged, onSession, onOpenFile, onOpenGit, embedded = false, expectedTask, onManagedSend, blockedReason }: {
+export default function NativeSession({ id, sessionName, node, projects, onChanged, onSession, onOpenFile, onOpenGit, embedded = false, expectedTask, onManagedSend, blockedReason }: {
   onManagedSend?: (text: string) => Promise<void>; blockedReason?: string
   expectedTask?: { id: string; projectId?: string; conversationId: string; branchId: string; revision: number }
-  id: string; node: string | null; embedded?: boolean; projects: { id: string; name: string }[]
+  id: string; sessionName?: string; node: string | null; embedded?: boolean; projects: { id: string; name: string }[]
   onChanged: () => void; onSession?: (id: string) => void
   onOpenFile?: (path: string, line?: number) => void; onOpenGit?: () => void
 }) {
   const { t } = useI18n()
   const session = useAgentData<Metadata>('/agent/native-sessions/' + encodeURIComponent(id), 0)
-  useEffect(() => { if (session.value?.title) updateSessionLabel(nativeSessionName(id), session.value.title) }, [id, session.value?.title])
+  useEffect(() => { if (session.value?.title && !sessionName) updateSessionLabel(nativeSessionName(id), session.value.title) }, [id, sessionName, session.value?.title])
   const matches = !expectedTask || session.value?.nativeSessionId === id && session.value.taskId === expectedTask.id && (!expectedTask.projectId || session.value.projectId === expectedTask.projectId) && session.value.conversationId === expectedTask.conversationId && session.value.branchId === expectedTask.branchId && session.value.revision === expectedTask.revision && session.value.lifecycle === 'open'
   return <>
     {session.value && !matches && <p role="alert">{t('swarm.member.sessionUnavailable')} <button type="button" className="tt-act" onClick={session.refresh}>{t('agent.retry')}</button></p>}
     {session.loading && <Spin />}
     {session.failed && <p role="alert">{t('agent.activity.detailsUnavailable')} <button type="button" className="tt-act" onClick={session.refresh}>{t('agent.retry')}</button></p>}
-    {session.value && matches && <SessionConversation key={agentDataKey('/agent/native-sessions/' + id)} embedded={embedded} metadata={session.value} refreshMetadata={session.refresh} node={node} projects={projects} onChanged={onChanged} onSession={onSession} onOpenFile={onOpenFile} onOpenGit={onOpenGit} onManagedSend={onManagedSend} blockedReason={blockedReason} />}
+    {session.value && matches && <SessionConversation key={agentDataKey('/agent/native-sessions/' + id)} sessionName={sessionName} embedded={embedded} metadata={session.value} refreshMetadata={session.refresh} node={node} projects={projects} onChanged={onChanged} onSession={onSession} onOpenFile={onOpenFile} onOpenGit={onOpenGit} onManagedSend={onManagedSend} blockedReason={blockedReason} />}
   </>
 }
 
-function SessionConversation({ embedded, metadata, refreshMetadata, node, projects, onChanged, onSession, onOpenFile, onOpenGit, onManagedSend, blockedReason }: {
+function SessionConversation({ sessionName: externalSessionName, embedded, metadata, refreshMetadata, node, projects, onChanged, onSession, onOpenFile, onOpenGit, onManagedSend, blockedReason }: {
+  sessionName?: string
   onManagedSend?: (text: string) => Promise<void>; blockedReason?: string; embedded?: boolean
   metadata: Metadata; refreshMetadata: () => void; node: string | null
   projects: { id: string; name: string }[]; onChanged: () => void; onSession?: (id: string) => void
   onOpenFile?: (path: string, line?: number) => void; onOpenGit?: () => void
 }) {
   const { t } = useI18n(), snapshot = useAgentTask(metadata.taskId), models = useAgentModels(node, 'worker')
-  const sessionName = nativeSessionName(metadata.nativeSessionId), savedLabel = useSessionLabel(sessionName)
+  const sessionName = externalSessionName || nativeSessionName(metadata.nativeSessionId), savedLabel = useSessionLabel(sessionName)
+  const activeProject = useSessionProject(sessionName)
   const title = savedLabel !== sessionName ? savedLabel : metadata.title || 'Roami'
   const detail = snapshot.detail.value, task = detail?.task
   const intent = useMemo(() => { try { return task?.intent_json ? JSON.parse(task.intent_json) : {} } catch { return {} } }, [task?.intent_json])
@@ -182,9 +185,9 @@ function SessionConversation({ embedded, metadata, refreshMetadata, node, projec
   const derived = useMemo(() => deriveFromMessages(view), [view])
   const status = useMemo(() => ({
     ...toAgentStatus({}, tasks),
-    branch: metadata.branch || undefined,
+    branch: activeProject?.branch || metadata.branch || undefined,
     elapsed: derived.elapsed,
-  }), [metadata.branch, derived, tasks])
+  }), [activeProject?.branch, metadata.branch, derived, tasks])
 
   const resolveHref = useCallback((href: string) => agentResourceUrl(href, node), [node])
   const projectId = task?.projectId || metadata.projectId

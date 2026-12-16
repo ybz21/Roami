@@ -21,7 +21,7 @@ func TestInstalledVersionsAreCachedAndRefreshAfterReplacement(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("PATH", dir)
-	for _, kind := range agent.Kinds() {
+	for _, kind := range agent.CLIKinds() {
 		writeVersionCLI(t, filepath.Join(dir, agent.Get(kind).Bin()), "printf x >> '"+filepath.Join(dir, kind+"-runs")+"'\nprintf '"+kind+" 1.0\\n'\n")
 	}
 	for range 2 {

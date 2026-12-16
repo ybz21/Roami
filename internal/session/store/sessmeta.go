@@ -410,6 +410,36 @@ func (s *Store) SetAgentKind(session, kind string) error {
 	return err
 }
 
+// LiveByBackend returns all live ledger rows owned by the given runtime backend.
+func (s *Store) LiveByBackend(backend string) []Row {
+	if backend == "" {
+		return nil
+	}
+	db, err := s.db()
+	if err != nil {
+		return nil
+	}
+	rows, err := db.Query(`SELECT id, IFNULL(parent_id,''), IFNULL(created_by,''), IFNULL(created_at,''),
+		IFNULL(initial_cwd,''), status, IFNULL(label,''), IFNULL(home_dir,''), IFNULL(repo_root,''),
+		IFNULL(project_id,''), IFNULL(agent_session_uuid,''), IFNULL(agent_kind,''),
+		IFNULL(NULLIF(backend,''),'native'), IFNULL(host_instance_id,''), IFNULL(boot_id,'')
+		FROM sessions WHERE status='live' AND IFNULL(NULLIF(backend,''),'native')=?`, backend)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var out []Row
+	for rows.Next() {
+		var r Row
+		if rows.Scan(&r.Session, &r.Parent, &r.CreatedBy, &r.CreatedAt, &r.InitialCwd, &r.Status,
+			&r.Label, &r.Home, &r.RepoRoot, &r.ProjectID, &r.AgentUUID, &r.AgentKind,
+			&r.Backend, &r.HostInstanceID, &r.BootID) == nil && r.Session != "" {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
 // OnRename moves the primary key and parent references when migrating a session ID.
 func (s *Store) OnRename(old, neu string) error {
 	if old == "" || neu == "" || old == neu {

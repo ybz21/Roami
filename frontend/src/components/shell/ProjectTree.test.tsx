@@ -9,7 +9,10 @@ import { ProjectTree } from './ProjectTree'
 import type { TreeTask } from './task-tree'
 
 vi.mock('../../agent-registry', () => ({
-  useRegisteredAgents: () => [{ kind: 'antigravity', displayName: 'Antigravity CLI', interactive: true }],
+  useRegisteredAgents: () => [
+    { kind: 'native', displayName: 'Roami', driverMode: 'api', interactive: true },
+    { kind: 'antigravity', displayName: 'Antigravity CLI', interactive: true },
+  ],
 }))
 
 afterEach(() => { setManagedSessionLabels({}); cleanup() })

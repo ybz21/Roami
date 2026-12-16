@@ -723,7 +723,7 @@ func registeredAgentInTree(pid int, children map[int][]int, argv func(int) []str
 	kind := ""
 	found := treeFind(pid, children, 0, func(pid int) bool {
 		args := argv(pid)
-		for _, candidate := range agent.Kinds() {
+		for _, candidate := range agent.CLIKinds() {
 			matches := agent.MatchesProcess(agent.Get(candidate), args)
 			switch candidate {
 			case "claude":

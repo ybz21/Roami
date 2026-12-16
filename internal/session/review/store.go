@@ -18,12 +18,19 @@ const MaxRounds = 10
 var ErrReviewNotAtLimit = errors.New("the review round limit is no longer current")
 
 type Endpoint struct {
-	Session   string `json:"session"`
-	Identity  string `json:"identity"`
-	Pane      string `json:"pane"`
-	Agent     string `json:"agent"`
-	RootPID   int    `json:"rootPid,omitempty"`
-	ProcessID string `json:"processIdentity,omitempty"`
+	Session    string `json:"session"`
+	Identity   string `json:"identity"`
+	Pane       string `json:"pane,omitempty"`
+	Agent      string `json:"agent"`
+	RootPID    int    `json:"rootPid,omitempty"`
+	ProcessID  string `json:"processIdentity,omitempty"`
+	VerifyPane bool   `json:"verifyPane,omitempty"`
+}
+
+// RequiresPaneVerification reports whether this endpoint binds a terminal pane/process
+// identity that must be verified on CLI review submissions.
+func (e Endpoint) RequiresPaneVerification() bool {
+	return e.VerifyPane || e.Pane != ""
 }
 
 type Pair struct {

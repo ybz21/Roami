@@ -159,7 +159,7 @@ func (h *HostAPI) git(dir string, args ...string) string {
 
 func (h *HostAPI) agentProviders() (any, error) {
 	providers := map[string]bool{}
-	for _, kind := range agent.Kinds() {
+	for _, kind := range agent.CLIKinds() {
 		_, err := agent.ResolveBinary(kind)
 		providers[kind] = err == nil
 	}

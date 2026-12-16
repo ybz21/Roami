@@ -11,6 +11,7 @@ import (
 
 	"github.com/ybz21/Roami/internal/session"
 	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
+	"github.com/ybz21/Roami/internal/session/backend/agentapi"
 	sessionipc "github.com/ybz21/Roami/internal/session/ipc"
 	sessmeta "github.com/ybz21/Roami/internal/session/store"
 	"github.com/ybz21/Roami/internal/storage"
@@ -58,7 +59,15 @@ func nativeCLIList(mgr *sessionipc.Manager, cli *sessionbackend.Router, paths st
 	if cli != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		rows, err := cli.ListByKind(ctx, sessionbackend.BackendNative)
+		var (
+			rows []sessionbackend.SessionSummary
+			err  error
+		)
+		if hostRows {
+			rows, err = cli.ListByKind(ctx, sessionbackend.BackendNative)
+		} else {
+			rows, err = cli.List(ctx)
+		}
 		if err != nil {
 			fmt.Fprintln(errOut, err)
 			return 1
@@ -159,14 +168,21 @@ func nativeCLIResolve(cli nativeTerminalBackend, args []string, out, errOut io.W
 		if label == "" {
 			label = hit.ID
 		}
-		_ = json.NewEncoder(out).Encode(map[string]any{
-			"id":             hit.ID,
-			"session":        hit.ID,
-			"label":          label,
-			"backend":        string(hit.Backend),
-			"hostInstanceId": hit.HostInstanceID,
-			"identity":       "native:" + hit.HostInstanceID + ":" + hit.ID,
-		})
+		identity := "native:" + hit.HostInstanceID + ":" + hit.ID
+		if hit.Backend == sessionbackend.BackendAgentAPI && hit.AgentSessionUUID != "" {
+			identity = agentapi.Identity(hit.AgentSessionUUID)
+		}
+		payload := map[string]any{
+			"id":       hit.ID,
+			"session":  hit.ID,
+			"label":    label,
+			"backend":  string(hit.Backend),
+			"identity": identity,
+		}
+		if hit.HostInstanceID != "" {
+			payload["hostInstanceId"] = hit.HostInstanceID
+		}
+		_ = json.NewEncoder(out).Encode(payload)
 		return true, 0
 	}
 	fmt.Fprintln(out, hit.ID)

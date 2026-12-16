@@ -16,7 +16,7 @@ import { pollWhileVisible } from '../../visible-poll'
 import { hubReasonText } from '../cluster/hub-health'
 import type { FileTabMode } from '../files/FilePathBar'
 import { useNativeSessionList } from '../sessions/native-session-list'
-import { sessionDisplay, sessionLabel, setSessionLabels, updateSessionLabel, useSessionLabel } from '../sessions/session-label'
+import { sessionDisplay, sessionLabel, setSessionLabels, updateSessionLabel, useSessionLabel, useSessionNativeId } from '../sessions/session-label'
 import { SessionMemoryAlerts } from '../sessions/SessionMemoryControl'
 import { buildSessionProjects, setSessionProjects, useSessionProject } from '../sessions/session-project'
 import { nativeSessionId, nativeSessionName } from '../sessions/session-record'
@@ -38,11 +38,12 @@ const isPreviewableFile = (path: string) => /\.(md|markdown|mdx|html?)$/i.test(p
 
 export default function SoloTerminal({ name }: { name: string }) {
   const { t } = useI18n()
-  const nativeId = nativeSessionId(name)
+  const nativePrefixId = nativeSessionId(name)
+  const nativeId = useSessionNativeId(name)
   const inventory = useAgentKindInventory(!nativeId)
   const agentKinds = inventory.value.kinds
   const { phone, desktop: hasSider } = useLayout()
-  const native = useNativeSessionList(!!nativeId)
+  const native = useNativeSessionList(!!nativePrefixId)
   const runtime = useTerminalRuntime(name, inventory, { workspaceActivity: false })
   const label = useSessionLabel(name)
   const activeProject = useSessionProject(name)
@@ -81,14 +82,19 @@ export default function SoloTerminal({ name }: { name: string }) {
     const cached = loadTreeSrc()
     if (cached.placement && Object.keys(cached.placement).length) setSessionProjects(cached.placement)
     let stop = false
-    if (!nativeId) {
+    if (!nativePrefixId) {
       api('GET', '/sessions').then((list) => {
         if (stop) return
-        setSessionLabels(Object.fromEntries(
-          (Array.isArray(list) ? list : [])
-            .filter((s: any) => s?.name && s?.label)
-            .map((s: any) => [s.name, s.label]),
-        ))
+        const rows = Array.isArray(list) ? list : []
+        setSessionLabels(
+          Object.fromEntries(rows.filter((s: any) => s?.name && s?.label).map((s: any) => [s.name, s.label])),
+          Object.fromEntries(rows.filter((s: any) => s?.name).map((s: any) => [s.name, {
+            name: s.name,
+            createdBy: typeof s.created_by === 'string' && s.created_by ? s.created_by : undefined,
+            agent: typeof s.agent === 'string' && s.agent ? s.agent : undefined,
+            nativeSessionId: typeof s.nativeSessionId === 'string' && s.nativeSessionId ? s.nativeSessionId : undefined,
+          }])),
+        )
       }).catch(() => {})
     }
     Promise.all([
@@ -100,7 +106,7 @@ export default function SoloTerminal({ name }: { name: string }) {
       if (projects.length) setSessionProjects(buildSessionProjects(projects, an?.data || {}, native.value))
     }).catch(() => {})
     return () => { stop = true }
-  }, [name, nativeId, native.value])
+  }, [name, nativePrefixId, native.value])
 
   const nativeRecord = nativeId ? native.value.find((item) => nativeSessionName(item.nativeSessionId) === name) : undefined
   useEffect(() => {

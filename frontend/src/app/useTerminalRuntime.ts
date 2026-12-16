@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNativeSessionList } from '../components/sessions/native-session-list'
-import { nativeSessionRecord, nativeSessionId } from '../components/sessions/session-record'
+import { nativeSessionRecord, nativeSessionId, unmanagedNativeSessions } from '../components/sessions/session-record'
+import { useSessionNativeId } from '../components/sessions/session-label'
 import { api } from '../api'
 import type { useAgentKindInventory } from '../agent-kind'
 import { currentNodeId, useCurrentNodeId } from '../components/cluster/node-url'
@@ -25,10 +26,13 @@ export function useTerminalRuntime(visible: string | null, inventory: ReturnType
   const [detailNode, setDetailNode] = useState(node)
   const [fontSize, setFontSize] = useState(13)
   const [statusMap, setStatusMap] = useState<Record<string, TermStatus>>({})
-  const nativeVisible = !!(visible && nativeSessionId(visible))
-  const sessionOverview = useSessionOverview(workspaceActivity || (!!visible && !nativeVisible))
-  const native = useNativeSessionList(workspaceActivity || nativeVisible)
-  const activityMap = useMemo(() => Object.fromEntries([...sessionOverview.value, ...native.value.map(nativeSessionRecord)].map(item =>
+  const nativePrefixVisible = !!(visible && nativeSessionId(visible))
+  const sessionOverview = useSessionOverview(workspaceActivity || (!!visible && !nativePrefixVisible))
+  const session = visible ? sessionOverview.value.find(item => item.name === visible) : undefined
+  const visibleNativeId = useSessionNativeId(visible) || session?.nativeSessionId || null
+  const nativeVisible = !!(visible && visibleNativeId)
+  const native = useNativeSessionList(workspaceActivity || nativePrefixVisible)
+  const activityMap = useMemo(() => Object.fromEntries([...sessionOverview.value, ...unmanagedNativeSessions(native.value, sessionOverview.value).map(nativeSessionRecord)].map(item =>
     [item.name, { running: item.running, waiting: item.waiting, identity: 'identity' in item ? item.identity as string | undefined : undefined }])), [sessionOverview.value, native.value])
   const termRefs = useRef<Record<string, TermHandle | null>>({})
   const [claudeMap, setClaudeMap] = useState<Record<string, ClaudeInfo>>({})
@@ -47,14 +51,13 @@ export function useTerminalRuntime(visible: string | null, inventory: ReturnType
   }
   const detailRefs = useRef(details)
   detailRefs.current = details
-  const session = visible ? sessionOverview.value.find(item => item.name === visible) : undefined
   const primary = visible ? inventory.value.kinds[visible] || (!inventory.loaded || inventory.failed ? session?.agent : undefined) : undefined
   const providers = visible && primary ? [primary, ...(inventory.value.alternatives[visible] || [])].join(' ') : ''
   const identity = session?.identity
   const confirmed = inventory.loaded && !inventory.failed
   const remembered = useRef(new Map<string, string>())
   useEffect(() => {
-    if (!visible || nativeSessionId(visible)) return
+    if (!visible || nativeVisible) return
     const names = new Set(providers.split(' '))
     const previous = remembered.current.get(visible)
     const replaced = !!identity && !!previous && previous !== identity
@@ -66,10 +69,10 @@ export function useTerminalRuntime(visible: string | null, inventory: ReturnType
         return next
       })
     }
-  }, [visible, identity, providers, confirmed])
+  }, [visible, nativeVisible, identity, providers, confirmed])
 
   usePageEffect(() => {
-    if (!visible || nativeSessionId(visible) || !providers) return
+    if (!visible || nativeVisible || !providers) return
     const names = providers.split(' ').filter((kind): kind is keyof typeof details =>
       kind === 'claude' || kind === 'codex' || kind === 'opencode')
     if (!names.length) return
@@ -83,7 +86,7 @@ export function useTerminalRuntime(visible: string | null, inventory: ReturnType
       }
     }, 5000)
     return load.stop
-  }, [visible, providers, node, identity])
+  }, [visible, nativeVisible, providers, node, identity])
 
   const rename = (oldName: string, newName: string) => {
     setStatusMap((m) => {

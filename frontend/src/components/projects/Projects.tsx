@@ -15,9 +15,9 @@ import { lifecycleLaunchIntent, lifecycleRequestError, submitLifecycle } from '.
 import { sessionCreateError } from '../sessions/native-session-create'
 import { refreshSessionLists } from '../sessions/native-session-list'
 import { independentProjectSessions, mergeProjectSessions, mergeWorktreeSessions } from './project-list/project-sessions'
-import { nativeSessionId, nativeSessionRecord } from '../sessions/session-record'
+import { nativeSessionRecord, unmanagedNativeSessions } from '../sessions/session-record'
 import { useRegisteredAgents } from '../../agent-registry'
-import { agentName, useAgentKinds, withNativeAgent, type AgentKind } from '../../agent-kind'
+import { agentName, useAgentKinds, type AgentKind } from '../../agent-kind'
 import { agentCommand } from '../../agent-command'
 // 项目页（08 设计）——「项目 = 目录（git 可选），任务驱动」：
 //   #/projects        P1 工作台：问候+行动队列（原概览页，18 设计）+ 项目卡栅格 + 散会话 + 活动轨
@@ -319,14 +319,15 @@ export default function Projects({ openTerm, closeTerm, initialKey, activeTerm, 
   const native = useNativeSessionList()
   const overview = useSessionOverview()
   const items = overview.loaded ? overview.value : null
+  const unmanagedNative = useMemo(() => unmanagedNativeSessions(native.value, overview.value), [native.value, overview.value])
   const displayed = useMemo(() => ({
-    projects: mergeProjectSessions(mergeProjectActivity(data.projects, items), native.value),
-    loose: [...data.loose, ...native.value.filter(session => !data.projects.some(project => project.key === session.projectId)).map(session => ({ ...nativeSessionRecord(session), attached: false }))],
-    overview: items && [...items, ...native.value.map(session => {
+    projects: mergeProjectSessions(mergeProjectActivity(data.projects, items), unmanagedNative),
+    loose: [...data.loose, ...unmanagedNative.filter(session => !data.projects.some(project => project.key === session.projectId)).map(session => ({ ...nativeSessionRecord(session), attached: false }))],
+    overview: items && [...items, ...unmanagedNative.map(session => {
       const project = data.projects.find(project => project.key === session.projectId)
       return { ...nativeSessionRecord(session), project: project?.name, projectDir: project?.dir }
     })],
-  }), [data, items, native.value])
+  }), [data, items, unmanagedNative])
   const projectPoll = useRef<ReturnType<typeof pollWhileVisible>>()
   usePageEffect(() => {
     const poll = pollWhileVisible(async signal => {
@@ -740,15 +741,14 @@ function ProjectHome({ proj, allProjects, loaded, openTerm, closeTerm, refresh, 
   const native = useNativeSessionList()
   const [rawWorktrees, setWtsAll] = useState<any[]>([])
   const [worktreeRevision, setWorktreeRevision] = useState(0)
-  const wtsAll = useMemo(() => mergeWorktreeSessions(rawWorktrees, native.value), [rawWorktrees, native.value])
   const [defBranch, setDefBranch] = useState('')
   const [sessions, setSessions] = useState<any[]>([])
   const [ann, setAnn] = useState<Record<string, any>>({})
   const agentKinds = useAgentKinds()
   const overview = useSessionOverview()
+  const wtsAll = useMemo(() => mergeWorktreeSessions(rawWorktrees, unmanagedNativeSessions(native.value, overview.value)), [rawWorktrees, native.value, overview.value])
   const sessionActivity = useMemo(() => new Map(overview.value.map(item => [item.name, item])), [overview.value])
-  const registeredAgents = useRegisteredAgents()
-  const agents = useMemo(() => withNativeAgent(registeredAgents), [registeredAgents])
+  const agents = useRegisteredAgents()
   const cliKinds = ['shell', ...agents.map(agent => agent.kind)]
   const [races, setRaces] = useState<any[]>([])
   const swarmScope = nodeApi('/agent/swarms')
@@ -966,7 +966,7 @@ function ProjectHome({ proj, allProjects, loaded, openTerm, closeTerm, refresh, 
   // 收尾（W7 三选一）：会话在 worktree 内走 CloseWorktreeModal；否则普通关闭
   const beginClose = async (n: string) => {
     let st: any = null
-    try { if (!nativeSessionId(n)) st = (await api('GET', `/sessions/${encodeURIComponent(n)}/worktree-status`))?.data } catch {}
+    try { st = (await api('GET', `/sessions/${encodeURIComponent(n)}/worktree-status`))?.data } catch {}
     if (!st?.pendingCreation && (!st?.inWorktree || st.external)) {
       Modal.confirm({
         title: t('session.closeConfirm', { name: sessionLabel(n) }),
@@ -1485,15 +1485,18 @@ function ProjectHome({ proj, allProjects, loaded, openTerm, closeTerm, refresh, 
 
                     {open && (
                       <div style={{ marginTop: 4, display: 'flex', flexDirection: 'column', gap: 4 }}>
-                        {(w.sessions || []).map((ref: any) => (
+                        {(w.sessions || []).map((ref: any) => {
+                          const refAgent = sessionActivity.get(ref.session)?.agent || agentKinds[ref.session]
+                          return (
                           <div key={ref.session} className="prj-subrow" onClick={() => openTerm(ref.session)}>
                             {dot(sessionActivity.get(ref.session)?.running ?? !!agentKinds[ref.session], sessionActivity.get(ref.session)?.waiting ? 'var(--warn)' : undefined)}
                             <span style={{ fontWeight: 600, fontSize: 13 }} title={ref.session}>{sessionLabel(ref.session)}</span>
-                            {(nativeSessionId(ref.session) || agentKinds[ref.session]) && <span className="tt-agentmark" title={agentName(nativeSessionId(ref.session) ? 'native' : agentKinds[ref.session])}><AgentLogo kind={nativeSessionId(ref.session) ? 'native' : agentKinds[ref.session]} size={12} /></span>}
+                            {refAgent && <span className="tt-agentmark" title={agentName(refAgent)}><AgentLogo kind={refAgent} size={12} /></span>}
                             <span className="prj-peek">{sessionActivity.get(ref.session)?.tail || '…'}</span>
                             <a style={{ fontSize: 'var(--fs-meta)' }} onClick={(e) => { e.stopPropagation(); openTerm(ref.session) }}>{t('project.enter')}</a>
                           </div>
-                        ))}
+                          )
+                        })}
                         {live === 0 && <div style={{ fontSize: 'var(--fs-meta)', color: 'var(--text-dimmer)', padding: '4px 8px' }}>{t('project.wt.noCli')}</div>}
                         <div className="prj-addline">
                           {t('project.wt.newCli')}

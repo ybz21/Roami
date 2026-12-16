@@ -1,6 +1,5 @@
 import { usePageEffect } from '../../page-activity'
 import { useRegisteredAgents } from '../../agent-registry'
-import { withNativeAgent } from '../../agent-kind'
 // 手机上一个项目的 worktree 视图（从项目分组标题进入）：
 // 每张卡 = 分支 + 收尾状态 + 挂着的会话 + 在这个目录开 Claude / Codex / 终端；顶上「开任务」。
 // 桌面项目页那套问候 / 行动卡 / 筛选 chips / 路径在手机上是硬缩，这里不复用。
@@ -16,7 +15,7 @@ import SwarmMark from '../swarm/SwarmMark'
 import { currentNodeId, useCurrentNodeId } from '../cluster/node-url'
 import AdaptivePanel from '../shell/AdaptivePanel'
 import { useNativeSessionList } from '../sessions/native-session-list'
-import { nativeSessionRecord } from '../sessions/session-record'
+import { nativeSessionRecord, unmanagedNativeSessions } from '../sessions/session-record'
 import { useSessionOverview } from '../../session-overview'
 import { pollWhileVisible } from '../../visible-poll'
 import SessionHierarchy from '../sessions/SessionHierarchy'
@@ -42,8 +41,7 @@ export default function MobileProjectDetail({ projectId, dir, swarm, managedSwar
   onOpenSession: (name: string) => void
   onNewInWorktree: (kind: string, path: string) => void
 }) {
-  const registeredAgents = useRegisteredAgents()
-  const agents = useMemo(() => withNativeAgent(registeredAgents), [registeredAgents])
+  const agents = useRegisteredAgents()
   const { t } = useI18n()
   useSessionLabelRevision()
   const { message, modal } = AntApp.useApp()
@@ -62,7 +60,7 @@ export default function MobileProjectDetail({ projectId, dir, swarm, managedSwar
   const confirmation = useRef<ReturnType<typeof modal.confirm>>()
   // worktree 接口只给会话名；名字 / agent / 活状态从 overview 补，和会话页同一份
   const overview = useSessionOverview(), native = useNativeSessionList()
-  const owned = useMemo(() => native.value.filter(session => (projectId ? session.projectId === projectId : session.directory === dir)).map(nativeSessionRecord), [native.value, projectId, dir])
+  const owned = useMemo(() => unmanagedNativeSessions(native.value, overview.value).filter(session => (projectId ? session.projectId === projectId : session.directory === dir)).map(nativeSessionRecord), [native.value, overview.value, projectId, dir])
   const live = useMemo(() => new Map<string, OverviewItem>([...overview.value, ...owned].map(session => [session.name, session])), [overview.value, owned])
   // 「改动」二级页：桌面右栏那个 Git 面板原样，手机档它自己会变成全屏二级页
   const [gitAt, setGitAt] = useState<string | null>(null)

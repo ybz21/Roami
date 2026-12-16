@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/google/uuid"
@@ -184,12 +185,15 @@ func (s SessionService) SendKeys(ctx context.Context, id string, keys []string) 
 		return fmt.Errorf("native terminal host unavailable")
 	}
 	target := sessionbackend.Target{SessionID: id}
+	var controlGen uint64
 	lease, err := s.backend.ClaimControl(ctx, target, "api-keys-"+uuid.NewString())
-	if err != nil {
+	if err == nil {
+		controlGen = lease.ControlGen
+		defer func() {
+			_ = s.backend.ReleaseControl(context.Background(), target, lease.Controller, lease.ControlGen)
+		}()
+	} else if !errors.Is(err, sessionbackend.ErrUnsupported) {
 		return err
 	}
-	defer func() {
-		_ = s.backend.ReleaseControl(context.Background(), target, lease.Controller, lease.ControlGen)
-	}()
-	return s.backend.WriteInput(ctx, target, lease.ControlGen, buf)
+	return s.backend.WriteInput(ctx, target, controlGen, buf)
 }

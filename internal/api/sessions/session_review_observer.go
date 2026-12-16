@@ -97,6 +97,9 @@ func (a *Handler) driveSessionReviews(sessions map[string]string, authors, pause
 			return
 		}
 		if sessions[author] == "" || sessions[reviewer] == "" {
+			if a.hasActiveCreateLifecycle(author) {
+				return
+			}
 			if err := store.Interrupt(ctx, author, "session_unavailable"); err != nil {
 				log.Printf("session review %s: %v", author, err)
 			}
@@ -107,7 +110,13 @@ func (a *Handler) driveSessionReviews(sessions map[string]string, authors, pause
 			return ok && snap.Agent == endpoint.Agent && !snap.Busy && !snap.Waiting && !paused[endpoint.Session]
 		}
 		ready := func(endpoint sessionreview.Endpoint) bool {
-			return observedIdle(endpoint) && a.reviewPaneReady(ctx, endpoint)
+			if !observedIdle(endpoint) {
+				return false
+			}
+			if !endpoint.RequiresPaneVerification() {
+				return true
+			}
+			return a.reviewPaneReady(ctx, endpoint)
 		}
 		probe := probes[author]
 		defer func() { probes[author] = probe }()
@@ -210,4 +219,20 @@ func (a *Handler) driveSessionReviews(sessions map[string]string, authors, pause
 			a.reviewWorkspaces.set(author, reviewWorkspace{})
 		}
 	}
+}
+
+func (a *Handler) hasActiveCreateLifecycle(resourceID string) bool {
+	if a.Lifecycle == nil || resourceID == "" {
+		return false
+	}
+	ops, err := a.Lifecycle.List()
+	if err != nil {
+		return false
+	}
+	for _, op := range ops {
+		if op.Kind == "create" && op.ResourceID == resourceID && !op.Terminal() {
+			return true
+		}
+	}
+	return false
 }

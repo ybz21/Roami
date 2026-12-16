@@ -186,26 +186,23 @@ func (a *Handler) WorktreeCleanupMerged(c *gin.Context) {
 }
 
 func (a *Handler) checkWorktreeNativeSessions(ctx context.Context, path string) error {
-	if a.NativeBackend == nil {
-		return nil
-	}
-	listCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	list := a.NativeBackend.List
-	if router, ok := a.NativeBackend.(*sessionbackend.Router); ok {
-		list = func(ctx context.Context) ([]sessionbackend.SessionSummary, error) {
-			return router.ListByKind(ctx, sessionbackend.BackendNative)
-		}
-	}
-	rows, err := list(listCtx)
-	if err != nil {
-		return &worktree.Err{Code: "WORKTREE_SESSIONS_UNKNOWN", Message: "cannot observe native sessions"}
-	}
 	root := resolveWorktreePath(path)
 	var sessions []string
-	for _, row := range rows {
-		if row.Backend == sessionbackend.BackendNative && row.Dir != "" && withinWorktree(resolveWorktreePath(row.Dir), root) {
-			sessions = append(sessions, row.ID)
+	if a.NativeBackend != nil {
+		listCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		list := a.NativeBackend.List
+		if router, ok := a.NativeBackend.(*sessionbackend.Router); ok {
+			list = router.ListStrict
+		}
+		rows, err := list(listCtx)
+		if err != nil {
+			return &worktree.Err{Code: "WORKTREE_SESSIONS_UNKNOWN", Message: "cannot observe native sessions"}
+		}
+		for _, row := range rows {
+			if (row.Backend == sessionbackend.BackendNative || row.Backend == sessionbackend.BackendAgentAPI) && row.Dir != "" && withinWorktree(resolveWorktreePath(row.Dir), root) {
+				sessions = append(sessions, row.ID)
+			}
 		}
 	}
 	if len(sessions) > 0 {
@@ -301,11 +298,7 @@ func (a *Handler) SessionAnnotations(c *gin.Context) {
 
 // SessionWorktreeStatus GET /sessions/:name/worktree-status —— W7 关闭前预检。
 func (a *Handler) SessionWorktreeStatus(c *gin.Context) {
-	rawName := c.Param("name")
 	name := a.SessionTarget(c)
-	if strings.HasPrefix(rawName, nativeAgentPrefix) {
-		name = rawName
-	}
 	if a.Lifecycle != nil {
 		pending, err := a.Lifecycle.PendingCreation(name)
 		if err == nil {
@@ -437,6 +430,11 @@ func (a *Handler) SessionForkWorktree(c *gin.Context) {
 	parent := a.SessionTarget(c)
 	if b.Dir == "" {
 		b.Dir = a.WT.SessionHome(parent)
+	}
+	if b.Dir == "" {
+		if st, ok := a.NativeSession(c.Request.Context(), parent); ok {
+			b.Dir = strings.TrimSpace(st.Cwd)
+		}
 	}
 	a.waitWorktreeCreate(c, parent, b.Child, b.Dir, b.Branch, b.Base, b.Remote, b.Existing)
 }

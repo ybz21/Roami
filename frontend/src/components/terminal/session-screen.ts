@@ -3,7 +3,7 @@ import { api } from '../../api'
 import { usePageActive } from '../../page-activity'
 import { pollWhileVisible } from '../../visible-poll'
 import { currentNodeId, useCurrentNodeId } from '../cluster/node-url'
-import { nativeSessionId } from '../sessions/session-record'
+import { useSessionNativeId } from '../sessions/session-label'
 
 type Screen = { raw: string; fresh: boolean }
 const empty: Screen = { raw: '', fresh: false }
@@ -73,7 +73,8 @@ function subscribeScreen(key: string, name: string, node: string | null, identit
 export function useSessionScreen(name: string | null, { interval = 1200, identity }: { interval?: number; identity?: string } = {}): Screen {
   const node = useCurrentNodeId()
   const active = usePageActive()
-  const key = name && active && !nativeSessionId(name) ? screenKey(node, name, identity) : null
+  const nativeId = useSessionNativeId(name)
+  const key = name && active && !nativeId ? screenKey(node, name, identity) : null
   const subscribe = useCallback((notify: () => void) =>
     key && name ? subscribeScreen(key, name, node, identity, { interval, notify }) : () => {},
   [key, name, node, identity, interval])

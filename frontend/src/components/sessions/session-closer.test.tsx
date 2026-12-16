@@ -90,12 +90,14 @@ it('dismisses a stuck dismissable pending creation from the close dialog', async
   expect(closed).toHaveBeenCalledWith('session')
 })
 
-it('opens native session confirmation without a worktree check', async () => {
+it('runs worktree close preflight for native Roami sessions just like CLI sessions', async () => {
+  const status = { inWorktree: true, dirty: 1, base: 'main', path: '/work/.worktrees/native', snapshot: 'snap-1', sessionIdentity: 'agent-native:native' }
+  vi.mocked(api).mockResolvedValue({ data: status })
   const { result } = renderHook(() => useSessionCloser(vi.fn()))
   await act(() => result.current.beginClose('roami:native'))
-  expect(api).not.toHaveBeenCalled()
+  expect(api).toHaveBeenCalledWith('GET', '/sessions/roami%3Anative/worktree-status', undefined, expect.objectContaining({ signal: expect.any(AbortSignal) }))
   expect(checkDialog(result.current).props.checking).toBe(false)
-  expect(checkDialog(result.current).props.info.name).toBe('roami:native')
+  expect(checkDialog(result.current).props.info).toEqual({ name: 'roami:native', st: status })
 })
 
 it('cancels a pending check without opening a late confirmation', async () => {

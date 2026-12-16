@@ -23,7 +23,7 @@ func NativeRoster(rows []sessionbackend.SessionSummary, meta *sessmeta.Store, li
 		}
 		sessions = append(sessions, Session{
 			Name: row.ID, ID: row.ID, Label: label, Backend: string(row.Backend), HostInstanceID: row.HostInstanceID,
-			Windows: row.Windows, Attached: row.Attached, Dir: row.Dir, State: state,
+			Windows: row.Windows, Attached: row.Attached, Dir: row.Dir, State: state, Agent: row.AgentKind,
 			Created: strconv.FormatInt(row.CreatedAt.Unix(), 10), LastActivity: strconv.FormatInt(row.LastActivityAt.Unix(), 10),
 		})
 	}

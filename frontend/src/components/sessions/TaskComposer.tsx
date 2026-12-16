@@ -13,7 +13,7 @@ import { api, upload, makeClipboardImageFile } from '../../api'
 import { pollWhileVisible } from '../../visible-poll'
 import { appendPaths } from '../../agent-paths'
 import { useRegisteredAgents } from '../../agent-registry'
-import { agentName, withNativeAgent, type AgentKind } from '../../agent-kind'
+import { agentName, type AgentKind } from '../../agent-kind'
 import { useI18n } from '../../i18n'
 import { usePreferences } from '../../preferences'
 import { taskNameFromPrompt } from './task-name'
@@ -41,8 +41,7 @@ export const TaskComposer = forwardRef<TaskComposerHandle, {
   initialAgent?: AgentKind
   initialPrompt?: string
 }>(function TaskComposer({ dir, projectId, isGit: gitHint, openTerm, onCreated, autoFocus, draftKey, initialAgent = 'claude', initialPrompt = '' }, ref) {
-  const registeredAgents = useRegisteredAgents()
-  const agents = useMemo(() => withNativeAgent(registeredAgents), [registeredAgents])
+  const agents = useRegisteredAgents()
   const { t } = useI18n()
   const { phone, keyboard } = useLayout()
   const { message } = AntApp.useApp()

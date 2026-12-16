@@ -50,6 +50,9 @@ describe('开任务 · 「已有」选择器', () => {
     }))
     fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
       const u = String(url)
+      if (u.includes('/agent/registry')) {
+        return jsonResponse({ agents: [{ kind: 'native', displayName: 'Roami', driverMode: 'api', command: '', interactive: true, managed: true, models: true, canInstall: false }] })
+      }
       if (u.includes('/git/is-repo')) return jsonResponse({ data: { repo: true, hasCommits: true } })
       if (u.includes('/git/worktrees')) return jsonResponse({ data: WORKTREES })
       if (u.endsWith('/git/worktree')) {

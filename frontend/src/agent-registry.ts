@@ -5,6 +5,7 @@ import { nodeApi } from './components/cluster/node-url'
 export type AgentDefinition = {
   kind: string
   displayName: string
+  driverMode?: 'term' | 'api'
   command: string
   promptFlag?: string
   setupCommand?: string

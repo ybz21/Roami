@@ -244,7 +244,10 @@ class NativeExecutor:
                     )
 
                 await self.db.call(bind, write=True)
-                return await execute(dict(turn, workspace=workspace))
+                bound_turn = dict(turn, workspace=workspace)
+                if isinstance(target.get("env"), dict) and target["env"]:
+                    bound_turn["env"] = dict(target["env"])
+                return await execute(bound_turn)
 
             intent = json.loads(task["intent_json"])
             target = intent["target"]

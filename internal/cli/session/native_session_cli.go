@@ -17,6 +17,7 @@ import (
 	"github.com/ybz21/Roami/internal/memguard"
 	"github.com/ybz21/Roami/internal/server/config"
 	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
+	"github.com/ybz21/Roami/internal/session/backend/agentapi"
 	sessionipc "github.com/ybz21/Roami/internal/session/ipc"
 	sessmeta "github.com/ybz21/Roami/internal/session/store"
 	"github.com/ybz21/Roami/internal/storage"
@@ -147,6 +148,15 @@ func dispatchNativeSessionCLI(cmd string, args []string, in io.Reader, out, errO
 		cli, err = mgr.ExistingRouter(connCtx)
 	}
 	cancel()
+	apiBackend := agentapi.New(paths.Home, paths.Data)
+	if cli != nil {
+		cli.Register(string(sessionbackend.BackendAgentAPI), apiBackend)
+	} else if errors.Is(err, sessionipc.ErrNoActiveHost) && !creates && !explicitNative && !dormant {
+		cli = sessionbackend.NewRouter("", map[string]sessionbackend.SessionBackend{
+			string(sessionbackend.BackendAgentAPI): apiBackend,
+		})
+		err = nil
+	}
 	if cmd == "ls" {
 		if err != nil && !errors.Is(err, sessionipc.ErrNoActiveHost) {
 			fmt.Fprintf(errOut, "native terminal host unavailable: %v\n", err)
@@ -155,16 +165,6 @@ func dispatchNativeSessionCLI(cmd string, args []string, in io.Reader, out, errO
 		return true, nativeCLIList(mgr, cli, paths, rest, backendFlag == "native", out, errOut)
 	}
 	if err != nil {
-		if errors.Is(err, sessionipc.ErrNoActiveHost) && !creates && !explicitNative && !dormant {
-			if cmd == "pause" || cmd == "resume" {
-				fmt.Fprintln(errOut, "SESSION_TARGET_NOT_FOUND")
-			} else if (cmd == "a" || cmd == "attach") && len(rest) == 0 {
-				fmt.Fprintln(errOut, "没有活跃会话")
-			} else {
-				fmt.Fprintln(errOut, "session not found")
-			}
-			return true, 1
-		}
 		fmt.Fprintf(errOut, "native terminal host unavailable: %v\n", err)
 		return true, 1
 	}
@@ -173,7 +173,7 @@ func dispatchNativeSessionCLI(cmd string, args []string, in io.Reader, out, errO
 	case "new":
 		return true, nativeCLICreate(cli, rest, in, out, errOut)
 	case "fork":
-		return nativeCLIFork(cli, paths, rest, in, out, errOut)
+		return nativeCLIFork(cli, rest, in, out, errOut)
 	case "resolve":
 		return nativeCLIResolve(cli, rest, out, errOut)
 	case "a", "attach":

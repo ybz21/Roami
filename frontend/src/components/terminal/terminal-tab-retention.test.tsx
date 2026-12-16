@@ -28,7 +28,7 @@ vi.mock('../sessions/session-lifecycle', () => ({ useSessionLifecycle: () => ({ 
 vi.mock('../sessions/SessionLifecyclePanel', () => ({ PendingSessionLifecycle: () => null, SessionInitialTaskBanner: () => null, SessionLifecycleDraftNotice: () => null }))
 vi.mock('../sessions/SessionReviewStatus', () => ({ default: () => null }))
 vi.mock('../sessions/SessionMemoryControl', () => ({ SessionMemoryBanner: () => null }))
-vi.mock('../sessions/session-label', () => ({ TabName: ({ name }: { name: string }) => <span>{name}</span>, sessionDisplay: (n: string) => n, sessionLabel: (n: string) => n, useSessionLabel: (n: string | null) => n || '' }))
+vi.mock('../sessions/session-label', () => ({ TabName: ({ name }: { name: string }) => <span>{name}</span>, sessionDisplay: (n: string) => n, sessionLabel: (n: string) => n, sessionNativeId: (n?: string | null) => n?.startsWith('roami:') ? n.slice(6) : null, useSessionLabel: (n: string | null) => n || '', useSessionLabelRevision: () => '0:en' }))
 vi.mock('../sessions/session-project', () => ({ sessionProject: () => undefined, useSessionProject: () => undefined }))
 vi.mock('./session-screen', () => ({ readSessionScreen: vi.fn(), useSessionScreen: () => ({ raw: '' }) }))
 vi.mock('../prompt', () => ({ PromptDialog: () => null }))

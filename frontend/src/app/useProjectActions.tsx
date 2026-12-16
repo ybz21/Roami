@@ -128,8 +128,9 @@ export function useProjectActions({ data, directory, workspace, runtime, isMobil
     ? (isLooseTask(activeTask) ? sessionLabel(looseSessionOf(activeTask)) : tree.projects.flatMap((p) => p.tasks).find((x) => x.key === activeTask)?.name || activeTask.split('/').pop() || '')
     : ''
   const onTreeProject = (key: string) => go('projects/' + encodeURIComponent(key))
-  const canDerive = (name: string) => !nativeSessionId(name) && !sessList.some(session => session.name === name && 'state' in session &&
-    (session.state === 'exited' || session.state === 'dormant' || session.state === 'unknown'))
+  const canDerive = (name: string) => !sessList.some(session => session.name === name &&
+    (('state' in session && (session.state === 'exited' || session.state === 'dormant' || session.state === 'unknown')) ||
+      ('lifecycle' in session && session.lifecycle === 'closing')))
   const firstParent = (task?: TreeTask) => task?.sessions.find(session => !session.dormant && canDerive(session.name))?.name
   async function newTerminalInTask(kind: 'shell' | AgentKind = 'shell', keyArg?: TaskKey, parentArg?: string) {
     const key = keyArg ?? activeTaskRef.current
@@ -143,7 +144,7 @@ export function useProjectActions({ data, directory, workspace, runtime, isMobil
     try {
       const matchedTask = tree.projects.flatMap(project => project.tasks).find(task => task.path === dir)
       const candidate = parentArg || firstParent(matchedTask)
-      const parent = kind !== 'native' && candidate && !nativeSessionId(candidate) ? candidate : undefined
+      const parent = candidate || undefined
       const projectId = projectIdForDir(treeSrcRef.current.projects, dir) || (parent ? sessionProject(parent)?.key : undefined)
       const op = await submitLifecycle('create', {
         ...(kind === 'native' ? { name: dir.split('/').filter(Boolean).pop() || 'Roami' } : {}),

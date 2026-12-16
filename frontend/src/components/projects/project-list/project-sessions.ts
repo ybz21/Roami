@@ -28,7 +28,17 @@ export function mergeProjectSessions(projects: Proj[], sessions: NativeSessionRe
     if (!owned.length) return project
     const top = [...(project.top || []), ...owned.map(session => ({ ...session, attached: false }))]
       .sort((a, b) => b.lastActivity - a.lastActivity || a.name.localeCompare(b.name)).slice(0, 3)
-    return { ...project, sessions: project.sessions + owned.length, running: (project.running || 0) + owned.filter(session => session.running).length, lastActivity: Math.max(project.lastActivity, ...owned.map(session => session.lastActivity)), top }
+    const waitingOwned = owned.filter(session => session.waiting).map(session => ({ ...session, attached: false }))
+    const needs = [...(project.needs || []), ...waitingOwned]
+    return {
+      ...project,
+      sessions: project.sessions + owned.length,
+      running: (project.running || 0) + owned.filter(session => session.running).length,
+      waiting: (project.waiting || 0) + waitingOwned.length,
+      needs: needs.length ? needs : project.needs,
+      lastActivity: Math.max(project.lastActivity, ...owned.map(session => session.lastActivity)),
+      top,
+    }
   })
 }
 

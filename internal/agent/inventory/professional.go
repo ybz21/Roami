@@ -47,7 +47,7 @@ type ProfessionalAgent struct {
 }
 
 func DiscoverProfessionalAgents(ctx context.Context) []ProfessionalAgent {
-	kinds := agent.Kinds()
+	kinds := agent.CLIKinds()
 	rows := make([]ProfessionalAgent, len(kinds))
 	var pending sync.WaitGroup
 	for i, kind := range kinds {

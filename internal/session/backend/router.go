@@ -83,7 +83,13 @@ func (r *Router) ensureConnected(ctx context.Context) error {
 		r.mu.Lock()
 		r.connectErr = err
 		if err == nil {
-			r.defaultBackend, r.backends = connected.defaultBackend, connected.backends
+			r.defaultBackend = connected.defaultBackend
+			if r.backends == nil {
+				r.backends = make(map[string]SessionBackend, len(connected.backends))
+			}
+			for k, v := range connected.backends {
+				r.backends[k] = v
+			}
 			r.connect = nil
 		} else {
 			r.retryConnectAt = time.Now().Add(deferredReconnectDelay)
@@ -137,11 +143,47 @@ func (r *Router) Capabilities() CapabilitySet {
 	return CapabilitySet{}
 }
 
-func (r *Router) resolve(ctx context.Context, sessionID string) (string, SessionBackend, error) {
-	if err := r.ensureConnected(ctx); err != nil {
-		return "", nil, err
+func (r *Router) CapabilitiesFor(ctx context.Context, sessionID string) (CapabilitySet, error) {
+	_, b, err := r.resolve(ctx, sessionID)
+	if err != nil {
+		return CapabilitySet{}, err
+	}
+	return b.Capabilities(), nil
+}
+
+func (r *Router) CreateWithBackend(ctx context.Context, backendKey string, spec CreateSpec) (SessionRef, error) {
+	if backendKey == "" {
+		return r.Create(ctx, spec)
 	}
 	r.mu.RLock()
+	b := r.backends[backendKey]
+	r.mu.RUnlock()
+	if b == nil {
+		if err := r.ensureConnected(ctx); err != nil {
+			return SessionRef{}, err
+		}
+		r.mu.RLock()
+		b = r.backends[backendKey]
+		r.mu.RUnlock()
+	}
+	if b == nil {
+		return SessionRef{}, fmt.Errorf("sessionbackend: backend %q not registered", backendKey)
+	}
+	ref, err := b.Create(ctx, spec)
+	if err != nil {
+		return SessionRef{}, err
+	}
+	r.BindSession(ref.SessionID, backendKey)
+	return ref, nil
+}
+
+func (r *Router) resolve(ctx context.Context, sessionID string) (string, SessionBackend, error) {
+	connectErr := r.ensureConnected(ctx)
+	r.mu.RLock()
+	if len(r.backends) == 0 && connectErr != nil {
+		r.mu.RUnlock()
+		return "", nil, connectErr
+	}
 	if key, ok := r.owners[sessionID]; ok {
 		if b, exists := r.backends[key]; exists {
 			r.mu.RUnlock()
@@ -216,20 +258,27 @@ func (r *Router) Observe(ctx context.Context, sessionID string) (SessionState, e
 	return b.Observe(ctx, sessionID)
 }
 
+// ListStrict requires a complete snapshot across every registered backend.
+func (r *Router) ListStrict(ctx context.Context) ([]SessionSummary, error) {
+	return r.list(ctx, "", true)
+}
+
 func (r *Router) List(ctx context.Context) ([]SessionSummary, error) {
-	return r.list(ctx, "")
+	return r.list(ctx, "", false)
 }
 
 // ListByKind requires a complete snapshot of the selected backend kind.
 func (r *Router) ListByKind(ctx context.Context, kind BackendKind) ([]SessionSummary, error) {
-	return r.list(ctx, kind)
+	return r.list(ctx, kind, true)
 }
 
-func (r *Router) list(ctx context.Context, kind BackendKind) ([]SessionSummary, error) {
-	if err := r.ensureConnected(ctx); err != nil {
-		return nil, err
-	}
+func (r *Router) list(ctx context.Context, kind BackendKind, strict bool) ([]SessionSummary, error) {
+	connectErr := r.ensureConnected(ctx)
 	r.mu.RLock()
+	if len(r.backends) == 0 && connectErr != nil {
+		r.mu.RUnlock()
+		return nil, connectErr
+	}
 	entries := make(map[string]SessionBackend, len(r.backends))
 	for k, v := range r.backends {
 		entries[k] = v
@@ -256,7 +305,7 @@ func (r *Router) list(ctx context.Context, kind BackendKind) ([]SessionSummary, 
 			all = append(all, row)
 		}
 	}
-	if firstErr != nil && (kind != "" || succeeded == 0) {
+	if firstErr != nil && (strict || succeeded == 0) {
 		return nil, firstErr
 	}
 	sort.Slice(all, func(i, j int) bool { return all[i].ID < all[j].ID })

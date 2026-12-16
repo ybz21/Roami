@@ -44,11 +44,18 @@ def register_shell(registry, settings, artifacts=None):
             raise DomainError("WORKSPACE_OUTSIDE_CONFIGURED_ROOTS")
         return cwd
 
+    reserved_env = {"ROAMI_AGENT_CALLER_ROLE", "ROAMI_AGENT_TURN_ID", "ROAMI_AGENT_TOOL_CALL_ID"}
+
     async def run(args, binding, cwd):
         role = binding.get("role")
-        environment = (
-            {"ROAMI_AGENT_CALLER_ROLE": role} if role in {"main", "worker", "research"} else None
-        )
+        env = {
+            str(k): str(v)
+            for k, v in (binding.get("env") or {}).items()
+            if str(k) not in reserved_env
+        }
+        if role in {"main", "worker", "research"}:
+            env["ROAMI_AGENT_CALLER_ROLE"] = role
+        environment = env or None
         if not artifacts:
             return await execute(
                 args["argv"],

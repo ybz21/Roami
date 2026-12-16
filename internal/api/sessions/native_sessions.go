@@ -41,9 +41,13 @@ func (a *Handler) observeSessionIdentity(ctx context.Context, name string, inclu
 	if st.Status == sessionbackend.StatusExited && !includeExited {
 		return "", nil
 	}
-	if (st.Status == sessionbackend.StatusAlive || st.Status == sessionbackend.StatusExited) &&
-		st.Backend == sessionbackend.BackendNative && st.HostInstanceID != "" && st.SessionID == name {
-		return conversations.NativeIdentity(st.HostInstanceID, st.SessionID), nil
+	if st.Status == sessionbackend.StatusAlive || st.Status == sessionbackend.StatusExited {
+		if st.Backend == sessionbackend.BackendAgentAPI && st.ProcessID != "" && st.SessionID == name {
+			return st.ProcessID, nil
+		}
+		if st.Backend == sessionbackend.BackendNative && st.HostInstanceID != "" && st.SessionID == name {
+			return conversations.NativeIdentity(st.HostInstanceID, st.SessionID), nil
+		}
 	}
 	return "", fmt.Errorf("LIFECYCLE_UNAVAILABLE")
 }
@@ -71,16 +75,21 @@ func (a *Handler) submitNativeInput(ctx context.Context, name, payload string, e
 	var inputVersion *sessionbackend.InputVersion
 	if requireApplication {
 		st, err := a.NativeBackend.Observe(subCtx, name)
-		pane, ok := st.ProcessForPane(st.ActivePaneID)
-		if err != nil || st.Backend != sessionbackend.BackendNative || st.Status != sessionbackend.StatusAlive || !ok {
+		if err != nil || st.Status != sessionbackend.StatusAlive {
 			return errors.New(requireAppErrCode)
 		}
-		target.PaneID = pane.PaneID
-		capture, err := a.NativeBackend.Capture(subCtx, target, sessionbackend.CaptureOpts{IncludeInputVersion: true, Lines: 1})
-		if err != nil || capture.InputVersion == nil || !terminal.HasForegroundApplication(pane.PID, pane.ProcessID) {
-			return errors.New(requireAppErrCode)
+		if st.Backend == sessionbackend.BackendNative {
+			pane, ok := st.ProcessForPane(st.ActivePaneID)
+			if !ok {
+				return errors.New(requireAppErrCode)
+			}
+			target.PaneID = pane.PaneID
+			capture, err := a.NativeBackend.Capture(subCtx, target, sessionbackend.CaptureOpts{IncludeInputVersion: true, Lines: 1})
+			if err != nil || capture.InputVersion == nil || !terminal.HasForegroundApplication(pane.PID, pane.ProcessID) {
+				return errors.New(requireAppErrCode)
+			}
+			inputVersion = capture.InputVersion
 		}
-		inputVersion = capture.InputVersion
 	}
 	_, err = a.NativeBackend.Submit(subCtx, target, sessionbackend.SubmitReq{
 		RequestID:                    "api-" + uuid.NewString(),
@@ -103,20 +112,24 @@ func (a *Handler) forkNativeSession(ctx context.Context, parent, label, dir stri
 		return "", fmt.Errorf("native terminal backend unavailable")
 	}
 	rt := lifecycleRuntime(ctx)
-	release, err := rt.InputLease("=" + parent)
-	if err != nil {
-		return "", err
+	parentState, parentOK := a.NativeSession(ctx, parent)
+	if !parentOK {
+		return "", fmt.Errorf("LIFECYCLE_PARENT_UNAVAILABLE")
 	}
-	defer release()
+	if parentState.Backend == sessionbackend.BackendNative {
+		release, err := rt.InputLease("=" + parent)
+		if err != nil {
+			return "", err
+		}
+		defer release()
+	}
 	identity, err := a.resolveSessionIdentity(ctx, parent)
 	if err != nil || identity == "" {
 		return "", fmt.Errorf("LIFECYCLE_PARENT_UNAVAILABLE")
 	}
 	dir = strings.TrimSpace(dir)
 	if dir == "" {
-		if st, ok := a.NativeSession(ctx, parent); ok {
-			dir = strings.TrimSpace(st.Cwd)
-		}
+		dir = strings.TrimSpace(parentState.Cwd)
 		if dir == "" {
 			dir = a.WT.SessionHome(parent)
 		}
@@ -163,7 +176,7 @@ func (a *Handler) NativeSession(ctx context.Context, name string) (sessionbacken
 	obsCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	st, err := a.NativeBackend.Observe(obsCtx, name)
-	if err != nil || st.Backend != sessionbackend.BackendNative {
+	if err != nil || (st.Backend != sessionbackend.BackendNative && st.Backend != sessionbackend.BackendAgentAPI) {
 		return sessionbackend.SessionState{}, false
 	}
 	return st, true
@@ -186,7 +199,7 @@ func (a *Handler) ObserveNativeSummaries(ctx context.Context) ([]sessionbackend.
 	}
 	out := make([]sessionbackend.SessionSummary, 0, len(rows))
 	for _, r := range rows {
-		if r.Backend == sessionbackend.BackendNative {
+		if r.Backend == sessionbackend.BackendNative || r.Backend == sessionbackend.BackendAgentAPI {
 			out = append(out, r)
 		}
 	}

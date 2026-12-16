@@ -97,7 +97,7 @@ func (a *Handler) lifecycleInspectClose(ctx context.Context, o life.Operation) (
 				}
 			}
 		}
-	case conversations.IsNativeIdentity(o.Intent.SessionIdentity):
+	case conversations.IsNativeIdentity(o.Intent.SessionIdentity), isAPIBackendIdentity(o.Intent.SessionIdentity):
 		identity, err := a.observeSessionIdentity(ctx, o.ResourceID, true)
 		if err != nil {
 			return nil, err
@@ -174,7 +174,7 @@ func (a *Handler) lifecycleStop(ctx context.Context, o life.Operation) (any, err
 		}
 		return true, err
 	}
-	if conversations.IsNativeIdentity(o.Intent.SessionIdentity) {
+	if conversations.IsNativeIdentity(o.Intent.SessionIdentity) || isAPIBackendIdentity(o.Intent.SessionIdentity) {
 		return true, a.lifecycleStopNative(ctx, o.ResourceID, o.Intent.SessionIdentity)
 	}
 	return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_STOP_UNCONFIRMED"))
@@ -186,7 +186,7 @@ func (a *Handler) lifecycleStopNative(ctx context.Context, name, identity string
 	}
 	st, err := a.NativeBackend.Observe(ctx, name)
 	if err == nil {
-		if conversations.NativeIdentity(st.HostInstanceID, st.SessionID) != identity ||
+		if sessionStateIdentity(st) != identity ||
 			(st.Status != sessionbackend.StatusAlive && st.Status != sessionbackend.StatusExited) {
 			return lifecycleFailure(fmt.Errorf("LIFECYCLE_IDENTITY_CHANGED"))
 		}

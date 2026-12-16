@@ -24,9 +24,12 @@ type RosterItem struct {
 	Mem *MemoryState `json:"mem,omitempty"`
 	// Dir/Repo 只有 dormant 会话带：它们没有活跃终端句柄，Annotations 那条归属路走不通，
 	// 只能靠台账里记下的目录。少了这一步，重启后所有会话都掉进「散会话」。
-	Dir       string `json:"dir,omitempty"`
-	Repo      string `json:"repo,omitempty"`
-	ProjectID string `json:"project_id,omitempty"`
+	Dir             string `json:"dir,omitempty"`
+	Repo            string `json:"repo,omitempty"`
+	ProjectID       string `json:"project_id,omitempty"`
+	Agent           string `json:"agent,omitempty"`
+	Backend         string `json:"backend,omitempty"`
+	NativeSessionID string `json:"nativeSessionId,omitempty"`
 }
 
 // MemoryState 会话内存画像，原样从 roami session ls --json 透传给前端。

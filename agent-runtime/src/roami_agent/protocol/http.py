@@ -24,6 +24,13 @@ class CreateNativeSession(Payload):
     task: str = Field(default="", max_length=100_000)
     startupPrompt: str = Field(default="", max_length=100_000)
     directory: str | None = None
+    env: (
+        dict[
+            Annotated[str, Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")],
+            Annotated[str, Field(max_length=1024)],
+        ]
+        | None
+    ) = Field(default=None, max_length=32)
     model: str | None = Field(default=None, min_length=1, max_length=200)
     freeOnly: bool = False
 
