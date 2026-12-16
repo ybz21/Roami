@@ -88,6 +88,7 @@ func Start(paths metadb.Paths, socket string) (func(), error) {
 	publicServer := &http.Server{Handler: http.HandlerFunc(handler.publicModels), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}
 	publicDone := make(chan struct{})
 	go func() { defer close(publicDone); _ = publicServer.Serve(public) }()
+	catalog.startInjectSyncWorker()
 	server := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}
 	done := make(chan struct{})
 	go func() { defer close(done); _ = server.Serve(listener) }()
@@ -124,6 +125,7 @@ func Start(paths metadb.Paths, socket string) (func(), error) {
 			handler.mu.Lock()
 			handler.closing = true
 			handler.mu.Unlock()
+			catalog.stopInjectSyncWorker()
 			_ = server.Close()
 			_ = publicServer.Close()
 			handler.network.close(catalog)

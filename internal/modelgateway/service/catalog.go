@@ -59,16 +59,20 @@ type catalogDisk struct {
 	Labels      gatewayLabels            `json:"gatewayLabels,omitempty"`
 }
 type CatalogStore struct {
-	directory      map[string]sourceDirectoryEntry
-	directoryReads singleflight.Group
-	mu             sync.Mutex
-	state          *gatewayState
-	value          ModelCatalog
-	baseURL        string
-	agents         *agentproviders.Store
-	applying       bool
-	agentSocket    string
-	plugins        *modelplugins.Manager
+	directory        map[string]sourceDirectoryEntry
+	directoryReads   singleflight.Group
+	mu               sync.Mutex
+	state            *gatewayState
+	value            ModelCatalog
+	baseURL          string
+	agents           *agentproviders.Store
+	applying         bool
+	agentSocket      string
+	plugins          *modelplugins.Manager
+	publicReady      bool
+	injectSyncCh     chan struct{}
+	injectSyncCancel context.CancelFunc
+	injectSyncDone   chan struct{}
 }
 
 func catalogError() error { return modelcatalog.ErrInvalid }

@@ -1,0 +1,502 @@
+package agentproviders
+
+// DefaultGatewayInjectScript returns the built-in executable script that dynamically
+// queries the Roami model gateway (/v1/models) and merges the gateway configuration
+// into the agent's native config file(s) while preserving user settings.
+func DefaultGatewayInjectScript(kind string) string {
+	switch kind {
+	case "claude":
+		return claudeDefaultInjectScript
+	case "codex":
+		return codexDefaultInjectScript
+	case "opencode":
+		return opencodeDefaultInjectScript
+	case "pi":
+		return piDefaultInjectScript
+	case "mcode":
+		return mcodeDefaultInjectScript
+	case "antigravity":
+		return antigravityDefaultInjectScript
+	default:
+		return ""
+	}
+}
+
+const claudeDefaultInjectScript = `#!/usr/bin/env bash
+set -euo pipefail
+
+# Query live gateway /v1/models to verify availability and list published models.
+MODELS_JSON="$(curl -fsS -H "Authorization: Bearer ${ROAMI_GATEWAY_API_KEY}" "${ROAMI_GATEWAY_MODELS_URL}")"
+
+python3 - "$ROAMI_AGENT_CONFIG_PATH" "$MODELS_JSON" <<'PY'
+import json, os, pathlib, sys
+
+cfg_path = pathlib.Path(sys.argv[1])
+models_payload = json.loads(sys.argv[2] or "{}")
+model_ids = [m.get("id") for m in models_payload.get("data", []) if isinstance(m, dict) and m.get("id")]
+
+data = {}
+if cfg_path.exists():
+    raw = cfg_path.read_text(encoding="utf-8").strip()
+    if raw:
+        data = json.loads(raw)
+if not isinstance(data, dict):
+    raise SystemExit("settings.json root must be a JSON object")
+
+env = data.get("env")
+if not isinstance(env, dict):
+    env = {}
+data["env"] = env
+
+default_model = os.environ.get("ROAMI_GATEWAY_DEFAULT_MODEL") or "roami-default"
+base_url = os.environ["ROAMI_GATEWAY_BASE_URL"]
+api_key = os.environ["ROAMI_GATEWAY_API_KEY"]
+auth_mode = os.environ.get("ROAMI_GATEWAY_AUTH_MODE") or "api-key"
+
+# Claude Code supports dynamic gateway model discovery via prefix allowlist.
+data["availableModels"] = ["roami"]
+if default_model == "roami-default":
+    data.pop("model", None)
+else:
+    data["model"] = default_model
+
+env.pop("ANTHROPIC_MODEL", None)
+env["ANTHROPIC_DEFAULT_MODEL"] = default_model
+for k in (
+    "ANTHROPIC_DEFAULT_SONNET_MODEL",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+    "ANTHROPIC_DEFAULT_FABLE_MODEL",
+):
+    env.pop(k, None)
+
+data.pop("apiKeyHelper", None)
+data.pop("modelPicker", None)
+env["CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"] = "1"
+env["ROAMI_MODEL_MANAGED"] = "1"
+env["ANTHROPIC_BASE_URL"] = base_url
+if auth_mode == "bearer":
+    env["ANTHROPIC_AUTH_TOKEN"] = api_key
+    env.pop("ANTHROPIC_API_KEY", None)
+else:
+    env["ANTHROPIC_API_KEY"] = api_key
+    env.pop("ANTHROPIC_AUTH_TOKEN", None)
+
+cfg_path.parent.mkdir(parents=True, exist_ok=True)
+cfg_path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+print(f"claude: synced gateway discovery ({len(model_ids)} models available, default={default_model})")
+PY
+`
+
+const codexDefaultInjectScript = `#!/usr/bin/env bash
+set -euo pipefail
+
+# Query live gateway /v1/models to verify availability before updating config.toml.
+MODELS_JSON="$(curl -fsS -H "Authorization: Bearer ${ROAMI_GATEWAY_API_KEY}" "${ROAMI_GATEWAY_MODELS_URL}")"
+
+python3 - "$ROAMI_AGENT_CONFIG_PATH" "$MODELS_JSON" <<'PY'
+import json, os, pathlib, re, sys
+
+cfg_path = pathlib.Path(sys.argv[1])
+models_payload = json.loads(sys.argv[2] or "{}")
+model_ids = [m.get("id") for m in models_payload.get("data", []) if isinstance(m, dict) and m.get("id")]
+
+provider_id = os.environ["ROAMI_GATEWAY_PROVIDER_ID"]
+base_url = os.environ["ROAMI_GATEWAY_BASE_URL"].rstrip("/")
+models_url = os.environ["ROAMI_GATEWAY_MODELS_URL"]
+api_key = os.environ["ROAMI_GATEWAY_API_KEY"]
+default_model = os.environ.get("ROAMI_GATEWAY_DEFAULT_MODEL") or "roami-default"
+effort = os.environ.get("ROAMI_GATEWAY_REASONING_EFFORT", "").strip()
+
+raw = cfg_path.read_text(encoding="utf-8") if cfg_path.exists() else ""
+lines = raw.splitlines()
+
+def toml_str(val: str) -> str:
+    return json.dumps(val, ensure_ascii=False)
+
+# Split into top-level lines and [table] sections while preserving comments and formatting.
+top = []
+sections = []
+current_header = None
+current_body = []
+for line in lines:
+    stripped = line.strip()
+    if stripped.startswith("[") and stripped.endswith("]") and not stripped.startswith("[["):
+        if current_header is None:
+            top = current_body
+        else:
+            sections.append((current_header, current_body))
+        current_header = stripped
+        current_body = []
+    else:
+        current_body.append(line)
+if current_header is None:
+    top = current_body
+else:
+    sections.append((current_header, current_body))
+
+def upsert_key(block, key, rendered):
+    pat = re.compile(rf"^\s*{re.escape(key)}\s*=")
+    out = []
+    replaced = False
+    for ln in block:
+        if pat.match(ln):
+            if not replaced and rendered is not None:
+                out.append(f"{key} = {rendered}")
+                replaced = True
+        else:
+            out.append(ln)
+    if not replaced and rendered is not None:
+        out.append(f"{key} = {rendered}")
+    return out
+
+top = upsert_key(top, "model_provider", toml_str(provider_id))
+top = upsert_key(top, "model", toml_str(default_model))
+top = upsert_key(top, "model_catalog_json", None)
+if effort:
+    top = upsert_key(top, "model_reasoning_effort", toml_str(effort))
+
+section_header = f"[model_providers.{provider_id}]"
+provider_body = [
+    f'name = {toml_str("Roami Gateway")}',
+    f"base_url = {toml_str(base_url)}",
+    f'wire_api = {toml_str("responses")}',
+    f"model_catalog_url = {toml_str(models_url)}",
+    f"experimental_bearer_token = {toml_str(api_key)}",
+]
+
+updated_sections = []
+found = False
+for hdr, body in sections:
+    if hdr == section_header:
+        updated_sections.append((hdr, provider_body))
+        found = True
+    else:
+        updated_sections.append((hdr, body))
+if not found:
+    updated_sections.append((section_header, provider_body))
+
+out_lines = list(top)
+while out_lines and out_lines[-1].strip() == "":
+    out_lines.pop()
+for hdr, body in updated_sections:
+    if out_lines:
+        out_lines.append("")
+    out_lines.append(hdr)
+    trimmed = list(body)
+    while trimmed and trimmed[-1].strip() == "":
+        trimmed.pop()
+    out_lines.extend(trimmed)
+
+cfg_path.parent.mkdir(parents=True, exist_ok=True)
+cfg_path.write_text("\n".join(out_lines) + "\n", encoding="utf-8")
+print(f"codex: synced gateway catalog_url ({len(model_ids)} models available, default={default_model})")
+PY
+`
+
+const opencodeDefaultInjectScript = `#!/usr/bin/env bash
+set -euo pipefail
+
+# Dynamically fetch live models from Roami Gateway /v1/models.
+MODELS_JSON="$(curl -fsS -H "Authorization: Bearer ${ROAMI_GATEWAY_API_KEY}" "${ROAMI_GATEWAY_MODELS_URL}")"
+
+python3 - "$ROAMI_AGENT_CONFIG_PATH" "$MODELS_JSON" <<'PY'
+import json, os, pathlib, re, sys
+
+cfg_path = pathlib.Path(sys.argv[1])
+models_payload = json.loads(sys.argv[2] or "{}")
+rows = [m for m in models_payload.get("data", []) if isinstance(m, dict) and m.get("id")]
+
+def strip_jsonc(text: str) -> str:
+    out, i, n = [], 0, len(text)
+    in_str, esc = False, False
+    while i < n:
+        ch = text[i]
+        if in_str:
+            out.append(ch)
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            i += 1
+        elif ch == '"':
+            in_str = True
+            out.append(ch)
+            i += 1
+        elif ch == "/" and i + 1 < n and text[i + 1] == "/":
+            i += 2
+            while i < n and text[i] not in "\r\n":
+                i += 1
+        elif ch == "/" and i + 1 < n and text[i + 1] == "*":
+            i += 2
+            while i + 1 < n and not (text[i] == "*" and text[i + 1] == "/"):
+                i += 1
+            i += 2
+        else:
+            out.append(ch)
+            i += 1
+    return re.sub(r",(\s*[}\]])", r"\1", "".join(out))
+
+data = {}
+if cfg_path.exists():
+    raw = cfg_path.read_text(encoding="utf-8").strip()
+    if raw:
+        data = json.loads(strip_jsonc(raw))
+if not isinstance(data, dict):
+    raise SystemExit("opencode config root must be a JSON object")
+
+provider_id = os.environ["ROAMI_GATEWAY_PROVIDER_ID"]
+base_url = os.environ["ROAMI_GATEWAY_BASE_URL"]
+api_key = os.environ["ROAMI_GATEWAY_API_KEY"]
+default_model = os.environ.get("ROAMI_GATEWAY_DEFAULT_MODEL") or "roami-default"
+protocol = os.environ.get("ROAMI_GATEWAY_PROTOCOL") or "openai-completions"
+major = int(os.environ.get("ROAMI_OPENCODE_MAJOR") or "2")
+
+models = {}
+for m in rows:
+    mid = str(m["id"])
+    models[mid] = {"name": str(m.get("name") or mid)}
+if default_model not in models:
+    models[default_model] = {"name": default_model}
+
+data["model"] = f"{provider_id}/{default_model}"
+if major == 1:
+    pkg_map = {
+        "openai-responses": "@ai-sdk/openai",
+        "openai-completions": "@ai-sdk/openai-compatible",
+        "anthropic-messages": "@ai-sdk/anthropic",
+    }
+    providers = data.get("provider")
+    if not isinstance(providers, dict):
+        providers = {}
+        data["provider"] = providers
+    providers[provider_id] = {
+        "name": "Roami Gateway",
+        "npm": pkg_map.get(protocol, "@ai-sdk/openai-compatible"),
+        "options": {"baseURL": base_url, "apiKey": api_key},
+        "models": models,
+    }
+else:
+    pkg_map = {
+        "openai-responses": "@opencode/ai/providers/openai-compatible/responses",
+        "openai-completions": "@opencode/ai/providers/openai-compatible",
+        "anthropic-messages": "@opencode/ai/providers/anthropic-compatible",
+    }
+    providers = data.get("providers")
+    if not isinstance(providers, dict):
+        providers = {}
+        data["providers"] = providers
+    providers[provider_id] = {
+        "name": "Roami Gateway",
+        "package": pkg_map.get(protocol, "@opencode/ai/providers/openai-compatible"),
+        "settings": {"baseURL": base_url, "apiKey": api_key},
+        "models": models,
+    }
+
+cfg_path.parent.mkdir(parents=True, exist_ok=True)
+cfg_path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+print(f"opencode: injected {len(models)} live models (default={default_model})")
+PY
+`
+
+const piDefaultInjectScript = `#!/usr/bin/env bash
+set -euo pipefail
+
+# Dynamically fetch live models from Roami Gateway /v1/models.
+MODELS_JSON="$(curl -fsS -H "Authorization: Bearer ${ROAMI_GATEWAY_API_KEY}" "${ROAMI_GATEWAY_MODELS_URL}")"
+
+python3 - "$ROAMI_AGENT_CONFIG_PATH" "$ROAMI_AGENT_MODELS_PATH" "$MODELS_JSON" <<'PY'
+import json, os, pathlib, sys
+
+settings_path = pathlib.Path(sys.argv[1])
+models_path = pathlib.Path(sys.argv[2])
+models_payload = json.loads(sys.argv[3] or "{}")
+rows = [m for m in models_payload.get("data", []) if isinstance(m, dict) and m.get("id")]
+
+provider_id = os.environ["ROAMI_GATEWAY_PROVIDER_ID"]
+base_url = os.environ["ROAMI_GATEWAY_BASE_URL"]
+api_key = os.environ["ROAMI_GATEWAY_API_KEY"]
+default_model = os.environ.get("ROAMI_GATEWAY_DEFAULT_MODEL") or "roami-default"
+protocol = os.environ.get("ROAMI_GATEWAY_PROTOCOL") or "openai-completions"
+
+settings = {}
+if settings_path.exists():
+    raw = settings_path.read_text(encoding="utf-8").strip()
+    if raw:
+        settings = json.loads(raw)
+if not isinstance(settings, dict):
+    raise SystemExit("settings.json root must be a JSON object")
+
+settings["defaultProvider"] = provider_id
+settings["defaultModel"] = default_model
+
+models_doc = {}
+if models_path.exists():
+    raw = models_path.read_text(encoding="utf-8").strip()
+    if raw:
+        models_doc = json.loads(raw)
+if not isinstance(models_doc, dict):
+    raise SystemExit("models.json root must be a JSON object")
+
+providers = models_doc.get("providers")
+if not isinstance(providers, dict):
+    providers = {}
+    models_doc["providers"] = providers
+
+model_list = [{"id": str(m["id"]), "name": str(m.get("name") or m["id"])} for m in rows]
+if not any(item["id"] == default_model for item in model_list):
+    model_list.insert(0, {"id": default_model, "name": default_model})
+
+providers[provider_id] = {
+    "name": "Roami Gateway",
+    "baseUrl": base_url,
+    "apiKey": api_key,
+    "api": protocol,
+    "models": model_list,
+}
+
+settings_path.parent.mkdir(parents=True, exist_ok=True)
+settings_path.write_text(json.dumps(settings, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+models_path.parent.mkdir(parents=True, exist_ok=True)
+models_path.write_text(json.dumps(models_doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+print(f"pi: injected {len(model_list)} live models (default={default_model})")
+PY
+`
+
+const mcodeDefaultInjectScript = `#!/usr/bin/env bash
+set -euo pipefail
+
+# Dynamically fetch live models from Roami Gateway /v1/models and merge into ~/.minimax/config.yaml
+# while preserving user settings (such as permissionMode, logLevel, memory, and provider.minimax).
+MODELS_JSON="$(curl -fsS -H "Authorization: Bearer ${ROAMI_GATEWAY_API_KEY}" "${ROAMI_GATEWAY_MODELS_URL}")"
+
+python3 - "$ROAMI_AGENT_CONFIG_PATH" "$MODELS_JSON" <<'PY'
+import json, os, pathlib, re, sys
+
+cfg_path = pathlib.Path(sys.argv[1])
+models_payload = json.loads(sys.argv[2] or "{}")
+rows = [m for m in models_payload.get("data", []) if isinstance(m, dict) and m.get("id")]
+
+provider_id = os.environ["ROAMI_GATEWAY_PROVIDER_ID"]
+base_url = os.environ["ROAMI_GATEWAY_BASE_URL"]
+api_key = os.environ["ROAMI_GATEWAY_API_KEY"]
+default_model = os.environ.get("ROAMI_GATEWAY_DEFAULT_MODEL") or "roami-default"
+protocol = os.environ.get("ROAMI_GATEWAY_PROTOCOL") or "openai-completions"
+
+models = {}
+for m in rows:
+    mid = str(m["id"])
+    models[mid] = {"name": str(m.get("name") or mid)}
+if default_model not in models:
+    models[default_model] = {"name": default_model}
+
+provider_entry = {
+    "name": "Roami Gateway",
+    "api": protocol,
+    "enabled": True,
+    "options": {"baseURL": base_url, "apiKey": api_key},
+    "models": models,
+}
+
+def yaml_scalar(val):
+    if isinstance(val, bool):
+        return "true" if val else "false"
+    if isinstance(val, (int, float)):
+        return str(val)
+    s = str(val)
+    if s == "" or any(c in s for c in ":#{}[]&*!|>'\"%@?\n\r\t" + chr(96)) or s[0] in "- " or s[-1] == " " or s.lower() in ("true", "false", "null", "yes", "no", "on", "off"):
+        return json.dumps(s, ensure_ascii=False)
+    return s
+
+def yaml_key(k):
+    s = str(k)
+    if s == "" or any(c in s for c in ":#{}[]&*!|>'\"%@?\n\r\t " + chr(96)) or s[0] in "-":
+        return json.dumps(s, ensure_ascii=False)
+    return s
+
+def dump_yaml_map(obj, indent=0):
+    pad = " " * indent
+    out = []
+    for k, v in obj.items():
+        if isinstance(v, dict):
+            out.append(f"{pad}{yaml_key(k)}:")
+            out.extend(dump_yaml_map(v, indent + 2))
+        elif isinstance(v, list):
+            out.append(f"{pad}{yaml_key(k)}:")
+            for item in v:
+                out.append(f"{pad}  - {yaml_scalar(item)}")
+        else:
+            out.append(f"{pad}{yaml_key(k)}: {yaml_scalar(v)}")
+    return out
+
+raw = cfg_path.read_text(encoding="utf-8") if cfg_path.exists() else ""
+
+# Update only defaultModel and custom_provider.<provider_id> in place so YAML 1.2 scalars
+# like "permissionMode: off", user comments, and unrelated sections stay untouched.
+lines = raw.splitlines()
+drop_top = {"defaultModel", "defaultModelVariant", "defaultModelThinking", "defaultModelContextWindow"}
+out = []
+i = 0
+in_cp = False
+cp_found = False
+provider_written = False
+provider_block = [f"  {yaml_key(provider_id)}:"] + dump_yaml_map(provider_entry, 4)
+
+while i < len(lines):
+    ln = lines[i]
+    m_top = re.match(r"^([A-Za-z0-9_.\"-]+)\s*:", ln)
+    if m_top:
+        key = m_top.group(1).strip('"')
+        if in_cp and not provider_written:
+            out.extend(provider_block)
+            provider_written = True
+        in_cp = (key == "custom_provider")
+        if in_cp:
+            cp_found = True
+            out.append(ln)
+            i += 1
+            continue
+        if key in drop_top:
+            i += 1
+            while i < len(lines) and (lines[i].startswith(" ") or lines[i].startswith("\t")):
+                i += 1
+            continue
+        out.append(ln)
+        i += 1
+        continue
+    if in_cp:
+        m_sub = re.match(r"^  ([A-Za-z0-9_.\"-]+)\s*:", ln)
+        if m_sub and m_sub.group(1).strip('"') == provider_id:
+            out.extend(provider_block)
+            provider_written = True
+            i += 1
+            while i < len(lines) and (lines[i].startswith("    ") or lines[i].strip() == ""):
+                i += 1
+            continue
+    out.append(ln)
+    i += 1
+
+if in_cp and not provider_written:
+    out.extend(provider_block)
+    provider_written = True
+if not cp_found:
+    out.append("custom_provider:")
+    out.extend(provider_block)
+out.insert(0, f"defaultModel: {yaml_scalar(f'custom_provider:{provider_id}/{default_model}')}")
+rendered = "\n".join(out) + "\n"
+
+cfg_path.parent.mkdir(parents=True, exist_ok=True)
+cfg_path.write_text(rendered, encoding="utf-8")
+print(f"mcode: injected {len(models)} live models (default={default_model})")
+PY
+`
+
+const antigravityDefaultInjectScript = `#!/usr/bin/env bash
+set -euo pipefail
+
+# Antigravity CLI uses its own account settings (~/.gemini/antigravity-cli/settings.json).
+# Customize this script if you want to sync gateway variables or defaults before launch.
+echo "antigravity: no gateway fields injected by default (${ROAMI_AGENT_TARGET_PATH})"
+`

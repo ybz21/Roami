@@ -1,0 +1,119 @@
+package service
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	agentproviders "github.com/ybz21/Roami/internal/agent/providers"
+)
+
+func TestGatewayInjectHTTPEndpointsAndPreLaunch(t *testing.T) {
+	home := t.TempDir()
+	if err := os.Chmod(home, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("MINIMAX_DATA_DIR", "")
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+
+	ledger := newLedger(t)
+	h := NewHandler(ledger)
+	catalog, err := openCatalog(ledger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog.value.Sources = []ModelSource{{ID: "src", Name: "Demo", BaseURL: "https://example.invalid/v1", Protocol: "openai-completions", AuthMode: "bearer", APIKey: "k"}}
+	catalog.value.Models = []CatalogModel{{ID: "m1", Name: "Demo Model", Protocol: "openai-completions", Strategy: "fixed", Candidates: []ModelCandidate{{SourceID: "src", Model: "demo-1"}}}}
+	h.Catalog = catalog
+
+	pub := httptest.NewServer(http.HandlerFunc(h.publicModels))
+	defer pub.Close()
+	catalog.baseURL = pub.URL
+
+	// GET returns default script and gateway metadata.
+	getRec := httptest.NewRecorder()
+	h.ServeHTTP(getRec, httptest.NewRequest(http.MethodGet, "/v1/model-gateway/inject-scripts/mcode", nil))
+	if getRec.Code != http.StatusOK {
+		t.Fatalf("GET inject script: %d %s", getRec.Code, getRec.Body.String())
+	}
+	var view gatewayInjectAPIView
+	if err := json.Unmarshal(getRec.Body.Bytes(), &view); err != nil {
+		t.Fatal(err)
+	}
+	if !view.IsDefault || !view.GatewayReady || view.GatewayConnected || view.GatewayModelsURL != pub.URL+"/v1/models" {
+		t.Fatalf("unexpected GET view: %+v", view)
+	}
+
+	// Pre-launch skips when agent is not connected and still uses default script (never hijacks Official mode).
+	preSkip := httptest.NewRecorder()
+	h.ServeHTTP(preSkip, httptest.NewRequest(http.MethodPost, "/v1/model-gateway/inject-scripts/mcode/pre-launch", nil))
+	if preSkip.Code != http.StatusOK || !strings.Contains(preSkip.Body.String(), `"not_connected"`) {
+		t.Fatalf("expected pre-launch not_connected skip, got %d %s", preSkip.Code, preSkip.Body.String())
+	}
+
+	// Preview runs against live publicModels endpoint without modifying disk.
+	prevRec := httptest.NewRecorder()
+	h.ServeHTTP(prevRec, httptest.NewRequest(http.MethodPost, "/v1/model-gateway/inject-scripts/mcode/preview", bytes.NewReader([]byte(`{}`))))
+	if prevRec.Code != http.StatusOK {
+		t.Fatalf("POST preview: %d %s", prevRec.Code, prevRec.Body.String())
+	}
+	var prevRes agentproviders.GatewayInjectResult
+	if err := json.Unmarshal(prevRec.Body.Bytes(), &prevRes); err != nil {
+		t.Fatal(err)
+	}
+	if prevRes.ErrorCode != "" || !prevRes.Changed || prevRes.Applied {
+		t.Fatalf("unexpected preview result: %+v", prevRes)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".minimax", "config.yaml")); !os.IsNotExist(err) {
+		t.Fatalf("preview should not have created ~/.minimax/config.yaml")
+	}
+
+	// Run injects live gateway config atomically.
+	runRec := httptest.NewRecorder()
+	h.ServeHTTP(runRec, httptest.NewRequest(http.MethodPost, "/v1/model-gateway/inject-scripts/mcode/run", bytes.NewReader([]byte(`{}`))))
+	if runRec.Code != http.StatusOK {
+		t.Fatalf("POST run: %d %s", runRec.Code, runRec.Body.String())
+	}
+	var runRes agentproviders.GatewayInjectResult
+	if err := json.Unmarshal(runRec.Body.Bytes(), &runRes); err != nil {
+		t.Fatal(err)
+	}
+	if runRes.ErrorCode != "" || !runRes.Applied || !runRes.Changed {
+		t.Fatalf("unexpected run result: %+v", runRes)
+	}
+	written, err := os.ReadFile(filepath.Join(home, ".minimax", "config.yaml"))
+	if err != nil || !strings.Contains(string(written), pub.URL+"/v1") {
+		t.Fatalf("expected ~/.minimax/config.yaml to contain gateway baseURL, got %q (%v)", written, err)
+	}
+
+	// Now that mcode is connected, pre-launch runs cleanly.
+	preRan := httptest.NewRecorder()
+	h.ServeHTTP(preRan, httptest.NewRequest(http.MethodPost, "/v1/model-gateway/inject-scripts/mcode/pre-launch", nil))
+	if preRan.Code != http.StatusOK || !strings.Contains(preRan.Body.String(), `"ran":true`) {
+		t.Fatalf("expected pre-launch to run once connected, got %d %s", preRan.Code, preRan.Body.String())
+	}
+
+	// PUT updates custom script and flags.
+	customBody, _ := json.Marshal(map[string]any{
+		"script":       "#!/usr/bin/env bash\necho custom-ok\n",
+		"autoOnLaunch": false,
+	})
+	putRec := httptest.NewRecorder()
+	h.ServeHTTP(putRec, httptest.NewRequest(http.MethodPut, "/v1/model-gateway/inject-scripts/mcode", bytes.NewReader(customBody)))
+	if putRec.Code != http.StatusOK {
+		t.Fatalf("PUT custom script: %d %s", putRec.Code, putRec.Body.String())
+	}
+	var updated gatewayInjectAPIView
+	if err := json.Unmarshal(putRec.Body.Bytes(), &updated); err != nil {
+		t.Fatal(err)
+	}
+	if updated.IsDefault || updated.AutoOnLaunch {
+		t.Fatalf("unexpected PUT view: %+v", updated)
+	}
+}

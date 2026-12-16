@@ -219,6 +219,8 @@ func mountAgentRuntime(g *gin.RouterGroup, cfg Config) {
 		{"POST", "/agent/model-gateway/catalog/discover"}, {"POST", "/agent/model-gateway/catalog/roles"}, {"POST", "/agent/model-gateway/catalog/source-models"},
 		{"GET", "/agent/model-gateway/catalog/local-sources"}, {"POST", "/agent/model-gateway/catalog/local-sources"},
 		{"GET", "/agent/model-gateway/usage"}, {"PUT", "/agent/model-gateway/calls/:call"},
+		{"GET", "/agent/model-gateway/inject-scripts/:kind"}, {"PUT", "/agent/model-gateway/inject-scripts/:kind"},
+		{"POST", "/agent/model-gateway/inject-scripts/:kind/preview"}, {"POST", "/agent/model-gateway/inject-scripts/:kind/run"},
 		{"GET", "/agent/capability-markets"}, {"PUT", "/agent/capability-markets"},
 		{"GET", "/agent/capability-markets/:source/search"}, {"POST", "/agent/capability-markets/preview"},
 		{"POST", "/agent/capability-markets/prepare"}, {"POST", "/agent/capability-markets/install"},

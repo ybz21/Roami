@@ -3,6 +3,7 @@ import { Alert, Button, Segmented, Spin, message } from 'antd'
 import { type AgentKind } from '../../../agent-kind'
 import { agentSettings, saveAgentSettings, type AgentSettingsView } from '../../../agent-registry'
 import { useI18n } from '../../../i18n'
+import AgentGatewayInjectScript from './AgentGatewayInjectScript'
 
 const errorKeys: Record<string, string> = {
   AGENT_CONFIG_CHANGED: 'changed',
@@ -23,6 +24,7 @@ function fileBasename(path: string, fallback: string) {
 
 export default function AgentNativeSettings({ kind }: { kind: AgentKind }) {
   const { t } = useI18n()
+  const [tab, setTab] = useState<'native' | 'inject'>('native')
   const [view, setView] = useState<AgentSettingsView | null>(null)
   const [selectedName, setSelectedName] = useState('')
   const [drafts, setDrafts] = useState<Record<string, string>>({})
@@ -48,6 +50,7 @@ export default function AgentNativeSettings({ kind }: { kind: AgentKind }) {
   useEffect(() => {
     live.current = true
     const controller = new AbortController()
+    setTab('native')
     setView(null)
     setError('')
     setErrorCode('')
@@ -140,13 +143,33 @@ export default function AgentNativeSettings({ kind }: { kind: AgentKind }) {
     setErrorCode('')
   }
 
+  const modeSwitch = <div className="tt-agent-settings-tabs">
+    <Segmented
+      value={tab}
+      options={[
+        { value: 'native', label: t('capabilities.settings.tabNative') },
+        { value: 'inject', label: t('capabilities.settings.tabInject') },
+      ]}
+      onChange={value => setTab(value === 'inject' ? 'inject' : 'native')}
+    />
+  </div>
+
+  if (tab === 'inject') {
+    return <div className="tt-agent-settings">
+      {modeSwitch}
+      <AgentGatewayInjectScript kind={kind} onApplied={() => { void reload() }} />
+    </div>
+  }
+
   if (!view) {
     return <div className="tt-agent-settings">
+      {modeSwitch}
       {error ? <Alert type="error" showIcon message={error} action={<Button disabled={!!busy} loading={busy === 'load'} onClick={() => { void reload() }}>{t('capabilities.models.reread')}</Button>} /> : <Spin />}
     </div>
   }
 
   return <div className="tt-agent-settings">
+    {modeSwitch}
     <div className="tt-agent-settings-header">
       {view.files.length > 1 && <Segmented
         value={activeFile?.name}

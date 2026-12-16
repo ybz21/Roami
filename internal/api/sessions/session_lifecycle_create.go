@@ -409,6 +409,9 @@ func (a *Handler) lifecycleLaunch(ctx context.Context, o life.Operation) (any, e
 	command := launch.Command
 	var bin string
 	var args []string
+	if launch.Agent != "" {
+		runPreLaunchGatewayInject(ctx, rt.HomeDir, rt.DataDir, launch.Agent)
+	}
 	if launch.Agent == "antigravity" {
 		command = a.antigravityNodeCommand(launch)
 		bin, args, _ = agent.AntigravityInvocation(command)
