@@ -214,19 +214,29 @@ def go_session_layer_violations(file, line, local_target, target):
     if matches_go_package(source_pkg, "internal/session/driver/api") and is_api_driver_forbidden(local_target):
         yield f"{location}: internal/session/driver/api cannot import {target}"
 
-    # 3. Layer 3 concrete agent packages are strictly isolated from peer agents and upper/API layers.
+    # 3. Layer 3 concrete agent packages are strictly isolated from peer agents,
+    # agent registry/execution orchestrators, and upper/API layers.
     if source_pkg.startswith("internal/agents/"):
         agent_kind = source_pkg.split("/")[2]
         cross_agent = local_target == "internal/agents" or (
             local_target.startswith("internal/agents/")
             and local_target.split("/")[2] != agent_kind
         )
-        if cross_agent or any(
-            matches_go_package(local_target, forbidden)
-            for forbidden in (
-                "internal/server",
-                "internal/api",
-                "internal/session/driver/api",
+        orchestrator_back_edge = local_target in {
+            "internal/agent",
+            "internal/agent/execution",
+        }
+        if (
+            cross_agent
+            or orchestrator_back_edge
+            or any(
+                matches_go_package(local_target, forbidden)
+                for forbidden in (
+                    "internal/agent/execution/structured",
+                    "internal/server",
+                    "internal/api",
+                    "internal/session/driver/api",
+                )
             )
         ):
             yield f"{location}: internal/agents/{agent_kind} cannot import {target}"

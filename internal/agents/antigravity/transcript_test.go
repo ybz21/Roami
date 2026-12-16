@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ybz21/Roami/internal/agent"
 	"github.com/ybz21/Roami/internal/agent/execution/journal"
 	"github.com/ybz21/Roami/internal/agent/execution/process"
 	"github.com/ybz21/Roami/internal/agent/execution/record"
@@ -50,13 +49,13 @@ func TestArgsRespectsAPIKeyVsOAuthMode(t *testing.T) {
 
 	t.Setenv("GEMINI_API_KEY", "api-key")
 	withKey := Args(spec, id)
-	if !slices.Contains(withKey, "--settings") || !slices.Contains(withKey, agent.AntigravityAPIKeySettings) {
+	if !slices.Contains(withKey, "--settings") || !slices.Contains(withKey, APIKeySettings) {
 		t.Fatalf("API key mode missing settings: %v", withKey)
 	}
 
 	t.Setenv("GEMINI_API_KEY", "")
 	withOAuth := Args(spec, id)
-	if slices.Contains(withOAuth, "--settings") || slices.Contains(withOAuth, agent.AntigravityAPIKeySettings) {
+	if slices.Contains(withOAuth, "--settings") || slices.Contains(withOAuth, APIKeySettings) {
 		t.Fatalf("OAuth mode must not inject API key settings: %v", withOAuth)
 	}
 }

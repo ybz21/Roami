@@ -10,11 +10,11 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/ybz21/Roami/internal/agent"
 	"github.com/ybz21/Roami/internal/agent/execution/output"
 	execrecord "github.com/ybz21/Roami/internal/agent/execution/record"
 	"github.com/ybz21/Roami/internal/fsguard"
@@ -26,6 +26,14 @@ const (
 	maxOpenCodeRows      = 50_000
 	openCodeQueryTimeout = 5 * time.Second
 )
+
+// OpenCode v2 generates prefixed alphanumeric session IDs (e.g. ses_e5a376a2cffeCG8oWNy2SX8DdI).
+var conversationIDPattern = regexp.MustCompile(`^ses_[A-Za-z0-9_-]{1,124}$`)
+
+// ValidConversationID enforces OpenCode's ses_... identifier format against traversal and injection.
+func ValidConversationID(id string) bool {
+	return conversationIDPattern.MatchString(id)
+}
 
 // Variables allow unit tests to verify row and cumulative evidence byte caps without allocating gigabytes.
 var (
@@ -95,7 +103,7 @@ func ObservedOutcome(binding execrecord.SessionBinding, turn, promptHash string,
 }
 
 func observedTerminal(binding execrecord.SessionBinding, turn, promptHash string, cancelled, reconcileInput bool) (*execrecord.Result, string, map[string]int64) {
-	if !agent.ValidOpenCodeConversationID(binding.ProviderID) || turn == "" || promptHash == "" {
+	if !ValidConversationID(binding.ProviderID) || turn == "" || promptHash == "" {
 		return nil, "", nil
 	}
 	dbPath, info := ownedDBPath(binding)
@@ -369,7 +377,7 @@ func sessionSnapshotStable(ctx context.Context, db *sql.DB, dbPath string, info 
 }
 
 func ownedDBPath(binding execrecord.SessionBinding) (string, os.FileInfo) {
-	if !agent.ValidOpenCodeConversationID(binding.ProviderID) {
+	if !ValidConversationID(binding.ProviderID) {
 		return "", nil
 	}
 	home := binding.ProviderHome

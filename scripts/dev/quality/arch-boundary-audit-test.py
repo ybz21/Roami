@@ -609,6 +609,38 @@ import (
             ],
         )
 
+    def test_blocks_agents_importing_agent_root_and_execution_orchestrators_but_allows_leaf_subpackages(self):
+        self.write(
+            "internal/agents/antigravity/launch.go",
+            f"""package antigravity
+import (
+    "{GO_MODULE}/internal/agent"
+    "{GO_MODULE}/internal/agent/execution"
+    "{GO_MODULE}/internal/agent/execution/structured"
+    "{GO_MODULE}/internal/agent/execution/record"
+    "{GO_MODULE}/internal/agent/execution/journal"
+    "{GO_MODULE}/internal/agent/execution/process"
+    "{GO_MODULE}/internal/agent/execution/output"
+    "{GO_MODULE}/internal/agent/execution/fixture"
+    "{GO_MODULE}/internal/agent/lifecycle"
+    "{GO_MODULE}/internal/agent/providers"
+    "{GO_MODULE}/internal/agent/startup"
+    "{GO_MODULE}/internal/agent/runtime"
+    "{GO_MODULE}/internal/agent/mcode"
+)
+""",
+        )
+        result = self.audit()
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(
+            result.stderr.splitlines(),
+            [
+                f"internal/agents/antigravity/launch.go:3: internal/agents/antigravity cannot import {GO_MODULE}/internal/agent",
+                f"internal/agents/antigravity/launch.go:4: internal/agents/antigravity cannot import {GO_MODULE}/internal/agent/execution",
+                f"internal/agents/antigravity/launch.go:5: internal/agents/antigravity cannot import {GO_MODULE}/internal/agent/execution/structured",
+            ],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

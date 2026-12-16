@@ -3,16 +3,38 @@ package antigravity
 import (
 	"encoding/json"
 	"io"
+	"os"
 	"strings"
 
-	"github.com/ybz21/Roami/internal/agent"
 	"github.com/ybz21/Roami/internal/agent/execution/record"
 )
 
+const APIKeySettings = `{"modelProvider":"gemini"}`
+
+func useAPIKey() bool {
+	return strings.TrimSpace(os.Getenv("GEMINI_API_KEY")) != ""
+}
+
+func optionArgs(model, permission string) []string {
+	var args []string
+	if model != "" {
+		args = append(args, "--model", model)
+	}
+	switch permission {
+	case "auto":
+		args = append(args, "--mode", "accept-edits")
+	case "dangerously-skip-permissions":
+		args = append(args, "--dangerously-skip-permissions")
+	case "plan":
+		args = append(args, "--mode", "plan")
+	}
+	return args
+}
+
 func Args(spec record.Spec, provider string) []string {
-	args := agent.AntigravityOptions(agent.StartOpts{Model: spec.Model, Permission: spec.Permission})
-	if agent.AntigravityUseAPIKey() {
-		args = append(args, "--settings", agent.AntigravityAPIKeySettings)
+	args := optionArgs(spec.Model, spec.Permission)
+	if useAPIKey() {
+		args = append(args, "--settings", APIKeySettings)
 	}
 	args = append(args, "--input-format", "stream-json",
 		"--output-format", "stream-json", "--disable-slash-commands")

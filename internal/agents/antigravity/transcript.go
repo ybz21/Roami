@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ybz21/Roami/internal/agent"
+	"github.com/google/uuid"
 	"github.com/ybz21/Roami/internal/agent/execution/output"
 	"github.com/ybz21/Roami/internal/agent/execution/record"
 	agentlifecycle "github.com/ybz21/Roami/internal/agent/lifecycle"
@@ -23,6 +23,12 @@ import (
 )
 
 const maxAntigravityTranscriptBytes = 256 << 20
+
+// ValidConversationID enforces Antigravity's canonical lowercase UUID conversation ID format.
+func ValidConversationID(id string) bool {
+	parsed, err := uuid.Parse(id)
+	return err == nil && parsed.String() == id
+}
 
 type antigravityStep struct {
 	StepIndex int    `json:"step_index"`
@@ -40,7 +46,7 @@ type antigravityStep struct {
 // openVerifiedTranscript enforces mandatory canonical ProviderHome + ProviderHomeProof
 // and opens transcript.jsonl through the shared descriptor-walk primitive (NOFOLLOW, owner, 0022, Nlink==1).
 func openVerifiedTranscript(binding record.SessionBinding) (*agentstartup.AntigravityTranscriptFile, os.FileInfo, error) {
-	if !agent.ValidAntigravityConversationID(binding.ProviderID) {
+	if !ValidConversationID(binding.ProviderID) {
 		return nil, nil, os.ErrInvalid
 	}
 	if binding.ProviderHome == "" || !filepath.IsAbs(binding.ProviderHome) || binding.ProviderHomeProof == "" {
@@ -150,7 +156,7 @@ func TranscriptTail(binding record.SessionBinding) (record.TranscriptTail, error
 // Any missing proof, unsafe permissions, incomplete write, running step, pending tool call,
 // or subsequent user turn fails closed.
 func TranscriptOutcome(binding record.SessionBinding, turnID, promptHash string, cancelled bool) (*record.Result, string) {
-	if !agent.ValidAntigravityConversationID(binding.ProviderID) || turnID == "" || promptHash == "" {
+	if !ValidConversationID(binding.ProviderID) || turnID == "" || promptHash == "" {
 		return nil, ""
 	}
 	tf, info, err := openVerifiedTranscript(binding)
