@@ -123,7 +123,7 @@ export default function SwarmScheduleSection({ schedule, path, disabled, refresh
       <h3>{t('swarm.schedule.title')}</h3>
       {!editing && <button type="button" className="tt-act" disabled={disabled || busy} onClick={() => { setFeedback(''); setEditing(true) }}>{t('common.edit')}</button>}
     </div>
-    <dl className="swarm-pulse-meta swarm-schedule-summary">
+    <dl className="swarm-schedule-meta swarm-schedule-summary">
       <dt>{t('swarm.schedule.state')}</dt><dd>{t(saved.enabled ? 'swarm.schedule.enabled' : 'swarm.schedule.disabled')}</dd>
       <dt>{t('swarm.schedule.timezone')}</dt><dd>{saved.timezone}</dd>
       <dt>{t('swarm.schedule.pulseInterval')}</dt><dd>{minutes(saved.pulseIntervalMs)}</dd>
@@ -161,10 +161,10 @@ export default function SwarmScheduleSection({ schedule, path, disabled, refresh
                 </select></label>
               </div>
               <label>{t('swarm.schedule.focus')}<textarea value={slot.guidance ?? ''} maxLength={1000} rows={2} onChange={event => updateSlot(slot.editorKey, { guidance: event.target.value })} /></label>
-              <div className="swarm-pulse-actions"><button type="button" className="tt-act danger" onClick={() => update({ slots: values.slots.filter(other => other.editorKey !== slot.editorKey) })}>{t('swarm.schedule.removeSlot')}</button></div>
+              <div className="swarm-schedule-actions"><button type="button" className="tt-act danger" onClick={() => update({ slots: values.slots.filter(other => other.editorKey !== slot.editorKey) })}>{t('swarm.schedule.removeSlot')}</button></div>
             </fieldset>
           })}
-          <div className="swarm-pulse-actions"><button type="button" className="tt-act" disabled={values.slots.length >= 24} onClick={() => {
+          <div className="swarm-schedule-actions"><button type="button" className="tt-act" disabled={values.slots.length >= 24} onClick={() => {
             const editorKey = Math.max(-1, ...values.slots.map(slot => slot.editorKey)) + 1
             update({ slots: [...values.slots, { editorKey, slot: '', dailyAt: '09:00', weekdays: day }] })
           }}><PlusIcon />{t('swarm.schedule.addSlot')}</button></div>
@@ -176,7 +176,7 @@ export default function SwarmScheduleSection({ schedule, path, disabled, refresh
         </div>}
       </fieldset>
       {conflict && <p role="alert">{t('swarm.schedule.changed')}</p>}
-      <div className="swarm-pulse-actions">
+      <div className="swarm-schedule-actions">
         {conflict
           ? <button type="button" className="tt-act" disabled={disabled || busy} onClick={() => update({ expectedConfigEpoch: saved.configEpoch })}>{t('swarm.schedule.keepEdits')}</button>
           : <button type="button" className="tt-act ok" disabled={disabled || busy} onClick={() => void save()}>{t(busy ? 'common.saving' : 'common.save')}</button>}
