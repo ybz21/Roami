@@ -9,7 +9,9 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
+	"strings"
 
 	agentruntime "github.com/ybz21/Roami/internal/agent/runtime"
 	"github.com/ybz21/Roami/internal/cli/agent/daemon"
@@ -111,7 +113,12 @@ func runAgentCapability(args []string) int {
 			if !explicitCall {
 				*call = ""
 			}
-			context, err := readCapabilityContext(*contextFile)
+			resolvedContext, err := resolveCapabilityContextPath(paths, *contextFile)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				return 2
+			}
+			context, err := readCapabilityContext(resolvedContext)
 			if err != nil {
 				fmt.Fprintln(os.Stderr, err)
 				return 2
@@ -150,6 +157,22 @@ func runAgentCapability(args []string) int {
 		}
 	}
 	return 0
+}
+
+func resolveCapabilityContextPath(paths agentruntime.Paths, raw string) (string, error) {
+	if raw == "" || strings.ContainsAny(raw, `/\`) || strings.HasSuffix(raw, ".json") {
+		return raw, nil
+	}
+	if len(raw) < 12 || len(raw) > 64 {
+		return "", fmt.Errorf("CAPABILITY_CONTEXT_UNAVAILABLE")
+	}
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return "", fmt.Errorf("CAPABILITY_CONTEXT_UNAVAILABLE")
+		}
+	}
+	return filepath.Join(paths.Storage.Data, "agents", "capability-contexts", raw+".json"), nil
 }
 
 func readCapabilityContext(path string) (map[string]any, error) {

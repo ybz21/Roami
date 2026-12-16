@@ -70,13 +70,12 @@ it('preserves an unsaved slot across navigation and saves the full configuration
   fireEvent.click(scheduleButton('common.edit'))
   fireEvent.change(scheduleField<HTMLSelectElement>('pulseInterval'), { target: { value: '1800000' } })
   fireEvent.click(scheduleButton('swarm.schedule.addSlot'))
-  fireEvent.change(screen.getAllByLabelText('swarm.schedule.slotId')[2], { target: { value: 'evening' } })
   fireEvent.change(screen.getAllByLabelText('swarm.schedule.slotTime')[2], { target: { value: '21:00' } })
   fireEvent.change(screen.getAllByLabelText('swarm.schedule.repeat')[2], { target: { value: 'workdays' } })
   fireEvent.change(screen.getAllByLabelText('swarm.schedule.focus')[2], { target: { value: 'Check handoffs.' } })
   rerender(<></>)
   rerender(view())
-  expect(screen.getByDisplayValue('evening')).toBeTruthy()
+  expect(screen.getByDisplayValue('Check handoffs.')).toBeTruthy()
   expect(scope.store.hasDrafts()).toBe(true)
   fireEvent.click(screen.getAllByRole('button', { name: 'swarm.schedule.removeSlot' })[1])
   fireEvent.click(scheduleButton('common.save'))
@@ -90,7 +89,7 @@ it('preserves an unsaved slot across navigation and saves the full configuration
     quietHours: { start: '23:00', end: '08:00' },
     slots: [
       schedule.slots[0],
-      { slot: 'evening', dailyAt: '21:00', weekdays: [1, 2, 3, 4, 5], guidance: 'Check handoffs.' },
+      { slot: 'run-1', dailyAt: '21:00', weekdays: [1, 2, 3, 4, 5], guidance: 'Check handoffs.' },
     ],
   })
   expect(refresh).toHaveBeenCalledTimes(1)

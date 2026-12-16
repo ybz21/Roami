@@ -121,6 +121,7 @@ class NativeConversation:
         launch_turn = {**self.turn, "native_launch_key": key}
         swarm_user_chat = (
             bool(self.turn.get("swarmId"))
+            and self.turn.get("groupChatPostId") is not None
             and self.turn.get("trigger_kind") == "user"
             and (self.capabilities is None or hasattr(self.capabilities, "chat_brief"))
         )
@@ -143,12 +144,7 @@ class NativeConversation:
                             user_text = joined
                             break
             if user_text:
-                prefix = (
-                    "在群聊里，用户 找了你：\n"
-                    if self.turn.get("groupChatPostId") is not None
-                    else ""
-                )
-                prompt = prefix + user_text
+                prompt = "在群聊里，用户找了你：\n" + user_text
                 if self.capabilities:
                     prompt += "\n\n" + await self.capabilities.chat_brief(self.binding, launch_turn)
                 spec = {

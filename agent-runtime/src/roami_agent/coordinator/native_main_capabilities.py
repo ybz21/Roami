@@ -125,16 +125,12 @@ class NativeMainCapabilities(ProfessionalCapabilities):
             context["promptLaunchKey"] = launch_key
         await self.db.call(lambda db: self.admitted(db, context, context["owner"]))
         context["signature"] = self.signature(context)
-        path = self.write_context(context)
-        cli = shlex.quote(self.runtime.settings.cli_bin)
-        scope_arg = f"--context {shlex.quote(str(path))}"
-        discover = shlex.quote(encoded({"query": "swarm_status", "limit": 1}))
+        path = self.write_context(context, short=True)
         sid = turn.get("swarmId") or ""
         return (
-            f"（团队 `{sid}`：直接回复即可自动发到群里；看群聊用 `{cli} swarm chat {sid} --limit 20`；"
-            f"查团队能力示例：\n"
-            f"{cli} agent capability call tool_list {scope_arg} --call discover-swarm-status --input {discover}\n"
-            f"常用能力：`swarm_status`、`swarm_post`、`swarm_members_register`。）"
+            f"（直接回复会发到群里；看群聊 `roami swarm chat {sid}`，"
+            f"看状态 `roami swarm status {sid}`；"
+            f"调受管工具 `roami agent capability call <工具> --context {path.stem} --input '{{...}}'`）"
         )
 
     async def brief(self, binding, turn, *, prepared_context=None, available_bytes=0):

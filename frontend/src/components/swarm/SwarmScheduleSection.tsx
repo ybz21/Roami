@@ -14,6 +14,13 @@ const draftKey = 'schedule-draft'
 type DraftSlot = ScheduleSlot & { editorKey: number }
 type Draft = Omit<ScheduleConfig, 'slots'> & { slots: DraftSlot[]; expectedConfigEpoch: number }
 
+function nextSlotId(slots: ScheduleSlot[]) {
+  const used = new Set(slots.map(s => s.slot))
+  let index = 1
+  while (used.has(`run-${index}`)) index += 1
+  return `run-${index}`
+}
+
 function begin(schedule: SwarmSchedule): Draft {
   const { enabled, timezone, pulseIntervalMs, quietHours, slots, configEpoch } = schedule
   return { enabled, timezone, pulseIntervalMs, quietHours, expectedConfigEpoch: configEpoch,
@@ -119,21 +126,22 @@ export default function SwarmScheduleSection({ schedule, path, disabled, refresh
   }
 
   return <section className="swarm-schedule">
-    <div className="swarm-schedule-heading">
-      <h3>{t('swarm.schedule.title')}</h3>
-      {!editing && <button type="button" className="tt-act" disabled={disabled || busy} onClick={() => { setFeedback(''); setEditing(true) }}>{t('common.edit')}</button>}
-    </div>
-    <dl className="swarm-schedule-meta swarm-schedule-summary">
-      <dt>{t('swarm.schedule.state')}</dt><dd>{t(saved.enabled ? 'swarm.schedule.enabled' : 'swarm.schedule.disabled')}</dd>
-      <dt>{t('swarm.schedule.timezone')}</dt><dd>{saved.timezone}</dd>
-      <dt>{t('swarm.schedule.pulseInterval')}</dt><dd>{minutes(saved.pulseIntervalMs)}</dd>
-      {!!saved.slots.length && <><dt>{t('swarm.schedule.slots')}</dt><dd>{slotTimes.join(' · ')}</dd></>}
-      {saved.quietHours && <><dt>{t('swarm.schedule.quietHours')}</dt><dd>{saved.quietHours.start}–{saved.quietHours.end}</dd></>}
-      {saved.nextDueMs != null && <><dt>{t('swarm.schedule.next')}</dt><dd>{date.format(saved.nextDueMs)}{saved.nextSlot && <> · {saved.nextSlot}</>}</dd></>}
-      {saved.lastFiredMs != null && saved.lastOutcome && <><dt>{t('swarm.schedule.last')}</dt><dd>
-        {date.format(saved.lastFiredMs)} · {saved.lastFiredSlot} · {t('swarm.schedule.outcome.' + saved.lastOutcome)}
-      </dd></>}
-    </dl>
+    {(!editing || conflict) && <>
+      <div className="swarm-schedule-heading">
+        <span className="swarm-schedule-status">{t(saved.enabled ? 'swarm.schedule.enabled' : 'swarm.schedule.disabled')}</span>
+        {!editing && <button type="button" className="tt-act" disabled={disabled || busy} onClick={() => { setFeedback(''); setEditing(true) }}>{t('common.edit')}</button>}
+      </div>
+      <dl className="swarm-schedule-meta swarm-schedule-summary">
+        <dt>{t('swarm.schedule.timezone')}</dt><dd>{saved.timezone}</dd>
+        <dt>{t('swarm.schedule.pulseInterval')}</dt><dd>{minutes(saved.pulseIntervalMs)}</dd>
+        {!!saved.slots.length && <><dt>{t('swarm.schedule.slots')}</dt><dd>{slotTimes.join(' · ')}</dd></>}
+        {saved.quietHours && <><dt>{t('swarm.schedule.quietHours')}</dt><dd>{saved.quietHours.start}–{saved.quietHours.end}</dd></>}
+        {saved.nextDueMs != null && <><dt>{t('swarm.schedule.next')}</dt><dd>{date.format(saved.nextDueMs)}{saved.nextSlot && <> · {saved.nextSlot}</>}</dd></>}
+        {saved.lastFiredMs != null && saved.lastOutcome && <><dt>{t('swarm.schedule.last')}</dt><dd>
+          {date.format(saved.lastFiredMs)} · {saved.lastFiredSlot} · {t('swarm.schedule.outcome.' + saved.lastOutcome)}
+        </dd></>}
+      </dl>
+    </>}
     {editing && <form className="swarm-schedule-form" onSubmit={event => { event.preventDefault(); void save() }}>
       <fieldset disabled={disabled || busy}>
         <label className="swarm-schedule-toggle"><input type="checkbox" checked={values.enabled} onChange={event => update({ enabled: event.target.checked })} />{t('swarm.schedule.enable')}</label>
@@ -150,23 +158,24 @@ export default function SwarmScheduleSection({ schedule, path, disabled, refresh
             const days = slot.weekdays.join(',')
             const preset = days === workdays.join(',') ? 'workdays' : days === day.join(',') ? 'daily' : 'custom'
             return <fieldset className="swarm-schedule-slot" key={slot.editorKey}>
-              <legend>{t('swarm.schedule.slotNumber', { number: number.format(index + 1) })}</legend>
+              <div className="swarm-schedule-slot-head">
+                <span className="swarm-schedule-slot-title">{t('swarm.schedule.slotNumber', { number: number.format(index + 1) })}</span>
+                <button type="button" className="tt-act danger" onClick={() => update({ slots: values.slots.filter(other => other.editorKey !== slot.editorKey) })}>{t('swarm.schedule.removeSlot')}</button>
+              </div>
               <div className="swarm-schedule-fields">
                 <label>{t('swarm.schedule.slotTime')}<input type="time" value={slot.dailyAt} onChange={event => updateSlot(slot.editorKey, { dailyAt: event.target.value })} /></label>
-                <label>{t('swarm.schedule.slotId')}<input value={slot.slot} maxLength={40} onChange={event => updateSlot(slot.editorKey, { slot: event.target.value })} autoCapitalize="none" spellCheck={false} /></label>
                 <label>{t('swarm.schedule.repeat')}<select value={preset} onChange={event => updateSlot(slot.editorKey, { weekdays: event.target.value === 'daily' ? day : workdays })}>
                   <option value="daily">{t('swarm.schedule.daily')}</option>
                   <option value="workdays">{t('swarm.schedule.workdays')}</option>
                   {preset === 'custom' && <option value="custom">{t('swarm.schedule.customDays', { days: list.format(slot.weekdays.map(n => weekday.format(Date.UTC(2024, 0, n)))) })}</option>}
                 </select></label>
               </div>
-              <label>{t('swarm.schedule.focus')}<textarea value={slot.guidance ?? ''} maxLength={1000} rows={2} onChange={event => updateSlot(slot.editorKey, { guidance: event.target.value })} /></label>
-              <div className="swarm-schedule-actions"><button type="button" className="tt-act danger" onClick={() => update({ slots: values.slots.filter(other => other.editorKey !== slot.editorKey) })}>{t('swarm.schedule.removeSlot')}</button></div>
+              <label>{t('swarm.schedule.focus')}<textarea value={slot.guidance ?? ''} placeholder={t('swarm.schedule.focusPlaceholder')} maxLength={1000} rows={2} onChange={event => updateSlot(slot.editorKey, { guidance: event.target.value })} /></label>
             </fieldset>
           })}
           <div className="swarm-schedule-actions"><button type="button" className="tt-act" disabled={values.slots.length >= 24} onClick={() => {
             const editorKey = Math.max(-1, ...values.slots.map(slot => slot.editorKey)) + 1
-            update({ slots: [...values.slots, { editorKey, slot: '', dailyAt: '09:00', weekdays: day }] })
+            update({ slots: [...values.slots, { editorKey, slot: nextSlotId(values.slots), dailyAt: '09:00', weekdays: day }] })
           }}><PlusIcon />{t('swarm.schedule.addSlot')}</button></div>
         </div>
         <label className="swarm-schedule-toggle"><input type="checkbox" checked={!!values.quietHours} onChange={event => update({ quietHours: event.target.checked ? { start: '23:00', end: '08:00' } : null })} />{t('swarm.schedule.quietHours')}</label>

@@ -955,3 +955,22 @@ async def test_codex_native_main_can_page_the_frozen_prompt(native_main):
     runtime.main_capabilities.release_prompt(turn)
     with pytest.raises(DomainError, match="NATIVE_PROMPT_CONTEXT_UNAVAILABLE"):
         await runtime.main_capabilities.call(READ_CAPABILITY, request(context), "alice")
+
+
+async def test_native_main_chat_brief_uses_short_cli_and_context_id(native_main):
+    runtime, main, turn, _ = native_main
+    runtime.settings.cli_bin = "/opt/roami/releases/local-abc/bin/roami"
+    binding = await runtime.db.call(lambda db: main_binding(db, "alice", main["id"]))
+    brief = await runtime.main_capabilities.chat_brief(binding, {**turn, "swarmId": "sw-promo"})
+    assert "/opt/roami" not in brief
+    assert "capability-contexts" not in brief
+    assert "roami swarm chat sw-promo" in brief
+    assert "roami swarm status sw-promo" in brief
+    short_files = [
+        p
+        for p in (runtime.db.data_root / "agents/capability-contexts").glob("*.json")
+        if len(p.stem) == 16
+    ]
+    assert len(short_files) == 1
+    assert short_files[0].stat().st_mode & 0o777 == 0o600
+    assert f"--context {short_files[0].stem}" in brief

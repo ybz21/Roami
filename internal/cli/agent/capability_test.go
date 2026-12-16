@@ -4,6 +4,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	agentruntime "github.com/ybz21/Roami/internal/agent/runtime"
+	"github.com/ybz21/Roami/internal/storage"
 )
 
 func TestAgentCapabilityListsCategoriesAndRejectsRemovedSearch(t *testing.T) {
@@ -43,5 +46,27 @@ func TestCapabilityContextRequiresPrivateRegularJSONFile(t *testing.T) {
 	}
 	if _, err := readCapabilityContext(root); err == nil {
 		t.Fatal("accepted a directory")
+	}
+}
+
+func TestResolveCapabilityContextPathSupportsShortHexID(t *testing.T) {
+	root := t.TempDir()
+	paths := agentruntime.Paths{Storage: storage.Paths{Data: root}}
+	got, err := resolveCapabilityContextPath(paths, "23530684b06030be")
+	if err != nil {
+		t.Fatalf("short hex id failed: %v", err)
+	}
+	want := filepath.Join(root, "agents", "capability-contexts", "23530684b06030be.json")
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	full := filepath.Join(root, "custom.json")
+	if got, err := resolveCapabilityContextPath(paths, full); err != nil || got != full {
+		t.Fatalf("full path: %q %v", got, err)
+	}
+	for _, bad := range []string{"short", "23530684B06030BE", "23530684b06030bg", ".."} {
+		if _, err := resolveCapabilityContextPath(paths, bad); err == nil {
+			t.Fatalf("accepted invalid context id %q", bad)
+		}
 	}
 }
