@@ -67,6 +67,8 @@ export function activeMentionAtCursor(text: string, cursor: number): { start: nu
   return { start, end: safeCursor, query }
 }
 
+const ALL_MENTION_ALIASES = new Set(['all', 'everyone', '所有人', '大家', '全体', '全体成员'])
+
 export function matchMentionInText(input: string, pool: SwarmTeamMember[]) {
   const candidates = new Map<string, SwarmTeamMember[]>()
   for (const entry of pool) {
@@ -85,22 +87,49 @@ export function matchMentionInText(input: string, pool: SwarmTeamMember[]) {
     }
   }
   if (!positions.length) return null
+  let addressedMain = false
+  let addressedAll = false
+  let firstMatches: SwarmTeamMember[] | null = null
+  const uniqueMembers: SwarmTeamMember[] = []
+  let unknownLeading = false
   for (const index of positions) {
     const rest = input.slice(index + 1)
-    const token = /^([^\s]+)(?:\s+|$)/.exec(rest)?.[1]
-    if (token && ['leader', 'main'].includes(token.toLowerCase())) {
-      return { addressedMain: true, matches: [] as SwarmTeamMember[] }
+    const token = /^([^\s，。！？、；：,.!?;:)\]）】]+)(?:[\s，。！？、；：,.!?;:)\]）】]|$)/.exec(rest)?.[1]
+    if (token && ALL_MENTION_ALIASES.has(token.toLowerCase())) {
+      addressedMain = true
+      addressedAll = true
+      continue
     }
+    if (token && ['leader', 'main'].includes(token.toLowerCase())) {
+      addressedMain = true
+      continue
+    }
+    let matchedHere: SwarmTeamMember[] | null = null
     for (const [alias, matched] of ordered) {
       if (rest.startsWith(alias) && (rest.length === alias.length || /[\s，。！？、；：,.!?;:)\]）】]/.test(rest[alias.length]))) {
-        return { addressedMain: false, matches: matched }
+        matchedHere = matched
+        break
       }
+    }
+    if (matchedHere) {
+      if (!firstMatches) firstMatches = matchedHere
+      for (const m of matchedHere) {
+        if (!uniqueMembers.includes(m)) uniqueMembers.push(m)
+      }
+      continue
     }
     // Only treat an unknown leading @token as an invalid mention target so email-like mid-sentence @ doesn't break sending.
     if (index === input.search(/\S/) && token) {
-      return { addressedMain: false, matches: [] as SwarmTeamMember[] }
+      unknownLeading = true
     }
   }
+  if (addressedAll) return { addressedMain: true, addressedAll: true, multi: false, matches: [] as SwarmTeamMember[] }
+  if (uniqueMembers.length > 0) {
+    const multi = addressedMain || (firstMatches !== null && uniqueMembers.length > firstMatches.length)
+    return { addressedMain, addressedAll: false, multi, matches: multi ? uniqueMembers : firstMatches! }
+  }
+  if (addressedMain) return { addressedMain: true, addressedAll: false, multi: false, matches: [] as SwarmTeamMember[] }
+  if (unknownLeading) return { addressedMain: false, addressedAll: false, multi: false, matches: [] as SwarmTeamMember[] }
   return null
 }
 

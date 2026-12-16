@@ -40,3 +40,16 @@ func TestClaudeContinuationDoesNotMistakeDimSuggestionForDraft(t *testing.T) {
 		t.Fatal("suggestion outside a bordered composer admitted input")
 	}
 }
+
+func TestClaudeLegacyUnstyledPromptReady(t *testing.T) {
+	const divider = "────────────────────────────────"
+	if !ClaudeLegacyUnstyledPromptReady(divider + "\n❯\u00a0继续干活，别停\n" + divider + "\n  ⏵⏵ auto mode on") {
+		t.Fatal("expected bordered unstyled prompt to be ready for legacy detached host")
+	}
+	if ClaudeLegacyUnstyledPromptReady(divider + "\n❯ " + claudePickerRetryHint + "\n" + divider) {
+		t.Fatal("retry hint should not be ready")
+	}
+	if ClaudeLegacyUnstyledPromptReady("modal dialog\n❯ continue\nconfirm") {
+		t.Fatal("unbordered prompt should not be ready")
+	}
+}

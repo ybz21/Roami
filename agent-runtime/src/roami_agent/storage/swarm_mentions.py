@@ -6,6 +6,7 @@ from roami_agent.protocol.errors import DomainError
 
 _BOUNDARY_CHARS = set(",.;:!?，。；：！？)）]】》>、/'\"@")
 _MAIN_ALIASES = {"leader", "main"}
+_ALL_ALIASES = {"all", "everyone", "所有人", "大家", "全体", "全体成员"}
 
 
 def _is_mention_prefix(text, index):
@@ -96,6 +97,21 @@ def extract_mentions(text, info):
             continue
         after = text[after_start:]
         token_match = re.match(r"^([^\s,.;:!?，。；：！？)）\]】》>、/'\"@]+)", after)
+        if token_match and token_match[1].casefold() in _ALL_ALIASES:
+            end = after_start + len(token_match[1])
+            if _is_mention_boundary(text, end):
+                mentions_main = True
+                for name, work, member in candidates:
+                    if member is not None and (
+                        member.get("retiredAtMs") is not None or member.get("intakePaused")
+                    ):
+                        continue
+                    key = (member["id"] if member else None, work["id"] if work else None)
+                    if key not in seen_keys:
+                        seen_keys.add(key)
+                        targets.append({"name": name, "work": work, "member": member})
+                pos = end
+                continue
         if token_match and token_match[1].casefold() in _MAIN_ALIASES:
             end = after_start + len(token_match[1])
             if _is_mention_boundary(text, end):

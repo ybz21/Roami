@@ -193,6 +193,10 @@ class NativeConversation:
                         and self.turn.get("trigger_kind") == "continuation"
                     ):
                         raise NativeRouteUnavailable(error.code, None) from error
+                    if self.admission_retry_limit is not None and admission_waits >= max(
+                        self.admission_retry_limit * 2, 6
+                    ):
+                        raise DomainError(error.code, 409) from error
                     await self.sleep(min(admission_waits, 10))
             unknown_polls = 0
             delivery_pending = False
