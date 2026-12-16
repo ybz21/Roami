@@ -20,64 +20,25 @@ import (
 	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 	sessionrecovery "github.com/ybz21/Roami/internal/session/recovery"
 	sessmeta "github.com/ybz21/Roami/internal/session/store"
-	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
 )
-
-const paneIdentityFormat = "#{session_name}\t#{session_id}\t#{session_created}\t#{pid}\t#{pane_id}\t#{pane_pid}\t#{pane_current_path}"
 
 func (s Service) paneBinding(target string, pane bool) (SessionBinding, error) {
 	return s.observePaneBinding(target, pane, "")
 }
 
 func (s Service) observePaneBinding(target string, pane bool, missingDirectory string) (SessionBinding, error) {
-	if pane && strings.HasPrefix(target, "p-") && os.Getenv("ROAMI_SESSION") != "" {
-		return s.nativePaneBinding(os.Getenv("ROAMI_SESSION"), target, missingDirectory)
-	}
-	if !pane && s.Terminal != nil {
-		binding, err := s.nativePaneBinding(target, "", missingDirectory)
-		if err == nil || err.Error() != "SESSION_TARGET_NOT_FOUND" || strings.HasPrefix(target, executionSessionPrefix) || s.Runtime.TmuxBin == "" {
-			return binding, err
-		}
-	}
-	var output string
-	var err error
 	if pane {
-		if !strings.HasPrefix(target, "%") {
+		if !strings.HasPrefix(target, "p-") {
 			return SessionBinding{}, fmt.Errorf("SESSION_PANE_REQUIRED")
 		}
-		output, err = s.Runtime.TmuxOutput("display-message", "-p", "-t", target, paneIdentityFormat)
-	} else {
-		row, resolveErr := s.Runtime.ResolveStrict(target)
-		if resolveErr != nil {
-			return SessionBinding{}, resolveErr
+		if session := os.Getenv("ROAMI_SESSION"); session != "" {
+			if binding, err := s.nativePaneBinding(session, target, missingDirectory); err == nil {
+				return binding, nil
+			}
 		}
-		output, err = s.Runtime.TmuxOutput("list-panes", "-s", "-t", "="+row.Name, "-F", paneIdentityFormat)
+		return s.nativePaneBinding("", target, missingDirectory)
 	}
-	if err != nil {
-		return SessionBinding{}, fmt.Errorf("SESSION_OBSERVATION_FAILED")
-	}
-	lines := strings.Split(strings.TrimRight(output, "\n"), "\n")
-	if len(lines) != 1 {
-		return SessionBinding{}, fmt.Errorf("SESSION_PANE_AMBIGUOUS")
-	}
-	fields := strings.SplitN(lines[0], "\t", 7)
-	if len(fields) != 7 {
-		return SessionBinding{}, fmt.Errorf("SESSION_OBSERVATION_FAILED")
-	}
-	pid, err := strconv.Atoi(fields[5])
-	if err != nil || pid < 1 || !strings.HasPrefix(fields[4], "%") || !filepath.IsAbs(fields[6]) {
-		return SessionBinding{}, fmt.Errorf("SESSION_OBSERVATION_FAILED")
-	}
-	directory, err := paneBindingDirectory(fields[6], missingDirectory, pid)
-	if err != nil {
-		return SessionBinding{}, err
-	}
-	created, err := strconv.ParseInt(fields[2], 10, 64)
-	if err != nil || created <= 0 || fields[0] == "" || !strings.HasPrefix(fields[1], "$") || fields[3] == "" {
-		return SessionBinding{}, fmt.Errorf("SESSION_OBSERVATION_FAILED")
-	}
-	row := runtime.SessionRow{Name: fields[0], TmuxID: fields[1], Created: created}
-	return SessionBinding{Name: fields[0], ID: row.ID(), TmuxID: fields[1], Created: fields[2], Server: fields[3], Pane: fields[4], PID: pid, Directory: directory, HostProof: sessionHostProof(), DirectoryProof: sessionDirectoryProof(directory)}, nil
+	return s.nativePaneBinding(target, "", missingDirectory)
 }
 
 func paneBindingDirectory(directory, missingDirectory string, pid int) (string, error) {

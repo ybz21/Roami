@@ -73,7 +73,7 @@ def start(args):
         key: value
         for key, value in os.environ.items()
         if not key.startswith(("ROAMI_", "ROAM_", "TTMUX_", "GIT_"))
-        and key not in {"TMUX", "TMUX_PANE", "TMUX_BIN", "TMUX_TMPDIR"}
+        and key not in {"TMUX", "TMUX_PANE"}
     }
     names = {
         model.get("key_env", "ROAMI_AGENT_API_KEY"),

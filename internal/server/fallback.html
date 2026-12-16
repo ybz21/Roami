@@ -96,8 +96,8 @@ async function viewOverview(el){
     const g=$(`<div class="grid"></div>`);
     g.append($(`<div class="stat"><b>${info.sessions}</b><span>会话</span></div>`));
     g.append($(`<div class="stat"><b>${info.groups}</b><span>任务组</span></div>`));
-    g.append($(`<div class="stat"><b>${info.version}</b><span>ttmux</span></div>`));
-    g.append($(`<div class="stat"><b>${info.tmux_version}</b><span>tmux</span></div>`));
+    g.append($(`<div class="stat"><b>${info.version}</b><span>roami</span></div>`));
+    g.append($(`<div class="stat"><b>${info.host||'roami-term'}</b><span>host</span></div>`));
     el.append(g);
     const c=$(`<div class="card"><div class="row"><b>任务组</b><div class="sp"></div>
         <button class="primary" id="ov-new">+ 创建任务</button></div><div id="ov-list"></div></div>`);

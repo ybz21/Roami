@@ -25,8 +25,6 @@ func TestOverviewRetainsAncestryActivityAndDirectoryWithoutWorktree(t *testing.T
 	if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("TMUX_BIN", bin)
-	t.Setenv("TMUX", "")
 	a.CLI = apitest.Command{Bin: bin}
 	a.WT = worktree.New(t.TempDir(), a.Meta)
 	router.GET("/sessions/overview", a.SessionsOverview)

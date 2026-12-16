@@ -1,4 +1,4 @@
-// 品牌从 Roami 改成 Roami 之后的环境变量兼容层。
+// 品牌从 Roam 改成 Roami 之后的环境变量兼容层。
 //
 // 改名不该逼几十个 os.Getenv("ROAM_…") 的读取点跟着改一遍，更不该让别人脚本里、
 // systemd unit 里、.env 里已经写好的 ROAM_WEB_PASSWORD 突然失灵。

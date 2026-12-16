@@ -10,8 +10,8 @@ import (
 func TestExclusivePaneInputFencesSessionAndPaneTargets(t *testing.T) {
 	root := t.TempDir()
 	rt := Runtime{HomeDir: root, DataDir: root}
-	err := rt.WithExclusivePaneInput("bound", "%7", func(scoped Runtime) error {
-		for _, target := range []string{"=bound:", "%7"} {
+	err := rt.WithExclusivePaneInput("bound", "p-7", func(scoped Runtime) error {
+		for _, target := range []string{"=bound:", "p-7"} {
 			release, err := scoped.InputLease(target)
 			if err != nil {
 				t.Fatal(err)

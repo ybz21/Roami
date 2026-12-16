@@ -219,7 +219,7 @@ func TestNativeSendForkAndIdentityResolution(t *testing.T) {
 	r.POST("/tasks/_/send", h.Send)
 	r.POST("/sessions/:name/fork", h.SessionFork)
 
-	// 1. resolveSessionIdentity resolves native sessions without tmux.
+	// 1. resolveSessionIdentity resolves native sessions directly.
 	identity, err := h.resolveSessionIdentity(context.Background(), ref.SessionID)
 	if err != nil || identity != "native:host-api-test:"+ref.SessionID {
 		t.Fatalf("resolveSessionIdentity = (%q, %v)", identity, err)

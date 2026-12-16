@@ -13,7 +13,7 @@ import { nativeSessionId } from '../sessions/session-record'
 export const SESSION_MIME = 'application/x-tt-session'
 
 export type SessionDrag = {
-  /** 会话名（= tmux 会话名 = id）。命令里用它，不用展示名 */
+  /** 会话名（= 稳定会话 id）。命令里用它，不用展示名 */
   id: string
   label: string
   project?: string
@@ -38,7 +38,7 @@ export type Verdict = { ok: boolean; why?: 'self' | 'cross' | 'noagent' }
  *
  * 两处必须拦：
  *
- * **跨机** —— `roami session send` 走的是本机 tmux，两个会话在不同机器上时它找不到对方，
+ * **跨机** —— `roami session send` 走的是本机终端宿主，两个会话在不同机器上时它找不到对方，
  * 而 Agent 会拿到一句「会话不存在」然后开始瞎猜。明确拒绝好过让它撞一堵看不见的墙。
  *
  * **目标不是 Agent** —— 这条是真机上撞出来的，比想象的严重。投递是「粘一段文本 +

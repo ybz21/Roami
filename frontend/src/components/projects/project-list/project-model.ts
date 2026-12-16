@@ -7,7 +7,7 @@ import type { ProjectSwarm } from '../okr/okr-directory'
 export type ProjSession = {
   name: string; label?: string; attached: boolean
   running?: boolean; waiting?: boolean
-  // dormant：机器重启带走了 tmux 那一半，台账还认得它，点开即恢复（懒恢复，见 R2 设计稿）。
+  // dormant：机器重启带走了终端进程那一半，台账还认得它，点开即恢复（懒恢复，见 R2 设计稿）。
   state?: 'live' | 'dormant'
   // 只有逼近内存上限时后端才带这一段——平时不占位置。
   mem?: { cur: number; peak?: number; limit?: number }

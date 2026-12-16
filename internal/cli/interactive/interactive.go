@@ -4,12 +4,16 @@
 package interactive
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
-	"github.com/ybz21/Roami/internal/terminal/tmux"
+	"github.com/ybz21/Roami/internal/runtime"
+	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
+	sessionipc "github.com/ybz21/Roami/internal/session/ipc"
 	"github.com/ybz21/Roami/internal/terminal/ui"
 )
 
@@ -78,7 +82,7 @@ func (m *menu) header(version string) {
 	p := ui.P()
 	fmt.Printf("\n  %s %s  %s\n", ui.Bold("roami session"), ui.Dim("v"+version), ui.Dim("— 交互模式 (q 退出)"))
 	fmt.Printf("  %s%s%s\n", p.Dim, strings.Repeat("─", 44), p.Reset)
-	fmt.Printf("  会话: %d\n\n", len(m.rt.Sessions()))
+	fmt.Printf("  会话: %d\n\n", len(m.liveSessions()))
 }
 
 func (m *menu) mainMenu() {
@@ -101,17 +105,40 @@ func (m *menu) pause() {
 	_, _ = ui.ReadLine("\n  按回车继续...")
 }
 
-// runningLabel 吃的可能是展示名（团队成员的 `<群>-<成员>`），先解析成会话名。
+func (m *menu) liveSessions() []string {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	mgr := sessionipc.NewManager(m.rt.DataDir, "", "")
+	defer mgr.Close()
+	router, err := mgr.ExistingRouter(ctx)
+	if err != nil {
+		return nil
+	}
+	rows, err := router.List(ctx)
+	if err != nil {
+		return nil
+	}
+	var names []string
+	for _, r := range rows {
+		if r.Status == sessionbackend.StatusAlive {
+			names = append(names, r.ID)
+		}
+	}
+	return names
+}
+
 func (m *menu) runningLabel(sess string) string {
-	if m.rt.HasSession(m.rt.ResolveAlive(sess)) {
-		return " " + ui.P().Yellow + "运行中" + ui.P().Reset
+	for _, live := range m.liveSessions() {
+		if live == sess {
+			return " " + ui.P().Yellow + "运行中" + ui.P().Reset
+		}
 	}
 	return " " + ui.Dim("已结束")
 }
 
 func (m *menu) pickSession(prompt string) (string, bool) {
 	var names []string
-	for _, s := range m.rt.Sessions() {
+	for _, s := range m.liveSessions() {
 		if !strings.HasPrefix(s, "_ttmux-") {
 			names = append(names, s)
 		}

@@ -182,7 +182,7 @@ Terminal-Bench导入：`import-terminal --source-dir /path/to/task --task-id can
 
 ## Main / Worker 与最终日终状态
 
-容器执行现为 Main → Native Worker → 完成回报，保留真实调度、模型角色、工具记录和任务状态。任务工作区仅绑定当前容器的 `/workspace`，不创建或连接 Go/tmux 会话。内部写任务仍可处于 `waiting_user`；它不作为得分依据，宿主独立判定器在模型与容器退出后核验产物。进程报告失败、未知写入或超时不会被一个正确文件覆盖，评分本身也必须在总交付时限内完成。
+容器执行现为 Main → Native Worker → 完成回报，保留真实调度、模型角色、工具记录和任务状态。任务工作区仅绑定当前容器的 `/workspace`，不创建或连接 Go 终端会话。内部写任务仍可处于 `waiting_user`；它不作为得分依据，宿主独立判定器在模型与容器退出后核验产物。进程报告失败、未知写入或超时不会被一个正确文件覆盖，评分本身也必须在总交付时限内完成。
 
 `full_suite_complete` 表示整套执行与规则日志覆盖。`evaluation_complete` 另要求评分已定且用量完整；`daily_complete` 再要求逐条语义回顾全部落盘。`report.json` 是评分阶段快照；语义回顾后的最终状态通过 `report` CLI / API 读取账本，不能把规则已扫描当作一天已完整复盘。
 

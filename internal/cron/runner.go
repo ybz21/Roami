@@ -14,11 +14,11 @@ import (
 
 	"github.com/ybz21/Roami/internal/cli/spawn"
 	"github.com/ybz21/Roami/internal/procctl"
+	roamirt "github.com/ybz21/Roami/internal/runtime"
 	"github.com/ybz21/Roami/internal/session/backend"
 	"github.com/ybz21/Roami/internal/session/ipc"
 	"github.com/ybz21/Roami/internal/session/store"
 	metadb "github.com/ybz21/Roami/internal/storage"
-	rtmux "github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 const (
@@ -28,7 +28,7 @@ const (
 )
 
 type runner struct {
-	rt         rtmux.Runtime
+	rt         roamirt.Runtime
 	paths      metadb.Paths
 	configPath string
 }

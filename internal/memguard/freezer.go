@@ -27,7 +27,7 @@ func freezeDirectory(pid int) (string, error) {
 	}
 	dir := cgroupDir(pid)
 	base := filepath.Base(dir)
-	if dir == "" || !strings.HasPrefix(base, "tmux-spawn-") || !strings.HasSuffix(base, ".scope") {
+	if dir == "" || !isPaneScopeUnit(base) {
 		return "", fmt.Errorf("dedicated pane scope unavailable")
 	}
 	// A controller must never freeze itself or a shared user/service cgroup.

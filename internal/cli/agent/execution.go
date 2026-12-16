@@ -17,12 +17,12 @@ import (
 	clihelp "github.com/ybz21/Roami/internal/cli/help"
 	"github.com/ybz21/Roami/internal/cli/instance"
 	"github.com/ybz21/Roami/internal/memguard"
+	runtime "github.com/ybz21/Roami/internal/runtime"
 	"github.com/ybz21/Roami/internal/server/config"
 	sessiondriver "github.com/ybz21/Roami/internal/session/driver"
 	apidriver "github.com/ybz21/Roami/internal/session/driver/api"
 	termdriver "github.com/ybz21/Roami/internal/session/driver/term"
 	sessionipc "github.com/ybz21/Roami/internal/session/ipc"
-	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 func agentExecutionService(executable string) (agentexecution.Service, func()) {
@@ -112,10 +112,6 @@ func runAgentExecution(args []string) int {
 	key := fs.String("key", "", "stable launch key")
 	executor := fs.String("executor", "", "lifecycle callback provider")
 	chain := fs.String("chain", "", "private original notifier argv")
-	if sub == "notify" {
-		// Persisted callbacks may still pass this argument.
-		fs.String("tmux-bin", "", "retired callback option")
-	}
 	notification := fs.String("notification", "", "provider completion JSON argument")
 	var capability, request string
 	var contextTail, requireFreeWorkspace bool

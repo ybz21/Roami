@@ -40,7 +40,7 @@ func (s sessionActivity) observe(row RosterItem, panes []conversations.Pane, now
 		old, seen := s.panes[pane.ID]
 		if seen {
 			next[pane.ID] = old
-			// tmux reports whole seconds. Recheck writes in the same second as the last capture.
+			// Pane activity timestamps are whole seconds; recheck writes in the same second as the last capture.
 			if pane.Activity < old.observedAt {
 				continue
 			}
@@ -49,7 +49,7 @@ func (s sessionActivity) observe(row RosterItem, panes []conversations.Pane, now
 		if !ok {
 			continue
 		}
-		// tmux advances window_activity on focus and on any PTY bytes, even an identical redraw.
+		// PTY activity advances on focus and on any PTY bytes, even an identical redraw.
 		hash := paneActivityHash(text, pane.Agent.Kind != "")
 		next[pane.ID] = paneActivity{screen: hash, observedAt: now, width: pane.Width, height: pane.Height}
 		if seen && old.width == pane.Width && old.height == pane.Height && hash != old.screen {
@@ -85,9 +85,6 @@ func paneActivityHash(text string, agent bool) [sha256.Size]byte {
 func (l *LiveState) SessionActivity(row RosterItem) int64 {
 	if at, ok := l.observedActivity(row); ok {
 		return at
-	}
-	if row.TmuxID != "" {
-		return row.activityBaseline()
 	}
 	return ParseRosterInt(row.LastActivity)
 }

@@ -15,8 +15,8 @@ import (
 
 	"github.com/ybz21/Roami/internal/filelock"
 	"github.com/ybz21/Roami/internal/id"
+	roamirt "github.com/ybz21/Roami/internal/runtime"
 	metadb "github.com/ybz21/Roami/internal/storage"
-	rtmux "github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 const TickInterval = 15 * time.Second
@@ -46,7 +46,7 @@ func Open(homeDir, dataDir, configPath string) (*Service, error) {
 			configPath = os.Getenv("ROAMI_CONFIG")
 		}
 	}
-	rt := rtmux.Runtime{
+	rt := roamirt.Runtime{
 		HomeDir: paths.Home, DataDir: paths.Data, LogsDir: filepath.Join(paths.Data, "logs"),
 		GroupsDir: filepath.Join(paths.Data, "groups"), MetaDir: filepath.Join(paths.Data, "meta"),
 		EnvFile: filepath.Join(paths.Data, "env"), Now: time.Now,

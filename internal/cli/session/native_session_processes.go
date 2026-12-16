@@ -9,20 +9,26 @@ import (
 	"strconv"
 	"time"
 
+	roamirt "github.com/ybz21/Roami/internal/runtime"
 	"github.com/ybz21/Roami/internal/session"
 	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
-	tmuxrt "github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 func nativeCLIProcesses(cli sessionbackend.SessionBackend, args []string, stop bool, out, errOut io.Writer) (bool, int) {
 	if len(args) == 0 {
-		return false, 0
+		if stop {
+			fmt.Fprintln(errOut, "usage: roami session process-stop <session> <pid> <start> [--force]")
+		} else {
+			fmt.Fprintln(errOut, "usage: roami session processes <session>")
+		}
+		return true, 2
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	id, err := resolveNativeSessionID(ctx, cli, args[0])
 	if errors.Is(err, sessionbackend.ErrSessionNotFound) {
-		return false, 0
+		fmt.Fprintf(errOut, "session not found: %s\n", args[0])
+		return true, 1
 	}
 	if err != nil {
 		fmt.Fprintln(errOut, err)
@@ -62,7 +68,7 @@ func nativeCLIProcesses(cli sessionbackend.SessionBackend, args []string, stop b
 			return true, 2
 		}
 	}
-	rt := tmuxrt.New()
+	rt := roamirt.New()
 	rt.Context = ctx
 	release, err := rt.InputLease("=" + id)
 	if err == nil {

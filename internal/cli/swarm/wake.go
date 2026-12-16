@@ -7,7 +7,7 @@ import (
 	"io"
 	"os"
 
-	"github.com/ybz21/Roami/internal/terminal/tmux"
+	"github.com/ybz21/Roami/internal/runtime"
 )
 
 func wakeGoal(ctx context.Context, rt runtime.Runtime, path string, o commandOptions, w io.Writer, jsonOutput bool) error {

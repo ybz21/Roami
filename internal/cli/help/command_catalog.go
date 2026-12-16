@@ -118,7 +118,7 @@ var commandGuides = map[string]commandGuide{
 	"agent execution reconcile-native":   {"核对原生停止证据", "--key LAUNCH_KEY --file JSON|-", "roami agent execution reconcile-native --key LAUNCH_KEY --file JSON|-", "key file", nil},
 	"agent execution reconcile-session":  {"核对会话输入变更与停止证据", "--key LAUNCH_KEY", "roami agent execution reconcile-session --key LAUNCH_KEY", "key", nil},
 	"agent execution hook-config":        {"输出执行器生命周期配置", "--executor claude|codex|antigravity|pi|opencode", "roami agent execution hook-config --executor codex", "executor", nil},
-	"agent execution event":              {"接收生命周期事件", "--executor claude|codex|antigravity|pi|opencode --file JSON|-", "roami agent execution event --executor codex --file JSON|-", "executor file tmux-bin", nil},
+	"agent execution event":              {"接收生命周期事件", "--executor claude|codex|antigravity|pi|opencode --file JSON|-", "roami agent execution event --executor codex --file JSON|-", "executor file", nil},
 	"agent execution notify":             {"转发 Codex 完成通知", "--executor codex --chain PATH --notification JSON", "roami agent execution notify --executor codex --chain PATH --notification JSON", "executor chain notification", nil},
 	"agent capability market sources":    {"查看能力市场来源", "", "roami agent capability market sources", "json", nil},
 	"agent capability market search":     {"搜索能力市场", "--input JSON [--context FILE] [--call ID]", "roami agent capability market search --input '{\"source\":\"skills-sh\",\"query\":\"find-skills\"}'", "input context call json", nil},

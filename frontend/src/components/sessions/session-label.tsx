@@ -1,6 +1,6 @@
-// 会话展示名（tmux 用户选项 @roam_name）的全局小表。
+// 会话展示名的全局小表。
 //
-// 会话名 = 会话 id（2026-0728-1808-0000）：不可变、不重名、没有 tmux `-t` 前缀
+// 会话名 = 会话 id（2026-0728-1808-0000）：不可变、不重名、无前缀歧义
 // 匹配的歧义，所以 API/WS/URL 一律用它当 handle。但 id 不是给人读的，界面统一
 // 显示「名字（id）」——名字就是这里存的展示名。
 //
@@ -122,7 +122,7 @@ export function updateSessionLabel(name: string, label: string) {
   emit()
 }
 
-/** 会话的展示名；没登记过（列表还没回来/裸 tmux 建的）就退回会话名本身。 */
+/** 会话的展示名；没登记过就退回会话名本身。 */
 export function sessionLabel(name?: string | null): string {
   if (!name) return ''
   const meta = metaByName[name] ? { ...metaByName[name], name } : { name }

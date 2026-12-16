@@ -101,6 +101,7 @@ func TestPreparedClaudeReconcilesOnlyTheCompletedDirectInput(t *testing.T) {
 				t.Fatal(err)
 			}
 			screenFile := filepath.Join(s.Runtime.DataDir, "screen")
+			stubOf(s).setAttached(binding.ID, 1)
 			retryScreen := "API Error: MODEL_ROUTE_NO_AVAILABLE_MEMBER\n────\n❯ \x1b[2mResend your message to try again\x1b[0m\n────\n"
 			switch mode {
 			case "model draft", "model picker", "typed suggestion text", "partly dim draft":

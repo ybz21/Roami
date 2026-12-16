@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/ybz21/Roami/internal/filelock"
-	"github.com/ybz21/Roami/internal/terminal/tmux"
+	"github.com/ybz21/Roami/internal/runtime"
 	"github.com/ybz21/Roami/pkg/plugin/rpc"
 )
 
@@ -203,7 +203,7 @@ func acceptLoop(ln net.Listener, env Env, store *Store) {
 }
 
 // watchOnce marks exited plugin sessions and dispatches session:agent.exited
-// to the owner plugin(事件合成:tmux 会话列表 diff,见 04-architecture 6.1)。
+// to the owner plugin(事件合成:会话列表 diff,见 04-architecture 6.1)。
 // "对话空闲即互审"不在这里做——那由 review-mesh 的监控会话陪跑实现,
 // 可见可 attach(review-mesh.watch)。
 func watchOnce(env Env, store *Store) {

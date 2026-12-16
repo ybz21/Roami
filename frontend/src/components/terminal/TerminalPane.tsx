@@ -208,7 +208,7 @@ export default function TerminalPane(props: {
   }
   const st = active ? statusMap[active] : undefined
   // 危险操作目标可视化 / 就地确认：关闭 pane 前先定位目标（几何+cwd+前台进程），
-  // confirm 走结构化后端接口，不再盲发 Ctrl-b x 字节（那样只会撞上 tmux 底部原生 y/n 提示）。
+  // confirm 走结构化后端接口，不再盲发快捷键字节。
   const [paneCloseTarget, setPaneCloseTarget] = useState<PaneCloseTarget | null>(null)
   const [paneCloseBusy, setPaneCloseBusy] = useState(false)
   const [paneCloseError, setPaneCloseError] = useState<string>()
@@ -370,7 +370,7 @@ export default function TerminalPane(props: {
     },
   })) : []
   const sendRaw = (s: string) => { if (active) termRefs.current[active]?.send(s, true) } // keepFocus：不抢 xterm 焦点 → 软键盘不收起
-  // 滚上去看历史会让 tmux 进 copy-mode，此时输入被它截走（要先按「底」才生效）。
+  // 滚上去看历史后，输入前需先回到底部。
   // 发送前先回到底部退出 copy-mode，省去手动按「底」。
   const exitCopyMode = () => { if (active) termRefs.current[active]?.toBottom() }
   const tapKey = (seq: string) => { if (isTouch) sendRaw(seq); else sendKey(seq) }
@@ -583,7 +583,7 @@ export default function TerminalPane(props: {
     })
     if (!src) return
     if (!v.ok) {
-      // 跨机说清楚原因：roami session send 走本机 tmux，静默失败会让 Agent 拿到
+      // 跨机说清楚原因：roami session send 走本机终端宿主，静默失败会让 Agent 拿到
       // 一句「会话不存在」然后开始瞎猜
       if (v.why === 'cross') message.warning(t('pair.crossNode', { name: src.label || src.id }))
       // 落进普通 shell 会把介绍词的每一行当命令跑掉（真机撞出来的）
@@ -671,7 +671,7 @@ export default function TerminalPane(props: {
     if (dropPaneId && splitRefs.current[active]?.sendToPane(dropPaneId, mention + ' ', true)) {
       return
     }
-    // 分窗(tmux split pane)时：先按落点坐标激活对应 pane，@路径才会注入到拖放的那个窗格。
+    // 分窗(split pane)时：先按落点坐标激活对应 pane，@路径才会注入到拖放的那个窗格。
     termRefs.current[active]?.selectPaneAt(e.clientX, e.clientY)
     exitCopyMode()
     termRefs.current[active]?.send(mention + ' ', true)
@@ -1107,7 +1107,7 @@ export default function TerminalPane(props: {
             desc={t(chat ? 'chat.switchToTerminal' : 'chat.switchToRendered', { name: agentName(agent) })}
             onClick={() => { setMoreSheet(false); toggle() }} />
         ))}
-        {active && !nativeSessionId(active) && <SheetRow icon={TI.tmux} title={t('session.process.title')} onClick={() => { setMoreSheet(false); setProcessSession(active) }} />}
+        {active && !nativeSessionId(active) && <SheetRow icon={TI.terminal} title={t('session.process.title')} onClick={() => { setMoreSheet(false); setProcessSession(active) }} />}
         <SheetRow icon={TI.rename} title={t('session.rename')} onClick={() => { setMoreSheet(false); active && setRenameSession(active) }} />
         <SheetRow icon={TI.newTab} title={t('terminal.newTab')}
           onClick={() => { setMoreSheet(false); active && window.open(`/#/term/${encodeURIComponent(active)}`, '_blank') }} />
@@ -1194,12 +1194,12 @@ export default function TerminalPane(props: {
           }}
           placement="bottomLeft"
         >
-          <button type="button" className="tt-tbtn">{TI.tmux}<span>{t('terminal.layoutMenu')}</span><span style={{ color: 'var(--text-dimmer)', display: 'inline-flex' }}><ChevronDown size={11} /></span></button>
+          <button type="button" className="tt-tbtn">{TI.terminal}<span>{t('terminal.layoutMenu')}</span><span style={{ color: 'var(--text-dimmer)', display: 'inline-flex' }}><ChevronDown size={11} /></span></button>
         </Dropdown>
       )}
       {/* 「新标签」进了标签右键菜单（标签条上已有「新建」）；文件 / Git 归右栏活动条；
           语音归 composer——22 设计 §3.3 去掉的四枚。独立页（左停靠）没有右栏，文件 / Git 仍在这 */}
-      {active && !activeNative && <TBtn icon={TI.tmux} label={t('session.process.title')} onClick={() => setProcessSession(active)} />}
+      {active && !activeNative && <TBtn icon={TI.terminal} label={t('session.process.title')} onClick={() => setProcessSession(active)} />}
       {active && <TBtn icon={TI.rename} label={t('session.rename')} title={t('session.renameTitle')} onClick={() => setRenameSession(active)} />}
       {/* 终端视图的话筒：识别结果填到命令行上，回车才发（同 /type 的约定）。对话视图的话筒在 composer 里，不重复。
           不看 showVoiceButton：那个开关管的是手机上的悬浮圆钮；工具条这枚和 composer 里那枚一样常在 */}

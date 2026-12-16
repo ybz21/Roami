@@ -30,7 +30,7 @@ type Contestant struct {
 	// Label 展示名 `<竞赛>-<字母>`：给人看的。
 	Session string `json:"session"`
 	Label   string `json:"label,omitempty"`
-	// SessionID tmux #{session_id}：会话被改名后仍能找回同一个会话（名字只是 handle）。
+	// SessionID 稳定会话 ID：会话被改名后仍能找回同一个会话（名字只是展示标签）。
 	SessionID string `json:"sessionId,omitempty"`
 	Agent     string `json:"agent"` // claude | codex
 	Branch    string `json:"branch"`

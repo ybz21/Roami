@@ -8,7 +8,7 @@ import (
 
 	"github.com/ybz21/Roami/internal/agent/execution/journal"
 	"github.com/ybz21/Roami/internal/fsguard"
-	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
+	runtime "github.com/ybz21/Roami/internal/runtime"
 )
 
 func TestOwnedSessionIDsReadsLegacyReceiptAndBinding(t *testing.T) {

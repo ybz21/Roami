@@ -9,7 +9,7 @@ import (
 )
 
 func TestSessionActivitySkipsQuietBackgroundAndKeepsKnownValueOnFailedCapture(t *testing.T) {
-	row := RosterItem{Name: "task", TmuxID: "$1", Created: "100"}
+	row := RosterItem{Name: "task", HostInstanceID: "host-1", Created: "100"}
 	panes := []conversations.Pane{{ID: "%1", Activity: 110}, {ID: "%2", Activity: 115}}
 	screens := map[string]string{"%1": "  ready\n", "%2": "background"}
 	var captured []string
@@ -43,7 +43,7 @@ func TestSessionActivitySkipsQuietBackgroundAndKeepsKnownValueOnFailedCapture(t 
 	row.Created = "200"
 	panes = []conversations.Pane{{ID: "%1", Activity: 210}}
 	activity = activity.observe(row, panes, 220, capture)
-	if activity.identity != "$1:200" || activity.at != 200 {
+	if activity.identity != conversations.NativeIdentity("host-1", "task")+":200" || activity.at != 200 {
 		t.Fatalf("recreated session reused prior observation: %+v", activity)
 	}
 }
@@ -63,7 +63,7 @@ func TestSessionActivityIgnoresAgentChromeAndKeepsShellOutput(t *testing.T) {
 }
 
 func TestSessionActivityUsesTranscriptAcrossAgentRedraw(t *testing.T) {
-	row := RosterItem{Name: "task", TmuxID: "$1", Created: "100"}
+	row := RosterItem{Name: "task", HostInstanceID: "host-1", Created: "100"}
 	pane := conversations.Pane{ID: "%1", Agent: conversations.AgentProcess{Kind: "codex"}, ConfirmedAt: 95, Activity: 190, Height: 24}
 	capture := func(string) (string, bool) {
 		t.Fatal("Agent activity attempted to use a screen capture")
@@ -82,7 +82,7 @@ func TestSessionActivityUsesTranscriptAcrossAgentRedraw(t *testing.T) {
 }
 
 func TestSessionActivityKeepsShellTimeOnGeometryChange(t *testing.T) {
-	row := RosterItem{Name: "shell", TmuxID: "$1", Created: "100"}
+	row := RosterItem{Name: "shell", HostInstanceID: "host-1", Created: "100"}
 	pane := conversations.Pane{ID: "%1", Activity: 115, Width: 100, Height: 24}
 	capture := func(string) (string, bool) { return "recent output", true }
 	activity := (sessionActivity{}).observe(row, []conversations.Pane{pane}, 120, capture)
@@ -102,11 +102,11 @@ func TestSessionActivityKeepsShellTimeOnGeometryChange(t *testing.T) {
 
 func TestSessionActivityProjectionPreservesTreeFields(t *testing.T) {
 	var live LiveState
-	live.set("child", liveSnap{Activity: sessionActivity{identity: "$2:100", at: 125}})
+	live.set("child", liveSnap{Activity: sessionActivity{identity: conversations.NativeIdentity("host-2", "child") + ":100", at: 125}})
 	const body = `[{"name":"parent","last_activity":99,"children":[
-		{"name":"child","tmux_id":"$2","created":"100","last_activity":"200","mem":{"paused":true}},
-		{"name":"child","tmux_id":"$2","created":"101","last_activity":210},
-		{"name":"child","tmux_id":"$2","created":"100","last_activity":220,"state":"dormant"}
+		{"name":"child","hostInstanceId":"host-2","created":"100","last_activity":"200","mem":{"paused":true}},
+		{"name":"child","hostInstanceId":"host-2","created":"101","last_activity":210},
+		{"name":"child","hostInstanceId":"host-2","created":"100","last_activity":220,"state":"dormant"}
 	]}]`
 	var rows []struct {
 		LastActivity int `json:"last_activity"`
@@ -118,7 +118,7 @@ func TestSessionActivityProjectionPreservesTreeFields(t *testing.T) {
 	children := rows[0].Children
 	if len(children) != 3 || string(children[0]["last_activity"]) != `"125"` ||
 		string(children[0]["mem"]) != `{"paused":true}` ||
-		string(children[1]["last_activity"]) != "101" || string(children[2]["last_activity"]) != "220" {
+		string(children[1]["last_activity"]) != "210" || string(children[2]["last_activity"]) != "220" {
 		t.Fatalf("wrong projected tree: %s", live.projectSessionActivity([]byte(body)))
 	}
 }

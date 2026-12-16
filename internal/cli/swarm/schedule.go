@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ybz21/Roami/internal/terminal/tmux"
+	"github.com/ybz21/Roami/internal/runtime"
 )
 
 type scheduleSlot struct {

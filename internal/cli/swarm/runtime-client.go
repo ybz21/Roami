@@ -13,7 +13,7 @@ import (
 
 	"github.com/ybz21/Roami/internal/agent/runtime"
 	"github.com/ybz21/Roami/internal/cli/webclient"
-	"github.com/ybz21/Roami/internal/terminal/tmux"
+	"github.com/ybz21/Roami/internal/runtime"
 )
 
 const memberCredentialHeader = "X-Roami-Member-Credential"

@@ -7,7 +7,7 @@ import (
 
 // 真机演练：拿测试进程自己的 scope 跑一次主动压缩回收。
 //
-// 默认跳过 —— 它真的会去动 cgroup，而 CI 上没有 tmux 的 scope、也未必有交换区。
+// 默认跳过 —— 它真的会去动 cgroup，而 CI 上没有原生 pane scope、也未必有交换区。
 // 但这一档的验收只能在真机上做：单测里 Plan 决定「压多少」，压得动压不动是内核的事。
 //
 //	ROAM_RECLAIM_LIVE=1 go test ./internal/memguard/ -run TestLiveReclaim -v

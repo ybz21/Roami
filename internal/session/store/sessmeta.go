@@ -1,26 +1,11 @@
 // Package sessmeta 是通用 SessionMeta 数据层：meta.db 的 sessions 表。
 // 只存「创建关系」等通用信息（parent/created_by/created_at/initial_cwd），
-// 不存 worktree 字段——session↔worktree 归属由上层现算（设计 07 §2.1/§2.4）。
-// parent 即 subSession 的 PPID：tmux 会话表保持平坦，树是本表的投影。
+// 不存 worktree 字段——session↔worktree 归属由上层现算。
+// parent 即 subSession 的 PPID：终端宿主会话表保持平坦，树是本表的投影。
 //
-// 主键是**持久会话 id**（= tmux 会话名，见 docs/design/session-identity.md）：
-// 它由创建时刻派生、不可变、跨 tmux server 重启唯一且永不复用。
-// 曾经用 tmux 自己的 `#{session_id}`（`$3`）当主键，那是错的：`$N` 随 server 生死，
-// 机器一重启就全部消失、并从 `$0` 重新发号，于是 Reconcile 把整张表判成死行清空
-// （历史会话一条不剩），新会话还会撞上旧 `$N` 继承死会话的父子关系。`$N` 现在
-// 降级成一列运行时句柄 `tmux_id`，只用来对活会话做一次身份确认。
-//
+// 主键是**持久会话 id**（2026-0728-1150-xxxx）：不可变、跨宿主重启唯一且永不复用。
 // **会话死了不删行，只置 `status='dead'`。** 会话历史（在哪个目录、谁建的、日志
-// 在哪）是用户数据，不是 tmux 的派生物；tmux 只回答「现在谁活着」。行数由 Prune
-// 按保留条数收口。
-//
-// 老库自动迁移，两代都不丢数据：
-//   - v1（会话名当主键，列 `session`）→ 主键正好就是现在要的持久 id，直接搬；
-//   - v2（`$N` 当主键，列 `name` 存名字快照）→ 按 name 重建主键，parent 的 `$N`
-//     用同表的 id→name 映射翻译，不依赖 tmux 是否活着。
-//
-// 迁移前整库备份一份 meta.db.bak-<时间>（meta.db 里还有蜂群注册表，一起备更安全）。
-// 迁进来的行 status 先按当下 tmux 实况判，判错也无妨：Reconcile 双向自愈。
+// 在哪）是用户数据，行数由 Prune 按保留条数收口。
 package sessmeta
 
 import (
@@ -36,63 +21,39 @@ import (
 type Store struct {
 	HomeDir string
 	// DataDir 是旧 JSON 台账所在目录（ROAM_DATA 可与 HomeDir 不同）。
-	// 只在首次接管老库时用得上：metadb 的收编那一步要靠它找到 projects.json 等。
 	DataDir string
 	Now     func() time.Time
-	// IDs provides a historical observation for reconciliation. Nil preserves old rows.
-	IDs func() map[string]string
-	// Epoch identifies the historical observation when supplied.
-	Epoch func() string
 	// MemStat 给一个会话名，返回它的峰值内存（字节）与 cgroup OOM 次数。
-	// 由调用方注入（Collect 用 runtime.PanePIDs + memguard 实现）——
-	// 台账层不该知道 cgroup 长什么样，注入还让 Reconcile 的行为可测。
-	// nil = 不采集内存，其余逻辑照常。
 	MemStat func(session string) (peakRSS, oomKills int64, ok bool)
-
-	names map[string]string // 本进程内的 name→$N 备忘（写操作后失效）
 }
 
-// Row 一行会话元数据。Session/Parent 都是**会话名**（= 持久会话 id，对外口径）。
+// Row 一行会话元数据。Session/Parent 都是持久会话 id。
 type Row struct {
-	Session    string `json:"session"`
-	Parent     string `json:"parent,omitempty"`
-	CreatedBy  string `json:"created_by,omitempty"`
-	CreatedAt  string `json:"created_at,omitempty"`
-	InitialCwd string `json:"initial_cwd,omitempty"`
-	// 以下几列只在读历史时有意义，Put 不吃。
+	Session        string `json:"session"`
+	Parent         string `json:"parent,omitempty"`
+	CreatedBy      string `json:"created_by,omitempty"`
+	CreatedAt      string `json:"created_at,omitempty"`
+	InitialCwd     string `json:"initial_cwd,omitempty"`
 	Status         string `json:"status,omitempty"`           // live | dead
 	DiedAt         string `json:"died_at,omitempty"`          //
 	DiedReason     string `json:"died_reason,omitempty"`      // killed | host-restart
-	Label          string `json:"label,omitempty"`            // 展示名快照（会话死后 @roam_name 就没了）
+	Label          string `json:"label,omitempty"`            // 展示名快照
 	Home           string `json:"home,omitempty"`             // 归属目录
 	RepoRoot       string `json:"repo_root,omitempty"`        // 所属仓库根（建会话时算好的）
 	ProjectID      string `json:"project_id,omitempty"`       // 所属项目 ID（建会话或首次归属时落库）
 	AgentUUID      string `json:"agent_uuid,omitempty"`       // agent 那一侧的对话 id
-	AgentKind      string `json:"agent_kind,omitempty"`       // claude | codex：恢复时敲哪个命令
-	LastSeen       string `json:"last_seen,omitempty"`        // 最后一次被 Reconcile 看见（host-restart 的 died_at 取它）
-	Backend        string `json:"backend,omitempty"`          // tmux | native（空值按 tmux 兼容）
+	AgentKind      string `json:"agent_kind,omitempty"`       // claude | codex 等：恢复时敲哪个命令
+	LastSeen       string `json:"last_seen,omitempty"`        // 最后一次被对账看见（host-restart 的 died_at 取它）
+	Backend        string `json:"backend,omitempty"`          // native
 	HostInstanceID string `json:"host_instance_id,omitempty"` // 原生宿主实例 ID（用于分宿主对账）
 	BootID         string `json:"boot_id,omitempty"`          // 机器启动批次（多宿主重启休眠聚合）
 }
 
 // DisplayLabel 这一行该显示成什么名字。
-//
-// **兜底规则只此一份**：会话列表、休眠列表、恢复出来的新会话都用它，
-// 否则就会出现「列表里叫 XiaoHui，点开恢复后变成一串裸 id」——
-// 名字是现算的、没落库，两处各算各的就对不上。
-//
-// 恢复时算出来的名字要 SetLabel 落库（见 revive.Revive）：从那一刻起
-// 它就是真名字，不再依赖谁去现算。
 func (r Row) DisplayLabel() string {
-	// label 等于会话 id 的，视同没起过名字。
-	// recordNewSession 落库时用的是 rt.SessionLabel()，而它在没设 @roam_name 时
-	// **退回会话名**——于是台账里存着一个「名字就是 id」的假名字，
-	// 光判空串的话目录兜底永远不触发，列表上就是一排 2026-0812-1811-000f。
 	if r.Label != "" && r.Label != r.Session {
 		return r.Label
 	}
-	// 没显式改过名的会话（本机 17 个休眠会话里有 11 个）用归属目录名认人，
-	// 比一串 2026-0812-1811-000f 强得多。
 	if dir := r.Dir(); dir != "" {
 		return filepath.Base(dir)
 	}
@@ -109,46 +70,14 @@ func (r Row) Dir() string {
 
 func New(homeDir string) *Store { return &Store{HomeDir: homeDir, Now: time.Now} }
 
-// WithIDs 注入会话名→$N 解析器（历史观察夹具）。
-func (s *Store) WithIDs(f func() map[string]string) *Store {
-	s.IDs, s.names = f, nil
-	return s
-}
-
 func (s *Store) path() string { p, _ := metadb.ResolvePaths(s.HomeDir, s.DataDir); return p.MainPath() }
 
-// With no historical observer, old rows remain untouched.
-func (s *Store) epoch() string {
-	if s.Epoch != nil {
-		return s.Epoch()
-	}
-	return ""
-}
-
-// nameToID 取（并在本进程内缓存）会话名→$N 映射。
-func (s *Store) nameToID() map[string]string {
-	if s.names != nil {
-		return s.names
-	}
-	if s.IDs != nil {
-		s.names = s.IDs()
-	}
-	return s.names
-}
-
-// invalidate 写操作后丢掉备忘（新建会让映射变）。
-func (s *Store) invalidate() { s.names = nil }
-
-// db 取该库的共享连接。schema 与迁移都归 internal/metadb 管——原先这里自己
-// 建表、自己按列名猜版本、自己 io.Copy 备份，那三件事现在全在 metadb 的版本链里。
 func (s *Store) db() (*metadb.DB, error) {
 	return metadb.Open(s.HomeDir, metadb.Options{DataDir: s.DataDir, Now: s.Now})
 }
 
-// Put 落一行会话元数据（按持久 id 覆盖）。会话名就是主键，不再需要问 tmux 要 `$N`
-// ——于是 tmux 盲态下也记得住，不会像以前那样「这次先不记」然后永远丢了。
+// Put 落一行会话元数据（按持久 id 覆盖）。
 func (s *Store) Put(r Row) error {
-	s.invalidate()
 	if r.Session == "" {
 		return fmt.Errorf("sessmeta: 会话名为空")
 	}
@@ -159,34 +88,25 @@ func (s *Store) Put(r Row) error {
 	if r.CreatedAt == "" {
 		r.CreatedAt = s.Now().Format(time.RFC3339)
 	}
-	// 显式列 upsert，**不能用 INSERT OR REPLACE**：那是 DELETE + INSERT，整行重置。
-	// sessions 上还有 home_dir / repo_root / label 这些别处写的列，用 REPLACE 的话
-	// 之后任何一次 Put（fork、plugin 建会话、adopt）都会把它们静默抹成 NULL。
 	backend := r.Backend
 	if backend == "" {
-		backend = "tmux"
+		backend = "native"
 	}
-	tmuxID := ""
-	epoch := ""
-	if backend == "tmux" {
-		tmuxID = s.nameToID()[r.Session]
-		epoch = s.epoch()
-	}
+	// 显式列 upsert，不能用 INSERT OR REPLACE：避免把别处写入的 home_dir / repo_root / label 抹成 NULL。
 	_, err = db.Exec(`INSERT INTO sessions
-		(id,parent_id,created_by,created_at,initial_cwd,status,died_at,died_reason,tmux_id,tmux_epoch,backend,host_instance_id,boot_id,project_id,label)
-		VALUES(?,?,?,?,?,'live',NULL,NULL,NULLIF(?,''),NULLIF(?,''),?,NULLIF(?,''),NULLIF(?,''),NULLIF(?,''),NULLIF(?,''))
+		(id,parent_id,created_by,created_at,initial_cwd,status,died_at,died_reason,backend,host_instance_id,boot_id,project_id,label)
+		VALUES(?,?,?,?,?,'live',NULL,NULL,?,NULLIF(?,''),NULLIF(?,''),NULLIF(?,''),NULLIF(?,''))
 		ON CONFLICT(id) DO UPDATE SET
 			parent_id=excluded.parent_id,
 			created_by=excluded.created_by,
 			created_at=excluded.created_at,
 			initial_cwd=excluded.initial_cwd,
 			status='live', died_at=NULL, died_reason=NULL,
-			tmux_id=excluded.tmux_id, tmux_epoch=excluded.tmux_epoch,
 			backend=excluded.backend, host_instance_id=excluded.host_instance_id, boot_id=excluded.boot_id,
 			project_id=COALESCE(NULLIF(excluded.project_id,''), project_id),
 			label=COALESCE(NULLIF(label,''),excluded.label)`,
 		r.Session, nullable(r.Parent), r.CreatedBy, r.CreatedAt, r.InitialCwd,
-		tmuxID, epoch, backend, r.HostInstanceID, r.BootID, r.ProjectID, r.Label)
+		backend, r.HostInstanceID, r.BootID, r.ProjectID, r.Label)
 	return err
 }
 
@@ -199,19 +119,14 @@ func (s *Store) SetProject(session, projectID string) error {
 	if err != nil {
 		return err
 	}
-	_, err = db.Exec(`INSERT INTO sessions(id,created_by,created_at,project_id)
-		VALUES(?,'adopt',?,?)
+	_, err = db.Exec(`INSERT INTO sessions(id,created_by,created_at,project_id,backend)
+		VALUES(?,'adopt',?,?,'native')
 		ON CONFLICT(id) DO UPDATE SET project_id=excluded.project_id`,
 		session, s.Now().Format(time.RFC3339), projectID)
 	return err
 }
 
-// SetHome 记会话的**归属目录台账事实**（键是持久会话 id，会话死了也要留着）。
-//
-// 它和后端那张 session_homes 表分工不同：那张的键是 tmux `$N`，pane 一死就收敛，
-// 是运行时绑定；这一列是台账，M3 的「已结束的会话」和「重开」都要靠它。
-// repoRoot 是建会话那一刻算出来的仓库根——worktree 事后会被删掉，
-// 那时再从目录反推就永远推不出来了，所以要在事实还可知的时候记下来。
+// SetHome 记会话的归属目录台账事实（键是持久会话 id，会话死了也要留着）。
 func (s *Store) SetHome(session, home, repoRoot string) error {
 	if session == "" {
 		return fmt.Errorf("sessmeta: 会话名为空")
@@ -220,8 +135,8 @@ func (s *Store) SetHome(session, home, repoRoot string) error {
 	if err != nil {
 		return err
 	}
-	_, err = db.Exec(`INSERT INTO sessions(id,created_by,created_at,home_dir,repo_root)
-		VALUES(?,'adopt',?,NULLIF(?,''),NULLIF(?,''))
+	_, err = db.Exec(`INSERT INTO sessions(id,created_by,created_at,home_dir,repo_root,backend)
+		VALUES(?,'adopt',?,NULLIF(?,''),NULLIF(?,''),'native')
 		ON CONFLICT(id) DO UPDATE SET
 			home_dir=COALESCE(NULLIF(excluded.home_dir,''), home_dir),
 			repo_root=COALESCE(NULLIF(excluded.repo_root,''), repo_root)`,
@@ -244,7 +159,7 @@ func (s *Store) SetHome(session, home, repoRoot string) error {
 	return nil
 }
 
-// SetLabel 记展示名快照。会话一死 tmux 的 @roam_name 就没了，而历史列表还要显示它。
+// SetLabel 记展示名快照。
 func (s *Store) SetLabel(session, label string) error {
 	if session == "" || label == "" {
 		return nil
@@ -275,19 +190,18 @@ func (s *Store) Lookup(session string) (Row, error) {
 	err = db.QueryRow(`SELECT IFNULL(parent_id,''), IFNULL(created_by,''), IFNULL(created_at,''),
 		IFNULL(initial_cwd,''), status, IFNULL(died_at,''), IFNULL(died_reason,''),
 		IFNULL(label,''), IFNULL(home_dir,''), IFNULL(repo_root,''), IFNULL(project_id,''), IFNULL(agent_session_uuid,''),
-		IFNULL(agent_kind,''), IFNULL(backend,'tmux'), IFNULL(host_instance_id,''), IFNULL(boot_id,'')
+		IFNULL(agent_kind,''), IFNULL(NULLIF(backend,''),'native'), IFNULL(host_instance_id,''), IFNULL(boot_id,'')
 		FROM sessions WHERE id=?`, session).
 		Scan(&r.Parent, &r.CreatedBy, &r.CreatedAt, &r.InitialCwd, &r.Status,
 			&r.DiedAt, &r.DiedReason, &r.Label, &r.Home, &r.RepoRoot, &r.ProjectID, &r.AgentUUID, &r.AgentKind,
 			&r.Backend, &r.HostInstanceID, &r.BootID)
 	if r.Backend == "" {
-		r.Backend = "tmux"
+		r.Backend = "native"
 	}
 	return r, err
 }
 
-// SetRestoredFrom 记「这个会话是谁重开出来的」。旧行保持 dead 不复活——
-// 重开的是壳不是现场，历史不该被改写。
+// SetRestoredFrom 记「这个会话是谁重开出来的」。
 func (s *Store) SetRestoredFrom(session, from string) error {
 	if session == "" || from == "" {
 		return nil
@@ -300,11 +214,7 @@ func (s *Store) SetRestoredFrom(session, from string) error {
 	return err
 }
 
-// SetAgentSession 记 agent 那一侧的对话 id（Claude Code 的 <uuid>.jsonl）。
-// 拉起 agent 时传了 --session-id，这里把同一个 uuid 落进台账——「重开并接回原对话」
-// 全靠它，而它必须在会话还活着的时候记下来。
-// **只记一次，不覆盖**：一个会话里可能先后跑过好几段 claude，我们要的是它自己
-// 那一段的起点；而上层的关联多少带点推断成分，覆盖只会让先前确定的那次变得不确定。
+// SetAgentSession 记 agent 那一侧的对话 id（只记一次，不覆盖）。
 func (s *Store) SetAgentSession(session, uuid string) error {
 	if session == "" || uuid == "" {
 		return nil
@@ -320,7 +230,6 @@ func (s *Store) SetAgentSession(session, uuid string) error {
 
 // SetParent 设置/清空 parent；设置前做环检测（沿新父链上溯不得遇到 child）。
 func (s *Store) SetParent(child, parent string) error {
-	s.invalidate()
 	if child == "" {
 		return fmt.Errorf("sessmeta: 会话名为空")
 	}
@@ -334,19 +243,17 @@ func (s *Store) SetParent(child, parent string) error {
 		}
 		var next sql.NullString
 		if err := db.QueryRow(`SELECT parent_id FROM sessions WHERE id=?`, cur).Scan(&next); err != nil {
-			break // 无记录 = 顶层，链到头
+			break
 		}
 		cur = next.String
 	}
-	// child 可能还没有行（tmux 直建的会话被收编）：UPSERT
-	_, err = db.Exec(`INSERT INTO sessions(id,parent_id,created_by,created_at) VALUES(?,?,'adopt',?)
+	_, err = db.Exec(`INSERT INTO sessions(id,parent_id,created_by,created_at,backend) VALUES(?,?,'adopt',?,'native')
 		ON CONFLICT(id) DO UPDATE SET parent_id=excluded.parent_id`,
 		child, nullable(parent), s.Now().Format(time.RFC3339))
 	return err
 }
 
-// Parent 返回会话的父**会话名**（无记录/无父返回空串）。父会话可能已经死了——
-// 那也照样返回：它是这个会话的来历，不因为对方死掉就不成立。
+// Parent 返回会话的父会话 id（无记录/无父返回空串）。
 func (s *Store) Parent(session string) string {
 	if session == "" {
 		return ""
@@ -362,7 +269,7 @@ func (s *Store) Parent(session string) string {
 	return pid.String
 }
 
-// Children 返回**still alive** 的直接子会话名。级联杀、树投影都只该看活的。
+// Children 返回 still alive 的直接子会话 id。
 func (s *Store) Children(parent string) []string {
 	if parent == "" {
 		return nil
@@ -387,7 +294,7 @@ func (s *Store) Children(parent string) []string {
 	return out
 }
 
-// Lineage reads recorded live relationships without another tmux observation.
+// Lineage reads recorded live relationships.
 func (s *Store) Lineage() map[string]Row {
 	db, err := s.db()
 	if err != nil {
@@ -410,15 +317,29 @@ func (s *Store) Lineage() map[string]Row {
 	return out
 }
 
-// All projects live parent links against the current tmux session names.
+// All returns recorded live rows, clearing parent links to dead recorded rows.
 func (s *Store) All() map[string]Row {
 	out := s.Lineage()
-	alive := s.nameToID()
-	if alive == nil { // 盲态：照记录返回，不猜谁死了
+	if len(out) == 0 {
 		return out
 	}
+	db, err := s.db()
+	if err != nil {
+		return out
+	}
+	dead := map[string]bool{}
+	rows, err := db.Query(`SELECT id FROM sessions WHERE status='dead'`)
+	if err == nil {
+		for rows.Next() {
+			var id string
+			if rows.Scan(&id) == nil && id != "" {
+				dead[id] = true
+			}
+		}
+		rows.Close()
+	}
 	for name, r := range out {
-		if _, ok := alive[r.Parent]; r.Parent != "" && !ok {
+		if r.Parent != "" && dead[r.Parent] {
 			r.Parent = ""
 			out[name] = r
 		}
@@ -426,8 +347,7 @@ func (s *Store) All() map[string]Row {
 	return out
 }
 
-// History 返回已结束的会话，新的在前（limit<=0 表示不限）。会话历史是用户数据：
-// 日志还在 logs/<id>.log，这张表是找回它们的唯一索引。
+// History 返回已结束的会话，新的在前（limit<=0 表示不限）。
 func (s *Store) History(limit int) []Row {
 	db, err := s.db()
 	if err != nil {
@@ -473,8 +393,7 @@ func (s *Store) RestoredAs(dormant string) (string, error) {
 	return id, err
 }
 
-// SetAgentKind 记这个会话跑的是哪种 agent（claude / codex）。
-// 恢复时靠它决定敲什么命令；**只记一次不覆盖**，理由同 SetAgentSession。
+// SetAgentKind 记这个会话跑的是哪种 agent（只记一次不覆盖）。
 func (s *Store) SetAgentKind(session, kind string) error {
 	if session == "" || kind == "" {
 		return nil
@@ -488,13 +407,8 @@ func (s *Store) SetAgentKind(session, kind string) error {
 	return err
 }
 
-// OnRename 会话名变了 → 主键跟着搬（连带所有指向它的 parent_id）。
-//
-// 日常改名只动 @roam_name 展示名，会话名（= 持久 id）不动，这个入口就是空转。
-// 它存在是为了 `runtime.MigrateSessionsToID` 那类**真的重命名 tmux 会话**的一次性
-// 迁移：主键既然是会话名，handle 一变表就必须跟着走，否则那行当场变孤魂。
+// OnRename moves the primary key and parent references when migrating a session ID.
 func (s *Store) OnRename(old, neu string) error {
-	s.invalidate()
 	if old == "" || neu == "" || old == neu {
 		return nil
 	}
@@ -516,10 +430,8 @@ func (s *Store) OnRename(old, neu string) error {
 	return tx.Commit()
 }
 
-// OnKill 会话被杀：置 dead，不删行。直接孩子不动 parent——孤儿收养在 All() 的
-// 投影里完成，表里保住「谁 fork 出了谁」。
+// OnKill 会话被杀：置 dead，不删行。
 func (s *Store) OnKill(session string) error {
-	s.invalidate()
 	if session == "" {
 		return nil
 	}
@@ -527,134 +439,16 @@ func (s *Store) OnKill(session string) error {
 	if err != nil {
 		return err
 	}
-	_, err = db.Exec(`UPDATE sessions SET status='dead', died_at=?, died_reason='killed', tmux_id=NULL
+	_, err = db.Exec(`UPDATE sessions SET status='dead', died_at=?, died_reason='killed'
 		WHERE id=? AND status='live'`, s.Now().Format(time.RFC3339), session)
 	return err
 }
 
-// Reconcile 对齐 tmux 实况，**双向**自愈：活着的置 live 并刷新运行时句柄，不在了
-// 的置 dead（不删）。alive 为空（tmux 盲态）时一行不动——看不见的时候不下判断。
-// server 确定不在的情况不走这里，走 ReconcileServerGone。
-//
-// died_reason 分两种：tmux_epoch 还是这一代 server ⇒ 是被杀的；对不上 ⇒ server
-// 换代了（机器重启把它带走的）。这是「重启后一整批会话集体消失」和「你刚 kill 了
-// 一个」在台账里唯一的区别，排障时很值钱。
-func (s *Store) Reconcile(alive map[string]bool) {
-	if len(alive) == 0 {
-		return
-	}
-	ids := s.nameToID()
-	if len(ids) == 0 {
-		return
-	}
-	db, err := s.db()
-	if err != nil {
-		return
-	}
-	epoch := s.epoch()
-	now := s.Now().Format(time.RFC3339)
-	// 活着的时候就把「最后一次看见」和峰值内存记下来。
-	//
-	// died_at 从前一律取「现在」，而 Reconcile 是开机后才跑的——于是重启带走的
-	// 那一批全部记成开机时刻，跟真实结束时刻差了整整一夜（本机 17 条都是 10:43:33）。
-	// peak_rss 同理：会话一没，cgroup 目录跟着消失，那时再问已经晚了。
-	for name := range alive {
-		if s.MemStat == nil {
-			break
-		}
-		peak, ooms, ok := s.MemStat(name)
-		if !ok {
-			continue
-		}
-		// peak / oom 计数都取历史最大：cgroup 的 memory.peak 本身就是峰值，
-		// 但会话可能跨过一次 revive，别让新一段的低水位把旧记录抹掉。
-		_, _ = db.Exec(`UPDATE sessions SET peak_rss=MAX(IFNULL(peak_rss,0),?),
-			oom_kills=MAX(IFNULL(oom_kills,0),?) WHERE id=?`, peak, ooms, name)
-	}
-	for name := range alive {
-		_, _ = db.Exec(`UPDATE sessions SET last_seen=? WHERE id=? AND status='live'`, now, name)
-	}
-
-	for name := range alive {
-		id, ok := ids[name]
-		if !ok {
-			continue
-		}
-		// 死行上又冒出同名会话 = 一个**新**会话（会话名能复用的只剩 `_ttmux-*` 这类
-		// 固定名单例和插件会话）。复活它，但旧来历一律不继承——否则新会话平白多出
-		// 一个爹、一个别人的起始目录。代价是那条历史被顶掉，M2 的 session_runs 会补。
-		_, _ = db.Exec(`UPDATE sessions SET status='live', died_at=NULL, died_reason=NULL,
-			parent_id=NULL, created_by='reuse', created_at=?, initial_cwd=NULL,
-			tmux_id=?, tmux_epoch=NULLIF(?,'') WHERE id=? AND status='dead'`, now, id, epoch, name)
-		_, _ = db.Exec(`UPDATE sessions SET tmux_id=?, tmux_epoch=NULLIF(?,'')
-			WHERE id=? AND status='live'`, id, epoch, name)
-	}
-	// oom_kills 读的是**上一轮采集**落下的值：cgroup 目录随会话一起消失，
-	// 等发现它没了再去读已经晚了（实测 scope 当场就没）。
-	//
-	// 局限说清楚：如果 OOM 把 shell 也一起带走、且两次 Reconcile 之间没采到，
-	// 这一条会退回记成 killed。主场景（失控的 agent 被杀、shell 和会话都还活着）
-	// 采得到，因为会话还在，下一轮照常遍历它。
-	rows, err := db.Query(`SELECT id, IFNULL(tmux_epoch,''), IFNULL(last_seen,''), IFNULL(oom_kills,0)
-		FROM sessions WHERE status='live' AND IFNULL(backend,'tmux')='tmux'`)
-	if err != nil {
-		return
-	}
-	type goner struct{ id, reason, at string }
-	var dead []goner
-	for rows.Next() {
-		var id, was, seen string
-		var ooms int64
-		if rows.Scan(&id, &was, &seen, &ooms) != nil || alive[id] {
-			continue
-		}
-		reason, at := "killed", now
-		switch {
-		case ooms > 0:
-			// 撞了自己的内存上限：cgroup 在这个 scope 里选 victim 杀掉了它。
-			// 这一条最值钱——下次「机器怎么又卡了」不用再去翻内核 OOM dump。
-			reason = "oom"
-		case was != "" && epoch != "" && was != epoch:
-			// server 换代了 = 机器重启把它带走的。真实结束时刻是最后一次看见它，
-			// 不是「现在」（现在是开机后第一次 Reconcile，晚了一整夜）。
-			reason = "host-restart"
-			if seen != "" {
-				at = seen
-			}
-		}
-		dead = append(dead, goner{id, reason, at})
-	}
-	rows.Close()
-	for _, g := range dead {
-		_, _ = db.Exec(`UPDATE sessions SET status='dead', died_at=?, died_reason=?, tmux_id=NULL
-			WHERE id=?`, g.at, g.reason, g.id)
-	}
-}
-
-// ReconcileServerGone 处理 tmux server **确定不在**的情况（socket 连不上，见 runtime.NoServer）。
-//
-// 这不是盲态。盲态是「看不见」，这里是「看清楚了，一个都不在」——机器重启、
-// tmux 被整个带走之后就是这样。Reconcile 在 alive 为空时一行不动，于是重启后
-// 所有行卡在 live：Dormant() 只认 dead 行，列表里一个休眠会话都不出现，
-// 要等用户随手新建一个会话、alive 非空了才被收敛（实测就是「点了新建命令行
-// 旧会话才冒出来」）。这里把所有 live 行一次收进历史，记 host-restart（整批一起
-// 没的，不是谁被 kill），died_at 取最后一次看见它。保留 tmux_epoch 供排障。
-func (s *Store) ReconcileServerGone() {
-	db, err := s.db()
-	if err != nil {
-		return
-	}
-	now := s.Now().Format(time.RFC3339)
-	_, _ = db.Exec(`UPDATE sessions SET status='dead', died_reason='host-restart', tmux_id=NULL,
-		died_at=CASE WHEN IFNULL(last_seen,'')<>'' THEN last_seen ELSE ? END
-		WHERE status='live' AND IFNULL(backend,'tmux')='tmux'`, now)
-}
-
 // ReconcileHost reconciles only the (backend, hostInstanceID) shard so an unreachable or
-// draining host never marks live sessions on another backend or host as dead.
+// draining host never marks live sessions on another host as dead.
 func (s *Store) ReconcileHost(backend, hostInstanceID string, alive map[string]bool) {
 	if backend == "" {
-		backend = "tmux"
+		backend = "native"
 	}
 	db, err := s.db()
 	if err != nil {
@@ -662,10 +456,10 @@ func (s *Store) ReconcileHost(backend, hostInstanceID string, alive map[string]b
 	}
 	now := s.Now().Format(time.RFC3339)
 	for id := range alive {
-		_, _ = db.Exec(`UPDATE sessions SET last_seen=? WHERE id=? AND status='live' AND IFNULL(backend,'tmux')=? AND IFNULL(host_instance_id,'')=?`,
+		_, _ = db.Exec(`UPDATE sessions SET last_seen=? WHERE id=? AND status='live' AND IFNULL(NULLIF(backend,''),'native')=? AND IFNULL(host_instance_id,'')=?`,
 			now, id, backend, hostInstanceID)
 	}
-	rows, err := db.Query(`SELECT id FROM sessions WHERE status='live' AND IFNULL(backend,'tmux')=? AND IFNULL(host_instance_id,'')=?`,
+	rows, err := db.Query(`SELECT id FROM sessions WHERE status='live' AND IFNULL(NULLIF(backend,''),'native')=? AND IFNULL(host_instance_id,'')=?`,
 		backend, hostInstanceID)
 	if err != nil {
 		return
@@ -687,17 +481,17 @@ func (s *Store) ReconcileHost(backend, hostInstanceID string, alive map[string]b
 // tagging them with bootID for diagnostics.
 func (s *Store) ReconcileHostGone(backend, hostInstanceID, bootID string) {
 	if backend == "" {
-		backend = "tmux"
+		backend = "native"
 	}
 	db, err := s.db()
 	if err != nil {
 		return
 	}
 	now := s.Now().Format(time.RFC3339)
-	_, _ = db.Exec(`UPDATE sessions SET status='dead', died_reason='host-restart', tmux_id=NULL,
+	_, _ = db.Exec(`UPDATE sessions SET status='dead', died_reason='host-restart',
 		boot_id=CASE WHEN ?<>'' THEN ? ELSE boot_id END,
 		died_at=CASE WHEN IFNULL(last_seen,'')<>'' THEN last_seen ELSE ? END
-		WHERE status='live' AND IFNULL(backend,'tmux')=? AND IFNULL(host_instance_id,'')=?`,
+		WHERE status='live' AND IFNULL(NULLIF(backend,''),'native')=? AND IFNULL(host_instance_id,'')=?`,
 		bootID, bootID, now, backend, hostInstanceID)
 }
 

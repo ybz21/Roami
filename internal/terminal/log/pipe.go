@@ -5,7 +5,7 @@ import (
 	"os"
 )
 
-// CopyPipe holds the writer lease for the lifetime of the tmux output pipe.
+// CopyPipe holds the writer lease for the lifetime of the terminal output pipe.
 func CopyPipe(dir, session string, maxBytes int64) error {
 	store := &Writers{Dir: dir}
 	w, err := store.Open(session, maxBytes)

@@ -18,7 +18,6 @@ func TestDormantLegacySessionRevivesOnNativeHost(t *testing.T) {
 	t.Setenv("ROAMI_DATABASE_DIR", filepath.Join(root, "database"))
 	t.Setenv("ROAMI_BACKUP_DIR", filepath.Join(root, "backups"))
 	t.Setenv("ROAMI_CONFIG", filepath.Join(root, "config.yaml"))
-	t.Setenv("TMUX_BIN", filepath.Join(root, "missing-tmux"))
 
 	ctx := context.Background()
 	meta := sessmeta.New(root)
@@ -30,7 +29,7 @@ func TestDormantLegacySessionRevivesOnNativeHost(t *testing.T) {
 	if err := meta.SetLabel(original, "original label"); err != nil {
 		t.Fatal(err)
 	}
-	meta.ReconcileHostGone("tmux", "", "old-boot")
+	meta.ReconcileHostGone("native", "", "old-boot")
 	host := sessionhost.NewHost(sessionhost.Config{LogsDir: t.TempDir(), TerminateGrace: 50 * time.Millisecond})
 	t.Cleanup(func() { host.Shutdown(ctx) })
 

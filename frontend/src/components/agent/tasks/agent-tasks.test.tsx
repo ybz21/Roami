@@ -259,7 +259,7 @@ it('shows a chronological compact list with essential status and unknown timesta
  expect(page.container.querySelector('.agent-task-list-group')).toBeNull()
 })
 
-it('opens retained execution records after completion instead of a dead tmux session', async () => {
+it('opens retained execution records after completion instead of a dead terminal session', async () => {
   vi.mocked(api).mockImplementation(async (_method, path) => {
     if (path.includes('?conversationId=')) return { data: { items: [task('one')], nextCursor: null } }
     if (path.endsWith('/resources')) return { data: controls() }

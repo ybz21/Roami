@@ -5,7 +5,7 @@ import (
 	"os"
 
 	"github.com/ybz21/Roami/internal/cli/instance"
-	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
+	runtime "github.com/ybz21/Roami/internal/runtime"
 )
 
 func RunCLI(args []string) int {

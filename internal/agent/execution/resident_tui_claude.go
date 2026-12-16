@@ -11,7 +11,7 @@ import (
 	agentproviders "github.com/ybz21/Roami/internal/agent/providers"
 	"github.com/ybz21/Roami/internal/agents/claude"
 	"github.com/ybz21/Roami/internal/cli/spawn"
-	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
+	runtime "github.com/ybz21/Roami/internal/runtime"
 )
 
 type claudeResidentTUIAdapter struct{}

@@ -10,40 +10,11 @@ import (
 	"strings"
 
 	"github.com/ybz21/Roami/internal/memguard"
+	"github.com/ybz21/Roami/internal/runtime"
 	"github.com/ybz21/Roami/internal/session/store"
-	"github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 var verdictHeader = regexp.MustCompile(`^r([1-9][0-9]*) rev=([0-9a-f]{64})[[:space:]]+`)
-var paneID = regexp.MustCompile(`^%[0-9]+$`)
-
-func (s *Store) QueueCLI(ctx context.Context, rt runtime.Runtime, target, text string) (bool, error) {
-	if !strings.HasPrefix(text, "[review.") {
-		return false, nil
-	}
-	if strings.IndexFunc(text, func(r rune) bool { return r < ' ' && r != '\n' && r != '\t' || r == 127 }) >= 0 {
-		return true, errors.New("review messages cannot contain terminal control characters")
-	}
-	header, body, ok := strings.Cut(text, "]")
-	if !ok || strings.TrimSpace(body) == "" {
-		return true, errors.New("review message requires a type and text")
-	}
-	sourcePane := os.Getenv("TMUX_PANE")
-	if !paneID.MatchString(sourcePane) {
-		return true, errors.New("send review messages from the bound Agent session")
-	}
-	out, err := rt.TmuxOutput("display-message", "-p", "-t", sourcePane, "#{session_name}\t#{pane_pid}")
-	source, root, found := strings.Cut(strings.TrimSpace(out), "\t")
-	pid, _ := strconv.Atoi(root)
-	if err != nil || !found || !memguard.ProcessDescendsFrom(os.Getpid(), pid) {
-		return true, errors.New("cannot verify the source review pane")
-	}
-	actual, err := rt.SessionIdentity(source)
-	if err != nil {
-		return true, err
-	}
-	return true, s.queueVerified(ctx, rt, source, sourcePane, actual, target, header, body)
-}
 
 func (s *Store) QueueCLINative(ctx context.Context, rt runtime.Runtime, source, sourcePane, sourceIdentity string, rootPID int, target, text string) (bool, error) {
 	if !strings.HasPrefix(text, "[review.") {

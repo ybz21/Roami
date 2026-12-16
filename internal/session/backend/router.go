@@ -10,7 +10,7 @@ import (
 )
 
 // Router dispatches new sessions to the configured default backend while routing existing
-// sessions to whichever backend/host owns them (supporting tmux + multiple draining native hosts).
+// sessions to whichever native host owns them (supporting multiple draining native hosts).
 type Router struct {
 	mu             sync.RWMutex
 	defaultBackend string

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ybz21/Roami/internal/terminal/tmux"
+	"github.com/ybz21/Roami/internal/runtime"
 )
 
 const scheduleFixture = `{"data":{"enabled":true,"timezone":"Asia/Shanghai","pulseIntervalMs":900000,"slots":[{"slot":"morning","dailyAt":"09:00","weekdays":[1,2,3,4,5],"label":"Release","guidance":"Verify results"}],"quietHours":{"start":"23:00","end":"08:00"},"configEpoch":4,"nextSlot":"morning","nextDueMs":1796691600000,"lastOutcome":"queued","recent":[{"slot":"morning","outcome":"queued"}]}}`

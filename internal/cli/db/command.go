@@ -9,9 +9,9 @@ import (
 
 	clihelp "github.com/ybz21/Roami/internal/cli/help"
 	"github.com/ybz21/Roami/internal/cli/instance"
+	runtime "github.com/ybz21/Roami/internal/runtime"
 	"github.com/ybz21/Roami/internal/server/config"
 	metadb "github.com/ybz21/Roami/internal/storage"
-	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 func RunCLI(args []string, version string, runSessionEngine func([]string) int, newReceiptOwner func(runtime.Runtime) DormantReceiptOwner) int {

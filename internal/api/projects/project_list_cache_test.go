@@ -38,8 +38,6 @@ func projectListFixture(t *testing.T) (*projectListTestHandler, *gin.Engine, str
 	if err := os.WriteFile(cli, []byte("#!/bin/sh\nprintf '[]\\n'\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	// The launcher's sentinel session must not become a second project in this fixture.
-	t.Setenv("TMUX_BIN", cli)
 	meta := metadb.NewLocal(nil)
 	wt := worktree.New(root, meta)
 	sessionRoutes := &sessions.Handler{WT: wt, Live: &sessions.LiveState{}}

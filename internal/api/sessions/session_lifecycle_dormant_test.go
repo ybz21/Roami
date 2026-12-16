@@ -19,7 +19,7 @@ import (
 	"github.com/ybz21/Roami/internal/id"
 	"github.com/ybz21/Roami/internal/revive"
 
-	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
+	runtime "github.com/ybz21/Roami/internal/runtime"
 
 	life "github.com/ybz21/Roami/internal/session/lifecycle"
 

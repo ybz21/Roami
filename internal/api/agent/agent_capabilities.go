@@ -68,7 +68,8 @@ func isShippedAgentCapabilities(data []byte) bool {
 		"731ca3553ff6cfedc7f5560ae54351c362a388a7d4913adfeda1478b03dea849", // #403
 		"b6ca3cf275e11f89c1b0a062dbb998bf5352fc6c0f73f6942b30c8bbd84cc70d", // Main collaboration protocol
 		"321c6e5618f393dad5e9c177ffbbb629020b0cbf5ff96c5e337f075cdf2d4974", // Top-level swarm CLI
-		"24488ffb7a7ab4b31419ea1184ad4b900c70d3975433ce2b680116e2225ac486": // Detailed command guide
+		"24488ffb7a7ab4b31419ea1184ad4b900c70d3975433ce2b680116e2225ac486", // Detailed command guide
+		"d72215d48670c826d6581b8ef7319804f6f4982125ccf0896a10cf080e42eb85": // Pre-native-only terminal wording
 		return true
 	}
 	return false

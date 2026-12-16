@@ -4,7 +4,7 @@ import "testing"
 
 // 启动命令的**逐字基线**。
 //
-// 这些命令最终由 tmux send-keys 敲进 pane，一个字符不对就是 agent 起不来
+// 这些命令最终由终端输入提交进 pane，一个字符不对就是 agent 起不来
 // 或者起错档（比如少了 --dangerously-skip-permissions 会卡在交互确认上，
 // 而那是无人值守的会话，没人去按）。所以这里断言全串相等，不做模糊匹配。
 //

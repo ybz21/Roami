@@ -38,7 +38,7 @@ export interface NativeSplitWorkspaceProps {
 
 // Product-level split terminal workspace: each native pane is mounted as an independent
 // <Term paneId={...} /> instance inside SplitTree so selection, multi-line copy, select-all,
-// and scrollback remain cleanly isolated per pane. Legacy tmux sessions render a single <Term>.
+// and scrollback remain cleanly isolated per pane. Single-pane sessions render a single <Term>.
 const NativeSplitWorkspace = forwardRef<NativeSplitWorkspaceHandle, NativeSplitWorkspaceProps>(
   function NativeSplitWorkspace(
     {

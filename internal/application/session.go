@@ -3,12 +3,11 @@ package application
 import (
 	"context"
 	"fmt"
-	"io"
 
+	"github.com/ybz21/Roami/internal/runtime"
 	"github.com/ybz21/Roami/internal/session"
 	"github.com/ybz21/Roami/internal/session/backend"
 	"github.com/ybz21/Roami/internal/session/store"
-	"github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 // SessionService shares domain operations without parsing or capturing CLI output.
@@ -19,26 +18,19 @@ type SessionService struct {
 	backend sessionbackend.SessionBackend
 }
 
-func NewSessions(rt runtime.Runtime, meta *sessmeta.Store, exclude map[string]bool) SessionService {
-	return SessionService{rt: rt, meta: meta, exclude: exclude, backend: rt.Backend()}
-}
-
 func NewSessionsWithBackend(rt runtime.Runtime, meta *sessmeta.Store, exclude map[string]bool, backend sessionbackend.SessionBackend) SessionService {
-	if backend == nil {
-		backend = rt.Backend()
-	}
 	return SessionService{rt: rt, meta: meta, exclude: exclude, backend: backend}
 }
 
 func (s SessionService) Backend() sessionbackend.SessionBackend {
-	if s.backend != nil {
-		return s.backend
-	}
-	return s.rt.Backend()
+	return s.backend
 }
 
 func (s SessionService) Layout() (sessionbackend.LayoutBackend, bool) {
-	lb, ok := s.Backend().(sessionbackend.LayoutBackend)
+	if s.backend == nil {
+		return nil, false
+	}
+	lb, ok := s.backend.(sessionbackend.LayoutBackend)
 	return lb, ok
 }
 
@@ -53,86 +45,93 @@ func (s SessionService) CreateWithSpec(ctx context.Context, spec sessionbackend.
 	if err := ctx.Err(); err != nil {
 		return sessionbackend.SessionRef{}, err
 	}
-	return s.Backend().Create(ctx, spec)
+	if s.backend == nil {
+		return sessionbackend.SessionRef{}, fmt.Errorf("native terminal host unavailable")
+	}
+	return s.backend.Create(ctx, spec)
 }
 
 func (s SessionService) Observe(ctx context.Context, id string) (sessionbackend.SessionState, error) {
 	if err := ctx.Err(); err != nil {
 		return sessionbackend.SessionState{}, err
 	}
-	return s.Backend().Observe(ctx, id)
+	if s.backend == nil {
+		return sessionbackend.SessionState{}, fmt.Errorf("native terminal host unavailable")
+	}
+	return s.backend.Observe(ctx, id)
 }
 
 func (s SessionService) Rename(ctx context.Context, id, label string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if b := s.Backend(); b.Kind() != sessionbackend.BackendTmux {
-		if err := b.Rename(ctx, id, label); err != nil {
-			return err
-		}
-		if s.meta != nil {
-			_ = s.meta.SetLabel(id, label)
-		}
-		return nil
+	if s.backend == nil {
+		return fmt.Errorf("native terminal host unavailable")
 	}
-	_, _, err := session.Rename(s.rt, s.meta, nil, []string{id, label}, io.Discard)
-	return err
+	if err := s.backend.Rename(ctx, id, label); err != nil {
+		return err
+	}
+	if s.meta != nil {
+		_ = s.meta.SetLabel(id, label)
+	}
+	return nil
 }
 
 func (s SessionService) Send(ctx context.Context, id, prompt string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if b := s.Backend(); b.Kind() != sessionbackend.BackendTmux {
-		_, err := b.Submit(ctx, sessionbackend.Target{SessionID: id}, sessionbackend.SubmitReq{
-			Payload:        prompt,
-			SubmitEnter:    true,
-			BracketedPaste: true,
-		})
-		return err
+	if s.backend == nil {
+		return fmt.Errorf("native terminal host unavailable")
 	}
-	return session.Send(s.rt, nil, []string{id, prompt}, io.Discard)
+	_, err := s.backend.Submit(ctx, sessionbackend.Target{SessionID: id}, sessionbackend.SubmitReq{
+		Payload:        prompt,
+		SubmitEnter:    true,
+		BracketedPaste: true,
+	})
+	return err
 }
 
 func (s SessionService) Kill(ctx context.Context, id string, cascade bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if b := s.Backend(); b.Kind() != sessionbackend.BackendTmux {
-		if err := b.Close(ctx, id); err != nil {
-			return err
-		}
-		if s.meta != nil {
-			_ = s.meta.OnKill(id)
-		}
-		return nil
+	if s.backend == nil {
+		return fmt.Errorf("native terminal host unavailable")
 	}
-	args := []string{id, "--yes"}
-	if cascade {
-		args = append(args, "--cascade")
+	if err := s.backend.Close(ctx, id); err != nil {
+		return err
 	}
-	return session.KillTree(s.rt, s.meta, s.exclude, args, io.Discard)
+	if s.meta != nil {
+		_ = s.meta.OnKill(id)
+	}
+	return nil
 }
 
 func (s SessionService) Capture(ctx context.Context, id, lines string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if b := s.Backend(); b.Kind() != sessionbackend.BackendTmux {
-		var n int
-		_, _ = fmt.Sscanf(lines, "%d", &n)
-		res, err := b.Capture(ctx, sessionbackend.Target{SessionID: id}, sessionbackend.CaptureOpts{Lines: n, IncludeHistory: true})
-		return res.Text, err
+	if s.backend == nil {
+		return "", fmt.Errorf("native terminal host unavailable")
 	}
-	return s.rt.ReadCapture(s.rt.Resolve(id), lines)
+	var n int
+	_, _ = fmt.Sscanf(lines, "%d", &n)
+	res, err := s.backend.Capture(ctx, sessionbackend.Target{SessionID: id}, sessionbackend.CaptureOpts{Lines: n, IncludeHistory: true})
+	return res.Text, err
 }
 
-func (s SessionService) Resolve(id string) (map[string]string, error) {
-	name := s.rt.Resolve(id)
-	if !s.rt.HasSession(name) {
+func (s SessionService) Resolve(ctx context.Context, id string) (map[string]string, error) {
+	if s.backend == nil {
+		return nil, fmt.Errorf("native terminal host unavailable")
+	}
+	st, err := s.backend.Observe(ctx, id)
+	if err != nil {
 		return nil, fmt.Errorf("session not found: %s", id)
 	}
-	row := s.rt.SessionRow(name)
-	return map[string]string{"name": row.Name, "label": row.DisplayLabel(), "id": row.ID(), "tmux_id": row.TmuxID}, nil
+	label := st.Label
+	if label == "" {
+		label = st.SessionID
+	}
+	return map[string]string{"name": st.SessionID, "label": label, "id": st.SessionID}, nil
 }

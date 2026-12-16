@@ -20,9 +20,9 @@ import (
 	"github.com/ybz21/Roami/internal/agents/codex"
 	"github.com/ybz21/Roami/internal/id"
 	"github.com/ybz21/Roami/internal/memguard"
+	runtime "github.com/ybz21/Roami/internal/runtime"
 	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 	sessionipc "github.com/ybz21/Roami/internal/session/ipc"
-	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 func initialController(t *testing.T, s Service, binding SessionBinding) (Spec, string) {

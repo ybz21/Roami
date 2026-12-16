@@ -22,7 +22,7 @@ import (
 	"github.com/ybz21/Roami/internal/agent/execution/record"
 	agentstartup "github.com/ybz21/Roami/internal/agent/startup"
 	"github.com/ybz21/Roami/internal/cli/spawn"
-	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
+	runtime "github.com/ybz21/Roami/internal/runtime"
 )
 
 func makePrivateAntigravityHome(t *testing.T) (userHome, providerHome string) {
@@ -431,7 +431,7 @@ func TestAntigravityStoppedTranscriptTailAndProviderRecovery(t *testing.T) {
 		ID: "old-agy", Name: "old-agy", PID: 1073741824, ProviderID: convID,
 		Directory: workspace.Directory, HostProof: sessionHostProof(), DirectoryProof: sessionDirectoryProof(workspace.Directory),
 		ProviderHome: providerHome, ProviderHomeProof: sessionDirectoryProof(providerHome),
-		Scope:     "/sys/fs/cgroup/roami-disposable-proof/tmux-spawn-00000000-0000-4000-8000-000000000009.scope",
+		Scope:     "/sys/fs/cgroup/roami-disposable-proof/roami-native-pane-00000000-0000-4000-8000-000000000009.scope",
 		Processes: map[int]string{1073741824: "fixture-token"},
 	}
 
@@ -615,7 +615,7 @@ func TestAntigravityTranscriptTailReconcileAndRecovery(t *testing.T) {
 		ID: "old-agy", Name: "old-agy", PID: 1073741824, ProviderID: convID,
 		Directory: workspace.Directory, HostProof: sessionHostProof(), DirectoryProof: sessionDirectoryProof(workspace.Directory),
 		ProviderHome: providerHome, ProviderHomeProof: sessionDirectoryProof(providerHome),
-		Scope:     "/sys/fs/cgroup/roami-disposable-proof/tmux-spawn-00000000-0000-4000-8000-000000000009.scope",
+		Scope:     "/sys/fs/cgroup/roami-disposable-proof/roami-native-pane-00000000-0000-4000-8000-000000000009.scope",
 		Processes: map[int]string{1073741824: "fixture-token"},
 	}
 	if !providerStopped(stoppedBinding) {
@@ -650,7 +650,7 @@ func TestAntigravityServiceRunPersistentDispatch(t *testing.T) {
 	for _, mode := range []string{"initial", "resume"} {
 		t.Run(mode, func(t *testing.T) {
 			marker := filepath.Join(t.TempDir(), "agy-exec-marker.json")
-			cmd := exec.Command(os.Args[0], "-test.run=^TestAntigravityPersistentRunHelperProcess$")
+			cmd := persistentHelperCmd(t, "TestAntigravityPersistentRunHelperProcess")
 			cmd.Env = append(os.Environ(),
 				"ROAMI_AGY_PERSISTENT_MODE="+mode,
 				"ROAMI_AGY_EXEC_MARKER="+marker,
@@ -717,7 +717,7 @@ func TestAntigravityPersistentRunHelperProcess(t *testing.T) {
 			ID: "old-agy-session", Name: "old-agy-session", PID: 1073741824, ProviderID: convID,
 			Directory: workspace.Directory, HostProof: sessionHostProof(), DirectoryProof: sessionDirectoryProof(workspace.Directory),
 			ProviderHome: providerHome, ProviderHomeProof: sessionDirectoryProof(providerHome),
-			Scope:     "/sys/fs/cgroup/roami-disposable-proof/tmux-spawn-00000000-0000-4000-8000-000000000010.scope",
+			Scope:     "/sys/fs/cgroup/roami-disposable-proof/roami-native-pane-00000000-0000-4000-8000-000000000010.scope",
 			Processes: map[int]string{1073741824: "fixture-token"},
 		}
 		priorSpec := Spec{Key: "agy-exec-prior", Executor: "antigravity", Persistent: true, Directory: workspace.Directory, Model: "gemini-4-neon-high", Permission: "auto", Prompt: "prior prompt"}

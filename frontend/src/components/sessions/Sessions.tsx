@@ -339,7 +339,7 @@ export default function Sessions({ openTerm, closeTerm, activeTerm, embedded }: 
               const connected = s.attached == 1
               const agent = s.agent || agentKinds[s.name] || null
               const waiting = !!needsInput[s.name]
-              // 休眠：机器重启带走了 tmux 那一半，台账还认得它，点开即恢复。
+              // 休眠：机器重启带走了终端进程那一半，台账还认得它，点开即恢复。
               // 它没有进程，所以 attached/agent/待输入这些运行时判断都不适用。
               const dormant = s.state === 'dormant'
               const activeRow = activeTerm === s.name

@@ -8,9 +8,9 @@ import (
 	"testing"
 
 	agentexecution "github.com/ybz21/Roami/internal/agent/execution"
+	runtime "github.com/ybz21/Roami/internal/runtime"
 	sessiondriver "github.com/ybz21/Roami/internal/session/driver"
 	apidriver "github.com/ybz21/Roami/internal/session/driver/api"
-	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 func TestProductionDriverRegistryCatalogAndRouting(t *testing.T) {

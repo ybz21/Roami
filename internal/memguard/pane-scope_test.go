@@ -3,14 +3,13 @@ package memguard
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
 func TestMemoryLimitsRequireAnIsolatedPaneScope(t *testing.T) {
 	const root = "/user.slice/user-1000.slice/user@1000.service/app.slice/"
-	const pane = root + "tmux-spawn-pane.scope"
-	const other = root + "tmux-spawn-other.scope"
+	const pane = root + "roami-native-pane-one.scope"
+	const other = root + "roami-native-pane-other.scope"
 	for _, tc := range []struct {
 		name, scope, controller, parent string
 		allowed                         bool
@@ -43,8 +42,8 @@ func TestMemoryScopeRefusesTheCallingProcess(t *testing.T) {
 }
 
 func TestMemoryLimitsNeverWriteTheControllerScope(t *testing.T) {
-	if !strings.HasPrefix(ScopeOf(os.Getpid()), "tmux-spawn-") || !available() {
-		t.Skip("requires a tmux pane with delegated memory controls")
+	if !isPaneScopeUnit(ScopeOf(os.Getpid())) || !available() {
+		t.Skip("requires a native pane with delegated memory controls")
 	}
 	dir := t.TempDir()
 	marker := filepath.Join(dir, "writes")

@@ -11,6 +11,7 @@ import (
 	"github.com/ybz21/Roami/internal/agent/execution/journal"
 	"github.com/ybz21/Roami/internal/agent/execution/process"
 	"github.com/ybz21/Roami/internal/agent/execution/record"
+	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 )
 
 func TestOriginalSessionClaimRetainsPreStartDiagnostics(t *testing.T) {
@@ -91,32 +92,20 @@ func TestPreparedSessionWaitsForConfirmedWorkspaceWriter(t *testing.T) {
 			ctx := context.Background()
 			s, writer := sessionFixture(t)
 			target := writer
-			target.Name, target.ID, target.TmuxID, target.Pane = "2026-1017-0900-0002", "2026-1017-0900-0002", "$2", "%4"
+			target.Name, target.ID, target.Pane = "2026-1017-0900-0002", "2026-1017-0900-0002", "p-4"
 			root := s.Runtime.DataDir
-			identity := fmt.Sprintf("%s\t%s\t%s\t%s\t%s\t%d\t%s\n", target.Name, target.TmuxID, target.Created, target.Server, target.Pane, target.PID, target.Directory)
-			if err := os.WriteFile(filepath.Join(root, "identity-target"), []byte(identity), 0600); err != nil {
-				t.Fatal(err)
+			stub := stubOf(s)
+			stub.setBinding(target)
+			stub.mu.Lock()
+			stub.onSubmit = func(t sessionbackend.Target, req sessionbackend.SubmitReq) (sessionbackend.SubmitReceipt, error, bool) {
+				_ = os.WriteFile(filepath.Join(root, "prompt"), []byte(req.Payload), 0600)
+				if f, err := os.OpenFile(filepath.Join(root, "submits"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600); err == nil {
+					_, _ = fmt.Fprintf(f, "%s\n", t.PaneID)
+					_ = f.Close()
+				}
+				return sessionbackend.SubmitReceipt{RequestID: req.RequestID, Accepted: true}, nil, true
 			}
-			script := `#!/bin/sh
-root=` + quote(root) + `
-case "$1" in
- list-sessions)
-   test -f "$root/writer-gone" || printf '$1\t1792200000\t2026-1017-0900-0001\twriter\n'
-   printf '$2\t1792200000\t2026-1017-0900-0002\ttarget\n';;
- list-panes|display-message)
-   case "$4" in
-     '=2026-1017-0900-0002'|'%4') cat "$root/identity-target";;
-     *) cat "$root/identity";;
-   esac;;
- load-buffer) cat > "$root/prompt";;
- paste-buffer) printf '%s\n' "$*" >> "$root/submits";;
- send-keys|delete-buffer) exit 0;;
- *) exit 1;;
-esac
-`
-			if err := os.WriteFile(s.Runtime.TmuxBin, []byte(script), 0700); err != nil {
-				t.Fatal(err)
-			}
+			stub.mu.Unlock()
 			seedSession(t, s, writer)
 			original, prompt := startSessionTask(t, s, writer, "prior-writer")
 
@@ -152,7 +141,7 @@ esac
 			writerDir, _ := s.directory(original.Key)
 			switch prior {
 			case "lost-pane":
-				err = os.WriteFile(filepath.Join(root, "writer-gone"), nil, 0600)
+				stub.removeSession(writer.ID)
 			case "unknown-input":
 				var state record.Lifecycle
 				if err := journal.Read(writerPath, &state); err != nil {
@@ -209,7 +198,7 @@ esac
 				}
 			}
 			log, err = os.ReadFile(submits)
-			if err != nil || bytes.Count(log, []byte{'\n'}) != 2 || !bytes.Contains(log, []byte("-t %4")) {
+			if err != nil || bytes.Count(log, []byte{'\n'}) != 2 || !bytes.Contains(log, []byte("p-4")) {
 				t.Fatalf("queued input was missed or duplicated: %q %v", log, err)
 			}
 		})

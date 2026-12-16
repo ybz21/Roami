@@ -67,7 +67,6 @@ type CompletionSource struct {
 type SessionBinding struct {
 	Name                 string         `json:"name"`
 	ID                   string         `json:"id"`
-	TmuxID               string         `json:"tmuxId,omitempty"`
 	NativeProcess        string         `json:"nativeProcessIdentity,omitempty"`
 	Created              string         `json:"created"`
 	Server               string         `json:"server"`
@@ -141,11 +140,7 @@ type SessionEvent struct {
 }
 
 func (binding SessionBinding) ResourceID() string {
-	id := binding.TmuxID
-	if binding.NativeProcess != "" {
-		id = binding.NativeProcess
-	}
-	return agentlifecycle.SessionResourceID(binding.Name, id, binding.Created, binding.Server, binding.Pane)
+	return agentlifecycle.SessionResourceID(binding.Name, binding.NativeProcess, binding.Created, binding.Server, binding.Pane)
 }
 
 func SessionPrompt(dir string, spec Spec) string {

@@ -438,16 +438,13 @@ func TestOpenCodeProviderRecoveryAndPersistentLaunchPlanning(t *testing.T) {
 		ID: "old-oc-plan", Name: "old-oc-plan", PID: 1073741824, ProviderID: resumeID,
 		Directory: workspace.Directory, HostProof: sessionHostProof(), DirectoryProof: sessionDirectoryProof(workspace.Directory),
 		ProviderHome: xdgData, ProviderHomeProof: sessionDirectoryProof(xdgData), ProviderHomeExplicit: &explicit,
-		Scope:     "/sys/fs/cgroup/roami-disposable-proof/tmux-spawn-00000000-0000-4000-8000-000000000001.scope",
+		Scope:     "/sys/fs/cgroup/roami-disposable-proof/roami-native-pane-00000000-0000-4000-8000-000000000001.scope",
 		Processes: map[int]string{1073741824: "fixture-token"},
 	}
 	if !providerStopped(stoppedBinding) {
 		t.Skip("saved scope/proc proof unavailable")
 	}
-	s.Runtime.TmuxBin = filepath.Join(s.Runtime.DataDir, "tmux-missing")
-	if err := os.WriteFile(s.Runtime.TmuxBin, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	s.Backend = newNativeStub(s.Runtime.DataDir)
 	priorSpec := Spec{Key: "oc-plan-prior", Executor: "opencode", Persistent: true, Directory: workspace.Directory, Model: "provider/model-a", Permission: "auto", Prompt: "origin"}
 	priorDir, _ := s.directory(priorSpec.Key)
 	if err := os.MkdirAll(priorDir, 0o700); err != nil {
@@ -650,7 +647,7 @@ func TestOpenCodeServiceRunPersistentInitialAndResumeDispatch(t *testing.T) {
 	for _, mode := range []string{"initial", "resume"} {
 		t.Run(mode, func(t *testing.T) {
 			marker := filepath.Join(t.TempDir(), "opencode-run-marker.json")
-			cmd := exec.Command(os.Args[0], "-test.run=^TestOpenCodePersistentRunHelperProcess$")
+			cmd := persistentHelperCmd(t, "TestOpenCodePersistentRunHelperProcess")
 			cmd.Env = append(os.Environ(),
 				"ROAMI_OPENCODE_PERSISTENT_MODE="+mode,
 				"ROAMI_OPENCODE_EXEC_MARKER="+marker,
@@ -741,7 +738,7 @@ func TestOpenCodePersistentRunHelperProcess(t *testing.T) {
 			ID: "old-oc-session", Name: "old-oc-session", PID: 1073741824, ProviderID: resumeID,
 			Directory: workspace.Directory, HostProof: sessionHostProof(), DirectoryProof: sessionDirectoryProof(workspace.Directory),
 			ProviderHome: xdgData, ProviderHomeProof: sessionDirectoryProof(xdgData), ProviderHomeExplicit: &explicit,
-			Scope:     "/sys/fs/cgroup/roami-disposable-proof/tmux-spawn-00000000-0000-4000-8000-000000000001.scope",
+			Scope:     "/sys/fs/cgroup/roami-disposable-proof/roami-native-pane-00000000-0000-4000-8000-000000000001.scope",
 			Processes: map[int]string{1073741824: "fixture-token"},
 		}
 		priorSpec := Spec{

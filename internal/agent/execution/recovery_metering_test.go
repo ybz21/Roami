@@ -117,7 +117,7 @@ func TestProviderRestorePreservesSelectedMeteringAndRecordsProjectImmediately(t 
 				ID: "exec-missing-" + name, Name: "exec-missing-" + name, PID: 1073741824, ProviderID: fixture.CompletionThread,
 				Directory: workspace.Directory, HostProof: sessionHostProof(), DirectoryProof: sessionDirectoryProof(workspace.Directory),
 				ProviderHome: home, ProviderHomeProof: sessionDirectoryProof(home),
-				Scope:     "/sys/fs/cgroup/roami-disposable-proof/tmux-spawn-00000000-0000-4000-8000-000000000001.scope",
+				Scope:     "/sys/fs/cgroup/roami-disposable-proof/roami-native-pane-00000000-0000-4000-8000-000000000001.scope",
 				Processes: map[int]string{1073741824: "fixture-token"},
 			}
 			if !providerStopped(binding) {

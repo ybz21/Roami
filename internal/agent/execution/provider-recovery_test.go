@@ -192,11 +192,7 @@ func TestResumedCodexCannotAdoptAnotherProviderFromInitialInput(t *testing.T) {
 
 func TestRecoveryClaimCanOnlyAdvanceAfterProvenNoInputAndVanishedTerminal(t *testing.T) {
 	s := testService(t)
-	bin := filepath.Join(t.TempDir(), "tmux")
-	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	s.Runtime.TmuxBin = bin
+	s.Backend = newNativeStub(s.Runtime.DataDir)
 	prior := Spec{Key: "failed-restore", Executor: "codex", Persistent: true, SessionID: "original-session", ResumeFrom: "original", ResumeProvider: fixture.CompletionThread, Prompt: "prior"}
 	next := prior
 	next.Key, next.Prompt = "next-restore", "next"
@@ -261,7 +257,7 @@ func TestRecoverySourceRequiresSameHostProfileAndCompleteOriginalTranscript(t *t
 		t.Fatal(err)
 	}
 	home := t.TempDir()
-	binding := SessionBinding{ID: "old", Name: "old", PID: 1073741824, ProviderID: fixture.CompletionThread, Directory: workspace.Directory, HostProof: sessionHostProof(), DirectoryProof: sessionDirectoryProof(workspace.Directory), ProviderHome: home, ProviderHomeProof: sessionDirectoryProof(home), Scope: "/sys/fs/cgroup/roami-disposable-proof/tmux-spawn-00000000-0000-4000-8000-000000000001.scope", Processes: map[int]string{1073741824: "fixture-token"}}
+	binding := SessionBinding{ID: "old", Name: "old", PID: 1073741824, ProviderID: fixture.CompletionThread, Directory: workspace.Directory, HostProof: sessionHostProof(), DirectoryProof: sessionDirectoryProof(workspace.Directory), ProviderHome: home, ProviderHomeProof: sessionDirectoryProof(home), Scope: "/sys/fs/cgroup/roami-disposable-proof/roami-native-pane-00000000-0000-4000-8000-000000000001.scope", Processes: map[int]string{1073741824: "fixture-token"}}
 	if !providerStopped(binding) {
 		t.Skip("saved scope/proc proof unavailable")
 	}
@@ -379,11 +375,7 @@ func TestProviderRecoveryUsesBoundPreparedContinuation(t *testing.T) {
 
 func TestAutomaticRecoveryMovesOnlyProvenPreinputClaimForEquivalentSource(t *testing.T) {
 	s := testService(t)
-	bin := filepath.Join(t.TempDir(), "tmux")
-	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	s.Runtime.TmuxBin = bin
+	s.Backend = newNativeStub(s.Runtime.DataDir)
 	binding := SessionBinding{ID: "old", Name: "old", Pane: "%1", ProviderID: fixture.CompletionThread, Directory: t.TempDir(), PID: 17, Processes: map[int]string{17: "fixture"}}
 	workspace := Workspace{Directory: binding.Directory}
 	prepared := Spec{Key: "prepared", Executor: "codex", Model: "fixture", Persistent: true}

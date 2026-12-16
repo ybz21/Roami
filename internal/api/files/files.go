@@ -22,7 +22,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/ybz21/Roami/internal/api/respond"
 	"github.com/ybz21/Roami/internal/api/routepath"
-	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
+	runtime "github.com/ybz21/Roami/internal/runtime"
 )
 
 type fileEntry struct {

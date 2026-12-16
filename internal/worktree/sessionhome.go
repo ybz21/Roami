@@ -19,14 +19,13 @@ import (
 type homeRow struct {
 	Home string `json:"home"`
 	Name string `json:"name,omitempty"`
-	// Epoch 是钉下这一行时的 tmux server 代次。名字规则（见 pin）只能在名字取得到
-	// 的时候判换代；epoch 对不上就是直接证据，补住那个洞。
+	// Epoch 保留兼容旧数据的代次标记。
 	Epoch string `json:"epoch,omitempty"`
 }
 
 type homeFile struct {
 	V     int                `json:"v"`
-	Homes map[string]homeRow `json:"homes"` // tmux session_id → 归属
+	Homes map[string]homeRow `json:"homes"` // session_id → 归属
 }
 
 type homeStore struct {
@@ -36,8 +35,7 @@ type homeStore struct {
 	m    map[string]homeRow // session_id → 归属
 	// legacy v1 文件（会话名 → 归属目录）：首次见到同名会话时认领一次，认领完丢弃。
 	legacy map[string]string
-	// pending 建会话时 tmux 还问不出 session_id（极少见）→ 先按名字挂着，
-	// 下次 sighting 转正。绑定不丢是硬要求：钉错/钉丢都会让会话掉出项目。
+	// pending 建会话时先按名字挂着，下次 sighting 转正。
 	pending map[string]string
 }
 
@@ -88,11 +86,7 @@ func (h *homeStore) save() {
 	}
 }
 
-// loadDB / saveDB 是 session_homes 表这一端。
-//
-// 这张表装的是**运行时绑定**：键是 tmux `$N`，pane 一死就收敛，换代即作废。
-// 台账那一半（键是持久会话 id、会话死了也要留）在 sessions.home_dir 里，由 CLI 写
-// ——两边分工不同，别混为一谈。
+// loadDB / saveDB 是 session_homes 表这一端（运行时绑定；持久台账在 sessions.home_dir）。
 func (h *homeStore) loadDB() {
 	rows, err := h.db.Query(`SELECT tmux_id, IFNULL(name,''), home, IFNULL(epoch,'') FROM session_homes`)
 	if err != nil {
@@ -141,12 +135,7 @@ func (h *homeStore) pin(sessID, name, cwd string) string {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	// 同一个 `$N` 上换了会话名 = tmux server 换代后把 `$N` 重新发给了**另一个**会话
-	// （会话名就是持久 id，活着的时候不会变）。这种残行不能继承：不然重启后建的第一个
-	// 会话会拿到上一代某个会话的归属目录，静悄悄归错项目。当作没钉过，重钉一次。
-	//
-	// epoch 是第二道判据，补住名字规则的洞：名字取不到（name==""）时，光看名字
-	// 分不出「同一个会话」和「换代复用」，而 epoch 对不上就是直接证据。
+	// 同一个运行键上换了会话名时重钉，避免误继承旧会话归属。
 	ep := ""
 	if row, ok := h.m[sessID]; ok && sameSession(row, name, ep) {
 		if row.Name == "" && name != "" {
@@ -231,8 +220,7 @@ func (h *homeStore) byName(name string) (string, string) {
 	return "", h.legacy[name]
 }
 
-// reconcile 收敛残行：alive 之外的会话删除（裸 tmux kill-session 绕过 API 也能清干净）。
-// alive 为空（tmux 读失败）时不动——宁可留残行，也不能把活会话的归属抹掉。
+// reconcile 收敛残行：alive 之外的会话删除；alive 为空时不动。
 func (h *homeStore) reconcile(alive map[string]bool) {
 	if len(alive) == 0 {
 		return
@@ -249,28 +237,6 @@ func (h *homeStore) reconcile(alive map[string]bool) {
 	if changed {
 		h.save()
 	}
-}
-
-func (h *homeStore) checkUnobservedLegacyHome(ctx context.Context, path string) error {
-	if !h.db.OK() {
-		return nil
-	}
-	rows, err := h.db.SQL().QueryContext(ctx, `SELECT COALESCE(NULLIF(home_dir,''),initial_cwd,'')
-		FROM sessions WHERE status='live' AND COALESCE(backend,'tmux') IN ('','tmux')`)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var home string
-		if err := rows.Scan(&home); err != nil {
-			return err
-		}
-		if home != "" && underPath(canonical(home), path) {
-			return errf("WORKTREE_SESSIONS_UNKNOWN", "cannot verify that the prior session released this worktree")
-		}
-	}
-	return rows.Err()
 }
 
 // dormantHomes projects only recorded homes because close operations use these annotations.
@@ -293,12 +259,12 @@ func (h *homeStore) dormantHomes(ctx context.Context) []sessionHome {
 
 // ── Service 外部接口 ──────────────────────────────────────
 
-// sessionHome 一个会话的身份三元组：tmux session_id（内部键）+ 名字（对外 handle）+ 归属目录。
+// sessionHome 一个会话的身份三元组：session_id + 名字 + 归属目录。
 type sessionHome struct {
 	ID   string
 	Name string
 	Home string
-	// Dormant 这个会话只存在于台账里：机器重启带走了 tmux 那一半，点开即恢复。
+	// Dormant 这个会话只存在于台账里：宿主重启后保留记录，点开即恢复。
 	// 归属照常算（目录一直记着），但它没有 pane、没有进程。
 	Dormant bool
 }

@@ -12,7 +12,7 @@ import (
 	"github.com/ybz21/Roami/internal/agent/mcode"
 	mcodesession "github.com/ybz21/Roami/internal/agents/mcode"
 	"github.com/ybz21/Roami/internal/cli/spawn"
-	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
+	runtime "github.com/ybz21/Roami/internal/runtime"
 )
 
 type mcodeResidentTUIAdapter struct{}

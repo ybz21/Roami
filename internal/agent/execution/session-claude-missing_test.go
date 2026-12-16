@@ -2,6 +2,7 @@ package agentexecution
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -107,14 +108,9 @@ func TestMissingClaudeRejectionRejectsIncompleteOrForeignEvidence(t *testing.T) 
 			}
 			switch mode {
 			case "live session":
-				script := "#!/bin/sh\n[ \"$1\" = list-sessions ] && printf '$1\\t1792200000\\t" + receipt.Binding.Name + "\\tlabel\\n'\n"
-				if err := os.WriteFile(s.Runtime.TmuxBin, []byte(script), 0700); err != nil {
-					t.Fatal(err)
-				}
+				stubOf(s).setBinding(*receipt.Binding)
 			case "transport error":
-				if err := os.WriteFile(s.Runtime.TmuxBin, []byte("#!/bin/sh\necho permission denied >&2\nexit 1\n"), 0700); err != nil {
-					t.Fatal(err)
-				}
+				stubOf(s).observeErr = errors.New("permission denied")
 			case "live process":
 				receipt.Binding.Processes[os.Getpid()] = process.Token(os.Getpid())
 				state.Binding = *receipt.Binding

@@ -11,12 +11,13 @@ import (
 	"io"
 	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/ybz21/Roami/internal/agent"
 	"github.com/ybz21/Roami/internal/revive"
+	"github.com/ybz21/Roami/internal/runtime"
 	"github.com/ybz21/Roami/internal/session/store"
 	"github.com/ybz21/Roami/internal/storage"
-	"github.com/ybz21/Roami/internal/terminal/tmux"
 	"github.com/ybz21/Roami/internal/terminal/ui"
 )
 
@@ -209,7 +210,7 @@ func restore(rt runtime.Runtime, rest []string, asJSON bool, w io.Writer) error 
 	return nil
 }
 
-// reviveDormant 是**自动**恢复的入口：后端在 attach 一个 tmux 里不存在的会话时调它。
+// reviveDormant 是自动恢复的入口：后端在 attach 一个宿主中不存在的休眠会话时调它。
 // 与 restore 的区别只有一条——只认「机器重启带走的」，显式 kill 掉的不会自己回来。
 func reviveDormant(rt runtime.Runtime, rest []string, asJSON bool, w io.Writer) error {
 	if len(rest) < 1 {
@@ -263,10 +264,7 @@ func linkAgent(rt runtime.Runtime, rest []string, w io.Writer) error {
 	if len(rest) < 2 {
 		return fmt.Errorf("用法：roami session db link-agent <会话> <对话uuid> [类型]")
 	}
-	sess := rt.Resolve(rest[0])
-	if sess == "" {
-		sess = rest[0]
-	}
+	sess := strings.TrimSpace(rest[0])
 	kind := ""
 	if len(rest) >= 3 {
 		if agent.Get(rest[2]) == nil {
@@ -288,10 +286,7 @@ func setHome(rt runtime.Runtime, rest []string, w io.Writer) error {
 	if len(rest) < 2 {
 		return fmt.Errorf("用法：roami session db set-home <会话> <目录>")
 	}
-	sess := rt.Resolve(rest[0])
-	if sess == "" {
-		sess = rest[0] // 会话可能已经没了，台账照记
-	}
+	sess := strings.TrimSpace(rest[0])
 	meta := sessmeta.New(rt.HomeDir)
 	meta.DataDir = rt.DataDir
 	return meta.SetHome(sess, rest[1], "")

@@ -21,6 +21,7 @@ import (
 	"github.com/ybz21/Roami/internal/id"
 	"github.com/ybz21/Roami/internal/memguard"
 	"github.com/ybz21/Roami/internal/revive"
+	roamirt "github.com/ybz21/Roami/internal/runtime"
 	"github.com/ybz21/Roami/internal/server/config"
 	"github.com/ybz21/Roami/internal/session"
 	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
@@ -28,7 +29,6 @@ import (
 	sessionreview "github.com/ybz21/Roami/internal/session/review"
 	sessmeta "github.com/ybz21/Roami/internal/session/store"
 	metadb "github.com/ybz21/Roami/internal/storage"
-	tmuxrt "github.com/ybz21/Roami/internal/terminal/tmux"
 	"github.com/ybz21/Roami/internal/terminal/ttyraw"
 	ui "github.com/ybz21/Roami/internal/terminal/ui"
 )
@@ -36,15 +36,15 @@ import (
 // maybeRunNativeSessionCLI integrates native roami-term sessions into `roami session`:
 //   - `new` and `fork`: create on roami-term on all platforms.
 //   - `ls`: reads the native session roster.
-//   - target commands (`a/attach/sp/kp/nw/lw/kw/capture/send/rename/kill`): auto-route by ID
-//     or unique friendly label to an already-running native host without needing any env var.
+//   - target commands (`a/attach/sp/kp/nw/lw/kw/capture/send/rename/kill/pause/resume/reclaim/compact`):
+//     route by ID or unique friendly label to the running native host.
 func maybeRunNativeSessionCLI(args []string) (bool, int) {
 	if len(args) == 0 {
 		return false, 0
 	}
 	cmd, rest := args[0], args[1:]
 	switch cmd {
-	case "new", "fork", "resolve", "ls", "a", "attach", "window", "pane", "sp", "split", "kp", "nw", "lw", "kw", "capture", "send", "keys", "rename", "kill", "processes", "process-stop":
+	case "new", "fork", "resolve", "ls", "a", "attach", "window", "pane", "sp", "split", "kp", "nw", "lw", "kw", "capture", "send", "keys", "rename", "kill", "processes", "process-stop", "pause", "resume", "reclaim", "compact":
 	default:
 		return false, 0
 	}
@@ -97,7 +97,7 @@ func extractBackendFlag(args []string) (backend string, filtered []string, err e
 		}
 		filtered = append(filtered, arg)
 	}
-	if backend != "" && backend != "native" && backend != "tmux" {
+	if backend != "" && backend != "native" {
 		return "", nil, fmt.Errorf("unknown --backend %q (use native)", backend)
 	}
 	return backend, filtered, nil
@@ -115,10 +115,6 @@ func dispatchNativeSessionCLI(cmd string, args []string, in io.Reader, out, errO
 		return true, 2
 	}
 	creates := cmd == "new" || cmd == "fork"
-	if backendFlag == "tmux" {
-		fmt.Fprintln(errOut, "session commands require the native terminal host (roami-term)")
-		return true, 2
-	}
 	explicitNative := backendFlag == "native" || runtime.GOOS == "windows"
 
 	if creates {
@@ -132,11 +128,8 @@ func dispatchNativeSessionCLI(cmd string, args []string, in io.Reader, out, errO
 
 	paths, err := metadb.ResolvePaths("", "")
 	if err != nil {
-		if creates || explicitNative || cmd == "ls" {
-			fmt.Fprintln(errOut, err)
-			return true, 1
-		}
-		return false, 0
+		fmt.Fprintln(errOut, err)
+		return true, 1
 	}
 	var dormant bool
 	if (cmd == "a" || cmd == "attach") && len(rest) > 0 {
@@ -172,11 +165,18 @@ func dispatchNativeSessionCLI(cmd string, args []string, in io.Reader, out, errO
 		return true, nativeCLIList(cli, paths, rest, backendFlag == "native", out, errOut)
 	}
 	if err != nil {
-		if creates || explicitNative || dormant {
-			fmt.Fprintf(errOut, "native terminal host unavailable: %v\n", err)
+		if errors.Is(err, sessionipc.ErrNoActiveHost) && !creates && !explicitNative && !dormant {
+			if cmd == "pause" || cmd == "resume" {
+				fmt.Fprintln(errOut, "SESSION_TARGET_NOT_FOUND")
+			} else if (cmd == "a" || cmd == "attach") && len(rest) == 0 {
+				fmt.Fprintln(errOut, "没有活跃会话")
+			} else {
+				fmt.Fprintln(errOut, "session not found")
+			}
 			return true, 1
 		}
-		return false, 0
+		fmt.Fprintf(errOut, "native terminal host unavailable: %v\n", err)
+		return true, 1
 	}
 
 	switch cmd {
@@ -204,6 +204,12 @@ func dispatchNativeSessionCLI(cmd string, args []string, in io.Reader, out, errO
 		return nativeCLICloseWindow(cli, rest, out, errOut)
 	case "processes", "process-stop":
 		return nativeCLIProcesses(cli, rest, cmd == "process-stop", out, errOut)
+	case "pause", "resume":
+		return nativeCLIPause(cli, rest, cmd == "pause", out, errOut)
+	case "reclaim":
+		return nativeCLIReclaim(cli, rest, out, errOut)
+	case "compact":
+		return nativeCLICompact(cli, rest, out, errOut)
 	case "capture":
 		return nativeCLICapture(cli, rest, out, errOut)
 	case "send":
@@ -227,7 +233,6 @@ func isReaderTTY(r io.Reader) bool {
 }
 
 // resolveNativeSessionID resolves a session query by exact ID first, then unique friendly label.
-// Returns ErrSessionNotFound when no native session matches so callers can fall back to tmux.
 func resolveNativeSessionID(ctx context.Context, cli sessionbackend.SessionBackend, query string) (string, error) {
 	if query == "" {
 		return "", sessionbackend.ErrSessionNotFound
@@ -368,7 +373,7 @@ func nativeCLICreate(cli nativeTerminalBackend, args []string, in io.Reader, out
 			spec.SessionID = id.New()
 		}
 		var err error
-		rt := tmuxrt.New()
+		rt := roamirt.New()
 		ref, err = rt.CreateNativeSession(ctx, cli, spec)
 		if err != nil {
 			fmt.Fprintln(errOut, err)
@@ -406,7 +411,7 @@ func nativeCLICreate(cli nativeTerminalBackend, args []string, in io.Reader, out
 		_ = json.NewEncoder(out).Encode(payload)
 		return 0
 	}
-	// Match `roami session new` / `tmux new`: attach immediately on an interactive TTY unless -d/--detach.
+	// Attach immediately on an interactive TTY unless -d/--detach.
 	if !detach && isReaderTTY(in) {
 		if err := nativeattach.Attach(context.Background(), cli, cli, nativeattach.AttachOptions{
 			SessionID: ref.SessionID,
@@ -544,7 +549,7 @@ func nativeCLIAttach(cli nativeTerminalBackend, args []string, in io.Reader, out
 			}
 		}
 	}
-	// Support tmux-style `SESSION:WINDOW` shorthand when `--window` is not explicitly given.
+	// Support `SESSION:WINDOW` shorthand when `--window` is not explicitly given.
 	if sessionQuery != "" && windowQuery == "" {
 		if sPart, wPart, ok := strings.Cut(sessionQuery, ":"); ok && sPart != "" && wPart != "" {
 			sessionQuery, windowQuery = sPart, wPart
@@ -567,7 +572,8 @@ func nativeCLIAttach(cli nativeTerminalBackend, args []string, in io.Reader, out
 			}
 		}
 		if len(alive) == 0 {
-			return false, 0
+			fmt.Fprintln(errOut, "没有活跃会话")
+			return true, 1
 		}
 		if len(alive) == 1 {
 			sessionID = alive[0].ID
@@ -608,15 +614,13 @@ func nativeCLIAttach(cli nativeTerminalBackend, args []string, in io.Reader, out
 		id, err := resolveNativeSessionID(ctx, cli, sessionQuery)
 		cancel()
 		if errors.Is(err, sessionbackend.ErrSessionNotFound) {
-			rt := tmuxrt.New()
+			rt := roamirt.New()
 			meta := sessmeta.New(rt.HomeDir)
 			meta.DataDir = rt.DataDir
-			if legacy, _ := rt.ResolveStrict(sessionQuery); legacy.Name != "" {
-				return false, 0
-			}
 			row, lookupErr := meta.ResolveDormant(sessionQuery)
 			if errors.Is(lookupErr, sql.ErrNoRows) {
-				return false, 0
+				fmt.Fprintf(errOut, "session not found: %s\n", sessionQuery)
+				return true, 1
 			}
 			if lookupErr != nil {
 				fmt.Fprintln(errOut, lookupErr)
@@ -719,13 +723,15 @@ func nativeCLIWindow(cli nativeTerminalBackend, args []string, in io.Reader, out
 			}
 		}
 		if sessionQuery == "" {
-			return false, 0
+			fmt.Fprintln(errOut, "usage: roami session window new <session> [name] [-c dir] [--attach]")
+			return true, 2
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		sessionID, err := resolveNativeSessionID(ctx, cli, sessionQuery)
 		if errors.Is(err, sessionbackend.ErrSessionNotFound) {
 			cancel()
-			return false, 0
+			fmt.Fprintf(errOut, "session not found: %s\n", sessionQuery)
+			return true, 1
 		}
 		if err != nil {
 			cancel()
@@ -760,13 +766,15 @@ func nativeCLIWindow(cli nativeTerminalBackend, args []string, in io.Reader, out
 
 	case "select", "switch":
 		if len(rest) < 2 {
-			return false, 0
+			fmt.Fprintln(errOut, "usage: roami session window select <session> <window>")
+			return true, 2
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		sessionID, err := resolveNativeSessionID(ctx, cli, rest[0])
 		if errors.Is(err, sessionbackend.ErrSessionNotFound) {
-			return false, 0
+			fmt.Fprintf(errOut, "session not found: %s\n", rest[0])
+			return true, 1
 		}
 		if err != nil {
 			fmt.Fprintln(errOut, err)
@@ -791,13 +799,15 @@ func nativeCLIWindow(cli nativeTerminalBackend, args []string, in io.Reader, out
 
 	case "kill", "rm", "close":
 		if len(rest) < 1 {
-			return false, 0
+			fmt.Fprintln(errOut, "usage: roami session window kill <session> [window]")
+			return true, 2
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		sessionID, err := resolveNativeSessionID(ctx, cli, rest[0])
 		if errors.Is(err, sessionbackend.ErrSessionNotFound) {
-			return false, 0
+			fmt.Fprintf(errOut, "session not found: %s\n", rest[0])
+			return true, 1
 		}
 		if err != nil {
 			fmt.Fprintln(errOut, err)
@@ -858,13 +868,15 @@ func nativeCLIPane(cli nativeTerminalBackend, args []string, out, errOut io.Writ
 			}
 		}
 		if sessionQuery == "" {
-			return false, 0
+			fmt.Fprintln(errOut, "usage: roami session pane ls <session> [-w window]")
+			return true, 2
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		sessionID, err := resolveNativeSessionID(ctx, cli, sessionQuery)
 		if errors.Is(err, sessionbackend.ErrSessionNotFound) {
-			return false, 0
+			fmt.Fprintf(errOut, "session not found: %s\n", sessionQuery)
+			return true, 1
 		}
 		if err != nil {
 			fmt.Fprintln(errOut, err)
@@ -947,13 +959,15 @@ func nativeCLIPane(cli nativeTerminalBackend, args []string, out, errOut io.Writ
 			}
 		}
 		if sessionQuery == "" {
-			return false, 0
+			fmt.Fprintln(errOut, "usage: roami session pane split <session> [--right|--down] [-w window] [-p pane] [-c dir]")
+			return true, 2
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		sessionID, err := resolveNativeSessionID(ctx, cli, sessionQuery)
 		if errors.Is(err, sessionbackend.ErrSessionNotFound) {
-			return false, 0
+			fmt.Fprintf(errOut, "session not found: %s\n", sessionQuery)
+			return true, 1
 		}
 		if err != nil {
 			fmt.Fprintln(errOut, err)
@@ -1021,13 +1035,15 @@ func nativeCLISplit(cli nativeTerminalBackend, args []string, out, errOut io.Wri
 		}
 	}
 	if sessionQuery == "" {
-		return false, 0
+		fmt.Fprintln(errOut, "usage: roami session split <session> [-h|-v] [-p pane] [-c dir]")
+		return true, 2
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	sessionID, err := resolveNativeSessionID(ctx, cli, sessionQuery)
 	if errors.Is(err, sessionbackend.ErrSessionNotFound) {
-		return false, 0
+		fmt.Fprintf(errOut, "session not found: %s\n", sessionQuery)
+		return true, 1
 	}
 	if err != nil {
 		fmt.Fprintln(errOut, err)
@@ -1073,13 +1089,15 @@ func nativeCLIClosePane(cli nativeTerminalBackend, args []string, out, errOut io
 		}
 	}
 	if sessionQuery == "" {
-		return false, 0
+		fmt.Fprintln(errOut, "usage: roami session kp <session> [pane]")
+		return true, 2
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	sessionID, err := resolveNativeSessionID(ctx, cli, sessionQuery)
 	if errors.Is(err, sessionbackend.ErrSessionNotFound) {
-		return false, 0
+		fmt.Fprintf(errOut, "session not found: %s\n", sessionQuery)
+		return true, 1
 	}
 	if err != nil {
 		fmt.Fprintln(errOut, err)
@@ -1103,7 +1121,8 @@ func nativeCLIClosePane(cli nativeTerminalBackend, args []string, out, errOut io
 
 func nativeCLINewWindow(cli nativeTerminalBackend, args []string, out, errOut io.Writer) (bool, int) {
 	if len(args) < 1 {
-		return false, 0
+		fmt.Fprintln(errOut, "usage: roami session nw <session> [name]")
+		return true, 2
 	}
 	var name string
 	if len(args) > 1 {
@@ -1113,7 +1132,8 @@ func nativeCLINewWindow(cli nativeTerminalBackend, args []string, out, errOut io
 	defer cancel()
 	sessionID, err := resolveNativeSessionID(ctx, cli, args[0])
 	if errors.Is(err, sessionbackend.ErrSessionNotFound) {
-		return false, 0
+		fmt.Fprintf(errOut, "session not found: %s\n", args[0])
+		return true, 1
 	}
 	if err != nil {
 		fmt.Fprintln(errOut, err)
@@ -1130,13 +1150,15 @@ func nativeCLINewWindow(cli nativeTerminalBackend, args []string, out, errOut io
 
 func nativeCLIListWindows(cli nativeTerminalBackend, args []string, out, errOut io.Writer) (bool, int) {
 	if len(args) < 1 {
-		return false, 0
+		fmt.Fprintln(errOut, "usage: roami session lw <session>")
+		return true, 2
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	sessionID, err := resolveNativeSessionID(ctx, cli, args[0])
 	if errors.Is(err, sessionbackend.ErrSessionNotFound) {
-		return false, 0
+		fmt.Fprintf(errOut, "session not found: %s\n", args[0])
+		return true, 1
 	}
 	if err != nil {
 		fmt.Fprintln(errOut, err)
@@ -1166,13 +1188,15 @@ func nativeCLIListWindows(cli nativeTerminalBackend, args []string, out, errOut 
 
 func nativeCLICloseWindow(cli nativeTerminalBackend, args []string, _ io.Writer, errOut io.Writer) (bool, int) {
 	if len(args) < 2 {
-		return false, 0
+		fmt.Fprintln(errOut, "usage: roami session kw <session> <window>")
+		return true, 2
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	sessionID, err := resolveNativeSessionID(ctx, cli, args[0])
 	if errors.Is(err, sessionbackend.ErrSessionNotFound) {
-		return false, 0
+		fmt.Fprintf(errOut, "session not found: %s\n", args[0])
+		return true, 1
 	}
 	if err != nil {
 		fmt.Fprintln(errOut, err)
@@ -1227,13 +1251,15 @@ func nativeCLICapture(cli nativeTerminalBackend, args []string, out, errOut io.W
 		}
 	}
 	if sessionQuery == "" {
-		return false, 0
+		fmt.Fprintln(errOut, "usage: roami session capture <session> [--lines N] [--window W] [--pane P] [--history]")
+		return true, 2
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	sessionID, err := resolveNativeSessionID(ctx, cli, sessionQuery)
 	if errors.Is(err, sessionbackend.ErrSessionNotFound) {
-		return false, 0
+		fmt.Fprintf(errOut, "session not found: %s\n", sessionQuery)
+		return true, 1
 	}
 	if err != nil {
 		fmt.Fprintln(errOut, err)
@@ -1268,7 +1294,8 @@ func nativeCLICapture(cli nativeTerminalBackend, args []string, out, errOut io.W
 
 func nativeCLISend(cli nativeTerminalBackend, args []string, out io.Writer, errOut io.Writer) (bool, int) {
 	if len(args) < 2 {
-		return false, 0
+		fmt.Fprintln(errOut, "usage: roami session send <session> <message>")
+		return true, 2
 	}
 	payload := strings.Join(args[1:], " ")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -1277,9 +1304,10 @@ func nativeCLISend(cli nativeTerminalBackend, args []string, out io.Writer, errO
 		source := strings.TrimSpace(os.Getenv("ROAMI_SESSION"))
 		sourcePane := strings.TrimSpace(os.Getenv("ROAMI_PANE"))
 		if source == "" {
-			return false, 0 // The legacy sender validates its own tmux pane.
+			fmt.Fprintln(errOut, "cannot verify the source review pane")
+			return true, 1
 		}
-		rt := tmuxrt.New()
+		rt := roamirt.New()
 		rt.Context = ctx
 		store := sessionreview.Open(rt)
 		state, err := cli.Observe(ctx, source)
@@ -1304,7 +1332,8 @@ func nativeCLISend(cli nativeTerminalBackend, args []string, out io.Writer, errO
 	}
 	sessionID, err := resolveNativeSessionID(ctx, cli, args[0])
 	if errors.Is(err, sessionbackend.ErrSessionNotFound) {
-		return false, 0
+		fmt.Fprintf(errOut, "session not found: %s\n", args[0])
+		return true, 1
 	}
 	if err != nil {
 		fmt.Fprintln(errOut, err)
@@ -1340,7 +1369,8 @@ func nativeCLIKeys(backend sessionbackend.SessionBackend, args []string, errOut 
 	defer cancel()
 	id, err := resolveNativeSessionID(ctx, backend, args[0])
 	if errors.Is(err, sessionbackend.ErrSessionNotFound) {
-		return false, 0
+		fmt.Fprintf(errOut, "session not found: %s\n", args[0])
+		return true, 1
 	}
 	if err != nil {
 		fmt.Fprintln(errOut, err)
@@ -1364,13 +1394,15 @@ func nativeCLIKeys(backend sessionbackend.SessionBackend, args []string, errOut 
 
 func nativeCLIRename(cli nativeTerminalBackend, args []string, _ io.Writer, errOut io.Writer) (bool, int) {
 	if len(args) < 2 {
-		return false, 0
+		fmt.Fprintln(errOut, "usage: roami session rename <session> <label>")
+		return true, 2
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	sessionID, err := resolveNativeSessionID(ctx, cli, args[0])
 	if errors.Is(err, sessionbackend.ErrSessionNotFound) {
-		return false, 0
+		fmt.Fprintf(errOut, "session not found: %s\n", args[0])
+		return true, 1
 	}
 	if err != nil {
 		fmt.Fprintln(errOut, err)
@@ -1385,13 +1417,15 @@ func nativeCLIRename(cli nativeTerminalBackend, args []string, _ io.Writer, errO
 
 func nativeCLIKill(cli nativeTerminalBackend, paths metadb.Paths, args []string, _ io.Writer, errOut io.Writer) (bool, int) {
 	if len(args) < 1 {
-		return false, 0
+		fmt.Fprintln(errOut, "usage: roami session kill <session>")
+		return true, 2
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	sessionID, err := resolveNativeSessionID(ctx, cli, args[0])
 	if errors.Is(err, sessionbackend.ErrSessionNotFound) {
-		return false, 0
+		fmt.Fprintf(errOut, "session not found: %s\n", args[0])
+		return true, 1
 	}
 	if err != nil {
 		fmt.Fprintln(errOut, err)
@@ -1426,13 +1460,15 @@ func nativeCLIResolve(cli nativeTerminalBackend, args []string, out, errOut io.W
 		}
 	}
 	if token == "" {
-		return false, 0
+		fmt.Fprintln(errOut, "usage: roami session resolve <session> [--strict] [--json]")
+		return true, 2
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	list, err := cli.List(ctx)
 	if err != nil {
-		return false, 0
+		fmt.Fprintln(errOut, err)
+		return true, 1
 	}
 	var exact *sessionbackend.SessionSummary
 	var labelMatches []sessionbackend.SessionSummary
@@ -1462,7 +1498,8 @@ func nativeCLIResolve(cli nativeTerminalBackend, args []string, out, errOut io.W
 		hit = &labelMatches[0]
 	}
 	if hit == nil {
-		return false, 0
+		fmt.Fprintf(errOut, "session not found: %s\n", token)
+		return true, 1
 	}
 	if asJSON {
 		label := hit.Label
@@ -1509,14 +1546,14 @@ func nativeCLIFork(cli nativeTerminalBackend, paths metadb.Paths, args []string,
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
-	rt := tmuxrt.New()
+	rt := roamirt.New()
 	rt.Context = ctx
 	var parentQuery, childLabel string
 	switch len(pos) {
 	case 1:
 		parentQuery = strings.TrimSpace(os.Getenv("ROAMI_SESSION"))
 		if parentQuery == "" {
-			parentQuery = session.CurrentSession(rt)
+			parentQuery = session.CurrentSession()
 		}
 		childLabel = pos[0]
 	case 2:
@@ -1531,13 +1568,7 @@ func nativeCLIFork(cli nativeTerminalBackend, paths metadb.Paths, args []string,
 	}
 	parentID, err := resolveNativeSessionID(ctx, cli, parentQuery)
 	var parentCwd string
-	if errors.Is(err, sessionbackend.ErrSessionNotFound) {
-		row, resolveErr := rt.ResolveStrict(parentQuery)
-		err, parentID = resolveErr, row.Name
-		if err == nil {
-			parentCwd = session.PaneCwd(rt, parentID)
-		}
-	} else if err == nil {
+	if err == nil {
 		var state sessionbackend.SessionState
 		state, err = cli.Observe(ctx, parentID)
 		parentCwd = state.Cwd
@@ -1611,5 +1642,140 @@ func nativeCLIFork(cli nativeTerminalBackend, paths metadb.Paths, args []string,
 		return true, 0
 	}
 	fmt.Fprintln(out, ref.SessionID)
+	return true, 0
+}
+
+func parseSessionTargetAndJSON(args []string) (target string, asJSON bool) {
+	for _, arg := range args {
+		if arg == "--json" {
+			asJSON = true
+			continue
+		}
+		if !strings.HasPrefix(arg, "-") && target == "" {
+			target = arg
+		}
+	}
+	return target, asJSON
+}
+
+func nativeCLIPause(cli sessionbackend.SessionBackend, args []string, pause bool, out, errOut io.Writer) (bool, int) {
+	target, asJSON := parseSessionTargetAndJSON(args)
+	if target == "" {
+		cmd := "resume"
+		if pause {
+			cmd = "pause"
+		}
+		fmt.Fprintf(errOut, "usage: roami session %s <session> [--json]\n", cmd)
+		return true, 2
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	id, err := resolveNativeSessionID(ctx, cli, target)
+	if errors.Is(err, sessionbackend.ErrSessionNotFound) {
+		fmt.Fprintln(errOut, "SESSION_TARGET_NOT_FOUND")
+		return true, 1
+	}
+	if err != nil {
+		if strings.Contains(err.Error(), "多个原生会话匹配") {
+			fmt.Fprintln(errOut, "SESSION_TARGET_AMBIGUOUS")
+		} else {
+			fmt.Fprintln(errOut, err)
+		}
+		return true, 1
+	}
+	state, err := cli.Observe(ctx, id)
+	if err != nil {
+		fmt.Fprintln(errOut, err)
+		return true, 1
+	}
+	rt := roamirt.New()
+	rt.Context = ctx
+	if err := rt.SetPausedNative(ctx, state, pause, "manual"); err != nil {
+		fmt.Fprintln(errOut, err)
+		return true, 1
+	}
+	if asJSON {
+		_ = json.NewEncoder(out).Encode(map[string]bool{"paused": pause})
+		return true, 0
+	}
+	if pause {
+		ui.Ok(out, "已暂停会话 %s", ui.Bold(id))
+	} else {
+		ui.Ok(out, "已继续会话 %s", ui.Bold(id))
+	}
+	return true, 0
+}
+
+func nativeCLIReclaim(cli sessionbackend.SessionBackend, args []string, out, errOut io.Writer) (bool, int) {
+	target, asJSON := parseSessionTargetAndJSON(args)
+	if target == "" {
+		fmt.Fprintln(errOut, "usage: roami session reclaim <session> [--json]")
+		return true, 2
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	id, err := resolveNativeSessionID(ctx, cli, target)
+	if errors.Is(err, sessionbackend.ErrSessionNotFound) {
+		fmt.Fprintf(errOut, "session not found: %s\n", target)
+		return true, 1
+	}
+	if err != nil {
+		fmt.Fprintln(errOut, err)
+		return true, 1
+	}
+	state, err := cli.Observe(ctx, id)
+	if err != nil {
+		fmt.Fprintln(errOut, err)
+		return true, 1
+	}
+	rt := roamirt.New()
+	rt.Context = ctx
+	relief, err := rt.ReclaimNativeSession(state, false)
+	if err != nil {
+		fmt.Fprintln(errOut, err)
+		return true, 1
+	}
+	if asJSON {
+		_ = json.NewEncoder(out).Encode(relief)
+		return true, 0
+	}
+	fmt.Fprintf(out, "%s: %s\n", id, relief.ReclaimStatus)
+	return true, 0
+}
+
+func nativeCLICompact(cli sessionbackend.SessionBackend, args []string, out, errOut io.Writer) (bool, int) {
+	target, asJSON := parseSessionTargetAndJSON(args)
+	if target == "" {
+		fmt.Fprintln(errOut, "usage: roami session compact <session> [--json]")
+		return true, 2
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	id, err := resolveNativeSessionID(ctx, cli, target)
+	if errors.Is(err, sessionbackend.ErrSessionNotFound) {
+		fmt.Fprintf(errOut, "session not found: %s\n", target)
+		return true, 1
+	}
+	if err != nil {
+		fmt.Fprintln(errOut, err)
+		return true, 1
+	}
+	state, err := cli.Observe(ctx, id)
+	if err != nil {
+		fmt.Fprintln(errOut, err)
+		return true, 1
+	}
+	rt := roamirt.New()
+	rt.Context = ctx
+	relief, err := rt.CompactNativeSession(ctx, cli, state, false)
+	if err != nil {
+		fmt.Fprintln(errOut, err)
+		return true, 1
+	}
+	if asJSON {
+		_ = json.NewEncoder(out).Encode(relief)
+		return true, 0
+	}
+	fmt.Fprintf(out, "%s: %s\n", id, relief.CompactStatus)
 	return true, 0
 }

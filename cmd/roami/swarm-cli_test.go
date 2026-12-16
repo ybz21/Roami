@@ -33,7 +33,7 @@ func TestSwarmRootAndSessionHelpAreReadOnly(t *testing.T) {
 		root := filepath.Join(t.TempDir(), "uninitialized")
 		raw, _ := json.Marshal(args)
 		cmd := exec.Command(executable, "-test.run=^TestSwarmCLIChild$")
-		cmd.Env = append(os.Environ(), "ROAMI_SWARM_CLI_TEST_ARGS="+string(raw), "ROAMI_HOME="+root, "ROAMI_DATA="+root, "ROAMI_DATABASE_DIR="+filepath.Join(root, "database"), "ROAMI_BACKUP_DIR="+filepath.Join(root, "backups"), "TMUX_BIN="+filepath.Join(root, "unavailable-tmux"))
+		cmd.Env = append(os.Environ(), "ROAMI_SWARM_CLI_TEST_ARGS="+string(raw), "ROAMI_HOME="+root, "ROAMI_DATA="+root, "ROAMI_DATABASE_DIR="+filepath.Join(root, "database"), "ROAMI_BACKUP_DIR="+filepath.Join(root, "backups"))
 		output, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("%v: %v %s", args, err, output)

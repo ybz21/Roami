@@ -1,4 +1,4 @@
-// detectPrompt 的回归用例。重点是**窄屏**：手机 attach 后 tmux 窗格常只剩 40 多列，
+// detectPrompt 的回归用例。重点是**窄屏**：手机 attach 后终端窗格常只剩 40 多列，
 // Claude 的选项会折成五六行，早期按「行距 ≤3」分组会把每个选项拆成孤岛 → 手机上根本不弹提问框。
 import { describe, it, expect } from 'vitest'
 import { detectPrompt } from './prompt'
@@ -108,7 +108,7 @@ const NUMBERED_COMPOSER = `
  GPT-6-Sol medium · ← for agents · ? for shortcuts
 `
 
-// 窄屏（手机 attach 后 tmux 只剩四十来列）：提问被折成五行，离选项十几行远。
+// 窄屏（手机 attach 后终端只剩四十来列）：提问被折成五行，离选项十几行远。
 const TRUST_NARROW = `
  /tmp/trust-probe-e1
 

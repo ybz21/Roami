@@ -37,7 +37,7 @@ func boolPtrEqual(a, b *bool) bool {
 
 // bindingsMatch verifies all security identity fields between two recorded session bindings.
 func bindingsMatch(a, b record.SessionBinding) bool {
-	if a.Name != b.Name || a.ID != b.ID || a.TmuxID != b.TmuxID || a.NativeProcess != b.NativeProcess ||
+	if a.Name != b.Name || a.ID != b.ID || a.NativeProcess != b.NativeProcess ||
 		a.Created != b.Created || a.Server != b.Server || a.Pane != b.Pane || a.PID <= 0 || a.PID != b.PID ||
 		a.Directory == "" || a.Directory != b.Directory ||
 		a.ProviderID == "" || a.ProviderID != b.ProviderID ||

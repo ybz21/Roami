@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/ybz21/Roami/internal/cli/completion"
 	dbcmd "github.com/ybz21/Roami/internal/cli/db"
@@ -16,9 +17,11 @@ import (
 	plugincmd "github.com/ybz21/Roami/internal/cli/plugin"
 	"github.com/ybz21/Roami/internal/cli/spawn"
 	swarmcommand "github.com/ybz21/Roami/internal/cli/swarm"
+	"github.com/ybz21/Roami/internal/runtime"
 	"github.com/ybz21/Roami/internal/session"
+	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
+	sessionipc "github.com/ybz21/Roami/internal/session/ipc"
 	"github.com/ybz21/Roami/internal/session/store"
-	"github.com/ybz21/Roami/internal/terminal/tmux"
 	"github.com/ybz21/Roami/internal/terminal/ui"
 )
 
@@ -90,87 +93,43 @@ func (a App) Run(args []string) error {
 		fmt.Fprintf(out, "roami session v%s\n", version)
 		return nil
 
-	// ── session management (native) ──
+	// ── session management (roami-term) ──
 	case "ls":
-		if has(rest, "--live") {
-			if !has(rest, "--json") || has(rest, "--tree") {
-				return fmt.Errorf("--live requires --json and cannot be combined with --tree")
-			}
-			return session.ListLiveJSON(a.rt, a.infrastructureSessions(), out)
-		}
 		if has(rest, "--tree") {
 			if has(rest, "--json") {
-				return session.TreeJSON(a.rt, a.meta(), a.infrastructureSessions(), out)
+				return session.TreeJSON(a.meta(), nil, out)
 			}
-			return session.Tree(a.rt, a.meta(), a.infrastructureSessions(), out)
+			return session.Tree(a.meta(), nil, out)
 		}
 		if has(rest, "--json") {
-			return session.ListJSON(a.rt, a.meta(), a.infrastructureSessions(), out)
+			return session.ListJSON(a.meta(), nil, out)
 		}
-		return session.List(a.rt, a.meta(), a.infrastructureSessions(), out)
-	case "new", "fork":
-		return fmt.Errorf("new sessions require the native terminal host (roami-term)")
+		return session.List(a.meta(), nil, out)
+	case "new", "fork", "a", "attach", "d", "detach", "kill", "rename", "processes", "process-stop", "pause", "resume", "reclaim", "compact", "resolve", "send", "keys",
+		"window", "pane", "nw", "lw", "kw", "sp", "split", "kp", "capture":
+		return fmt.Errorf("session %s requires the native terminal host (roami-term)", cmd)
 	case "children":
-		return session.Children(a.rt, a.meta(), rest, out)
+		return session.Children(a.meta(), rest, out)
 	case "parent":
-		return session.ParentCmd(a.rt, a.meta(), rest, out)
-	case "a", "attach":
-		return session.Attach(a.rt, a.meta(), a.infrastructureSessions(), rest, out)
-	case "d", "detach":
-		return session.Detach(a.rt, rest, out)
-	case "kill":
-		return session.KillTree(a.rt, a.meta(), a.infrastructureSessions(), rest, out)
-	case "rename":
-		// 改名 = 改展示名，tmux 会话名(id)不动 → meta 外键/路径全都不用跟着搬。
-		// 但名字本身要**同时**写 tmux 的 @roam_name 和台账的 label：
-		// 前者随会话生死，后者是会话死后唯一还认得出它的东西。
-		_, _, err := session.Rename(a.rt, a.meta(), a.infrastructureSessions(), rest, out)
-		return err
-	case "processes", "process-stop":
-		return session.Processes(a.rt, rest, cmd == "process-stop", out)
-	case "pause", "resume":
-		return session.Pause(a.rt, rest, cmd == "pause", out)
-	case "reclaim", "compact", "memory-status", "memory-setup-script":
-		return session.MemoryRecovery(a.rt, rest, cmd, out)
-	case "resolve": // 把展示名/id/老名字解析成 tmux 会话名（后端与脚本用）
-		return session.Resolve(a.rt, rest, out)
-	case "send":
-		return session.Send(a.rt, a.infrastructureSessions(), rest, out)
-	case "keys":
-		return session.Keys(a.rt, rest, out)
+		return session.ParentCmd(a.meta(), rest, out)
+	case "memory-status", "memory-setup-script":
+		return session.MemoryRecovery(cmd, out)
 
-	// ── windows / panes (native) ──
-	case "window":
-		return session.WindowCmd(a.rt, rest, out)
-	case "pane":
-		return session.PaneCmd(a.rt, rest, out)
-	case "nw":
-		return session.NewWindow(a.rt, rest, out)
-	case "lw":
-		return session.ListWindows(a.rt, rest, out)
-	case "kw":
-		return session.KillWindow(a.rt, rest, out)
-	case "sp", "split":
-		return session.Split(a.rt, rest, out)
-	case "kp":
-		return session.KillPane(a.rt, rest, out)
-
-	// ── native helpers ──
-	case "capture":
-		return session.Capture(a.rt, rest, out)
 	case "status":
 		return a.runStatus(rest)
 
-	// ── env (native) ──
+	// ── env ──
 	case "env":
 		return envelope.Run(a.rt, rest, out)
 	case "info":
+		sessions := a.liveNativeSessionCount()
 		if has(rest, "--json") {
-			return session.InfoJSON(a.rt, version, a.infrastructureSessions(), out)
+			return session.InfoJSON(a.rt, version, sessions, out)
 		}
-		return a.rt.Tmux("info")
+		fmt.Fprintf(out, "roami session v%s (host: roami-term, sessions: %d, data: %s)\n", version, sessions, a.rt.DataDir)
+		return nil
 
-	// ── swarm (status native, rest delegated) ──
+	// ── swarm ──
 	case "swarm":
 		return swarmcommand.Run(a.rt, rest, out)
 
@@ -183,6 +142,28 @@ func (a App) Run(args []string) error {
 	default:
 		return fmt.Errorf("unknown session command %q; use roami session help", cmd)
 	}
+}
+
+func (a App) liveNativeSessionCount() int {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	mgr := sessionipc.NewManager(a.rt.DataDir, "", "")
+	defer mgr.Close()
+	router, err := mgr.ExistingRouter(ctx)
+	if err != nil {
+		return 0
+	}
+	rows, err := router.List(ctx)
+	if err != nil {
+		return 0
+	}
+	count := 0
+	for _, r := range rows {
+		if r.Status == sessionbackend.StatusAlive && !strings.HasPrefix(r.ID, "_ttmux-") {
+			count++
+		}
+	}
+	return count
 }
 
 // ShowHelp runs before storage migration or acquiring an instance lease.
@@ -220,7 +201,7 @@ func ShowHelp(args []string, out io.Writer) bool {
 
 func (a App) runStatus(args []string) error {
 	if len(args) < 1 {
-		_ = session.List(a.rt, a.meta(), a.infrastructureSessions(), a.out)
+		_ = session.List(a.meta(), nil, a.out)
 		fmt.Fprintln(a.out)
 		return group.List(a.rt, nil, a.out)
 	}
@@ -228,17 +209,6 @@ func (a App) runStatus(args []string) error {
 		return group.StatusJSON(a.rt, args[0], a.out)
 	}
 	return group.Status(a.rt, args[0], a.out)
-}
-
-// Infrastructure sessions remain hidden from ordinary session listings.
-func (a App) infrastructureSessions() map[string]bool {
-	set := map[string]bool{}
-	for _, session := range a.rt.Sessions() {
-		if strings.HasPrefix(session, "_ttmux-") {
-			set[session] = true
-		}
-	}
-	return set
 }
 
 func (a App) meta() *sessmeta.Store { return sessmeta.New(a.rt.HomeDir) }

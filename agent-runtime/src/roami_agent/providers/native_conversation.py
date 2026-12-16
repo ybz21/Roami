@@ -62,7 +62,6 @@ class NativeConversation:
         fields = (
             "id",
             "name",
-            "tmuxId",
             "nativeProcessIdentity",
             "created",
             "server",

@@ -97,9 +97,7 @@ func TestSessionObservationDistinguishesUnknownReasons(t *testing.T) {
 				}
 				expected = "EXECUTION_DEADLINE"
 			case "binding-missing":
-				if err := os.Remove(filepath.Join(s.Runtime.DataDir, "identity")); err != nil {
-					t.Fatal(err)
-				}
+				stubOf(s).removeSession(binding.ID)
 				expected = "SESSION_BINDING_UNAVAILABLE"
 			}
 			status, err := s.Status(spec.Key)

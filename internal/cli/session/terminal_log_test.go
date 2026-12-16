@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
+	roamirt "github.com/ybz21/Roami/internal/runtime"
 	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 	metadb "github.com/ybz21/Roami/internal/storage"
-	tmuxrt "github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 func TestPruneTerminalLogsKeepsProtectedSessions(t *testing.T) {
@@ -73,7 +73,7 @@ func TestPruneTerminalLogsKeepsProtectedSessions(t *testing.T) {
 	if err := os.Symlink(protectedFile, link); err != nil {
 		t.Fatal(err)
 	}
-	rt := tmuxrt.Runtime{LogsDir: logs}
+	rt := roamirt.Runtime{LogsDir: logs}
 	ctx := context.Background()
 	cutoff := now.Add(-72 * time.Hour)
 	terminal := terminalLogSessions{err: errors.New("unreachable host")}

@@ -1,14 +1,18 @@
 package group
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 
-	"github.com/ybz21/Roami/internal/terminal/tmux"
+	"github.com/ybz21/Roami/internal/runtime"
+	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 )
 
 type groupInfo struct {
@@ -24,8 +28,6 @@ type groupStatus struct {
 }
 
 type taskInfo struct {
-	// Name 是会话名(= 会话 id)，也是打开终端/发消息的 handle；
-	// Label 是语义名 `<组>-<成员>`，只用于展示。
 	Name     string `json:"name"`
 	Label    string `json:"label,omitempty"`
 	Type     string `json:"type"`
@@ -41,8 +43,8 @@ type collectResult struct {
 }
 
 type collectEntry struct {
-	Task   string `json:"task"`            // 会话名(= id)
-	Label  string `json:"label,omitempty"` // 语义名，展示用
+	Task   string `json:"task"`
+	Label  string `json:"label,omitempty"`
 	Type   string `json:"type"`
 	Prompt string `json:"prompt"`
 	Output string `json:"output"`
@@ -50,6 +52,8 @@ type collectEntry struct {
 
 func ListJSON(rt runtime.Runtime, w io.Writer) error {
 	matches, _ := filepath.Glob(filepath.Join(rt.GroupsDir, "*.group"))
+	_, live, closeHost := liveNativeStates(rt)
+	defer closeHost()
 	var groups []groupInfo
 	for _, f := range matches {
 		name := strings.TrimSuffix(filepath.Base(f), ".group")
@@ -59,7 +63,7 @@ func ListJSON(rt runtime.Runtime, w io.Writer) error {
 		}
 		alive := 0
 		for _, s := range sessions {
-			if rt.HasSession(rt.ResolveAlive(s)) {
+			if st, ok := live[s]; ok && st.Status == sessionbackend.StatusAlive {
 				alive++
 			}
 		}
@@ -80,16 +84,21 @@ func StatusJSON(rt runtime.Runtime, group string, w io.Writer) error {
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": "group not found"})
 		return fmt.Errorf("group not found: %s", group)
 	}
+	backend, live, closeHost := liveNativeStates(rt)
+	defer closeHost()
 	res := groupStatus{Group: group, Tasks: []taskInfo{}}
 	for _, sess := range sessions {
-		sess = rt.ResolveAlive(sess) // 台账存 id；迁移前的老台账存名字
 		item := taskInfo{Name: sess, Label: rt.TaskLabel(sess), Type: rt.TaskType(sess), Status: "exited", Task: rt.TaskDesc(sess)}
-		if rt.HasSession(sess) {
-			item.Process = strings.TrimSpace(must(rt.TmuxOutput("display-message", "-t", "="+sess+":", "-p", "#{pane_current_command}")))
-			dead := strings.TrimSpace(must(rt.TmuxOutput("display-message", "-t", "="+sess+":", "-p", "#{pane_dead}")))
-			if dead == "1" {
+		if st, ok := live[sess]; ok {
+			if st.Status == sessionbackend.StatusExited {
 				item.Status = "done"
-				item.ExitCode = strings.TrimSpace(must(rt.TmuxOutput("display-message", "-t", "="+sess+":", "-p", "#{pane_dead_status}")))
+				if backend != nil {
+					ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+					if obs, err := backend.Observe(ctx, sess); err == nil && obs.ExitCode != nil {
+						item.ExitCode = strconv.Itoa(*obs.ExitCode)
+					}
+					cancel()
+				}
 			} else {
 				item.Status = "running"
 			}
@@ -104,14 +113,15 @@ func CollectJSON(rt runtime.Runtime, group string, w io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("group not found: %s", group)
 	}
+	backend, live, closeHost := liveNativeStates(rt)
+	defer closeHost()
 	res := collectResult{Group: group, Results: []collectEntry{}}
 	for _, sess := range sessions {
-		sess = rt.ResolveAlive(sess)
 		output := ""
 		logPath := filepath.Join(rt.LogsDir, sess+".log")
 		if b, err := os.ReadFile(logPath); err == nil {
 			output = tailString(string(b), 200)
-		} else if out, err := rt.ReadCapture(sess, "200"); err == nil {
+		} else if out, err := captureGroupSession(rt, backend, live, sess, 200); err == nil {
 			output = out
 		}
 		res.Results = append(res.Results, collectEntry{
@@ -131,8 +141,4 @@ func tailString(s string, n int) string {
 		lines = lines[len(lines)-n:]
 	}
 	return strings.Join(lines, "\n")
-}
-
-func must(s string, _ error) string {
-	return s
 }

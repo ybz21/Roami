@@ -118,7 +118,7 @@ func hasGitMarker(dir string) bool {
 	return err == nil
 }
 
-// ProjectsCatalog GET /projects/catalog — fast DB/in-memory project list without git or tmux probes.
+// ProjectsCatalog GET /projects/catalog — fast DB/in-memory project list without git or terminal host probes.
 func (a *Handler) ProjectsCatalog(c *gin.Context) {
 	entries := a.Projects.Entries()
 	list := make([]projectCatalogItem, 0, len(entries))
@@ -415,7 +415,7 @@ preload:
 		// ∧ **从来没有过会话** ∧ 未置顶。用户显式创建（origin=user）的是一等对象，
 		// 永不自动退场。
 		//
-		// 判的是「有没有过」而不是「此刻有没有」：tmux 随机器重启清零，按当下会话数
+		// 判的是「有没有过」而不是「此刻有没有」：终端会话随机器重启清零，按当下会话数
 		// 收敛的话，重启后第一次刷新就把全部发现型项目删干净——项目是台账，不该由
 		// 运行时的生死决定存亡。干过活的项目留着（此刻空着只是没开会话）。
 		if membershipKnown && ownershipKnown && e.Origin != "user" && roamWts == 0 && p.Sessions == 0 && e.LastSessionAt == 0 && !e.Pinned {

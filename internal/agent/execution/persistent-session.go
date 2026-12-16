@@ -16,11 +16,9 @@ import (
 	agentlifecycle "github.com/ybz21/Roami/internal/agent/lifecycle"
 	"github.com/ybz21/Roami/internal/agent/mcode"
 	mcodesession "github.com/ybz21/Roami/internal/agents/mcode"
-	"github.com/ybz21/Roami/internal/application"
 	"github.com/ybz21/Roami/internal/cli/spawn"
 	"github.com/ybz21/Roami/internal/gitcontext"
 	sessionrecovery "github.com/ybz21/Roami/internal/session/recovery"
-	sessmeta "github.com/ybz21/Roami/internal/session/store"
 )
 
 func (s Service) preparePersistentLaunch(ctx context.Context, dir string, spec Spec, adapter ResidentTUIAdapter, binding SessionBinding, workdir string) (spawn.AgentConfig, SessionBinding, string, error) {
@@ -293,14 +291,7 @@ func (s Service) CloseSession(ctx context.Context, key string) (Status, error) {
 		return Status{}, err
 	}
 	if !missing {
-		if binding.NativeProcess != "" {
-			err = s.closeNativeExecution(ctx, binding)
-		} else {
-			meta := sessmeta.New(s.Runtime.HomeDir)
-			meta.DataDir = s.Runtime.DataDir
-			err = application.NewSessions(s.Runtime, meta, nil).Kill(ctx, binding.ID, false)
-		}
-		if err != nil {
+		if err = s.closeNativeExecution(ctx, binding); err != nil {
 			return Status{}, err
 		}
 	}

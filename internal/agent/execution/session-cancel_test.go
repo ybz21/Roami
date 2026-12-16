@@ -1,7 +1,7 @@
 package agentexecution
 
 import (
-	"fmt"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,26 +10,22 @@ import (
 
 	"github.com/ybz21/Roami/internal/agent/execution/journal"
 	"github.com/ybz21/Roami/internal/agent/execution/record"
+	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 )
 
 func cancellationKeyLog(t *testing.T, s Service, fail bool) string {
 	t.Helper()
-	path := s.Runtime.TmuxBin
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	branch := `send-keys) printf '%s\n' "$*" >> "$root/keys"; `
+	keys := filepath.Join(s.Runtime.DataDir, "keys")
+	stub := stubOf(s)
+	stub.mu.Lock()
+	stub.keysFile = keys
 	if fail {
-		branch += `exit 1 ;;`
+		stub.writeErr = errors.New("write failed")
 	} else {
-		branch += `exit 0 ;;`
+		stub.writeErr = nil
 	}
-	content := strings.Replace(string(raw), "send-keys|delete-buffer) exit 0 ;;", branch+"\n delete-buffer) exit 0 ;;", 1)
-	if err = os.WriteFile(path, []byte(content), 0700); err != nil {
-		t.Fatal(err)
-	}
-	return filepath.Join(s.Runtime.DataDir, "keys")
+	stub.mu.Unlock()
+	return keys
 }
 
 func TestSessionCancelInterruptsOnlyOnceAndStillNeedsStopEvidence(t *testing.T) {
@@ -58,7 +54,7 @@ func TestSessionCancelInterruptsOnlyOnceAndStillNeedsStopEvidence(t *testing.T) 
 			}
 			callers.Wait()
 			input, err := os.ReadFile(keys)
-			if err != nil || string(input) != "send-keys -t %3 Escape\n" {
+			if err != nil || string(input) != "p-3 1b\n" {
 				t.Fatalf("interrupt replayed or killed the TUI: %s %v", input, err)
 			}
 			status, err := s.Status(spec.Key)
@@ -102,14 +98,11 @@ func TestSessionCancelNeverInterruptsAnUncertainOrReusedTurn(t *testing.T) {
 			case "other-pane", "other-directory":
 				changed := binding
 				if mode == "other-pane" {
-					changed.Pane = "%99"
+					changed.Pane = "p-99"
 				} else {
 					changed.Directory = t.TempDir()
 				}
-				identity := fmt.Sprintf("%s\t%s\t%s\t%s\t%s\t%d\t%s\n", changed.Name, changed.TmuxID, changed.Created, changed.Server, changed.Pane, changed.PID, changed.Directory)
-				if err := os.WriteFile(filepath.Join(s.Runtime.DataDir, "identity"), []byte(identity), 0600); err != nil {
-					t.Fatal(err)
-				}
+				stubOf(s).setBinding(changed)
 			case "unknown":
 				state.State = "unknown"
 			case "structured":
@@ -143,7 +136,7 @@ func TestSessionCancelDoesNotReplayUnknownInputDelivery(t *testing.T) {
 		}
 	}
 	input, err := os.ReadFile(keys)
-	if err != nil || strings.Count(string(input), "Escape") != 1 {
+	if err != nil || strings.Count(string(input), "1b") != 1 {
 		t.Fatalf("uncertain input replayed: %s %v", input, err)
 	}
 }
@@ -157,19 +150,17 @@ func TestSessionCancelRechecksThePaneBeforeSendingInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	keys := cancellationKeyLog(t, s, false)
-	raw, err := os.ReadFile(s.Runtime.TmuxBin)
-	if err != nil {
-		t.Fatal(err)
+	stub := stubOf(s)
+	calls := 0
+	stub.mu.Lock()
+	stub.onObserve = func(string) (sessionbackend.SessionState, error, bool) {
+		calls++
+		if calls > 1 {
+			return sessionbackend.SessionState{}, errors.New("pane gone"), true
+		}
+		return sessionbackend.SessionState{}, nil, false
 	}
-	branch := `list-panes|display-message)
- count=0; test ! -f "$root/identity-count" || count=$(cat "$root/identity-count")
- count=$((count+1)); printf '%s' "$count" > "$root/identity-count"
- if test "$count" -gt 1; then exit 1; fi
- cat "$root/identity" ;;`
-	script := strings.Replace(string(raw), `list-panes|display-message) cat "$root/identity" ;;`, branch, 1)
-	if err = os.WriteFile(s.Runtime.TmuxBin, []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
+	stub.mu.Unlock()
 	status, err = s.cancelSession(spec.Key, status)
 	if err != nil || status.State != "unknown" || status.ObservationErrorCode != "SESSION_BINDING_UNAVAILABLE" {
 		t.Fatalf("stale identity accepted: %+v %v", status, err)
@@ -212,7 +203,7 @@ func TestSessionCancelAfterDeadlineStillInterruptsBoundTurn(t *testing.T) {
 				}
 			}
 			input, err := os.ReadFile(keys)
-			if err != nil || string(input) != "send-keys -t %3 Escape\n" {
+			if err != nil || string(input) != "p-3 1b\n" {
 				t.Fatalf("overdue interrupt missing or replayed: %s %v", input, err)
 			}
 			status, err := s.Status(spec.Key)

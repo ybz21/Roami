@@ -3,7 +3,6 @@ package sessmeta
 import "database/sql"
 
 const unrestoredSession = `id=? AND status='dead'
-	AND COALESCE(NULLIF(backend,''),'tmux') IN ('native','tmux')
 	AND NOT EXISTS (SELECT 1 FROM sessions r WHERE r.restored_from=sessions.id)`
 
 func (s *Store) DormantCloseStamp(session string) (string, error) {

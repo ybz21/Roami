@@ -2,36 +2,57 @@ package env
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
+	"github.com/ybz21/Roami/internal/runtime"
+	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 )
+
+type stubPushBackend struct {
+	sessionbackend.SessionBackend
+	sessions []string
+	writes   int
+	failFor  string
+}
+
+func (s *stubPushBackend) List(context.Context) ([]sessionbackend.SessionSummary, error) {
+	out := make([]sessionbackend.SessionSummary, 0, len(s.sessions))
+	for _, id := range s.sessions {
+		out = append(out, sessionbackend.SessionSummary{ID: id, Backend: sessionbackend.BackendNative, Status: sessionbackend.StatusAlive})
+	}
+	return out, nil
+}
+
+func (s *stubPushBackend) Submit(_ context.Context, target sessionbackend.Target, req sessionbackend.SubmitReq) (sessionbackend.SubmitReceipt, error) {
+	s.writes++
+	if target.SessionID == s.failFor {
+		return sessionbackend.SubmitReceipt{}, errors.New("submit failed")
+	}
+	return sessionbackend.SubmitReceipt{RequestID: req.RequestID, Accepted: true}, nil
+}
 
 func TestPushPreviewAndReceipt(t *testing.T) {
 	for _, scenario := range []string{"preview", "partial", "empty-env", "empty-sessions"} {
 		t.Run(scenario, func(t *testing.T) {
 			root := t.TempDir()
-			tmux := filepath.Join(root, "tmux")
-			script := "#!/bin/sh\nif [ \"$1\" = list-sessions ]; then\n"
+			backend := &stubPushBackend{failFor: "two"}
 			if scenario != "empty-sessions" {
-				script += "printf 'one\\ntwo\\n'\n"
+				backend.sessions = []string{"one", "two"}
 			}
-			script += "exit 0\nfi\nprintf '%s\\n' called >> '" + filepath.Join(root, "writes") + "'\n[ \"$3\" != '=two' ]\n"
-			if err := os.WriteFile(tmux, []byte(script), 0700); err != nil {
-				t.Fatal(err)
-			}
-			rt := runtime.Runtime{TmuxBin: tmux, EnvFile: filepath.Join(root, "env")}
+			rt := runtime.Runtime{EnvFile: filepath.Join(root, "env")}
 			if scenario != "empty-env" {
 				if err := os.WriteFile(rt.EnvFile, []byte("PRIVATE_VALUE=do-not-expose\n"), 0600); err != nil {
 					t.Fatal(err)
 				}
 			}
 			var output bytes.Buffer
-			if err := PushJSON(rt, &output, scenario == "preview"); err != nil {
+			if err := PushJSONWithBackend(context.Background(), rt, backend, &output, scenario == "preview"); err != nil {
 				t.Fatal(err)
 			}
 			var result pushResult
@@ -59,10 +80,8 @@ func TestPushPreviewAndReceipt(t *testing.T) {
 					t.Fatalf("preview: %+v", result)
 				}
 			}
-			if scenario != "partial" {
-				if _, err := os.Stat(filepath.Join(root, "writes")); !os.IsNotExist(err) {
-					t.Fatal("preview or empty push mutated a session")
-				}
+			if scenario != "partial" && backend.writes != 0 {
+				t.Fatal("preview or empty push mutated a session")
 			}
 		})
 	}

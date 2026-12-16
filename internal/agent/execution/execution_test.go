@@ -3,6 +3,7 @@ package agentexecution
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -12,7 +13,8 @@ import (
 
 	"github.com/ybz21/Roami/internal/agent/execution/journal"
 	"github.com/ybz21/Roami/internal/agent/execution/process"
-	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
+	runtime "github.com/ybz21/Roami/internal/runtime"
+	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 )
 
 func fastTempDir(t *testing.T) string {
@@ -128,14 +130,12 @@ func TestObservationFailureDoesNotClaimAgentStopped(t *testing.T) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := journal.Write(filepath.Join(dir, "receipt.json"), Receipt{State: "launched", Session: "known"}); err != nil {
+	if err := journal.Write(filepath.Join(dir, "receipt.json"), Receipt{State: "launched", Session: executionSessionPrefix + "known"}); err != nil {
 		t.Fatal(err)
 	}
-	tmux := filepath.Join(dir, "tmux")
-	if err := os.WriteFile(tmux, []byte("#!/bin/sh\necho 'permission denied' >&2\nexit 1\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	s.Runtime.TmuxBin = tmux
+	stub := newNativeStub(s.Runtime.DataDir)
+	stub.observeErr = errors.New("permission denied")
+	s.Backend = stub
 	_, err := s.Status("observation")
 	if err == nil || !strings.Contains(err.Error(), "EXECUTION_OBSERVATION_FAILED") {
 		t.Fatalf("must preserve observation uncertainty: %v", err)
@@ -148,24 +148,24 @@ func TestObservationFailureDoesNotClaimAgentStopped(t *testing.T) {
 	}
 }
 
-func TestStatusKeepsDurableCancellationWhenTmuxExitsDuringObservation(t *testing.T) {
+func TestStatusKeepsDurableCancellationWhenHostExitsDuringObservation(t *testing.T) {
 	s := testService(t)
 	dir, _ := s.directory("cancel-race")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := journal.Write(filepath.Join(dir, "receipt.json"), Receipt{State: "launched", Session: "finishing"}); err != nil {
+	if err := journal.Write(filepath.Join(dir, "receipt.json"), Receipt{State: "launched", Session: executionSessionPrefix + "finishing"}); err != nil {
 		t.Fatal(err)
 	}
-	tmux := filepath.Join(dir, "tmux")
-	script := "#!/bin/sh\nprintf '%s' " + quote(`{"state":"cancelled","summary":"","exitCode":-1,"finishedMs":1}`) + " > " + quote(filepath.Join(dir, "result.json")) + "\nexit 1\n"
-	if err := os.WriteFile(tmux, []byte(script), 0700); err != nil {
-		t.Fatal(err)
+	stub := newNativeStub(s.Runtime.DataDir)
+	stub.onObserve = func(string) (sessionbackend.SessionState, error, bool) {
+		_ = os.WriteFile(filepath.Join(dir, "result.json"), []byte(`{"state":"cancelled","summary":"","exitCode":-1,"finishedMs":1}`), 0600)
+		return sessionbackend.SessionState{}, errors.New("host exited"), true
 	}
-	s.Runtime.TmuxBin = tmux
+	s.Backend = stub
 	status, err := s.Status("cancel-race")
 	if err != nil || status.State != "cancelled" || status.Result == nil || status.Result.State != "cancelled" {
-		t.Fatalf("durable cancellation lost during tmux shutdown: %+v, %v", status, err)
+		t.Fatalf("durable cancellation lost during host shutdown: %+v, %v", status, err)
 	}
 }
 

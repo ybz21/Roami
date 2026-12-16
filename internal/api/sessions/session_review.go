@@ -7,9 +7,9 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	runtime "github.com/ybz21/Roami/internal/runtime"
 	sessionreview "github.com/ybz21/Roami/internal/session/review"
 	sessmeta "github.com/ybz21/Roami/internal/session/store"
-	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 var errReviewSessionChanged = errors.New("review session binding changed")

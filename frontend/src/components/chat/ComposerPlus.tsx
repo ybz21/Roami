@@ -32,7 +32,7 @@ const GROUP_LABEL: Record<PlusGroupId, string> = {
   goto: '', // 单独一行的跳转，只靠分隔线断开，不值得再加一行标题
 }
 
-// 按一下之后等画面变的节奏（毫秒，累加约 2s）。按键要过一趟 tmux、TUI 再重画，
+// 按一下之后等画面变的节奏（毫秒，累加约 2s）。按键要过一趟终端宿主、TUI 再重画，
 // 320ms 一刀切太紧：读到的还是旧的那一档，会被误判成「按了没反应」。
 const SETTLE_AT = [200, 250, 350, 500, 700]
 // 一路按过去的上限：轮一圈没遇到目标档就停（bypassPermissions 要配置允许才轮得到）
@@ -46,7 +46,7 @@ export function ComposerPlus({ name, agent, status, uploading, modeTrigger = fal
   status?: AgentStatus
   uploading?: boolean
   onFiles: () => void
-  /** 注入 Shift+Tab（tmux 的 BTab）：跟人在 TUI 里按是同一个动作，两端都认 */
+  /** 注入 Shift+Tab（BTab）：跟人在 TUI 里按是同一个动作，两端都认 */
   onCycleMode: () => void
   /** 发一条斜杠命令（/model /compact /review /goal /approvals），TUI 自己弹选择框 */
   onCommand: (cmd: string) => void

@@ -100,7 +100,7 @@ func DormantLedger(ctx context.Context, db *sql.DB) ([]Row, error) {
 		COALESCE(d.created_at,''), COALESCE(d.initial_cwd,''),
 		COALESCE(d.died_at,''), COALESCE(d.label,''), COALESCE(d.home_dir,''),
 		COALESCE(d.repo_root,''), COALESCE(d.project_id,''), COALESCE(d.agent_session_uuid,''), COALESCE(d.agent_kind,''),
-		COALESCE(NULLIF(d.backend,''),'tmux'), COALESCE(d.host_instance_id,''), COALESCE(d.boot_id,'')
+		COALESCE(NULLIF(d.backend,''),'native'), COALESCE(d.host_instance_id,''), COALESCE(d.boot_id,'')
 		FROM sessions d WHERE `+dormantPredicate+`
 		AND NOT EXISTS (SELECT 1 FROM sessions r WHERE r.restored_from = d.id)
 		ORDER BY COALESCE(d.died_at,d.created_at) DESC, d.id`)
@@ -126,23 +126,15 @@ func DormantLedger(ctx context.Context, db *sql.DB) ([]Row, error) {
 	return candidates, nil
 }
 
-// RecordRevival publishes the new row and absorbs a concurrent SetHome placeholder.
-func (s *Store) RecordRevival(source Row, session, dir, label string, started time.Time) error {
-	tmuxID, epoch := s.nameToID()[session], s.epoch()
-	if tmuxID == "" || epoch == "" {
-		return fmt.Errorf("无法确认恢复会话 %s 的 tmux 标识", session)
-	}
-	return s.recordRevival(source, session, dir, label, started, "tmux", "", tmuxID, epoch)
-}
-
+// RecordNativeRevival publishes the new native row and absorbs a concurrent SetHome placeholder.
 func (s *Store) RecordNativeRevival(source Row, session, dir, label string, started time.Time, host string) error {
 	if host == "" {
 		return fmt.Errorf("无法确认恢复会话 %s 的原生宿主", session)
 	}
-	return s.recordRevival(source, session, dir, label, started, "native", host, "", "")
+	return s.recordRevival(source, session, dir, label, started, "native", host)
 }
 
-func (s *Store) recordRevival(source Row, session, dir, label string, started time.Time, backend, host, tmuxID, epoch string) error {
+func (s *Store) recordRevival(source Row, session, dir, label string, started time.Time, backend, host string) error {
 	db, err := s.db()
 	if err != nil {
 		return err
@@ -159,8 +151,8 @@ func (s *Store) recordRevival(source Row, session, dir, label string, started ti
 	}
 	result, err := db.Exec(`INSERT INTO sessions
 		(id,parent_id,created_by,created_at,last_seen,initial_cwd,home_dir,repo_root,project_id,label,
-		 agent_kind,restored_from,backend,host_instance_id,tmux_id,tmux_epoch)
-		VALUES(?,NULLIF(?,''),'revive',?,?,?,?,?,NULLIF(?,''),?,?,?,?,NULLIF(?,''),NULLIF(?,''),NULLIF(?,''))
+		 agent_kind,restored_from,backend,host_instance_id)
+		VALUES(?,NULLIF(?,''),'revive',?,?,?,?,?,NULLIF(?,''),?,?,?,?,NULLIF(?,''))
 		ON CONFLICT(id) DO UPDATE SET
 			parent_id=COALESCE(NULLIF(sessions.parent_id,''),excluded.parent_id),
 			created_by=excluded.created_by,
@@ -174,21 +166,16 @@ func (s *Store) recordRevival(source Row, session, dir, label string, started ti
 			agent_kind=COALESCE(NULLIF(sessions.agent_kind,''),excluded.agent_kind),
 			restored_from=excluded.restored_from,
 			backend=excluded.backend,
-			host_instance_id=excluded.host_instance_id,
-			tmux_id=excluded.tmux_id,
-			tmux_epoch=excluded.tmux_epoch
+			host_instance_id=excluded.host_instance_id
 		WHERE sessions.created_by='adopt' AND sessions.status='live'
-			AND (COALESCE(NULLIF(sessions.backend,''),'tmux')=excluded.backend
-			     OR (excluded.backend='native' AND COALESCE(sessions.tmux_id,'')=''))
+			AND COALESCE(NULLIF(sessions.backend,''),'native')=excluded.backend
 			AND (COALESCE(sessions.host_instance_id,'')='' OR sessions.host_instance_id=excluded.host_instance_id)
 			AND COALESCE(sessions.initial_cwd,'')=''
 			AND COALESCE(sessions.parent_id,'')=''
 			AND COALESCE(sessions.restored_from,'')=''
-			AND julianday(sessions.created_at)>=julianday(excluded.created_at)
-			AND (COALESCE(sessions.tmux_id,'')='' OR
-				(sessions.tmux_id=excluded.tmux_id AND sessions.tmux_epoch=excluded.tmux_epoch))`,
+			AND julianday(sessions.created_at)>=julianday(excluded.created_at)`,
 		session, parent, createdAt, now, dir, dir, source.RepoRoot, source.ProjectID, label, source.AgentKind,
-		source.Session, backend, host, tmuxID, epoch)
+		source.Session, backend, host)
 	if err != nil {
 		return err
 	}

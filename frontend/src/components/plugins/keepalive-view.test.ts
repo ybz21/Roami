@@ -33,10 +33,10 @@ describe('「安静了」显示哪个数', () => {
     const r = row({ idleSec: 9999, guard: guard({ quietSince: NOW - 120 }) })
     expect(quietSec(r, NOW)).toBe(120)
   })
-  it('没守护的退回 tmux 活动时间（没有指纹可比）', () => {
+  it('没守护的退回终端活动时间（没有指纹可比）', () => {
     expect(quietSec(row({ idleSec: 300 }), NOW)).toBe(300)
   })
-  it('停手的那行也用 tmux 时间：它已经不在巡检里了，quietSince 是老黄历', () => {
+  it('停手的那行也用终端时间：它已经不在巡检里了，quietSince 是老黄历', () => {
     const r = row({ idleSec: 400, guard: guard({ enabled: false, stoppedAt: NOW - 10, quietSince: NOW - 5 }) })
     expect(quietSec(r, NOW)).toBe(400)
   })

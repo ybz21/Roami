@@ -17,8 +17,8 @@ import (
 	"github.com/ybz21/Roami/internal/agent"
 	agentlifecycle "github.com/ybz21/Roami/internal/agent/lifecycle"
 	agentstartup "github.com/ybz21/Roami/internal/agent/startup"
+	runtime "github.com/ybz21/Roami/internal/runtime"
 	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
-	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 type antigravityPane struct {

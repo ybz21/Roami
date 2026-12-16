@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 
 	"github.com/ybz21/Roami/internal/id"
+	"github.com/ybz21/Roami/internal/runtime"
 	"github.com/ybz21/Roami/internal/session/lifecycle"
-	"github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 const MaxRounds = 10

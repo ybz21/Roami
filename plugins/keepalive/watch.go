@@ -13,7 +13,7 @@ import (
 const tickInterval = 30 * time.Second
 
 // staleAfterSec 超过这么久没巡检,面板就该把横幅转黄说「守护循环没在跑」。
-// 取 4 轮:偶尔一轮卡在 tmux 上不该吓唬人,连着四轮不动就是真出事了。
+// 取 4 轮:偶尔一轮卡在终端宿主上不该吓唬人,连着四轮不动就是真出事了。
 const staleAfterSec = int64(tickInterval/time.Second) * 4
 
 // tickCmd 巡检一轮:该催的催、该停手的停手,并顺手清掉已经没了的会话。
@@ -67,8 +67,8 @@ func tickOnce(ctx *sdk.Ctx) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	// tmux 盲态(一个会话都问不到)时什么都不做。把「看不见」当成「全都没了」,
-	// 一轮就能把整张守护表清空——而 tmux 只是重启了一下。
+	// 终端宿主盲态(一个会话都问不到)时什么都不做。把「看不见」当成「全都没了」,
+	// 一轮就能把整张守护表清空——而宿主只是重启了一下。
 	if len(sessions) == 0 {
 		return map[string]any{"guarded": CountEnabled(guards), "sent": []string{}, "blind": true}, nil
 	}

@@ -29,7 +29,7 @@ import json,sys
 assert json.load(open(sys.argv[1]))['label']=='renamed-child'
 PY
 if session_cli keys "$child" -t > "$INSTANCE/bad-key.txt" 2>&1; then
-    echo 'Raw tmux option accepted as key' >&2
+    echo 'Raw option accepted as key' >&2
     exit 1
 fi
 session_cli send "$child" "printf 'ROAMI_CLI_RESTORED\\n'" > /dev/null

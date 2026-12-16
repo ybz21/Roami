@@ -78,7 +78,7 @@ func (a *Handler) loadSessionLedger(names []string) map[string]sessionLedgerRow 
 }
 
 // enrichSessionLedgerJSON attaches persisted lineage (parent/created_by) and canonical
-// project_id across merged tmux, dormant, and native session rows without running git.
+// project_id across dormant and native session rows without running git.
 func (a *Handler) enrichSessionLedgerJSON(raw []byte) []byte {
 	if len(raw) == 0 {
 		return raw
