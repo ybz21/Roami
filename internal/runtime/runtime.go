@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	metadb "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/storage"
 )
 
 type Runtime struct {
@@ -39,7 +39,7 @@ func newRuntime(migrate bool) Runtime {
 	}
 	// 运行时数据默认与主目录同根；可用 ROAM_DATA 覆盖（兼容旧 TTMUX_DATA）。
 	dataDir := envOr("ROAMI_DATA", envOr("ROAM_DATA", envOr("TTMUX_DATA", homeDir)))
-	if paths, e := metadb.ResolvePaths(homeDir, dataDir); e == nil {
+	if paths, e := storage.ResolvePaths(homeDir, dataDir); e == nil {
 		homeDir, dataDir = paths.Home, paths.Data
 	}
 	return Runtime{

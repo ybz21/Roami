@@ -26,7 +26,7 @@ type Env struct {
 func NewEnv(rt runtime.Runtime) Env { return Env{RT: rt} }
 
 func (e Env) metaDBPath() string {
-	p, _ := metadb.ResolvePaths(e.RT.HomeDir, e.RT.DataDir)
+	p, _ := storage.ResolvePaths(e.RT.HomeDir, e.RT.DataDir)
 	return p.MainPath()
 }
 func (e Env) DataDir() string             { return filepath.Join(e.RT.DataDir, "plugins") }
@@ -51,7 +51,7 @@ func (e Env) SockPath() string {
 
 // Store wraps the plugin tables in meta.db.
 type Store struct {
-	db  *metadb.DB
+	db  *storage.DB
 	env Env
 }
 
@@ -65,7 +65,7 @@ func Open(env Env) (*Store, error) {
 	// schema 与迁移都在 internal/metadb 的版本链里（baseline 那一步建的
 	// plugins / plugin_sessions / plugin_findings / plugin_notifications），
 	// 开库即已就位——原先这里那两条「裸 ALTER 忽略错误」也一并收进去了。
-	db, err := metadb.Open(env.RT.HomeDir, metadb.Options{DataDir: env.RT.DataDir, HomeDir: env.RT.HomeDir})
+	db, err := storage.Open(env.RT.HomeDir, storage.Options{DataDir: env.RT.DataDir, HomeDir: env.RT.HomeDir})
 	if err != nil {
 		return nil, err
 	}

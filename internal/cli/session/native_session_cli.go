@@ -28,7 +28,7 @@ import (
 	sessionipc "github.com/ybz21/Roami/internal/session/ipc"
 	sessionreview "github.com/ybz21/Roami/internal/session/review"
 	sessmeta "github.com/ybz21/Roami/internal/session/store"
-	metadb "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/storage"
 	"github.com/ybz21/Roami/internal/terminal/ttyraw"
 	ui "github.com/ybz21/Roami/internal/terminal/ui"
 )
@@ -126,7 +126,7 @@ func dispatchNativeSessionCLI(cmd string, args []string, in io.Reader, out, errO
 		defer release()
 	}
 
-	paths, err := metadb.ResolvePaths("", "")
+	paths, err := storage.ResolvePaths("", "")
 	if err != nil {
 		fmt.Fprintln(errOut, err)
 		return true, 1
@@ -431,7 +431,7 @@ func nativeCLICreate(cli nativeTerminalBackend, args []string, in io.Reader, out
 	return 0
 }
 
-func nativeCLIList(cli *sessionbackend.Router, paths metadb.Paths, args []string, hostRows bool, out, errOut io.Writer) int {
+func nativeCLIList(cli *sessionbackend.Router, paths storage.Paths, args []string, hostRows bool, out, errOut io.Writer) int {
 	var asJSON, tree, liveOnly bool
 	for _, arg := range args {
 		switch strings.ToLower(arg) {
@@ -1415,7 +1415,7 @@ func nativeCLIRename(cli nativeTerminalBackend, args []string, _ io.Writer, errO
 	return true, 0
 }
 
-func nativeCLIKill(cli nativeTerminalBackend, paths metadb.Paths, args []string, _ io.Writer, errOut io.Writer) (bool, int) {
+func nativeCLIKill(cli nativeTerminalBackend, paths storage.Paths, args []string, _ io.Writer, errOut io.Writer) (bool, int) {
 	if len(args) < 1 {
 		fmt.Fprintln(errOut, "usage: roami session kill <session>")
 		return true, 2
@@ -1520,7 +1520,7 @@ func nativeCLIResolve(cli nativeTerminalBackend, args []string, out, errOut io.W
 	return true, 0
 }
 
-func nativeCLIFork(cli nativeTerminalBackend, paths metadb.Paths, args []string, in io.Reader, out, errOut io.Writer) (bool, int) {
+func nativeCLIFork(cli nativeTerminalBackend, paths storage.Paths, args []string, in io.Reader, out, errOut io.Writer) (bool, int) {
 	var pos []string
 	dir, detach, asJSON := "", false, false
 	for i := 0; i < len(args); i++ {

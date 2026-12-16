@@ -6,19 +6,19 @@ import (
 	"encoding/hex"
 	"path/filepath"
 
-	metadb "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/storage"
 )
 
 type Paths struct {
-	Storage    metadb.Paths `json:"storage"`
-	Database   string       `json:"database"`
-	Socket     string       `json:"socket"`
-	Config     string       `json:"config"`
-	InstanceID string       `json:"instanceId"`
+	Storage    storage.Paths `json:"storage"`
+	Database   string        `json:"database"`
+	Socket     string        `json:"socket"`
+	Config     string        `json:"config"`
+	InstanceID string        `json:"instanceId"`
 }
 
 func Resolve(home, data string) (Paths, error) {
-	p, err := metadb.ResolvePaths(home, data)
+	p, err := storage.ResolvePaths(home, data)
 	if err != nil {
 		return Paths{}, err
 	}
@@ -41,6 +41,6 @@ func Resolve(home, data string) (Paths, error) {
 		Config: filepath.Join(p.Home, "agent.toml"), InstanceID: layout.Instance}, nil
 }
 
-func (p Paths) Descriptor(state string) metadb.DatabaseDescriptor {
-	return metadb.DatabaseDescriptor{ID: "agent-runtime", Kind: "agent", Owner: "python-agent", Path: p.Database, State: state}
+func (p Paths) Descriptor(state string) storage.DatabaseDescriptor {
+	return storage.DatabaseDescriptor{ID: "agent-runtime", Kind: "agent", Owner: "python-agent", Path: p.Database, State: state}
 }

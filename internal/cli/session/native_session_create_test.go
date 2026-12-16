@@ -11,7 +11,7 @@ import (
 
 	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 	sessionhost "github.com/ybz21/Roami/internal/session/host"
-	metadb "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/storage"
 )
 
 func TestNativeCLICreateRollsBackUnrecordedSession(t *testing.T) {
@@ -22,7 +22,7 @@ func TestNativeCLICreateRollsBackUnrecordedSession(t *testing.T) {
 	t.Setenv("ROAMI_HOME", root)
 	t.Setenv("ROAMI_DATA", root)
 	t.Setenv("ROAMI_DATABASE_DIR", filepath.Join(root, "database"))
-	db, err := metadb.Open(root, metadb.Options{DataDir: root})
+	db, err := storage.Open(root, storage.Options{DataDir: root})
 	if err != nil {
 		t.Fatal(err)
 	}

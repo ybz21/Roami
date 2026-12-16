@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	metadb "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/storage"
 
 	"github.com/ybz21/Roami/internal/worktree"
 )
@@ -80,7 +80,7 @@ func TestGitFootprintsUpgradesLegacyArchiveWithoutChangingCounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	db.Close()
-	p, _ := metadb.ResolvePaths(dir, dir)
+	p, _ := storage.ResolvePaths(dir, dir)
 	if err := p.MigrateLayout(true); err != nil {
 		t.Fatal(err)
 	}

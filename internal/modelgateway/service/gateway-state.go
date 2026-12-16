@@ -5,17 +5,17 @@ import (
 
 	"github.com/ybz21/Roami/internal/modelgateway/accounting"
 	"github.com/ybz21/Roami/internal/modelgateway/storage"
-	metadb "github.com/ybz21/Roami/internal/storage"
+	corestorage "github.com/ybz21/Roami/internal/storage"
 )
 
 type gatewayState struct {
 	accounting *accounting.Ledger
-	paths      metadb.Paths
-	db         *metadb.DB
+	paths      corestorage.Paths
+	db         *corestorage.DB
 	now        func() time.Time
 }
 
-func openState(paths metadb.Paths) (*gatewayState, error) {
+func openState(paths corestorage.Paths) (*gatewayState, error) {
 	db, err := storage.Open(paths)
 	if err != nil {
 		return nil, err

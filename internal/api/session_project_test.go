@@ -16,7 +16,7 @@ import (
 
 	life "github.com/ybz21/Roami/internal/session/lifecycle"
 
-	metadb "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/storage"
 	"github.com/ybz21/Roami/internal/worktree"
 )
 
@@ -111,11 +111,11 @@ func TestProjectsCatalogAndSessionProjectEnrichment(t *testing.T) {
 func TestLifecycleAcceptResolvesProjectID(t *testing.T) {
 	a, router, _ := projectFacadeFixture(t)
 	home := t.TempDir()
-	db, err := metadb.Open(home, metadb.Options{DataDir: home})
+	db, err := storage.Open(home, storage.Options{DataDir: home})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = metadb.Discard(db.Path()) })
+	t.Cleanup(func() { _ = storage.Discard(db.Path()) })
 	a.Lifecycle = life.New(db, db.Path())
 	projDir := filepath.Join(t.TempDir(), "myrepo")
 	workDir := filepath.Join(projDir, ".worktrees", "feat")

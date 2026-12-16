@@ -13,10 +13,10 @@ import (
 	"github.com/ybz21/Roami/internal/modelgateway/monitor"
 	"github.com/ybz21/Roami/internal/modelplugins"
 	runtime "github.com/ybz21/Roami/internal/runtime"
-	metadb "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/storage"
 )
 
-func Start(paths metadb.Paths, socket string) (func(), error) {
+func Start(paths storage.Paths, socket string) (func(), error) {
 	listener, unlock, err := httpapi.ListenManagement(socket)
 	if err != nil {
 		return nil, err

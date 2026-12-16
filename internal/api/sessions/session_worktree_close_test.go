@@ -23,18 +23,18 @@ import (
 
 	sessionreview "github.com/ybz21/Roami/internal/session/review"
 
-	metadb "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/storage"
 	"github.com/ybz21/Roami/internal/worktree"
 )
 
 func lifecycleAPI(t *testing.T) (*Handler, *gin.Engine) {
 	t.Helper()
 	directory := t.TempDir()
-	db, err := metadb.Open(directory, metadb.Options{HomeDir: directory, DataDir: directory})
+	db, err := storage.Open(directory, storage.Options{HomeDir: directory, DataDir: directory})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = metadb.Discard(db.Path()) })
+	t.Cleanup(func() { _ = storage.Discard(db.Path()) })
 	a := &Handler{State: &State{}, Lifecycle: life.New(db, db.Path())}
 	router := gin.New()
 	router.POST("/operations", a.LifecycleAccept)

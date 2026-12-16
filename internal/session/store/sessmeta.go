@@ -70,10 +70,13 @@ func (r Row) Dir() string {
 
 func New(homeDir string) *Store { return &Store{HomeDir: homeDir, Now: time.Now} }
 
-func (s *Store) path() string { p, _ := metadb.ResolvePaths(s.HomeDir, s.DataDir); return p.MainPath() }
+func (s *Store) path() string {
+	p, _ := storage.ResolvePaths(s.HomeDir, s.DataDir)
+	return p.MainPath()
+}
 
-func (s *Store) db() (*metadb.DB, error) {
-	return metadb.Open(s.HomeDir, metadb.Options{DataDir: s.DataDir, Now: s.Now})
+func (s *Store) db() (*storage.DB, error) {
+	return storage.Open(s.HomeDir, storage.Options{DataDir: s.DataDir, Now: s.Now})
 }
 
 // Put 落一行会话元数据（按持久 id 覆盖）。
@@ -145,7 +148,7 @@ func (s *Store) SetHome(session, home, repoRoot string) error {
 		return err
 	}
 	// Best-effort project_id backfill for CLI-created sessions when the projects table is present.
-	if metadb.HasTable(db.DB, "projects") {
+	if storage.HasTable(db.DB, "projects") {
 		_, _ = db.Exec(`UPDATE sessions
 			SET project_id = COALESCE(
 				(SELECT p.id FROM projects p WHERE ? <> '' AND p.dir = ? LIMIT 1),

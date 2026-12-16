@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/ybz21/Roami/internal/modelgateway/storage"
-	metadb "github.com/ybz21/Roami/internal/storage"
+	corestorage "github.com/ybz21/Roami/internal/storage"
 )
 
 func TestWorkspaceSourceAttributionSurvivesCompaction(t *testing.T) {
@@ -121,28 +121,28 @@ func TestWorkspaceAuditPaginationSearchAndFrozenPrice(t *testing.T) {
 
 func TestDailySourceMigrationPreservesUnattributedHistory(t *testing.T) {
 	root := t.TempDir()
-	paths, err := metadb.ResolvePaths(root, root)
+	paths, err := corestorage.ResolvePaths(root, root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err = paths.Ensure(); err != nil {
 		t.Fatal(err)
 	}
-	old, err := metadb.OpenManaged(paths, metadb.DatabaseDescriptor{ID: "model-gateway", Kind: "model-gateway", Owner: "go-model-gateway", Path: filepath.Join(paths.Database, "models", "gateway.db")}, storage.Migrations()[:5], metadb.Options{})
+	old, err := corestorage.OpenManaged(paths, corestorage.DatabaseDescriptor{ID: "model-gateway", Kind: "model-gateway", Owner: "go-model-gateway", Path: filepath.Join(paths.Database, "models", "gateway.db")}, storage.Migrations()[:5], corestorage.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err = old.Exec(`INSERT INTO gateway_daily_usage VALUES('2026-10-20','UTC','main','fixture','CNY','roami','other',3,12,4,2,100,0,0,0)`); err != nil {
 		t.Fatal(err)
 	}
-	if err = metadb.Discard(old.Path()); err != nil {
+	if err = corestorage.Discard(old.Path()); err != nil {
 		t.Fatal(err)
 	}
 	db, err := storage.Open(paths)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer metadb.Discard(db.Path())
+	defer corestorage.Discard(db.Path())
 	l := New(db, time.Now)
 	l.now = func() time.Time { return time.Date(2026, 10, 29, 0, 0, 0, 0, time.UTC) }
 	result, err := l.WorkspaceUsage(UsageQuery{View: "overview", Days: 30, Page: 1, MissingSource: true})

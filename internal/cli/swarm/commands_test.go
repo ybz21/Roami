@@ -20,7 +20,7 @@ import (
 
 	"github.com/ybz21/Roami/internal/agent/runtime"
 	"github.com/ybz21/Roami/internal/runtime"
-	metadb "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/storage"
 )
 
 const fixtureID = "sw-0123456789abcdef0123456789abcdef"
@@ -35,7 +35,7 @@ func collaborationFixture() snapshot {
 func fixtureRuntime(t *testing.T, handler http.HandlerFunc) runtime.Runtime {
 	t.Helper()
 	root := t.TempDir()
-	paths, err := metadb.ResolvePaths(root, root)
+	paths, err := storage.ResolvePaths(root, root)
 	if err != nil {
 		t.Fatal(err)
 	}

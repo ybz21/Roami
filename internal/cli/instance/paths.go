@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/ybz21/Roami/internal/server/config"
-	metadb "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/storage"
 )
 
 func ParsePaths(args []string) ([]string, error) {
@@ -45,7 +45,7 @@ func ParsePaths(args []string) ([]string, error) {
 }
 
 func Lease() (func(), error) {
-	p, e := metadb.ResolvePaths("", "")
+	p, e := storage.ResolvePaths("", "")
 	if e != nil {
 		return nil, e
 	}
@@ -54,13 +54,13 @@ func Lease() (func(), error) {
 			return nil, e
 		}
 	}
-	if _, e = metadb.Open(p.Home, metadb.Options{HomeDir: p.Home, DataDir: p.Data}); e != nil {
+	if _, e = storage.Open(p.Home, storage.Options{HomeDir: p.Home, DataDir: p.Data}); e != nil {
 		return nil, e
 	}
 	return p.Lock("storage", false)
 }
 func DataDir() string {
-	if p, err := metadb.ResolvePaths(config.Home(), ""); err == nil {
+	if p, err := storage.ResolvePaths(config.Home(), ""); err == nil {
 		return p.Data
 	}
 	return config.Home()

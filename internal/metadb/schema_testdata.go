@@ -2,9 +2,8 @@ package metadb
 
 // TestSchema 是一份**够测试用**的表骨架。
 //
-// schema 的真相源是 ttmux CLI 的 internal/metadb —— 两个 Go module 不能互相 import
-// （见 backend/internal/id 的包注释），所以只能各留一份。生产代码一行 DDL 都不跑，
-// 这份常量只被测试引用；真结构漂了靠 TestSchemaMatchesRealCLI 用真 CLI 对拍抓出来。
+// schema 的真相源是 internal/storage（package storage）中的迁移版本链。
+// 生产代码一行 DDL 都不跑，这份常量只被测试引用；真结构漂了靠 TestSchemaMatchesRealCLI 用真 CLI 对拍抓出来。
 // 导出是为了让别的包（project 等）在测试里摆**同一份**骨架：多摆一份就是第三个会漂开的定义。
 const TestSchema = `
 CREATE TABLE IF NOT EXISTS projects(

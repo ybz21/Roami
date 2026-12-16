@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/ybz21/Roami/internal/id"
-	storage "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/storage"
 )
 
 type Store struct {

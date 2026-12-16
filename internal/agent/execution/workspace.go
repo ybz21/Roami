@@ -8,7 +8,7 @@ import (
 
 	"github.com/ybz21/Roami/internal/metadb"
 	"github.com/ybz21/Roami/internal/project"
-	core "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/storage"
 	"github.com/ybz21/Roami/internal/worktree"
 )
 
@@ -16,7 +16,7 @@ func (s Service) platform(ctx context.Context) (*metadb.DB, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	database, err := core.Open(s.Runtime.HomeDir, core.Options{HomeDir: s.Runtime.HomeDir, DataDir: s.Runtime.DataDir})
+	database, err := storage.Open(s.Runtime.HomeDir, storage.Options{HomeDir: s.Runtime.HomeDir, DataDir: s.Runtime.DataDir})
 	if err != nil {
 		return nil, err
 	}

@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	agentruntime "github.com/ybz21/Roami/internal/agent/runtime"
-	metadb "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/storage"
 )
 
 func TestMCPInstallUsesIndependentPrivateNodeService(t *testing.T) {
@@ -49,7 +49,7 @@ func TestMCPInstallUsesIndependentPrivateNodeService(t *testing.T) {
 	})}
 	defer server.Close()
 	go func() { _ = server.Serve(listener) }()
-	paths := agentruntime.Paths{Socket: filepath.Join(run, "agent-test.sock"), Config: filepath.Join(root, "agent.toml"), Storage: metadb.Paths{Home: root, Data: root, Database: filepath.Join(root, "database"), Backup: filepath.Join(root, "backups")}}
+	paths := agentruntime.Paths{Socket: filepath.Join(run, "agent-test.sock"), Config: filepath.Join(root, "agent.toml"), Storage: storage.Paths{Home: root, Data: root, Database: filepath.Join(root, "database"), Backup: filepath.Join(root, "backups")}}
 	if err = installMCPService(filepath.Join(root, "runtime"), paths, socket); err != nil {
 		t.Fatal(err)
 	}

@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	storage "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/storage"
 )
 
 func fastTempDir(t *testing.T) string {

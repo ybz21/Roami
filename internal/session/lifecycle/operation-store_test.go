@@ -8,13 +8,13 @@ import (
 	"sync/atomic"
 	"testing"
 
-	metadb "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/storage"
 )
 
 func testStore(t *testing.T) *Store {
 	t.Helper()
 	dir := t.TempDir()
-	db, err := metadb.Open(dir, metadb.Options{HomeDir: dir, DataDir: dir})
+	db, err := storage.Open(dir, storage.Options{HomeDir: dir, DataDir: dir})
 	if err != nil {
 		t.Fatal(err)
 	}

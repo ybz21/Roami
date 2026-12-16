@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	agentruntime "github.com/ybz21/Roami/internal/agent/runtime"
-	metadb "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/storage"
 )
 
 func TestNativeSessionModelOptions(t *testing.T) {
@@ -75,7 +75,7 @@ func TestNativeSessionRenameUpdatesAgentRuntime(t *testing.T) {
 	t.Setenv("ROAMI_DATABASE_DIR", filepath.Join(root, "database"))
 	t.Setenv("ROAMI_BACKUP_DIR", filepath.Join(root, "backups"))
 	t.Setenv("ROAMI_CONFIG", filepath.Join(root, "config.yaml"))
-	storagePaths, err := metadb.ResolvePaths("", "")
+	storagePaths, err := storage.ResolvePaths("", "")
 	if err != nil {
 		t.Fatal(err)
 	}

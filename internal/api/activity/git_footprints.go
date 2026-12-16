@@ -5,20 +5,20 @@ import (
 	"database/sql"
 	"time"
 
-	metadb "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/storage"
 	"github.com/ybz21/Roami/internal/worktree"
 )
 
 // GitFootprintStore owns a separate archive; meta.db schema remains CLI-owned.
 type GitFootprintStore struct {
-	managed *metadb.DB
+	managed *storage.DB
 	db      *sql.DB
 	err     error
 }
 
 func NewGitFootprintStore(dataDir string) *GitFootprintStore {
 	s := &GitFootprintStore{}
-	paths, e := metadb.ResolvePaths(dataDir, dataDir)
+	paths, e := storage.ResolvePaths(dataDir, dataDir)
 	if e != nil {
 		s.err = e
 		return s
@@ -26,7 +26,7 @@ func NewGitFootprintStore(dataDir string) *GitFootprintStore {
 	if _, s.err = paths.Ensure(); s.err != nil {
 		return s
 	}
-	s.managed, s.err = metadb.OpenManaged(paths, metadb.DatabaseDescriptor{ID: "git-archive", Kind: "archive", Path: paths.ArchivePath(), Owner: "git-archive"}, []metadb.Step{{Version: 1, Name: "git-archive", SQL: `CREATE TABLE IF NOT EXISTS git_commits (oid TEXT PRIMARY KEY, at INTEGER NOT NULL, repo TEXT NOT NULL DEFAULT '', subject TEXT NOT NULL DEFAULT '')`, Fn: func(tx *sql.Tx, _ metadb.Options) error {
+	s.managed, s.err = storage.OpenManaged(paths, storage.DatabaseDescriptor{ID: "git-archive", Kind: "archive", Path: paths.ArchivePath(), Owner: "git-archive"}, []storage.Step{{Version: 1, Name: "git-archive", SQL: `CREATE TABLE IF NOT EXISTS git_commits (oid TEXT PRIMARY KEY, at INTEGER NOT NULL, repo TEXT NOT NULL DEFAULT '', subject TEXT NOT NULL DEFAULT '')`, Fn: func(tx *sql.Tx, _ storage.Options) error {
 		for _, name := range []string{"repo", "subject"} {
 			if e := archiveColumn(tx, name); e != nil {
 				return e
@@ -34,7 +34,7 @@ func NewGitFootprintStore(dataDir string) *GitFootprintStore {
 		}
 		_, e := tx.Exec(`CREATE INDEX IF NOT EXISTS git_commits_at ON git_commits(at)`)
 		return e
-	}}}, metadb.Options{})
+	}}}, storage.Options{})
 	if s.err == nil {
 		s.db = s.managed.DB
 	}
@@ -43,7 +43,7 @@ func NewGitFootprintStore(dataDir string) *GitFootprintStore {
 }
 
 func archiveColumn(tx *sql.Tx, name string) error {
-	cols, e := metadb.Columns(tx, "git_commits")
+	cols, e := storage.Columns(tx, "git_commits")
 	if e != nil {
 		return e
 	}

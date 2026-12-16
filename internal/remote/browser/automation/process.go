@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	metadb "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/storage"
 )
 
 //go:embed launcher.sh
@@ -45,7 +45,7 @@ func Run(args []string) error {
 		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 		return cmd.Run()
 	}
-	paths, err := metadb.ResolvePaths("", "")
+	paths, err := storage.ResolvePaths("", "")
 	if err != nil {
 		return err
 	}

@@ -19,7 +19,7 @@ import (
 
 	agentruntime "github.com/ybz21/Roami/internal/agent/runtime"
 	"github.com/ybz21/Roami/internal/cli/webclient"
-	metadb "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/storage"
 )
 
 func configureLocalWebFixture(t *testing.T, bind string) string {
@@ -113,7 +113,7 @@ func TestLocalWebClientsUseIPv6HTTPSBeforeCredentials(t *testing.T) {
 	}
 	t.Log("API maps [::] to [::1], discovers server TLS and selects the HTTPS session")
 
-	p, err := metadb.ResolvePaths("", "")
+	p, err := storage.ResolvePaths("", "")
 	if err != nil {
 		t.Fatal(err)
 	}

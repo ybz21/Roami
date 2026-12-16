@@ -9,7 +9,7 @@ import (
 
 	"github.com/ybz21/Roami/internal/metadb"
 	"github.com/ybz21/Roami/internal/session/backend"
-	storage "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/storage"
 )
 
 func TestRegisteredNonGitProjectRepairsIncidentalLauncherHome(t *testing.T) {

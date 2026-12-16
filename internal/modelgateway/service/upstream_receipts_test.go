@@ -15,7 +15,7 @@ import (
 
 	"github.com/ybz21/Roami/internal/modelgateway/protocoltest"
 	"github.com/ybz21/Roami/internal/modelgateway/storage"
-	metadb "github.com/ybz21/Roami/internal/storage"
+	corestorage "github.com/ybz21/Roami/internal/storage"
 )
 
 func TestUpstreamResponseReceiptEndToEnd(t *testing.T) {
@@ -98,7 +98,7 @@ func TestUpstreamResponseReceiptEndToEnd(t *testing.T) {
 
 func TestUpstreamResponseReceiptMigration(t *testing.T) {
 	root := t.TempDir()
-	paths, err := metadb.ResolvePaths(root, root)
+	paths, err := corestorage.ResolvePaths(root, root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestUpstreamResponseReceiptMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	dbPath := filepath.Join(paths.Database, "models", "gateway.db")
-	old, err := metadb.OpenManaged(paths, metadb.DatabaseDescriptor{ID: "model-gateway", Kind: "model-gateway", Owner: "go-model-gateway", Path: dbPath}, storage.Migrations()[:3], metadb.Options{})
+	old, err := corestorage.OpenManaged(paths, corestorage.DatabaseDescriptor{ID: "model-gateway", Kind: "model-gateway", Owner: "go-model-gateway", Path: dbPath}, storage.Migrations()[:3], corestorage.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,14 +114,14 @@ func TestUpstreamResponseReceiptMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = metadb.Discard(dbPath); err != nil {
+	if err = corestorage.Discard(dbPath); err != nil {
 		t.Fatal(err)
 	}
 	l, err := openState(paths)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = metadb.Discard(dbPath) })
+	t.Cleanup(func() { _ = corestorage.Discard(dbPath) })
 	var state, code, request, upstream string
 	var cost *int64
 	var status, upstreamStatus int

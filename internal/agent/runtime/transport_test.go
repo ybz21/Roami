@@ -1,7 +1,7 @@
 package agentruntime
 
 import (
-	metadb "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/storage"
 	"os"
 	"path/filepath"
 	"testing"
@@ -9,7 +9,7 @@ import (
 
 func TestPathsBoundToCatalogInstance(t *testing.T) {
 	home := t.TempDir()
-	p, err := metadb.ResolvePaths(home, home)
+	p, err := storage.ResolvePaths(home, home)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,7 +26,7 @@ func TestPathsBoundToCatalogInstance(t *testing.T) {
 		t.Fatal(err)
 	}
 	other := t.TempDir()
-	p2, err := metadb.ResolvePaths(other, other)
+	p2, err := storage.ResolvePaths(other, other)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +47,7 @@ func TestPathsBoundToCatalogInstance(t *testing.T) {
 
 func TestPathsDoNotDependOnInteractiveRuntimeDirectory(t *testing.T) {
 	home := t.TempDir()
-	p, err := metadb.ResolvePaths(home, home)
+	p, err := storage.ResolvePaths(home, home)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func TestLongHomeUsesSamePrivateShortSocket(t *testing.T) {
 	for range 5 {
 		home = filepath.Join(home, "long-instance-directory")
 	}
-	p, err := metadb.ResolvePaths(home, home)
+	p, err := storage.ResolvePaths(home, home)
 	if err != nil {
 		t.Fatal(err)
 	}

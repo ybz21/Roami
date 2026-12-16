@@ -14,13 +14,13 @@ import (
 	agentruntime "github.com/ybz21/Roami/internal/agent/runtime"
 	"github.com/ybz21/Roami/internal/modelgateway/directory"
 	"github.com/ybz21/Roami/internal/modelgateway/httpapi"
-	metadb "github.com/ybz21/Roami/internal/storage"
+	corestorage "github.com/ybz21/Roami/internal/storage"
 )
 
 func TestClaudeRecoveryUsesSavedFreeModelWithoutWritingProviderSettings(t *testing.T) {
 	root := t.TempDir()
 	service := Session{HomeDir: root, DataDir: root}
-	storage, err := metadb.ResolvePaths(service.HomeDir, service.DataDir)
+	storage, err := corestorage.ResolvePaths(service.HomeDir, service.DataDir)
 	if err != nil {
 		t.Fatal(err)
 	}

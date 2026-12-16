@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	metadb "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/storage"
 )
 
 func openTest(t *testing.T, dir string) *Service {
@@ -22,7 +22,7 @@ func openTest(t *testing.T, dir string) *Service {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = metadb.Discard(s.db.Path()) })
+	t.Cleanup(func() { _ = storage.Discard(s.db.Path()) })
 	return s
 }
 

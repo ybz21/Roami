@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/ybz21/Roami/internal/modelgateway/accounting"
-	metadb "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/storage"
 )
 
 func fastTempDir(t *testing.T) string {
@@ -21,7 +21,7 @@ func fastTempDir(t *testing.T) string {
 func newLedger(t *testing.T) *gatewayState {
 	t.Helper()
 	root := fastTempDir(t)
-	paths, err := metadb.ResolvePaths(root, root)
+	paths, err := storage.ResolvePaths(root, root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +29,7 @@ func newLedger(t *testing.T) *gatewayState {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = metadb.Discard(l.db.Path()) })
+	t.Cleanup(func() { _ = storage.Discard(l.db.Path()) })
 	l.now = func() time.Time { return time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC) }
 	return l
 }

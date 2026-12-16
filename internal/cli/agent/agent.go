@@ -16,7 +16,7 @@ import (
 	"github.com/ybz21/Roami/internal/cli/agent/daemon"
 	clihelp "github.com/ybz21/Roami/internal/cli/help"
 	"github.com/ybz21/Roami/internal/modelgateway"
-	metadb "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/storage"
 )
 
 type Build struct {
@@ -297,11 +297,11 @@ func agentRuntimeDir(explicit string) (string, error) {
 }
 
 func (build Build) initialize(dir string) error {
-	p, err := metadb.ResolvePaths("", "")
+	p, err := storage.ResolvePaths("", "")
 	if err != nil {
 		return err
 	}
-	if _, err = metadb.Open(p.Home, metadb.Options{HomeDir: p.Home, DataDir: p.Data}); err != nil {
+	if _, err = storage.Open(p.Home, storage.Options{HomeDir: p.Home, DataDir: p.Data}); err != nil {
 		return err
 	}
 	paths, err := agentruntime.Resolve("", "")

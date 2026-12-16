@@ -1,5 +1,5 @@
-// Package metadb owns the registered SQLite schemas, connections and migrations.
-package metadb
+// Package storage owns the registered SQLite schemas, connections and migrations.
+package storage
 
 import (
 	"database/sql"

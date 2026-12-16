@@ -18,7 +18,7 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 	"github.com/ybz21/Roami/internal/fsguard"
-	metadb "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/storage"
 )
 
 var generationKeys = []string{"temperature", "top_p", "max_tokens", "reasoning_effort"}
@@ -50,7 +50,7 @@ type nodeModelConfiguration struct {
 
 func invalidNodeRoute() error { return errors.New("MODEL_GATEWAY_CONFIGURATION_INVALID") }
 
-func Read(paths metadb.Paths, role string) (Route, error) {
+func Read(paths storage.Paths, role string) (Route, error) {
 	if paths.Home == "" || paths.Data == "" {
 		return Route{}, invalidNodeRoute()
 	}

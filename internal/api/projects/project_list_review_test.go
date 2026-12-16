@@ -20,7 +20,7 @@ import (
 	"github.com/ybz21/Roami/internal/project"
 	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 
-	storage "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/storage"
 	"github.com/ybz21/Roami/internal/worktree"
 )
 
