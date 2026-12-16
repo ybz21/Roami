@@ -641,6 +641,33 @@ import (
             ],
         )
 
+    def test_blocks_api_importing_session_root_but_allows_subpackages(self):
+        self.write(
+            "internal/api/routes.go",
+            f'package api\nimport "{GO_MODULE}/internal/session"\n',
+        )
+        self.write(
+            "internal/api/sessions/session_processes.go",
+            f"""package sessions
+import (
+    "{GO_MODULE}/internal/application"
+    "{GO_MODULE}/internal/session"
+    "{GO_MODULE}/internal/session/backend"
+    "{GO_MODULE}/internal/session/lifecycle"
+    "{GO_MODULE}/internal/session/store"
+)
+""",
+        )
+        result = self.audit()
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(
+            result.stderr.splitlines(),
+            [
+                f"internal/api/routes.go:2: internal/api cannot import {GO_MODULE}/internal/session",
+                f"internal/api/sessions/session_processes.go:4: internal/api/sessions cannot import {GO_MODULE}/internal/session",
+            ],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -3,12 +3,12 @@ package projects
 
 import (
 	"context"
+	"database/sql"
 	"time"
 
 	"github.com/ybz21/Roami/internal/api/conversations"
 	"github.com/ybz21/Roami/internal/api/race"
 	"github.com/ybz21/Roami/internal/api/sessions"
-	"github.com/ybz21/Roami/internal/metadb"
 	"github.com/ybz21/Roami/internal/okr"
 	"github.com/ybz21/Roami/internal/project"
 	"github.com/ybz21/Roami/internal/search"
@@ -39,9 +39,17 @@ type Handler struct {
 	repoWaitTimeout time.Duration // optional; defaults to 5s when <= 0
 }
 
+// LegacyMetaReader exposes only read-only metadata queries needed to inspect archived legacy swarms.
+type LegacyMetaReader interface {
+	OK() bool
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+	DBPath() string
+}
+
 type OKRHandler struct {
 	CLI        contextualCommand
-	Meta       *metadb.DB
+	Meta       LegacyMetaReader
 	ProjectOKR *okr.Store
 	Projects   *project.Store
 	GitHub     okr.GitHub

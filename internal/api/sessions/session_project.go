@@ -3,16 +3,9 @@ package sessions
 import (
 	"encoding/json"
 	"strings"
-	"time"
-)
 
-type sessionLedgerRow struct {
-	Parent    string
-	CreatedBy string
-	Home      string
-	RepoRoot  string
-	ProjectID string
-}
+	"github.com/ybz21/Roami/internal/application"
+)
 
 func (a *Handler) resolveSessionProjectID(explicitID, dir, repoRoot string) string {
 	if a.Projects == nil {
@@ -29,52 +22,27 @@ func (a *Handler) resolveSessionProjectID(explicitID, dir, repoRoot string) stri
 	return ""
 }
 
-// persistSessionProject backfills project_id onto an existing session ledger row without creating stub rows on read paths.
+// PersistSessionProject backfills project_id onto an existing session ledger row without creating stub rows on read paths.
 func (a *Handler) PersistSessionProject(session, projectID string) {
-	if session == "" || projectID == "" || a.Meta == nil || !a.Meta.OK() {
+	if a.Ledger == nil {
 		return
 	}
-	_, _ = a.Meta.Exec(`UPDATE sessions SET project_id=? WHERE id=? AND IFNULL(project_id,'')<>?`,
-		projectID, session, projectID)
+	a.Ledger.PersistSessionProject(session, projectID)
 }
 
 // recordSessionProject persists project_id on explicit session creation, creating the row if needed.
 func (a *Handler) recordSessionProject(session, projectID string) {
-	if session == "" || projectID == "" || a.Meta == nil || !a.Meta.OK() {
+	if a.Ledger == nil {
 		return
 	}
-	_, _ = a.Meta.Exec(`INSERT INTO sessions(id,created_by,created_at,project_id)
-		VALUES(?,'adopt',?,?)
-		ON CONFLICT(id) DO UPDATE SET project_id=excluded.project_id
-		WHERE IFNULL(sessions.project_id,'')<>excluded.project_id`,
-		session, time.Now().Format(time.RFC3339), projectID)
+	a.Ledger.RecordSessionProject(session, projectID)
 }
 
-func (a *Handler) loadSessionLedger(names []string) map[string]sessionLedgerRow {
-	if len(names) == 0 || a.Meta == nil || !a.Meta.OK() {
+func (a *Handler) loadSessionLedger(names []string) map[string]application.SessionLedgerRow {
+	if a.Ledger == nil {
 		return nil
 	}
-	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(names)), ",")
-	args := make([]any, len(names))
-	for i, n := range names {
-		args[i] = n
-	}
-	rows, err := a.Meta.Query(`SELECT id, IFNULL(parent_id,''), IFNULL(created_by,''),
-		COALESCE(NULLIF(home_dir,''), initial_cwd, ''), IFNULL(repo_root,''), IFNULL(project_id,'')
-		FROM sessions WHERE id IN (`+placeholders+`)`, args...)
-	if err != nil {
-		return nil
-	}
-	defer rows.Close()
-	out := make(map[string]sessionLedgerRow, len(names))
-	for rows.Next() {
-		var id string
-		var r sessionLedgerRow
-		if rows.Scan(&id, &r.Parent, &r.CreatedBy, &r.Home, &r.RepoRoot, &r.ProjectID) == nil && id != "" {
-			out[id] = r
-		}
-	}
-	return out
+	return a.Ledger.LoadSessionLedger(names)
 }
 
 // enrichSessionLedgerJSON attaches persisted lineage (parent/created_by) and canonical

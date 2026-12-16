@@ -99,7 +99,7 @@ func (a *OKRHandler) ProjectOKRLegacySwarm(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"data": nil})
 		return
 	}
-	if !a.Meta.OK() {
+	if a.Meta == nil || !a.Meta.OK() {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "OKR_HISTORY_UNAVAILABLE"})
 		return
 	}
@@ -108,7 +108,7 @@ func (a *OKRHandler) ProjectOKRLegacySwarm(c *gin.Context) {
 	defer cancel()
 	var history legacySwarmHistory
 	var dir string
-	err = a.Meta.SQL().QueryRowContext(ctx, `SELECT id,IFNULL(name,''),IFNULL(goal,''),IFNULL(status,''),IFNULL(dir,'') FROM swarms WHERE id=? OR name=? ORDER BY (id=?) DESC,id LIMIT 1`, config.Swarm, config.Swarm, config.Swarm).Scan(&history.ID, &history.Name, &history.Goal, &history.Status, &dir)
+	err = a.Meta.QueryRowContext(ctx, `SELECT id,IFNULL(name,''),IFNULL(goal,''),IFNULL(status,''),IFNULL(dir,'') FROM swarms WHERE id=? OR name=? ORDER BY (id=?) DESC,id LIMIT 1`, config.Swarm, config.Swarm, config.Swarm).Scan(&history.ID, &history.Name, &history.Goal, &history.Status, &dir)
 	if errors.Is(err, sql.ErrNoRows) {
 		c.JSON(http.StatusOK, gin.H{"data": nil})
 		return
@@ -128,16 +128,16 @@ func (a *OKRHandler) ProjectOKRLegacySwarm(c *gin.Context) {
 	history.Posts = []legacySwarmPost{}
 	history.Truncated = map[string]bool{"members": false, "tasks": false, "posts": false}
 	history.UnavailableSources = []string{}
-	if err := readLegacyMembers(ctx, a.Meta.SQL(), "swarm_members", history.ID, &history); err != nil {
+	if err := readLegacyMembers(ctx, a.Meta, "swarm_members", history.ID, &history); err != nil {
 		okrError(c, err)
 		return
 	}
-	if err := readLegacyTasks(ctx, a.Meta.SQL(), "swarm_cards", history.ID, &history); err != nil {
+	if err := readLegacyTasks(ctx, a.Meta, "swarm_cards", history.ID, &history); err != nil {
 		okrError(c, err)
 		return
 	}
 	// The migrated core ledger owns members/cards; legacy group databases retain posts.
-	fallback, err := readLegacyGroup(ctx, a.Meta.Info().Path, history.ID)
+	fallback, err := readLegacyGroup(ctx, a.Meta.DBPath(), history.ID)
 	if err != nil {
 		history.UnavailableSources = append(history.UnavailableSources, "posts")
 	} else {
@@ -158,7 +158,11 @@ func (a *OKRHandler) ProjectOKRLegacySwarm(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"data": history})
 }
 
-func legacyColumns(ctx context.Context, db *sql.DB, table string) (map[string]bool, error) {
+type sqlQuerier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+func legacyColumns(ctx context.Context, db sqlQuerier, table string) (map[string]bool, error) {
 	rows, err := db.QueryContext(ctx, "PRAGMA table_info("+table+")")
 	if err != nil {
 		return nil, err
@@ -198,7 +202,7 @@ func legacySelect(columns map[string]bool, names []string, numeric map[string]bo
 	return strings.Join(expressions, ",")
 }
 
-func readLegacyMembers(ctx context.Context, db *sql.DB, table, swarmID string, h *legacySwarmHistory) error {
+func readLegacyMembers(ctx context.Context, db sqlQuerier, table, swarmID string, h *legacySwarmHistory) error {
 	columns, err := legacyColumns(ctx, db, table)
 	if err != nil {
 		return err
@@ -235,7 +239,7 @@ func readLegacyMembers(ctx context.Context, db *sql.DB, table, swarmID string, h
 	return rows.Err()
 }
 
-func readLegacyTasks(ctx context.Context, db *sql.DB, table, swarmID string, h *legacySwarmHistory) error {
+func readLegacyTasks(ctx context.Context, db sqlQuerier, table, swarmID string, h *legacySwarmHistory) error {
 	columns, err := legacyColumns(ctx, db, table)
 	if err != nil {
 		return err

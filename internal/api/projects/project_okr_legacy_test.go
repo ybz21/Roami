@@ -10,12 +10,13 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/ybz21/Roami/internal/metadb"
 	"github.com/ybz21/Roami/internal/okr"
 )
 
-func legacyHistoryFixture(t *testing.T) (*OKRHandler, string, string, *sql.DB) {
+func legacyHistoryFixture(t *testing.T) (*OKRHandler, string, string, *sql.DB, *metadb.DB) {
 	t.Helper()
-	a, _, id := projectOKRFixture(t)
+	a, _, id, meta := projectOKRFixtureWithMeta(t)
 	dir, _ := a.Projects.Dir(id)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
@@ -43,16 +44,16 @@ func legacyHistoryFixture(t *testing.T) (*OKRHandler, string, string, *sql.DB) {
 			return result
 		})
 	}
-	if _, err := a.Meta.Exec(`INSERT INTO swarms(id,name,goal,status,dir) VALUES('legacy-1','old-group','Preserved work','running',?)`, dir); err != nil {
+	if _, err := meta.Exec(`INSERT INTO swarms(id,name,goal,status,dir) VALUES('legacy-1','old-group','Preserved work','running',?)`, dir); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.Meta.Exec(`INSERT INTO swarm_members(swarm_id,name,task,done,kind,role) VALUES('legacy-1','writer','Claimed draft',1,'codex','member')`); err != nil {
+	if _, err := meta.Exec(`INSERT INTO swarm_members(swarm_id,name,task,done,kind,role) VALUES('legacy-1','writer','Claimed draft',1,'codex','member')`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.Meta.Exec(`INSERT INTO swarm_cards(swarm_id,id,title,descr,col) VALUES('legacy-1','task-1','Claimed publication','Needs receipts','done')`); err != nil {
+	if _, err := meta.Exec(`INSERT INTO swarm_cards(swarm_id,id,title,descr,col) VALUES('legacy-1','task-1','Claimed publication','Needs receipts','done')`); err != nil {
 		t.Fatal(err)
 	}
-	groupPath := filepath.Join(filepath.Dir(a.Meta.Info().Path), "swarms", "legacy-1", "swarm.db")
+	groupPath := filepath.Join(filepath.Dir(meta.Info().Path), "swarms", "legacy-1", "swarm.db")
 	if err := os.MkdirAll(filepath.Dir(groupPath), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +67,7 @@ func legacyHistoryFixture(t *testing.T) (*OKRHandler, string, string, *sql.DB) {
 			t.Fatal(err)
 		}
 	}
-	return a, id, groupPath, group
+	return a, id, groupPath, group, meta
 }
 
 func requestLegacyHistory(t *testing.T, a *OKRHandler, id string) *legacySwarmHistory {
@@ -85,7 +86,7 @@ func requestLegacyHistory(t *testing.T, a *OKRHandler, id string) *legacySwarmHi
 
 func TestProjectOKRLegacyHistoryUsesBoundReadOnlyArchiveAndWAL(t *testing.T) {
 	t.Parallel()
-	a, id, path, _ := legacyHistoryFixture(t)
+	a, id, path, _, _ := legacyHistoryFixture(t)
 	beforeDB, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -118,15 +119,15 @@ func TestProjectOKRLegacyHistoryUsesBoundReadOnlyArchiveAndWAL(t *testing.T) {
 
 func TestProjectOKRLegacyHistoryRefusesCrossProjectAndSymlinkSources(t *testing.T) {
 	t.Parallel()
-	a, id, path, _ := legacyHistoryFixture(t)
-	if _, err := a.Meta.Exec(`UPDATE swarms SET dir=? WHERE id='legacy-1'`, t.TempDir()); err != nil {
+	a, id, path, _, meta := legacyHistoryFixture(t)
+	if _, err := meta.Exec(`UPDATE swarms SET dir=? WHERE id='legacy-1'`, t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
 	if history := requestLegacyHistory(t, a, id); history != nil {
 		t.Fatal("cross-project legacy group exposed", history)
 	}
 	dir, _ := a.Projects.Dir(id)
-	if _, err := a.Meta.Exec(`UPDATE swarms SET dir=? WHERE id='legacy-1'`, dir); err != nil {
+	if _, err := meta.Exec(`UPDATE swarms SET dir=? WHERE id='legacy-1'`, dir); err != nil {
 		t.Fatal(err)
 	}
 	outside := filepath.Join(t.TempDir(), "foreign.db")
@@ -143,15 +144,15 @@ func TestProjectOKRLegacyHistoryRefusesCrossProjectAndSymlinkSources(t *testing.
 	if history == nil || len(history.Members) != 1 || len(history.Posts) != 0 || !strings.Contains(strings.Join(history.UnavailableSources, ","), "posts") {
 		t.Fatal(history)
 	}
-	if _, err := readLegacyGroup(context.Background(), a.Meta.Info().Path, "../escape"); err == nil {
+	if _, err := readLegacyGroup(context.Background(), meta.Info().Path, "../escape"); err == nil {
 		t.Fatal("unsafe source identifier accepted")
 	}
 	for _, table := range []string{"swarm_members", "swarm_cards"} {
-		if _, err := a.Meta.Exec("DELETE FROM " + table + " WHERE swarm_id='legacy-1'"); err != nil {
+		if _, err := meta.Exec("DELETE FROM " + table + " WHERE swarm_id='legacy-1'"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := a.Meta.Exec(`UPDATE swarms SET id='../escape' WHERE id='legacy-1'`); err != nil {
+	if _, err := meta.Exec(`UPDATE swarms SET id='../escape' WHERE id='legacy-1'`); err != nil {
 		t.Fatal(err)
 	}
 	if history := requestLegacyHistory(t, a, id); history != nil {
@@ -162,11 +163,11 @@ func TestProjectOKRLegacyHistoryRefusesCrossProjectAndSymlinkSources(t *testing.
 
 func TestProjectOKRLegacyHistoryFallbackColumnsAndLimits(t *testing.T) {
 	t.Parallel()
-	a, id, _, group := legacyHistoryFixture(t)
-	if _, err := a.Meta.Exec(`DELETE FROM swarm_members WHERE swarm_id='legacy-1'`); err != nil {
+	a, id, _, group, meta := legacyHistoryFixture(t)
+	if _, err := meta.Exec(`DELETE FROM swarm_members WHERE swarm_id='legacy-1'`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.Meta.Exec(`DELETE FROM swarm_cards WHERE swarm_id='legacy-1'`); err != nil {
+	if _, err := meta.Exec(`DELETE FROM swarm_cards WHERE swarm_id='legacy-1'`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := group.Exec(`INSERT INTO members(name,task) VALUES('old-worker','old schema')`); err != nil {
@@ -188,8 +189,8 @@ func TestProjectOKRLegacyHistoryFallbackColumnsAndLimits(t *testing.T) {
 
 func TestLegacyGroupSnapshotCoalescesReadersAndInvalidatesOnWALChange(t *testing.T) {
 	t.Parallel()
-	a, _, _, group := legacyHistoryFixture(t)
-	path := a.Meta.Info().Path
+	_, _, _, group, meta := legacyHistoryFixture(t)
+	path := meta.Info().Path
 	ctx := context.Background()
 	const readers = 12
 	type response struct {
@@ -259,9 +260,9 @@ func TestLegacyGroupSnapshotBoundsCombinedFilesAndWait(t *testing.T) {
 
 func TestLegacyHistoryPrefersExactIDOverMatchingName(t *testing.T) {
 	t.Parallel()
-	a, id, _, _ := legacyHistoryFixture(t)
+	a, id, _, _, meta := legacyHistoryFixture(t)
 	dir, _ := a.Projects.Dir(id)
-	if _, err := a.Meta.Exec(`INSERT INTO swarms(id,name,goal,status,dir)
+	if _, err := meta.Exec(`INSERT INTO swarms(id,name,goal,status,dir)
 		VALUES('old-group','other-name','Exact ID','archived',?)`, dir); err != nil {
 		t.Fatal(err)
 	}

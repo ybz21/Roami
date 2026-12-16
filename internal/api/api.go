@@ -114,3 +114,19 @@ func (a *API) Info(c *gin.Context) {
 	payload["metaDb"] = meta
 	c.JSON(http.StatusOK, payload)
 }
+
+type legacyMetaReader struct {
+	meta *metadb.DB
+}
+
+func (r legacyMetaReader) OK() bool { return r.meta.OK() }
+
+func (r legacyMetaReader) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	return r.meta.SQL().QueryContext(ctx, query, args...)
+}
+
+func (r legacyMetaReader) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	return r.meta.SQL().QueryRowContext(ctx, query, args...)
+}
+
+func (r legacyMetaReader) DBPath() string { return r.meta.Info().Path }

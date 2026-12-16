@@ -4,11 +4,22 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/google/uuid"
+	"github.com/ybz21/Roami/internal/memguard"
 	"github.com/ybz21/Roami/internal/runtime"
 	"github.com/ybz21/Roami/internal/session"
 	"github.com/ybz21/Roami/internal/session/backend"
 	"github.com/ybz21/Roami/internal/session/store"
 )
+
+// InvalidKeyError identifies a key token rejected by the shared session key contract.
+type InvalidKeyError struct {
+	Key string
+}
+
+func (e *InvalidKeyError) Error() string {
+	return fmt.Sprintf("invalid session key: %s", e.Key)
+}
 
 // SessionService shares domain operations without parsing or capturing CLI output.
 type SessionService struct {
@@ -134,4 +145,51 @@ func (s SessionService) Resolve(ctx context.Context, id string) (map[string]stri
 		label = st.SessionID
 	}
 	return map[string]string{"name": st.SessionID, "label": label, "id": st.SessionID}, nil
+}
+
+func (s SessionService) InspectNativeProcesses(ctx context.Context, state sessionbackend.SessionState) (memguard.ProcessSnapshot, error) {
+	if err := ctx.Err(); err != nil {
+		return memguard.ProcessSnapshot{}, err
+	}
+	return session.InspectNativeProcesses(ctx, state)
+}
+
+func (s SessionService) StopNativeProcess(ctx context.Context, state sessionbackend.SessionState, pid int, start string, force bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	rt := s.rt
+	rt.Context = ctx
+	release, err := rt.InputLease("=" + state.SessionID)
+	if err != nil {
+		return err
+	}
+	defer release()
+	return session.StopNativeProcess(state, pid, start, force)
+}
+
+func (s SessionService) SendKeys(ctx context.Context, id string, keys []string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	var buf []byte
+	for _, k := range keys {
+		if !session.ValidKey(k) {
+			return &InvalidKeyError{Key: k}
+		}
+		b, _ := sessionbackend.KeyBytes(k)
+		buf = append(buf, b...)
+	}
+	if s.backend == nil {
+		return fmt.Errorf("native terminal host unavailable")
+	}
+	target := sessionbackend.Target{SessionID: id}
+	lease, err := s.backend.ClaimControl(ctx, target, "api-keys-"+uuid.NewString())
+	if err != nil {
+		return err
+	}
+	defer func() {
+		_ = s.backend.ReleaseControl(context.Background(), target, lease.Controller, lease.ControlGen)
+	}()
+	return s.backend.WriteInput(ctx, target, lease.ControlGen, buf)
 }
