@@ -100,6 +100,13 @@ func (a *Handler) lifecycleSteps(o life.Operation) []life.Step {
 	if o.Kind == "close" {
 		return a.lifecycleCloseSteps()
 	}
+	if isNativeAgentCreate(o.Intent) {
+		return []life.Step{
+			{Name: "workspace", Timeout: worktree.DefaultRemoteBudget().WorkspaceTimeout(), Run: a.lifecyclePrepareWorkspace},
+			{Name: "session", Run: a.lifecyclePrepareNativeAgentSession},
+			{Name: "compensate", Run: a.lifecycleCompensateNativeAgent},
+		}
+	}
 	steps := []life.Step{
 		{Name: "workspace", Timeout: worktree.DefaultRemoteBudget().WorkspaceTimeout(), Run: a.lifecyclePrepareWorkspace},
 		{Name: "session", Run: a.lifecyclePrepareSession},
@@ -135,6 +142,7 @@ func (a *Handler) lifecyclePrepareWorkspace(ctx context.Context, o life.Operatio
 	prepared := lifecycleWorkspace{CreateResp: worktree.CreateResp{Path: o.Intent.Dir, Branch: o.Intent.Branch, Base: o.Intent.Base}}
 	if o.Intent.Worktree {
 		planned := lifecycleWorkspaceIntent{}
+		slug := lifecycleWorktreeSlug(o)
 		if o.Has("workspace-intent") {
 			if err = o.Receipt("workspace-intent", &planned); err != nil {
 				return nil, err
@@ -144,7 +152,7 @@ func (a *Handler) lifecyclePrepareWorkspace(ctx context.Context, o life.Operatio
 			if e != nil {
 				return nil, e
 			}
-			planned.Path = filepath.Join(repo.Root, ".worktrees", o.ResourceID)
+			planned.Path = filepath.Join(repo.Root, ".worktrees", slug)
 			encoded, _ := json.Marshal(planned)
 			o, e = a.Lifecycle.Mutate(o.ID, o.Revision, func(o *life.Operation) error { o.Receipts["workspace-intent"] = encoded; return nil })
 			if e != nil {
@@ -153,10 +161,10 @@ func (a *Handler) lifecyclePrepareWorkspace(ctx context.Context, o life.Operatio
 		}
 		branch := o.Intent.Branch
 		if branch == "" {
-			branch = o.ResourceID
+			branch = slug
 		}
 		req := worktree.CreateReq{Dir: o.Intent.Dir, Branch: branch, Base: o.Intent.Base, Remote: o.Intent.Remote,
-			Dirname: o.ResourceID, Existing: o.Intent.Existing, OperationID: o.ID, ExpectedPath: planned.Path,
+			Dirname: slug, Existing: o.Intent.Existing, OperationID: o.ID, ExpectedPath: planned.Path,
 			RefreshRemoteHead: o.Has(workspaceRefreshIntent)}
 		created, err := a.createLifecycleWorktree(ctx, o, req)
 		if err != nil {

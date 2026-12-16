@@ -23,7 +23,7 @@ import { BranchIcon } from '../git/parts'
 import type { LocalBranch } from '../git/local-branches'
 import { ExistingWorkPicker, pickBranch, pickWt, pickedBranch, pickedWtPath } from './ExistingWorkPicker'
 import { submitLifecycle, lifecycleLaunchIntent } from './session-lifecycle'
-import { sessionCreateError, useNativeSessionCreate } from './native-session-create'
+import { sessionCreateError } from './native-session-create'
 import { useReviewDraft, useSessionReviewControls } from './SessionReviewOptions'
 import { RepositorySetup, useRepositorySetup } from './RepositorySetup'
 
@@ -54,7 +54,6 @@ export const TaskComposer = forwardRef<TaskComposerHandle, {
   const [wtMode, setWtMode] = useState<'new' | 'existing'>('new')
   const [agent, setAgent] = useState<AgentKind | 'none' | 'native'>(initialAgent)
   const native = agent === 'native'
-  const nativeSession = useNativeSessionCreate()
   const [wtsAll, setWtsAll] = useState<any[]>([])
   // 「已有」选中值：'wt:<路径>'（进这个工作区）/ 'br:<分支>'（为这条分支开一个工作区）
   const [existing, setExisting] = useState('')
@@ -161,31 +160,12 @@ export const TaskComposer = forwardRef<TaskComposerHandle, {
         const rest = base.slice('remote:'.length), sep = rest.indexOf(':')
         baseReq = { base: rest.slice(sep + 1), remote: rest.slice(0, sep) }
       }
-      if (native) {
-        const wtReq = wantWt
-          ? { dir: sessionDir, ...baseReq }
-          : adopt
-            ? { dir: sessionDir, branch: adopt, existing: true }
-            : undefined
-        const pickedWt = isGit && !wtReq ? wts.find((w: any) => w.path === sessionDir) : undefined
-        const where = isGit && !wtReq
-          ? { kind: 'repo' as const, path: sessionDir, branch: pickedWt?.branch || 'HEAD' }
-          : { kind: 'plain' as const, path: sessionDir }
-        const { session, onCurrentNode } = await nativeSession.create(taskNameFromPrompt(prompt), prompt, sessionDir, {
-          worktree: wtReq,
-          t,
-          where,
-        })
-        setPrompt('')
-        if (onCurrentNode) openTerm(session)
-        else message.info(t('modelSelection.createdOnOriginalNode'))
-        onCreated?.(session)
-        return
-      }
+      const pickedWt = isGit && !wantWt && !adopt ? wts.find((w: any) => w.path === sessionDir) : undefined
       const op = await submitLifecycle('create', {
         review: review.intent(prefs),
+        ...(native ? { name: taskNameFromPrompt(prompt) } : {}),
         task: prompt, dir: sessionDir, ...(projectId ? { projectId } : {}), worktree: !!(wantWt || adopt),
-        ...(adopt ? { branch: adopt, existing: true } : baseReq),
+        ...(adopt ? { branch: adopt, existing: true } : wantWt ? baseReq : pickedWt?.branch ? { branch: pickedWt.branch } : {}),
         launch: lifecycleLaunchIntent(agent, prefs, prompt, wantWt ? 'new' : adopt ? 'adopt' : isGit ? 'repo' : 'plain', false, t),
       })
       setPrompt(''); review.reset(); message.success(t('session.lifecycle.accepted')); openTerm(op.resourceId); onCreated?.(op.resourceId)

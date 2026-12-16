@@ -349,3 +349,18 @@ it('offers the verified local snapshot with an explicit action and keeps Git out
   } }))
   expect(screen.getByText(/The remote was not synced/)).toBeTruthy()
 })
+
+it('shows localized model setup guidance when a native agent session fails creation', () => {
+  const nativeFailure: LifecycleOperation = {
+    ...op,
+    resourceId: 'roami:20261216T125645123Z-a1b2c3d4e5f6',
+    state: 'attention',
+    stage: 'session',
+    errorCode: 'MODEL_NOT_CONFIGURED',
+    intent: { name: 'Roami task', dir: '/repo', launch: { agent: 'native', command: '', task: 'Inspect', preamble: '', taskHeading: '', setupHeading: '', fileBase: '/api/file', autoReview: false } },
+  }
+  render(content(nativeFailure))
+  expect(screen.getByRole('alert').textContent).toContain('model')
+  expect(screen.getByRole('button', { name: 'Retry this step' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Delete session' })).toBeTruthy()
+})

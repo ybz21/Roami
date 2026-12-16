@@ -165,6 +165,27 @@ it('keeps session identities and open tabs stable when only Roami activity chang
 })
 
 
+it('keeps a newly opened preparing Roami tab alive until the native roster catches up', async () => {
+  let nativeList: any[] = []
+  const base = mock.api.getMockImplementation()!
+  mock.api.mockImplementation((method, path, body) => path === '/agent/native-sessions' ? Promise.resolve({ data: nativeList }) : base(method, path, body))
+  const { result } = renderHook(() => useWorkspace())
+  await waitFor(() => expect(result.current.directory.nativeSessionsLoaded).toBe(true))
+  act(() => result.current.workspace.openTerm('roami:preparing-1'))
+  expect(result.current.workspace.terms).toContain('roami:preparing-1')
+  expect(result.current.workspace.active).toBe('roami:preparing-1')
+
+  // Once the native session list sees it and later removes it, the tab prunes normally.
+  nativeList = [{ nativeSessionId: 'preparing-1', taskId: 'task-1', title: 'Roami task', taskState: 'running' }]
+  await act(async () => { window.dispatchEvent(new Event('roami:sessions-changed')) })
+  await waitFor(() => expect(result.current.directory.nativeIds.has('roami:preparing-1')).toBe(true))
+  expect(result.current.workspace.terms).toContain('roami:preparing-1')
+
+  nativeList = []
+  await act(async () => { window.dispatchEvent(new Event('roami:sessions-changed')) })
+  await waitFor(() => expect(result.current.workspace.terms).not.toContain('roami:preparing-1'))
+})
+
 it('activates a file in its own workspace and returns to the session that opened it', async () => {
   projectState.table = { alpha: { worktree: '/repo' }, beta: { worktree: '/repo' } }
   const { result } = renderHook(() => useWorkspace())

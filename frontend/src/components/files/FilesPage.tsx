@@ -14,7 +14,7 @@ import { agentName, type AgentKind } from '../../agent-kind'
 import { agentLaunch } from '../../agent-command'
 import { loadAgentCapabilities, sessionContext, taskWithCapabilities } from '../sessions/kickoff-brief'
 import { lifecycleLaunchIntent, lifecycleRequestError, submitLifecycle } from '../sessions/session-lifecycle'
-import { createNativeSession, sessionCreateError } from '../sessions/native-session-create'
+import { sessionCreateError } from '../sessions/native-session-create'
 import { App as AntApp } from 'antd'
 
 export default function FilesPage({ openTerm }: { openTerm: (name: string) => void }) {
@@ -47,18 +47,9 @@ function FilesPageContent({ openTerm }: { openTerm: (name: string) => void }) {
     const name = `${kind}-${base}-${Date.now().toString(36).slice(-5)}`
     const dir = pathDirname(file)
     try {
-      if (kind === 'native') {
-        const { session, onCurrentNode } = await createNativeSession(base, t('file.agentPrompt', { path: file }), dir, {
-          t,
-          where: { kind: 'plain', path: dir },
-        })
-        if (onCurrentNode) openTerm(session)
-        else message.info(t('modelSelection.createdOnOriginalNode'))
-        return
-      }
-      if (kind === 'mcode' || kind === 'antigravity') {
+      if (kind === 'native' || kind === 'mcode' || kind === 'antigravity') {
         const op = await submitLifecycle('create', {
-          name,
+          name: kind === 'native' ? base : name,
           dir,
           launch: lifecycleLaunchIntent(kind, prefs, t('file.agentPrompt', { path: file }), 'plain', false, t),
         })

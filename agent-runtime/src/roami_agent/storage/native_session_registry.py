@@ -5,26 +5,28 @@ import secrets
 import sqlite3
 from datetime import UTC, datetime
 
+from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import now_ms
 from roami_agent.storage.database import row, rows
 from roami_agent.storage.native_public_record import public_value
+from roami_agent.storage.native_session_files import SESSION_ID
 
 
-def register(db, task_id, conversation_id, branch_id):
+def register(db, task_id, conversation_id, branch_id, *, session_id=None):
     prior = row(db, "SELECT * FROM native_sessions WHERE task_id=?", (task_id,))
     if prior:
         return prior
     task = row(db, "SELECT * FROM tasks WHERE id=?", (task_id,))
     parent = row(db, "SELECT * FROM native_sessions WHERE task_id=?", (task["parent_task_id"],))
     created = task["created_ms"]
-    stamp = datetime.fromtimestamp(created / 1000, UTC).strftime("%Y%m%dT%H%M%S")
-    for attempt in range(10):
-        ident = f"{stamp}{created % 1000:03d}Z-{secrets.token_hex(6)}"
+    if session_id is not None:
+        if not isinstance(session_id, str) or not SESSION_ID.fullmatch(session_id):
+            raise DomainError("INVALID_TASK")
         try:
             db.execute(
                 "INSERT INTO native_sessions(id,task_id,conversation_id,branch_id,owner_id,parent_session_id,parent_conversation_id,root_conversation_id,created_ms) VALUES(?,?,?,?,?,?,?,?,?)",
                 (
-                    ident,
+                    session_id,
                     task_id,
                     conversation_id,
                     branch_id,
@@ -35,10 +37,36 @@ def register(db, task_id, conversation_id, branch_id):
                     created,
                 ),
             )
-            break
-        except sqlite3.IntegrityError:
-            if attempt == 9 or not row(db, "SELECT id FROM native_sessions WHERE id=?", (ident,)):
-                raise
+        except sqlite3.IntegrityError as exc:
+            raise DomainError("NATIVE_SESSION_ID_CONFLICT", 409) from exc
+        ident = session_id
+    else:
+        stamp = datetime.fromtimestamp(created / 1000, UTC).strftime("%Y%m%dT%H%M%S")
+        for attempt in range(10):
+            ident = f"{stamp}{created % 1000:03d}Z-{secrets.token_hex(6)}"
+            try:
+                db.execute(
+                    "INSERT INTO native_sessions(id,task_id,conversation_id,branch_id,owner_id,parent_session_id,parent_conversation_id,root_conversation_id,created_ms) VALUES(?,?,?,?,?,?,?,?,?)",
+                    (
+                        ident,
+                        task_id,
+                        conversation_id,
+                        branch_id,
+                        task["owner_id"],
+                        parent["id"] if parent else None,
+                        task["origin_conversation_id"],
+                        parent["root_conversation_id"]
+                        if parent
+                        else task["origin_conversation_id"],
+                        created,
+                    ),
+                )
+                break
+            except sqlite3.IntegrityError:
+                if attempt == 9 or not row(
+                    db, "SELECT id FROM native_sessions WHERE id=?", (ident,)
+                ):
+                    raise
     append(
         db,
         ident,

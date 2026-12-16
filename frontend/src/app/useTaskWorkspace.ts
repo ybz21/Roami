@@ -23,23 +23,23 @@ type TaskWorkspaceOptions = {
 }
 
 export function useTaskWorkspace({ directory: data, nodeId: curNodeId, desktop: hasSider, mobile: isMobile, page: tab, navigate: go }: TaskWorkspaceOptions) {
-  const { sessIds, sessList, cliIds, closingNames } = data
+  const { sessIds, sessList, cliIds, nativeIds, closingNames } = data
   const saved = useWorkspaceState(curNodeId, data)
   const openingTerms = useMemo(() => new Set<string>(), [curNodeId])
   useEffect(() => {
     if (!sessIds || !data.sessListLoaded || !saved.loaded) return
     saved.update(state => {
-      // A lifecycle receipt can precede the terminal roster, including its next refresh.
+      // A lifecycle receipt can precede the terminal or native roster, including its next refresh.
       for (const id of openingTerms) {
-        if (cliIds?.byId[id] || closingNames.has(id) || !state.terms.includes(id)) openingTerms.delete(id)
+        if (cliIds?.byId[id] || nativeIds.has(id) || closingNames.has(id) || !state.terms.includes(id)) openingTerms.delete(id)
       }
       const terms = [...new Set(dropDeadTokens(state.terms, sessIds.byId, openingTerms)
-        .filter(id => !nativeSessionId(id) || !data.nativeSessionsLoaded || !!sessIds.byId[id])
+        .filter(id => !nativeSessionId(id) || !data.nativeSessionsLoaded || !!sessIds.byId[id] || openingTerms.has(id))
         .map(id => sessIds.byName[id] || id))]
       const selected = sessIds.byName[state.active] || state.active
       return { ...state, terms, active: terms.includes(selected) ? selected : terms[terms.length - 1] || '' }
     })
-  }, [sessIds, cliIds, closingNames, openingTerms, data.sessListLoaded, data.nativeSessionsLoaded, saved.loaded, saved.update])
+  }, [sessIds, cliIds, nativeIds, closingNames, openingTerms, data.sessListLoaded, data.nativeSessionsLoaded, saved.loaded, saved.update])
   const toName = (id: string) => sessIds?.byId[id] || id
   const toId = (name: string) => sessIds?.byName[name] || name
   const terms = useMemo(() => saved.state.terms.map(id => sessIds?.byId[id] || id), [saved.state.terms, sessIds])
@@ -133,7 +133,7 @@ export function useTaskWorkspace({ directory: data, nodeId: curNodeId, desktop: 
   const openTerm = (rawName: string, task?: TaskKey) => {
     const name = nativeSessionId(rawName) ? rawName : rawName.replace(/[.:]/g, '_')
     const id = toId(name)
-    if (!nativeSessionId(id) && !cliIds?.byId[id]) openingTerms.add(id)
+    if (nativeSessionId(id) ? !nativeIds.has(id) : !cliIds?.byId[id]) openingTerms.add(id)
     if (!sessList.some((s) => s.name === name)) { data.refresh() }
     if (task) taskHint.current[name] = task
     saved.update(state => ({ ...state, terms: state.terms.includes(id) ? state.terms : [...state.terms, id], active: id, activeFile: '' }))

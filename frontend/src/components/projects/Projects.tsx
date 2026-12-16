@@ -12,7 +12,7 @@ import { useSettingsDraft } from '../settings/settings-draft'
 import { useNativeSessionList } from '../sessions/native-session-list'
 import { closeSession, sendSessionPrompt, sessionActionError } from '../sessions/session-actions'
 import { lifecycleLaunchIntent, lifecycleRequestError, submitLifecycle } from '../sessions/session-lifecycle'
-import { createNativeSession, sessionCreateError } from '../sessions/native-session-create'
+import { sessionCreateError } from '../sessions/native-session-create'
 import { refreshSessionLists } from '../sessions/native-session-list'
 import { independentProjectSessions, mergeProjectSessions, mergeWorktreeSessions } from './project-list/project-sessions'
 import { nativeSessionId, nativeSessionRecord } from '../sessions/session-record'
@@ -913,20 +913,13 @@ function ProjectHome({ proj, allProjects, loaded, openTerm, closeTerm, refresh, 
     const base = (w.branch || 'wt').replace(/[^a-zA-Z0-9_.-]+/g, '-')
     const name = `${base}-${kind === 'shell' ? 'sh' : kind}`
     try {
-      if (kind === 'native') {
-        const where = w.branch
-          ? { kind: 'repo' as const, path: w.path, branch: w.branch }
-          : { kind: 'plain' as const, path: w.path }
-        const { session, onCurrentNode } = await createNativeSession(w.branch || base, '', w.path, { t, where })
-        if (onCurrentNode) openTerm(session)
-        else message.info(t('modelSelection.createdOnOriginalNode'))
-        refresh()
-        return
-      }
-      if (kind === 'mcode' || kind === 'antigravity') {
+      if (kind === 'native' || kind === 'mcode' || kind === 'antigravity') {
         const op = await submitLifecycle('create', {
-          name, dir: w.path, projectId: proj?.key,
-          launch: lifecycleLaunchIntent(kind, prefs, '', 'plain', false, t),
+          name: kind === 'native' ? (w.branch || base) : name,
+          dir: w.path,
+          projectId: proj?.key,
+          ...(kind === 'native' && w.branch ? { branch: w.branch } : {}),
+          launch: lifecycleLaunchIntent(kind, prefs, '', kind === 'native' && w.branch ? 'repo' : 'plain', false, t),
         })
         openTerm(op.resourceId); refresh()
         return

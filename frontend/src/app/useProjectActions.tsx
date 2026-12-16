@@ -6,7 +6,7 @@ import {
 } from 'antd'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { submitLifecycle, lifecycleLaunchIntent } from '../components/sessions/session-lifecycle'
-import { createNativeSession, sessionCreateError } from '../components/sessions/native-session-create'
+import { sessionCreateError } from '../components/sessions/native-session-create'
 import { useAgentKinds, type AgentKind } from '../agent-kind'
 import { api } from '../api'
 import { nativeSessionId } from '../components/sessions/session-record'
@@ -128,25 +128,15 @@ export function useProjectActions({ data, directory, workspace, runtime, isMobil
   }
   const newTerminalAt = async (kind: 'shell' | AgentKind, dir: string, key?: TaskKey, parentArg?: string) => {
     try {
-      if (kind === 'native') {
-        const label = dir.split('/').filter(Boolean).pop() || 'Roami'
-        const matchedTask = tree.projects.flatMap(project => project.tasks).find(task => task.path === dir)
-        const where = matchedTask?.branch
-          ? { kind: 'repo' as const, path: dir, branch: matchedTask.branch }
-          : dir
-            ? { kind: 'plain' as const, path: dir }
-            : undefined
-        const { session, onCurrentNode } = await createNativeSession(label, '', dir, { t, where })
-        if (onCurrentNode) openTerm(session, key)
-        else antMessage.info(t('modelSelection.createdOnOriginalNode'))
-        return
-      }
-      const candidate = parentArg || firstParent(tree.projects.flatMap(project => project.tasks).find(task => task.path === dir))
-      const parent = candidate && !nativeSessionId(candidate) ? candidate : undefined
+      const matchedTask = tree.projects.flatMap(project => project.tasks).find(task => task.path === dir)
+      const candidate = parentArg || firstParent(matchedTask)
+      const parent = kind !== 'native' && candidate && !nativeSessionId(candidate) ? candidate : undefined
       const projectId = projectIdForDir(treeSrcRef.current.projects, dir) || (parent ? sessionProject(parent)?.key : undefined)
       const op = await submitLifecycle('create', {
+        ...(kind === 'native' ? { name: dir.split('/').filter(Boolean).pop() || 'Roami' } : {}),
         dir, ...(projectId ? { projectId } : {}), parent,
-        launch: lifecycleLaunchIntent(kind === 'shell' ? 'none' : kind, prefs, '', 'plain', false, t),
+        ...(kind === 'native' && matchedTask?.branch ? { branch: matchedTask.branch } : {}),
+        launch: lifecycleLaunchIntent(kind === 'shell' ? 'none' : kind, prefs, '', kind === 'native' && matchedTask?.branch ? 'repo' : 'plain', false, t),
       })
       const actual = op.resourceId
       openTerm(actual, key)

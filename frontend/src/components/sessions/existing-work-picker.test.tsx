@@ -67,7 +67,9 @@ describe('开任务 · 「已有」选择器', () => {
       }
       if (u.includes('/git/branches')) return jsonResponse({ data: BRANCHES })
       if (u.endsWith('/session-lifecycle/operations')) {
-        return jsonResponse({ data: { operationId: 'op', resourceId: 'sess-1' } })
+        const req = JSON.parse(String((init as RequestInit)?.body || '{}'))
+        const isNative = req?.intent?.launch?.agent === 'native'
+        return jsonResponse({ data: { operationId: isNative ? 'op-native' : 'op', resourceId: isNative ? 'roami:20261216T125645123Z-a1b2c3d4e5f6' : 'sess-1' } })
       }
       if (u.endsWith('/agent/native-sessions')) return jsonResponse({ data: { session: 'native:session-1' } })
       return jsonResponse({ data: {} })
@@ -143,7 +145,7 @@ describe('开任务 · 「已有」选择器', () => {
     expect(body('/worktree-sessions')).toHaveLength(0)
   })
 
-  it('切换项目时保留任务和 Roami 选项，保留 worktree 控件并按新项目建 worktree 提交', async () => {
+  it('切换项目时保留任务和 Roami 选项，通过生命周期准备并在新项目建 worktree', async () => {
     const openTerm = vi.fn()
     const composer = (dir: string) => <I18nProvider><AntApp>
       <TaskComposer dir={dir} isGit openTerm={openTerm} />
@@ -160,21 +162,27 @@ describe('开任务 · 「已有」选择器', () => {
     await waitFor(() => expect((screen.getByRole('button', { name: /开\s*干/ }) as HTMLButtonElement).disabled).toBe(false))
     fireEvent.click(screen.getByRole('button', { name: /开\s*干/ }))
 
-    await waitFor(() => expect(openTerm).toHaveBeenCalledWith('native:session-1'))
-    expect(body('/git/worktree')).toEqual([{ dir: '/other-project' }])
-    expect(body('/agent/native-sessions')).toEqual([expect.objectContaining({
+    await waitFor(() => expect(openTerm).toHaveBeenCalledWith('roami:20261216T125645123Z-a1b2c3d4e5f6'))
+    expect(body('/git/worktree')).toHaveLength(0)
+    expect(body('/agent/native-sessions')).toHaveLength(0)
+    expect(body('/session-lifecycle/operations')).toHaveLength(1)
+    const intent = body('/session-lifecycle/operations')[0].intent
+    expect(intent).toMatchObject({
+      name: '检查项目选择',
       task: '检查项目选择',
-      directory: '/other-project/.worktrees/new-wt',
-      startupPrompt: expect.stringContaining('git branch -m'),
-    })])
-    expect(body('/agent/native-sessions')[0].startupPrompt).toContain('{{TASK}}')
-    expect(body('/agent/native-sessions')[0].startupPrompt).toContain('roami session rename {{SESSION}}')
-    expect(body('/agent/native-sessions')[0].startupPrompt).toContain('平台能力说明')
-    expect(body('/agent/native-sessions')[0].model).toBeUndefined()
-    expect(body('/session-lifecycle/operations')).toHaveLength(0)
+      dir: '/other-project',
+      worktree: true,
+      launch: {
+        agent: 'native',
+        command: '',
+        task: '检查项目选择',
+      },
+    })
+    expect(intent.launch.preamble).toContain('git branch -m')
+    expect(intent.launch.preamble).toContain('roami session rename {{SESSION}}')
   })
 
-  it('Roami 选已有 worktree 直接进入，选已有分支建 worktree 后再启动', async () => {
+  it('Roami 选已有 worktree 和已有分支都走生命周期准备', async () => {
     const openTerm = vi.fn()
     render(<I18nProvider><AntApp>
       <TaskComposer dir="/repo" isGit openTerm={openTerm} />
@@ -187,11 +195,14 @@ describe('开任务 · 「已有」选择器', () => {
 
     await waitFor(() => expect(openTerm).toHaveBeenCalledTimes(1))
     expect(body('/git/worktree')).toHaveLength(0)
-    expect(body('/agent/native-sessions')[0]).toMatchObject({
-      directory: '/repo/.worktrees/a',
-      startupPrompt: expect.stringContaining('feat/a'),
+    expect(body('/agent/native-sessions')).toHaveLength(0)
+    expect(body('/session-lifecycle/operations')[0].intent).toMatchObject({
+      dir: '/repo/.worktrees/a',
+      worktree: false,
+      branch: 'feat/a',
+      launch: { agent: 'native', command: '', task: '在已有 worktree 里跑' },
     })
-    expect(body('/agent/native-sessions')[0].startupPrompt).toContain('roami session rename {{SESSION}}')
+    expect(body('/session-lifecycle/operations')[0].intent.launch.preamble).toContain('roami session rename {{SESSION}}')
 
     fireEvent.change(screen.getByRole('textbox', { name: '描述任务' }), { target: { value: '收养分支跑 Roami' } })
     fireEvent.click(await screen.findByLabelText('选一个工作区，或一条分支'))
@@ -199,11 +210,15 @@ describe('开任务 · 「已有」选择器', () => {
     fireEvent.click(screen.getByRole('button', { name: /开\s*干/ }))
 
     await waitFor(() => expect(openTerm).toHaveBeenCalledTimes(2))
-    expect(body('/git/worktree')).toEqual([{ dir: '/repo', branch: 'feat/old', existing: true }])
-    expect(body('/agent/native-sessions')[1]).toMatchObject({
-      directory: '/repo/.worktrees/feat/old',
-      startupPrompt: expect.stringContaining('别改名'),
+    expect(body('/git/worktree')).toHaveLength(0)
+    expect(body('/session-lifecycle/operations')[1].intent).toMatchObject({
+      dir: '/repo',
+      worktree: true,
+      branch: 'feat/old',
+      existing: true,
+      launch: { agent: 'native', command: '', task: '收养分支跑 Roami' },
     })
-    expect(body('/agent/native-sessions')[1].startupPrompt).toContain('roami session rename {{SESSION}}')
+    expect(body('/session-lifecycle/operations')[1].intent.launch.preamble).toContain('别改名')
+    expect(body('/session-lifecycle/operations')[1].intent.launch.preamble).toContain('roami session rename {{SESSION}}')
   })
 })

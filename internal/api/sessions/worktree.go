@@ -301,7 +301,11 @@ func (a *Handler) SessionAnnotations(c *gin.Context) {
 
 // SessionWorktreeStatus GET /sessions/:name/worktree-status —— W7 关闭前预检。
 func (a *Handler) SessionWorktreeStatus(c *gin.Context) {
+	rawName := c.Param("name")
 	name := a.SessionTarget(c)
+	if strings.HasPrefix(rawName, nativeAgentPrefix) {
+		name = rawName
+	}
 	if a.Lifecycle != nil {
 		pending, err := a.Lifecycle.PendingCreation(name)
 		if err == nil {
