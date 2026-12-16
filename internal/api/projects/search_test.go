@@ -13,7 +13,7 @@ import (
 	"github.com/ybz21/Roami/internal/search"
 )
 
-// 只测不依赖 tmux 的两类（项目 / 项目文件）：会话那一段要真的有 tmux server，
+// 只测不依赖终端宿主的两类（项目 / 项目文件）：会话那一段需要运行中的终端宿主，
 // 归 e2e 管。
 func newSearchAPI(t *testing.T, projectDir string) *SearchHandler {
 	t.Helper()

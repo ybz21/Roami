@@ -12,7 +12,7 @@
 - 唯一 ID `roami session resolve NAME --strict --json`
 - 派生 `roami session fork SESSION_ID task --dir WORKDIR --detach --json`
 
-先复用，新增从当前会话 fork；受管任务续接用 `task_steer` 或 `roami swarm say`；只清理本任务资源，不直接清理原生 tmux。
+先复用，新增从当前会话 fork；受管任务续接用 `task_steer` 或 `roami swarm say`；只清理本任务资源，不全局停止终端宿主。
 
 ## 蜂群协作：`roami swarm`
 

@@ -32,7 +32,7 @@ func TestIndexedSubcommandHelpDoesNotInitializeResources(t *testing.T) {
 			args := append(strings.Fields(command), "--help")
 			raw, _ := json.Marshal(args)
 			cmd := exec.Command(executable, "-test.run=^TestSwarmCLIChild$")
-			cmd.Env = append(os.Environ(), "ROAMI_SWARM_CLI_TEST_ARGS="+string(raw), "ROAMI_HOME="+root, "ROAMI_DATA="+root, "ROAMI_DATABASE_DIR="+filepath.Join(root, "database"), "ROAMI_BACKUP_DIR="+filepath.Join(root, "backups"), "ROAMI_CONFIG="+filepath.Join(root, "missing.yaml"), "ROAMI_SERVER=http://127.0.0.1:1", "TMUX_BIN="+filepath.Join(root, "unavailable-tmux"))
+			cmd.Env = append(os.Environ(), "ROAMI_SWARM_CLI_TEST_ARGS="+string(raw), "ROAMI_HOME="+root, "ROAMI_DATA="+root, "ROAMI_DATABASE_DIR="+filepath.Join(root, "database"), "ROAMI_BACKUP_DIR="+filepath.Join(root, "backups"), "ROAMI_CONFIG="+filepath.Join(root, "missing.yaml"), "ROAMI_SERVER=http://127.0.0.1:1")
 			output, err := cmd.CombinedOutput()
 			if err != nil || len(output) == 0 {
 				t.Fatalf("%v: %v %s", args, err, output)
@@ -74,7 +74,7 @@ func TestEveryCommandGuideHasLocalHelp(t *testing.T) {
 				}
 				raw, _ := json.Marshal(args)
 				cmd := exec.Command(executable, "-test.run=^TestSwarmCLIChild$")
-				cmd.Env = append(os.Environ(), "ROAMI_SWARM_CLI_TEST_ARGS="+string(raw), "ROAMI_HOME="+root, "ROAMI_DATA="+root, "ROAMI_CONFIG="+filepath.Join(root, "missing.yaml"), "ROAMI_DATABASE_DIR="+filepath.Join(root, "database"), "ROAMI_BACKUP_DIR="+filepath.Join(root, "backups"), "ROAMI_SERVER=http://127.0.0.1:1", "TMUX_BIN="+filepath.Join(root, "unavailable-tmux"), "NO_COLOR=1")
+				cmd.Env = append(os.Environ(), "ROAMI_SWARM_CLI_TEST_ARGS="+string(raw), "ROAMI_HOME="+root, "ROAMI_DATA="+root, "ROAMI_CONFIG="+filepath.Join(root, "missing.yaml"), "ROAMI_DATABASE_DIR="+filepath.Join(root, "database"), "ROAMI_BACKUP_DIR="+filepath.Join(root, "backups"), "ROAMI_SERVER=http://127.0.0.1:1", "NO_COLOR=1")
 				output, err := cmd.CombinedOutput()
 				if err != nil {
 					t.Fatalf("%v: %v\n%s", args, err, output)

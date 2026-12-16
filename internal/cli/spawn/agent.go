@@ -13,8 +13,8 @@ import (
 	"github.com/ybz21/Roami/internal/agent"
 	"github.com/ybz21/Roami/internal/agent/lifecycle"
 	"github.com/ybz21/Roami/internal/id"
+	runtime "github.com/ybz21/Roami/internal/runtime"
 	metadb "github.com/ybz21/Roami/internal/storage"
-	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 // AgentConfig captures the knobs lib/agent.sh exposed via AGENT_* env vars.
@@ -324,7 +324,7 @@ func (c AgentConfig) Command(task string) string {
 }
 
 // CommandFromPromptFile builds the one-shot launch command with the task fed
-// from a file on stdin. tmux send-keys 有命令长度上限(整段 diff 内联会报
+// from a file on stdin. 终端输入行有命令长度上限(整段 diff 内联会报
 // "command too long"),经会话拉起 Agent 的调用方必须用这个短命令形态。
 func (c AgentConfig) CommandFromPromptFile(path string) string {
 	if a, ok := c.resolve().(interface{ OneShotPromptArg() bool }); ok && a.OneShotPromptArg() {

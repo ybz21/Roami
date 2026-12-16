@@ -187,7 +187,7 @@ func dormantPrunePlan(db metadb.Queryer, path string, before time.Time, observed
 	}
 	rows, err := db.Query(`SELECT d.id, COALESCE(NULLIF(d.home_dir,''),d.initial_cwd,''),
 		COALESCE(d.died_at,''), COALESCE(d.tmux_epoch,''), COALESCE(d.boot_id,''),
-		COALESCE(NULLIF(d.backend,''),'tmux'), COALESCE(d.host_instance_id,'') <> '',
+		COALESCE(NULLIF(d.backend,''),'native'), COALESCE(d.host_instance_id,'') <> '' OR COALESCE(d.boot_id,'') <> '',
 		COALESCE(d.agent_session_uuid,'') <> '',
 		COALESCE(d.parent_id,'') <> '' OR COALESCE(d.restored_from,'') <> ''
 		OR EXISTS (SELECT 1 FROM sessions r WHERE r.restored_from=d.id OR r.parent_id=d.id)
@@ -215,7 +215,7 @@ func dormantPrunePlan(db metadb.Queryer, path string, before time.Time, observed
 		died, _ := time.Parse(time.RFC3339, c.DiedAt)
 		var reason string
 		switch {
-		case backend != "tmux" || hosted:
+		case hosted:
 			reason = "hosted"
 		case observed.Live[c.ID]:
 			reason = "live"

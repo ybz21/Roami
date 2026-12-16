@@ -68,14 +68,14 @@ func (s *stubBackend) Capture(_ context.Context, target Target, _ CaptureOpts) (
 	return CaptureResult{Text: string(s.kind) + ":" + target.SessionID}, nil
 }
 
-func TestRouterDualBackendAndPartialHostFailure(t *testing.T) {
+func TestRouterMultiHostAndPartialHostFailure(t *testing.T) {
 	ctx := context.Background()
-	oldTmux := &stubBackend{kind: BackendTmux, sessions: map[string]string{"legacy-1": "old"}}
+	nativeOld := &stubBackend{kind: BackendNative, sessions: map[string]string{"legacy-1": "old"}}
 	nativeNew := &stubBackend{kind: BackendNative, sessions: map[string]string{}}
 	drainingDown := &stubBackend{kind: BackendNative, sessions: map[string]string{}, failList: true}
 
 	router := NewRouter("native-v2", map[string]SessionBackend{
-		"tmux":      oldTmux,
+		"native-v0": nativeOld,
 		"native-v2": nativeNew,
 		"native-v1": drainingDown,
 	})
@@ -86,7 +86,7 @@ func TestRouterDualBackendAndPartialHostFailure(t *testing.T) {
 		t.Fatalf("Create = %+v err=%v", ref, err)
 	}
 
-	// List succeeds even when draining host is unreachable, returning both tmux and native-v2 sessions.
+	// List succeeds even when a draining host is unreachable, returning sessions from reachable hosts.
 	rows, err := router.List(ctx)
 	if err != nil || len(rows) != 2 {
 		t.Fatalf("List = %+v err=%v", rows, err)
@@ -95,13 +95,12 @@ func TestRouterDualBackendAndPartialHostFailure(t *testing.T) {
 		t.Fatal("ListByKind accepted a partial native snapshot")
 	}
 	drainingDown.failList = false
-	oldTmux.failList = true
-	if rows, err := router.ListByKind(ctx, BackendNative); err != nil || len(rows) != 1 {
+	if rows, err := router.ListByKind(ctx, BackendNative); err != nil || len(rows) != 2 {
 		t.Fatalf("complete native snapshot = %+v, %v", rows, err)
 	}
 
-	// Switching default back to tmux keeps existing native session routed to native-v2!
-	if err := router.SetDefault("tmux"); err != nil {
+	// Switching default to native-v0 keeps existing session routed to native-v2.
+	if err := router.SetDefault("native-v0"); err != nil {
 		t.Fatal(err)
 	}
 	capNat, err := router.Capture(ctx, Target{SessionID: "nat-1"}, CaptureOpts{})
@@ -109,7 +108,7 @@ func TestRouterDualBackendAndPartialHostFailure(t *testing.T) {
 		t.Fatalf("Capture(nat-1) = %q err=%v", capNat.Text, err)
 	}
 	capLegacy, err := router.Capture(ctx, Target{SessionID: "legacy-1"}, CaptureOpts{})
-	if err != nil || capLegacy.Text != "tmux:legacy-1" {
+	if err != nil || capLegacy.Text != "native:legacy-1" {
 		t.Fatalf("Capture(legacy-1) = %q err=%v", capLegacy.Text, err)
 	}
 }

@@ -11,7 +11,7 @@ import (
 
 	"github.com/ybz21/Roami/internal/agent"
 	agentlifecycle "github.com/ybz21/Roami/internal/agent/lifecycle"
-	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
+	runtime "github.com/ybz21/Roami/internal/runtime"
 )
 
 func lifecycleBinary(t *testing.T) string {
@@ -43,7 +43,7 @@ func TestPreparedInteractivePreservesArgumentsAndInstance(t *testing.T) {
 		t.Fatal(err)
 	}
 	config := AgentConfig{Kind: "codex", Interactive: true, Workdir: workdir, CodexBin: lifecycleBinary(t), Model: "fixture-model"}
-	rt := runtime.Runtime{HomeDir: root, DataDir: root, TmuxBin: filepath.Join(root, "tmux fixture")}
+	rt := runtime.Runtime{HomeDir: root, DataDir: root}
 	prepared, err := config.PrepareInteractive(rt)
 	if err != nil {
 		t.Fatal(err)
@@ -132,7 +132,7 @@ func TestClaudeScopedSettingsAndResumeKeepExactShellArguments(t *testing.T) {
 		t.Fatal(err)
 	}
 	config := AgentConfig{Kind: "claude", Interactive: true, Workdir: root, ClaudeBin: binary, Model: "model $(must-not-run)", SessionUUID: "initial-session"}
-	prepared, err := config.PrepareInteractive(runtime.Runtime{HomeDir: root, DataDir: root, TmuxBin: "tmux"})
+	prepared, err := config.PrepareInteractive(runtime.Runtime{HomeDir: root, DataDir: root})
 	if err != nil {
 		t.Fatal(err)
 	}

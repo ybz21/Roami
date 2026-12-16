@@ -7,7 +7,7 @@ import (
 
 	clihelp "github.com/ybz21/Roami/internal/cli/help"
 	"github.com/ybz21/Roami/internal/plugin"
-	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
+	runtime "github.com/ybz21/Roami/internal/runtime"
 )
 
 // Shortcut describes a registered plugin command group.

@@ -23,7 +23,7 @@ import (
 	"github.com/ybz21/Roami/internal/cli/speech"
 	"github.com/ybz21/Roami/internal/cli/swarm"
 	"github.com/ybz21/Roami/internal/cli/webapi"
-	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
+	runtime "github.com/ybz21/Roami/internal/runtime"
 )
 
 type Dispatcher struct {

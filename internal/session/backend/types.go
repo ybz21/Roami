@@ -1,5 +1,5 @@
 // Package sessionbackend defines the business-level session, pane, and window layout contracts
-// shared by the tmux compatibility adapter and the native roami-term host.
+// implemented by the native roami-term host.
 package sessionbackend
 
 import (
@@ -26,7 +26,6 @@ var (
 type BackendKind string
 
 const (
-	BackendTmux   BackendKind = "tmux"
 	BackendNative BackendKind = "native"
 )
 
@@ -236,7 +235,7 @@ type ControlLease struct {
 	ControlGen uint64 `json:"controlGen"`
 }
 
-// SessionBackend is Layer 1: unified business interface implemented by tmux and native hosts.
+// SessionBackend is Layer 1: unified business interface implemented by native terminal hosts.
 type SessionBackend interface {
 	Kind() BackendKind
 	Capabilities() CapabilitySet

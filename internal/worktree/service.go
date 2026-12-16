@@ -978,7 +978,7 @@ type Annotation struct {
 	Primary   *AnnotationHit  `json:"primary,omitempty"`
 	Matches   []AnnotationHit `json:"matches"`
 	Ambiguous bool            `json:"ambiguous"` // 保留字段：归属已钉死为单一 home，恒 false
-	// Dormant 会话只存在于台账里（机器重启带走了 tmux 那一半），点开即恢复。
+	// Dormant 会话只存在于台账里（宿主重启后保留记录），点开即恢复。
 	// 归属照常算，但它没有 pane、没有进程——绿点/待输入一类的判断都不适用。
 	Dormant         bool `json:"dormant,omitempty"`
 	RepoUnavailable bool `json:"-"`
@@ -1491,9 +1491,6 @@ func (s *Service) remove(ctx context.Context, req RemoveReq, merged *Worktree) e
 	}
 	defer unlock()
 	defer s.invalidate(repo)
-	if err := s.homes.checkUnobservedLegacyHome(ctx, path); err != nil {
-		return err
-	}
 	if merged != nil {
 		current, err := s.LifecycleDetails(ctx, path)
 		if err != nil {

@@ -59,7 +59,7 @@ func TestSessionCancelStopsCapturedToolsButPreservesBaselineAndLaterChildren(t *
 		}
 	}
 	input, _ := os.ReadFile(keys)
-	if string(input) != "send-keys -t %3 Escape\n" {
+	if string(input) != "p-3 1b\n" {
 		t.Fatalf("interrupt replayed: %s", input)
 	}
 }

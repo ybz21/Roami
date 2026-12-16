@@ -139,7 +139,7 @@ func TestCgroupPathRejectsV1(t *testing.T) {
 	if got := parseCgroupFile(v1); got != "" {
 		t.Fatalf("v1 多行格式应当被拒，得到 %q", got)
 	}
-	if got := parseCgroupFile("0::/user.slice/tmux-spawn-abc.scope"); got != "/user.slice/tmux-spawn-abc.scope" {
+	if got := parseCgroupFile("0::/user.slice/roami-native-pane-abc.scope"); got != "/user.slice/roami-native-pane-abc.scope" {
 		t.Fatalf("v2 单行解析错了: %q", got)
 	}
 	if got := parseCgroupFile("1:name=systemd:/foo"); got != "" {

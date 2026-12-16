@@ -12,7 +12,7 @@ func TestMergeEnv(t *testing.T) {
 		"ANTHROPIC_BASE_URL=https://example.com/anthropic",
 	}
 	polluted := slices.Concat(config, []string{
-		"TMUX=old", "TMUX_PANE=old", "TMUX_BIN=old", "TMUX_TMPDIR=old", "ROAMI_ISOLATED_TMUX=old",
+		"TMUX=old", "TMUX_PANE=old",
 		"NO_COLOR=1", "TTMUX_NO_COLOR=1", "CI=1", "CODEX_CI=1", "COLORTERM=", "FORCE_COLOR=0", "FORCE_COLOR=false", "CLICOLOR=0",
 		"CODEX_SESSION_ID=old", "CODEX_THREAD_ID=old", "CODEX_TOOL_CALL_ID=old", "CODEX_MANAGED_BY_NPM=1",
 		"CODEX_MANAGED_PACKAGE_ROOT=/old", "CODEX_VERSION=old", "CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS=1",

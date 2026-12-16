@@ -146,10 +146,10 @@
       <text x="190" y="626" fill="var(--muted)" font-size="11.5" text-anchor="middle">原生 PTY · 服务端 VT 状态</text>
       <text x="190" y="644" fill="var(--muted)" font-size="11.5" text-anchor="middle">窗口/分栏布局 · 可重连 pane 流</text>
       <text x="190" y="662" fill="var(--muted)" font-size="11.5" text-anchor="middle">独立于 Web 服务存活</text>
-      <text x="190" y="684" fill="var(--muted)" font-size="11.5" text-anchor="middle">新会话默认宿主（tmux 为存量兼容后端）</text>
+      <text x="190" y="684" fill="var(--muted)" font-size="11.5" text-anchor="middle">唯一终端宿主（零外部依赖）</text>
 
       <rect x="360" y="564" width="420" height="136" rx="8" fill="#231a2b" stroke="var(--c-exec)"/>
-      <text x="570" y="588" fill="var(--text)" font-size="13.5" font-weight="600" text-anchor="middle">编程 Agent 会话（tmux 内运行）</text>
+      <text x="570" y="588" fill="var(--text)" font-size="13.5" font-weight="600" text-anchor="middle">编程 Agent 会话（roami-term 内运行）</text>
       <text x="570" y="608" fill="var(--muted)" font-size="11.5" text-anchor="middle">internal/agents · internal/agent（驱动与能力探测）</text>
       <g font-size="12">
         <rect x="382" y="626" width="118" height="30" rx="6" fill="#2c2136" stroke="var(--c-exec)"/>
@@ -221,7 +221,7 @@
 
     <!-- 助手 -> 执行层（经 CLI） -->
     <path d="M 312 796 L 312 740 L 570 740 L 570 706" fill="none" stroke="#8b94a3" stroke-width="1.5" marker-end="url(#arr)"/>
-    <text x="330" y="734" fill="var(--muted)" font-size="11.5">经 roami CLI 派生 tmux 会话 / 派单给编程 Agent</text>
+    <text x="330" y="734" fill="var(--muted)" font-size="11.5">经 roami CLI 派生原生会话 / 派单给编程 Agent</text>
 
     <!-- ============ 存储层 ============ -->
     <g>
@@ -266,7 +266,7 @@
     <tr><td><code>internal/server</code> · <code>internal/api</code></td><td>HTTP 路由、中间件、认证、REST handlers、SDK 挂载、agent 代理与交付。</td></tr>
     <tr><td><code>internal/cli</code></td><td>正式 CLI 入口：<code>roami session / chrome / project / auth / db / agent / swarm</code> 等，服务端进程内复用。</td></tr>
     <tr><td><code>internal/application</code> · <code>internal/session</code></td><td>会话应用服务与核心：backend/driver/host/ipc/lifecycle，fork、事件采集、恢复。</td></tr>
-    <tr><td><code>internal/terminal</code></td><td>pty 桥接、tmux、终端日志；roami-term 与服务端共用。</td></tr>
+    <tr><td><code>internal/terminal</code></td><td>pty 桥接、终端日志、原始 TTY；roami-term 与服务端共用。</td></tr>
     <tr><td><code>internal/agents</code> · <code>internal/agent</code></td><td>编程 Agent 驱动（claude/codex/opencode/pi/antigravity/mcode）与能力探测、设置。</td></tr>
     <tr><td><code>internal/project</code> · <code>internal/worktree</code></td><td>项目台账、worktree 生命周期（每任务一个 worktree）。</td></tr>
     <tr><td><code>internal/remote</code></td><td>browser（CDP 投屏/自动化）、phone（ADB）、p2p 远程接入。</td></tr>
@@ -283,7 +283,7 @@
   <h2>关键链路</h2>
   <table>
     <tr><th style="width:24%">链路</th><th>走向</th></tr>
-    <tr><td>终端会话</td><td>浏览器/App → Go 服务（认证）→ 会话应用服务 → roami-term（IPC）→ tmux 内编程 Agent；输出经服务端 VT 状态与 WebSocket 回流，客户端可断线重连。</td></tr>
+    <tr><td>终端会话</td><td>浏览器/App → Go 服务（认证）→ 会话应用服务 → roami-term（IPC）→ 编程 Agent；输出经服务端 VT 状态与 WebSocket 回流，客户端可断线重连。</td></tr>
     <tr><td>内置助手对话</td><td>客户端 → API → Python 助手（Go 监管子进程）→ 模型网关 → 模型服务；助手经 roami CLI 派生会话/派单，结果落 SQLite。</td></tr>
     <tr><td>浏览器/设备操控</td><td><code>roami chrome</code> 内嵌 CDP 驱动镜像开发机 Chrome；<code>roami adb</code> 透传控制已授权 Android 设备。</td></tr>
     <tr><td>多机组网</td><td>各开发机 node 经 tunnel 接入 hub 中心，统一到同一控制台。</td></tr>

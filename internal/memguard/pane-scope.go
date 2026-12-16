@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// A pane can still share its tmux server's scope while systemd moves it.
+// A pane can still share its host's scope while systemd moves it.
 func memoryScope(pid int) (string, error) {
 	status, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/status")
 	if err != nil {
@@ -30,7 +30,7 @@ func memoryScope(pid int) (string, error) {
 
 func validateMemoryScope(scope, controller, parent string) error {
 	unit := filepath.Base(scope)
-	if !filepath.IsAbs(scope) || filepath.Clean(scope) != scope || !strings.HasPrefix(unit, "tmux-spawn-") || !strings.HasSuffix(unit, ".scope") {
+	if !filepath.IsAbs(scope) || filepath.Clean(scope) != scope || !isPaneScopeUnit(unit) {
 		return fmt.Errorf("memguard: dedicated pane scope unavailable")
 	}
 	if controller == "" || parent == "" {

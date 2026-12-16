@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
+	runtime "github.com/ybz21/Roami/internal/runtime"
 	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 	sessmeta "github.com/ybz21/Roami/internal/session/store"
-	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 func TestReviveOpenCodeInjectsScopedPluginAndOmitsPromptFlag(t *testing.T) {

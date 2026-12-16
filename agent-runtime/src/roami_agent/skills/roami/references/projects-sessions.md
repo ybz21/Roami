@@ -23,7 +23,7 @@
 {"command":"roami session send --input '{\"sessionId\":\"实际发现的ID\",\"text\":\"请继续完成用户交办的需求，并说明验证结果。\"}'"}
 ```
 
-复用现有持久投递与 TUI 提交路径。不能用 `tmux send-keys text Enter` 替代；目标名在 tmux 中是前缀匹配，底层必须使用精确身份。未知提交结果先对账，同一意图不换新幂等键盲目重发。用户明确指定投递已经授权，不重复确认。
+复用现有持久投递与 TUI 提交路径，底层必须使用精确会话身份。未知提交结果先对账，同一意图不换新幂等键盲目重发。用户明确指定投递已经授权，不重复确认。
 
 ## 新建项目、散任务和 Fork
 
@@ -74,6 +74,6 @@ roami session fork "父会话" "子会话" --dir /absolute/workspace --detach --
 
 ## 团队与环境
 
-`roami session help` 查看团队命令索引；`roami session swarm ls --json` 列出团队。swarm 没有 help 子命令，不猜用法。支持 new/add/ls/status/activate/done/adopt/archive/rm、say/feed/listen/watch、board/task/sql。先区分查看看板、向群发言和创建多人执行任务；用户仅问进度时不启动新团队，也不把 Main Fork 当成 tmux session fork。
+`roami session help` 查看团队命令索引；`roami session swarm ls --json` 列出团队。swarm 没有 help 子命令，不猜用法。支持 new/add/ls/status/activate/done/adopt/archive/rm、say/feed/listen/watch、board/task/sql。先区分查看看板、向群发言和创建多人执行任务；用户仅问进度时不启动新团队，也不把 Main Fork 当成终端 session fork。
 
-`roami session env set KEY=VALUE / rm KEY / clear / push` 修改后续会话环境；`info` 查看服务器、环境或归属修改仅在任务确实要求时执行，不从对话正文复制密钥到全局环境。`roami session` 拒绝未知命令，不透传 tmux；拼写不确定时先读帮助。
+`roami session env set KEY=VALUE / rm KEY / clear / push` 修改后续会话环境；`info` 查看服务器、环境或归属修改仅在任务确实要求时执行，不从对话正文复制密钥到全局环境。`roami session` 拒绝未知命令；拼写不确定时先读帮助。

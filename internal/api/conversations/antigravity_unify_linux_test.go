@@ -17,10 +17,10 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	roamirt "github.com/ybz21/Roami/internal/runtime"
 	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 	sessmeta "github.com/ybz21/Roami/internal/session/store"
 	"github.com/ybz21/Roami/internal/terminal"
-	tmuxrt "github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 type manualAgySessions struct {
@@ -364,7 +364,7 @@ func TestManualAntigravityIgnoresStaleSessmetaAndOmitsUnboundOrAmbiguousChat(t *
 	const secondConvID = "88888888-8888-4888-8888-888888888888"
 	transcriptBody := `{"step_index":0,"type":"PLANNER_RESPONSE","status":"DONE","content":"Old stale session."}` + "\n"
 	home, _ := setupManualAgyHome(t, staleConvID, transcriptBody)
-	rt := tmuxrt.NewReadOnly()
+	rt := roamirt.NewReadOnly()
 
 	workDir := t.TempDir()
 	const sessName = "stale-meta-agy-session"

@@ -480,8 +480,8 @@ import (
 """,
         )
         self.write(
-            "internal/terminal/tmux/backend.go",
-            f"""package tmux
+            "internal/terminal/pty/backend.go",
+            f"""package pty
 import (
     "{GO_MODULE}/internal/agents/mcode"
     "{GO_MODULE}/internal/session/driver"
@@ -517,16 +517,16 @@ import (
                 f"internal/session/driver/contract.go:5: internal/session/driver contract cannot import {GO_MODULE}/internal/agents/claude",
                 f"internal/session/recovery/closure.go:3: internal/session/recovery cannot import {GO_MODULE}/internal/server/config",
                 f"internal/session/recovery/closure.go:4: internal/session/recovery cannot import {GO_MODULE}/internal/api/agent",
-                f"internal/terminal/tmux/backend.go:3: internal/terminal cannot import {GO_MODULE}/internal/agents/mcode",
-                f"internal/terminal/tmux/backend.go:4: internal/terminal cannot import {GO_MODULE}/internal/session/driver",
-                f"internal/terminal/tmux/backend.go:5: internal/terminal cannot import {GO_MODULE}/internal/session/driver/term",
+                f"internal/terminal/pty/backend.go:3: internal/terminal cannot import {GO_MODULE}/internal/agents/mcode",
+                f"internal/terminal/pty/backend.go:4: internal/terminal cannot import {GO_MODULE}/internal/session/driver",
+                f"internal/terminal/pty/backend.go:5: internal/terminal cannot import {GO_MODULE}/internal/session/driver/term",
             ],
         )
 
     def test_blocks_transitive_api_driver_imports(self):
         self.write(
             "internal/cli/spawn/spawn.go",
-            f'package spawn\nimport "{GO_MODULE}/internal/terminal/tmux"\n',
+            f'package spawn\nimport "{GO_MODULE}/internal/terminal/log"\n',
         )
         self.write(
             "internal/application/sessions.go",
@@ -558,7 +558,7 @@ import (
                 f"internal/session/driver/api/aliased_and_grouped.go:5: internal/session/driver/api cannot import {GO_MODULE}/internal/agent/execution",
                 "internal/session/driver/api/aliased_and_grouped.go:3: internal/session/driver/api transitively imports forbidden package via internal/session/driver/api -> internal/application -> internal/terminal",
                 "internal/session/driver/api/aliased_and_grouped.go:4: internal/session/driver/api transitively imports forbidden package via internal/session/driver/api -> internal/midpkg -> internal/terminal/pty",
-                "internal/session/driver/api/single_hop.go:2: internal/session/driver/api transitively imports forbidden package via internal/session/driver/api -> internal/cli/spawn -> internal/terminal/tmux",
+                "internal/session/driver/api/single_hop.go:2: internal/session/driver/api transitively imports forbidden package via internal/session/driver/api -> internal/cli/spawn -> internal/terminal/log",
             ],
         )
 

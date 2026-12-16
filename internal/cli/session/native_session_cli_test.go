@@ -60,8 +60,8 @@ func TestNativeSessionCLIEndToEnd(t *testing.T) {
 	}
 
 	for _, command := range []string{"new", "fork"} {
-		if _, errOut, handled, code := run(command, "--backend", "tmux", "legacy"); !handled || code != 2 || !strings.Contains(errOut, "roami-term") {
-			t.Fatalf("%s --backend tmux did not fail: %v, %d, %s", command, handled, code, errOut)
+		if _, errOut, handled, code := run(command, "--backend", "legacy", "foo"); !handled || code != 2 || !strings.Contains(errOut, "unknown --backend") {
+			t.Fatalf("%s --backend legacy did not fail: %v, %d, %s", command, handled, code, errOut)
 		}
 	}
 
@@ -342,10 +342,9 @@ IFS= read -r ignored
 
 	checkNativeCLILogCap(t, data, "cli-e2e")
 
-	// Unknown session falls back cleanly to legacy tmux (handled=false).
-	_, _, handled, _ = run("a", "nonexistent-tmux-only-session")
-	if handled {
-		t.Fatalf("unknown native session should fall back to tmux (handled=false)")
+	// Unknown session returns handled=true with non-zero exit code.
+	if _, errOut, handled, code := run("a", "nonexistent-session"); !handled || code != 1 || !strings.Contains(errOut, "session not found") {
+		t.Fatalf("unknown native session should fail cleanly: handled=%v code=%d err=%q", handled, code, errOut)
 	}
 
 	t.Run("only-data-dir", func(t *testing.T) {

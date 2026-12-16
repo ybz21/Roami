@@ -2,7 +2,6 @@ package agentexecution
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -29,10 +28,7 @@ func TestCodexCompletionReconcilesWithoutResubmission(t *testing.T) {
 				_ = pane.Wait()
 			})
 			binding.PID = pane.Process.Pid
-			identity := fmt.Sprintf("%s\t%s\t%s\t%s\t%s\t%d\t%s\n", binding.Name, binding.TmuxID, binding.Created, binding.Server, binding.Pane, binding.PID, binding.Directory)
-			if err := os.WriteFile(filepath.Join(s.Runtime.DataDir, "identity"), []byte(identity), 0600); err != nil {
-				t.Fatal(err)
-			}
+			stubOf(s).setBinding(binding)
 			if err := s.applySessionEvent("codex", binding, SessionEvent{Hook: "UserPromptSubmit", ProviderID: fixture.CompletionThread, TurnID: "seed", Prompt: "manual"}); err != nil {
 				t.Fatal(err)
 			}

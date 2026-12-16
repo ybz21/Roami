@@ -8,12 +8,12 @@ import (
 	"os"
 	"time"
 
+	roamirt "github.com/ybz21/Roami/internal/runtime"
 	"github.com/ybz21/Roami/internal/server/config"
 	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 	sessmeta "github.com/ybz21/Roami/internal/session/store"
 	metadb "github.com/ybz21/Roami/internal/storage"
 	terminallog "github.com/ybz21/Roami/internal/terminal/log"
-	tmuxrt "github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 func RunTerminalLog(args []string) int {
@@ -45,7 +45,7 @@ func StartTerminalLogCleanup(policy terminallog.Policy, native sessionbackend.Se
 		defer close(done)
 		ticker := time.NewTicker(time.Hour)
 		defer ticker.Stop()
-		rt := tmuxrt.New()
+		rt := roamirt.New()
 		db, err := metadb.Open(rt.HomeDir, metadb.Options{HomeDir: rt.HomeDir, DataDir: rt.DataDir})
 		if err != nil {
 			log.Printf("terminal log retention unavailable: %v", err)
@@ -69,7 +69,7 @@ func StartTerminalLogCleanup(policy terminallog.Policy, native sessionbackend.Se
 	}
 }
 
-func pruneTerminalLogs(ctx context.Context, rt tmuxrt.Runtime, db *metadb.DB, native sessionbackend.SessionBackend, cutoff time.Time) (int, error) {
+func pruneTerminalLogs(ctx context.Context, rt roamirt.Runtime, db *metadb.DB, native sessionbackend.SessionBackend, cutoff time.Time) (int, error) {
 	if native == nil {
 		return 0, fmt.Errorf("native terminal host unavailable")
 	}

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -18,7 +17,7 @@ import (
 	"github.com/ybz21/Roami/internal/agent/execution/process"
 	"github.com/ybz21/Roami/internal/agent/execution/record"
 	"github.com/ybz21/Roami/internal/cli/spawn"
-	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
+	runtime "github.com/ybz21/Roami/internal/runtime"
 )
 
 type stubResidentTUIAdapter struct {
@@ -206,31 +205,16 @@ func fakePaneService(t *testing.T) (Service, SessionBinding) {
 	s := testService(t)
 	directory := t.TempDir()
 	binding := SessionBinding{
-		Name: "2026-1209-1540-0001", ID: "2026-1209-1540-0001", TmuxID: "$1",
-		Created: "1792200000", Server: "fixture-server", Pane: "%3",
+		Name: "2026-1209-1540-0001", ID: "2026-1209-1540-0001",
+		NativeProcess: fmt.Sprintf("linux:%d:fixture", os.Getpid()),
+		Created:       "1792200000000000000", Server: "fixture-server", Pane: "p-3",
 		PID: os.Getpid(), Directory: directory,
 	}
 	binding.HostProof, binding.DirectoryProof = sessionHostProof(), sessionDirectoryProof(directory)
-	identity := fmt.Sprintf("%s\t%s\t%s\t%s\t%s\t%d\t%s\n", binding.Name, binding.TmuxID, binding.Created, binding.Server, binding.Pane, binding.PID, binding.Directory)
-	if err := os.WriteFile(filepath.Join(s.Runtime.DataDir, "identity"), []byte(identity), 0600); err != nil {
-		t.Fatal(err)
-	}
-	bin := filepath.Join(s.Runtime.DataDir, "tmux")
-	script := `#!/bin/sh
-root=` + quote(s.Runtime.DataDir) + `
-case "$1" in
- list-sessions) printf '$1\t1792200000\t2026-1209-1540-0001\tlabel\n' ;;
- list-panes|display-message) cat "$root/identity" ;;
- capture-pane) printf '%s\n' '────' '❯' '────' ;;
- load-buffer) cat > "$root/prompt" ;;
- paste-buffer|send-keys|delete-buffer) exit 0 ;;
- *) exit 1 ;;
-esac
-`
-	if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
-	s.Runtime.TmuxBin = bin
+	stub := newNativeStub(s.Runtime.DataDir)
+	stub.setBinding(binding)
+	s.Backend = stub
+	t.Setenv("ROAMI_SESSION", binding.ID)
 	return s, binding
 }
 
@@ -449,7 +433,7 @@ func TestStubResidentTUIAdapterCustomConversationIDAcrossObserveAndRecovery(t *t
 		ID: "old", Name: "old", PID: 1073741824, ProviderID: nonUUID,
 		Directory: workspace.Directory, HostProof: sessionHostProof(), DirectoryProof: sessionDirectoryProof(workspace.Directory),
 		ProviderHome: home, ProviderHomeProof: sessionDirectoryProof(home),
-		Scope:     "/sys/fs/cgroup/roami-disposable-proof/tmux-spawn-00000000-0000-4000-8000-000000000001.scope",
+		Scope:     "/sys/fs/cgroup/roami-disposable-proof/roami-native-pane-00000000-0000-4000-8000-000000000001.scope",
 		Processes: map[int]string{1073741824: "fixture-token"},
 	}
 	if !providerStopped(stoppedBinding) {
@@ -801,7 +785,7 @@ func TestStubResidentTUIAdapterProviderRecovery(t *testing.T) {
 		ID: "old", Name: "old", PID: 1073741824, ProviderID: fixture.CompletionThread,
 		Directory: workspace.Directory, HostProof: sessionHostProof(), DirectoryProof: sessionDirectoryProof(workspace.Directory),
 		ProviderHome: home, ProviderHomeProof: sessionDirectoryProof(home),
-		Scope:     "/sys/fs/cgroup/roami-disposable-proof/tmux-spawn-00000000-0000-4000-8000-000000000001.scope",
+		Scope:     "/sys/fs/cgroup/roami-disposable-proof/roami-native-pane-00000000-0000-4000-8000-000000000001.scope",
 		Processes: map[int]string{1073741824: "fixture-token"},
 	}
 	if !providerStopped(stoppedBinding) {
@@ -919,16 +903,13 @@ func TestStubResidentTUIAdapterPersistentLaunchPlanningAndRecoveryHooks(t *testi
 		ID: "old-missing", Name: "old-missing", PID: 1073741824, ProviderID: fixture.CompletionThread,
 		Directory: workspace.Directory, HostProof: sessionHostProof(), DirectoryProof: sessionDirectoryProof(workspace.Directory),
 		ProviderHome: home, ProviderHomeProof: sessionDirectoryProof(home),
-		Scope:     "/sys/fs/cgroup/roami-disposable-proof/tmux-spawn-00000000-0000-4000-8000-000000000001.scope",
+		Scope:     "/sys/fs/cgroup/roami-disposable-proof/roami-native-pane-00000000-0000-4000-8000-000000000001.scope",
 		Processes: map[int]string{1073741824: "fixture-token"},
 	}
 	if !providerStopped(stoppedBinding) {
 		t.Skip("saved scope/proc proof unavailable")
 	}
-	s.Runtime.TmuxBin = filepath.Join(s.Runtime.DataDir, "tmux-missing")
-	if err := os.WriteFile(s.Runtime.TmuxBin, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
+	s.Backend = newNativeStub(s.Runtime.DataDir)
 	priorSpec := Spec{Key: "stub-plan-prior", Executor: "stub-plan", Persistent: true, Directory: workspace.Directory, Model: "m1", Prompt: "origin"}
 	priorDir, _ := s.directory(priorSpec.Key)
 	if err := os.MkdirAll(priorDir, 0700); err != nil {
@@ -997,7 +978,7 @@ func TestStubResidentTUIAdapterServiceRunPersistentDispatch(t *testing.T) {
 	for _, mode := range []string{"initial", "resume"} {
 		t.Run(mode, func(t *testing.T) {
 			marker := filepath.Join(t.TempDir(), "exec-marker.json")
-			cmd := exec.Command(os.Args[0], "-test.run=^TestStubPersistentRunHelperProcess$")
+			cmd := persistentHelperCmd(t, "TestStubPersistentRunHelperProcess")
 			cmd.Env = append(os.Environ(),
 				"ROAMI_STUB_PERSISTENT_MODE="+mode,
 				"ROAMI_STUB_PERSISTENT_MARKER="+marker,
@@ -1079,7 +1060,7 @@ func TestStubPersistentRunHelperProcess(t *testing.T) {
 			ID: "old-session", Name: "old-session", PID: 1073741824, ProviderID: fixture.CompletionThread,
 			Directory: workspace.Directory, HostProof: sessionHostProof(), DirectoryProof: sessionDirectoryProof(workspace.Directory),
 			ProviderHome: home, ProviderHomeProof: sessionDirectoryProof(home),
-			Scope:     "/sys/fs/cgroup/roami-disposable-proof/tmux-spawn-00000000-0000-4000-8000-000000000001.scope",
+			Scope:     "/sys/fs/cgroup/roami-disposable-proof/roami-native-pane-00000000-0000-4000-8000-000000000001.scope",
 			Processes: map[int]string{1073741824: "fixture-token"},
 		}
 		priorSpec := Spec{Key: "stub-exec-prior", Executor: "stub-exec", Persistent: true, Directory: workspace.Directory, Model: "m1", Prompt: "prior"}

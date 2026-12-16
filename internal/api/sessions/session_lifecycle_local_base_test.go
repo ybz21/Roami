@@ -16,9 +16,9 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/ybz21/Roami/internal/api/internal/apitest"
 	"github.com/ybz21/Roami/internal/gitcontext"
+	runtime "github.com/ybz21/Roami/internal/runtime"
 	sessionhost "github.com/ybz21/Roami/internal/session/host"
 	life "github.com/ybz21/Roami/internal/session/lifecycle"
-	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
 	"github.com/ybz21/Roami/internal/worktree"
 )
 

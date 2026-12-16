@@ -53,8 +53,8 @@ func Manifest() manifest.Manifest {
 				{Key: "inbound",
 					Title: manifest.LocaleText{"zh-CN": "飞书自建应用(provider=feishu)", "en-US": "Feishu self-built app (provider=feishu)"},
 					Description: manifest.LocaleText{
-						"zh-CN": "配好后群里 @应用机器人 即可查状态、派活给 Agent、干完回报;再说一句「绑定通知」,Roami 系统通知(互审结果、告警)也发到该群。\n1. open.feishu.cn → 创建「企业自建应用」,取 App ID / App Secret\n2. 权限管理:开通 im:message(获取与发送单聊、群组消息)\n3. 事件订阅:选「使用长连接接收事件」,订阅「接收消息 im.message.receive_v1」\n4. 发布版本,把应用机器人拉进群\n5. 保存后 plugind 自动拉起监听(tmux 会话 _ttmux-im),群里 @它 说「帮助」验证",
-						"en-US": "Once configured, @ the app bot in a group to check status, dispatch agent tasks and get results back; say \"bind\" and Roami system notifications also go to that chat.\n1. open.feishu.cn → create a self-built app, get App ID / App Secret\n2. Scopes: enable im:message (receive & send)\n3. Events: choose long-connection mode, subscribe to im.message.receive_v1\n4. Release the app and add its bot to the group\n5. Save; plugind auto-starts the listener (tmux session _ttmux-im) — @ the bot with \"help\" to verify"},
+						"zh-CN": "配好后群里 @应用机器人 即可查状态、派活给 Agent、干完回报;再说一句「绑定通知」,Roami 系统通知(互审结果、告警)也发到该群。\n1. open.feishu.cn → 创建「企业自建应用」,取 App ID / App Secret\n2. 权限管理:开通 im:message(获取与发送单聊、群组消息)\n3. 事件订阅:选「使用长连接接收事件」,订阅「接收消息 im.message.receive_v1」\n4. 发布版本,把应用机器人拉进群\n5. 保存后 plugind 自动拉起监听(后台会话 _ttmux-im),群里 @它 说「帮助」验证",
+						"en-US": "Once configured, @ the app bot in a group to check status, dispatch agent tasks and get results back; say \"bind\" and Roami system notifications also go to that chat.\n1. open.feishu.cn → create a self-built app, get App ID / App Secret\n2. Scopes: enable im:message (receive & send)\n3. Events: choose long-connection mode, subscribe to im.message.receive_v1\n4. Release the app and add its bot to the group\n5. Save; plugind auto-starts the listener (background session _ttmux-im) — @ the bot with \"help\" to verify"},
 				},
 				{Key: "task",
 					Title: manifest.LocaleText{"zh-CN": "派活设置", "en-US": "Task settings"},

@@ -29,7 +29,7 @@ def prepared(key, *, session="session-claude", model="free", directory="/project
         "sessionBinding": {
             "id": session,
             "name": session,
-            "tmuxId": "$one",
+            "nativeProcessIdentity": "linux:15:100",
             "pane": "%one",
             "created": "123",
             "providerConversationId": "provider-claude",
@@ -44,8 +44,6 @@ def prepared(key, *, session="session-claude", model="free", directory="/project
 def test_prepared_member_accepts_native_process_identity():
     proof = prepared("key")
     binding = proof["sessionBinding"]
-    del binding["tmuxId"]
-    binding["nativeProcessIdentity"] = "linux:15:100"
     member = {"preparedLaunchKey": "key", "executor": "claude", "model": "free"}
     validate_prepared_member(member, proof, "/project")
 

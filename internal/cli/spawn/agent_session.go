@@ -8,9 +8,9 @@ import (
 	"time"
 
 	"github.com/ybz21/Roami/internal/agent"
+	roamirt "github.com/ybz21/Roami/internal/runtime"
 	"github.com/ybz21/Roami/internal/session/backend"
 	"github.com/ybz21/Roami/internal/session/store"
-	rtmux "github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 type AgentSession struct {
@@ -24,7 +24,7 @@ type AgentSession struct {
 	Source      string
 }
 
-func LaunchAgentSession(ctx context.Context, rt rtmux.Runtime, req AgentSession,
+func LaunchAgentSession(ctx context.Context, rt roamirt.Runtime, req AgentSession,
 	start func(context.Context, sessionbackend.CreateSpec) (sessionbackend.SessionRef, error),
 	stop func(string) error, register func() error, preparationWarning func(error)) (sessionbackend.SessionRef, string, error) {
 	var ref sessionbackend.SessionRef
@@ -59,7 +59,7 @@ func LaunchAgentSession(ctx context.Context, rt rtmux.Runtime, req AgentSession,
 	createCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
 	ref, err = start(createCtx, sessionbackend.CreateSpec{
-		SessionID: req.ID, Label: rtmux.SanitizeLabel(req.Label), Dir: req.Workdir,
+		SessionID: req.ID, Label: roamirt.SanitizeLabel(req.Label), Dir: req.Workdir,
 		Cols: 220, Rows: 50, Exe: "/bin/sh", Args: []string{"-c", launch},
 	})
 	if err != nil {

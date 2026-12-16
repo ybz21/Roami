@@ -47,9 +47,9 @@ export interface TermHandle {
   reconnect: () => void
   scroll: (lines: number) => void
   toBottom: () => void
-  // 按视口坐标激活该处的 tmux pane（分窗时拖放/点击定位到正确窗格）
+  // 按视口坐标激活该处的 pane（分窗时拖放/点击定位到正确窗格）
   selectPaneAt: (clientX: number, clientY: number) => void
-  // 把后端返回的 pane 几何（tmux cell 坐标）换算成视口像素矩形，供目标高亮/就地确认卡定位
+  // 把后端返回的 pane 几何（终端 cell 坐标）换算成视口像素矩形，供目标高亮/就地确认卡定位
   paneScreenRect: (pane: { left: number; top: number; width: number; height: number }) => { x: number; y: number; width: number; height: number } | null
   // 当前终端 DOM 容器的真实视口像素矩形（独立窗格模式直接定位关闭确认红框）
   containerRect: () => { x: number; y: number; width: number; height: number } | null
@@ -65,7 +65,7 @@ export interface TermHandle {
 
 // ── 渲染器坏掉时的自救 ─────────────────────────────────────────────────────
 // 终端「字糊成小点 / 几乎全没了、只剩残影」这类故障出在**本地渲染器**：WebGL 渲染器把字形
-// 烤进纹理图集(texture atlas)，图集或画布状态一旦坏掉，后端再画一遍也没用——tmux 送来的还是
+// 烤进纹理图集(texture atlas)，图集或画布状态一旦坏掉，后端再画一遍也没用——后端送来的还是
 // 同样的字符，只是本地把它们画丢了。所以「重绘(SIGWINCH)」「重连(WebSocket)」都救不回来，
 // 用户只能刷新整页。下面两处专治这个：
 //   1. dpr 变化（桌面浏览器缩放/换显示器、手机页面缩放）后重建渲染器——xterm 在这条路径上
@@ -182,7 +182,7 @@ function copyTextLegacy(s: string) {
   document.body.removeChild(ta)
 }
 
-// 单个会话终端：xterm.js ↔ WebSocket(/api/term/:name) ↔ tmux attach
+// 单个会话终端：xterm.js ↔ WebSocket(/api/term/native/:name) ↔ roami-term
 // 断线自动重连 / 字号调节 / 复制 / 父组件注入按键 / 可见时自动重排。
 const Term = forwardRef<TermHandle, {
   name: string
@@ -288,7 +288,7 @@ const Term = forwardRef<TermHandle, {
   }
 
   // 已上报给后端的尺寸。相同尺寸重复上报没有意义，却会让后端 Setsize → SIGWINCH →
-  // tmux 整屏重排 → 肉眼一闪，所以这里做去重闸门。新连接时清零以强制重报（新 tmux 客户端要知道尺寸）。
+  // 整屏重排 → 肉眼一闪，所以这里做去重闸门。新连接时清零以强制重报（新连接要知道尺寸）。
   const lastSent = useRef({ cols: 0, rows: 0 })
   const resizeTimer = useRef<any>()
   const pendingFocusSync = useRef(false)
@@ -327,7 +327,7 @@ const Term = forwardRef<TermHandle, {
   }
 
   // 高频尺寸变化合并成一次。手机上触发源极密集：软键盘弹出/收起的动画每帧一次、地址栏随页面
-  // 滚动收缩展开、横竖屏旋转，逐帧上报会让 tmux 连续整屏重排（就是用户看到的持续闪烁）。
+  // 滚动收缩展开、横竖屏旋转，逐帧上报会让终端连续整屏重排（就是用户看到的持续闪烁）。
   const scheduleResize = (delay = 150) => {
     clearTimeout(resizeTimer.current)
     resizeTimer.current = setTimeout(() => {
@@ -346,7 +346,7 @@ const Term = forwardRef<TermHandle, {
   const isTerminalAtBottom = (term: Terminal) =>
     term.buffer.active.type === 'normal' && term.buffer.active.viewportY >= term.buffer.active.baseY
 
-  // 滚动会话历史：独立原生窗格普通屏直接滚本地 xterm 5000 行缓冲；tmux / 备用屏 TUI 交后端处理。
+  // 滚动会话历史：独立原生窗格普通屏直接滚本地 xterm 5000 行缓冲；备用屏 TUI 交后端处理。
   // 备用屏必须走后端：它没有本地 scrollback，滚 xterm 是空操作，而 Codex/agy/less 这类
   // 没开鼠标上报的 TUI 要靠后端发翻页键才滚得动。
   const sendScroll = (dir: string, lines: number) => {
@@ -377,7 +377,7 @@ const Term = forwardRef<TermHandle, {
   // 应用的鼠标模式（从显示流里记的），全屏 TUI 的滚轮走这条：直接写鼠标序列
   const mouseMode = useRef<MouseMode>({ on: false, sgr: false })
   // 一行手指位移 = 一格滚轮，和 kitty（touch_scroll_multiplier 1.0）/ xterm.js 一致。
-  // 实测 Claude Code 每格正好滚 1 行（之前「1.7 行」量的是 tmux copy-mode 那条老路）。
+  // 实测 Claude Code 每格正好滚 1 行。
   const WHEEL_LINES_PER_NOTCH = 1
   const sendWheelReports = (dir: 'up' | 'down', notches: number, at?: Cell | null) => {
     const ws = wsRef.current, t = termRef.current
@@ -403,7 +403,7 @@ const Term = forwardRef<TermHandle, {
     return { rect, cw: rect.width / t.cols, ch: rect.height / t.rows }
   }
 
-  // 视口像素坐标 → 终端单元格坐标（与 tmux 窗口坐标一致）
+  // 视口像素坐标 → 终端单元格坐标
   const cellAt = (clientX: number, clientY: number): Cell | null => {
     const t = termRef.current, m = cellSize()
     if (!t || !m) return null
@@ -448,7 +448,7 @@ const Term = forwardRef<TermHandle, {
     if (heal === 'renderer+content') setTimeout(repaintContent, 300)
   }
 
-  // 后端 pane 几何是 tmux cell 坐标(#{pane_left}/#{pane_top}/#{pane_width}/#{pane_height})，
+  // 后端 pane 几何是终端 cell 坐标，
   // 换算成视口像素矩形用来套高亮框/锚定确认卡。复用 cellSize() 而不是重新量一遍，
   // 避免高亮框和 select-pane 用了两套不一致的换算。
   const paneScreenRect = (pane: { left: number; top: number; width: number; height: number }) => {
@@ -465,7 +465,7 @@ const Term = forwardRef<TermHandle, {
   const selectPaneAt = (e: MouseEvent) => { if (e.button === 0) selectPaneAtClient(e.clientX, e.clientY) }
 
   // 单击/轻点把远端光标移到点按的格子：镜像终端的光标在远端 TUI/shell 手里，点击本身移不动
-  // （此前只能靠丝带/键盘方向键一格格挪）。后端按 tmux 真实光标位置合成方向键，
+  // （此前只能靠丝带/键盘方向键一格格挪）。后端按真实光标位置合成方向键，
   // 对齐原生输入框「点哪光标到哪」的体验。
   const sendMoveCursor = (clientX: number, clientY: number) => {
     const t = termRef.current, ws = wsRef.current, cell = cellAt(clientX, clientY)
@@ -688,7 +688,7 @@ const Term = forwardRef<TermHandle, {
   }
 
   // 浏览器在后台可能冻结网络事件，readyState=OPEN 并不一定代表链路仍活着。恢复时先发无副作用
-  // ping；pong 或任何 PTY 数据都算存活。只有超时才静默重连，正常恢复不改变绿点、不重画 tmux。
+  // ping；pong 或任何 PTY 数据都算存活。只有超时才静默重连，正常恢复不改变绿点、不强制重画。
   const probeConnection = () => {
     const ws = wsRef.current
     if (!ws || ws.readyState !== WebSocket.OPEN) return
@@ -705,7 +705,7 @@ const Term = forwardRef<TermHandle, {
       if (resumeProbeID.current !== id || wsRef.current !== ws) return
       resumeProbeID.current = ''
       beginVisualHandoff()
-      // 探测不通 = 这条链路已经死了，重连换来的是一次全新 attach（整屏重画）。但 tmux 只
+      // 探测不通 = 这条链路已经死了，重连换来的是一次全新 attach（整屏重画）。但后端只
       // 重画它手里的内容，TUI 自己排坏的版还在，所以这次 attach 完成后必须再抖一次尺寸。
       forceRepaint.current = true
       silentReconnect.current = true
@@ -862,15 +862,15 @@ const Term = forwardRef<TermHandle, {
     armDprWatch()
 
     // 切后台再回来（手机上最常见：用一会 → 切出去 → 过一阵回来 → 整屏花）。
-    // 因为「花屏」其实有两种，修法完全不同（用 __roamTermDiag(true) 把缓冲跟 tmux capture 一比就能分）：
+    // 因为「花屏」其实有两种，修法完全不同（用 __roamTermDiag(true) 把缓冲跟 capture 一比就能分）：
     //   ① 画布/纹理图集坏了：缓冲内容是对的，只是画错了 → 重建渲染器即可；
     //   ② 内容本身就是坏的：安卓会把后台页整个冻住，WebSocket 常常「半死」——readyState 还是 1，
-    //      数据其实早就断了；tmux 那头也不会主动重画，于是回来看到的是「旧内容 + 半截新内容」。
+    //      数据其实早就断了；后端也不会主动重画，于是回来看到的是「旧内容 + 半截新内容」。
     //      这种只重建渲染器没用（把错的东西再画一遍），必须整条链路重来。
     // 旧实现按离开时长无条件关闭每一个 WS，导致全部绿点先变红、随后集体重连闪屏。现在改成
     // 分层自愈：渲染器只在真正可见的终端上通过帧交接重建；连接一律先 ping 探测，失败才静默
     // 重连。但「探测通过」只证明这条桥还能双向说话，**不证明屏幕上那一版是对的**——离开期间
-    // 别的客户端（桌面/CLI）把 tmux 窗口改过尺寸，TUI 早就在无人观看时重排坏了。所以久置
+    // 别的客户端（桌面/CLI）把窗口改过尺寸，TUI 早就在无人观看时重排坏了。所以久置
     // (>10s) 回来还要补一次内容层重排（见 runResumeHeal），否则用户看到的就是：连着、绿点
     // 正常、屏幕是花的。
     let hiddenAt = 0
@@ -952,7 +952,7 @@ const Term = forwardRef<TermHandle, {
       if (e.type !== 'keydown') return true
       if (e.shiftKey && (e.key === 'PageUp' || e.key === 'PageDown')) scrollFollow.current.onShiftPageKey()
       // Shift+Enter → CSI u 序列 \x1b[13;2u：让 Claude Code / Codex 等 TUI 识别为换行而非提交。
-      // 需配合后端 tmux set-option extended-keys always。
+      // 启用 extended-keys 序列透传。
       if (e.key === 'Enter' && e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
         e.preventDefault()
         clearTerminalInputContext(term)
@@ -1089,8 +1089,8 @@ const Term = forwardRef<TermHandle, {
         tgt.addEventListener('touchcancel', fc)
       }
     }
-    // 捕获阶段 + stopPropagation：开了 tmux mouse 后，xterm 会把滚轮/触摸转成
-    // 鼠标事件发给 tmux，与我们的 copy-mode 滚动重复。这里抢先独占，避免双重滚动。
+    // 捕获阶段 + stopPropagation：开启终端鼠标上报时，xterm 会把滚轮/触摸转成
+    // 鼠标事件发给后端，与我们的滚轮处理重复。这里抢先独占，避免双重滚动。
     const onTM = (e: TouchEvent) => {
       const x = e.touches[0].clientX, y = e.touches[0].clientY
       if (touchSelecting) {
@@ -1115,7 +1115,7 @@ const Term = forwardRef<TermHandle, {
     // deltaMode 1 = 按行、2 = 按页（Firefox / 部分鼠标驱动），也换算成行。
     // 全屏 TUI（应用开了鼠标模式）：每个事件当场发，零头留着不清——xterm.js 的 Viewport 就是这么做的，
     // 攒帧 / 起手特判 / 停顿清零都会让匀速一划变成一顿一顿。
-    // 普通壳：攒到一帧再发一条，后端那条路每条都要起 tmux 进程，逐条发直接堵成一卡一卡。
+    // 普通壳：攒到一帧再发一条，避免逐条发滚动请求造成卡顿。
     let wheelAcc = 0
     let wheelFlush = 0
     const flushWheel = () => {
@@ -1182,7 +1182,7 @@ const Term = forwardRef<TermHandle, {
       tapStart = null
     }
     const onTouchCancel = () => { clearTimeout(lpTimer); touchSelecting = false; selAnchor = null }
-    // 右键改为 Roam 菜单：有选区时优先复制；无选区时提供粘贴/重连/tmux 常用动作。
+    // 右键改为 Roam 菜单：有选区时优先复制；无选区时提供粘贴/重连/终端常用动作。
     const onCtx = (e: MouseEvent) => {
       e.preventDefault()
       // 触屏长按已是「选词」手势，屏蔽随之而来的 contextmenu，避免菜单盖住选区
@@ -1190,11 +1190,11 @@ const Term = forwardRef<TermHandle, {
       const sel = termRef.current?.getSelection() || ''
       onContextMenu?.({ x: e.clientX, y: e.clientY, selection: sel })
     }
-    // 捕获阶段独占右键 mousedown，阻止 xterm 把它转发给 tmux（tmux 鼠标模式开时会另弹一个菜单）。
+    // 捕获阶段独占右键 mousedown，阻止 xterm 把它转发给后端。
     // 这样无论后端鼠标模式开关，右键都只剩前端这一个菜单。
     const onMouseDownCapture = (e: MouseEvent) => {
       if (e.button === 2) {
-        // 右键菜单里有「关闭当前窗格」等动作，得先把 tmux 服务端 active pane
+        // 右键菜单里有「关闭当前窗格」等动作，得先把服务端 active pane
         // 同步到右键点击位置，否则菜单操作的还是上一次左键选中的旧 pane。
         selectPaneAtClient(e.clientX, e.clientY)
         e.stopPropagation()
@@ -1432,8 +1432,8 @@ const Term = forwardRef<TermHandle, {
 
 // 渲染故障排查用：终端画糊/画空时在浏览器控制台执行 __roamTermDiag()，把每个终端的渲染状态
 // （渲染器类型、dpr、单元格与画布尺寸、行列数、字形是否还在图集里）打出来。纯调试接口，无 UI 文案。
-// 传 true 额外 dump 可视区的缓冲文本：拿它跟 `tmux capture-pane -p` 一比，就能分清「花屏」是
-// **本地画错了**（缓冲和 tmux 一致、只有像素不对 → 渲染器问题）还是**内容本来就是坏的**
+// 传 true 额外 dump 可视区的缓冲文本：拿它跟 `roami session capture` 一比，就能分清「花屏」是
+// **本地画错了**（缓冲和后端一致、只有像素不对 → 渲染器问题）还是**内容本来就是坏的**
 // （缓冲里就有错位/残行 → 重绘/数据流问题）。这两类的修法完全不同，别靠肉眼猜。
 ;(window as any).__roamTermDiag = (dumpText = false) => [...liveTerms].map(({ name, term, el, webgl }) => {
   const bufferText = () => {

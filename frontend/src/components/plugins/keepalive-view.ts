@@ -29,7 +29,7 @@ export type KaRow = {
   agent: string
   dir: string
   attached: boolean
-  /** tmux 活动时间算出来的安静时长，只用于**没被守护**的行 */
+  /** 终端活动时间算出来的安静时长，只用于**没被守护**的行 */
   idleSec: number
   created: number
   guard?: KaGuard
@@ -59,7 +59,7 @@ export function rowState(r: KaRow): RowState {
  * 这一行的「安静了」该显示哪个数。
  *
  * 守护中的行用 `quietSince`——**那才是阈值真正比对的那个数**（屏幕指纹没变起算）；
- * 没被守护的行没有指纹可比，只能退回 tmux 的活动时间。两者口径不同，
+ * 没被守护的行没有指纹可比，只能退回终端的活动时间。两者口径不同，
  * 但同一行显示的永远是「对这一行有意义」的那个。
  */
 export function quietSec(r: KaRow, nowSec: number): number {

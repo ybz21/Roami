@@ -144,15 +144,14 @@ func TestWorkspaceClaimFailurePersistsBeforeExecutorInvocation(t *testing.T) {
 			spec := Spec{Key: "blocked-launch", Executor: kind, Directory: directory, Prompt: "write deliverable", Persistent: kind == "claude"}
 			receipt := Receipt{State: "launched", Workspace: &Workspace{Directory: directory}}
 			if kind == "claude" {
-				// Use a fake identity transport, never the user's tmux server.
 				receipt.Session = "2026-1017-0900-0001"
-				tmux := filepath.Join(dir, "tmux")
-				identity := "2026-1017-0900-0001\t$1\t1792200000\tfixture\t%3\t1\t" + directory + "\n"
-				script := "#!/bin/sh\ncase \"$1\" in\nlist-sessions) printf '" + receipt.Session + "\\t1792200000\\t" + receipt.Session + "\\tlabel\\n';;\nlist-panes) printf '%s' " + quote(identity) + ";;\n*) exit 1;;\nesac\n"
-				if err := os.WriteFile(tmux, []byte(script), 0700); err != nil {
-					t.Fatal(err)
-				}
-				s.Runtime.TmuxBin = tmux
+				stub := newNativeStub(s.Runtime.DataDir)
+				stub.setBinding(SessionBinding{
+					Name: receipt.Session, ID: receipt.Session,
+					NativeProcess: "linux:1:fixture", Created: "1792200000000000000",
+					Server: "fixture", Pane: "p-3", PID: os.Getpid(), Directory: directory,
+				})
+				s.Backend = stub
 			}
 			if err := journal.Write(filepath.Join(dir, "spec.json"), spec); err != nil {
 				t.Fatal(err)

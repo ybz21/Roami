@@ -2,12 +2,11 @@ package agentexecution
 
 import (
 	"context"
-	"strings"
 
 	"github.com/ybz21/Roami/internal/agent/execution/record"
 	"github.com/ybz21/Roami/internal/agents/claude"
 	"github.com/ybz21/Roami/internal/agents/codex"
-	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
+	runtime "github.com/ybz21/Roami/internal/runtime"
 )
 
 func (s Service) claude() claude.Session {
@@ -82,11 +81,7 @@ func (h providerHost) WithExclusivePaneInput(ctx context.Context, binding Sessio
 }
 
 func (h providerHost) LaunchVerified(binding SessionBinding, hash string) bool {
-	if binding.NativeProcess != "" {
-		return executionLaunchMarker(binding, hash)
-	}
-	marker, err := h.Runtime.TmuxOutput("display-message", "-p", "-t", binding.Pane, "#{ROAMI_AGENT_LAUNCH}")
-	return err == nil && strings.TrimSpace(marker) == hash
+	return executionLaunchMarker(binding, hash)
 }
 
 func (h providerHost) SessionExecutionStatus(key string, status Status) (Status, error) {

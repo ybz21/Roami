@@ -1,4 +1,4 @@
-// tmux pane 几何用的是终端 cell 坐标（#{pane_left}/#{pane_top}/#{pane_width}/#{pane_height}），
+// pane 几何用的是终端 cell 坐标（left/top/width/height），
 // 危险操作目标高亮需要的是视口像素矩形。换算逻辑单独抽出来（同 terminal-resize.ts /
 // terminal-lifecycle.ts 的做法），不用真的挂载 xterm 就能测。
 export interface CellMetrics { left: number; top: number; cellWidth: number; cellHeight: number }

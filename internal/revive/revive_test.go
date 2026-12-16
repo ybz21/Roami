@@ -8,9 +8,9 @@ import (
 
 	"github.com/ybz21/Roami/internal/agent"
 	agentlifecycle "github.com/ybz21/Roami/internal/agent/lifecycle"
+	runtime "github.com/ybz21/Roami/internal/runtime"
 	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 	sessmeta "github.com/ybz21/Roami/internal/session/store"
-	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 type stubReviveAgent struct {

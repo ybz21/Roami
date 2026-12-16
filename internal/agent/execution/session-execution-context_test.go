@@ -10,6 +10,7 @@ import (
 	"github.com/ybz21/Roami/internal/agent/execution/journal"
 	"github.com/ybz21/Roami/internal/agent/execution/process"
 	"github.com/ybz21/Roami/internal/agent/execution/record"
+	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 )
 
 func TestNativeContextObservesOriginalRunWithoutWritingOrGrantingPermission(t *testing.T) {
@@ -149,13 +150,19 @@ func TestNativeContextRejectsLifecycleAdvanceDuringFinalPaneObservation(t *testi
 	if err := journal.Write(changedPath, changed); err != nil {
 		t.Fatal(err)
 	}
-	counter := filepath.Join(s.Runtime.DataDir, "context-observations")
-	delegate := s.Runtime.TmuxBin
-	s.Runtime.TmuxBin = filepath.Join(s.Runtime.DataDir, "context-tmux")
-	script := "#!/bin/sh\nif [ \"$1\" = display-message ]; then\n context_count=0\n if [ -f " + quote(counter) + " ]; then context_count=$(cat " + quote(counter) + "); fi\n context_count=$((context_count+1))\n printf '%s' \"$context_count\" > " + quote(counter) + "\n if [ \"$context_count\" = 2 ]; then cp " + quote(changedPath) + " " + quote(path) + "; fi\nfi\nexec " + quote(delegate) + " \"$@\"\n"
-	if err := os.WriteFile(s.Runtime.TmuxBin, []byte(script), 0700); err != nil {
-		t.Fatal(err)
+	stub := stubOf(s)
+	obs := 0
+	stub.mu.Lock()
+	stub.onObserve = func(string) (sessionbackend.SessionState, error, bool) {
+		obs++
+		if obs == 2 {
+			if raw, err := os.ReadFile(changedPath); err == nil {
+				_ = os.WriteFile(path, raw, 0600)
+			}
+		}
+		return sessionbackend.SessionState{}, nil, false
 	}
+	stub.mu.Unlock()
 	if _, err := s.CurrentNativeContext(binding.Pane, os.Getpid()); err == nil {
 		t.Fatal("a launch changed during the final pane observation was returned as current")
 	}

@@ -1,14 +1,19 @@
 package env
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"slices"
 	"strings"
+	"time"
 
-	"github.com/ybz21/Roami/internal/terminal/tmux"
+	"github.com/google/uuid"
+	"github.com/ybz21/Roami/internal/runtime"
+	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
+	sessionipc "github.com/ybz21/Roami/internal/session/ipc"
 	"github.com/ybz21/Roami/internal/terminal/ui"
 )
 
@@ -70,7 +75,7 @@ func ListJSON(rt runtime.Runtime, w io.Writer) error {
 	return json.NewEncoder(w).Encode(entries)
 }
 
-// ListText prints the global env vars (mirrors _env_list).
+// ListText prints the global env vars.
 func ListText(rt runtime.Runtime, w io.Writer) error {
 	lines := readEnvLines(rt)
 	if len(lines) == 0 {
@@ -139,19 +144,78 @@ func Clear(rt runtime.Runtime, w io.Writer) error {
 	return err
 }
 
-// Push injects the env file into every live session (mirrors _env_push).
+func liveNativeBackend(ctx context.Context, rt runtime.Runtime) (sessionbackend.SessionBackend, func()) {
+	mgr := sessionipc.NewManager(rt.DataDir, "", "")
+	router, err := mgr.ExistingRouter(ctx)
+	if err != nil {
+		mgr.Close()
+		return nil, func() {}
+	}
+	return router, mgr.Close
+}
+
+func liveNativeSessionIDs(ctx context.Context, backend sessionbackend.SessionBackend) []string {
+	if backend == nil {
+		return nil
+	}
+	rows, err := backend.List(ctx)
+	if err != nil {
+		return nil
+	}
+	ids := make([]string, 0, len(rows))
+	for _, row := range rows {
+		if row.Status == sessionbackend.StatusAlive {
+			ids = append(ids, row.ID)
+		}
+	}
+	return ids
+}
+
+func injectNativeEnv(ctx context.Context, backend sessionbackend.SessionBackend, sess string, pairs []string) error {
+	if backend == nil || len(pairs) == 0 {
+		return nil
+	}
+	var cmds []string
+	for _, line := range pairs {
+		if _, _, ok := strings.Cut(line, "="); ok {
+			cmds = append(cmds, "export "+line)
+		}
+	}
+	if len(cmds) == 0 {
+		return nil
+	}
+	cmds = append(cmds, "clear")
+	_, err := backend.Submit(ctx, sessionbackend.Target{SessionID: sess}, sessionbackend.SubmitReq{
+		RequestID:      uuid.NewString(),
+		Payload:        strings.Join(cmds, "; "),
+		SubmitEnter:    true,
+		BracketedPaste: true,
+	})
+	return err
+}
+
+// Push injects the env file into every live native session.
 func Push(rt runtime.Runtime, w io.Writer) error {
-	sessions := rt.Sessions()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	backend, closeHost := liveNativeBackend(ctx, rt)
+	defer closeHost()
+	return PushWithBackend(ctx, rt, backend, w)
+}
+
+func PushWithBackend(ctx context.Context, rt runtime.Runtime, backend sessionbackend.SessionBackend, w io.Writer) error {
+	sessions := liveNativeSessionIDs(ctx, backend)
 	if len(sessions) == 0 {
 		ui.Info(w, "没有活跃会话")
 		return nil
 	}
-	if len(rt.EnvPairs()) == 0 {
+	pairs := rt.EnvPairs()
+	if len(pairs) == 0 {
 		ui.Info(w, "无环境变量可推送")
 		return nil
 	}
 	for _, sess := range sessions {
-		if err := rt.InjectEnv(sess); err != nil {
+		if err := injectNativeEnv(ctx, backend, sess, pairs); err != nil {
 			return fmt.Errorf("environment push failed for %s", sess)
 		}
 		ui.Ok(w, "已推送到 %s", ui.Bold(sess))
@@ -169,8 +233,21 @@ type pushResult struct {
 
 // Preview and receipts contain names and counts, never environment values.
 func PushJSON(rt runtime.Runtime, w io.Writer, preview bool) error {
-	result := pushResult{Sessions: append([]string{}, rt.Sessions()...), Keys: []string{}}
-	for _, pair := range rt.EnvPairs() {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	backend, closeHost := liveNativeBackend(ctx, rt)
+	defer closeHost()
+	return PushJSONWithBackend(ctx, rt, backend, w, preview)
+}
+
+func PushJSONWithBackend(ctx context.Context, rt runtime.Runtime, backend sessionbackend.SessionBackend, w io.Writer, preview bool) error {
+	sessions := liveNativeSessionIDs(ctx, backend)
+	if sessions == nil {
+		sessions = []string{}
+	}
+	result := pushResult{Sessions: sessions, Keys: []string{}}
+	pairs := rt.EnvPairs()
+	for _, pair := range pairs {
 		if key, _, ok := strings.Cut(pair, "="); ok {
 			result.Keys = append(result.Keys, key)
 		}
@@ -181,7 +258,7 @@ func PushJSON(rt runtime.Runtime, w io.Writer, preview bool) error {
 		for _, sess := range result.Sessions {
 			if len(result.Keys) == 0 {
 				result.Skipped++
-			} else if rt.InjectEnv(sess) != nil {
+			} else if injectNativeEnv(ctx, backend, sess, pairs) != nil {
 				result.Failed++
 			} else {
 				result.Success++

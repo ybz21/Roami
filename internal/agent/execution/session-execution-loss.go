@@ -9,14 +9,34 @@ import (
 	"github.com/ybz21/Roami/internal/agent/execution/journal"
 	"github.com/ybz21/Roami/internal/agent/execution/process"
 	"github.com/ybz21/Roami/internal/memguard"
+	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
+	sessionipc "github.com/ybz21/Roami/internal/session/ipc"
 )
+
+func (s Service) nativeSessionAbsent(name string) bool {
+	router, ctx, cancel, err := s.nativeTerminal()
+	defer cancel()
+	if errors.Is(err, sessionipc.ErrNoActiveHost) {
+		return true
+	}
+	if err != nil {
+		return false
+	}
+	st, err := router.Observe(ctx, name)
+	if errors.Is(err, sessionbackend.ErrSessionNotFound) {
+		return true
+	}
+	if err != nil {
+		return false
+	}
+	return st.Status == sessionbackend.StatusExited
+}
 
 func (s Service) sessionExecutionMissing(binding SessionBinding) bool {
 	if binding.Name == "" || binding.PID <= 0 || binding.Processes[binding.PID] == "" || binding.HostProof != "" && binding.HostProof != sessionHostProof() {
 		return false
 	}
-	identity, err := s.Runtime.SessionIdentity(binding.Name)
-	if err != nil || identity != "" {
+	if !s.nativeSessionAbsent(binding.Name) {
 		return false
 	}
 	pids, err := memguard.RecordedScopeProcesses(binding.Scope)
@@ -32,8 +52,7 @@ func (s Service) sessionExecutionMissing(binding SessionBinding) bool {
 			return false
 		}
 	}
-	identity, err = s.Runtime.SessionIdentity(binding.Name)
-	if err != nil || identity != "" {
+	if !s.nativeSessionAbsent(binding.Name) {
 		return false
 	}
 	pids, err = memguard.RecordedScopeProcesses(binding.Scope)

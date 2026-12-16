@@ -7,11 +7,11 @@
 // 「从断掉的地方接着说」,其余情况用兜底语。默认兜底语不是「继续」,理由见
 // DefaultPrompt。
 //
-// 判「还动不动」看的是**屏幕指纹**,不是 tmux 的 session_activity:后者在我们
+// 判「还动不动」看的是**屏幕指纹**,不是终端的 session_activity:后者在我们
 // 自己往会话里 paste 那句话的时候同样会跳,拿它判断等于自己跟自己确认「它动了」。
 //
 // 常驻形态同 roam.cron / im.listen:宿主的 watcher 调度器(manifest watchers /
-// onSchedule)尚未落地,循环跑在专用 tmux 会话 `_ttmux-keepalive` 里,由 plugind
+// onSchedule)尚未落地,循环跑在专用会话 `_ttmux-keepalive` 里,由 plugind
 // 按「插件有没有活要干」自动拉起、掉了重拉(见 internal/plugin/daemon.go)。
 package keepalive
 

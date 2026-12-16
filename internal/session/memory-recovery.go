@@ -3,32 +3,19 @@ package session
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/ybz21/Roami/internal/memguard"
-	"github.com/ybz21/Roami/internal/terminal/tmux"
 	"io"
+
+	"github.com/ybz21/Roami/internal/memguard"
 )
 
-func MemoryRecovery(rt runtime.Runtime, args []string, command string, w io.Writer) error {
+func MemoryRecovery(command string, w io.Writer) error {
 	switch command {
 	case "memory-status":
 		return json.NewEncoder(w).Encode(memguard.Compression())
 	case "memory-setup-script":
 		_, err := w.Write(memguard.CompressionSetup)
 		return err
+	default:
+		return fmt.Errorf("session %s requires the native terminal host (roami-term)", command)
 	}
-	if len(args) == 0 {
-		return fmt.Errorf("usage: roami session %s <session> [--json]", command)
-	}
-	if command == "compact" {
-		state, err := rt.CompactSession(args[0], false)
-		if err != nil {
-			return err
-		}
-		return json.NewEncoder(w).Encode(state)
-	}
-	state, err := rt.ReclaimSession(args[0], false)
-	if err != nil {
-		return err
-	}
-	return json.NewEncoder(w).Encode(state)
 }

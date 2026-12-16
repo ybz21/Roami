@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
+	runtime "github.com/ybz21/Roami/internal/runtime"
 	"github.com/ybz21/Roami/internal/session/backend"
 	"github.com/ybz21/Roami/internal/session/host"
 	"github.com/ybz21/Roami/internal/session/store"
-	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 func TestSessionServiceWithNativeBackendAndLayout(t *testing.T) {

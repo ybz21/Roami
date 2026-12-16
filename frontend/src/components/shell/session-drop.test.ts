@@ -9,7 +9,7 @@ const src: SessionDrag = {
   agent: 'codex',
 }
 
-it('uses an openable chat link for a Roami peer instead of a tmux send command', () => {
+it('uses an openable chat link for a Roami peer instead of a session send command', () => {
   const text = buildIntro({ ...src, id: 'roami:native', agent: 'native', node: 'node-one' }, 'codex', key => key, 'https://roami.test')
   expect(text).toContain('https://roami.test/#/term/roami%3Anative?node=node-one')
   expect(text).not.toContain('roami session send roami:')
@@ -50,7 +50,7 @@ describe('接不接得住', () => {
   it('没说有没有 Agent 时不拦 —— 判定不了就别假装判定得了', () => {
     expect(canDrop(src, { id: 'x' }).ok).toBe(true)
   })
-  it('跨机不接 —— roami session send 走本机 tmux，过不去', () => {
+  it('跨机不接 —— roami session send 走本机终端宿主，过不去', () => {
     // 让它撞一堵看不见的墙，Agent 只会拿到「会话不存在」然后开始瞎猜
     expect(canDrop({ ...src, node: 'jetson' }, { id: 'x', node: '' }))
       .toEqual({ ok: false, why: 'cross' })

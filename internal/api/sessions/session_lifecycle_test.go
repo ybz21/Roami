@@ -29,7 +29,7 @@ import (
 
 	sessmeta "github.com/ybz21/Roami/internal/session/store"
 
-	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
+	runtime "github.com/ybz21/Roami/internal/runtime"
 )
 
 func TestExitedNativeSessionClose(t *testing.T) {

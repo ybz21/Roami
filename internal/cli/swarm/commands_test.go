@@ -19,8 +19,8 @@ import (
 	"time"
 
 	"github.com/ybz21/Roami/internal/agent/runtime"
+	"github.com/ybz21/Roami/internal/runtime"
 	metadb "github.com/ybz21/Roami/internal/storage"
-	"github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 const fixtureID = "sw-0123456789abcdef0123456789abcdef"

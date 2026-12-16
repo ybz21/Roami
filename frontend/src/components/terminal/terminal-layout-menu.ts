@@ -1,7 +1,7 @@
 import type { LayoutNode } from './native-protocol'
 
 // Structured terminal layout menu (split / pane / window) backed by REST APIs instead of
-// raw Ctrl+b keystroke injection, working identically across native roami-sessiond and tmux sessions.
+// raw Ctrl+b keystroke injection against native roami-term sessions.
 export interface SessionWindowItem {
   id: string
   index: number

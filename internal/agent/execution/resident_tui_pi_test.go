@@ -16,7 +16,7 @@ import (
 	"github.com/ybz21/Roami/internal/agent/execution/record"
 	"github.com/ybz21/Roami/internal/agents/pi"
 	"github.com/ybz21/Roami/internal/cli/spawn"
-	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
+	runtime "github.com/ybz21/Roami/internal/runtime"
 )
 
 func fakePiBinary(t *testing.T, markerPath string) string {
@@ -643,16 +643,13 @@ func TestPiAdapterPersistentLaunchPlanningAndRecovery(t *testing.T) {
 		ID: "old-pi-plan", Name: "old-pi-plan", PID: 1073741824, ProviderID: convID,
 		Directory: workspace.Directory, HostProof: sessionHostProof(), DirectoryProof: sessionDirectoryProof(workspace.Directory),
 		ProviderHome: piHome, ProviderHomeProof: sessionDirectoryProof(piHome),
-		Scope:     "/sys/fs/cgroup/roami-disposable-proof/tmux-spawn-00000000-0000-4000-8000-000000000001.scope",
+		Scope:     "/sys/fs/cgroup/roami-disposable-proof/roami-native-pane-00000000-0000-4000-8000-000000000001.scope",
 		Processes: map[int]string{1073741824: "fixture-token"},
 	}
 	if !providerStopped(stoppedBinding) {
 		t.Skip("saved scope/proc proof unavailable")
 	}
-	s.Runtime.TmuxBin = filepath.Join(s.Runtime.DataDir, "tmux-missing")
-	if err := os.WriteFile(s.Runtime.TmuxBin, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
+	s.Backend = newNativeStub(s.Runtime.DataDir)
 	priorSpec := Spec{Key: "pi-plan-prior", Executor: "pi", Persistent: true, Directory: workspace.Directory, Model: "pi-m1", Prompt: "origin"}
 	priorDir, _ := s.directory(priorSpec.Key)
 	if err := os.MkdirAll(priorDir, 0700); err != nil {
@@ -731,7 +728,7 @@ func TestPiResidentTUIServiceRunPersistentDispatch(t *testing.T) {
 	for _, mode := range []string{"initial", "resume"} {
 		t.Run(mode, func(t *testing.T) {
 			marker := filepath.Join(t.TempDir(), "pi-exec-marker.json")
-			cmd := exec.Command(os.Args[0], "-test.run=^TestPiPersistentRunHelperProcess$")
+			cmd := persistentHelperCmd(t, "TestPiPersistentRunHelperProcess")
 			cmd.Env = append(os.Environ(),
 				"ROAMI_PI_PERSISTENT_MODE="+mode,
 				"ROAMI_PI_PERSISTENT_MARKER="+marker,
@@ -804,7 +801,7 @@ func TestPiPersistentRunHelperProcess(t *testing.T) {
 			ID: "old-pi-session", Name: "old-pi-session", PID: 1073741824, ProviderID: priorConv,
 			Directory: workspace.Directory, HostProof: sessionHostProof(), DirectoryProof: sessionDirectoryProof(workspace.Directory),
 			ProviderHome: piHome, ProviderHomeProof: sessionDirectoryProof(piHome),
-			Scope:     "/sys/fs/cgroup/roami-disposable-proof/tmux-spawn-00000000-0000-4000-8000-000000000001.scope",
+			Scope:     "/sys/fs/cgroup/roami-disposable-proof/roami-native-pane-00000000-0000-4000-8000-000000000001.scope",
 			Processes: map[int]string{1073741824: "fixture-token"},
 		}
 		priorSpec := Spec{Key: "pi-exec-prior", Executor: "pi", Persistent: true, Directory: workspace.Directory, Model: "pi-model-1", Prompt: "prior prompt"}

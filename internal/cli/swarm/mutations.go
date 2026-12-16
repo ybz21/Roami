@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/ybz21/Roami/internal/agent"
-	"github.com/ybz21/Roami/internal/terminal/tmux"
+	"github.com/ybz21/Roami/internal/runtime"
 )
 
 func isMutation(command string) bool {

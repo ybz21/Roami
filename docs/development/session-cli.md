@@ -1,6 +1,6 @@
 # 会话 CLI 开发
 
-应用由根 Go module 构建，正式入口为 `roami session`。会话 CLI 和 Web 共用 `internal/application`、`internal/session`、`internal/terminal/tmux` 与 `internal/storage`，不再发布另一套会话业务引擎。
+应用由根 Go module 构建，正式入口为 `roami session`。会话 CLI 和 Web 共用 `internal/application`、`internal/session`、`internal/runtime` 与 `internal/storage`，不再发布另一套会话业务引擎。
 
 ```bash
 go build -o /tmp/roami ./cmd/roami
@@ -14,7 +14,7 @@ go test ./...
 
 公共入口统一为 `roami session`。`ttmux` 可执行名与 `roami ttmux` 已退役；安装器把旧链接、旧 Bash 备份和旧辅助脚本移入配置备份根下的 `cli-entry-migration/`，不在 PATH 中保留第二套实现。会话 ID、数据库、旧路径读取和协议标识不随 CLI 改名而重写。
 
-未知命令直接报错，不再转发原生 tmux。`roami session keys <会话> <按键...>` 仅接受具名方向键、回车、中断及单个字母数字，与 HTTP 按键接口复用校验。公共入口不提供全局关闭或加载原生配置命令；窗格查询、按键注入和 Agent 回调使用原生终端宿主。历史会话保留台账和日志，可在原生宿主重新打开。需要系统级隔离时，智能体须使用独立用户或容器并经受控服务访问；同一用户的任意 shell 不能仅靠 CLI 改名获得权限隔离。
+未知命令直接报错。`roami session keys <会话> <按键...>` 仅接受具名方向键、回车、中断及单个字母数字，与 HTTP 按键接口复用校验。公共入口不提供全局关闭命令；窗格查询、按键注入和 Agent 回调使用原生终端宿主 `roami-term`。历史会话保留台账和日志，可在原生宿主重新打开。需要系统级隔离时，智能体须使用独立用户或容器并经受控服务访问；同一用户的任意 shell 不能仅靠 CLI 改名获得权限隔离。
 
 ## 隔离验证
 
@@ -42,8 +42,8 @@ roami db prune dormant --before 2026-10-01
 roami db prune dormant --before 2026-10-01 --apply TOKEN_FROM_PREVIEW
 ```
 
-预览按 tmux epoch、boot ID 和终端引擎汇总，并列出候选 ID、退出时间和目录。截止日期按
-UTC 计算，当天的记录继续保留。只有本地 tmux 的 `dead/host-restart` 行、明确缺失且父目录
+预览按 host/boot ID 和终端引擎汇总，并列出候选 ID、退出时间和目录。截止日期按
+UTC 计算，当天的记录继续保留。只有本地已结束（`dead/host-restart`）行、明确缺失且父目录
 可访问的工作目录、以及早于截止日期的有效退出时间才进入候选。运行中、有关联对话或会话关系、
 受管、插件持有或其他宿主的记录，以及探测失败或状态不明的记录继续保留。已有执行回执
 记录的会话也继续保留，包含尚未取得 Agent 对话 ID 的会话。使用默认本地数据布局的实例

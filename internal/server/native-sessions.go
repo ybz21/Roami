@@ -22,8 +22,7 @@ func rejectSDKHostShellRequest(c *gin.Context) {
 	c.Next()
 }
 
-// mountNativeTerminal exposes the opt-in native session REST + WebSocket endpoints when
-// Config.NativeSessionBackend is configured (default stays 100% tmux when nil).
+// mountNativeTerminal exposes the native roami-term session REST + WebSocket endpoints.
 // SDK EmbedTokens / WS tickets are strictly limited to attaching to owned SDK Agent sessions
 // and cannot create, list, split, or attach to host shell sessions.
 func mountNativeTerminal(g *gin.RouterGroup, b sessionbackend.SessionBackend, canAttachSDK func(*auth.SDKClaims, string) bool) {

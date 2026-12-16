@@ -12,8 +12,8 @@ import (
 	"testing"
 
 	agentlifecycle "github.com/ybz21/Roami/internal/agent/lifecycle"
+	runtime "github.com/ybz21/Roami/internal/runtime"
 	sessmeta "github.com/ybz21/Roami/internal/session/store"
-	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
 	_ "modernc.org/sqlite"
 )
 

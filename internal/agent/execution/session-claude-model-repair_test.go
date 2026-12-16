@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -20,6 +21,7 @@ import (
 	agentruntime "github.com/ybz21/Roami/internal/agent/runtime"
 	"github.com/ybz21/Roami/internal/agents/claude"
 	"github.com/ybz21/Roami/internal/modelgateway/httpapi"
+	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 )
 
 func TestClaudeObservedModelCheckpointKeepsLargeBoundHistory(t *testing.T) {
@@ -178,34 +180,51 @@ func TestSelectClaudeModelRepairsDriftWithinOriginalSession(t *testing.T) {
 	t.Cleanup(func() { _ = server.Close() })
 	go func() { _ = server.Serve(listener) }()
 
-	script := `#!/bin/sh
-root=` + quote(s.Runtime.DataDir) + `
-trace=` + quote(trace) + `
-case "$1" in
- list-sessions) printf '$1\t1792200000\t2026-1017-0900-0001\tlabel\n' ;;
- list-panes) cat "$root/identity" ;;
- display-message) case "$*" in *session_attached*) printf '0\n';; *) cat "$root/identity";; esac ;;
- capture-pane) if test -f "$root/repair-screen"; then cat "$root/repair-screen"; else printf '%s\n' '────' '❯' '────'; fi ;;
- load-buffer) cat > "$root/repair-paste" ;;
- paste-buffer|delete-buffer) exit 0 ;;
- send-keys)
-   printf '%s\n' "$4" >> "$root/repair-keys"
-   case "$4" in
-     Enter|Down)
-       footer='↓ to navigate · Enter to save · Esc to cancel'
-       if [ "$4" = Down ]; then
-         footer='↑/↓ to navigate · s to use this session only · / to search · Enter to save · Esc to cancel'
-       fi
-       printf '%s\n' 'Select model' 'Your pick is the default for new sessions. For other models, use --model.' '❯ 1. Free project route From gateway' "$footer" > "$root/repair-screen" ;;
-     s) cat "$root/session-only-proof" >> "$trace"; printf '%s\n' 'Set model to Free project route for this session only' '────' '❯' '────' > "$root/repair-screen" ;;
-     *) exit 1 ;;
-   esac ;;
- *) exit 1 ;;
-esac
-`
-	if err = os.WriteFile(s.Runtime.TmuxBin, []byte(script), 0700); err != nil {
-		t.Fatal(err)
+	root := s.Runtime.DataDir
+	stub := stubOf(s)
+	stub.mu.Lock()
+	stub.screenFile = filepath.Join(root, "repair-screen")
+	stub.promptFile = filepath.Join(root, "repair-paste")
+	stub.onSubmit = func(_ sessionbackend.Target, req sessionbackend.SubmitReq) (sessionbackend.SubmitReceipt, error, bool) {
+		_ = os.WriteFile(filepath.Join(root, "repair-paste"), []byte(req.Payload), 0600)
+		return sessionbackend.SubmitReceipt{RequestID: req.RequestID, Accepted: true}, nil, true
 	}
+	stub.onWriteInput = func(_ sessionbackend.Target, data []byte) (error, bool) {
+		var key string
+		switch string(data) {
+		case "\r":
+			key = "Enter"
+		case "\x1b[B":
+			key = "Down"
+		case "s":
+			key = "s"
+		default:
+			return fmt.Errorf("unexpected key %q", data), true
+		}
+		if f, err := os.OpenFile(filepath.Join(root, "repair-keys"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600); err == nil {
+			_, _ = fmt.Fprintf(f, "%s\n", key)
+			_ = f.Close()
+		}
+		switch key {
+		case "Enter", "Down":
+			footer := "↓ to navigate · Enter to save · Esc to cancel"
+			if key == "Down" {
+				footer = "↑/↓ to navigate · s to use this session only · / to search · Enter to save · Esc to cancel"
+			}
+			screen := "Select model\nYour pick is the default for new sessions. For other models, use --model.\n❯ 1. Free project route From gateway\n" + footer + "\n"
+			_ = os.WriteFile(filepath.Join(root, "repair-screen"), []byte(screen), 0600)
+		case "s":
+			if proof, err := os.ReadFile(filepath.Join(root, "session-only-proof")); err == nil {
+				if f, err := os.OpenFile(trace, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600); err == nil {
+					_, _ = f.Write(proof)
+					_ = f.Close()
+				}
+			}
+			_ = os.WriteFile(filepath.Join(root, "repair-screen"), []byte("Set model to Free project route for this session only\n────\n❯\n────\n"), 0600)
+		}
+		return nil, true
+	}
+	stub.mu.Unlock()
 	spec := ModelSelectionSpec{Key: "repair-same-route", PreparedFrom: original, ExpectedModel: route, Model: route, ObservedNativeModel: "workbuddy"}
 	pane, err := s.paneBinding(binding.ID, false)
 	if err != nil || !claude.ClaudeModelSelectionReady(pane, state, spec) {

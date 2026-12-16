@@ -10,7 +10,6 @@ import (
 
 // RosterItem 兼容解析 roami session ls --json（数值字段 CLI 可能给字符串）。
 type RosterItem struct {
-	TmuxID         string          `json:"tmux_id"`
 	HostInstanceID string          `json:"hostInstanceId,omitempty"`
 	Created        string          `json:"created"`
 	Name           string          `json:"name"`
@@ -23,7 +22,7 @@ type RosterItem struct {
 	State string `json:"state,omitempty"`
 	// Mem 此刻吃了多少（cgroup 读数，含子进程全部后代）。休眠会话没有进程，为 nil。
 	Mem *MemoryState `json:"mem,omitempty"`
-	// Dir/Repo 只有 dormant 会话带：它们没有 tmux 句柄，Annotations 那条归属路走不通，
+	// Dir/Repo 只有 dormant 会话带：它们没有活跃终端句柄，Annotations 那条归属路走不通，
 	// 只能靠台账里记下的目录。少了这一步，重启后所有会话都掉进「散会话」。
 	Dir       string `json:"dir,omitempty"`
 	Repo      string `json:"repo,omitempty"`
@@ -63,9 +62,6 @@ func ParseRosterInt(r json.RawMessage) int64 {
 }
 
 func (s RosterItem) identity() string {
-	if s.TmuxID != "" && s.Created != "" {
-		return s.TmuxID + ":" + s.Created
-	}
 	if s.HostInstanceID != "" && s.Name != "" {
 		if s.Created != "" {
 			return conversations.NativeIdentity(s.HostInstanceID, s.Name) + ":" + s.Created

@@ -15,9 +15,7 @@ import (
 	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 )
 
-// SanitizeSessionName 把 tmux 不允许出现在会话名中的字符替换掉。
-// tmux 自身会把 '.' 和 ':' 替换为 '_'，这里提前做同样的事，
-// 避免后续 -t 引用时 '.' 被解析为 session.window.pane 分隔符而报错。
+// SanitizeSessionName 把不允许出现在会话名中的分隔符替换掉（'.' 和 ':' 替换为 '_'）。
 func SanitizeSessionName(name string) string {
 	return strings.NewReplacer(".", "_", ":", "_").Replace(name)
 }
@@ -132,7 +130,7 @@ func (a *Handler) SessionRestore(c *gin.Context) {
 }
 
 // RenameSession PATCH /sessions/:name {name} —— 改会话的**展示名**。
-// tmux 会话名是 id、永远不动：终端标签、URL、归属、meta 外键、logs/meta 路径
+// 会话名即稳定 id、永远不动：终端标签、URL、归属、meta 外键、logs/meta 路径
 // 一个都不用跟着搬，重名也无所谓。
 func (a *Handler) RenameSession(c *gin.Context) {
 	var b struct {
@@ -179,9 +177,8 @@ func (a *Handler) KillSession(c *gin.Context) {
 	if c.Query("cascade") == "1" {
 		args = append(args, "--cascade")
 	}
-	// 不用手动清归属：键是 tmux session_id，同名重建拿到的是新 id，天然不继承旧归属；
-	// 死会话的残行由下一轮 sessionHomes 的 reconcile 收敛。这里主动删反而有风险——
-	// kill 万一失败，活会话丢了绑定，下次采样会按当时的 cwd 重钉（可能已 cd 走）。
+	// 不用手动清归属：死会话的残行由下一轮 sessionHomes 的 reconcile 收敛。
+	// 这里主动删反而有风险——kill 万一失败，活会话丢了绑定，下次采样会按当时的 cwd 重钉。
 	a.command().Text(c, args...)
 }
 

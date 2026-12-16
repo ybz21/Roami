@@ -16,8 +16,8 @@ func TerminalLogLifetime(ctx context.Context, db *sql.DB, session string) (termi
 	var created, ended string
 	err := db.QueryRowContext(ctx, `SELECT IFNULL(created_at,''), IFNULL(died_at,'')
 		FROM sessions WHERE id=? AND status='dead' AND died_reason='killed'
-		AND ((IFNULL(backend,'tmux')='tmux' AND IFNULL(tmux_epoch,'')<>'')
-		  OR (backend='native' AND IFNULL(host_instance_id,'')<>''))`, session).Scan(&created, &ended)
+		AND ((IFNULL(NULLIF(backend,''),'native')='native' AND IFNULL(host_instance_id,'')<>'')
+		  OR IFNULL(tmux_epoch,'')<>'')`, session).Scan(&created, &ended)
 	if errors.Is(err, sql.ErrNoRows) {
 		return terminallog.Lifetime{}, nil
 	}

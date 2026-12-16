@@ -2,7 +2,7 @@ package agentexecution
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -20,16 +20,12 @@ func missingExecutionFixture(t *testing.T) (Service, string, Receipt) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	bin := filepath.Join(s.Runtime.DataDir, "tmux")
-	if err := os.WriteFile(bin, []byte("#!/bin/sh\n[ \"$1\" = list-sessions ] && exit 0\nexit 1\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	s.Runtime.TmuxBin = bin
-	scope := "/sys/fs/cgroup/" + filepath.Base(t.TempDir()) + "/tmux-spawn-missing.scope"
+	s.Backend = newNativeStub(s.Runtime.DataDir)
+	scope := "/sys/fs/cgroup/" + filepath.Base(t.TempDir()) + "/roami-native-pane-missing.scope"
 	if pids, err := memguard.RecordedScopeProcesses(scope); err != nil || len(pids) != 0 {
 		t.Skip("requires readable cgroup v2 observation")
 	}
-	binding := &SessionBinding{Name: "2026-1017-0900-0001", ID: "2026-1017-0900-0001", TmuxID: "$1", Created: "1792200000", Server: "old-server", Pane: "%3", PID: 1 << 30, Processes: map[int]string{1 << 30: "old-start-token"}, Scope: scope, Directory: t.TempDir(), ProviderID: "old-provider"}
+	binding := &SessionBinding{Name: "2026-1017-0900-0001", ID: "2026-1017-0900-0001", NativeProcess: "linux:1073741824:old", Created: "1792200000000000000", Server: "old-server", Pane: "p-3", PID: 1 << 30, Processes: map[int]string{1 << 30: "old-start-token"}, Scope: scope, Directory: t.TempDir(), ProviderID: "old-provider"}
 	receipt := Receipt{Session: binding.ID, State: "running", Binding: binding}
 	if err := journal.Write(filepath.Join(dir, "receipt.json"), receipt); err != nil {
 		t.Fatal(err)
@@ -74,20 +70,15 @@ func TestMissingExecutionRequiresBothSessionAndProcessAbsence(t *testing.T) {
 			dir, _ := s.directory(key)
 			switch mode {
 			case "live-session":
-				line := fmt.Sprintf("#!/bin/sh\n[ \"$1\" = list-sessions ] && printf '$1\\t1792200000\\t%s\\tlabel\\n'\n", receipt.Binding.Name)
-				if err := os.WriteFile(s.Runtime.TmuxBin, []byte(line), 0700); err != nil {
-					t.Fatal(err)
-				}
+				stubOf(s).setBinding(*receipt.Binding)
 			case "transport-error":
-				if err := os.WriteFile(s.Runtime.TmuxBin, []byte("#!/bin/sh\necho 'permission denied' >&2\nexit 1\n"), 0700); err != nil {
-					t.Fatal(err)
-				}
+				stubOf(s).observeErr = errors.New("permission denied")
 			case "captured-process-alive":
 				receipt.Binding.Processes[os.Getpid()] = process.Token(os.Getpid())
 			case "untracked-process":
 				receipt.Binding.Processes = nil
 			case "invalid-scope":
-				receipt.Binding.Scope = "/tmp/tmux-spawn-not-a-cgroup.scope"
+				receipt.Binding.Scope = "/tmp/roami-native-pane-not-a-cgroup.scope"
 			case "foreign-host":
 				receipt.Binding.HostProof = "another-host"
 			case "known-result":

@@ -1085,7 +1085,7 @@ function ProjectHome({ proj, allProjects, loaded, openTerm, closeTerm, refresh, 
     const agent = s.agent || agentKinds[s.name] || live?.agent || ''
     const running = s.running ?? live?.running ?? !!agent
     const waiting = s.waiting ?? live?.waiting
-    // 休眠：机器重启带走了 tmux 那一半，点开即恢复。它没有进程，
+    // 休眠：机器重启带走了终端进程那一半，点开即恢复。它没有进程，
     // 所以生命周期导轨/未提交改动那些运行时判断对它都不适用。
     const dormant = s.state === 'dormant' 
     let done = 2, cur: number | undefined, stage = t('project.stage.idle')

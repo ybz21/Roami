@@ -48,7 +48,7 @@ type Entry struct {
 	FirstSeen int64 `json:"firstSeen"`
 	LastSeen  int64 `json:"lastSeen"`
 	// LastSessionAt 最后一次在这个项目里见到会话的时刻。退场规则看它而不是「此刻
-	// 有几个会话」：机器一重启 tmux 全清零，按当下会话数收敛会把所有发现型项目
+	// 有几个会话」：机器一重启终端会话全清零，按当下会话数收敛会把所有发现型项目
 	// 一次性删光（会话是运行时，项目是台账，不能让前者的生死决定后者的存亡）。
 	LastSessionAt int64 `json:"lastSessionAt,omitempty"`
 	// ArchivedAt 归档时刻（0 = 在册）。「干过活但此刻空着」的项目转到这里，

@@ -380,7 +380,7 @@ async def prepare_rebuild(
     proof = await command("prepared", "--key", key)
     prepared = proof.get("sessionBinding") or {}
     workspace = proof.get("workspace") or {}
-    process_identity = prepared.get("nativeProcessIdentity") or prepared.get("tmuxId")
+    process_identity = prepared.get("nativeProcessIdentity")
     new_provider_id = prepared.get("providerConversationId")
     if (
         proof.get("ready") is not True

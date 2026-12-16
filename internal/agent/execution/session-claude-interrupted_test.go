@@ -175,7 +175,7 @@ func TestClaudeInterruptedProviderRecoveryRevalidatesEvidenceAndExplicitClosure(
 	binding.HostProof, binding.DirectoryProof = sessionHostProof(), sessionDirectoryProof(binding.Directory)
 	binding.ProviderHome = os.Getenv("CLAUDE_CONFIG_DIR")
 	binding.ProviderHomeProof = sessionDirectoryProof(binding.ProviderHome)
-	binding.Scope = "/sys/fs/cgroup/roami-disposable-proof/tmux-spawn-00000000-0000-4000-8000-000000000001.scope"
+	binding.Scope = "/sys/fs/cgroup/roami-disposable-proof/roami-native-pane-00000000-0000-4000-8000-000000000001.scope"
 	binding.Processes = map[int]string{binding.PID: "old-token"}
 	if !providerStopped(binding) {
 		t.Skip("saved scope/proc proof unavailable")

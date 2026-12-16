@@ -126,7 +126,7 @@ func (c *Ctx) SessionWait(name string, timeoutSec int) (bool, error) {
 	return out.Done, err
 }
 
-// SessionAlive reports whether the tmux session still exists。必须走宿主的
+// SessionAlive reports whether the terminal session still exists。必须走宿主的
 // session.alive 真实判定:capture 探测在会话消亡后会退回读日志"成功"返回,
 // 导致陪跑 watch 永远等不到退出信号。
 func (c *Ctx) SessionAlive(name string) bool {

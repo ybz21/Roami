@@ -80,7 +80,7 @@ func sessionAllPage() Page {
 		}},
 	)
 	p.Notes = []string{
-		"仅提供业务命令，不转发原生 tmux 命令。",
+		"仅提供业务命令，所有会话由内置 roami-term 原生宿主管理。",
 		"SESSION / PARENT 可用会话 ID；自动化应保存稳定 ID。",
 	}
 	return p

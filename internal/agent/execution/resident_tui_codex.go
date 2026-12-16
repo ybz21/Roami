@@ -9,7 +9,7 @@ import (
 	agentlifecycle "github.com/ybz21/Roami/internal/agent/lifecycle"
 	"github.com/ybz21/Roami/internal/agents/codex"
 	"github.com/ybz21/Roami/internal/cli/spawn"
-	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
+	runtime "github.com/ybz21/Roami/internal/runtime"
 )
 
 type codexResidentTUIAdapter struct{}

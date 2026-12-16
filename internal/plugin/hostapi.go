@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -389,16 +388,11 @@ func (h *HostAPI) sessionCapture(params json.RawMessage) (any, error) {
 	if lines <= 0 {
 		lines = 200
 	}
-	var out string
-	if backend.Kind() == sessionbackend.BackendNative {
-		result, captureErr := backend.Capture(ctx, sessionbackend.Target{SessionID: name}, sessionbackend.CaptureOpts{Lines: lines, IncludeHistory: true})
-		out, err = result.Text, captureErr
-	} else {
-		out, err = h.Env.RT.ReadCapture(name, strconv.Itoa(lines))
-	}
+	result, err := backend.Capture(ctx, sessionbackend.Target{SessionID: name}, sessionbackend.CaptureOpts{Lines: lines, IncludeHistory: true})
 	if err != nil {
 		return nil, err
 	}
+	out := result.Text
 	h.audit("session.capture", req.Name, "allowed", "")
 	return map[string]string{"output": out}, nil
 }
@@ -457,7 +451,7 @@ func (h *HostAPI) sessionList(params json.RawMessage) (any, error) {
 // 而守护类插件(roam.keepalive)要守的恰恰是**别人建的**那些。
 //
 // 权限仍是 sessions:read,没有扩大能力面:capture/log/alive 本来就对任意会话
-// 名放行,少的只是「有哪些名字」这一条——逼得插件去猜名字或自己敲 tmux,
+// 名放行,少的只是「有哪些名字」这一条——逼得插件去猜名字或绕过宿主,
 // 反而绕开了审计。
 type AllSessionRow struct {
 	Session  string `json:"session"`  // Stable session ID.

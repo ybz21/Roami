@@ -232,7 +232,7 @@ func (a *Handler) CaptureAgentScreenWithSize(ctx context.Context, name string, l
 }
 
 // mergeNativeSessionsJSON merges native roami-term sessions into /api/sessions JSON output
-// (supporting both flat array and tree=1 format) without disturbing tmux rows.
+// (supporting both flat array and tree=1 format).
 func (a *Handler) mergeNativeSessionsJSON(ctx context.Context, raw []byte) []byte {
 	return MergeNativeSessionRows(raw, a.ListNativeSummaries(ctx))
 }

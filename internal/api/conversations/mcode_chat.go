@@ -14,9 +14,9 @@ import (
 	"github.com/gin-gonic/gin"
 	agentlifecycle "github.com/ybz21/Roami/internal/agent/lifecycle"
 	"github.com/ybz21/Roami/internal/agent/mcode"
+	runtime "github.com/ybz21/Roami/internal/runtime"
 	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 	sessmeta "github.com/ybz21/Roami/internal/session/store"
-	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 var mcodeManagedSessionName = regexp.MustCompile(`^exec-[0-9a-f]{24}$`)

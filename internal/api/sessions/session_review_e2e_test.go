@@ -30,7 +30,7 @@ import (
 
 	sessmeta "github.com/ybz21/Roami/internal/session/store"
 
-	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
+	runtime "github.com/ybz21/Roami/internal/runtime"
 )
 
 func TestReviewCodexLaunchKeepsToolsInPane(t *testing.T) {
@@ -184,7 +184,7 @@ func TestSessionReviewIsolatedE2E(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, endpoint := range []sessionreview.Endpoint{pair.Author, pair.Reviewer} {
-		if !conversations.IsNativeIdentity(endpoint.Identity) || rt.HasSession(endpoint.Session) {
+		if !conversations.IsNativeIdentity(endpoint.Identity) {
 			t.Fatalf("review endpoint is not native: %+v", endpoint)
 		}
 	}

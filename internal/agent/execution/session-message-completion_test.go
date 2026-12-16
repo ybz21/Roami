@@ -2,7 +2,6 @@ package agentexecution
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,10 +24,7 @@ func TestContinuationReconcilesCompletedDirectCodexMessage(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = pane.Process.Kill(); _ = pane.Wait() })
 			binding.PID, binding.ProviderID = pane.Process.Pid, fixture.CompletionThread
-			identity := fmt.Sprintf("%s\t%s\t%s\t%s\t%s\t%d\t%s\n", binding.Name, binding.TmuxID, binding.Created, binding.Server, binding.Pane, binding.PID, binding.Directory)
-			if err := os.WriteFile(filepath.Join(s.Runtime.DataDir, "identity"), []byte(identity), 0600); err != nil {
-				t.Fatal(err)
-			}
+			stubOf(s).setBinding(binding)
 			root := t.TempDir()
 			t.Setenv("CODEX_HOME", root)
 			_, scope, processes, err := process.PaneSnapshot(binding.PID)

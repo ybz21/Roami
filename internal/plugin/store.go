@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ybz21/Roami/internal/runtime"
 	"github.com/ybz21/Roami/internal/storage"
-	"github.com/ybz21/Roami/internal/terminal/tmux"
 
 	_ "modernc.org/sqlite"
 )
@@ -278,7 +278,7 @@ func (s *Store) FindCommand(commandID string) (RegisteredPlugin, string, error) 
 
 // ── sessions (owner/labels 会话组句柄,见 04-architecture 2.5) ──
 
-// SessionRow tracks a plugin-owned tmux session.
+// SessionRow tracks a plugin-owned terminal session.
 type SessionRow struct {
 	Session string            `json:"session"`
 	Plugin  string            `json:"plugin"`

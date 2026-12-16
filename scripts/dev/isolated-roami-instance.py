@@ -96,15 +96,13 @@ def main():
     if root.stat().st_uid != os.getuid():
         raise ValueError("Instance directory belongs to another user")
     root.chmod(0o700)
-    if (root / "tmux-instance.json").exists():
-        raise ValueError("An older test instance already owns this directory")
     stopping = sys.argv[2:] == ["--stop"]
     verifying = sys.argv[2:] == ["--verify"]
     env = dict(os.environ)
     for prefix in ("ROAMI", "ROAM", "TTMUX"):
         for suffix in ("HOME", "DATA", "CONFIG", "DATABASE_DIR", "BACKUP_DIR"):
             env.pop(prefix + "_" + suffix, None)
-    for key in ("TMUX", "TMUX_PANE", "TMUX_TMPDIR", "TMUX_BIN", "TTMUX_BIN", "ROAMI_ISOLATED_TMUX"):
+    for key in ("TMUX", "TMUX_PANE", "TTMUX_BIN"):
         env.pop(key, None)
     env.update(
         ROAMI_HOME=str(root),

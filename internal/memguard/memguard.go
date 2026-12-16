@@ -4,8 +4,8 @@
 // 把整台 30 GB 的机器打爆（global_oom，内核在全机范围选 victim，桌面整个僵住）。
 // 后端自己当时只有 38 MB——问题不是哪里漏了，是**编排器对被编排的进程没有任何约束**。
 //
-// 隔离边界其实早就在：本机 tmux 带 systemd 支持，每个 pane 自动落进一个
-// tmux-spawn-<uuid>.scope；memory 控制器也已委派到用户切片。所以只要在会话建好后
+// 隔离边界基于 systemd user scope：每个原生 pane 自动落进一个
+// roami-native-pane-<id>.scope；memory 控制器已委派到用户切片。
 // 给那个 scope 设一次 MemoryMax，撞顶时 cgroup OOM 只在该 scope 内选 victim——
 // 被杀的是失控的 agent，shell 和会话都还活着。不需要 root，不改进程树。
 //
@@ -176,7 +176,7 @@ func available() bool {
 	return availOK
 }
 
-// cgroupPath 读进程的 cgroup v2 路径（形如 /user.slice/.../tmux-spawn-<uuid>.scope）。
+// cgroupPath 读进程的 cgroup v2 路径（形如 /user.slice/.../roami-native-pane-<id>.scope）。
 //
 // **只认 v2**，格式是唯一的一行 `0::<path>`。v1 的 /proc/<pid>/cgroup 是多行
 // `<n>:<controller>:<path>`，照 v2 的写法去截最后一个冒号，会解析出**登录会话**
@@ -216,7 +216,7 @@ func cgroupDir(pid int) string {
 }
 
 // ScopeOf 返回一个进程所属的 systemd scope 单元名（拿不到返回空串）。
-// tmux 给每个 pane 建一个 tmux-spawn-<uuid>.scope，pane 里的所有后代都在里面。
+// 原生终端宿主给每个 pane 建一个 roami-native-pane-<id>.scope，pane 里的所有后代都在里面。
 func ScopeOf(pid int) string {
 	p := cgroupPath(pid)
 	if p == "" {
@@ -240,8 +240,7 @@ func ScopeProcesses(pid int) (string, []int, error) {
 }
 
 func isPaneScopeUnit(unit string) bool {
-	return strings.HasSuffix(unit, ".scope") &&
-		(strings.HasPrefix(unit, "tmux-spawn-") || strings.HasPrefix(unit, "roami-native-pane-"))
+	return strings.HasSuffix(unit, ".scope") && strings.HasPrefix(unit, "roami-native-pane-")
 }
 
 // RecordedScopeProcesses observes a saved pane scope even after its root PID disappeared.
@@ -312,11 +311,11 @@ func scopeProcesses(directory string) ([]int, error) {
 
 // 设上限要重试，而且**只能以回读的结果为准**。
 //
-// tmux 建 pane 和 systemd 注册那个 scope 是异步的，而且两边不同步：内核层面的
+// 建 pane 和 systemd 注册那个 scope 是异步的，而且两边不同步：内核层面的
 // cgroup 目录先建好（此刻 /proc/<pid>/cgroup 已经指向新 scope，ScopeOf 拿得到名字），
 // systemd 那边的 unit 却还没注册完。这个窗口里 `systemctl set-property` 会
 // **静默成功**——exit 0、无输出，但属性落在一个 systemd 还不认识的名字上，
-// unit 真正创建时并不继承。实测表现就是「同一段代码，四次里成两次」。
+// unit 真正创建时并不继承。
 //
 // 所以判据不是「命令返回 0」，也不是「拿到 scope 名了」，而是
 // **memory.max 真的变成了我们要的值**。
@@ -329,31 +328,12 @@ const (
 //
 // 装不上就静默跳过：返回 error 只为让调用方能记一行日志，绝不该因此中断建会话。
 func Apply(pid int, l Limits) error {
-	return apply(pid, 0, l)
-}
-
-// ApplyTmuxPane verifies that the new pane PID belongs to the reporting tmux server.
-func ApplyTmuxPane(pid, serverPID int, l Limits) error {
-	if pid <= 0 || serverPID <= 0 {
-		return fmt.Errorf("memguard: invalid tmux pane identity")
-	}
-	return apply(pid, serverPID, l)
-}
-
-func apply(pid, serverPID int, l Limits) error {
 	if l.Off() || !available() {
 		return nil
 	}
 	want, ok := parseBytes(l.Max)
 	if !ok {
 		return fmt.Errorf("memguard: 认不出的额度 %q", l.Max)
-	}
-	var start string
-	if serverPID > 0 {
-		start = tmuxPaneStart(pid, serverPID)
-		if start == "" {
-			return fmt.Errorf("memguard: cannot verify tmux pane process")
-		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), applyWait)
 	defer cancel()
@@ -362,19 +342,12 @@ func apply(pid, serverPID int, l Limits) error {
 	var lastErr error
 	for {
 		// 进程没了就没什么好设的：直接走人，别干等满 applyWait。
-		// 会话建完立刻被 kill、或 pid 压根不存在，都会走到这里。
 		if cgroupPath(pid) == "" {
 			return nil
-		}
-		if start != "" && tmuxPaneStart(pid, serverPID) != start {
-			return fmt.Errorf("memguard: tmux pane process changed")
 		}
 		if unit, err := memoryScope(pid); err != nil {
 			lastErr = err
 		} else {
-			if start != "" && tmuxPaneStart(pid, serverPID) != start {
-				return fmt.Errorf("memguard: tmux pane process changed")
-			}
 			if err := setProperty(ctx, unit, l); err != nil {
 				lastErr = err
 			} else if got, ok := currentMax(pid); ok && got == want {
@@ -390,18 +363,6 @@ func apply(pid, serverPID int, l Limits) error {
 		case <-ticker.C:
 		}
 	}
-}
-
-func tmuxPaneStart(pid, serverPID int) string {
-	raw, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
-	if err != nil {
-		return ""
-	}
-	parent, _, start, err := processStat(string(raw))
-	if err != nil || parent != serverPID {
-		return ""
-	}
-	return start
 }
 
 func setProperty(ctx context.Context, unit string, l Limits) error {

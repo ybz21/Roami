@@ -111,7 +111,7 @@ func TestWorkspaceCleanupPreservesUncommittedChangesAndRetries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	binding := SessionBinding{ID: "original-session", Name: "original-session", TmuxID: "$1", Created: "1", Server: "test-server", Pane: "%1", ProviderID: "original-provider"}
+	binding := SessionBinding{ID: "original-session", Name: "original-session", NativeProcess: "linux:1:fixture", Created: "1", Server: "test-server", Pane: "p-1", ProviderID: "original-provider"}
 	receipt := Receipt{Session: binding.ID, Workspace: &professional, Binding: &binding}
 	for name, value := range map[string]any{"spec.json": spec, "receipt.json": receipt} {
 		if err = journal.Write(filepath.Join(dir, name), value); err != nil {

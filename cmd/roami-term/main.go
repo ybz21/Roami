@@ -13,12 +13,12 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ybz21/Roami/internal/runtime"
 	"github.com/ybz21/Roami/internal/server/config"
 	"github.com/ybz21/Roami/internal/session/host"
 	"github.com/ybz21/Roami/internal/session/ipc"
 	"github.com/ybz21/Roami/internal/terminal"
 	"github.com/ybz21/Roami/internal/terminal/log"
-	"github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 var version = "dev"

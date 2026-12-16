@@ -330,7 +330,7 @@ func TestReconcileCancelErrorsBindingMismatchAndConcurrentCancel(t *testing.T) {
 			t.Fatal(err)
 		}
 		b := record.SessionBinding{
-			Name: "s1", ID: "s1", TmuxID: "$1", Created: "1792200000", Server: "srv", Pane: "%1",
+			Name: "s1", ID: "s1", NativeProcess: "linux:1:fixture", Created: "1792200000", Server: "srv", Pane: "p-1",
 			PID: os.Getpid(), Directory: workdir, ProviderID: convID,
 			HostProof: agentlifecycle.HostProof(), DirectoryProof: agentlifecycle.DirectoryProof(workdir),
 			ProviderHome: providerHome, ProviderHomeProof: agentlifecycle.DirectoryProof(providerHome),

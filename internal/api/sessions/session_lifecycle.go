@@ -24,7 +24,7 @@ import (
 
 	life "github.com/ybz21/Roami/internal/session/lifecycle"
 
-	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
+	runtime "github.com/ybz21/Roami/internal/runtime"
 )
 
 func lifecycleID() string { var b [16]byte; _, _ = rand.Read(b[:]); return hex.EncodeToString(b[:]) }

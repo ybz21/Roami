@@ -158,7 +158,7 @@ func FilterInheritedEnv(env []string) []string {
 			key = strings.ToUpper(key)
 		}
 		switch key {
-		case "TMUX", "TMUX_PANE", "TMUX_BIN", "TMUX_TMPDIR", "ROAMI_ISOLATED_TMUX",
+		case "TMUX", "TMUX_PANE",
 			"NO_COLOR", "TTMUX_NO_COLOR", "CI", "CODEX_CI",
 			"CODEX_SESSION_ID", "CODEX_THREAD_ID", "CODEX_TOOL_CALL_ID", "CODEX_MANAGED_BY_NPM",
 			"CODEX_MANAGED_PACKAGE_ROOT", "CODEX_VERSION", "CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS",
@@ -198,7 +198,7 @@ func mergeEnv(base, extra []string) []string {
 			return
 		}
 		switch strings.ToUpper(k) {
-		case "TMUX", "TMUX_PANE", "TMUX_BIN", "TMUX_TMPDIR", "ROAMI_ISOLATED_TMUX":
+		case "TMUX", "TMUX_PANE":
 			return
 		}
 		key := k

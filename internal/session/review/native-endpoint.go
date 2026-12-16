@@ -1,10 +1,10 @@
 package sessionreview
 
 import (
+	"github.com/ybz21/Roami/internal/runtime"
 	"github.com/ybz21/Roami/internal/session/backend"
 	"github.com/ybz21/Roami/internal/session/store"
 	"github.com/ybz21/Roami/internal/terminal"
-	"github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 func (s *Store) Endpoint(rt runtime.Runtime, sessionID string) (Endpoint, error) {

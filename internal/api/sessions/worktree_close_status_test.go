@@ -18,7 +18,7 @@ import (
 
 	sessionhost "github.com/ybz21/Roami/internal/session/host"
 
-	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
+	runtime "github.com/ybz21/Roami/internal/runtime"
 	"github.com/ybz21/Roami/internal/worktree"
 )
 

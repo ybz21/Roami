@@ -318,7 +318,7 @@ func TestWorktreeCreateAutoBaseFollowsRemote(t *testing.T) {
 }
 
 // /git/worktree/sync 路由（10 §3/§4）：本地 bare origin 上「合并」后，sync → list
-// 能看到 mergedInto/mergedKind。不依赖 tmux/CLI（session join 优雅降级为空）。
+// 能看到 mergedInto/mergedKind。不依赖终端宿主/CLI（session join 优雅降级为空）。
 func TestWorktreeSyncRoute(t *testing.T) {
 	t.Parallel()
 	gin.SetMode(gin.TestMode)

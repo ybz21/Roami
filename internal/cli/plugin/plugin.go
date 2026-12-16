@@ -16,9 +16,9 @@ import (
 
 	"github.com/ybz21/Roami/internal/plugin"
 	"github.com/ybz21/Roami/internal/plugin/builtin"
+	"github.com/ybz21/Roami/internal/runtime"
 	"github.com/ybz21/Roami/internal/session/backend"
 	"github.com/ybz21/Roami/internal/session/store"
-	"github.com/ybz21/Roami/internal/terminal/tmux"
 	"github.com/ybz21/Roami/internal/terminal/ui"
 	"github.com/ybz21/Roami/pkg/plugin/sdk"
 )
@@ -576,9 +576,6 @@ func track(env plugin.Env, args []string, out io.Writer) error {
 			return err
 		}
 		watchSess := session + "-review"
-		if env.RT.HasSession(watchSess) {
-			return nil
-		}
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 		defer cancel()
 		ref, err := env.StartTerminal(ctx, sessionbackend.CreateSpec{

@@ -1,6 +1,7 @@
 package agentexecution
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,26 +10,33 @@ import (
 
 	"github.com/ybz21/Roami/internal/agent/execution/journal"
 	"github.com/ybz21/Roami/internal/agent/execution/record"
+	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 )
 
 func messageService(t *testing.T) Service {
 	t.Helper()
 	s := testService(t)
-	script := fmt.Sprintf(`#!/bin/sh
-root=%s
-case "$1" in
- list-sessions) printf '$1\t1792200000\t2026-1018-0900-0001\tmessage-test\n' ;;
- list-panes) printf '2026-1018-0900-0001\t$1\t1792200000\tserver\t%%%%3\t%d\t%%s\n' "$root" ;;
- load-buffer) cat > "$root/received" ;;
- paste-buffer) printf 'paste\n' >> "$root/submits"; test ! -f "$root/fail" ;;
- send-keys|delete-buffer) exit 0 ;;
- *) exit 1 ;;
-esac
-`, quote(s.Runtime.DataDir), os.Getpid())
-	s.Runtime.TmuxBin = filepath.Join(s.Runtime.DataDir, "tmux")
-	if e := os.WriteFile(s.Runtime.TmuxBin, []byte(script), 0700); e != nil {
-		t.Fatal(e)
+	stub := newNativeStub(s.Runtime.DataDir)
+	stub.promptFile = filepath.Join(s.Runtime.DataDir, "received")
+	stub.failSubmitFile = filepath.Join(s.Runtime.DataDir, "fail")
+	stub.onSubmit = func(_ sessionbackend.Target, req sessionbackend.SubmitReq) (sessionbackend.SubmitReceipt, error, bool) {
+		_ = os.WriteFile(filepath.Join(s.Runtime.DataDir, "received"), []byte(req.Payload), 0600)
+		if f, err := os.OpenFile(filepath.Join(s.Runtime.DataDir, "submits"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600); err == nil {
+			_, _ = f.WriteString("paste\n")
+			_ = f.Close()
+		}
+		if _, err := os.Stat(filepath.Join(s.Runtime.DataDir, "fail")); err == nil {
+			return sessionbackend.SubmitReceipt{}, errors.New("submit failed"), true
+		}
+		return sessionbackend.SubmitReceipt{RequestID: req.RequestID, Accepted: true}, nil, true
 	}
+	stub.setBinding(SessionBinding{
+		Name: "message-test", ID: "message-test",
+		NativeProcess: fmt.Sprintf("linux:%d:fixture", os.Getpid()),
+		Created:       "1792200000000000000", Server: "server", Pane: "p-3",
+		PID: os.Getpid(), Directory: s.Runtime.DataDir,
+	})
+	s.Backend = stub
 	return s
 }
 
@@ -148,9 +156,7 @@ func TestRecordedMessageReceiptSurvivesManagedBindingAndMissingSession(t *testin
 			if err = journal.Write(path, record.Lifecycle{Binding: binding, State: "busy", LaunchKey: "now-managed"}); err != nil {
 				t.Fatal(err)
 			}
-			if err = os.WriteFile(s.Runtime.TmuxBin, []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {
-				t.Fatal(err)
-			}
+			stubOf(s).observeErr = errors.New("host unavailable")
 			again, err := s.SendMessage(spec)
 			if err != nil || again != receipt {
 				t.Fatalf("receipt=%+v err=%v", again, err)

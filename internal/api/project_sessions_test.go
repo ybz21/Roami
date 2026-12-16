@@ -111,7 +111,6 @@ func TestNativeTerminalTaskMembershipAndRenderedChat(t *testing.T) {
 	if err := os.WriteFile(bin, []byte("#!/bin/sh\n[ \"$*\" = 'ls --json' ] && printf '[]\\n'\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("TMUX_BIN", bin)
 	a.CLI = apitest.Command{Bin: bin}
 	a.WT = worktree.New(tmp, a.Meta)
 	a.WT.SetNativeSessionSource(func(ctx context.Context) []sessionbackend.SessionSummary {

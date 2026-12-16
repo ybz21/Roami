@@ -1,6 +1,6 @@
 import { usePageEffect } from '../../page-activity'
 // 危险操作目标可视化 / 就地确认：关闭 pane 之前，把要关的那个窗格用聚光灯效果套出来，
-// 确认卡直接锚定在它旁边，而不是像 tmux 原生 confirm-before 那样在终端最底部弹一行
+// 确认卡直接锚定在目标窗格旁边，避免在终端底部弹命令行确认提示
 // 写着不透明编号的文字。见 docs/roam-product-audit-2026-07-30.html P0「危险操作目标可视化」。
 import type { CSSProperties } from 'react'
 import { Button } from 'antd'

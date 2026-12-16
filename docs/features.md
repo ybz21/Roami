@@ -109,7 +109,7 @@ Sources: [Git API](../internal/api/git.go), [worktree API](../internal/api/workt
 
 ## 8. Persistent sessions and terminals
 
-- Real tmux-backed Shell sessions, development servers, logs, and agent TUIs.
+- Persistent native `roami-term` Shell sessions, development servers, logs, and agent TUIs.
 - Create, strictly target, rename, close, and recover sessions; persistent session history.
 - Child sessions, parent/child relationships, session trees, windows, and panes.
 - Tabs, standalone terminals, font size, copying, redraw, and reconnection.

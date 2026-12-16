@@ -299,7 +299,7 @@ func (a *SearchHandler) cliJSON(key string, args ...string) (string, error) {
 }
 
 // cachedAnnotations 会话 → 归属目录，15s 缓存：那一趟要按会话拉子进程，
-// 每个按键重算一次会把 tmux 拖垮。
+// 每个按键重算一次会把终端宿主拖垮。
 var (
 	annCacheMu sync.Mutex
 	annCacheAt time.Time

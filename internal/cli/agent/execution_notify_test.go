@@ -65,8 +65,8 @@ func TestOriginalNotifierAndLifecycleFailIndependently(t *testing.T) {
 			if err := os.WriteFile(probe, []byte("#!/bin/sh\ntouch "+marker+"\n"), 0700); err != nil {
 				t.Fatal(err)
 			}
-			callback := fmt.Sprintf("%q agent execution notify --executor codex --chain %q --notification '%s' --tmux-bin %q > %q 2>&1\nprintf '%%s' \"$?\" > %q\n",
-				filepath.Join(fixture, "roami"), chain, notification, probe, callbackLog, status)
+			callback := fmt.Sprintf("%q agent execution notify --executor codex --chain %q --notification '%s' > %q 2>&1\nprintf '%%s' \"$?\" > %q\n",
+				filepath.Join(fixture, "roami"), chain, notification, callbackLog, status)
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
 			host := sessionipc.NewManager(root, filepath.Join(fixture, "roami-term"), "")

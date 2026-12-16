@@ -37,7 +37,7 @@ const (
 	maxIdleMin  = 24 * 60
 	maxEveryMin = 24 * 60
 	maxMaxQuiet = 50
-	// MaxPromptLen 守护语长度上限(按 rune 数)。它经 tmux paste-buffer 打进会话,
+	// MaxPromptLen 守护语长度上限(按 rune 数)。它经终端粘贴打进会话,
 	// 是「一句话」不是一篇 prompt;真要发长文请用定时任务插件拉 Agent。
 	MaxPromptLen = 500
 	// CaptureLines 每轮抓多少行屏幕:指纹和规则匹配共用这一份。
@@ -166,7 +166,7 @@ type Decision struct {
 
 // Step 是守护的全部判断逻辑,纯函数——真正难的不是发消息,是「什么时候不该发」。
 //
-// 判「还动不动」看屏幕指纹而不是 tmux 的 session_activity:后者在我们自己
+// 判「还动不动」看屏幕指纹而不是终端的 session_activity:后者在我们自己
 // paste 那句话的时候也会跳,拿它判断等于自己跟自己确认「它动了」。
 func Step(g Guard, p Probe, s Settings, now int64) Decision {
 	eff := g.Effective(s)

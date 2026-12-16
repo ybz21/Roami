@@ -158,7 +158,7 @@ func runReview(ctx *sdk.Ctx, workdir, provider string) (*reviewResult, error) {
 	return fin, nil
 }
 
-// launchReviewSession 异步会话模式:reviewer 跑在一个 tmux 会话里,退出后
+// launchReviewSession 异步会话模式:reviewer 跑在一个独立会话里,退出后
 // 由 plugind 事件收尾。sessionName 为空时命名 review-<job>。
 func launchReviewSession(ctx *sdk.Ctx, workdir, provider, sessionName string) (*reviewResult, error) {
 	diff, jobID, err := prepDiff(ctx, workdir)

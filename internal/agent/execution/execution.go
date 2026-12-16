@@ -23,13 +23,14 @@ import (
 	"github.com/ybz21/Roami/internal/agent/execution/structured"
 	"github.com/ybz21/Roami/internal/gitcontext"
 	"github.com/ybz21/Roami/internal/procctl"
+	runtime "github.com/ybz21/Roami/internal/runtime"
 	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 	sessionipc "github.com/ybz21/Roami/internal/session/ipc"
-	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 type Service struct {
 	Terminal   *sessionipc.Manager
+	Backend    sessionbackend.SessionBackend
 	Runtime    runtime.Runtime
 	Executable string
 }
@@ -42,7 +43,7 @@ func (s Service) directory(key string) (string, error) {
 	return filepath.Join(s.executionsRoot(), hex.EncodeToString(hash[:])), nil
 }
 
-// Launch journals intent before starting tmux. An uncertain launch is reconciled, never replayed.
+// Launch journals intent before starting a session. An uncertain launch is reconciled, never replayed.
 func (s Service) Launch(ctx context.Context, spec Spec) (Status, error) {
 	if spec.Executor == "mcode" && !spec.Persistent {
 		return Status{}, fmt.Errorf("MCODE_RESIDENT_TUI_REQUIRED")
@@ -286,6 +287,12 @@ func (s Service) Status(key string) (status Status, err error) {
 		}
 		native, err := router.Observe(ctx, status.Session)
 		if err != nil && !errors.Is(err, sessionbackend.ErrSessionNotFound) {
+			if resultErr := journal.Read(filepath.Join(dir, "result.json"), &result); resultErr == nil {
+				status.State, status.Result = result.State, &result
+				return status, nil
+			} else if !errors.Is(resultErr, os.ErrNotExist) {
+				return status, resultErr
+			}
 			return status, fmt.Errorf("EXECUTION_OBSERVATION_FAILED: %w", err)
 		}
 		if native.Status == sessionbackend.StatusAlive && executionLaunchMarker(SessionBinding{PID: native.PID, Pane: native.ActivePaneID}, filepath.Base(dir)) {
@@ -296,32 +303,6 @@ func (s Service) Status(key string) (status Status, err error) {
 			status.State = "unknown"
 		}
 		return status, nil
-	}
-	if s.Runtime.TmuxBin == "" && s.Terminal != nil {
-		status.State = "unknown"
-		return status, nil
-	}
-	// Query success matters: a transport failure is not proof that an agent stopped.
-	out, err := s.Runtime.TmuxOutput("list-sessions", "-F", "#{session_name}\t#{ROAMI_AGENT_LAUNCH}")
-	if err != nil {
-		// The runner can persist its result and exit during observation.
-		if resultErr := journal.Read(filepath.Join(dir, "result.json"), &result); resultErr == nil {
-			status.State, status.Result = result.State, &result
-			return status, nil
-		} else if !errors.Is(resultErr, os.ErrNotExist) {
-			return status, resultErr
-		}
-		if !runtime.NoServer(out) {
-			return status, fmt.Errorf("EXECUTION_OBSERVATION_FAILED: %w", err)
-		}
-	}
-	for _, line := range strings.Split(out, "\n") {
-		name, hash, ok := strings.Cut(line, "\t")
-		if ok && hash == filepath.Base(dir) {
-			status.Session = name
-			status.State = "running"
-			return status, nil
-		}
 	}
 	status.State = "unknown"
 	return status, nil

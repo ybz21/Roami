@@ -16,7 +16,7 @@ import (
 	agentstartup "github.com/ybz21/Roami/internal/agent/startup"
 	antigravityexec "github.com/ybz21/Roami/internal/agents/antigravity"
 	"github.com/ybz21/Roami/internal/cli/spawn"
-	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
+	runtime "github.com/ybz21/Roami/internal/runtime"
 )
 
 type antigravityResidentTUIAdapter struct{}

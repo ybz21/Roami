@@ -18,7 +18,7 @@ import (
 	"github.com/ybz21/Roami/internal/gitcontext"
 	"github.com/ybz21/Roami/internal/id"
 
-	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
+	runtime "github.com/ybz21/Roami/internal/runtime"
 
 	life "github.com/ybz21/Roami/internal/session/lifecycle"
 
@@ -218,9 +218,6 @@ func TestPeerReviewCreatesNativePair(t *testing.T) {
 	for _, endpoint := range []sessionreview.Endpoint{pair.Author, pair.Reviewer} {
 		if identity, err := a.resolveSessionIdentity(ctx, endpoint.Session); err != nil || !conversations.IsNativeIdentity(identity) || identity != endpoint.Identity {
 			t.Fatalf("mismatched native review endpoint: %+v %q %v", endpoint, identity, err)
-		}
-		if rt.HasSession(endpoint.Session) {
-			t.Fatalf("created tmux session %s", endpoint.Session)
 		}
 	}
 	if rows, err := host.List(ctx); err != nil || len(rows) != 2 || host.Kind() != sessionbackend.BackendNative {

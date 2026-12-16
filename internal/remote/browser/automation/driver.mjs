@@ -880,7 +880,7 @@ async function daemonMain() {
 
 function daemonCommand(cgroups, node, driver) {
   const command = [node, driver, '_daemon']
-  if (!/^0::[^\n]*\/tmux-spawn-[^/\n]+\.scope$/m.test(cgroups)) return command
+  if (!/^0::[^\n]*\/roami-native-pane-[^/\n]+\.scope$/m.test(cgroups)) return command
   // A detached child still belongs to its pane's cgroup until systemd moves it.
   return ['systemd-run', '--user', '--scope', '--quiet', '--collect', '--unit',
     `roami-chrome-driver-${randomUUID()}.scope`, '--', ...command]

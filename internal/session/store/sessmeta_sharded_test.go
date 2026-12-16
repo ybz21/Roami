@@ -4,11 +4,11 @@ import (
 	"testing"
 )
 
-func TestShardedReconcileIsolatesBackendsAndDrainingHosts(t *testing.T) {
-	s, _ := newTestStore(t, map[string]string{"tmux-1": "$1"})
+func TestShardedReconcileIsolatesDrainingHosts(t *testing.T) {
+	s := newTestStore(t)
 	dir := t.TempDir()
 
-	if err := s.Put(Row{Session: "tmux-1", Backend: "tmux", InitialCwd: dir}); err != nil {
+	if err := s.Put(Row{Session: "nat-h0", Backend: "native", HostInstanceID: "h0", InitialCwd: dir}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Put(Row{Session: "nat-h1", Backend: "native", HostInstanceID: "h1", InitialCwd: dir}); err != nil {
@@ -18,14 +18,14 @@ func TestShardedReconcileIsolatesBackendsAndDrainingHosts(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// tmux server gone must NOT kill native sessions on h1 or h2.
-	s.ReconcileServerGone()
-	if row, ok := s.Get("tmux-1"); !ok || row.Status != "dead" {
-		t.Fatalf("tmux-1 should be dead, got %+v", row)
+	// Draining host h0 gone must NOT kill native sessions on h1 or h2.
+	s.ReconcileHostGone("native", "h0", "boot-0")
+	if row, ok := s.Get("nat-h0"); !ok || row.Status != "dead" {
+		t.Fatalf("nat-h0 should be dead, got %+v", row)
 	}
 	for _, id := range []string{"nat-h1", "nat-h2"} {
 		if row, ok := s.Get(id); !ok || row.Status != "live" {
-			t.Fatalf("%s must stay live when tmux server is gone, got %+v", id, row)
+			t.Fatalf("%s must stay live when h0 is gone, got %+v", id, row)
 		}
 	}
 
@@ -40,10 +40,10 @@ func TestShardedReconcileIsolatesBackendsAndDrainingHosts(t *testing.T) {
 }
 
 func TestDormantAggregatesMultiHostRebootByBootID(t *testing.T) {
-	s, _ := newTestStore(t, map[string]string{"tmux-1": "$1"})
+	s := newTestStore(t)
 	dir := t.TempDir()
 
-	if err := s.Put(Row{Session: "tmux-1", Backend: "tmux", InitialCwd: dir}); err != nil {
+	if err := s.Put(Row{Session: "nat-h0", Backend: "native", HostInstanceID: "h0", InitialCwd: dir}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Put(Row{Session: "nat-h1", Backend: "native", HostInstanceID: "h1", InitialCwd: dir}); err != nil {
@@ -54,7 +54,7 @@ func TestDormantAggregatesMultiHostRebootByBootID(t *testing.T) {
 	}
 
 	bootID := "boot-2026-11-23-01"
-	s.ReconcileHostGone("tmux", "", bootID)
+	s.ReconcileHostGone("native", "h0", bootID)
 	s.ReconcileHostGone("native", "h1", bootID)
 	s.ReconcileHostGone("native", "h2", bootID)
 

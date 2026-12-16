@@ -466,7 +466,7 @@ export function ChatShell({ name, sessionIdentity, accent, placeholder, messages
 
   // 「+」面板要用的两件事：Shift+Tab 换权限模式，以及上传（走隐藏的 file input）。
   // 换模型 / 压缩上下文与状态条同一份实现（statusActions），面板只是换一种问法。
-  // Shift+Tab 在 tmux 里叫 BTab；Claude Code 与 Codex 都用它轮换模式（codex 自己的提示
+  // Shift+Tab 对应按键名 BTab；Claude Code 与 Codex 都用它轮换模式（codex 自己的提示
   // 就写着 "shift+tab to cycle"），所以这一条不分端。
   const cycleMode = () => { api('POST', `/sessions/${encodeURIComponent(name)}/keys`, { keys: ['BTab'] }).catch(() => {}) }
 

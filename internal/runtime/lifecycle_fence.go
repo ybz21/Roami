@@ -3,28 +3,12 @@ package runtime
 import (
 	"context"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/ybz21/Roami/internal/session/backend"
 	"github.com/ybz21/Roami/internal/session/lifecycle"
 	metadb "github.com/ybz21/Roami/internal/storage"
 )
-
-func (r Runtime) mutationLease(args []string) (func(), error) {
-	if len(args) == 0 {
-		return func() {}, nil
-	}
-	switch args[0] {
-	case "send-keys", "paste-buffer", "new-window", "split-window", "respawn-pane", "respawn-window":
-		for i := 1; i+1 < len(args); i++ {
-			if args[i] == "-t" {
-				return r.InputLease(args[i+1])
-			}
-		}
-	}
-	return func() {}, nil
-}
 
 func (r Runtime) LifecycleStore() (*sessionlifecycle.Store, error) {
 	db, err := metadb.Open(r.HomeDir, metadb.Options{HomeDir: r.HomeDir, DataDir: r.DataDir})
@@ -151,34 +135,4 @@ func (r Runtime) CreateNativeSession(ctx context.Context, backend sessionbackend
 	defer release()
 	spec.Env = append(r.EnvPairs(), spec.Env...)
 	return backend.Create(ctx, spec)
-}
-
-// The server process identity prevents an old cleanup from targeting a recreated session.
-func (r Runtime) SessionIdentity(name string) (string, error) {
-	rows, err := r.ObserveSessionRows()
-	if err != nil {
-		return "", err
-	}
-	for _, row := range rows {
-		if row.Name != name {
-			continue
-		}
-		server, err := r.TmuxOutput("list-sessions", "-F", "#{pid}:#{start_time}")
-		if err != nil {
-			return "", err
-		}
-		serverID := strings.Split(strings.TrimSpace(server), "\n")[0]
-		pid, _, _ := strings.Cut(serverID, ":")
-		if stat, e := os.ReadFile("/proc/" + pid + "/stat"); e == nil {
-			end := strings.LastIndexByte(string(stat), ')')
-			if end >= 0 {
-				fields := strings.Fields(string(stat[end+1:]))
-				if len(fields) > 19 {
-					serverID += ":" + fields[19]
-				}
-			}
-		}
-		return fmt.Sprintf("%s:%s:%d", serverID, row.TmuxID, row.Created), nil
-	}
-	return "", nil
 }

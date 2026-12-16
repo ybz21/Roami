@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/ybz21/Roami/internal/cron"
-	"github.com/ybz21/Roami/internal/terminal/tmux"
+	"github.com/ybz21/Roami/internal/runtime"
 	"github.com/ybz21/Roami/pkg/plugin/manifest"
 	"github.com/ybz21/Roami/pkg/plugin/rpc"
 )

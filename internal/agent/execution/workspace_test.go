@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/ybz21/Roami/internal/project"
+	runtime "github.com/ybz21/Roami/internal/runtime"
 	sessionipc "github.com/ybz21/Roami/internal/session/ipc"
-	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 func TestProjectLaunchUsesFreshGoWorkspaceAndNeverRepreparesOnRetry(t *testing.T) {

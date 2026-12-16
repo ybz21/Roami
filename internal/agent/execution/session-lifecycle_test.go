@@ -27,29 +27,16 @@ func sessionFixture(t *testing.T) (Service, SessionBinding) {
 	}
 	s := testService(t)
 	directory := t.TempDir()
-	binding := SessionBinding{Name: "2026-1017-0900-0001", ID: "2026-1017-0900-0001", TmuxID: "$1", Created: "1792200000", Server: "fixture-server", Pane: "%3", PID: os.Getpid(), Directory: directory}
+	binding := SessionBinding{
+		Name: "2026-1017-0900-0001", ID: "2026-1017-0900-0001",
+		NativeProcess: fmt.Sprintf("linux:%d:fixture", os.Getpid()),
+		Created:       "1792200000000000000", Server: "fixture-server", Pane: "p-3",
+		PID: os.Getpid(), Directory: directory,
+	}
 	binding.HostProof, binding.DirectoryProof = sessionHostProof(), sessionDirectoryProof(directory)
-	identity := fmt.Sprintf("%s\t%s\t%s\t%s\t%s\t%d\t%s\n", binding.Name, binding.TmuxID, binding.Created, binding.Server, binding.Pane, binding.PID, binding.Directory)
-	if err := os.WriteFile(filepath.Join(s.Runtime.DataDir, "identity"), []byte(identity), 0600); err != nil {
-		t.Fatal(err)
-	}
-	bin := filepath.Join(s.Runtime.DataDir, "tmux")
-	script := `#!/bin/sh
-root=` + quote(s.Runtime.DataDir) + `
-case "$1" in
- list-sessions) printf '$1\t1792200000\t2026-1017-0900-0001\tlabel\n' ;;
- list-panes|display-message) cat "$root/identity" ;;
- capture-pane) if test -f "$root/screen"; then cat "$root/screen"; else printf '%s\n' '────' '❯' '────'; fi ;;
- load-buffer) cat > "$root/prompt" ;;
- paste-buffer) printf 'submitted\n' >> "$root/submits"; test ! -f "$root/fail-submit" ;;
- send-keys|delete-buffer) exit 0 ;;
- *) exit 1 ;;
-esac
-`
-	if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
-	s.Runtime.TmuxBin = bin
+	stub := newNativeStub(s.Runtime.DataDir)
+	stub.setBinding(binding)
+	s.Backend = stub
 	return s, binding
 }
 

@@ -8,8 +8,8 @@ import (
 
 	agentlifecycle "github.com/ybz21/Roami/internal/agent/lifecycle"
 	"github.com/ybz21/Roami/internal/agents/pi"
+	runtime "github.com/ybz21/Roami/internal/runtime"
 	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
-	runtime "github.com/ybz21/Roami/internal/terminal/tmux"
 )
 
 func (a *Handler) terminalTranscriptBinding(ctx context.Context, name, executor string) (string, bool) {

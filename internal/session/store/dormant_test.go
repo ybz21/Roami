@@ -23,7 +23,7 @@ func (dormantTestAgent) Kind() string                    { return "dormant-test"
 func (a dormantTestAgent) ConversationDir(string) string { return a.dir }
 
 func TestDormantIncludesAllRestartEpochs(t *testing.T) {
-	s, _ := newTestStore(t, nil)
+	s := newTestStore(t)
 	db, err := s.db()
 	if err != nil {
 		t.Fatal(err)
@@ -54,7 +54,7 @@ func TestDormantIncludesAllRestartEpochs(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s.ReconcileServerGone()
+	s.ReconcileHostGone("native", "", "boot-test")
 	got := s.Dormant()
 	if len(got) != 4 {
 		t.Fatalf("expected four recoverable sessions across epochs, got %+v", got)
@@ -71,7 +71,7 @@ func TestDormantIncludesAllRestartEpochs(t *testing.T) {
 }
 
 func TestDormantPruneFailsClosedAndRevalidates(t *testing.T) {
-	s, _ := newTestStore(t, nil)
+	s := newTestStore(t)
 	db, err := s.db()
 	if err != nil {
 		t.Fatal(err)
@@ -217,7 +217,7 @@ func TestDormantPruneFailsClosedAndRevalidates(t *testing.T) {
 }
 
 func TestDormantPruneOnUnmigratedDatabase(t *testing.T) {
-	s, _ := newTestStore(t, nil)
+	s := newTestStore(t)
 	path := s.path()
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		t.Fatal(err)
@@ -249,7 +249,7 @@ func TestDormantPruneOnUnmigratedDatabase(t *testing.T) {
 }
 
 func TestDormantPruneRejectsChangesAfterBackup(t *testing.T) {
-	s, _ := newTestStore(t, nil)
+	s := newTestStore(t)
 	db, err := s.db()
 	if err != nil {
 		t.Fatal(err)
@@ -308,13 +308,12 @@ func TestDormantPruneRejectsChangesAfterBackup(t *testing.T) {
 }
 
 func TestRecordRevivalPreservesExistingSessionIdentity(t *testing.T) {
-	s, _ := newTestStore(t, map[string]string{"existing": "$1"})
-	s.Epoch = func() string { return "77" }
+	s := newTestStore(t)
 	dir := t.TempDir()
-	if err := s.Put(Row{Session: "existing", CreatedBy: "new", InitialCwd: dir}); err != nil {
+	if err := s.Put(Row{Session: "existing", CreatedBy: "new", InitialCwd: dir, Backend: "native", HostInstanceID: "host-1"}); err != nil {
 		t.Fatal(err)
 	}
-	err := s.RecordRevival(Row{Session: "older"}, "existing", dir, "restored", s.Now())
+	err := s.RecordNativeRevival(Row{Session: "older"}, "existing", dir, "restored", s.Now(), "host-1")
 	if err == nil {
 		t.Fatal("unrelated live session was accepted as an adoption placeholder")
 	}
@@ -370,8 +369,7 @@ func TestDormantPruneUsesLiteralPercentPath(t *testing.T) {
 }
 
 func TestRecordRevivalPreservesParentLineage(t *testing.T) {
-	s, _ := newTestStore(t, map[string]string{"child-new": "$1", "parent-new": "$2", "child2-new": "$3"})
-	s.Epoch = func() string { return "2000" }
+	s := newTestStore(t)
 	dir := t.TempDir()
 	db, err := s.db()
 	if err != nil {
@@ -390,7 +388,7 @@ func TestRecordRevivalPreservesParentLineage(t *testing.T) {
 		t.Fatalf("child-old lookup = %+v", childRow)
 	}
 	started := time.Date(2026, 7, 2, 10, 0, 0, 0, time.UTC)
-	if err := s.RecordRevival(childRow, "child-new", dir, "Child", started); err != nil {
+	if err := s.RecordNativeRevival(childRow, "child-new", dir, "Child", started, "host-1"); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := s.Get("child-new"); got.Parent != "parent-old" || got.ProjectID != "proj-1" {
@@ -398,7 +396,7 @@ func TestRecordRevivalPreservesParentLineage(t *testing.T) {
 	}
 	// Now revive parent: already-revived live child should re-parent to parent-new.
 	parentRow, _ := s.Get("parent-old")
-	if err := s.RecordRevival(parentRow, "parent-new", dir, "Parent", started.Add(time.Second)); err != nil {
+	if err := s.RecordNativeRevival(parentRow, "parent-new", dir, "Parent", started.Add(time.Second), "host-1"); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := s.Get("child-new"); got.Parent != "parent-new" {
@@ -406,7 +404,7 @@ func TestRecordRevivalPreservesParentLineage(t *testing.T) {
 	}
 	// Reviving second child after parent already revived should point directly to parent-new.
 	child2Row, _ := s.Get("child2-old")
-	if err := s.RecordRevival(child2Row, "child2-new", dir, "Child2", started.Add(2*time.Second)); err != nil {
+	if err := s.RecordNativeRevival(child2Row, "child2-new", dir, "Child2", started.Add(2*time.Second), "host-1"); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := s.Get("child2-new"); got.Parent != "parent-new" || got.ProjectID != "proj-1" {
@@ -415,7 +413,7 @@ func TestRecordRevivalPreservesParentLineage(t *testing.T) {
 }
 
 func TestDormantPruneProtectsRuntimeOnlyTeamSessions(t *testing.T) {
-	s, _ := newTestStore(t, nil)
+	s := newTestStore(t)
 	meta, err := s.db()
 	if err != nil {
 		t.Fatal(err)
