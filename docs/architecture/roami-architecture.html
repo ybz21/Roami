@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Roami 架构图</title>
+<style>
+  :root {
+    --bg: #0f1115; --panel: #171a21; --line: #2a2f3a;
+    --text: #e6e9ef; --muted: #9aa3b2;
+    --c-client: #4f8ef7; --c-server: #f7a04f; --c-core: #58c48a;
+    --c-exec: #c47af7; --c-agent: #f76f8e; --c-store: #4fc3c9;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.6 "PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif; }
+  main { max-width: 1280px; margin: 0 auto; padding: 28px 20px 60px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin-bottom: 20px; }
+  .diagram-wrap { background: var(--panel); border: 1px solid var(--line);
+                  border-radius: 10px; padding: 8px; overflow-x: auto; }
+  svg { display: block; width: 100%; height: auto; min-width: 900px; }
+  svg text { font-family: "PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif; }
+  h2 { font-size: 17px; margin: 34px 0 10px; border-left: 3px solid var(--c-client); padding-left: 10px; }
+  table { border-collapse: collapse; width: 100%; background: var(--panel);
+          border: 1px solid var(--line); border-radius: 8px; }
+  th, td { border-bottom: 1px solid var(--line); padding: 8px 12px; text-align: left;
+           vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; background: #1b1f27; }
+  tr:last-child td { border-bottom: none; }
+  code { background: #21252e; border: 1px solid var(--line); border-radius: 4px;
+         padding: 1px 6px; font-size: 12.5px; color: #c9d4e3; }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; margin: 12px 0 0; color: var(--muted); }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .dot { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Roami 架构图</h1>
+  <div class="sub">基于 main 分支代码梳理 · 2026-12-16 · Go 单体服务 + Python 内置助手 + 原生终端宿主</div>
+
+  <div class="diagram-wrap">
+  <svg viewBox="0 0 1240 1010" role="img" aria-label="Roami 分层架构图">
+    <defs>
+      <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="#8b94a3"/>
+      </marker>
+      <marker id="arrBlue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="#4f8ef7"/>
+      </marker>
+    </defs>
+
+    <!-- ============ 客户端层 ============ -->
+    <g>
+      <rect x="20" y="20" width="1200" height="110" rx="10" fill="none" stroke="var(--c-client)" stroke-opacity="0.45" stroke-dasharray="5 4"/>
+      <text x="40" y="44" fill="var(--c-client)" font-size="14" font-weight="700">客户端 / 入口层</text>
+
+      <rect x="50" y="56" width="300" height="58" rx="8" fill="#1d2530" stroke="var(--c-client)"/>
+      <text x="200" y="80" fill="var(--text)" font-size="14" font-weight="600" text-anchor="middle">Web 控制台</text>
+      <text x="200" y="100" fill="var(--muted)" font-size="12" text-anchor="middle">frontend/ · React + Vite + antd</text>
+
+      <rect x="470" y="56" width="300" height="58" rx="8" fill="#1d2530" stroke="var(--c-client)"/>
+      <text x="620" y="80" fill="var(--text)" font-size="14" font-weight="600" text-anchor="middle">Android App</text>
+      <text x="620" y="100" fill="var(--muted)" font-size="12" text-anchor="middle">mobile/android · Kotlin</text>
+
+      <rect x="890" y="56" width="300" height="58" rx="8" fill="#1d2530" stroke="var(--c-client)"/>
+      <text x="1040" y="80" fill="var(--text)" font-size="14" font-weight="600" text-anchor="middle">roami CLI / 插件入口</text>
+      <text x="1040" y="100" fill="var(--muted)" font-size="12" text-anchor="middle">session · chrome · project · swarm</text>
+    </g>
+
+    <!-- 客户端 -> 服务端 -->
+    <line x1="200" y1="114" x2="200" y2="176" stroke="#8b94a3" stroke-width="1.5" marker-end="url(#arr)"/>
+    <line x1="620" y1="114" x2="620" y2="176" stroke="#8b94a3" stroke-width="1.5" marker-end="url(#arr)"/>
+    <text x="212" y="150" fill="var(--muted)" font-size="11.5">HTTPS / WSS</text>
+    <line x1="1040" y1="114" x2="1040" y2="150" stroke="#8b94a3" stroke-width="1.5"/>
+    <line x1="1040" y1="150" x2="900" y2="150" stroke="#8b94a3" stroke-width="1.5"/>
+    <line x1="900" y1="150" x2="900" y2="176" stroke="#8b94a3" stroke-width="1.5" marker-end="url(#arr)"/>
+    <text x="1052" y="150" fill="var(--muted)" font-size="11.5">进程内调用</text>
+
+    <!-- ============ 服务端接入层 ============ -->
+    <g>
+      <rect x="20" y="180" width="1200" height="112" rx="10" fill="none" stroke="var(--c-server)" stroke-opacity="0.45" stroke-dasharray="5 4"/>
+      <text x="40" y="204" fill="var(--c-server)" font-size="14" font-weight="700">Go 服务 · 接入层（cmd/roami）</text>
+
+      <rect x="50" y="216" width="270" height="60" rx="8" fill="#241f18" stroke="var(--c-server)"/>
+      <text x="185" y="240" fill="var(--text)" font-size="13.5" font-weight="600" text-anchor="middle">HTTP 服务 internal/server</text>
+      <text x="185" y="260" fill="var(--muted)" font-size="11.5" text-anchor="middle">路由 · 中间件 · 回退页 · 静态资源</text>
+
+      <rect x="350" y="216" width="270" height="60" rx="8" fill="#241f18" stroke="var(--c-server)"/>
+      <text x="485" y="240" fill="var(--text)" font-size="13.5" font-weight="600" text-anchor="middle">认证 internal/server/auth</text>
+      <text x="485" y="260" fill="var(--muted)" font-size="11.5" text-anchor="middle">口令 · TLS · 访问控制（唯一认证边界）</text>
+
+      <rect x="650" y="216" width="270" height="60" rx="8" fill="#241f18" stroke="var(--c-server)"/>
+      <text x="785" y="240" fill="var(--text)" font-size="13.5" font-weight="600" text-anchor="middle">API internal/api</text>
+      <text x="785" y="260" fill="var(--muted)" font-size="11.5" text-anchor="middle">REST handlers · SDK 挂载 · 事件推送</text>
+
+      <rect x="950" y="216" width="270" height="60" rx="8" fill="#241f18" stroke="var(--c-server)"/>
+      <text x="1085" y="240" fill="var(--text)" font-size="13.5" font-weight="600" text-anchor="middle">统一 CLI internal/cli</text>
+      <text x="1085" y="260" fill="var(--muted)" font-size="11.5" text-anchor="middle">服务端与应用服务共用的正式入口</text>
+    </g>
+
+    <line x1="620" y1="292" x2="620" y2="330" stroke="#8b94a3" stroke-width="1.5" marker-end="url(#arr)"/>
+
+    <!-- ============ 应用核心层 ============ -->
+    <g>
+      <rect x="20" y="334" width="1200" height="150" rx="10" fill="none" stroke="var(--c-core)" stroke-opacity="0.45" stroke-dasharray="5 4"/>
+      <text x="40" y="358" fill="var(--c-core)" font-size="14" font-weight="700">应用核心层</text>
+
+      <rect x="50" y="370" width="280" height="96" rx="8" fill="#182620" stroke="var(--c-core)"/>
+      <text x="190" y="394" fill="var(--text)" font-size="13.5" font-weight="600" text-anchor="middle">会话应用服务</text>
+      <text x="190" y="414" fill="var(--muted)" font-size="11.5" text-anchor="middle">internal/application · internal/session</text>
+      <text x="190" y="432" fill="var(--muted)" font-size="11.5" text-anchor="middle">backend / driver / host / ipc / lifecycle</text>
+      <text x="190" y="450" fill="var(--muted)" font-size="11.5" text-anchor="middle">会话台账 · fork · 事件采集 · 恢复</text>
+
+      <rect x="360" y="370" width="270" height="96" rx="8" fill="#182620" stroke="var(--c-core)"/>
+      <text x="495" y="394" fill="var(--text)" font-size="13.5" font-weight="600" text-anchor="middle">项目 / 工作树</text>
+      <text x="495" y="414" fill="var(--muted)" font-size="11.5" text-anchor="middle">internal/project · internal/worktree</text>
+      <text x="495" y="432" fill="var(--muted)" font-size="11.5" text-anchor="middle">仓库台账 · worktree 生命周期</text>
+      <text x="495" y="450" fill="var(--muted)" font-size="11.5" text-anchor="middle">每任务一 worktree · 分支管理</text>
+
+      <rect x="660" y="370" width="260" height="96" rx="8" fill="#182620" stroke="var(--c-core)"/>
+      <text x="790" y="394" fill="var(--text)" font-size="13.5" font-weight="600" text-anchor="middle">定时与调度</text>
+      <text x="790" y="414" fill="var(--muted)" font-size="11.5" text-anchor="middle">internal/cron · internal/okr</text>
+      <text x="790" y="432" fill="var(--muted)" font-size="11.5" text-anchor="middle">计划任务 · 每日行动收集</text>
+      <text x="790" y="450" fill="var(--muted)" font-size="11.5" text-anchor="middle">调度槽排队而非失败</text>
+
+      <rect x="950" y="370" width="270" height="96" rx="8" fill="#182620" stroke="var(--c-core)"/>
+      <text x="1085" y="394" fill="var(--text)" font-size="13.5" font-weight="600" text-anchor="middle">插件宿主</text>
+      <text x="1085" y="414" fill="var(--muted)" font-size="11.5" text-anchor="middle">internal/plugin · pkg/plugin</text>
+      <text x="1085" y="432" fill="var(--muted)" font-size="11.5" text-anchor="middle">builtin Go 插件 + 插件包（node/exec）</text>
+      <text x="1085" y="450" fill="var(--muted)" font-size="11.5" text-anchor="middle">im · reviewmesh · cron · hostmonitor…</text>
+    </g>
+
+    <line x1="190" y1="484" x2="190" y2="524" stroke="#8b94a3" stroke-width="1.5" marker-end="url(#arr)"/>
+    <text x="202" y="510" fill="var(--muted)" font-size="11.5">IPC / PTY 桥接</text>
+
+    <!-- ============ 执行层 ============ -->
+    <g>
+      <rect x="20" y="528" width="1200" height="188" rx="10" fill="none" stroke="var(--c-exec)" stroke-opacity="0.45" stroke-dasharray="5 4"/>
+      <text x="40" y="552" fill="var(--c-exec)" font-size="14" font-weight="700">执行层（开发机上的真实进程）</text>
+
+      <rect x="50" y="564" width="280" height="136" rx="8" fill="#231a2b" stroke="var(--c-exec)"/>
+      <text x="190" y="588" fill="var(--text)" font-size="13.5" font-weight="600" text-anchor="middle">roami-term 终端宿主</text>
+      <text x="190" y="608" fill="var(--muted)" font-size="11.5" text-anchor="middle">cmd/roami-term · internal/terminal/pty</text>
+      <text x="190" y="626" fill="var(--muted)" font-size="11.5" text-anchor="middle">原生 PTY · 服务端 VT 状态</text>
+      <text x="190" y="644" fill="var(--muted)" font-size="11.5" text-anchor="middle">窗口/分栏布局 · 可重连 pane 流</text>
+      <text x="190" y="662" fill="var(--muted)" font-size="11.5" text-anchor="middle">独立于 Web 服务存活</text>
+      <text x="190" y="684" fill="var(--muted)" font-size="11.5" text-anchor="middle">托管 tmux 会话</text>
+
+      <rect x="360" y="564" width="420" height="136" rx="8" fill="#231a2b" stroke="var(--c-exec)"/>
+      <text x="570" y="588" fill="var(--text)" font-size="13.5" font-weight="600" text-anchor="middle">编程 Agent 会话（tmux 内运行）</text>
+      <text x="570" y="608" fill="var(--muted)" font-size="11.5" text-anchor="middle">internal/agents · internal/agent（驱动与能力探测）</text>
+      <g font-size="12">
+        <rect x="382" y="626" width="118" height="30" rx="6" fill="#2c2136" stroke="var(--c-exec)"/>
+        <text x="441" y="646" fill="var(--text)" text-anchor="middle">Claude Code</text>
+        <rect x="512" y="626" width="118" height="30" rx="6" fill="#2c2136" stroke="var(--c-exec)"/>
+        <text x="571" y="646" fill="var(--text)" text-anchor="middle">Codex</text>
+        <rect x="642" y="626" width="118" height="30" rx="6" fill="#2c2136" stroke="var(--c-exec)"/>
+        <text x="701" y="646" fill="var(--text)" text-anchor="middle">OpenCode</text>
+        <rect x="382" y="662" width="118" height="30" rx="6" fill="#2c2136" stroke="var(--c-exec)"/>
+        <text x="441" y="682" fill="var(--text)" text-anchor="middle">Pi</text>
+        <rect x="512" y="662" width="118" height="30" rx="6" fill="#2c2136" stroke="var(--c-exec)"/>
+        <text x="571" y="682" fill="var(--text)" text-anchor="middle">Antigravity</text>
+        <rect x="642" y="662" width="118" height="30" rx="6" fill="#2c2136" stroke="var(--c-exec)"/>
+        <text x="701" y="682" fill="var(--text)" text-anchor="middle">mcode</text>
+      </g>
+
+      <rect x="810" y="564" width="200" height="64" rx="8" fill="#231a2b" stroke="var(--c-exec)"/>
+      <text x="910" y="588" fill="var(--text)" font-size="13" font-weight="600" text-anchor="middle">浏览器镜像</text>
+      <text x="910" y="606" fill="var(--muted)" font-size="11" text-anchor="middle">internal/remote/browser</text>
+      <text x="910" y="622" fill="var(--muted)" font-size="11" text-anchor="middle">CDP · 投屏 · roami chrome</text>
+
+      <rect x="1030" y="564" width="190" height="64" rx="8" fill="#231a2b" stroke="var(--c-exec)"/>
+      <text x="1125" y="588" fill="var(--text)" font-size="13" font-weight="600" text-anchor="middle">Android 镜像</text>
+      <text x="1125" y="606" fill="var(--muted)" font-size="11" text-anchor="middle">internal/remote/phone</text>
+      <text x="1125" y="622" fill="var(--muted)" font-size="11" text-anchor="middle">ADB 透传 · 设备操控</text>
+
+      <rect x="810" y="640" width="410" height="60" rx="8" fill="#231a2b" stroke="var(--c-exec)"/>
+      <text x="1015" y="664" fill="var(--text)" font-size="13" font-weight="600" text-anchor="middle">集群与远程接入</text>
+      <text x="1015" y="684" fill="var(--muted)" font-size="11" text-anchor="middle">internal/cluster（hub · node · tunnel）· internal/remote/p2p · 多机接同一控制台</text>
+    </g>
+
+    <line x1="190" y1="716" x2="190" y2="756" stroke="#8b94a3" stroke-width="1.5" marker-end="url(#arr)"/>
+
+    <!-- ============ 内置助手层 ============ -->
+    <g>
+      <rect x="20" y="760" width="590" height="150" rx="10" fill="none" stroke="var(--c-agent)" stroke-opacity="0.45" stroke-dasharray="5 4"/>
+      <text x="40" y="784" fill="var(--c-agent)" font-size="14" font-weight="700">内置助手（agent-runtime · Python，Go 监管子进程）</text>
+
+      <rect x="42" y="796" width="172" height="100" rx="8" fill="#2b1a20" stroke="var(--c-agent)"/>
+      <text x="128" y="818" fill="var(--text)" font-size="12.5" font-weight="600" text-anchor="middle">协调器 Main</text>
+      <text x="128" y="836" fill="var(--muted)" font-size="11" text-anchor="middle">coordinator/</text>
+      <text x="128" y="852" fill="var(--muted)" font-size="11" text-anchor="middle">对话 · 派单 · 验收</text>
+      <text x="128" y="868" fill="var(--muted)" font-size="11" text-anchor="middle">蜂群协作</text>
+
+      <rect x="226" y="796" width="172" height="100" rx="8" fill="#2b1a20" stroke="var(--c-agent)"/>
+      <text x="312" y="818" fill="var(--text)" font-size="12.5" font-weight="600" text-anchor="middle">执行器</text>
+      <text x="312" y="836" fill="var(--muted)" font-size="11" text-anchor="middle">executors/</text>
+      <text x="312" y="852" fill="var(--muted)" font-size="11" text-anchor="middle">native · browser · desktop</text>
+      <text x="312" y="868" fill="var(--muted)" font-size="11" text-anchor="middle">cron · project · roami_cli</text>
+
+      <rect x="410" y="796" width="180" height="100" rx="8" fill="#2b1a20" stroke="var(--c-agent)"/>
+      <text x="500" y="818" fill="var(--text)" font-size="12.5" font-weight="600" text-anchor="middle">支撑模块</text>
+      <text x="500" y="836" fill="var(--muted)" font-size="11" text-anchor="middle">memory · retrieval · context</text>
+      <text x="500" y="852" fill="var(--muted)" font-size="11" text-anchor="middle">tools · skills · providers</text>
+      <text x="500" y="868" fill="var(--muted)" font-size="11" text-anchor="middle">dispatch · replies · observability</text>
+    </g>
+
+    <!-- 助手 <-> 模型网关 -->
+    <g>
+      <rect x="640" y="760" width="240" height="150" rx="10" fill="none" stroke="var(--c-agent)" stroke-opacity="0.45" stroke-dasharray="5 4"/>
+      <text x="660" y="784" fill="var(--c-agent)" font-size="14" font-weight="700">模型网关</text>
+      <rect x="662" y="796" width="196" height="100" rx="8" fill="#2b1a20" stroke="var(--c-agent)"/>
+      <text x="760" y="820" fill="var(--text)" font-size="12.5" font-weight="600" text-anchor="middle">internal/modelgateway</text>
+      <text x="760" y="840" fill="var(--muted)" font-size="11" text-anchor="middle">本地模型网关 · 目录与计费</text>
+      <text x="760" y="856" fill="var(--muted)" font-size="11" text-anchor="middle">httpapi socket 对接助手</text>
+      <text x="760" y="872" fill="var(--muted)" font-size="11" text-anchor="middle">modelplugins · 账号与社区</text>
+      <line x1="612" y1="846" x2="656" y2="846" stroke="#8b94a3" stroke-width="1.5" marker-end="url(#arr)" marker-start="url(#arr)"/>
+    </g>
+
+    <!-- 助手 -> 执行层（经 CLI） -->
+    <path d="M 312 796 L 312 740 L 570 740 L 570 706" fill="none" stroke="#8b94a3" stroke-width="1.5" marker-end="url(#arr)"/>
+    <text x="330" y="734" fill="var(--muted)" font-size="11.5">经 roami CLI 派生 tmux 会话 / 派单给编程 Agent</text>
+
+    <!-- ============ 存储层 ============ -->
+    <g>
+      <rect x="900" y="760" width="320" height="150" rx="10" fill="none" stroke="var(--c-store)" stroke-opacity="0.45" stroke-dasharray="5 4"/>
+      <text x="920" y="784" fill="var(--c-store)" font-size="14" font-weight="700">存储层</text>
+      <rect x="922" y="796" width="276" height="100" rx="8" fill="#152629" stroke="var(--c-store)"/>
+      <text x="1060" y="820" fill="var(--text)" font-size="12.5" font-weight="600" text-anchor="middle">SQLite · ~/.roami/database</text>
+      <text x="1060" y="840" fill="var(--muted)" font-size="11" text-anchor="middle">internal/storage · internal/metadb</text>
+      <text x="1060" y="856" fill="var(--muted)" font-size="11" text-anchor="middle">schema · 布局 · 清单 · 锁 · 备份恢复</text>
+      <text x="1060" y="872" fill="var(--muted)" font-size="11" text-anchor="middle">配置 ~/.roami/config.yaml</text>
+      <line x1="864" y1="846" x2="916" y2="846" stroke="#8b94a3" stroke-width="1.5" marker-end="url(#arr)" marker-start="url(#arr)"/>
+    </g>
+
+    <!-- 服务端 -> 存储（右侧长线） -->
+    <path d="M 1185 276 L 1185 752 L 1140 752 L 1140 790" fill="none" stroke="var(--c-store)" stroke-width="1.5" stroke-dasharray="4 4" marker-end="url(#arr)"/>
+    <text x="1192" y="500" fill="var(--muted)" font-size="11.5" writing-mode="tb">统一读写（Go 为唯一存储目录管理者）</text>
+
+    <!-- 底部说明 -->
+    <g>
+      <rect x="20" y="936" width="1200" height="56" rx="10" fill="#171a21" stroke="var(--line)"/>
+      <text x="40" y="960" fill="var(--muted)" font-size="12">部署：install.sh 完整运行包（Go 二进制内嵌前端 + 独立 CPython + 助手 wheels），systemd/launchd 监管 Go，Go 监管 Python 子进程。</text>
+      <text x="40" y="980" fill="var(--muted)" font-size="12">原则：Go 是公开认证边界与统一 CLI/存储目录；Python 拥有对话、模型循环、委派、记忆与交付语义；客户端断连不影响服务器会话。</text>
+    </g>
+  </svg>
+  </div>
+
+  <div class="legend">
+    <span><i class="dot" style="background:var(--c-client)"></i>客户端/入口</span>
+    <span><i class="dot" style="background:var(--c-server)"></i>Go 服务接入层</span>
+    <span><i class="dot" style="background:var(--c-core)"></i>应用核心</span>
+    <span><i class="dot" style="background:var(--c-exec)"></i>执行层</span>
+    <span><i class="dot" style="background:var(--c-agent)"></i>内置助手/模型网关</span>
+    <span><i class="dot" style="background:var(--c-store)"></i>存储</span>
+  </div>
+
+  <h2>模块速查</h2>
+  <table>
+    <tr><th style="width:32%">目录</th><th>职责</th></tr>
+    <tr><td><code>cmd/roami</code></td><td>统一命令入口（CLI + server 启动）、TLS、pprof；<code>cmd/roami-term</code> 是独立原生终端宿主。</td></tr>
+    <tr><td><code>frontend/</code></td><td>React + Vite Web 控制台，构建产物嵌入正式二进制；<code>frontend/sdk</code> 对外 SDK。</td></tr>
+    <tr><td><code>mobile/android</code></td><td>Android App（Kotlin/Gradle），远程掌控同一控制台。</td></tr>
+    <tr><td><code>internal/server</code> · <code>internal/api</code></td><td>HTTP 路由、中间件、认证、REST handlers、SDK 挂载、agent 代理与交付。</td></tr>
+    <tr><td><code>internal/cli</code></td><td>正式 CLI 入口：<code>roami session / chrome / project / auth / db / agent / swarm</code> 等，服务端进程内复用。</td></tr>
+    <tr><td><code>internal/application</code> · <code>internal/session</code></td><td>会话应用服务与核心：backend/driver/host/ipc/lifecycle，fork、事件采集、恢复。</td></tr>
+    <tr><td><code>internal/terminal</code></td><td>pty 桥接、tmux、终端日志；roami-term 与服务端共用。</td></tr>
+    <tr><td><code>internal/agents</code> · <code>internal/agent</code></td><td>编程 Agent 驱动（claude/codex/opencode/pi/antigravity/mcode）与能力探测、设置。</td></tr>
+    <tr><td><code>internal/project</code> · <code>internal/worktree</code></td><td>项目台账、worktree 生命周期（每任务一个 worktree）。</td></tr>
+    <tr><td><code>internal/remote</code></td><td>browser（CDP 投屏/自动化）、phone（ADB）、p2p 远程接入。</td></tr>
+    <tr><td><code>internal/cluster</code></td><td>hub/node/tunnel：多开发机接入同一控制台中心。</td></tr>
+    <tr><td><code>internal/modelgateway</code> · <code>internal/modelplugins</code></td><td>本地模型网关（目录、计费、httpapi socket）与模型账号/社区插件。</td></tr>
+    <tr><td><code>internal/storage</code> · <code>internal/metadb</code></td><td>SQLite schema、布局、锁、备份与恢复；Go 侧唯一数据库管理者。</td></tr>
+    <tr><td><code>internal/plugin</code> · <code>pkg/plugin</code></td><td>插件宿主与插件 SDK/manifest/rpc；builtin Go 插件与 node/exec 插件包两种形态。</td></tr>
+    <tr><td><code>plugins/</code></td><td>im（飞书等 IM 管家）、reviewmesh（互审）、cron、hostmonitor、keepalive、示例插件。</td></tr>
+    <tr><td><code>agent-runtime/</code></td><td>Python 内置助手：coordinator（Main）、executors、conversation、memory、dispatch、tools/skills/providers。</td></tr>
+    <tr><td><code>internal/cron</code> · <code>internal/okr</code></td><td>定时任务与 OKR 每日行动收集/发布。</td></tr>
+    <tr><td><code>scripts/</code> · <code>tests/</code></td><td>构建（build-roami.sh、build-agent-bundle.sh）、安装自检与质量门禁脚本。</td></tr>
+  </table>
+
+  <h2>关键链路</h2>
+  <table>
+    <tr><th style="width:24%">链路</th><th>走向</th></tr>
+    <tr><td>终端会话</td><td>浏览器/App → Go 服务（认证）→ 会话应用服务 → roami-term（IPC）→ tmux 内编程 Agent；输出经服务端 VT 状态与 WebSocket 回流，客户端可断线重连。</td></tr>
+    <tr><td>内置助手对话</td><td>客户端 → API → Python 助手（Go 监管子进程）→ 模型网关 → 模型服务；助手经 roami CLI 派生会话/派单，结果落 SQLite。</td></tr>
+    <tr><td>浏览器/设备操控</td><td><code>roami chrome</code> 内嵌 CDP 驱动镜像开发机 Chrome；<code>roami adb</code> 透传控制已授权 Android 设备。</td></tr>
+    <tr><td>多机组网</td><td>各开发机 node 经 tunnel 接入 hub 中心，统一到同一控制台。</td></tr>
+  </table>
+</main>
+</body>
+</html>
