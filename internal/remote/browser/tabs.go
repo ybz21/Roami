@@ -16,7 +16,7 @@ import (
 
 // Tabs 列出当前所有 page 标签页。
 func Tabs(c *gin.Context) {
-	if err := ensureBrowserInstance(c.Query("expectedBrowser")); err != nil {
+	if err := ensureBrowserInstanceContext(c.Request.Context(), c.Query("expectedBrowser")); err != nil {
 		c.JSON(http.StatusBadGateway, gin.H{"error": gin.H{"message": err.Error()}})
 		return
 	}
@@ -45,7 +45,7 @@ func Tabs(c *gin.Context) {
 
 // NewTab 新建一个标签页。
 func NewTab(c *gin.Context) {
-	if err := ensureChrome(); err != nil {
+	if err := ensureChromeContext(c.Request.Context()); err != nil {
 		c.JSON(http.StatusBadGateway, gin.H{"error": gin.H{"message": err.Error()}})
 		return
 	}
@@ -114,7 +114,7 @@ func NewTab(c *gin.Context) {
 			_, err = tabCatalog(browsertabs.Event{Action: "create", BrowserID: identity, TargetID: id, Origin: body.Origin})
 		}
 		if err != nil {
-			_ = closeTab(id)
+			_ = closeTabContext(c.Request.Context(), id)
 		}
 	}
 	if err != nil {
@@ -132,7 +132,7 @@ func NewTab(c *gin.Context) {
 // 关不掉的（Chrome 自己的界面页）单独给一个 code，前端据此把这一行从标签条上抹掉——
 // 用户按了「关闭」就该看见它消失，哪怕 Chrome 那边根本不肯放手。
 func CloseTab(c *gin.Context) {
-	err := closeTab(c.Param("id"))
+	err := closeTabContext(c.Request.Context(), c.Param("id"))
 	if errors.Is(err, ErrNotClosable) {
 		c.JSON(http.StatusConflict, gin.H{"error": gin.H{"code": "not_closable", "message": err.Error()}})
 		return

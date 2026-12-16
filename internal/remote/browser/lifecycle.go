@@ -21,7 +21,11 @@ import (
 	"github.com/ybz21/Roami/internal/procctl"
 )
 
-var restarting atomic.Bool
+var (
+	restarting             atomic.Bool
+	stopChromeWaitTimeout  = 2 * time.Second
+	stopChromePollInterval = 100 * time.Millisecond
+)
 
 type restartResult struct {
 	OK           bool   `json:"ok"`
@@ -84,6 +88,13 @@ func pageURLs(pages []target) []string {
 }
 
 func stopLocalChrome() error {
+	return stopLocalChromeContext(context.Background())
+}
+
+func stopLocalChromeContext(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	pid := currentChromePID()
 	if pid == 0 {
 		if !portFree(cdpPort()) {
@@ -91,41 +102,63 @@ func stopLocalChrome() error {
 		}
 		return nil
 	}
+	// If this server launched pid, its Wait goroutine signals exit immediately.
+	procMu.Lock()
+	var procExited <-chan struct{}
+	if chrome != nil && chrome.Process != nil && chrome.Process.Pid == pid {
+		procExited = chromeExited
+	}
+	procMu.Unlock()
+
 	// Browser.close flushes profile data even when this server did not launch Chrome.
 	if identity, err := currentBrowserIdentity(); err == nil {
 		u, _ := url.Parse(cdpAddress())
 		u.Scheme, u.Path = "ws", "/devtools/browser/"+identity
 		dialer := websocket.Dialer{HandshakeTimeout: time.Second}
-		if conn, _, err := dialer.Dial(u.String(), nil); err == nil {
+		if conn, _, err := dialer.DialContext(ctx, u.String(), nil); err == nil {
 			_ = conn.SetWriteDeadline(time.Now().Add(time.Second))
 			_ = conn.WriteJSON(map[string]any{"id": 1, "method": "Browser.close"})
 			_ = conn.Close()
 		}
 	}
+	exitedCheck := func(context.Context) bool {
+		return currentChromePID() != pid
+	}
 	for attempt := 0; attempt < 2; attempt++ {
-		for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); {
-			if currentChromePID() != pid {
-				return nil
-			}
-			time.Sleep(100 * time.Millisecond)
+		exited, err := waitCondition(ctx, stopChromeWaitTimeout, stopChromePollInterval, procExited, exitedCheck)
+		if err != nil {
+			return err
 		}
-		if currentChromePID() != pid {
+		if exited {
 			return nil
+		}
+		select {
+		case <-procExited:
+			procExited = nil
+		default:
 		}
 		if err := procctl.KillPID(pid, attempt == 1); err != nil {
 			return err
 		}
 	}
-	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); {
-		if currentChromePID() != pid {
-			return nil
-		}
-		time.Sleep(100 * time.Millisecond)
+	exited, err := waitCondition(ctx, stopChromeWaitTimeout, stopChromePollInterval, procExited, exitedCheck)
+	if err != nil {
+		return err
+	}
+	if exited {
+		return nil
 	}
 	return fmt.Errorf("Chrome did not exit")
 }
 
 func restartChrome(fallback []string) (restartResult, error) {
+	return restartChromeContext(context.Background(), fallback)
+}
+
+func restartChromeContext(ctx context.Context, fallback []string) (restartResult, error) {
+	if err := ctx.Err(); err != nil {
+		return restartResult{}, err
+	}
 	if !restarting.CompareAndSwap(false, true) {
 		return restartResult{}, fmt.Errorf("Chrome restart already in progress")
 	}
@@ -136,7 +169,7 @@ func restartChrome(fallback []string) (restartResult, error) {
 		return restartResult{}, fmt.Errorf("remote Chrome must be restarted on its host")
 	}
 	old, _ := currentBrowserIdentity()
-	pages := listPages()
+	pages := listPagesContext(ctx)
 	urls := pageURLs(pages)
 	if len(pages) == 0 {
 		urls = fallback
@@ -146,23 +179,24 @@ func restartChrome(fallback []string) (restartResult, error) {
 	}
 	rememberRecoveryURLs(urls)
 	origins := savedRecoveryTabs()
-	if err := stopLocalChrome(); err != nil {
+	if err := stopLocalChromeContext(ctx); err != nil {
 		setLastErr(err.Error())
 		return restartResult{}, err
 	}
 	// Wait may not yet have cleared the adopted exec.Cmd.
 	procMu.Lock()
 	chrome = nil
+	chromeExited = nil
 	procMu.Unlock()
 	lastLaunch = time.Time{}
-	if err := ensureChromeLocked(); err != nil {
+	if err := ensureChromeLocked(ctx); err != nil {
 		return restartResult{}, err
 	}
 	identity, err := currentBrowserIdentity()
 	if err != nil || identity == old {
 		return restartResult{}, fmt.Errorf("Chrome did not start a new browser instance")
 	}
-	restored, err := restoreTabs(urls, origins)
+	restored, err := restoreTabsContext(ctx, urls, origins)
 	if err != nil {
 		setLastErr(err.Error())
 		return restartResult{}, err
@@ -172,6 +206,10 @@ func restartChrome(fallback []string) (restartResult, error) {
 }
 
 func restoreTabs(urls []string, origins []recoveryTab) (int, error) {
+	return restoreTabsContext(context.Background(), urls, origins)
+}
+
+func restoreTabsContext(ctx context.Context, urls []string, origins []recoveryTab) (int, error) {
 	var identity, first string
 	if len(origins) > 0 {
 		urls = make([]string, len(origins))
@@ -211,9 +249,9 @@ func restoreTabs(urls []string, origins []recoveryTab) (int, error) {
 		}
 	}
 	if len(urls) > 0 {
-		for _, page := range listPages() {
+		for _, page := range listPagesContext(ctx) {
 			if page.URL == "about:blank" {
-				_ = closeTab(page.ID)
+				_ = closeTabContext(ctx, page.ID)
 			}
 		}
 		if first != "" {
@@ -426,7 +464,7 @@ func StartRecovery(parent context.Context) func() {
 				continue
 			}
 			lastAttempt, failures = time.Now(), 0
-			if _, err := restartChrome(urls); err != nil {
+			if _, err := restartChromeContext(ctx, urls); err != nil {
 				setLastErr(err.Error())
 			}
 		}

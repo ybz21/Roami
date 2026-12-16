@@ -50,7 +50,7 @@ func newDevtoolsProxy() *httputil.ReverseProxy {
 
 // DevToolsProxy 把 /api/browser/cdp/* 透传给 Chrome 调试端口（含 DevTools 前端与 CDP ws）。
 func DevToolsProxy(c *gin.Context) {
-	if err := ensureChrome(); err != nil {
+	if err := ensureChromeContext(c.Request.Context()); err != nil {
 		c.JSON(http.StatusBadGateway, gin.H{"error": gin.H{"message": err.Error()}})
 		return
 	}

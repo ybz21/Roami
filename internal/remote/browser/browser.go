@@ -9,6 +9,7 @@
 package browser
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -39,14 +40,21 @@ var (
 
 // 仅登记「本进程亲手拉起」的 Chrome，用于退出时回收；附着到已存在的 Chrome 时为 nil，不回收。
 var (
-	procMu sync.Mutex
-	chrome *exec.Cmd
+	procMu       sync.Mutex
+	chrome       *exec.Cmd
+	chromeExited chan struct{}
 
 	launchMu   sync.Mutex // 串行化拉起，避免并发/轮询同时各拉一个
 	lastLaunch time.Time  // 上次拉起时刻，做冷却防抖（端口没起来时别每次轮询都重开）
 
 	statusMu sync.Mutex // 保护 lastErr
 	lastErr  string     // 最近一次 ensureChrome 失败原因，供 /browser/health 回显到 UI
+
+	chromeCooldownWait   = 3 * time.Second
+	chromeLaunchWait     = 5 * time.Second
+	chromePollInterval   = 100 * time.Millisecond
+	closeTabTimeout      = 900 * time.Millisecond
+	closeTabPollInterval = 150 * time.Millisecond
 )
 
 func setLastErr(s string) { statusMu.Lock(); lastErr = s; statusMu.Unlock() }
@@ -135,40 +143,97 @@ type target struct {
 	WebSocketDebuggerURL string `json:"webSocketDebuggerUrl"`
 }
 
+// waitCondition polls check until it returns true, timeout elapses, ctx is canceled,
+// or notify closes (re-evaluating check once on notify before returning).
+func waitCondition(ctx context.Context, timeout, interval time.Duration, notify <-chan struct{}, check func(context.Context) bool) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if check(ctx) {
+		return true, nil
+	}
+	if timeout <= 0 {
+		return false, nil
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	poll := time.NewTimer(interval)
+	defer poll.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case <-notify:
+			return check(waitCtx), ctx.Err()
+		case <-waitCtx.Done():
+			if err := ctx.Err(); err != nil {
+				return false, err
+			}
+			return false, nil
+		case <-poll.C:
+			if check(waitCtx) {
+				return true, nil
+			}
+			if err := ctx.Err(); err != nil {
+				return false, err
+			}
+			if waitCtx.Err() != nil {
+				return false, nil
+			}
+			poll.Reset(interval)
+		}
+	}
+}
+
 // ensureChrome 确保调试端口可用；不可用则尝试拉起一个 Chrome。
 // 关键：串行 + 冷却 + 不重复拉起。否则在 macOS 上若拉起的 Chrome 没能在 9222 就绪，
 // 每次 /browser/tabs 轮询(3s)都会再拉一个；而同 user-data-dir 的 Chrome 是单例，
 // 第二个会把 about:blank 转发给已有实例后退出 → 表现为「不停弹 about:blank 窗口」。
 func ensureChrome() error {
-	if alive() {
+	return ensureChromeContext(context.Background())
+}
+
+func ensureChromeContext(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if aliveContext(ctx) {
 		return nil
 	}
 	launchMu.Lock()
 	defer launchMu.Unlock()
-	return ensureChromeLocked()
+	return ensureChromeLocked(ctx)
 }
 
-func ensureChromeLocked() error {
+func ensureChromeLocked(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if !localCDP() {
 		return fmt.Errorf("remote Chrome must be restarted on its host")
 	}
-	if alive() { // 双检：等锁期间别的协程可能已拉起就绪
+	if aliveContext(ctx) { // 双检：等锁期间别的协程可能已拉起就绪
 		return nil
 	}
 	// 已有本进程拉起的 Chrome 仍在运行，或刚拉起过(冷却内)：不再开新的，给端口一点时间起来。
 	procMu.Lock()
 	running := chrome != nil && chrome.Process != nil
+	exitedCh := chromeExited
 	procMu.Unlock()
 	if running || time.Since(lastLaunch) < 12*time.Second {
-		// 按总时限等而不是按次数：探活自身可能要等满超时（端口被「只监听不回话」的进程占着），
-		// 按次数写就是 30 × 超时，把整条 HTTP 请求拖成分钟级。
-		for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); {
-			if alive() {
-				return nil
-			}
-			time.Sleep(100 * time.Millisecond)
+		var notify <-chan struct{}
+		if running {
+			notify = exitedCh
 		}
-		err := fmt.Errorf("Chrome 启动中或上次未就绪，调试端口 %s 暂未就绪", cdpAddress())
+		ready, err := waitCondition(ctx, chromeCooldownWait, chromePollInterval, notify, aliveContext)
+		if err != nil {
+			return err
+		}
+		if ready {
+			return nil
+		}
+		err = fmt.Errorf("Chrome 启动中或上次未就绪，调试端口 %s 暂未就绪", cdpAddress())
 		setLastErr(err.Error())
 		return err
 	}
@@ -247,40 +312,42 @@ func ensureChromeLocked() error {
 		setLastErr(e.Error())
 		return e
 	}
+	procExited := make(chan struct{})
 	lastLaunch = time.Now()
 	procMu.Lock()
 	chrome = cmd
+	chromeExited = procExited
 	procMu.Unlock()
-	// 收尸 + 退出即清空 chrome：让「chrome != nil」可靠表示「我们拉起的实例仍在运行」，
-	// 进程退出后不再被误判为「还在跑」而长期不重拉。
+	// 收尸 + 退出即关闭 procExited：既清空 chrome，也立即唤醒等待端口就绪或等待退出的协程。
 	go func() {
 		_ = cmd.Wait()
 		procMu.Lock()
 		if chrome == cmd {
 			chrome = nil
+			chromeExited = nil
 		}
 		procMu.Unlock()
+		close(procExited)
 	}()
-	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); { // 最多等 5s（含探活自身耗时）
-		if alive() {
-			setLastErr("") // 就绪：清掉上次错误
-			if *cfg.AutoRecover && !restarting.Load() {
-				if _, err := restoreTabs(savedRecoveryURLs(), savedRecoveryTabs()); err != nil {
-					return err
-				}
+	ready, err := waitCondition(ctx, chromeLaunchWait, chromePollInterval, procExited, aliveContext)
+	if err != nil {
+		return err
+	}
+	if ready {
+		setLastErr("") // 就绪：清掉上次错误
+		if *cfg.AutoRecover && !restarting.Load() {
+			if _, err := restoreTabsContext(ctx, savedRecoveryURLs(), savedRecoveryTabs()); err != nil {
+				return err
 			}
-			return nil
 		}
-		time.Sleep(100 * time.Millisecond)
+		return nil
 	}
 	// 没就绪：区分「进程已退出」(多半 profile 被占/参数不支持/可执行有问题) 与「还在慢启动」
-	procMu.Lock()
-	exited := chrome == nil
-	procMu.Unlock()
 	var e error
-	if exited {
+	select {
+	case <-procExited:
 		e = fmt.Errorf("Chrome 启动后随即退出（常见：profile %q 被你平时的 Chrome 占用，或可执行路径/参数有误）", cfg.Profile)
-	} else {
+	default:
 		e = fmt.Errorf("Chrome 调试端口 %s 未就绪（启动较慢或端口被防火墙拦）", cdpAddress())
 	}
 	setLastErr(e.Error())
@@ -297,10 +364,19 @@ func Shutdown() {
 	}
 	procctl.KillProcessGroupOf(chrome.Process)
 	chrome = nil
+	chromeExited = nil
 }
 
 func alive() bool {
-	resp, err := cdpHTTP.Get(cdpAddress() + "/json/version")
+	return aliveContext(context.Background())
+}
+
+func aliveContext(ctx context.Context) bool {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, cdpAddress()+"/json/version", nil)
+	if err != nil {
+		return false
+	}
+	resp, err := cdpHTTP.Do(req)
 	if err != nil {
 		return false
 	}
@@ -397,7 +473,15 @@ func isUserTab(t target) bool {
 // rawTargets 是 /json 的原样结果：什么都不过滤。
 // 「这个 id 还在不在」必须问它——问 listPages 的话，被过滤掉的目标看起来永远是「已经关了」。
 func rawTargets() []target {
-	resp, err := cdpHTTP.Get(cdpAddress() + "/json")
+	return rawTargetsContext(context.Background())
+}
+
+func rawTargetsContext(ctx context.Context) []target {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, cdpAddress()+"/json", nil)
+	if err != nil {
+		return nil
+	}
+	resp, err := cdpHTTP.Do(req)
 	if err != nil {
 		return nil
 	}
@@ -413,7 +497,11 @@ func rawTargets() []target {
 // listPages 返回所有 page 类型的标签页（过滤掉 service worker / iframe 等其它 target，
 // 以及 Chrome 自己的界面——见 isUserTab）。
 func listPages() []target {
-	ts := rawTargets()
+	return listPagesContext(context.Background())
+}
+
+func listPagesContext(ctx context.Context) []target {
+	ts := rawTargetsContext(ctx)
 	pages := ts[:0]
 	for _, t := range ts {
 		if t.Type == "page" && isUserTab(t) {
@@ -482,22 +570,37 @@ var ErrNotClosable = errors.New("这一页是 Chrome 的浏览器界面（不是
 // 不能只看 /json/close 的回复：它对关不掉的目标也回 200 "Target is closing"，
 // 于是前端以为关成功，下一次 3 秒轮询那一行又回来了——用户看到的就是「这标签关不掉」。
 func closeTab(id string) error {
-	resp, err := cdpHTTP.Get(cdpAddress() + "/json/close/" + id)
+	return closeTabContext(context.Background(), id)
+}
+
+func closeTabContext(ctx context.Context, id string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, cdpAddress()+"/json/close/"+id, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := cdpHTTP.Do(req)
 	if err != nil {
 		return err
 	}
 	resp.Body.Close()
-	for i := 0; i < 6; i++ { // 关闭是异步的，给它 ~900ms 消失
-		time.Sleep(150 * time.Millisecond)
-		if !targetExists(id) {
-			return nil
-		}
+	gone, err := waitCondition(ctx, closeTabTimeout, closeTabPollInterval, nil, func(waitCtx context.Context) bool {
+		return !targetExistsContext(waitCtx, id)
+	})
+	if err != nil {
+		return err
+	}
+	if gone {
+		return nil
 	}
 	return ErrNotClosable
 }
 
 func targetExists(id string) bool {
-	for _, t := range rawTargets() {
+	return targetExistsContext(context.Background(), id)
+}
+
+func targetExistsContext(ctx context.Context, id string) bool {
+	for _, t := range rawTargetsContext(ctx) {
 		if t.ID == id {
 			return true
 		}
@@ -505,15 +608,13 @@ func targetExists(id string) bool {
 	return false
 }
 
-// 最近被「前置」的标签追踪（用户在镜像面板点标签、或经 REST 激活）。watcher 据此广播
-// 「活跃标签」给前端做自动跟随。chrome-cli 走的是裸 CDP（不经这层 HTTP API，见
-// driver.mjs），它对目标标签发的 /json/activate 会被下面 watchFrontTab 的 /json 顺序
-// 兜底捕捉到——两条路径互补：本函数覆盖「经后端」的前置，兜底覆盖「绕过后端直连
-// CDP」的前置。gen 单调递增供 watcher 判变。
+// 最近被「前置」的标签追踪（用户在镜像面板点标签、或经 REST 激活）。watcher 监听 frontNotify
+// 即时广播「活跃标签」，同时以 /json 顺序兜底绕过后端直连 CDP（如 chrome-cli）的切页。
 var (
-	frontMu  sync.Mutex
-	frontID  string
-	frontGen uint64
+	frontMu     sync.Mutex
+	frontID     string
+	frontGen    uint64
+	frontNotify = make(chan struct{})
 )
 
 func markFront(id string) {
@@ -524,14 +625,16 @@ func markFront(id string) {
 	if id != frontID {
 		frontID = id
 		frontGen++
+		close(frontNotify)
+		frontNotify = make(chan struct{})
 	}
 	frontMu.Unlock()
 }
 
-func frontSnapshot() (string, uint64) {
+func frontSnapshot() (string, uint64, <-chan struct{}) {
 	frontMu.Lock()
 	defer frontMu.Unlock()
-	return frontID, frontGen
+	return frontID, frontGen, frontNotify
 }
 
 // activateTab 把指定标签页在 Chrome 里前置（让 agent 的前台焦点与正在镜像的一致）。
