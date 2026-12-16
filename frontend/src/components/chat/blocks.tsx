@@ -14,13 +14,20 @@ export function localizeSentinels(text: string, t: (key: string) => string): str
     .replace(/^\[image\]$/gm, t('chat.imageBlock'))
 }
 
-// 时间戳 → HH:MM（解析失败返回空）
-export function fmtTs(ts?: string): string {
-  const locale = document.documentElement.lang || 'zh-CN'
-  if (!ts) return ''
-  const d = new Date(ts)
+const pad2 = (n: number) => String(n).padStart(2, '0')
+
+// 当天展示 HH:mm:ss，非当天展示 YYYY-MM-DD HH:mm:ss（解析失败返回空）
+export function fmtTs(ts?: string | number | Date, now: Date = new Date()): string {
+  if (ts === undefined || ts === null || ts === '') return ''
+  const d = ts instanceof Date ? ts : new Date(ts)
   if (isNaN(d.getTime())) return ''
-  return d.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hour12: false })
+  const time = `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`
+  const sameDay =
+    d.getFullYear() === now.getFullYear()
+    && d.getMonth() === now.getMonth()
+    && d.getDate() === now.getDate()
+  if (sameDay) return time
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${time}`
 }
 
 // 跨 http（局域网非安全上下文）也能用的复制
