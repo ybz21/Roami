@@ -5,7 +5,6 @@ import hashlib
 import json
 import os
 import re
-import stat
 import tempfile
 import uuid
 from pathlib import Path
@@ -14,6 +13,7 @@ from urllib.parse import urlsplit
 from jsonschema import Draft202012Validator, SchemaError
 
 from roami_agent.protocol.errors import DomainError
+from roami_agent.protocol.local_ipc import chmod_private_fd, is_private_dir, is_private_file
 from roami_agent.protocol.skill_names import SKILL_ALIASES
 from roami_agent.protocol.tools import Tool
 from roami_agent.server.model_settings import ModelSettings
@@ -38,12 +38,7 @@ class CapabilityImports:
         self.saved = {kind: {} for kind in KINDS}
         if self.path.exists() or self.path.is_symlink():
             info = self.path.lstat()
-            if (
-                not stat.S_ISREG(info.st_mode)
-                or info.st_uid != os.getuid()
-                or info.st_mode & 0o077
-                or info.st_size > MAX_IMPORTS_BYTES
-            ):
+            if not is_private_file(info) or info.st_size > MAX_IMPORTS_BYTES:
                 raise DomainError("CAPABILITY_IMPORT_PRIVATE_FILE_REQUIRED", 503)
             try:
                 saved = json.loads(self.path.read_text())
@@ -326,14 +321,14 @@ class CapabilityImports:
             raise DomainError("CAPABILITY_IMPORT_TOO_LARGE", 413)
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         info = self.path.parent.lstat()
-        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        if not is_private_dir(info):
             raise DomainError("CAPABILITY_IMPORT_PRIVATE_FILE_REQUIRED", 503)
         descriptor, temporary = tempfile.mkstemp(
             prefix=".capability-imports-", dir=self.path.parent
         )
         try:
             with os.fdopen(descriptor, "w") as output:
-                os.fchmod(output.fileno(), 0o600)
+                chmod_private_fd(output.fileno(), 0o600)
                 json.dump(saved, output, ensure_ascii=False)
                 output.flush()
                 os.fsync(output.fileno())

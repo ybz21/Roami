@@ -69,9 +69,13 @@ curl -fsSL https://raw.githubusercontent.com/ybz21/Roami/main/install.sh \
 roami
 ```
 
-完整运行包与 Android APK 都在 [Releases](https://github.com/ybz21/Roami/releases)，
-预发布版本也从这里下载。单独的服务端二进制**不包含 Python 运行时**；需要内置助手时，
-请选择完整运行包。
+完整安装包与 Android APK 都在 [Releases](https://github.com/ybz21/Roami/releases)，
+全部桌面/服务端产物均默认内置 `roami`、`roami-term` 与完整离线 Python 运行时：
+
+- **便携包 + 启动脚本**：`roami-<os>-<arch>.tar.gz`（解压执行 `./start.sh`）、`roami-windows-amd64.zip`（执行 `start.cmd`）
+- **Linux `.deb`**：`roami_<ver>_amd64.deb` / `arm64.deb`（含 systemd 单元与桌面入口）
+- **macOS `.dmg`**：`Roami-<ver>-darwin-arm64.dmg` / `amd64.dmg`（原生菜单栏 `Roami.app`）
+- **Windows `.msi`**：`Roami-<ver>-windows-amd64.msi`（Per-User 免 UAC 安装）
 
 ### 2. 打开控制台，配置助手
 

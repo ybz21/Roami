@@ -1,0 +1,121 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 540" role="img" aria-label="Roami 多形态发版打包架构图">
+  <defs>
+    <style>
+      .bg { fill: #0d1117; }
+      .panel { fill: #161b22; stroke: #30363d; stroke-width: 1.2; rx: 10; }
+      .panel-accent { fill: #161b22; stroke: #58a6ff; stroke-width: 1.4; rx: 10; }
+      .panel-ok { fill: #161b22; stroke: #3fb950; stroke-width: 1.2; rx: 10; }
+      .chip { fill: #1f2937; stroke: #30363d; stroke-width: 1; rx: 6; }
+      .t-title { fill: #e6edf3; font: 600 14px system-ui, -apple-system, sans-serif; }
+      .t-sub { fill: #8b949e; font: 400 11.5px system-ui, -apple-system, sans-serif; }
+      .t-code { fill: #79c0ff; font: 500 11px ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .t-ok { fill: #3fb950; font: 600 11.5px system-ui, -apple-system, sans-serif; }
+      .t-warn { fill: #d29922; font: 600 11.5px system-ui, -apple-system, sans-serif; }
+      .t-stage { fill: #58a6ff; font: 700 11px system-ui, -apple-system, sans-serif; letter-spacing: 0.04em; }
+      .arrow { stroke: #58a6ff; stroke-width: 1.5; fill: none; marker-end: url(#ah); }
+      .arrow-dim { stroke: #6e7681; stroke-width: 1.3; stroke-dasharray: 4 3; fill: none; marker-end: url(#ah-dim); }
+    </style>
+    <marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#58a6ff"/>
+    </marker>
+    <marker id="ah-dim" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#6e7681"/>
+    </marker>
+  </defs>
+
+  <rect class="bg" width="980" height="540" rx="10"/>
+
+  <!-- Stage 0: Shared Inputs -->
+  <text class="t-stage" x="28" y="30">STAGE 0 · 架构无关前端 &amp; 版本规划</text>
+  <rect class="panel" x="24" y="42" width="932" height="58"/>
+  <text class="t-title" x="42" y="67">plan（版本号 / tag） + frontend（npm ci &amp;&amp; npm run build → frontend/dist） + 品牌图标（logo-mark → png/icns/ico）</text>
+  <text class="t-sub" x="42" y="88">单次构建，供 5 个平台目标共享：linux-amd64 · linux-arm64 · darwin-arm64 · darwin-amd64 · windows-amd64（另保留 android apk）</text>
+
+  <!-- Arrow 0 -> 1 -->
+  <line class="arrow" x1="490" y1="100" x2="490" y2="128"/>
+
+  <!-- Stage 1: Canonical Complete Runtime Tree -->
+  <text class="t-stage" x="28" y="142">STAGE 1 · 单一规范完整运行包树（按 OS / Arch 各构建一次，拒绝四套漂移）</text>
+  <rect class="panel-accent" x="24" y="152" width="932" height="106"/>
+  <text class="t-title" x="42" y="177">Canonical Bundle Tree（只读载荷，SHA-256 清单锁定）</text>
+  <text class="t-sub" x="440" y="177">目标机零 Python / uv / Go / Node 依赖</text>
+
+  <rect class="chip" x="42" y="190" width="210" height="54"/>
+  <text class="t-code" x="54" y="210">bin/roami[.exe]</text>
+  <text class="t-code" x="54" y="226">bin/roami-term[.exe]</text>
+  <text class="t-sub" x="54" y="240">内嵌 frontend/dist + 原生终端宿主</text>
+
+  <rect class="chip" x="264" y="190" width="232" height="54"/>
+  <text class="t-code" x="276" y="210">runtime/python/ (3.12.13)</text>
+  <text class="t-code" x="276" y="226">runtime/wheels/*.whl</text>
+  <text class="t-sub" x="276" y="240">requirements.txt（--hash 锁死）</text>
+
+  <rect class="chip" x="508" y="190" width="214" height="54"/>
+  <text class="t-code" x="520" y="210">install/ + licenses/</text>
+  <text class="t-code" x="520" y="226">start.sh | start.ps1/.cmd</text>
+  <text class="t-sub" x="520" y="240">自包含启动与环境引导脚本</text>
+
+  <rect class="chip" x="734" y="190" width="204" height="54"/>
+  <text class="t-code" x="746" y="210">manifest.json</text>
+  <text class="t-sub" x="746" y="226">version / target / schema</text>
+  <text class="t-sub" x="746" y="240">全量文件 SHA-256 校验表</text>
+
+  <!-- Branch arrows from Stage 1 to Stage 2 -->
+  <path class="arrow" d="M 140 258 L 140 296"/>
+  <path class="arrow" d="M 372 258 L 372 296"/>
+  <path class="arrow" d="M 606 258 L 606 296"/>
+  <path class="arrow" d="M 840 258 L 840 296"/>
+
+  <!-- Stage 2: 4 Native Formats -->
+  <text class="t-stage" x="28" y="290">STAGE 2 · 四形态原生封装（全部消费 Stage 1 产物 + 预留签名/公证钩子）</text>
+
+  <!-- Card 1: Portable -->
+  <rect class="panel" x="24" y="302" width="222" height="142"/>
+  <text class="t-title" x="38" y="324">1. 二进制 + 启动脚本</text>
+  <text class="t-code" x="38" y="344">roami-&lt;os&gt;-&lt;arch&gt;.tar.gz</text>
+  <text class="t-code" x="38" y="360">roami-windows-amd64.zip</text>
+  <text class="t-sub" x="38" y="382">• 内置 start.sh / start.ps1</text>
+  <text class="t-sub" x="38" y="398">• 100% 兼容现有 install.sh</text>
+  <text class="t-sub" x="38" y="414">• 便携目录解压即启，首次</text>
+  <text class="t-sub" x="38" y="429">  离线初始化 runtime/.venv</text>
+
+  <!-- Card 2: DEB -->
+  <rect class="panel" x="260" y="302" width="222" height="142"/>
+  <text class="t-title" x="274" y="324">2. Linux .deb</text>
+  <text class="t-code" x="274" y="344">roami_&lt;ver&gt;_amd64.deb</text>
+  <text class="t-code" x="274" y="360">roami_&lt;ver&gt;_arm64.deb</text>
+  <text class="t-sub" x="274" y="382">• /usr/lib/roami + /usr/bin</text>
+  <text class="t-sub" x="274" y="398">• systemd user + roami@.service</text>
+  <text class="t-sub" x="274" y="414">• postinst 离线建 .venv</text>
+  <text class="t-warn" x="274" y="432">钩子：DEB_GPG_KEY（选配）</text>
+
+  <!-- Card 3: DMG -->
+  <rect class="panel" x="496" y="302" width="222" height="142"/>
+  <text class="t-title" x="510" y="324">3. macOS .dmg (.app)</text>
+  <text class="t-code" x="510" y="344">Roami-&lt;ver&gt;-darwin-arm64.dmg</text>
+  <text class="t-code" x="510" y="360">Roami-&lt;ver&gt;-darwin-amd64.dmg</text>
+  <text class="t-sub" x="510" y="382">• 轻量原生 Swift 菜单栏 App</text>
+  <text class="t-sub" x="510" y="398">• .app 只读；.venv 落盘</text>
+  <text class="t-sub" x="510" y="414">  ~/Library/Application Support</text>
+  <text class="t-warn" x="510" y="432">钩子：codesign + notarytool</text>
+
+  <!-- Card 4: MSI -->
+  <rect class="panel" x="732" y="302" width="224" height="142"/>
+  <text class="t-title" x="746" y="324">4. Windows .msi</text>
+  <text class="t-code" x="746" y="344">Roami-&lt;ver&gt;-windows-amd64.msi</text>
+  <text class="t-sub" x="746" y="366">• WiX v5 Per-User 安装免 UAC</text>
+  <text class="t-sub" x="746" y="382">• PATH + 开始菜单 + 登录自启</text>
+  <text class="t-sub" x="746" y="398">• 需先补齐 Windows IPC/编译</text>
+  <text class="t-sub" x="746" y="414">• .venv 落盘 %LOCALAPPDATA%</text>
+  <text class="t-warn" x="746" y="432">钩子：signtool Authenticode</text>
+
+  <!-- Footer: Unified Runtime & Data Boundary -->
+  <path class="arrow-dim" d="M 140 444 L 140 468"/>
+  <path class="arrow-dim" d="M 372 444 L 372 468"/>
+  <path class="arrow-dim" d="M 606 444 L 606 468"/>
+  <path class="arrow-dim" d="M 840 444 L 840 468"/>
+
+  <rect class="panel-ok" x="24" y="472" width="932" height="48"/>
+  <text class="t-ok" x="42" y="493">统一运行时与用户数据边界（卸载/升级零丢失）</text>
+  <text class="t-sub" x="42" y="510">只读载荷（--runtime-dir）与可写环境（--venv-dir / ROAMI_AGENT_VENV）解耦；用户配置与数据库始终归属 ~/.roami（Windows: %USERPROFILE%\.roami）；升级前统一执行 prepare-upgrade 排空 + schema 预检</text>
+</svg>

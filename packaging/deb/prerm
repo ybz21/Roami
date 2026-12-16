@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [ "${1:-}" = "remove" ] && [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+  active_units="$(systemctl list-units --type=service --state=active --no-legend 'roami@*.service' 2>/dev/null | awk '{print $1}' || true)"
+  for unit in $active_units; do
+    systemctl stop "$unit" || true
+  done
+fi

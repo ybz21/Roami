@@ -3,7 +3,6 @@
 import asyncio
 import json
 import os
-import stat
 import tempfile
 from contextlib import suppress
 from copy import deepcopy
@@ -12,6 +11,7 @@ from pathlib import Path
 
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.improvement import policy_value
+from roami_agent.protocol.local_ipc import chmod_private_fd, is_private_dir, is_private_file
 from roami_agent.protocol.model_routes import ModelRoute
 from roami_agent.protocol.models import model_endpoint
 from roami_agent.providers.model_capacity import resolve_model_capacity
@@ -53,12 +53,7 @@ def read_saved(root):
         info = path.lstat()
     except FileNotFoundError:
         return {}
-    if (
-        not stat.S_ISREG(info.st_mode)
-        or info.st_mode & 0o077
-        or info.st_uid != os.getuid()
-        or info.st_size > 32_000
-    ):
+    if not is_private_file(info) or info.st_size > 32_000:
         raise DomainError("MODEL_SETTINGS_PRIVATE_FILE_REQUIRED", 503)
     try:
         saved = json.loads(path.read_text())
@@ -302,12 +297,12 @@ class ModelSettings:
         path = settings_path(self.runtime.db.data_root)
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         info = path.parent.lstat()
-        if not stat.S_ISDIR(info.st_mode) or info.st_mode & 0o077 or info.st_uid != os.getuid():
+        if not is_private_dir(info):
             raise DomainError("MODEL_SETTINGS_PRIVATE_FILE_REQUIRED", 503)
         descriptor, temporary = tempfile.mkstemp(prefix=".model-settings-", dir=path.parent)
         try:
             with os.fdopen(descriptor, "w") as file:
-                os.fchmod(file.fileno(), 0o600)
+                chmod_private_fd(file.fileno(), 0o600)
                 json.dump(saved, file, ensure_ascii=False)
                 file.flush()
                 os.fsync(file.fileno())

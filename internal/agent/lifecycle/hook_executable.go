@@ -4,7 +4,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"syscall"
 )
 
 func stableHookExecutable(executable string) string {
@@ -35,10 +34,8 @@ func stableHookExecutable(executable string) string {
 	}
 	if path, err := exec.LookPath("roami"); err == nil && sameExecutable(path) {
 		dir, err := os.Stat(filepath.Dir(path))
-		if err == nil && dir.IsDir() && dir.Mode().Perm()&0022 == 0 {
-			if stat, ok := dir.Sys().(*syscall.Stat_t); ok && (stat.Uid == 0 || int(stat.Uid) == os.Geteuid()) {
-				return path
-			}
+		if err == nil && trustedExecutableDir(dir) {
+			return path
 		}
 	}
 	return executable

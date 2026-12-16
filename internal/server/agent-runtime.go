@@ -45,11 +45,11 @@ func (t *trackingReadCloser) Read(p []byte) (int, error) {
 func (t *trackingReadCloser) Close() error { return nil }
 
 type agentNonIdempotentTransport struct {
-	standard, marketplace, models, recovery *http.Transport
+	standard, marketplace, models, recovery http.RoundTripper
 }
 
 func newAgentNonIdempotentTransport(socket string) http.RoundTripper {
-	noKeepAlive := func(sock string, headerTimeout time.Duration) *http.Transport {
+	noKeepAlive := func(sock string, headerTimeout time.Duration) *agentruntime.LocalTransport {
 		tr := agentruntime.Transport(sock)
 		tr.ResponseHeaderTimeout = headerTimeout
 		// Disable keep-alives so net/http never internally replays empty-body idempotency-keyed writes on a reused socket.

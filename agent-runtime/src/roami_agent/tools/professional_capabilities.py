@@ -8,7 +8,6 @@ import os
 import re
 import secrets
 import shlex
-import stat
 import tempfile
 
 import httpx
@@ -17,6 +16,7 @@ from roami_agent.context.execution_brief import execution_prompt
 from roami_agent.conversation.activity_events import activity_event
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import now_ms
+from roami_agent.protocol.local_ipc import chmod_private_fd, is_private_dir, is_private_file
 from roami_agent.protocol.serialization import encoded
 from roami_agent.storage.database import event, row
 from roami_agent.tools.market_commands import MARKET_OPERATIONS
@@ -50,7 +50,7 @@ class ProfessionalCapabilities:
         for path in (root, target):
             path.mkdir(exist_ok=True, mode=0o700)
             info = path.lstat()
-            if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            if not is_private_dir(info):
                 raise DomainError("CAPABILITY_CONTEXT_PRIVATE_FILE_REQUIRED", 503)
         return target
 
@@ -58,7 +58,7 @@ class ProfessionalCapabilities:
         path = self.private_directory() / "signing-key"
         try:
             with path.open("xb") as output:
-                os.fchmod(output.fileno(), 0o600)
+                chmod_private_fd(output.fileno(), 0o600)
                 output.write(secrets.token_bytes(32))
                 output.flush()
                 os.fsync(output.fileno())
@@ -67,12 +67,7 @@ class ProfessionalCapabilities:
         descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
         with os.fdopen(descriptor, "rb") as source:
             info = os.fstat(source.fileno())
-            if (
-                not stat.S_ISREG(info.st_mode)
-                or info.st_uid != os.getuid()
-                or info.st_mode & 0o077
-                or info.st_size != 32
-            ):
+            if not is_private_file(info) or info.st_size != 32:
                 raise DomainError("CAPABILITY_CONTEXT_PRIVATE_FILE_REQUIRED", 503)
             return source.read()
 
@@ -86,7 +81,7 @@ class ProfessionalCapabilities:
         descriptor, temporary = tempfile.mkstemp(prefix=".context-", dir=path.parent)
         try:
             with os.fdopen(descriptor, "w") as output:
-                os.fchmod(output.fileno(), 0o600)
+                chmod_private_fd(output.fileno(), 0o600)
                 output.write(body)
                 output.flush()
                 os.fsync(output.fileno())

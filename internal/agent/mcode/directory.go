@@ -1,3 +1,5 @@
+//go:build !windows
+
 package mcode
 
 import (
@@ -9,6 +11,14 @@ import (
 
 	"github.com/ybz21/Roami/internal/fsguard"
 )
+
+func privateFile(info os.FileInfo) bool {
+	if info == nil || !info.Mode().IsRegular() || info.Mode().Perm()&0022 != 0 || !fsguard.OwnedByCurrentUser(info) {
+		return false
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	return ok && stat.Nlink == 1
+}
 
 func strictDirectory(root *os.Root, info os.FileInfo) bool {
 	return fsguard.OwnedByCurrentUser(info) && info.Mode().Perm()&0022 == 0 && directoryHasNoPOSIXACL(root)

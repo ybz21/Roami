@@ -1,0 +1,15 @@
+Package: roami
+Version: @DEB_VERSION@
+Section: devel
+Priority: optional
+Architecture: @DEB_ARCH@
+Maintainer: Roami Maintainers <maintainers@roami.dev>
+Homepage: https://github.com/ybz21/Roami
+Depends: libc6
+Recommends: chromium | chromium-browser, adb, ca-certificates
+Suggests: zram-tools
+Installed-Size: @INSTALLED_SIZE@
+Description: Remote web console and native runtime for AI coding agents
+ Roami provides a self-contained web console, persistent native terminal host
+ (roami-term), and bundled Python agent runtime for controlling coding agents
+ from desktop and mobile devices.

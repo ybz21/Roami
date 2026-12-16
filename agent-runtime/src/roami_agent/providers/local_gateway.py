@@ -6,12 +6,13 @@ from datetime import UTC, datetime
 import httpx
 
 from roami_agent.protocol.errors import ModelAdmissionRejected
+from roami_agent.protocol.local_ipc import LocalEndpointTransport
 from roami_agent.providers.request_receipts import GATEWAY_EXTENSION
 
 
 class LocalGatewayTransport(httpx.AsyncBaseTransport):
     def __init__(self, socket, role, route_id=None):
-        self.transport = httpx.AsyncHTTPTransport(uds=socket, retries=0) if socket else None
+        self.transport = LocalEndpointTransport(socket) if socket else None
         self.role, self.route_id = role, route_id
 
     async def handle_async_request(self, request):

@@ -13,7 +13,7 @@ import (
 )
 
 type capabilityTransport struct {
-	standard, marketplace, models, recovery *http.Transport
+	standard, marketplace, models, recovery *agentruntime.LocalTransport
 }
 
 func (t capabilityTransport) RoundTrip(r *http.Request) (*http.Response, error) {

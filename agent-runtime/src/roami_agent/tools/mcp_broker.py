@@ -11,6 +11,12 @@ import httpx
 from mcp import types
 
 from roami_agent.protocol.errors import DomainError
+from roami_agent.protocol.local_ipc import (
+    LocalEndpointTransport,
+    is_private_dir,
+    is_private_file,
+    is_windows,
+)
 from roami_agent.protocol.serialization import encoded
 
 
@@ -22,12 +28,7 @@ def node_socket(data_root):
         info = path.lstat()
     except FileNotFoundError:
         return None
-    if (
-        not stat.S_ISREG(info.st_mode)
-        or info.st_uid != os.geteuid()
-        or info.st_mode & 0o077
-        or info.st_size > 4096
-    ):
+    if not is_private_file(info, effective=True) or info.st_size > 4096:
         raise DomainError("MCP_CONFIGURATION_INVALID")
     try:
         value = json.loads(path.read_text())
@@ -64,7 +65,7 @@ class MCPBroker:
                 str(Path(data_root).resolve()).encode()
             ).hexdigest()
         self.client = httpx.AsyncClient(
-            transport=httpx.AsyncHTTPTransport(uds=str(socket_path), retries=0),
+            transport=LocalEndpointTransport(socket_path),
             base_url="http://roami-mcp",
             trust_env=False,
             headers=headers,
@@ -83,13 +84,15 @@ class MCPBroker:
         try:
             info = self.socket_path.lstat()
             parent = self.socket_path.parent.lstat()
+            if is_windows():
+                if not stat.S_ISREG(info.st_mode) or not stat.S_ISDIR(parent.st_mode):
+                    raise OSError
+                return
             if (
                 not stat.S_ISSOCK(info.st_mode)
                 or info.st_uid != os.geteuid()
                 or info.st_mode & 0o077
-                or not stat.S_ISDIR(parent.st_mode)
-                or parent.st_uid != os.geteuid()
-                or parent.st_mode & 0o077
+                or not is_private_dir(parent, effective=True)
             ):
                 raise OSError
         except OSError:

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Roami
+Comment=Remote console for AI coding agents
+Exec=/usr/lib/roami/bin/roami-open-desktop
+Icon=roami
+Terminal=false
+Categories=Development;Utility;
+StartupNotify=true

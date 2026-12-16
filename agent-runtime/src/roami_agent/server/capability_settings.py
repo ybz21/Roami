@@ -3,11 +3,11 @@
 import asyncio
 import json
 import os
-import stat
 import tempfile
 from pathlib import Path
 
 from roami_agent.protocol.errors import DomainError
+from roami_agent.protocol.local_ipc import chmod_private_fd, is_private_dir, is_private_file
 from roami_agent.protocol.skill_names import skill_location
 from roami_agent.server.model_settings import ModelSettings
 from roami_agent.tools.command_families import operation_kind
@@ -22,12 +22,7 @@ class CapabilitySettings:
         self.saved = {"tools": [], "skills": []}
         if self.path.exists() or self.path.is_symlink():
             info = self.path.lstat()
-            if (
-                not stat.S_ISREG(info.st_mode)
-                or info.st_uid != os.getuid()
-                or info.st_mode & 0o077
-                or info.st_size > 64000
-            ):
+            if not is_private_file(info) or info.st_size > 64000:
                 raise DomainError("CAPABILITY_SETTINGS_PRIVATE_FILE_REQUIRED", 503)
             try:
                 self.saved = json.loads(self.path.read_text())
@@ -160,14 +155,14 @@ class CapabilitySettings:
                 raise DomainError("INVALID_CAPABILITY_CONFIG")
             self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             info = self.path.parent.lstat()
-            if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            if not is_private_dir(info):
                 raise DomainError("CAPABILITY_SETTINGS_PRIVATE_FILE_REQUIRED", 503)
             descriptor, temporary = tempfile.mkstemp(
                 prefix=".capability-settings-", dir=self.path.parent
             )
             try:
                 with os.fdopen(descriptor, "w") as output:
-                    os.fchmod(output.fileno(), 0o600)
+                    chmod_private_fd(output.fileno(), 0o600)
                     json.dump(saved, output)
                     output.flush()
                     os.fsync(output.fileno())

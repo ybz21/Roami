@@ -1,7 +1,6 @@
 "One SQLite writer thread, with the platform maintenance lock held for its lifetime."
 
 import asyncio
-import fcntl
 import json
 import os
 import sqlite3
@@ -13,6 +12,7 @@ from typing import TypeVar
 
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity, now_ms
+from roami_agent.protocol.local_ipc import lock_file
 from roami_agent.protocol.message_content import LITERAL_CONTENT
 from roami_agent.protocol.serialization import encoded
 from roami_agent.storage.conversation_events import ConversationEvents
@@ -67,10 +67,10 @@ class Database:
         self.data_root.mkdir(parents=True, exist_ok=True, mode=0o700)
         lock_root = self.data_root / "locks"
         lock_root.mkdir(exist_ok=True, mode=0o700)
-        for name, mode in [("storage", fcntl.LOCK_SH), ("agent-runtime", fcntl.LOCK_EX)]:
+        for name, exclusive in [("storage", False), ("agent-runtime", True)]:
             lock = os.open(lock_root / f"{name}.lock", os.O_RDWR | os.O_CREAT, 0o600)
             try:
-                fcntl.flock(lock, mode | fcntl.LOCK_NB)
+                lock_file(lock, exclusive=exclusive, nonblocking=True)
             except OSError:
                 os.close(lock)
                 raise DomainError("STORAGE_BUSY", 503) from None

@@ -19,6 +19,7 @@ import (
 func (build Build) runInstallProbe(args []string) int {
 	fs := clihelp.NewCommandFlags("agent install-probe")
 	dir := fs.String("runtime-dir", "", "prepared runtime directory")
+	venvDir := fs.String("venv-dir", "", "prepared virtual environment directory")
 	if err := fs.Parse(args); err != nil {
 		if err == flag.ErrHelp {
 			return 0
@@ -28,7 +29,7 @@ func (build Build) runInstallProbe(args []string) int {
 	if *dir == "" || fs.NArg() != 0 {
 		return 2
 	}
-	if err := build.probeInstallation(*dir); err != nil {
+	if err := build.probeInstallation(*dir, *venvDir); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
@@ -36,8 +37,11 @@ func (build Build) runInstallProbe(args []string) int {
 	return 0
 }
 
-func (build Build) probeInstallation(dir string) error {
-	root, err := os.MkdirTemp("/tmp", "roami-install-probe-")
+func (build Build) probeInstallation(dir, venvDir string) error {
+	if venvDir == "" {
+		venvDir = os.Getenv("ROAMI_AGENT_VENV")
+	}
+	root, err := os.MkdirTemp("", "roami-install-probe-")
 	if err != nil {
 		return err
 	}
@@ -48,7 +52,18 @@ func (build Build) probeInstallation(dir string) error {
 			os.Unsetenv(key)
 		}
 	}
-	for key, value := range map[string]string{"ROAMI_HOME": root, "ROAMI_DATA": root, "ROAMI_CONFIG": filepath.Join(root, "config.yaml"), "ROAMI_AGENT_RUNTIME": dir} {
+	envMap := map[string]string{
+		"ROAMI_HOME":          root,
+		"ROAMI_DATA":          root,
+		"ROAMI_CONFIG":        filepath.Join(root, "config.yaml"),
+		"ROAMI_AGENT_RUNTIME": dir,
+	}
+	if venvDir != "" {
+		if absVenv, absErr := filepath.Abs(venvDir); absErr == nil {
+			envMap["ROAMI_AGENT_VENV"] = absVenv
+		}
+	}
+	for key, value := range envMap {
 		if err := os.Setenv(key, value); err != nil {
 			return err
 		}

@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/ybz21/Roami/internal/fsguard"
@@ -60,14 +59,6 @@ func profileHome(home, profile string) string {
 		return filepath.Join(home, ".minimax-"+profile)
 	}
 	return ""
-}
-
-func privateFile(info os.FileInfo) bool {
-	if info == nil || !info.Mode().IsRegular() || info.Mode().Perm()&0022 != 0 || !fsguard.OwnedByCurrentUser(info) {
-		return false
-	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	return ok && stat.Nlink == 1
 }
 
 func openPrivate(root *os.Root, name string) (*os.File, error) {

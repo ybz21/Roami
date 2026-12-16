@@ -1,6 +1,5 @@
 """Private native journals with atomic metadata and immutable gzip segments."""
 
-import fcntl
 import gzip
 import hashlib
 import json
@@ -11,6 +10,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from roami_agent.protocol.errors import DomainError
+from roami_agent.protocol.local_ipc import is_private_dir, lock_file
 from roami_agent.protocol.serialization import encoded
 
 SESSION_ID = re.compile(r"[0-9]{8}T[0-9]{9}Z-[a-f0-9]{12}")
@@ -28,7 +28,7 @@ class NativeSessionFiles:
         self.root.mkdir(exist_ok=True, mode=0o700)
         for path in (self.root.parent, self.root):
             info = path.lstat()
-            if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            if not is_private_dir(info):
                 raise DomainError("NATIVE_DIRECTORY_INVALID", 503)
         parent = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
@@ -45,7 +45,7 @@ class NativeSessionFiles:
                     ".write.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600, dir_fd=directory
                 )
                 try:
-                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    lock_file(lock, exclusive=True, nonblocking=True)
                     yield directory
                 finally:
                     os.close(lock)

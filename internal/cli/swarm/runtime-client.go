@@ -20,7 +20,7 @@ const memberCredentialHeader = "X-Roami-Member-Credential"
 
 type runtimeClient struct {
 	http      *http.Client
-	transport *http.Transport
+	transport *agentruntime.LocalTransport
 }
 type runtimeError struct {
 	status int

@@ -72,6 +72,7 @@ func (build Build) Run(args []string) int {
 	sub := args[0]
 	fs := clihelp.NewCommandFlags("agent " + sub)
 	runtimeDir := fs.String("runtime-dir", "", "Python runtime project")
+	venvDir := fs.String("venv-dir", "", "Writable Python virtual environment directory")
 	project := fs.String("project", "", "bound project for an external Main wakeup")
 	conversation := fs.String("conversation", "", "conversation ID")
 	text := fs.String("text", "", "message text")
@@ -104,9 +105,16 @@ func (build Build) Run(args []string) int {
 		if err != nil {
 			return fail(err)
 		}
+		if *venvDir != "" {
+			absVenv, absErr := filepath.Abs(*venvDir)
+			if absErr != nil {
+				return fail(absErr)
+			}
+			_ = os.Setenv("ROAMI_AGENT_VENV", absVenv)
+		}
 		if sub == "setup" {
 			if _, e := os.Stat(filepath.Join(dir, "requirements.txt")); e == nil {
-				if e = setupBundledAgent(dir); e != nil {
+				if e = setupBundledAgent(dir, *venvDir); e != nil {
 					return fail(e)
 				}
 				return 0
@@ -288,7 +296,12 @@ func agentRuntimeDir(explicit string) (string, error) {
 	}
 	exe, _ := os.Executable()
 	exe, _ = filepath.EvalSymlinks(exe)
-	for _, dir := range []string{filepath.Join(filepath.Dir(exe), "..", "runtime"), filepath.Join(filepath.Dir(exe), "agent-runtime"), "agent-runtime"} {
+	for _, dir := range []string{
+		filepath.Join(filepath.Dir(exe), "..", "runtime"),
+		filepath.Join(filepath.Dir(exe), "..", "Resources", "bundle", "runtime"),
+		filepath.Join(filepath.Dir(exe), "agent-runtime"),
+		"agent-runtime",
+	} {
 		if _, e := os.Stat(filepath.Join(dir, "pyproject.toml")); e == nil {
 			return filepath.Abs(dir)
 		}
@@ -338,7 +351,11 @@ func (build Build) initialize(dir string) error {
 func (build Build) pythonCommand(dir string, p agentruntime.Paths, initialize bool) (*exec.Cmd, error) {
 	python := os.Getenv("ROAMI_AGENT_PYTHON")
 	if python == "" {
-		python = filepath.Join(dir, ".venv", "bin", "python")
+		venvDir, err := resolveVenvDir(dir, "")
+		if err != nil {
+			return nil, err
+		}
+		python = venvPythonPath(venvDir)
 	}
 	if _, err := exec.LookPath(python); err != nil {
 		return nil, fmt.Errorf("AGENT_DEPENDENCIES_MISSING: run roami agent setup --runtime-dir %q", dir)
@@ -369,14 +386,18 @@ func (build Build) runPython(dir string, p agentruntime.Paths, initialize bool) 
 		}
 		defer stop()
 		// Foreground serve has the same parent ownership as the web supervisor.
-		reader, writer, err := os.Pipe()
+		closePipe, afterStart, err := attachParentLifetime(cmd)
 		if err != nil {
 			return err
 		}
-		defer reader.Close()
-		defer writer.Close()
-		cmd.ExtraFiles = []*os.File{reader}
-		cmd.Args = append(cmd.Args, "--parent-fd", "3")
+		defer closePipe()
+		if err := cmd.Start(); err != nil {
+			closeChildReaderOnStartFailure(cmd)
+			return err
+		}
+		releaseJob := afterStart(cmd.Process)
+		defer releaseJob()
+		return cmd.Wait()
 	}
 	return cmd.Run()
 }

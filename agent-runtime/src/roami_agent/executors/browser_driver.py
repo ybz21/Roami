@@ -46,7 +46,9 @@ class BrowserDriver:
         self.root = database.data_root.resolve()
         self.receipts = self.root / "agents/browser-operations"
         self.captures = self.root / "agents/browser-captures"
-        self.socket_root = Path(tempfile.gettempdir()) / ("roami-browser-" + str(os.getuid()))
+        from roami_agent.protocol.local_ipc import current_uid_tag
+
+        self.socket_root = Path(tempfile.gettempdir()) / ("roami-browser-" + current_uid_tag())
         self.instance = hashlib.sha256(str(self.root).encode()).hexdigest()[:24]
         self.reconcile_cursor = ""
         self.receipt_reader = receipt_reader or self._stored_receipt
