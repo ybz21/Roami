@@ -879,3 +879,243 @@ async def test_member_private_dm_and_group_main_mention(minimal_swarm, store):
         and item["recipientName"] == "main"
         for item in recent_dms
     )
+
+
+async def _setup_running_member(runtime, store, created, name, *, key):
+    sid = created["id"]
+    await runtime.swarms.send("alice", sid, {"commandKey": f"wake-{key}", "text": f"@{name} start"})
+    await advance(runtime.swarms, created, key=f"adv-{key}")
+    work = await store.call(
+        lambda db: row(
+            db,
+            "SELECT id,task_id FROM swarm_work_items WHERE swarm_id=? AND member_name=?",
+            (sid, name),
+        )
+    )
+    attempt = await store.call(
+        lambda db: row(
+            db,
+            "SELECT id,task_revision FROM task_attempts WHERE task_id=? ORDER BY attempt_no DESC LIMIT 1",
+            (work["task_id"],),
+        )
+    )
+    run_id = attempt["id"]
+    await store.call(
+        lambda db: (
+            db.execute("UPDATE tasks SET state='running' WHERE id=?", (work["task_id"],)),
+            db.execute(
+                "UPDATE task_attempts SET executor_kind='cli',state='running',"
+                "session_id=?,launch_id=?,finished_ms=NULL WHERE id=?",
+                (f"sess-{name}", f"launch-{name}", run_id),
+            ),
+        ),
+        write=True,
+    )
+    return work["task_id"], run_id
+
+
+async def test_member_round_completion_drains_unread_inbox_once_without_looping(
+    minimal_swarm, store
+):
+    from roami_agent.storage.database import rows
+
+    runtime, created = minimal_swarm
+    sid = created["id"]
+    await register_member(runtime, sid, "writer", executor="codex", duty="Write copy")
+    m_editor = await register_member(runtime, sid, "editor", executor="claude", duty="Review copy")
+
+    writer_task_id, writer_run_id = await _setup_running_member(
+        runtime, store, created, "writer", key="w-drain"
+    )
+    editor_task_id, editor_run_id = await _setup_running_member(
+        runtime, store, created, "editor", key="e-drain"
+    )
+    writer_binding = {"taskId": writer_task_id, "runId": writer_run_id, "taskRevision": 1}
+
+    # 1. While editor is running, teammate @mentions and DMs editor -> queued in swarm_inbox without interrupting
+    group_post = await runtime.swarms.post(
+        "alice",
+        sid,
+        {"commandKey": "w-mention-e", "text": "初稿好了，请 @editor 检查格式"},
+        binding=writer_binding,
+    )
+    dm_post = await runtime.swarms.post(
+        "alice",
+        sid,
+        {
+            "commandKey": "w-dm-e",
+            "audience": "member",
+            "recipient": "editor",
+            "text": "私下再核对一下标题",
+        },
+        binding=writer_binding,
+    )
+    editor_task = await store.call(
+        lambda db: row(db, "SELECT * FROM tasks WHERE id=?", (editor_task_id,))
+    )
+    assert editor_task["state"] == "running"
+    steers_before = await store.call(
+        lambda db: rows(
+            db, "SELECT * FROM jobs WHERE kind='task.steer' AND aggregate_id=?", (editor_task_id,)
+        )
+    )
+    assert steers_before == []
+    unread_before = await store.call(
+        lambda db: rows(
+            db,
+            "SELECT * FROM swarm_inbox WHERE member_id=? AND post_id IN (?,?) ORDER BY id",
+            (m_editor["id"], group_post["id"], dm_post["id"]),
+        )
+    )
+    assert len(unread_before) == 2
+    assert all(item["read_ms"] is None for item in unread_before)
+
+    # 2. Settle editor's round 1 -> auto-drains unread inbox into a single task.steer and sets wakeup
+    result_r1 = {
+        "state": "succeeded",
+        "summary": "Round 1 finished",
+        "outcomeKnown": True,
+        "inputStopped": True,
+    }
+    await runtime.tasks.report("alice", editor_task_id, editor_run_id, 1, result_r1)
+    editor_task = await store.call(
+        lambda db: row(db, "SELECT * FROM tasks WHERE id=?", (editor_task_id,))
+    )
+    editor_run = await store.call(
+        lambda db: row(db, "SELECT * FROM task_attempts WHERE id=?", (editor_run_id,))
+    )
+    runtime.wakeup.clear()
+    await runtime.dispatch.complete(editor_task, editor_run, result_r1, "succeeded")
+
+    assert runtime.wakeup.is_set()
+    steers_after = await store.call(
+        lambda db: rows(
+            db, "SELECT * FROM jobs WHERE kind='task.steer' AND aggregate_id=?", (editor_task_id,)
+        )
+    )
+    assert len(steers_after) == 1
+    assert steers_after[0]["state"] == "queued"
+    payload = json.loads(steers_after[0]["payload_json"])
+    assert "writer" in payload["text"]
+    assert "群聊" in payload["text"] and "检查格式" in payload["text"]
+    assert "私信" in payload["text"] and "核对一下标题" in payload["text"]
+    assert payload["privateMemberId"] == m_editor["id"]
+
+    unread_after = await store.call(
+        lambda db: rows(
+            db,
+            "SELECT * FROM swarm_inbox WHERE member_id=? AND post_id IN (?,?) ORDER BY id",
+            (m_editor["id"], group_post["id"], dm_post["id"]),
+        )
+    )
+    assert all(item["read_ms"] is not None for item in unread_after)
+
+    # 3. Apply steer and finish round 2 -> must NOT re-trigger auto-drain a second time
+    await runtime.tasks.revisions.advance()
+    r2_task = await store.call(
+        lambda db: row(db, "SELECT * FROM tasks WHERE id=?", (editor_task_id,))
+    )
+    assert r2_task["revision"] == 2
+    r2_run = await store.call(
+        lambda db: row(
+            db,
+            "SELECT * FROM task_attempts WHERE task_id=? AND task_revision=2 ORDER BY attempt_no DESC LIMIT 1",
+            (editor_task_id,),
+        )
+    )
+    result_r2 = {
+        "state": "succeeded",
+        "summary": "Round 2 finished",
+        "outcomeKnown": True,
+        "inputStopped": True,
+    }
+    await runtime.tasks.report("alice", editor_task_id, r2_run["id"], 2, result_r2)
+    r2_task = await store.call(
+        lambda db: row(db, "SELECT * FROM tasks WHERE id=?", (editor_task_id,))
+    )
+    r2_run = await store.call(
+        lambda db: row(db, "SELECT * FROM task_attempts WHERE id=?", (r2_run["id"],))
+    )
+    await runtime.dispatch.complete(r2_task, r2_run, result_r2, "succeeded")
+
+    steers_final = await store.call(
+        lambda db: rows(
+            db, "SELECT * FROM jobs WHERE kind='task.steer' AND aggregate_id=?", (editor_task_id,)
+        )
+    )
+    assert len(steers_final) == 1
+
+
+@pytest.mark.parametrize("reason", ["paused", "retired"])
+async def test_member_round_completion_skips_inbox_drain_when_paused_or_retired(
+    minimal_swarm, store, reason
+):
+    from roami_agent.storage.database import rows
+
+    runtime, created = minimal_swarm
+    sid = created["id"]
+    await register_member(runtime, sid, "writer", executor="codex", duty="Write copy")
+    m_editor = await register_member(runtime, sid, "editor", executor="claude", duty="Review copy")
+
+    writer_task_id, writer_run_id = await _setup_running_member(
+        runtime, store, created, "writer", key=f"w-{reason}"
+    )
+    editor_task_id, editor_run_id = await _setup_running_member(
+        runtime, store, created, "editor", key=f"e-{reason}"
+    )
+    writer_binding = {"taskId": writer_task_id, "runId": writer_run_id, "taskRevision": 1}
+
+    mention = await runtime.swarms.post(
+        "alice",
+        sid,
+        {"commandKey": f"w-mention-{reason}", "text": "请 @editor 复核一下"},
+        binding=writer_binding,
+    )
+    if reason == "paused":
+        snap = await runtime.swarms.snapshot("alice", sid)
+        await runtime.swarms.control(
+            "alice",
+            sid,
+            {
+                "commandKey": "pause-before-complete",
+                "expectedRevision": snap["revision"],
+                "action": "pause",
+            },
+        )
+    else:
+        await store.call(
+            lambda db: db.execute(
+                "UPDATE swarm_members SET retired_ms=1000 WHERE id=?", (m_editor["id"],)
+            ),
+            write=True,
+        )
+
+    result = {
+        "state": "succeeded",
+        "summary": "Done",
+        "outcomeKnown": True,
+        "inputStopped": True,
+    }
+    await runtime.tasks.report("alice", editor_task_id, editor_run_id, 1, result)
+    editor_task = await store.call(
+        lambda db: row(db, "SELECT * FROM tasks WHERE id=?", (editor_task_id,))
+    )
+    editor_run = await store.call(
+        lambda db: row(db, "SELECT * FROM task_attempts WHERE id=?", (editor_run_id,))
+    )
+    await runtime.dispatch.complete(editor_task, editor_run, result, "succeeded")
+
+    steers = await store.call(
+        lambda db: rows(
+            db, "SELECT * FROM jobs WHERE kind='task.steer' AND aggregate_id=?", (editor_task_id,)
+        )
+    )
+    assert steers == []
+    inbox_row = await store.call(
+        lambda db: row(
+            db,
+            "SELECT read_ms FROM swarm_inbox WHERE member_id=? AND post_id=?",
+            (m_editor["id"], mention["id"]),
+        )
+    )
+    assert inbox_row is not None and inbox_row["read_ms"] is None

@@ -976,7 +976,10 @@ class Tasks:
                 "waiting_user",
                 "succeeded",
             }:
-                from roami_agent.dispatch.swarm_completion_bridge import route
+                from roami_agent.dispatch.swarm_completion_bridge import (
+                    drain_member_inbox,
+                    route,
+                )
 
                 receipt = receipt_for_run(db, task_id, run_id)
                 if receipt:
@@ -994,6 +997,8 @@ class Tasks:
                         },
                         "task.completion:" + run_id + ":" + current["state"],
                     )
+                if current["state"] in {"succeeded", "waiting_user"}:
+                    drain_member_inbox(db, task_id)
             return current, True
 
         result_task, changed = await self.db.call(write, write=True)

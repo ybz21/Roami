@@ -1129,6 +1129,10 @@ class SwarmPlans:
                         interrupt_active=False,
                         private=True,
                     )
+                    if action["action"] in {"assigned", "steered"}:
+                        SwarmPlans._mark_member_inbox_delivered(
+                            db, result["id"], target_member["id"]
+                        )
                     delivery = {
                         "kind": "member_dm",
                         "author": author,
@@ -1209,6 +1213,10 @@ class SwarmPlans:
                             f"{delivery_key}:mention:{target_member_id}",
                             interrupt_active=False,
                         )
+                        if action["action"] in {"assigned", "steered"}:
+                            SwarmPlans._mark_member_inbox_delivered(
+                                db, result["id"], target_member_id
+                            )
                         if action["action"] == "assigned":
                             assigned_any = True
                         if action["action"] in {"assigned", "steered"} and wake_out is not None:
@@ -1706,8 +1714,8 @@ class SwarmPlans:
                 )
                 if inbox_member_id and not private:
                     db.execute(
-                        "INSERT INTO swarm_inbox(post_id,main_conversation_id,member_id,created_ms) "
-                        "SELECT id,NULL,?,created_ms FROM swarm_posts WHERE id=? ON CONFLICT DO NOTHING",
+                        "INSERT INTO swarm_inbox(post_id,main_conversation_id,member_id,created_ms,read_ms) "
+                        "SELECT id,NULL,?,created_ms,created_ms FROM swarm_posts WHERE id=? ON CONFLICT DO NOTHING",
                         (inbox_member_id, post_id),
                     )
                 if not private:
@@ -2148,6 +2156,96 @@ class SwarmPlans:
             "action": "steered",
         }
 
+    @staticmethod
+    def _mark_member_inbox_delivered(db, post_id, member_id):
+        db.execute(
+            "UPDATE swarm_inbox SET read_ms=COALESCE(read_ms,?) WHERE post_id=? AND member_id=?",
+            (now_ms(), post_id, member_id),
+        )
+
+    @staticmethod
+    def drain_member_inbox_in_transaction(db, task_id):
+        from roami_agent.storage.swarm_state_machine import mark_handoffs_read
+        from roami_agent.storage.swarm_work_pause import active_pause, task_paused
+        from roami_agent.storage.task_session_closures import session_closure
+
+        task = row(db, "SELECT * FROM tasks WHERE id=?", (task_id,))
+        if not task or task["state"] not in {"succeeded", "waiting_user"}:
+            return False
+        member = row(
+            db,
+            "SELECT m.*,w.id AS work_id,w.execution_generation AS work_generation "
+            "FROM swarm_work_items w "
+            "JOIN swarm_members m ON m.current_work_id=w.id AND m.swarm_id=w.swarm_id "
+            "WHERE w.task_id=?",
+            (task_id,),
+        )
+        if (
+            not member
+            or member["retired_ms"] is not None
+            or member["intake_paused"]
+            or member["work_generation"] != member["execution_generation"]
+        ):
+            return False
+        team = row(db, "SELECT * FROM swarm_groups WHERE id=?", (member["swarm_id"],))
+        if (
+            not team
+            or team["owner_id"] != task["owner_id"]
+            or team["archived"]
+            or team["paused"]
+            or active_pause(db, team["id"])
+            or task_paused(db, task)
+        ):
+            return False
+        closure = session_closure(db, task_id)
+        if closure and closure["state"] in {"closing", "closed", "unknown"}:
+            return False
+        items = rows(
+            db,
+            "SELECT i.id,i.post_id AS postId,p.author,p.text,"
+            "CASE WHEN p.private_member_id IS NOT NULL THEN 'member' ELSE 'group' END AS audience "
+            "FROM swarm_inbox i JOIN swarm_posts p ON p.id=i.post_id "
+            "LEFT JOIN swarm_post_routes r ON r.post_id=i.post_id "
+            "WHERE i.member_id=? AND p.swarm_id=? "
+            "AND i.read_ms IS NULL AND i.handled_post_id IS NULL "
+            "AND COALESCE(r.author_member_id,'')!=i.member_id "
+            "ORDER BY i.id ASC LIMIT 20",
+            (member["id"], team["id"]),
+        )
+        if not items:
+            return False
+        inbox_ids = [item["id"] for item in items]
+        digest = hashlib.sha256(encoded(inbox_ids).encode()).hexdigest()
+        steer_key = f"swarm.inbox.drain:{team['id']}:{member['id']}:{digest}"
+        dedupe = "task.steer:" + team["owner_id"] + ":" + steer_key
+        if row(db, "SELECT id FROM jobs WHERE dedupe_key=?", (dedupe,)):
+            mark_handoffs_read(db, inbox_ids, now_ms())
+            return False
+        lines = [
+            f"[{'私信' if item['audience'] == 'member' else '群聊'} 来自 {item['author']}] {item['text']}"
+            for item in items
+        ]
+        summary = (
+            lines[0]
+            if len(lines) == 1
+            else "以下是在你上一轮执行期间收到的未读消息：\n" + "\n".join(lines)
+        )
+        private = any(item["audience"] == "member" for item in items)
+        action = SwarmPlans._wake_member_for_message(
+            db,
+            team["owner_id"],
+            team,
+            member["id"],
+            summary,
+            steer_key,
+            interrupt_active=False,
+            private=private,
+        )
+        if action["action"] == "steered":
+            mark_handoffs_read(db, inbox_ids, now_ms())
+            return True
+        return False
+
     def _send_group_multicast(
         self,
         db,
@@ -2214,18 +2312,19 @@ class SwarmPlans:
                         "SELECT id,NULL,?,created_ms FROM swarm_posts WHERE id=? ON CONFLICT DO NOTHING",
                         (member_id, post_id),
                     )
-                recipients.append(
-                    SwarmPlans._wake_member_for_message(
-                        db,
-                        owner,
-                        team,
-                        member_id,
-                        text,
-                        f"{delivery_key}:target:{member_id}",
-                        interrupt_active=True,
-                        private=private,
-                    )
+                wake = SwarmPlans._wake_member_for_message(
+                    db,
+                    owner,
+                    team,
+                    member_id,
+                    text,
+                    f"{delivery_key}:target:{member_id}",
+                    interrupt_active=True,
+                    private=private,
                 )
+                if not private and wake["action"] in {"assigned", "steered"}:
+                    SwarmPlans._mark_member_inbox_delivered(db, post_id, member_id)
+                recipients.append(wake)
             main_turn_id = None
             if include_main and not private:
                 db.execute(
@@ -2323,8 +2422,8 @@ class SwarmPlans:
             posted, _ = record_post(db, team, post_spec, "human", None, None, delivery_key)
             if not private:
                 db.execute(
-                    "INSERT INTO swarm_inbox(post_id,main_conversation_id,member_id,created_ms) "
-                    "SELECT id,NULL,?,created_ms FROM swarm_posts WHERE id=? ON CONFLICT DO NOTHING",
+                    "INSERT INTO swarm_inbox(post_id,main_conversation_id,member_id,created_ms,read_ms) "
+                    "SELECT id,NULL,?,created_ms,created_ms FROM swarm_posts WHERE id=? ON CONFLICT DO NOTHING",
                     (member["id"], posted["id"]),
                 )
             delivery = {
