@@ -6,6 +6,7 @@ import { api } from '../../../api'
 import { agentName, isAgentKind } from '../../../agent-kind'
 import { AgentLogo, BotIcon, RoamiLogo, ChecklistIcon, CheckIcon, CircleIcon, ClockIcon, CloseIcon, QuestionIcon, WarnIcon, FolderIcon, TerminalIcon, ChevronRight } from '../../../icons'
 import { useI18n } from '../../../i18n'
+import { fmtTs } from '../../chat/blocks'
 import { nodeApi } from '../../cluster/node-url'
 import type { AgentTask } from '../workspace/agent-protocol'
 import { taskExecutor, taskGoal, taskExecutionUnconfirmed, currentTaskArtifacts } from './agent-task-protocol'
@@ -106,7 +107,7 @@ function TaskTimeline({ tasks, compact, select, projects, onSession }: { project
 }
 
 function TaskRow({ task, compact, select, projects, onSession }: { projects: { id: string; name: string }[]; onSession: (id: string) => void; task: AgentTask; compact: boolean; select: (id: string) => void }) {
-  const { t, locale } = useI18n(), executor = taskExecutor(task)
+  const { t } = useI18n(), executor = taskExecutor(task)
   const uncertain = taskExecutionUnconfirmed(task)
   const state = uncertain ? 'unknown' : ['queued', 'preparing', 'running', 'verifying', 'cancelling', 'waiting_user', 'succeeded', 'failed', 'cancelled', 'interrupted'].includes(task.state) ? task.state : 'unknown'
   const time = taskTime(task) ? new Date(taskTime(task)) : null
@@ -115,7 +116,7 @@ function TaskRow({ task, compact, select, projects, onSession }: { projects: { i
     <span className="agent-task-status-icon" aria-hidden="true">{state === 'succeeded' ? <CheckIcon size={16} /> : state === 'failed' ? <WarnIcon size={16} /> : state === 'unknown' ? <QuestionIcon size={16} /> : state === 'cancelled' || state === 'interrupted' ? <CloseIcon size={16} /> : state === 'waiting_user' ? <ClockIcon size={16} /> : <CircleIcon size={16} />}</span>
     <span className="agent-task-row-copy">
       <b>{taskTopic(task) || t('agent.task.untitled')}</b>
-      <small className="agent-task-card-meta"><span className="agent-task-state" data-state={state}>{t(uncertain ? 'agent.task.executionUnconfirmed' : 'agent.state.' + state)}</span>{executor && <span>{isAgentKind(executor) ? <AgentLogo kind={executor} size={14} /> : executor === 'native' ? <RoamiLogo size={14} /> : <BotIcon size={14} />}{name}</span>}{time && <time dateTime={time.toISOString()}>{time.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })}</time>}</small>
+      <small className="agent-task-card-meta"><span className="agent-task-state" data-state={state}>{t(uncertain ? 'agent.task.executionUnconfirmed' : 'agent.state.' + state)}</span>{executor && <span>{isAgentKind(executor) ? <AgentLogo kind={executor} size={14} /> : executor === 'native' ? <RoamiLogo size={14} /> : <BotIcon size={14} />}{name}</span>}{time && <time dateTime={time.toISOString()}>{fmtTs(time)}</time>}</small>
     </span>
   </button>
     {task.projectId && <a className="tt-act agent-task-project" href={'#/projects/' + encodeURIComponent(task.projectId)}><FolderIcon size={14} /><span>{projects.find(project => project.id === task.projectId)?.name || t('agent.task.project')}</span></a>}

@@ -1,6 +1,7 @@
 import { modelProxyFailureKey } from '../chat/agent-models'
 import { memo, useEffect, useState } from 'react'
 import { api } from '../../../api'
+import { fmtTs } from '../../chat/blocks'
 import { BotIcon, RoamiLogo, ChevronDown, ChevronRight, ClockIcon, TerminalIcon } from '../../../icons'
 import { useI18n } from '../../../i18n'
 import type { AgentActivityItem } from './agent-protocol'
@@ -56,12 +57,12 @@ function AgentActivity({ items, onSession, conversationId, branchId, taskScope, 
 }
 
 function ActivityStep({ item, severity, onSession, conversationId, branchId, taskScope }: { item: AgentActivityItem; severity: Severity | null; onSession: (id: string) => void; conversationId?: string; branchId?: string; taskScope?: string }) {
-  const { t, locale } = useI18n(), [expanded, setExpanded] = useState(false)
+  const { t } = useI18n(), [expanded, setExpanded] = useState(false)
   const status = activityState(item.state)
   const name = item.kind === 'turn' ? t('agent.activity.reply') : item.kind === 'task' ? t('agent.activity.task', { name: item.name }) : t('agent.activity.' + (toolNames[item.name] || 'tool'), { name: item.name })
   const rejected = item.kind === 'tool' && status === 'failed' && (item.executionStarted === false || item.errorCode === 'USE_REGISTERED_CLI_CAPABILITY' || item.errorCode === 'INVALID_CLI_ARGUMENTS')
   const state = rejected ? t('agent.activity.notExecuted') : item.kind === 'task' && status === 'failed' && item.external && !item.delivered ? t('agent.activity.notDelivered') : item.name === 'delegate' && status === 'succeeded' ? t('agent.activity.accepted') : t('agent.activity.state.' + status)
-  const formatTime = (ms: number) => new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(ms)
+  const formatTime = (ms: number) => fmtTs(ms)
   const failed = attention.has(status)
   return <section className={`agent-activity is-${active.has(status) ? 'running' : failed ? 'failed' : status}`} data-severity={failed ? (severity || 'alert') : undefined} aria-label={t('agent.activity.title')} data-activity-id={item.id} data-state={status}>
     <button type="button" className="agent-activity-toggle" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
