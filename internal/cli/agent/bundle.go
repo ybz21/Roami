@@ -17,7 +17,7 @@ import (
 	"strings"
 
 	clihelp "github.com/ybz21/Roami/internal/cli/help"
-	metadb "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/storage"
 )
 
 type agentBundleManifest struct {
@@ -247,7 +247,7 @@ func setupBundledAgent(dir string) error {
 }
 
 func checkAgentBundle(destination string) error {
-	p, err := metadb.ResolvePaths("", "")
+	p, err := storage.ResolvePaths("", "")
 	if err != nil {
 		return err
 	}

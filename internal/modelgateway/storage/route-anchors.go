@@ -2,12 +2,11 @@ package storage
 
 import (
 	"database/sql"
-
-	metadb "github.com/ybz21/Roami/internal/storage"
+	corestorage "github.com/ybz21/Roami/internal/storage"
 )
 
 type RouteAnchors struct {
-	DB *metadb.DB
+	DB *corestorage.DB
 }
 
 func (s RouteAnchors) Load(modelID string) (fingerprint, anchor string) {

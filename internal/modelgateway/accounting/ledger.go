@@ -8,15 +8,15 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	metadb "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/storage"
 )
 
 type Ledger struct {
-	db  *metadb.DB
+	db  *storage.DB
 	now func() time.Time
 }
 
-func New(db *metadb.DB, now func() time.Time) *Ledger {
+func New(db *storage.DB, now func() time.Time) *Ledger {
 	return &Ledger{db: db, now: now}
 }
 

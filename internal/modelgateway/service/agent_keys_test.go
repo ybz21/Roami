@@ -15,7 +15,7 @@ import (
 
 	agentproviders "github.com/ybz21/Roami/internal/agent/providers"
 	"github.com/ybz21/Roami/internal/modelgateway/storage"
-	metadb "github.com/ybz21/Roami/internal/storage"
+	corestorage "github.com/ybz21/Roami/internal/storage"
 )
 
 func keyAction(t *testing.T, h *Handler, kind, action string) *httptest.ResponseRecorder {
@@ -275,7 +275,7 @@ func TestUnpricedUsagePreservedAndExplicitFreePrice(t *testing.T) {
 
 func TestAttributionMigrationPreservesLegacyCharges(t *testing.T) {
 	root := t.TempDir()
-	paths, err := metadb.ResolvePaths(root, root)
+	paths, err := corestorage.ResolvePaths(root, root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -283,7 +283,7 @@ func TestAttributionMigrationPreservesLegacyCharges(t *testing.T) {
 		t.Fatal(err)
 	}
 	dbPath := filepath.Join(paths.Database, "models", "gateway.db")
-	old, err := metadb.OpenManaged(paths, metadb.DatabaseDescriptor{ID: "model-gateway", Kind: "model-gateway", Owner: "go-model-gateway", Path: dbPath}, storage.Migrations()[:2], metadb.Options{})
+	old, err := corestorage.OpenManaged(paths, corestorage.DatabaseDescriptor{ID: "model-gateway", Kind: "model-gateway", Owner: "go-model-gateway", Path: dbPath}, storage.Migrations()[:2], corestorage.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,12 +291,12 @@ func TestAttributionMigrationPreservesLegacyCharges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = metadb.Discard(dbPath)
+	_ = corestorage.Discard(dbPath)
 	l, err := openState(paths)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = metadb.Discard(dbPath) })
+	t.Cleanup(func() { _ = corestorage.Discard(dbPath) })
 	var kind, key, model, request, status string
 	var cost int64
 	err = l.db.QueryRow(`SELECT agent_kind,key_id,model,request_id,price_status,cost_nano FROM gateway_calls WHERE id='historic'`).Scan(&kind, &key, &model, &request, &status, &cost)

@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/ybz21/Roami/internal/metadb"
-	storage "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/storage"
 )
 
 func OpenDB(t *testing.T, root string) *metadb.DB {

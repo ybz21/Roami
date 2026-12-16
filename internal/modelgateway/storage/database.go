@@ -1,13 +1,12 @@
 package storage
 
 import (
+	corestorage "github.com/ybz21/Roami/internal/storage"
 	"path/filepath"
 	"slices"
-
-	metadb "github.com/ybz21/Roami/internal/storage"
 )
 
-var schema = []metadb.Step{{Version: 1, Name: "local-model-gateway", SQL: `
+var schema = []corestorage.Step{{Version: 1, Name: "local-model-gateway", SQL: `
 CREATE TABLE gateway_configuration(id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL);
 CREATE TABLE gateway_calls(
  id TEXT PRIMARY KEY, day TEXT NOT NULL, timezone TEXT NOT NULL, role TEXT NOT NULL, model TEXT NOT NULL,
@@ -62,11 +61,11 @@ ALTER TABLE gateway_calls ADD COLUMN observation_request_id TEXT NOT NULL DEFAUL
 CREATE INDEX gateway_calls_observation ON gateway_calls(observation_request_id) WHERE observation_request_id!='';
 `}}
 
-func Open(paths metadb.Paths) (*metadb.DB, error) {
+func Open(paths corestorage.Paths) (*corestorage.DB, error) {
 	if _, err := paths.Ensure(); err != nil {
 		return nil, err
 	}
-	return metadb.OpenManaged(paths, metadb.DatabaseDescriptor{ID: "model-gateway", Kind: "model-gateway", Owner: "go-model-gateway", Path: filepath.Join(paths.Database, "models", "gateway.db")}, schema, metadb.Options{})
+	return corestorage.OpenManaged(paths, corestorage.DatabaseDescriptor{ID: "model-gateway", Kind: "model-gateway", Owner: "go-model-gateway", Path: filepath.Join(paths.Database, "models", "gateway.db")}, schema, corestorage.Options{})
 }
 
-func Migrations() []metadb.Step { return slices.Clone(schema) }
+func Migrations() []corestorage.Step { return slices.Clone(schema) }

@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/ybz21/Roami/internal/modelgateway/httpapi"
-	metadb "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/storage"
 )
 
 const billableEvents = "data: {\"choices\":[{\"delta\":{\"content\":\"hello\"},\"finish_reason\":\"stop\"}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":1000000,\"completion_tokens\":125000,\"prompt_tokens_details\":{\"cached_tokens\":500000}}}\n\ndata: [DONE]\n\n"
@@ -174,7 +174,7 @@ func TestHTTPFailuresUnknownUsageAndNoRedirect(t *testing.T) {
 func TestServiceSocketLockAndRecovery(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	paths, err := metadb.ResolvePaths(root, root)
+	paths, err := storage.ResolvePaths(root, root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +196,7 @@ func TestServiceSocketLockAndRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer metadb.Discard(l.db.Path())
+	defer storage.Discard(l.db.Path())
 	if err = l.accounting.Configure(testConfiguration(nil)); err != nil {
 		t.Fatal(err)
 	}

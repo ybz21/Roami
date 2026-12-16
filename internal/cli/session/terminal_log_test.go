@@ -11,7 +11,7 @@ import (
 
 	roamirt "github.com/ybz21/Roami/internal/runtime"
 	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
-	metadb "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/storage"
 )
 
 func TestPruneTerminalLogsKeepsProtectedSessions(t *testing.T) {
@@ -19,7 +19,7 @@ func TestPruneTerminalLogsKeepsProtectedSessions(t *testing.T) {
 		t.Skip("kernel lease verification is unavailable")
 	}
 	dir := t.TempDir()
-	db, err := metadb.Open(dir, metadb.Options{})
+	db, err := storage.Open(dir, storage.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

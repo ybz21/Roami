@@ -38,7 +38,7 @@ type Sample struct {
 //
 // 去重不能只靠 plugin_notifications 那 5 分钟的 dedupe 窗口：一个失控会话涨一小时
 // 就会发十几条。所以按会话把「提醒到哪儿了」记在台账上，档位没变就不再说。
-func Check(db *metadb.DB, now time.Time, samples []Sample) {
+func Check(db *storage.DB, now time.Time, samples []Sample) {
 	if db == nil || db.DB == nil {
 		return
 	}
@@ -124,7 +124,7 @@ type Notification struct {
 	Type, Severity, Title, Body, Dedupe string
 }
 
-func add(db *metadb.DB, now time.Time, n Notification) {
+func add(db *storage.DB, now time.Time, n Notification) {
 	if db == nil || db.DB == nil {
 		return
 	}
@@ -147,7 +147,7 @@ func add(db *metadb.DB, now time.Time, n Notification) {
 //
 // 必须说：用户看到的是 agent 突然变慢，不说的话那就是「莫名其妙卡住了」——
 // 最难查的一类故障。踩下用 warn，松开用 info（那是好消息，不该弹得同样刺眼）。
-func Throttled(db *metadb.DB, now time.Time, session, label string, high int64, brake bool) {
+func Throttled(db *storage.DB, now time.Time, session, label string, high int64, brake bool) {
 	name := session
 	if strings.TrimSpace(label) != "" {
 		name = label
@@ -173,7 +173,7 @@ func Throttled(db *metadb.DB, now time.Time, session, label string, high int64, 
 // Compressed 主动压缩回收之后说一声。用 info：这是「趁还来得及，把冷页挪进了
 // 交换区」，进程一个字节没少、也没被 throttle —— 不该弹得和减速一样刺眼。
 // 但也不能不说：机器紧到需要动手了，人得知道。
-func Compressed(db *metadb.DB, now time.Time, session, label string, bytes int64) {
+func Compressed(db *storage.DB, now time.Time, session, label string, bytes int64) {
 	name := session
 	if strings.TrimSpace(label) != "" {
 		name = label
@@ -192,7 +192,7 @@ func Compressed(db *metadb.DB, now time.Time, session, label string, bytes int64
 // 必须说，而且必须说清楚要做什么：这一层到此为止了（开 zram 要 root），
 // 不说的话，用户下一次看到的就是「会话又莫名其妙没了」——2026-09-06 22:09
 // 那次正是如此，systemd-oomd 按内存压力把整条 scope 端掉，连 shell 带 agent。
-func NoSwapRoom(db *metadb.DB, now time.Time, compressed bool) {
+func NoSwapRoom(db *storage.DB, now time.Time, compressed bool) {
 	body := "内存回收不出东西了：交换区已经见底，内核扫再多页也腾不出内存，" +
 		"再撑一会儿 systemd-oomd 会按压力整条会话端掉（shell 和 agent 一起）。"
 	if !compressed {

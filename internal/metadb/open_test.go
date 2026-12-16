@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	storage "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/storage"
 )
 
 func TestOpenUsesStorageLayoutWithSeparateRuntimeData(t *testing.T) {

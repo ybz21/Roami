@@ -13,7 +13,7 @@ import (
 	"github.com/ybz21/Roami/internal/cli/agent/daemon"
 	"github.com/ybz21/Roami/internal/filelock"
 	"github.com/ybz21/Roami/internal/modelgateway/httpapi"
-	metadb "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/storage"
 )
 
 func runAgentUpgrade(args []string) int {
@@ -22,7 +22,7 @@ func runAgentUpgrade(args []string) int {
 	}
 	paths, err := agentruntime.Resolve("", "")
 	if err != nil {
-		p, pathErr := metadb.ResolvePaths("", "")
+		p, pathErr := storage.ResolvePaths("", "")
 		if pathErr == nil && os.IsNotExist(err) {
 			if _, lockErr := os.Stat(filepath.Join(p.Data, "locks", "agent-runtime.lock")); os.IsNotExist(lockErr) {
 				return 0

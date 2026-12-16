@@ -1,4 +1,4 @@
-package metadb
+package storage
 
 import (
 	"os"

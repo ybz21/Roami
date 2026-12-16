@@ -16,24 +16,24 @@ import (
 	"github.com/ybz21/Roami/internal/filelock"
 	"github.com/ybz21/Roami/internal/id"
 	roamirt "github.com/ybz21/Roami/internal/runtime"
-	metadb "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/storage"
 )
 
 const TickInterval = 15 * time.Second
 
 type Service struct {
-	db     *metadb.DB
+	db     *storage.DB
 	runner runner
 	now    func() time.Time
 	tickMu sync.Mutex
 }
 
 func Open(homeDir, dataDir, configPath string) (*Service, error) {
-	paths, err := metadb.ResolvePaths(homeDir, dataDir)
+	paths, err := storage.ResolvePaths(homeDir, dataDir)
 	if err != nil {
 		return nil, err
 	}
-	db, err := metadb.Open(paths.Home, metadb.Options{DataDir: paths.Data})
+	db, err := storage.Open(paths.Home, storage.Options{DataDir: paths.Data})
 	if err != nil {
 		return nil, err
 	}

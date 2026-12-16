@@ -9,7 +9,7 @@ import (
 
 	agentruntime "github.com/ybz21/Roami/internal/agent/runtime"
 	"github.com/ybz21/Roami/internal/modelgateway"
-	metadb "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/storage"
 )
 
 func gatewayBindingOutput(t *testing.T, args ...string) (int, string) {
@@ -32,7 +32,7 @@ func gatewayBindingOutput(t *testing.T, args ...string) (int, string) {
 func gatewayBindingNode(t *testing.T) agentruntime.Paths {
 	t.Helper()
 	root := t.TempDir()
-	paths, err := metadb.ResolvePaths(root, root)
+	paths, err := storage.ResolvePaths(root, root)
 	if err != nil {
 		t.Fatal(err)
 	}

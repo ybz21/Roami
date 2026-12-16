@@ -17,7 +17,7 @@ import (
 	"github.com/ybz21/Roami/internal/okr"
 	"github.com/ybz21/Roami/internal/project"
 
-	storage "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/storage"
 )
 
 func init() {

@@ -12,7 +12,7 @@ import (
 	"time"
 
 	agentruntime "github.com/ybz21/Roami/internal/agent/runtime"
-	metadb "github.com/ybz21/Roami/internal/storage"
+	corestorage "github.com/ybz21/Roami/internal/storage"
 	"golang.org/x/sys/unix"
 )
 
@@ -20,7 +20,7 @@ func TestAgentServeParentHelper(t *testing.T) {
 	if os.Getenv("ROAMI_PARENT_FIXTURE") != "1" {
 		return
 	}
-	storage, err := metadb.ResolvePaths(os.Getenv("ROAMI_HOME"), os.Getenv("ROAMI_DATA"))
+	storage, err := corestorage.ResolvePaths(os.Getenv("ROAMI_HOME"), os.Getenv("ROAMI_DATA"))
 	if err != nil {
 		t.Fatal(err)
 	}

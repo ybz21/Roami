@@ -18,7 +18,7 @@ import (
 	"github.com/ybz21/Roami/internal/session/backend"
 	"github.com/ybz21/Roami/internal/session/ipc"
 	"github.com/ybz21/Roami/internal/session/store"
-	metadb "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/storage"
 )
 
 const (
@@ -29,7 +29,7 @@ const (
 
 type runner struct {
 	rt         roamirt.Runtime
-	paths      metadb.Paths
+	paths      storage.Paths
 	configPath string
 }
 

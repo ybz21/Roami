@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/ybz21/Roami/internal/session/lifecycle"
-	metadb "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/storage"
 )
 
 const dormantMaintenance = "dormant-maintenance"
@@ -59,12 +59,12 @@ type DormantObservations struct {
 }
 
 func (s *Store) PruneDormant(before time.Time, token string, observe func() (DormantObservations, error)) (DormantPrunePlan, error) {
-	paths, err := metadb.ResolvePaths(s.HomeDir, s.DataDir)
+	paths, err := storage.ResolvePaths(s.HomeDir, s.DataDir)
 	if err != nil {
 		return DormantPrunePlan{}, err
 	}
 	path := paths.MainPath()
-	reader, err := metadb.OpenReadOnly(path)
+	reader, err := storage.OpenReadOnly(path)
 	if err != nil {
 		return DormantPrunePlan{}, err
 	}
@@ -118,7 +118,7 @@ func (s *Store) PruneDormant(before time.Time, token string, observe func() (Dor
 	return applied, nil
 }
 
-func applyDormantPrune(db *metadb.DB, paths metadb.Paths, plan DormantPrunePlan, backup string, observe func() (DormantObservations, error)) (DormantPrunePlan, error) {
+func applyDormantPrune(db *storage.DB, paths storage.Paths, plan DormantPrunePlan, backup string, observe func() (DormantObservations, error)) (DormantPrunePlan, error) {
 	observed, err := observe()
 	if err != nil {
 		return plan, err
@@ -144,7 +144,7 @@ func applyDormantPrune(db *metadb.DB, paths metadb.Paths, plan DormantPrunePlan,
 	if plan.Token != rechecked.Token {
 		return plan, fmt.Errorf("休眠台账候选已变化，请重新预览")
 	}
-	snapshot, err := metadb.OpenReadOnly(backup)
+	snapshot, err := storage.OpenReadOnly(backup)
 	if err != nil {
 		return plan, err
 	}
@@ -180,7 +180,7 @@ func applyDormantPrune(db *metadb.DB, paths metadb.Paths, plan DormantPrunePlan,
 	return plan, nil
 }
 
-func dormantPrunePlan(db metadb.Queryer, path string, before time.Time, observed DormantObservations, probeDirectory func(string) string) (DormantPrunePlan, error) {
+func dormantPrunePlan(db storage.Queryer, path string, before time.Time, observed DormantObservations, probeDirectory func(string) string) (DormantPrunePlan, error) {
 	plan := DormantPrunePlan{
 		Database: path, Before: before.UTC(),
 		Batches: []DormantBatch{}, Candidates: []DormantPruneCandidate{},
@@ -274,7 +274,7 @@ func removeBackedUpDormantRows(tx *sql.Tx, snapshot map[string][]any, candidates
 	return nil
 }
 
-func dormantRecord(db metadb.Queryer, id string) ([]any, error) {
+func dormantRecord(db storage.Queryer, id string) ([]any, error) {
 	rows, err := db.Query("SELECT * FROM sessions WHERE id=?", id)
 	if err != nil {
 		return nil, err

@@ -6,13 +6,13 @@ import (
 	"time"
 
 	"github.com/ybz21/Roami/internal/modelgateway/storage"
-	metadb "github.com/ybz21/Roami/internal/storage"
+	corestorage "github.com/ybz21/Roami/internal/storage"
 )
 
 func newLedger(t *testing.T) *Ledger {
 	t.Helper()
 	root := t.TempDir()
-	paths, err := metadb.ResolvePaths(root, root)
+	paths, err := corestorage.ResolvePaths(root, root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -20,7 +20,7 @@ func newLedger(t *testing.T) *Ledger {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = metadb.Discard(db.Path()) })
+	t.Cleanup(func() { _ = corestorage.Discard(db.Path()) })
 	l := New(db, time.Now)
 	l.now = func() time.Time { return time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC) }
 	return l

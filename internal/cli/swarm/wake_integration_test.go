@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/ybz21/Roami/internal/agent/runtime"
-	metadb "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/storage"
 )
 
 func TestScheduledWakeThroughPythonAndGoCLI(t *testing.T) {
@@ -21,7 +21,7 @@ func TestScheduledWakeThroughPythonAndGoCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
-	paths, err := metadb.ResolvePaths(root, root)
+	paths, err := storage.ResolvePaths(root, root)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -3,17 +3,16 @@ package storage
 
 import (
 	"database/sql"
-
-	metadb "github.com/ybz21/Roami/internal/storage"
+	corestorage "github.com/ybz21/Roami/internal/storage"
 )
 
-func LoadCatalog(db *metadb.DB) (string, error) {
+func LoadCatalog(db *corestorage.DB) (string, error) {
 	var value string
 	err := db.QueryRow(`SELECT value FROM gateway_catalog WHERE id=1`).Scan(&value)
 	return value, err
 }
 
-func SaveCatalog(db *metadb.DB, value []byte, reconcile func(*sql.Tx) error) error {
+func SaveCatalog(db *corestorage.DB, value []byte, reconcile func(*sql.Tx) error) error {
 	return db.Tx(func(tx *sql.Tx) error {
 		if err := reconcile(tx); err != nil {
 			return err

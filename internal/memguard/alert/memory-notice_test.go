@@ -8,7 +8,7 @@ import (
 )
 
 func TestMemoryNoticesReachInboxAndDeduplicateTransitions(t *testing.T) {
-	db, err := metadb.Open(t.TempDir(), metadb.Options{})
+	db, err := storage.Open(t.TempDir(), storage.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +36,7 @@ func TestMemoryNoticesReachInboxAndDeduplicateTransitions(t *testing.T) {
 }
 
 func TestFailedMemoryNoticeCanRetry(t *testing.T) {
-	db, err := metadb.Open(t.TempDir(), metadb.Options{})
+	db, err := storage.Open(t.TempDir(), storage.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

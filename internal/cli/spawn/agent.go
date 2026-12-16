@@ -14,7 +14,7 @@ import (
 	"github.com/ybz21/Roami/internal/agent/lifecycle"
 	"github.com/ybz21/Roami/internal/id"
 	runtime "github.com/ybz21/Roami/internal/runtime"
-	metadb "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/storage"
 )
 
 // AgentConfig captures the knobs lib/agent.sh exposed via AGENT_* env vars.
@@ -223,7 +223,7 @@ func (c AgentConfig) PrepareInteractive(rt runtime.Runtime) (AgentConfig, error)
 	if err != nil {
 		return c, err
 	}
-	paths, err := metadb.ResolvePaths(rt.HomeDir, rt.DataDir)
+	paths, err := storage.ResolvePaths(rt.HomeDir, rt.DataDir)
 	if err != nil {
 		return c, err
 	}

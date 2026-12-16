@@ -8,12 +8,12 @@ import (
 	"os"
 	"path/filepath"
 
-	metadb "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/storage"
 )
 
 // Applying holds the runtime writer reservation (or prevents first registration)
 // until the meta.db deletion commits.
-func dormantTeamSessions(paths metadb.Paths, applying bool) (map[string]bool, func(), error) {
+func dormantTeamSessions(paths storage.Paths, applying bool) (map[string]bool, func(), error) {
 	empty := func() {}
 	releaseCatalog := empty
 	if applying {

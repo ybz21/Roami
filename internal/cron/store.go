@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/ybz21/Roami/internal/api/inbox"
-	metadb "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/storage"
 )
 
 const (
@@ -44,7 +44,7 @@ func lookup(q interface{ QueryRow(string, ...any) *sql.Row }, name string) (Job,
 	return j, err
 }
 
-func listJobs(q metadb.Queryer, where string, args ...any) ([]Job, error) {
+func listJobs(q storage.Queryer, where string, args ...any) ([]Job, error) {
 	rows, err := q.Query("SELECT "+jobColumns+" FROM cron_jobs "+where+" ORDER BY next_run,name", args...)
 	if err != nil {
 		return nil, err
@@ -75,7 +75,7 @@ func scanRun(row scanner) (Run, error) {
 	return r, err
 }
 
-func listRuns(q metadb.Queryer, suffix string, args ...any) ([]Run, error) {
+func listRuns(q storage.Queryer, suffix string, args ...any) ([]Run, error) {
 	rows, err := q.Query("SELECT id,"+runColumns+" FROM cron_runs "+suffix, args...)
 	if err != nil {
 		return nil, err
@@ -131,7 +131,7 @@ func (s *Service) finish(r Run, artifactTail string) error {
 	})
 }
 
-func importLegacy(db *metadb.DB, dataDir string, now time.Time) error {
+func importLegacy(db *storage.DB, dataDir string, now time.Time) error {
 	var marker string
 	err := db.QueryRow("SELECT value FROM cron_meta WHERE key=?", importKey).Scan(&marker)
 	if !errors.Is(err, sql.ErrNoRows) {
@@ -151,7 +151,7 @@ func importLegacy(db *metadb.DB, dataDir string, now time.Time) error {
 	return nil
 }
 
-func importSnapshot(db *metadb.DB, raw []byte, now time.Time) error {
+func importSnapshot(db *storage.DB, raw []byte, now time.Time) error {
 	var kv map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &kv); err != nil {
 		return err

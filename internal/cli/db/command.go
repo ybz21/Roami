@@ -11,7 +11,7 @@ import (
 	"github.com/ybz21/Roami/internal/cli/instance"
 	runtime "github.com/ybz21/Roami/internal/runtime"
 	"github.com/ybz21/Roami/internal/server/config"
-	metadb "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/storage"
 )
 
 func RunCLI(args []string, version string, runSessionEngine func([]string) int, newReceiptOwner func(runtime.Runtime) DormantReceiptOwner) int {
@@ -58,7 +58,7 @@ func RunCLI(args []string, version string, runSessionEngine func([]string) int, 
 		}
 		return 2
 	}
-	p, e := metadb.ResolvePaths(config.Home(), instance.DataDir())
+	p, e := storage.ResolvePaths(config.Home(), instance.DataDir())
 	if e != nil {
 		fmt.Fprintln(os.Stderr, e)
 		return 1
@@ -75,7 +75,7 @@ func RunCLI(args []string, version string, runSessionEngine func([]string) int, 
 				e = err
 				break
 			}
-			plan, pe := metadb.PlanLayout(p)
+			plan, pe := storage.PlanLayout(p)
 			if pe != nil {
 				e = pe
 				break
@@ -88,7 +88,7 @@ func RunCLI(args []string, version string, runSessionEngine func([]string) int, 
 			e = err
 			break
 		}
-		db, err := metadb.OpenReadOnly(p.MainPath())
+		db, err := storage.OpenReadOnly(p.MainPath())
 		if err != nil {
 			e = err
 			break
@@ -107,13 +107,13 @@ func RunCLI(args []string, version string, runSessionEngine func([]string) int, 
 			e = p.RecoverLayout()
 		} else if *layout {
 			if *dry {
-				result, e = metadb.PlanLayout(p)
+				result, e = storage.PlanLayout(p)
 			} else {
 				e = p.MigrateLayout(*offline)
 			}
 		} else {
-			var d *metadb.DB
-			d, e = metadb.Open(p.Home, metadb.Options{HomeDir: p.Home, DataDir: p.Data})
+			var d *storage.DB
+			d, e = storage.Open(p.Home, storage.Options{HomeDir: p.Home, DataDir: p.Data})
 			if e == nil {
 				v, _ := d.Version()
 				result = map[string]any{"path": d.Path(), "schemaVersion": v}

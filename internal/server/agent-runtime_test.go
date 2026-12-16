@@ -18,7 +18,7 @@ import (
 	"github.com/ybz21/Roami/internal/api"
 	"github.com/ybz21/Roami/internal/server/auth"
 	"github.com/ybz21/Roami/internal/server/config"
-	metadb "github.com/ybz21/Roami/internal/storage"
+	corestorage "github.com/ybz21/Roami/internal/storage"
 )
 
 func TestAgentRoutesUseExistingAuthAndDoNotExposeLocalCallbacks(t *testing.T) {
@@ -160,7 +160,7 @@ func TestSwarmPulseScheduleAndDecisionForwardAuthenticatedRequests(t *testing.T)
 	t.Setenv("ROAMI_DATA", data)
 	t.Setenv("ROAMI_DATABASE_DIR", filepath.Join(data, "database"))
 	t.Setenv("ROAMI_BACKUP_DIR", filepath.Join(data, "backups"))
-	storage, err := metadb.ResolvePaths(config.Home(), data)
+	storage, err := corestorage.ResolvePaths(config.Home(), data)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,7 +256,7 @@ func setupAgentProxyTestServer(t *testing.T) (string, *httptest.Server, *http.Co
 	t.Setenv("ROAMI_DATA", data)
 	t.Setenv("ROAMI_DATABASE_DIR", filepath.Join(data, "database"))
 	t.Setenv("ROAMI_BACKUP_DIR", filepath.Join(data, "backups"))
-	storage, err := metadb.ResolvePaths(config.Home(), data)
+	storage, err := corestorage.ResolvePaths(config.Home(), data)
 	if err != nil {
 		t.Fatal(err)
 	}

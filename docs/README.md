@@ -13,6 +13,7 @@
 
 ## 现行架构
 
+- [整体架构图（HTML）](./architecture/roami-architecture.html)总览 Go 宿主、CLI、存储、模型网关、Agent Runtime 与前端分层及依赖关系。
 - [统一 CLI 入口](../cmd/roami/cli.go)与[子命令实现](../internal/cli/)说明命令如何注册和分派。
 - [Web 服务端](../internal/server/README.md)说明 Go 服务分层、本地开发和构建方式。
 - [Agent Runtime](../agent-runtime/README.md)说明 Python 执行服务、存储与 Go 宿主的边界。

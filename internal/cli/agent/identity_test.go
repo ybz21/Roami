@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	agentruntime "github.com/ybz21/Roami/internal/agent/runtime"
-	core "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/storage"
 )
 
 func TestAgentIdentityChild(t *testing.T) {
@@ -26,7 +26,7 @@ func TestAgentIdentityChild(t *testing.T) {
 
 func TestAgentIdentityReadsWithoutCreatingOrSending(t *testing.T) {
 	root := t.TempDir()
-	db, err := core.Open(root, core.Options{HomeDir: root, DataDir: root})
+	db, err := storage.Open(root, storage.Options{HomeDir: root, DataDir: root})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestAgentIdentityReadsWithoutCreatingOrSending(t *testing.T) {
 
 func TestAgentWakeUsesScopedEndpointAndLiteralInput(t *testing.T) {
 	root := t.TempDir()
-	db, err := core.Open(root, core.Options{HomeDir: root, DataDir: root})
+	db, err := storage.Open(root, storage.Options{HomeDir: root, DataDir: root})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -13,7 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/ybz21/Roami/internal/okr"
 	"github.com/ybz21/Roami/internal/project"
-	storage "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/storage"
 )
 
 func OpenProjectOKR(dataDir string, projects *project.Store) *okr.Store {

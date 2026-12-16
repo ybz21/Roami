@@ -12,7 +12,7 @@ import (
 	"testing"
 
 	"github.com/ybz21/Roami/internal/session/driver"
-	metadb "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/storage"
 )
 
 func TestAPIDriverContract(t *testing.T) {
@@ -35,7 +35,7 @@ func TestAPIDriverContract(t *testing.T) {
 
 func TestAPIDriverRuntimeBridgeAndReadyProbe(t *testing.T) {
 	home, data := t.TempDir(), t.TempDir()
-	paths, err := metadb.ResolvePaths(home, data)
+	paths, err := storage.ResolvePaths(home, data)
 	if err != nil {
 		t.Fatal(err)
 	}

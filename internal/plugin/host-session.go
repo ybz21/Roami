@@ -13,7 +13,7 @@ import (
 	"github.com/ybz21/Roami/internal/session/backend"
 	"github.com/ybz21/Roami/internal/session/ipc"
 	"github.com/ybz21/Roami/internal/session/store"
-	metadb "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/storage"
 )
 
 func (e Env) HostSession(base string) string {
@@ -22,7 +22,7 @@ func (e Env) HostSession(base string) string {
 }
 
 func (e Env) terminalManager() (*sessionipc.Manager, []string, error) {
-	p, err := metadb.ResolvePaths(e.RT.HomeDir, e.RT.DataDir)
+	p, err := storage.ResolvePaths(e.RT.HomeDir, e.RT.DataDir)
 	if err != nil {
 		return nil, nil, err
 	}

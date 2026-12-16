@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/ybz21/Roami/internal/agent"
-	metadb "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/storage"
 )
 
 type dormantTestAgent struct {
@@ -295,7 +295,7 @@ func TestDormantPruneRejectsChangesAfterBackup(t *testing.T) {
 	if err != nil || len(snapshots) != 1 {
 		t.Fatalf("backup files: %v, %v", snapshots, err)
 	}
-	snapshot, err := metadb.OpenReadOnly(snapshots[0])
+	snapshot, err := storage.OpenReadOnly(snapshots[0])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -334,7 +334,7 @@ func TestDormantPruneUsesLiteralPercentPath(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { _ = metadb.Discard(db.Path()) })
+		t.Cleanup(func() { _ = storage.Discard(db.Path()) })
 		_, err = db.Exec(`INSERT INTO sessions(id,status,died_reason,died_at,home_dir,label)
 			VALUES ('same-id','dead','host-restart','2026-07-01T00:00:00Z',?,?)`, stale, name)
 		if err != nil {
@@ -357,7 +357,7 @@ func TestDormantPruneUsesLiteralPercentPath(t *testing.T) {
 	if row, ok := decoy.Get("same-id"); !ok || row.Label != "instance with space" {
 		t.Fatalf("decoded path was changed: %+v", row)
 	}
-	snapshot, err := metadb.OpenReadOnly(applied.Backup)
+	snapshot, err := storage.OpenReadOnly(applied.Backup)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -418,7 +418,7 @@ func TestDormantPruneProtectsRuntimeOnlyTeamSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	paths, err := metadb.ResolvePaths(s.HomeDir, s.DataDir)
+	paths, err := storage.ResolvePaths(s.HomeDir, s.DataDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -441,7 +441,7 @@ func TestDormantPruneProtectsRuntimeOnlyTeamSessions(t *testing.T) {
 		INSERT INTO swarm_member_provider_generations VALUES('provider-session');`); err != nil {
 		t.Fatal(err)
 	}
-	if err := paths.Register(metadb.DatabaseDescriptor{
+	if err := paths.Register(storage.DatabaseDescriptor{
 		ID: "agent-runtime", Kind: "agent", Owner: "python-agent", Path: path, State: "ready",
 	}); err != nil {
 		t.Fatal(err)

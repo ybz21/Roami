@@ -7,7 +7,7 @@ import (
 	"log"
 	"os"
 
-	core "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/storage"
 )
 
 // Mode 是后端此刻的台账形态。
@@ -33,7 +33,7 @@ type Info struct {
 
 // DB 是台账连接。Mode()==ModeLegacy 时 SQL() 为 nil，调用方走旧路径。
 type DB struct {
-	local *core.DB
+	local *storage.DB
 	db    *sql.DB
 	mode  Mode
 	info  Info
@@ -47,7 +47,7 @@ func (d *DB) SQL() *sql.DB { return d.db }
 func (d *DB) OK() bool     { return d != nil && d.mode == ModeSQLite && d.db != nil }
 
 // NewLocal binds an already resolved platform database without consulting process environment.
-func NewLocal(d *core.DB) *DB {
+func NewLocal(d *storage.DB) *DB {
 	if d == nil {
 		return legacy("local database is unavailable")
 	}
@@ -57,11 +57,11 @@ func NewLocal(d *core.DB) *DB {
 
 // Open uses the same storage paths and schema as the CLI.
 func Open() *DB {
-	paths, err := core.ResolvePaths("", "")
+	paths, err := storage.ResolvePaths("", "")
 	if err != nil {
 		return legacy(err.Error())
 	}
-	db, err := core.Open(paths.Home, core.Options{HomeDir: paths.Home, DataDir: paths.Data})
+	db, err := storage.Open(paths.Home, storage.Options{HomeDir: paths.Home, DataDir: paths.Data})
 	if err != nil {
 		return legacy(err.Error())
 	}

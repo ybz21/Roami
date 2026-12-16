@@ -7,11 +7,11 @@ import (
 
 	"github.com/ybz21/Roami/internal/session/backend"
 	"github.com/ybz21/Roami/internal/session/lifecycle"
-	metadb "github.com/ybz21/Roami/internal/storage"
+	"github.com/ybz21/Roami/internal/storage"
 )
 
 func (r Runtime) LifecycleStore() (*sessionlifecycle.Store, error) {
-	db, err := metadb.Open(r.HomeDir, metadb.Options{HomeDir: r.HomeDir, DataDir: r.DataDir})
+	db, err := storage.Open(r.HomeDir, storage.Options{HomeDir: r.HomeDir, DataDir: r.DataDir})
 	if err != nil {
 		return nil, err
 	}

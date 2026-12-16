@@ -59,8 +59,8 @@ func Run(rt runtime.Runtime, args []string, w io.Writer) error {
 	}
 }
 
-func open(rt runtime.Runtime) (*metadb.DB, error) {
-	return metadb.Open(rt.HomeDir, metadb.Options{
+func open(rt runtime.Runtime) (*storage.DB, error) {
+	return storage.Open(rt.HomeDir, storage.Options{
 		DataDir: rt.DataDir, HomeDir: rt.HomeDir, Now: rt.Now,
 	})
 }
@@ -129,7 +129,7 @@ func migrate(rt runtime.Runtime, asJSON bool, w io.Writer) error {
 		return err
 	}
 	v, _ := d.Version()
-	rep := metadb.LastReport()
+	rep := storage.LastReport()
 	if asJSON {
 		return json.NewEncoder(w).Encode(map[string]any{
 			"schemaVersion": v, "report": rep,
