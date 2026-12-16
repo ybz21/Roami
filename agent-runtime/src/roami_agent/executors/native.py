@@ -81,18 +81,22 @@ class NativeExecutor:
 
         async def execute(prepared):
             await prepared_authority(self.db, task, run, self.project_workspace)
+            intent = json.loads(task["intent_json"])
+            if intent.get("standalone"):
+                execution_brief = "" if intent.get("startupPrompt") else execution_guide()
+            else:
+                execution_brief = execution_guide() + (
+                    "\n\n" + managed_handoff(run)
+                    if self.db and run.get("task_revision") is not None
+                    else ""
+                )
             text = await self.run_turn(
                 dict(
                     prepared,
                     executionRunId=run["id"],
-                    model=json.loads(task["intent_json"]).get("model"),
-                    freeOnly=json.loads(task["intent_json"]).get("freeOnly", False),
-                    executionBrief=execution_guide()
-                    + (
-                        "\n\n" + managed_handoff(run)
-                        if self.db and run.get("task_revision") is not None
-                        else ""
-                    ),
+                    model=intent.get("model"),
+                    freeOnly=intent.get("freeOnly", False),
+                    executionBrief=execution_brief,
                     executionProfile=profile,
                     executionStartedMs=started,
                     executionDeadlineMs=deadline,

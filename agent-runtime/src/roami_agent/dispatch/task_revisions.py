@@ -290,7 +290,7 @@ class TaskRevisions:
                     "user",
                     {
                         "text": user_message_text,
-                        "displayText": text_for_execution,
+                        "displayText": user_message_text if pending_startup else text_for_execution,
                         "taskSteer": task_id,
                         "operationId": operation,
                         "taskRevision": expected_revision,

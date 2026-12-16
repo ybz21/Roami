@@ -541,10 +541,7 @@ class Tasks:
                                 "UPDATE messages SET content_json=? WHERE id=?",
                                 (
                                     encoded(
-                                        {
-                                            "text": compose_startup_prompt(goal, resolved_startup),
-                                            "displayText": goal,
-                                        }
+                                        {"text": compose_startup_prompt(goal, resolved_startup)}
                                     ),
                                     origin["id"],
                                 ),
