@@ -206,7 +206,7 @@ func SetConfig(c *gin.Context) {
 
 // Relaunch also adopts a local Chrome launched by the CLI or an earlier server.
 func Relaunch(c *gin.Context) {
-	result, err := restartChrome(nil)
+	result, err := restartChromeContext(c.Request.Context(), nil)
 	if err != nil {
 		setLastErr(err.Error())
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": gin.H{"code": "RELAUNCH_FAILED", "message": err.Error()}})

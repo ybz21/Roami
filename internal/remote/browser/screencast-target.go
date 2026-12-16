@@ -1,6 +1,7 @@
 package browser
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -38,8 +39,12 @@ func currentBrowserIdentity() (string, error) {
 }
 
 func ensureBrowserInstance(expected string) error {
+	return ensureBrowserInstanceContext(context.Background(), expected)
+}
+
+func ensureBrowserInstanceContext(ctx context.Context, expected string) error {
 	if expected == "" {
-		return ensureChrome()
+		return ensureChromeContext(ctx)
 	}
 	identity, err := currentBrowserIdentity()
 	if err != nil || identity != expected {
