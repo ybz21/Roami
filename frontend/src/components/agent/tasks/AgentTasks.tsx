@@ -6,7 +6,7 @@ import { api } from '../../../api'
 import { agentName, isAgentKind } from '../../../agent-kind'
 import { AgentLogo, BotIcon, RoamiLogo, ChecklistIcon, CheckIcon, CircleIcon, ClockIcon, CloseIcon, QuestionIcon, WarnIcon, FolderIcon, TerminalIcon, ChevronRight } from '../../../icons'
 import { useI18n } from '../../../i18n'
-import { fmtTs } from '../../chat/blocks'
+import { Timestamp } from '../../Timestamp'
 import { nodeApi } from '../../cluster/node-url'
 import type { AgentTask } from '../workspace/agent-protocol'
 import { taskExecutor, taskGoal, taskExecutionUnconfirmed, currentTaskArtifacts } from './agent-task-protocol'
@@ -116,7 +116,7 @@ function TaskRow({ task, compact, select, projects, onSession }: { projects: { i
     <span className="agent-task-status-icon" aria-hidden="true">{state === 'succeeded' ? <CheckIcon size={16} /> : state === 'failed' ? <WarnIcon size={16} /> : state === 'unknown' ? <QuestionIcon size={16} /> : state === 'cancelled' || state === 'interrupted' ? <CloseIcon size={16} /> : state === 'waiting_user' ? <ClockIcon size={16} /> : <CircleIcon size={16} />}</span>
     <span className="agent-task-row-copy">
       <b>{taskTopic(task) || t('agent.task.untitled')}</b>
-      <small className="agent-task-card-meta"><span className="agent-task-state" data-state={state}>{t(uncertain ? 'agent.task.executionUnconfirmed' : 'agent.state.' + state)}</span>{executor && <span>{isAgentKind(executor) ? <AgentLogo kind={executor} size={14} /> : executor === 'native' ? <RoamiLogo size={14} /> : <BotIcon size={14} />}{name}</span>}{time && <time dateTime={time.toISOString()}>{fmtTs(time)}</time>}</small>
+      <small className="agent-task-card-meta"><span className="agent-task-state" data-state={state}>{t(uncertain ? 'agent.task.executionUnconfirmed' : 'agent.state.' + state)}</span>{executor && <span>{isAgentKind(executor) ? <AgentLogo kind={executor} size={14} /> : executor === 'native' ? <RoamiLogo size={14} /> : <BotIcon size={14} />}{name}</span>}{time && <Timestamp value={time} />}</small>
     </span>
   </button>
     {task.projectId && <a className="tt-act agent-task-project" href={'#/projects/' + encodeURIComponent(task.projectId)}><FolderIcon size={14} /><span>{projects.find(project => project.id === task.projectId)?.name || t('agent.task.project')}</span></a>}
@@ -235,7 +235,7 @@ export function TaskInspector({ projects = [],  id, hideBack, onBack, select, on
             <div className="agent-task-artifact-list">
               {artifacts.map((artifact) => <div className="agent-task-artifact" id={'task-artifact-' + artifact.id} key={artifact.id}>
                 <span className="agent-task-file-icon" aria-hidden="true"><FileTypeIcon name={artifact.name} /></span>
-                <div className="agent-task-file-info"><b>{artifact.name}</b><small className="agent-muted">{t('agent.task.artifactBytes', { n: artifact.sizeBytes.toLocaleString(locale) })}{artifact.createdMs && <time>{new Date(artifact.createdMs).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' })}</time>}</small></div>
+                <div className="agent-task-file-info"><b>{artifact.name}</b><small className="agent-muted">{t('agent.task.artifactBytes', { n: artifact.sizeBytes.toLocaleString(locale) })}{!!artifact.createdMs && <Timestamp value={artifact.createdMs} />}</small></div>
                 <div className="agent-task-actions agent-task-file-actions">
                   {canPreviewArtifact(artifact) && <TaskArtifactLink artifact={artifact} onPreview={setPreview} />}
                   <a className="tt-act" href={nodeApi('/agent/artifacts/' + encodeURIComponent(artifact.id) + '/content')} download={artifact.name}><DownloadIcon />{t('agent.task.download')}</a>

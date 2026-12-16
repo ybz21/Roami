@@ -13,6 +13,7 @@ import { openAgentPage } from '../agent/workspace/agent-page-route'
 import { taskExecutor, type TaskDetail } from '../agent/tasks/agent-task-protocol'
 import { artifactPreviewHref } from '../agent/tasks/artifact-preview-route'
 import Markdown from '../markdown/Markdown'
+import { Timestamp } from '../Timestamp'
 import ConversationComposer from '../chat/ConversationComposer'
 import SwarmSessionRecovery from './SwarmSessionRecovery'
 import { swarmActionErrorKey } from './swarm-action-error'
@@ -598,11 +599,6 @@ export default function SwarmGroupChat({
     }
   }
 
-  const timeFormat = useMemo(
-    () => new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit' }),
-    [locale],
-  )
-
   const liveActivity = useMemo(() => {
     if (scope !== 'group' || data.archived) return null
     const mainReplying = ['queued', 'running'].includes(data.mainState || '')
@@ -672,7 +668,7 @@ export default function SwarmGroupChat({
         )
         const kind = actionableKindLabel(item)
         const activeMember = item.work ? currentMembers.find(member => member.work?.id === item.work?.id) : undefined
-        const formattedTime = item.time > 0 ? timeFormat.format(item.time) : ''
+        const timestampValue = item.time > 0 ? item.time : undefined
         const cleaned = cleanText(item.text)
         const quote = quotePreview(item)
         const agentKind = isAgentKind(author.executor) ? author.executor : 'native'
@@ -694,9 +690,9 @@ export default function SwarmGroupChat({
                   <strong className="swarm-chat-author-label">{author.name}</strong>
                   {item.recipientMemberId && <span className="swarm-chat-to">{t('swarm.chat.toMember', { name: recipientName(item.recipientMemberId) })}</span>}
                 </span>
-                {formattedTime && <time>{formattedTime}</time>}
+                {timestampValue && <Timestamp value={timestampValue} />}
               </header>}
-              {grouped && formattedTime && <time className="swarm-grouped-time">{formattedTime}</time>}
+              {grouped && timestampValue && <Timestamp value={timestampValue} className="swarm-grouped-time" />}
               <div className="swarm-chat-body">
                 {quote && <blockquote className="swarm-chat-quote">
                   {quote.authorName && <span className="swarm-chat-quote-author">{quote.authorName}</span>}
@@ -740,7 +736,7 @@ export default function SwarmGroupChat({
               <div className="swarm-agent-gutter">
                 {!grouped
                   ? <span className="swarm-agent-mark tt-agentmark" aria-hidden="true"><AgentLogo kind={agentKind} size={18} /></span>
-                  : formattedTime && <time className="swarm-grouped-time">{formattedTime}</time>}
+                  : timestampValue && <Timestamp value={timestampValue} className="swarm-grouped-time" />}
               </div>
               <div className="swarm-agent-main">
                 {!grouped && <header className="swarm-msg-head">
@@ -756,7 +752,7 @@ export default function SwarmGroupChat({
                     {kind && <span className="swarm-chat-kind" data-kind={item.kind}>{kind}</span>}
                     {item.recipientMemberId && <span className="swarm-chat-to">{t('swarm.chat.toMember', { name: recipientName(item.recipientMemberId) })}</span>}
                   </span>
-                  {formattedTime && <time>{formattedTime}</time>}
+                  {timestampValue && <Timestamp value={timestampValue} />}
                 </header>}
                 <div className="swarm-chat-body">
                   {quote && <blockquote className="swarm-chat-quote">

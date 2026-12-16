@@ -6,7 +6,8 @@ import { App, Image } from 'antd'
 import { FileTextIcon, NotebookIcon, TrashIcon } from '../../../icons'
 import { useI18n } from '../../../i18n'
 import { agentResourceUrl } from './agent-resource-url'
-import { copyText, fmtTs } from '../../chat/blocks'
+import { copyText } from '../../chat/blocks'
+import { Timestamp } from '../../Timestamp'
 import { ChatMessage } from '../../chat/Message'
 import type { Msg } from '../../chat/types'
 import type { AgentMessage } from '../workspace/agent-protocol'
@@ -110,7 +111,7 @@ function AgentMessageView({ item: source, node, focused, remember, onDelete, can
         const link = fileLink(attachmentUrl(file, node), location.origin, '/api/file/raw')
         if (link) { event.preventDefault(); setPreview(link) }
       }}><FileTextIcon size={20} /><span>{file.name}<small>{new Intl.NumberFormat(locale, { style: 'unit', unit: file.sizeBytes < 1024 ? 'byte' : 'kilobyte', unitDisplay: 'short', maximumFractionDigits: 1 }).format(file.sizeBytes / (file.sizeBytes < 1024 ? 1 : 1024))}</small></span></a>)}</div>}
-    {!item.content.text && deleteAction && <span className="conversation-message-footer agent-message-footer">{ts && <time dateTime={ts}>{fmtTs(ts)}</time>}{deleteAction}</span>}
+    {!item.content.text && deleteAction && <span className="conversation-message-footer agent-message-footer">{ts && <Timestamp value={ts} />}{deleteAction}</span>}
     {['failed', 'interrupted'].includes(item.status) && <small className="agent-muted">{t('agent.interrupted')}</small>}
     {assistant && item.completedEventId && <span className="agent-read-sentinel" data-event-id={item.completedEventId} aria-hidden />}
     {preview && <Suspense fallback={null}><MobileFilePreview link={preview} onBack={() => setPreview(null)} /></Suspense>}
