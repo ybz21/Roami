@@ -277,7 +277,7 @@ it('hydrates memory after its source recovers without seeding an empty draft', a
   view.rerender(<ManagedSwarm id="sw-one" onBack={vi.fn()} openTerm={vi.fn()} />)
   expect((screen.getByRole('textbox', { name: 'swarm.managed.memory' }) as HTMLTextAreaElement).value).toBe('Recovered source')
 })
-it('shows chat full-width with right drawer collapsed by default and only tasks/outputs and schedule tabs when opened', () => {
+it('shows chat full-width with right drawer collapsed by default and studio, tasks/outputs, and schedule tabs when opened', () => {
   render(<ManagedSwarm id="sw-one" embedded onBack={vi.fn()} openTerm={vi.fn()} />)
   expect(screen.queryByRole('region', { name: 'swarm.relations.title' })).toBeNull()
   expect(document.querySelector('.conversation-composer')).toBeTruthy()
@@ -287,7 +287,7 @@ it('shows chat full-width with right drawer collapsed by default and only tasks/
   showWorkspace()
   const workspace = within(screen.getByRole('navigation', { name: 'swarm.managed.workspace' }))
   expect(workspace.getAllByRole('button').map(button => button.textContent)).toEqual([
-    'swarm.drawer.tasksAndOutputs', 'swarm.schedule.title',
+    'swarm.studio.title', 'swarm.drawer.tasksAndOutputs', 'swarm.schedule.title',
   ])
   chooseConversation('main')
   expect(document.querySelector('.swarm-conversation-pane')?.getAttribute('data-recipient')).toBe('main')
@@ -330,12 +330,13 @@ it.each([false, true])('keeps chat mounted when schedule data is unavailable (ph
   expect(draft.value).toBe('Keep the group draft')
 })
 
-it('maps the old studio tab to the tasks and outputs drawer on reopen', () => {
+it('opens the live 3D studio tab by default when studio is persisted', () => {
   localStorage.setItem('roami.swarm.panel.v2:/agent/swarms/sw-one', 'studio')
   render(<ManagedSwarm id="sw-one" embedded onBack={vi.fn()} openTerm={vi.fn()} />)
   expect(document.querySelector('.swarm-conversation-pane')?.getAttribute('data-recipient')).toBe('group')
-  showWorkspace()
-  expect(screen.getByRole('button', { name: 'swarm.drawer.tasksAndOutputs' }).getAttribute('aria-pressed')).toBe('true')
+  fireEvent.click(screen.getByRole('button', { name: 'swarm.workspace.open' }))
+  expect(screen.getByRole('button', { name: 'swarm.studio.title' }).getAttribute('aria-pressed')).toBe('true')
+  expect(screen.getByRole('region', { name: 'swarm.studio.title' })).toBeTruthy()
 })
 
 it('lists real task state in the right workbench without replacing the conversation', () => {

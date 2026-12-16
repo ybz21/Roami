@@ -725,3 +725,157 @@ async def test_native_main_user_turn_bounds_session_not_idle_retries():
             pass
     assert exc_info.value.code == "SESSION_NOT_IDLE"
     assert calls == 8
+
+
+async def test_member_private_dm_and_group_main_mention(minimal_swarm, store):
+    from roami_agent.protocol.errors import DomainError
+
+    runtime, created = minimal_swarm
+    sid = created["id"]
+    m_writer = await register_member(runtime, sid, "writer", executor="codex", duty="Write copy")
+    m_editor = await register_member(runtime, sid, "editor", executor="claude", duty="Review copy")
+
+    # Give writer an active run binding
+    await runtime.swarms.send("alice", sid, {"commandKey": "wake-w-dm", "text": "@writer start"})
+    await advance(runtime.swarms, created, key="adv-w-dm")
+    w_work = await store.call(
+        lambda db: row(
+            db,
+            "SELECT id,task_id FROM swarm_work_items WHERE swarm_id=? AND member_name='writer'",
+            (sid,),
+        )
+    )
+    attempt = await store.call(
+        lambda db: row(
+            db,
+            "SELECT id FROM task_attempts WHERE task_id=? ORDER BY attempt_no DESC LIMIT 1",
+            (w_work["task_id"],),
+        )
+    )
+    run_id = attempt["id"] if attempt else "run-writer-dm"
+    if not attempt:
+        await store.call(
+            lambda db: db.execute(
+                "INSERT INTO task_attempts(id,task_id,task_revision,attempt_no,executor_kind,state,"
+                "session_id,launch_id,started_ms) VALUES(?,?,1,1,'cli','running','sess-w','launch-w',1)",
+                (run_id, w_work["task_id"]),
+            ),
+            write=True,
+        )
+    binding = {"taskId": w_work["task_id"], "runId": run_id, "taskRevision": 1}
+
+    # 1. Self-DM is rejected
+    with pytest.raises(DomainError, match="INVALID_SWARM_MESSAGE"):
+        await runtime.swarms.post(
+            "alice",
+            sid,
+            {
+                "commandKey": "dm-self",
+                "audience": "member",
+                "recipient": "writer",
+                "text": "talking to myself",
+            },
+            binding=binding,
+        )
+
+    # 2. Writer sends private DM to unassigned editor -> hidden from group, enters editor inbox, wakes editor
+    dm = await runtime.swarms.post(
+        "alice",
+        sid,
+        {
+            "commandKey": "dm-editor-1",
+            "audience": "member",
+            "recipient": "editor",
+            "text": "私下先对齐一下标题风格",
+        },
+        binding=binding,
+    )
+    assert dm["audience"] == "member"
+    assert dm["recipientMemberId"] == m_editor["id"]
+    assert dm["recipientName"] == "editor"
+
+    public_posts = (await runtime.swarms.posts("alice", sid))["posts"]
+    assert all(p["id"] != dm["id"] for p in public_posts)
+
+    editor_inbox = (await runtime.swarms.inbox("alice", sid, {"memberId": m_editor["id"]}))["items"]
+    assert len(editor_inbox) == 1
+    assert editor_inbox[0]["postId"] == dm["id"]
+    assert editor_inbox[0]["audience"] == "member"
+    assert editor_inbox[0]["author"] == "writer"
+
+    # Editor was automatically assigned work so it wakes up
+    editor_work = await store.call(
+        lambda db: row(
+            db,
+            "SELECT id FROM swarm_work_items WHERE swarm_id=? AND member_name='editor'",
+            (sid,),
+        )
+    )
+    assert editor_work is not None
+
+    # Human can transparently inspect the DM from either sender or recipient member history
+    for member_id in (m_writer["id"], m_editor["id"]):
+        history = (await runtime.swarms.member_messages("alice", sid, member_id))["items"]
+        matched = [item for item in history if item["id"] == dm["id"]]
+        assert len(matched) == 1
+        assert matched[0]["author"] == "writer"
+        assert matched[0]["authorKind"] == "member"
+        assert matched[0]["authorMemberId"] == m_writer["id"]
+        assert matched[0]["recipientMemberId"] == m_editor["id"]
+        assert matched[0]["recipientName"] == "editor"
+
+    # 3. Writer sends private DM to Main -> hidden from group, enters Main inbox & wakes Main
+    dm_main = await runtime.swarms.post(
+        "alice",
+        sid,
+        {
+            "commandKey": "dm-main-1",
+            "audience": "member",
+            "recipient": "main",
+            "text": "私信汇报：发现一个排期风险",
+        },
+        binding=binding,
+    )
+    assert dm_main["audience"] == "member"
+    assert dm_main["recipientMemberId"] == "main"
+    assert all(
+        p["id"] != dm_main["id"] for p in (await runtime.swarms.posts("alice", sid))["posts"]
+    )
+    main_inbox = (await runtime.swarms.inbox("alice", sid, {}))["items"]
+    assert any(
+        item["postId"] == dm_main["id"] and item["audience"] == "member" for item in main_inbox
+    )
+
+    # 4. Writer mentions @main in public group chat -> visible in group & delivered to Main inbox
+    pub_main = await runtime.swarms.post(
+        "alice",
+        sid,
+        {"commandKey": "pub-mention-main", "text": "初稿好了，请 @main 确认方向"},
+        binding=binding,
+    )
+    assert any(
+        p["id"] == pub_main["id"] for p in (await runtime.swarms.posts("alice", sid))["posts"]
+    )
+    main_inbox_after = (await runtime.swarms.inbox("alice", sid, {}))["items"]
+    assert any(
+        item["postId"] == pub_main["id"] and item["audience"] == "group"
+        for item in main_inbox_after
+    )
+
+    # 5. Snapshot exposes bounded recentDirectMessages for live 3D studio collaboration view
+    snap = await runtime.swarms.snapshot("alice", sid)
+    recent_dms = snap["recentDirectMessages"]
+    assert any(
+        item["id"] == dm["id"]
+        and item["author"] == "writer"
+        and item["recipientMemberId"] == m_editor["id"]
+        and item["recipientName"] == "editor"
+        for item in recent_dms
+    )
+    assert any(
+        item["id"] == dm_main["id"]
+        and item["author"] == "writer"
+        and item["recipientMemberId"] == "main"
+        and item["recipientName"] == "main"
+        for item in recent_dms
+    )

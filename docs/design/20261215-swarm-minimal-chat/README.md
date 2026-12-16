@@ -1,6 +1,8 @@
 <!-- design-summary: Swarm 极简群聊架构与界面重设计：后端收敛为轻薄 IM 中间件与自主常驻会话（chatState/autoWakePaused/增量 swarm.message/多成员 @/零登录 inbox&say），前端重设计为极简桌面两栏+按需抽屉与移动端适配。 -->
 # Swarm 极简群聊中间件与界面设计
 
+- 交互式架构图解与目录结构说明：[架构总览与通信机制（index.html）](./index.html)
+
 ## 一、后端架构：轻薄 IM 群聊中间件与自主常驻会话
 
 以 **「Swarm = 轻薄 IM 群聊中间件 + 高度自主常驻 Agent 会话」** 为核心原则，保持 `agent-runtime` 独立于特定业务（OKR）规则，同时对既有字段与客户端保持向后兼容。

@@ -194,10 +194,12 @@ class PostSwarm(Payload):
     messageKey: str | None = Field(default=None, min_length=1, max_length=200)
     replyTo: int | None = Field(default=None, ge=1)
     recipientMemberId: str | None = Field(default=None, min_length=1, max_length=200)
+    recipient: str | None = Field(default=None, min_length=1, max_length=200)
+    audience: Literal["member"] | None = None
 
 
 class SendSwarm(PostSwarm):
-    audience: Literal["member"] | None = None
+    pass
 
 
 class MemberIdentity(Payload):

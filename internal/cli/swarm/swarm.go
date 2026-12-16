@@ -102,7 +102,7 @@ func runCommand(ctx context.Context, rt runtime.Runtime, args []string, w io.Wri
 	case "say":
 		valueFlags = "file key to task-revision kind message-key reply-to recipient-member"
 	case "post":
-		valueFlags = "file key task run task-revision kind message-key reply-to recipient-member"
+		valueFlags = "file key task run task-revision kind message-key reply-to recipient-member to"
 	case "pause", "resume", "stop", "archive":
 		valueFlags = "key revision"
 	default:

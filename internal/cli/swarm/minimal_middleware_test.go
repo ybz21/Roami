@@ -119,6 +119,92 @@ func TestAutonomousMemberSayPostsWithoutHumanLoginOrKeyFlag(t *testing.T) {
 	}
 }
 
+func TestAutonomousMemberSayDirectMessageWithToFlag(t *testing.T) {
+	var sawDiscover, sawMemberPost bool
+	rt := fixtureRuntime(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == "POST" && r.URL.Path == "/v1/swarms/member-session":
+			sawDiscover = true
+			apiReply(w, map[string]any{
+				"swarmId":      fixtureID,
+				"memberId":     "member-backend",
+				"memberName":   "backend",
+				"taskId":       "task-backend",
+				"runId":        "run-backend",
+				"taskRevision": 3,
+				"credential":   "fixture-credential",
+			})
+		case r.Method == "POST" && r.URL.Path == "/v1/swarms/"+fixtureID+"/member-posts":
+			sawMemberPost = true
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Fatal(err)
+			}
+			if body["audience"] != "member" || body["recipient"] != "frontend" {
+				t.Fatalf("expected private DM payload, got %v", body)
+			}
+			if body["text"] != "私下同步一下字段名" {
+				t.Fatalf("unexpected text: %v", body["text"])
+			}
+			apiReply(w, map[string]any{"id": 100, "audience": "member", "recipientName": "frontend"})
+		default:
+			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+	})
+	t.Setenv("ROAMI_SWARM_ID", "")
+	t.Setenv("ROAMI_AGENT_CALLER_ROLE", "")
+	t.Setenv("ROAMI_AGENT_LAUNCH", "launch-backend")
+
+	out := commandResult(t, rt, "say", "--to", "frontend", "私下同步一下字段名", "--json")
+	if !sawDiscover || !sawMemberPost {
+		t.Fatalf("expected discover=%v and member-posts=%v", sawDiscover, sawMemberPost)
+	}
+	if !strings.Contains(out, `"audience": "member"`) && !strings.Contains(out, `"audience":"member"`) {
+		t.Fatalf("unexpected output: %s", out)
+	}
+}
+
+func TestInboxRendersDirectMessageBadge(t *testing.T) {
+	rt := fixtureRuntime(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == "POST" && r.URL.Path == "/v1/swarms/member-session":
+			apiReply(w, map[string]any{
+				"swarmId":      fixtureID,
+				"memberId":     "member-frontend",
+				"memberName":   "frontend",
+				"taskId":       "task-frontend",
+				"runId":        "run-frontend",
+				"taskRevision": 1,
+				"credential":   "fixture-credential",
+			})
+		case r.Method == "POST" && r.URL.Path == "/v1/swarms/"+fixtureID+"/member-inbox":
+			apiReply(w, map[string]any{
+				"swarmId":  fixtureID,
+				"memberId": "member-frontend",
+				"items": []map[string]any{
+					{
+						"id":            12,
+						"postId":        100,
+						"author":        "backend",
+						"audience":      "member",
+						"text":          "私下同步一下字段名",
+						"sourceCurrent": true,
+					},
+				},
+			})
+		default:
+			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+	})
+	t.Setenv("ROAMI_SWARM_ID", "")
+	t.Setenv("ROAMI_AGENT_LAUNCH", "launch-frontend")
+
+	out := commandResult(t, rt, "inbox")
+	if !strings.Contains(out, "私信 / 待处理") || !strings.Contains(out, "私下同步一下字段名") {
+		t.Fatalf("expected direct message badge in inbox output: %s", out)
+	}
+}
+
 func TestChatFollowRendersIncrementalSwarmMessageAndDeduplicatesDelta(t *testing.T) {
 	postsCalls := 0
 	ctx, cancel := context.WithCancel(context.Background())

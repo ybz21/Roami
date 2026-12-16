@@ -137,9 +137,10 @@ func mutateSwarm(ctx context.Context, rt runtime.Runtime, command, path string, 
 		return renderReceipt(w, raw, jsonOutput)
 	}
 	// Autonomous persistent member shortcut: inside a managed member pane,
-	// `roami swarm say [SWARM_ID] "message"` auto-identifies the member over
-	// the local Unix socket without interactive web login or manual task flags.
-	if command == "say" && o.value("file") == "" && o.value("to") == "" && os.Getenv("ROAMI_PANE") != "" && (path == "" || o.value("key") == "" || os.Getenv("ROAMI_AGENT_LAUNCH") != "") {
+	// `roami swarm say [SWARM_ID] "message"` (group chat, supports @teammate) or
+	// `roami swarm say --to <teammate|main> "message"` (private DM) auto-identifies
+	// the member over the local Unix socket without interactive web login.
+	if command == "say" && o.value("file") == "" && o.value("task-revision") == "" && os.Getenv("ROAMI_PANE") != "" && (path == "" || o.value("key") == "" || os.Getenv("ROAMI_AGENT_LAUNCH") != "") {
 		text := ""
 		if path == "" && len(o.args) == 1 {
 			text = o.args[0]
@@ -167,6 +168,10 @@ func mutateSwarm(ctx context.Context, rt runtime.Runtime, command, path string, 
 				"taskId":       session.TaskID,
 				"runId":        session.RunID,
 				"taskRevision": session.TaskRevision,
+			}
+			if to := o.value("to"); to != "" {
+				memberBody["audience"] = "member"
+				memberBody["recipient"] = to
 			}
 			for _, field := range []struct{ flag, key string }{{"kind", "kind"}, {"message-key", "messageKey"}, {"recipient-member", "recipientMemberId"}} {
 				if value := o.value(field.flag); value != "" {
@@ -306,6 +311,10 @@ func mutateSwarm(ctx context.Context, rt runtime.Runtime, command, path string, 
 					if value := o.value(field.flag); value != "" {
 						body[field.key] = value
 					}
+				}
+				if to := o.value("to"); to != "" {
+					body["audience"] = "member"
+					body["recipient"] = to
 				}
 				if o.value("reply-to") != "" {
 					value, err := o.positive("reply-to")

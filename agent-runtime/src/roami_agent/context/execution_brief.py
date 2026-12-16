@@ -45,6 +45,7 @@ def managed_handoff(run):
 
 def swarm_handoff(cli, swarm, task, run):
     say_cmd = shlex.join([cli, "swarm", "say", "同步进展、交付物或 @队友 协作"])
+    dm_cmd = shlex.join([cli, "swarm", "say", "--to", "队友名", "一对一私信内容"])
     inbox_cmd = shlex.join([cli, "swarm", "inbox"])
     message = {
         "taskId": task["id"],
@@ -57,8 +58,9 @@ def swarm_handoff(cli, swarm, task, run):
     }
     quick_guide = (
         f"你是群 {swarm['swarm_id']} 的自主常驻成员「{swarm['member_name']}」。\n"
-        f"- 收到新消息或需要群聊上下文时，直接运行 `{inbox_cmd}` 查看未读消息（自动识别当前成员身份，无需登录）。\n"
-        f"- 直接专注完成工作，随时运行 `{say_cmd}` 在群里同步进展、交付物，或 `@队友名` 唤醒其他成员协作。\n"
+        f"- 收到新消息或需要上下文时，直接运行 `{inbox_cmd}` 查看未读群聊 `@` 与私信（自动识别当前成员身份，无需登录）。\n"
+        f"- 群聊公开同步或 `@队友名` 协作：运行 `{say_cmd}`（支持 `@队友名`、`@main`、`@所有人` 自动唤醒）。\n"
+        f"- 一对一私信沟通：运行 `{dm_cmd}`（也可 `--to main`，仅发送给对方并自动唤醒，不刷屏主群）。\n"
         "- 若必须等待 Main 决策，可通过结构化 `swarm post` 发送 `kind=question|blocker` 并附带 `yieldToMain=true`。\n\n"
     )
     return quick_guide + execution_prompt("task-report-swarm.md").replace(

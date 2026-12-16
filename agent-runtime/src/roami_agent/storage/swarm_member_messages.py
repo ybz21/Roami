@@ -32,15 +32,21 @@ def message_page(db, owner, sid, member_id, *, before, limit):
         db,
         "SELECT p.id,p.text,p.created_ms AS createdMs,p.task_id AS taskId,"
         "p.private_member_id AS recipientMemberId,p.private_work_id AS workId,"
-        "p.private_task_revision AS taskRevision "
-        "FROM swarm_posts p LEFT JOIN tasks t ON t.id=p.task_id "
+        "p.private_task_revision AS taskRevision,"
+        "p.author AS _author,r.author_kind AS _authorKind,r.author_member_id AS _authorMemberId,"
+        "r.recipient_member_id AS _routeRecipientId,rm.name AS _recipientName "
+        "FROM swarm_posts p "
+        "LEFT JOIN swarm_post_routes r ON r.post_id=p.id AND r.swarm_id=p.swarm_id "
+        "LEFT JOIN swarm_members rm ON rm.id=p.private_member_id AND rm.swarm_id=p.swarm_id "
+        "LEFT JOIN tasks t ON t.id=p.task_id "
         "LEFT JOIN swarm_work_items w ON w.id=p.private_work_id AND w.swarm_id=p.swarm_id "
         "LEFT JOIN swarm_member_work b ON b.work_id=w.id AND b.member_id=p.private_member_id "
-        "WHERE p.swarm_id=? AND p.private_member_id=? AND p.delivery_json IS NOT NULL "
+        "WHERE p.swarm_id=? AND p.private_member_id IS NOT NULL AND p.delivery_json IS NOT NULL "
+        "AND (p.private_member_id=? OR r.author_member_id=?) "
         "AND (p.private_work_id IS NULL OR b.member_id=p.private_member_id) "
         "AND (p.task_id IS NULL OR (t.owner_id=? AND t.origin_conversation_id=?)) "
         "AND (? IS NULL OR p.id<?) ORDER BY p.id DESC LIMIT ?",
-        (sid, member_id, owner, team["conversation_id"], before, before, limit + 1),
+        (sid, member_id, member_id, owner, team["conversation_id"], before, before, limit + 1),
     )
     more = len(items) > limit
     items = items[:limit]
@@ -49,5 +55,18 @@ def message_page(db, owner, sid, member_id, *, before, limit):
             team, row(db, "SELECT * FROM tasks WHERE id=?", (item["taskId"],))
         ):
             raise DomainError("SWARM_MESSAGE_SCOPE_CONFLICT", 409)
+        author = item.pop("_author")
+        author_kind = item.pop("_authorKind") or "human"
+        author_member_id = item.pop("_authorMemberId")
+        route_recipient_id = item.pop("_routeRecipientId")
+        recipient_name = item.pop("_recipientName")
         item["audience"] = "member"
+        if author_kind != "human":
+            to_main = route_recipient_id is None and author_member_id == item["recipientMemberId"]
+            if to_main:
+                item["recipientMemberId"] = "main"
+            item["author"] = author
+            item["authorKind"] = author_kind
+            item["authorMemberId"] = author_member_id
+            item["recipientName"] = "main" if to_main else recipient_name
     return {"items": items, "nextBefore": items[-1]["id"] if more else None}

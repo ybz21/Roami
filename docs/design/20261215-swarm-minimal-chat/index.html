@@ -1,0 +1,1698 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Roami Swarm 智能体架构、通信机制与目录结构</title>
+<style>
+  :root {
+    --bg-base: #0d1117;
+    --bg-surface: #131820;
+    --bg-container: #161b22;
+    --bg-elevated: #1c222c;
+    --bg-hover: #212834;
+    --border-subtle: #262e3a;
+    --border-strong: #374151;
+    --text-primary: #e6edf3;
+    --text-secondary: #9aa7b8;
+    --text-muted: #6e7b8c;
+
+    --accent: #58a6ff;
+    --accent-soft: rgba(88, 166, 255, 0.12);
+    --accent-border: rgba(88, 166, 255, 0.35);
+
+    --ok: #3fb950;
+    --ok-soft: rgba(63, 185, 80, 0.12);
+    --ok-border: rgba(63, 185, 80, 0.35);
+
+    --warn: #d29922;
+    --warn-soft: rgba(210, 153, 34, 0.12);
+    --warn-border: rgba(210, 153, 34, 0.35);
+
+    --purple: #bc8cff;
+    --purple-soft: rgba(188, 140, 255, 0.12);
+    --purple-border: rgba(188, 140, 255, 0.35);
+
+    --cyan: #39c5cf;
+    --cyan-soft: rgba(57, 197, 207, 0.12);
+    --cyan-border: rgba(57, 197, 207, 0.35);
+
+    --danger: #f85149;
+    --danger-soft: rgba(248, 81, 73, 0.12);
+    --danger-border: rgba(248, 81, 73, 0.35);
+
+    --r-xs: 4px;
+    --r-sm: 6px;
+    --r-card: 10px;
+    --r-pill: 999px;
+
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  }
+
+  [data-theme="light"] {
+    --bg-base: #f6f8fa;
+    --bg-surface: #ffffff;
+    --bg-container: #ffffff;
+    --bg-elevated: #f0f3f7;
+    --bg-hover: #eaeef2;
+    --border-subtle: #d8dee4;
+    --border-strong: #b6c0cc;
+    --text-primary: #1f2328;
+    --text-secondary: #57606a;
+    --text-muted: #6e7781;
+
+    --accent: #0969da;
+    --accent-soft: rgba(9, 105, 218, 0.08);
+    --accent-border: rgba(9, 105, 218, 0.32);
+
+    --ok: #1a7f37;
+    --ok-soft: rgba(26, 127, 55, 0.08);
+    --ok-border: rgba(26, 127, 55, 0.32);
+
+    --warn: #9a6700;
+    --warn-soft: rgba(154, 103, 0, 0.08);
+    --warn-border: rgba(154, 103, 0, 0.32);
+
+    --purple: #8250df;
+    --purple-soft: rgba(130, 80, 223, 0.08);
+    --purple-border: rgba(130, 80, 223, 0.32);
+
+    --cyan: #0b7285;
+    --cyan-soft: rgba(11, 114, 133, 0.08);
+    --cyan-border: rgba(11, 114, 133, 0.32);
+
+    --danger: #cf222e;
+    --danger-soft: rgba(207, 34, 46, 0.08);
+    --danger-border: rgba(207, 34, 46, 0.32);
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--bg-base);
+    color: var(--text-primary);
+    font-family: var(--sans);
+    font-size: 14px;
+    line-height: 1.65;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code {
+    font-family: var(--mono);
+    font-size: 12.5px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    padding: 1px 5px;
+    border-radius: var(--r-xs);
+    color: var(--text-primary);
+  }
+
+  /* Topbar */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    background: color-mix(in srgb, var(--bg-base) 88%, transparent);
+    backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .topbar-inner {
+    max-width: 1320px;
+    margin: 0 auto;
+    padding: 0 24px;
+    height: 54px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-weight: 600;
+    font-size: 15px;
+    letter-spacing: -0.01em;
+    white-space: nowrap;
+  }
+  .brand-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+  .commit-pill {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--text-secondary);
+    background: var(--bg-container);
+    border: 1px solid var(--border-subtle);
+    padding: 2px 8px;
+    border-radius: var(--r-pill);
+  }
+  .nav-links {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    overflow-x: auto;
+  }
+  .nav-links a {
+    color: var(--text-secondary);
+    padding: 6px 10px;
+    border-radius: var(--r-sm);
+    font-size: 13px;
+    white-space: nowrap;
+    transition: background .15s, color .15s;
+  }
+  .nav-links a:hover, .nav-links a.active {
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+    text-decoration: none;
+  }
+  .theme-btn {
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-container);
+    color: var(--text-secondary);
+    padding: 5px 10px;
+    border-radius: var(--r-sm);
+    font-size: 12px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+  }
+  .theme-btn:hover {
+    color: var(--text-primary);
+    border-color: var(--border-strong);
+  }
+
+  /* Layout */
+  .wrap {
+    max-width: 1320px;
+    margin: 0 auto;
+    padding: 28px 24px 72px;
+  }
+
+  /* Hero */
+  .hero {
+    padding: 24px 0 28px;
+    border-bottom: 1px solid var(--border-subtle);
+    margin-bottom: 32px;
+  }
+  .eyebrow {
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--accent);
+    margin-bottom: 8px;
+  }
+  .hero h1 {
+    margin: 0 0 10px;
+    font-size: 28px;
+    line-height: 1.25;
+    letter-spacing: -0.02em;
+  }
+  .hero p {
+    margin: 0;
+    color: var(--text-secondary);
+    max-width: 820px;
+    font-size: 14.5px;
+  }
+  .principles {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+    margin-top: 20px;
+  }
+  .principle-card {
+    background: var(--bg-container);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-card);
+    padding: 14px 16px;
+  }
+  .principle-card .k {
+    font-size: 12px;
+    font-weight: 600;
+    margin-bottom: 4px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .principle-card .v {
+    font-size: 12.5px;
+    color: var(--text-secondary);
+    line-height: 1.5;
+  }
+  .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    display: inline-block;
+    flex-shrink: 0;
+  }
+
+  /* Sections */
+  section.block {
+    margin-bottom: 48px;
+    scroll-margin-top: 72px;
+  }
+  .sec-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 16px;
+    flex-wrap: wrap;
+  }
+  .sec-head h2 {
+    margin: 0;
+    font-size: 20px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    letter-spacing: -0.01em;
+  }
+  .sec-num {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--accent);
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-border);
+    padding: 1px 7px;
+    border-radius: var(--r-xs);
+  }
+  .sec-desc {
+    color: var(--text-secondary);
+    font-size: 13px;
+    margin: 4px 0 0;
+  }
+
+  /* Card & Diagram Container */
+  .diagram-card {
+    background: var(--bg-container);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-card);
+    overflow: hidden;
+  }
+  .diagram-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--border-subtle);
+    background: var(--bg-surface);
+    flex-wrap: wrap;
+  }
+  .diagram-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+  .diagram-hint {
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+  .diagram-canvas {
+    padding: 18px 16px;
+    overflow-x: auto;
+  }
+  .diagram-canvas svg {
+    display: block;
+    margin: 0 auto;
+    max-width: 100%;
+    height: auto;
+  }
+
+  /* Interactive Layer Inspector */
+  .inspector {
+    border-top: 1px solid var(--border-subtle);
+    background: var(--bg-surface);
+    padding: 14px 18px;
+    display: grid;
+    grid-template-columns: 220px 1fr;
+    gap: 16px;
+    align-items: start;
+  }
+  .inspector-title {
+    font-weight: 600;
+    font-size: 13.5px;
+    margin-bottom: 4px;
+  }
+  .inspector-tag {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+  .inspector-body {
+    font-size: 13px;
+    color: var(--text-secondary);
+  }
+  .inspector-files {
+    margin-top: 8px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .layer-node { cursor: pointer; transition: opacity .15s; }
+  .layer-node:hover .node-bg { filter: brightness(1.12); }
+  .layer-node.selected .node-bg { stroke-width: 2.2; }
+
+  /* Two-column grids */
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    margin-top: 16px;
+  }
+  .panel {
+    background: var(--bg-container);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-card);
+    padding: 18px;
+  }
+  .panel h3 {
+    margin: 0 0 10px;
+    font-size: 15px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .panel p {
+    margin: 0 0 10px;
+    color: var(--text-secondary);
+    font-size: 13px;
+  }
+
+  /* Badges */
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-family: var(--mono);
+    font-size: 11px;
+    padding: 2px 7px;
+    border-radius: var(--r-pill);
+    border: 1px solid transparent;
+    white-space: nowrap;
+  }
+  .b-blue { background: var(--accent-soft); color: var(--accent); border-color: var(--accent-border); }
+  .b-green { background: var(--ok-soft); color: var(--ok); border-color: var(--ok-border); }
+  .b-purple { background: var(--purple-soft); color: var(--purple); border-color: var(--purple-border); }
+  .b-warn { background: var(--warn-soft); color: var(--warn); border-color: var(--warn-border); }
+  .b-cyan { background: var(--cyan-soft); color: var(--cyan); border-color: var(--cyan-border); }
+  .b-muted { background: var(--bg-elevated); color: var(--text-secondary); border-color: var(--border-subtle); }
+
+  /* Tables */
+  table.spec {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+  table.spec th, table.spec td {
+    text-align: left;
+    padding: 9px 12px;
+    border-bottom: 1px solid var(--border-subtle);
+    vertical-align: top;
+  }
+  table.spec th {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    background: var(--bg-surface);
+  }
+  table.spec tr:last-child td { border-bottom: none; }
+
+  /* Tabs */
+  .tabs {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .tab-btn {
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-container);
+    color: var(--text-secondary);
+    padding: 6px 12px;
+    border-radius: var(--r-sm);
+    font-size: 12.5px;
+    cursor: pointer;
+    transition: all .15s;
+  }
+  .tab-btn:hover { color: var(--text-primary); border-color: var(--border-strong); }
+  .tab-btn.active {
+    background: var(--accent-soft);
+    color: var(--accent);
+    border-color: var(--accent-border);
+    font-weight: 600;
+  }
+  .tab-panel { display: none; }
+  .tab-panel.active { display: block; }
+
+  /* Directory Tree */
+  .tree-controls {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border-subtle);
+    background: var(--bg-surface);
+  }
+  .tree-search {
+    background: var(--bg-base);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-primary);
+    padding: 6px 10px;
+    border-radius: var(--r-sm);
+    font-size: 13px;
+    min-width: 260px;
+    outline: none;
+  }
+  .tree-search:focus { border-color: var(--accent); }
+  .tree-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .tree-body {
+    padding: 12px 16px 18px;
+  }
+  .tree-group {
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-sm);
+    margin-bottom: 10px;
+    overflow: hidden;
+    background: var(--bg-surface);
+  }
+  .tree-group.hidden { display: none; }
+  .tree-group-head {
+    width: 100%;
+    text-align: left;
+    border: none;
+    background: transparent;
+    color: var(--text-primary);
+    padding: 10px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    cursor: pointer;
+    font-size: 13.5px;
+    font-weight: 600;
+  }
+  .tree-group-head:hover { background: var(--bg-hover); }
+  .tree-group-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+  .chev {
+    display: inline-block;
+    width: 14px;
+    height: 14px;
+    transition: transform .15s;
+    color: var(--text-muted);
+    flex-shrink: 0;
+  }
+  .tree-group.collapsed .chev { transform: rotate(-90deg); }
+  .tree-group.collapsed .tree-list { display: none; }
+  .tree-list {
+    border-top: 1px solid var(--border-subtle);
+    padding: 6px 0;
+  }
+  .tree-row {
+    display: grid;
+    grid-template-columns: minmax(260px, 380px) 1fr;
+    gap: 14px;
+    padding: 6px 14px 6px 36px;
+    font-size: 12.5px;
+    align-items: baseline;
+  }
+  .tree-row:hover { background: var(--bg-hover); }
+  .tree-row.hidden { display: none; }
+  .tree-path {
+    font-family: var(--mono);
+    color: var(--text-primary);
+    word-break: break-all;
+  }
+  .tree-path .dir { color: var(--text-muted); }
+  .tree-desc { color: var(--text-secondary); }
+  .tree-empty {
+    padding: 24px;
+    text-align: center;
+    color: var(--text-muted);
+    display: none;
+  }
+
+  /* State cards */
+  .state-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+    margin-top: 14px;
+  }
+  .state-card {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-sm);
+    padding: 12px;
+  }
+  .state-card .st-name {
+    font-family: var(--mono);
+    font-size: 12.5px;
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin-bottom: 5px;
+  }
+  .state-card .st-desc {
+    font-size: 12px;
+    color: var(--text-secondary);
+    line-height: 1.5;
+  }
+
+  .callout {
+    margin-top: 14px;
+    padding: 12px 14px;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--accent-border);
+    background: var(--accent-soft);
+    font-size: 13px;
+    color: var(--text-primary);
+  }
+
+  footer {
+    border-top: 1px solid var(--border-subtle);
+    padding-top: 18px;
+    color: var(--text-muted);
+    font-size: 12px;
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  @media (max-width: 980px) {
+    .principles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .grid-2 { grid-template-columns: 1fr; }
+    .state-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .inspector { grid-template-columns: 1fr; }
+    .tree-row { grid-template-columns: 1fr; gap: 2px; padding-left: 20px; }
+  }
+  @media (max-width: 600px) {
+    .principles { grid-template-columns: 1fr; }
+    .state-grid { grid-template-columns: 1fr; }
+    .topbar-inner { padding: 0 14px; }
+    .wrap { padding: 18px 14px 48px; }
+    .commit-pill { display: none; }
+  }
+</style>
+</head>
+<body>
+<svg aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M1,1.5 L8.5,5 L1,8.5 z" fill="var(--text-muted)"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M1,1.5 L8.5,5 L1,8.5 z" fill="var(--accent)"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M1,1.5 L8.5,5 L1,8.5 z" fill="var(--ok)"/>
+    </marker>
+    <marker id="arr-purple" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M1,1.5 L8.5,5 L1,8.5 z" fill="var(--purple)"/>
+    </marker>
+  </defs>
+</svg>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <span class="brand-dot"></span>
+      <span>Roami Swarm 架构图解</span>
+      <span class="commit-pill">origin/main @ cfb5e558</span>
+    </div>
+    <nav class="nav-links" aria-label="章节导航">
+      <a href="#arch">01 总体架构</a>
+      <a href="#org">02 智能体组织</a>
+      <a href="#comm">03 通信机制</a>
+      <a href="#tree">04 目录结构</a>
+    </nav>
+    <button type="button" class="theme-btn" id="themeToggle" aria-label="切换明暗主题">切换浅色</button>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="hero">
+    <div class="eyebrow">ARCHITECTURE &amp; DIRECTORY OVERVIEW · DOCS/DESIGN/20261215-SWARM-MINIMAL-CHAT</div>
+    <h1>Roami Swarm：轻薄 IM 群聊中间件 + 高度自主常驻智能体</h1>
+    <p>
+      一句话理解整套设计：<strong>Swarm 不再做重型双层状态编排，而是退回成「收发消息 + 唤醒调度」的轻薄群聊中间件</strong>。
+      每个智能体以常驻会话方式挂载进群聊（外部 CLI 走统一 <code>roami-term</code> PTY 宿主，内置智能体走原生 API 分叉），
+      通过本机 Unix Socket 零登录发现自己身份，使用 <code>roami swarm inbox</code> 与 <code>roami swarm say</code> 像真人群成员一样自由协作。
+    </p>
+    <div class="principles">
+      <div class="principle-card">
+        <div class="k"><span class="dot" style="background:var(--accent)"></span>0ms 极速消息总线</div>
+        <div class="v">HTTP POST 单事务写库并立即向内存 SSE 推送 <code>swarm.message</code>，唤醒完全异步化，前端乐观上屏。</div>
+      </div>
+      <div class="principle-card">
+        <div class="k"><span class="dot" style="background:var(--ok)"></span>双引擎清晰分叉</div>
+        <div class="v">6 大 CLI（Claude/Codex/AGY/MCode/OpenCode/Pi）统一走 <code>ResidentTUIAdapter + roami-term</code>；内置走原生 API。</div>
+      </div>
+      <div class="principle-card">
+        <div class="k"><span class="dot" style="background:var(--purple)"></span>Unix Socket 零登录</div>
+        <div class="v">受管终端凭内核 Peer PID + <code>ROAMI_PANE</code> 自动换取成员短凭证，无需人工 Web Token。</div>
+      </div>
+      <div class="principle-card">
+        <div class="k"><span class="dot" style="background:var(--warn)"></span>成员解绑与热切换</div>
+        <div class="v">不强绑 <code>work_id</code>，4 态 <code>chatState</code>；热切模型/跨引擎重建不丢历史，一键移出不留僵尸终端。</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================== 01 总体架构 ===================== -->
+  <section class="block" id="arch">
+    <div class="sec-head">
+      <div>
+        <h2><span class="sec-num">01</span>总体分层架构图</h2>
+        <p class="sec-desc">从前端 Web / CLI 到 Go 统一网关、Python Swarm 中间件、双执行引擎分叉，再到 <code>roami-term</code> 原生 PTY 宿主。点击图中任意层查看对应源码与职责。</p>
+      </div>
+    </div>
+
+    <div class="diagram-card">
+      <div class="diagram-toolbar">
+        <span class="diagram-title">Roami Swarm 5-Layer System Architecture</span>
+        <span class="diagram-hint">点击任意蓝色/绿色/紫色模块可切换下方模块详情</span>
+      </div>
+      <div class="diagram-canvas">
+        <svg viewBox="0 0 1160 660" width="1160" height="660" role="img" aria-label="Roami Swarm 五层架构图">
+          <!-- Layer rail labels -->
+          <g font-family="var(--mono)" font-size="11" fill="var(--text-muted)">
+            <text x="16" y="42">L1 接入展现</text>
+            <text x="16" y="154">L2 Go 宿主</text>
+            <text x="16" y="290">L3 群聊中间件</text>
+            <text x="16" y="444">L4 执行分叉</text>
+            <text x="16" y="592">L5 底层宿主</text>
+          </g>
+
+          <!-- Subtle horizontal layer dividers -->
+          <g stroke="var(--border-subtle)" stroke-dasharray="4 4" stroke-width="1">
+            <line x1="112" y1="104" x2="1144" y2="104"/>
+            <line x1="112" y1="224" x2="1144" y2="224"/>
+            <line x1="112" y1="378" x2="1144" y2="378"/>
+            <line x1="112" y1="532" x2="1144" y2="532"/>
+          </g>
+
+          <!-- L1: Web UI -->
+          <g class="layer-node selected" data-layer="frontend">
+            <rect class="node-bg" x="122" y="16" width="520" height="74" rx="8" fill="var(--accent-soft)" stroke="var(--accent-border)" stroke-width="1.5"/>
+            <text x="142" y="40" font-size="14" font-weight="600" fill="var(--text-primary)">Web UI（桌面两栏+右抽屉 / 手机 MobileSubPage）</text>
+            <text x="142" y="60" font-size="12" fill="var(--text-secondary)">frontend/src/components/swarm/ · ManagedSwarm · SwarmGroupChat · SwarmConversations</text>
+            <text x="142" y="78" font-size="11.5" fill="var(--accent)">0ms 乐观发送 · 句中 @ / @所有人补全 · 引用回复 · SSE 增量消息渲染</text>
+          </g>
+
+          <!-- L1: CLI -->
+          <g class="layer-node" data-layer="cli">
+            <rect class="node-bg" x="666" y="16" width="474" height="74" rx="8" fill="var(--cyan-soft)" stroke="var(--cyan-border)" stroke-width="1.5"/>
+            <text x="686" y="40" font-size="14" font-weight="600" fill="var(--text-primary)">Go CLI（人 &amp; 受管智能体共用命令行）</text>
+            <text x="686" y="60" font-size="12" fill="var(--text-secondary)">internal/cli/swarm/ · roami swarm inbox / say / chat / wake / snapshot</text>
+            <text x="686" y="78" font-size="11.5" fill="var(--cyan)">受管终端内自动经本机 Unix Socket 发现成员身份，免登录读写群聊</text>
+          </g>
+
+          <!-- L2: Go Host Server + Model Gateway -->
+          <g class="layer-node" data-layer="go-server">
+            <rect class="node-bg" x="122" y="122" width="628" height="86" rx="8" fill="var(--bg-elevated)" stroke="var(--border-strong)" stroke-width="1.5"/>
+            <text x="142" y="146" font-size="14" font-weight="600" fill="var(--text-primary)">Go 统一入口宿主（cmd/roami · systemd roami.service）</text>
+            <text x="142" y="166" font-size="12" fill="var(--text-secondary)">HTTPS / Web UI 静态托管 · agentproxy 反向代理 · SSE 长连接透传 · 托管拉起并监督 roami-agent 子进程</text>
+            <text x="142" y="186" font-size="11.5" fill="var(--text-muted)">internal/server/ · agent-runtime.go · agentproxy/ · native-sessions.go</text>
+          </g>
+
+          <g class="layer-node" data-layer="gateway">
+            <rect class="node-bg" x="774" y="122" width="366" height="86" rx="8" fill="var(--warn-soft)" stroke="var(--warn-border)" stroke-width="1.5"/>
+            <text x="794" y="146" font-size="14" font-weight="600" fill="var(--text-primary)">Model Gateway（统一模型网关）</text>
+            <text x="794" y="166" font-size="12" fill="var(--text-secondary)">模型目录 · 路由转发 · 配额准入与 Token 计费</text>
+            <text x="794" y="186" font-size="11.5" fill="var(--warn)">internal/modelgateway/（准入唯一归属 Go 网关）</text>
+          </g>
+
+          <!-- L3: Python Swarm Middleware -->
+          <g class="layer-node" data-layer="python-middleware">
+            <rect class="node-bg" x="122" y="242" width="738" height="120" rx="8" fill="var(--purple-soft)" stroke="var(--purple-border)" stroke-width="1.5"/>
+            <text x="142" y="266" font-size="14.5" font-weight="600" fill="var(--text-primary)">Python agent-runtime · Swarm 轻薄 IM 群聊中间件</text>
+
+            <rect x="140" y="280" width="222" height="68" rx="6" fill="var(--bg-container)" stroke="var(--purple-border)"/>
+            <text x="152" y="300" font-size="12.5" font-weight="600" fill="var(--text-primary)">HTTP / Unix Socket + SSE</text>
+            <text x="152" y="318" font-size="11" fill="var(--text-secondary)">swarm_routes.py · swarm_stream.py</text>
+            <text x="152" y="335" font-size="11" fill="var(--purple)">swarm_socket_auth (Peer PID 鉴权)</text>
+
+            <rect x="378" y="280" width="222" height="68" rx="6" fill="var(--bg-container)" stroke="var(--purple-border)"/>
+            <text x="390" y="300" font-size="12.5" font-weight="600" fill="var(--text-primary)">消息路由与收件箱唤醒</text>
+            <text x="390" y="318" font-size="11" fill="var(--text-secondary)">swarm_mentions · swarm_inbox</text>
+            <text x="390" y="335" font-size="11" fill="var(--purple)">@多成员 / @所有人 / Main 兜底</text>
+
+            <rect x="616" y="280" width="228" height="68" rx="6" fill="var(--bg-container)" stroke="var(--purple-border)"/>
+            <text x="628" y="300" font-size="12.5" font-weight="600" fill="var(--text-primary)">成员调度与配置热切</text>
+            <text x="628" y="318" font-size="11" fill="var(--text-secondary)">swarm_plans · member_config</text>
+            <text x="628" y="335" font-size="11" fill="var(--purple)">4态 chatState · 一键移出清理</text>
+          </g>
+
+          <!-- L3 Right: SQLite WAL -->
+          <g class="layer-node" data-layer="sqlite">
+            <rect class="node-bg" x="884" y="242" width="256" height="120" rx="8" fill="var(--bg-elevated)" stroke="var(--border-strong)" stroke-width="1.5"/>
+            <text x="904" y="268" font-size="14" font-weight="600" fill="var(--text-primary)">SQLite WAL 状态库</text>
+            <text x="904" y="290" font-size="12" fill="var(--text-secondary)">runtime.db · 4-Worker 读连接池</text>
+            <text x="904" y="310" font-size="12" fill="var(--text-secondary)">PRAGMA busy_timeout=5000</text>
+            <text x="904" y="332" font-size="11.5" fill="var(--text-muted)">swarm_posts · swarm_members</text>
+            <text x="904" y="349" font-size="11.5" fill="var(--text-muted)">swarm_inbox · native_sessions</text>
+          </g>
+
+          <!-- L4 Left Fork: Resident TUI Execution -->
+          <g class="layer-node" data-layer="execution-tui">
+            <rect class="node-bg" x="122" y="396" width="628" height="120" rx="8" fill="var(--ok-soft)" stroke="var(--ok-border)" stroke-width="1.5"/>
+            <text x="142" y="420" font-size="14" font-weight="600" fill="var(--text-primary)">分支 A：统一常驻 TUI 执行层（Go internal/agent/execution）</text>
+            <text x="142" y="440" font-size="12" fill="var(--text-secondary)">ResidentTUIAdapter 统一契约：Start / CheckContinuationInput / Send / Reconcile / Stop</text>
+            <!-- 6 CLI pills -->
+            <g font-family="var(--mono)" font-size="11.5">
+              <rect x="142" y="454" width="90" height="26" rx="5" fill="var(--bg-container)" stroke="var(--ok-border)"/><text x="187" y="471" text-anchor="middle" fill="var(--text-primary)">Claude</text>
+              <rect x="240" y="454" width="84" height="26" rx="5" fill="var(--bg-container)" stroke="var(--ok-border)"/><text x="282" y="471" text-anchor="middle" fill="var(--text-primary)">Codex</text>
+              <rect x="332" y="454" width="114" height="26" rx="5" fill="var(--bg-container)" stroke="var(--ok-border)"/><text x="389" y="471" text-anchor="middle" fill="var(--text-primary)">Antigravity</text>
+              <rect x="454" y="454" width="84" height="26" rx="5" fill="var(--bg-container)" stroke="var(--ok-border)"/><text x="496" y="471" text-anchor="middle" fill="var(--text-primary)">MCode</text>
+              <rect x="546" y="454" width="100" height="26" rx="5" fill="var(--bg-container)" stroke="var(--ok-border)"/><text x="596" y="471" text-anchor="middle" fill="var(--text-primary)">OpenCode</text>
+              <rect x="654" y="454" width="76" height="26" rx="5" fill="var(--bg-container)" stroke="var(--ok-border)"/><text x="692" y="471" text-anchor="middle" fill="var(--text-primary)">Pi</text>
+            </g>
+            <text x="142" y="502" font-size="11.5" fill="var(--ok)">SGR 样式解析区分幽灵提示 + 老宿主 detached 兜底 · Stop Hook &amp; Transcript Tail 回执</text>
+          </g>
+
+          <!-- L4 Right Fork: Native API Execution -->
+          <g class="layer-node" data-layer="execution-api">
+            <rect class="node-bg" x="774" y="396" width="366" height="120" rx="8" fill="var(--accent-soft)" stroke="var(--accent-border)" stroke-width="1.5"/>
+            <text x="794" y="420" font-size="14" font-weight="600" fill="var(--text-primary)">分支 B：内置原生 API 路径</text>
+            <text x="794" y="442" font-size="12" fill="var(--text-secondary)">providers/native_conversation.py</text>
+            <text x="794" y="460" font-size="12" fill="var(--text-secondary)">local_gateway.py · chat_completions.py</text>
+            <text x="794" y="482" font-size="11.5" fill="var(--accent)">无 PTY 开销 · 直连 Model Gateway</text>
+            <text x="794" y="501" font-size="11.5" fill="var(--accent)">内置工具调用 · 用户轮次重试设硬上限</text>
+          </g>
+
+          <!-- L5: roami-term Native PTY Host -->
+          <g class="layer-node" data-layer="roami-term">
+            <rect class="node-bg" x="122" y="550" width="628" height="92" rx="8" fill="var(--bg-elevated)" stroke="var(--ok-border)" stroke-width="1.5"/>
+            <text x="142" y="576" font-size="14" font-weight="600" fill="var(--text-primary)">roami-term 原生 PTY 终端宿主（cmd/roami-term · 独立守护进程）</text>
+            <text x="142" y="597" font-size="12" fill="var(--text-secondary)">internal/session/host/ (host · pane · vt · coorddb) + internal/session/ipc/ (Unix IPC 协议)</text>
+            <text x="142" y="618" font-size="11.5" fill="var(--ok)">VT 虚拟终端引擎 · CaptureStyledText 样式抓屏 · 热升级排空（Draining）不断旧会话 · 1 成员 = 1 独立 Pane</text>
+          </g>
+
+          <!-- L5 Right: Upstream LLMs -->
+          <g class="layer-node" data-layer="gateway">
+            <rect class="node-bg" x="774" y="550" width="366" height="92" rx="8" fill="var(--bg-elevated)" stroke="var(--warn-border)" stroke-width="1.5"/>
+            <text x="794" y="576" font-size="14" font-weight="600" fill="var(--text-primary)">上游模型源 &amp; 外部工具</text>
+            <text x="794" y="597" font-size="12" fill="var(--text-secondary)">Anthropic / OpenAI / Gemini / MiniMax / 本地 vLLM</text>
+            <text x="794" y="618" font-size="11.5" fill="var(--warn)">CLI 成员与内置成员统一经由 Model Gateway 获取模型与路由</text>
+          </g>
+
+          <!-- Connectors -->
+          <!-- Web -> Go Server -->
+          <path d="M360,90 L360,120" stroke="var(--accent)" stroke-width="1.7" fill="none" marker-end="url(#arr-blue)" marker-start="url(#arr-blue)"/>
+          <text x="370" y="110" font-size="11" fill="var(--accent)">HTTPS + SSE</text>
+
+          <!-- CLI -> Python Middleware (Unix Socket direct) -->
+          <path d="M845,90 L845,112 L758,112 L758,240" stroke="var(--cyan)" stroke-width="1.7" stroke-dasharray="5 3" fill="none" marker-end="url(#arr)"/>
+          <text x="766" y="218" font-size="11" fill="var(--cyan)">Unix Socket (Peer PID)</text>
+
+          <!-- Go Server -> Python Middleware -->
+          <path d="M430,208 L430,240" stroke="var(--purple)" stroke-width="1.7" fill="none" marker-end="url(#arr-purple)" marker-start="url(#arr-purple)"/>
+          <text x="440" y="230" font-size="11" fill="var(--purple)">HTTP/UDS 代理</text>
+
+          <!-- Python Middleware <-> SQLite -->
+          <path d="M860,302 L882,302" stroke="var(--text-muted)" stroke-width="1.7" fill="none" marker-end="url(#arr)" marker-start="url(#arr)"/>
+
+          <!-- Python Middleware -> TUI Fork -->
+          <path d="M400,362 L400,394" stroke="var(--ok)" stroke-width="1.7" fill="none" marker-end="url(#arr-green)"/>
+          <text x="410" y="384" font-size="11" fill="var(--ok)">roami agent-exec (JSON)</text>
+
+          <!-- Python Middleware -> API Fork -->
+          <path d="M790,362 L850,394" stroke="var(--accent)" stroke-width="1.7" fill="none" marker-end="url(#arr-blue)"/>
+          <text x="832" y="384" font-size="11" fill="var(--accent)">Native Turn</text>
+
+          <!-- TUI Fork -> roami-term -->
+          <path d="M430,516 L430,548" stroke="var(--ok)" stroke-width="1.7" fill="none" marker-end="url(#arr-green)" marker-start="url(#arr-green)"/>
+          <text x="440" y="538" font-size="11" fill="var(--ok)">IPC / PTY 控制与抓屏</text>
+
+          <!-- API Fork -> Gateway / Upstreams -->
+          <path d="M956,516 L956,548" stroke="var(--warn)" stroke-width="1.7" fill="none" marker-end="url(#arr)"/>
+          <path d="M1100,396 L1100,210" stroke="var(--warn)" stroke-width="1.4" stroke-dasharray="4 3" fill="none" marker-end="url(#arr)"/>
+          <text x="1028" y="384" font-size="10.5" fill="var(--warn)">Gateway</text>
+        </svg>
+      </div>
+      <div class="inspector" id="layerInspector">
+        <div>
+          <div class="inspector-title" id="inspTitle">Web UI 展现层</div>
+          <div class="inspector-tag" id="inspTag">L1 · frontend/src/components/swarm/</div>
+        </div>
+        <div>
+          <div class="inspector-body" id="inspBody">
+            桌面采用「240px 左栏 + 100% 弹性中栏 + 默认 0px 按需右抽屉」，手机采用全屏 MobileSubPage。发送消息先 0ms 乐观插入消息流，并订阅后端 <code>swarm.message</code> 增量 SSE 事件，避免全量快照阻塞输入。
+          </div>
+          <div class="inspector-files" id="inspFiles">
+            <code>ManagedSwarm.tsx</code>
+            <code>SwarmConversations.tsx</code>
+            <code>SwarmGroupChat.tsx</code>
+            <code>useSwarmSnapshot.ts</code>
+            <code>swarm-chat-model.ts</code>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== 02 智能体如何组织 ===================== -->
+  <section class="block" id="org">
+    <div class="sec-head">
+      <div>
+        <h2><span class="sec-num">02</span>智能体如何组织</h2>
+        <p class="sec-desc">Swarm Room 内角色平等、成员与常驻会话直连、统一的 4 态生命周期，以及「常驻 TUI」与「内置 API」在执行层的清晰分叉。</p>
+      </div>
+    </div>
+
+    <div class="diagram-card">
+      <div class="diagram-toolbar">
+        <span class="diagram-title">Swarm Room 组织拓扑 &amp; 4 态生命周期</span>
+        <span class="diagram-hint">Main 兜底协调 · 成员各自独立常驻会话 · 热切不丢历史</span>
+      </div>
+      <div class="diagram-canvas">
+        <svg viewBox="0 0 1160 360" width="1160" height="360" role="img" aria-label="Swarm 组织拓扑图">
+          <!-- Room Container -->
+          <rect x="16" y="14" width="668" height="332" rx="10" fill="var(--bg-surface)" stroke="var(--border-strong)" stroke-width="1.5"/>
+          <text x="34" y="42" font-size="14" font-weight="600" fill="var(--text-primary)">Swarm Room（项目群组，如「Roami 宣传」）</text>
+          <text x="34" y="61" font-size="12" fill="var(--text-secondary)">共享：# 群聊频道 · 共享工作区目录 · 产出物清单 · 定时节拍（可选）· autoWakePaused 开关</text>
+
+          <!-- Shared Bus -->
+          <rect x="34" y="78" width="632" height="44" rx="6" fill="var(--purple-soft)" stroke="var(--purple-border)"/>
+          <text x="50" y="105" font-size="13" font-weight="600" fill="var(--purple)"># 群聊消息总线（swarm_posts）+ 成员收件箱（swarm_inbox）</text>
+          <text x="488" y="105" font-size="11.5" fill="var(--text-secondary)">私聊 audience="member" 独立隔离</text>
+
+          <!-- Main Member -->
+          <rect x="34" y="152" width="194" height="176" rx="8" fill="var(--accent-soft)" stroke="var(--accent-border)" stroke-width="1.5"/>
+          <circle cx="52" cy="174" r="5" fill="var(--ok)"/>
+          <text x="64" y="178" font-size="13.5" font-weight="600" fill="var(--text-primary)">Main（主控成员）</text>
+          <text x="48" y="200" font-size="11.5" fill="var(--accent)">未 @任何人 时默认路由目标</text>
+          <text x="48" y="220" font-size="11.5" fill="var(--text-secondary)">· 负责目标拆解与群内调度</text>
+          <text x="48" y="238" font-size="11.5" fill="var(--text-secondary)">· 可配置任意引擎与模型</text>
+          <text x="48" y="256" font-size="11.5" fill="var(--text-secondary)">· 拥有独立常驻会话/Pane</text>
+          <rect x="48" y="274" width="166" height="40" rx="5" fill="var(--bg-container)" stroke="var(--border-subtle)"/>
+          <text x="58" y="291" font-size="11" font-family="var(--mono)" fill="var(--text-primary)">executor: claude</text>
+          <text x="58" y="306" font-size="11" font-family="var(--mono)" fill="var(--text-muted)">pane: exec-31a165...</text>
+
+          <!-- Member 1 -->
+          <rect x="246" y="152" width="202" height="176" rx="8" fill="var(--ok-soft)" stroke="var(--ok-border)" stroke-width="1.5"/>
+          <circle cx="264" cy="174" r="5" fill="var(--accent)"/>
+          <text x="276" y="178" font-size="13.5" font-weight="600" fill="var(--text-primary)">常驻成员 A（如 X维护）</text>
+          <text x="260" y="200" font-size="11.5" fill="var(--ok)">chatState: working</text>
+          <text x="260" y="220" font-size="11.5" fill="var(--text-secondary)">· 独立 duty / 角色提示词</text>
+          <text x="260" y="238" font-size="11.5" fill="var(--text-secondary)">· 被 @ 或私聊立即唤醒</text>
+          <text x="260" y="256" font-size="11.5" fill="var(--text-secondary)">· 自主调用 inbox / say</text>
+          <rect x="260" y="274" width="174" height="40" rx="5" fill="var(--bg-container)" stroke="var(--border-subtle)"/>
+          <text x="270" y="291" font-size="11" font-family="var(--mono)" fill="var(--text-primary)">executor: codex / agy</text>
+          <text x="270" y="306" font-size="11" font-family="var(--mono)" fill="var(--text-muted)">roami-term 独立 PTY</text>
+
+          <!-- Member 2 -->
+          <rect x="466" y="152" width="200" height="176" rx="8" fill="var(--bg-elevated)" stroke="var(--border-strong)" stroke-width="1.5"/>
+          <circle cx="484" cy="174" r="5" fill="var(--text-muted)"/>
+          <text x="496" y="178" font-size="13.5" font-weight="600" fill="var(--text-primary)">常驻成员 B（内置/按需）</text>
+          <text x="480" y="200" font-size="11.5" fill="var(--text-secondary)">chatState: offline / idle</text>
+          <text x="480" y="220" font-size="11.5" fill="var(--text-secondary)">· 无需预先绑定 work_id</text>
+          <text x="480" y="238" font-size="11.5" fill="var(--text-secondary)">· 收到消息自动拉起会话</text>
+          <text x="480" y="256" font-size="11.5" fill="var(--text-secondary)">· 跨引擎切换平滑升代</text>
+          <rect x="480" y="274" width="172" height="40" rx="5" fill="var(--bg-container)" stroke="var(--border-subtle)"/>
+          <text x="490" y="291" font-size="11" font-family="var(--mono)" fill="var(--text-primary)">executor: native / pi</text>
+          <text x="490" y="306" font-size="11" font-family="var(--mono)" fill="var(--text-muted)">API 直连 或 PTY 宿主</text>
+
+          <!-- Arrows between bus and members -->
+          <line x1="131" y1="122" x2="131" y2="150" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arr-blue)" marker-start="url(#arr-blue)"/>
+          <line x1="347" y1="122" x2="347" y2="150" stroke="var(--ok)" stroke-width="1.6" marker-end="url(#arr-green)" marker-start="url(#arr-green)"/>
+          <line x1="566" y1="122" x2="566" y2="150" stroke="var(--text-muted)" stroke-width="1.6" marker-end="url(#arr)" marker-start="url(#arr)"/>
+
+          <!-- Right Side: 4-State Machine SVG -->
+          <rect x="704" y="14" width="440" height="332" rx="10" fill="var(--bg-surface)" stroke="var(--border-strong)" stroke-width="1.5"/>
+          <text x="722" y="42" font-size="14" font-weight="600" fill="var(--text-primary)">成员 4 态 chatState 流转</text>
+          <text x="722" y="61" font-size="12" fill="var(--text-secondary)">收敛旧的多套复杂运行态，前端与 CLI 统一消费</text>
+
+          <!-- offline -->
+          <rect x="730" y="92" width="150" height="58" rx="8" fill="var(--bg-container)" stroke="var(--border-strong)" stroke-width="1.5"/>
+          <circle cx="748" cy="113" r="5" fill="var(--text-muted)"/>
+          <text x="760" y="117" font-size="13" font-weight="600" font-family="var(--mono)" fill="var(--text-primary)">offline</text>
+          <text x="744" y="137" font-size="11" fill="var(--text-secondary)">未启动 / 会话已关闭</text>
+
+          <!-- working -->
+          <rect x="966" y="92" width="154" height="58" rx="8" fill="var(--accent-soft)" stroke="var(--accent-border)" stroke-width="1.5"/>
+          <circle cx="984" cy="113" r="5" fill="var(--accent)"/>
+          <text x="996" y="117" font-size="13" font-weight="600" font-family="var(--mono)" fill="var(--accent)">working</text>
+          <text x="980" y="137" font-size="11" fill="var(--text-secondary)">正在处理消息或执行</text>
+
+          <!-- idle -->
+          <rect x="966" y="218" width="154" height="58" rx="8" fill="var(--ok-soft)" stroke="var(--ok-border)" stroke-width="1.5"/>
+          <circle cx="984" cy="239" r="5" fill="var(--ok)"/>
+          <text x="996" y="243" font-size="13" font-weight="600" font-family="var(--mono)" fill="var(--ok)">idle</text>
+          <text x="980" y="263" font-size="11" fill="var(--text-secondary)">常驻就绪，随时待命</text>
+
+          <!-- retired -->
+          <rect x="730" y="218" width="150" height="58" rx="8" fill="var(--danger-soft)" stroke="var(--danger-border)" stroke-width="1.5"/>
+          <circle cx="748" cy="239" r="5" fill="var(--danger)"/>
+          <text x="760" y="243" font-size="13" font-weight="600" font-family="var(--mono)" fill="var(--danger)">retired</text>
+          <text x="744" y="263" font-size="11" fill="var(--text-secondary)">已移出（关闭旧 Pane）</text>
+
+          <!-- Transitions -->
+          <path d="M880,115 L964,115" stroke="var(--accent)" stroke-width="1.5" fill="none" marker-end="url(#arr-blue)"/>
+          <text x="922" y="106" text-anchor="middle" font-size="10.5" fill="var(--accent)">@提及/私聊自动拉起</text>
+
+          <path d="M1065,150 L1065,216" stroke="var(--ok)" stroke-width="1.5" fill="none" marker-end="url(#arr-green)"/>
+          <text x="1073" y="187" font-size="10.5" fill="var(--ok)">轮次完成</text>
+
+          <path d="M1020,218 L1020,152" stroke="var(--accent)" stroke-width="1.5" fill="none" marker-end="url(#arr-blue)"/>
+          <text x="962" y="187" font-size="10.5" fill="var(--accent)">新消息唤醒</text>
+
+          <path d="M966,247 L882,247" stroke="var(--danger)" stroke-width="1.5" stroke-dasharray="4 3" fill="none" marker-end="url(#arr)"/>
+          <text x="924" y="238" text-anchor="middle" font-size="10.5" fill="var(--danger)">一键移出</text>
+
+          <path d="M805,150 L805,216" stroke="var(--danger)" stroke-width="1.4" stroke-dasharray="4 3" fill="none" marker-end="url(#arr)"/>
+          <text x="748" y="187" font-size="10.5" fill="var(--text-muted)">移出/停用</text>
+
+          <text x="722" y="318" font-size="11.5" fill="var(--text-muted)">补充：热切跨引擎会递增 execution_generation，异步调度 task.close_session 关闭旧会话，</text>
+          <text x="722" y="335" font-size="11.5" fill="var(--text-muted)">群聊与私聊查询已改为 LEFT JOIN，完整保留跨引擎切换后的全部历史消息。</text>
+        </svg>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="panel">
+        <h3>执行引擎分叉：常驻 TUI vs 内置原生 API</h3>
+        <p>所有智能体在 Swarm 层使用完全一致的成员模型与收件箱协议，只在 <strong>L4 执行层</strong> 分成两条路径：</p>
+        <table class="spec">
+          <thead>
+            <tr>
+              <th>维度</th>
+              <th>分支 A：常驻 TUI（6 大 CLI）</th>
+              <th>分支 B：内置原生 API</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>代表引擎</strong></td>
+              <td><code>claude</code> / <code>codex</code> / <code>antigravity</code> / <code>mcode</code> / <code>opencode</code> / <code>pi</code></td>
+              <td><code>native</code>（Roami 内置智能体）</td>
+            </tr>
+            <tr>
+              <td><strong>核心抽象</strong></td>
+              <td>Go <code>ResidentTUIAdapter</code> + <code>internal/agents/*</code></td>
+              <td>Python <code>native_conversation.py</code> + <code>local_gateway.py</code></td>
+            </tr>
+            <tr>
+              <td><strong>承载介质</strong></td>
+              <td><code>roami-term</code> 独立 PTY Pane（带 VT 状态）</td>
+              <td>无 PTY，纯 HTTP/SSE 请求 Model Gateway</td>
+            </tr>
+            <tr>
+              <td><strong>状态判断</strong></td>
+              <td><code>CaptureStyledText</code> SGR 解析 + Stop Hook + Transcript Tail</td>
+              <td>请求周期直接返回 + 工具调用回执</td>
+            </tr>
+            <tr>
+              <td><strong>适用场景</strong></td>
+              <td>强编码、本地工具链、长期常驻项目上下文</td>
+              <td>轻量协调、低内存开销、纯 API 推理与工具调用</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="panel">
+        <h3>热配置与成员生命周期治理</h3>
+        <p>围绕「不卡用户、不丢记录、不留僵尸」三条底线收口：</p>
+        <table class="spec">
+          <thead>
+            <tr>
+              <th>操作</th>
+              <th>后端实际行为</th>
+              <th>实现文件</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>添加新成员</strong></td>
+              <td>写库即出现在左栏（初始 <code>offline</code>），不强制先起终端；首次 <code>@</code> 或私聊时按需拉起。</td>
+              <td><code>dispatch/swarm_member_lifecycle.py</code></td>
+            </tr>
+            <tr>
+              <td><strong>同引擎热换模型</strong></td>
+              <td>无需暂停团队，原地更新 <code>model</code> 配置，下次唤醒即时生效。</td>
+              <td><code>dispatch/swarm_member_config.py</code></td>
+            </tr>
+            <tr>
+              <td><strong>跨引擎热切换</strong></td>
+              <td>例如 Claude → Codex：递增 <code>execution_generation</code>，异步调度 <code>task.close_session</code> 关闭旧 Pane，聊天历史完整留存。</td>
+              <td><code>dispatch/swarm_provider_generations.py</code></td>
+            </tr>
+            <tr>
+              <td><strong>一键移出成员</strong></td>
+              <td>无需二次弹窗确认；无论空闲/运行/未启动，统一解除委派、取消待发 steer 并关闭专属常驻会话。</td>
+              <td><code>dispatch/swarm_member_lifecycle.py</code></td>
+            </tr>
+            <tr>
+              <td><strong>宿主热升级</strong></td>
+              <td>新 <code>roami-term</code> 启动后接管新会话，老宿主进入 <code>Draining</code> 排空直至旧会话自然结束，零中断。</td>
+              <td><code>internal/session/ipc/host_retirement.go</code></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== 03 智能体如何通信 ===================== -->
+  <section class="block" id="comm">
+    <div class="sec-head">
+      <div>
+        <h2><span class="sec-num">03</span>智能体如何通信</h2>
+        <p class="sec-desc">三条核心通信闭环：人发消息如何 0ms 上屏并唤醒成员、智能体如何零登录读写群聊与 <code>@队友</code>、以及常驻 TUI 投递防卡死机制。</p>
+      </div>
+      <div class="tabs" role="tablist" aria-label="通信链路切换">
+        <button type="button" class="tab-btn active" data-tab="flow-human">链路 A：人 → 群聊 / 私聊</button>
+        <button type="button" class="tab-btn" data-tab="flow-agent">链路 B：智能体 ↔ 群聊 &amp; @队友</button>
+        <button type="button" class="tab-btn" data-tab="flow-tui">链路 C：常驻 TUI 投递与自愈</button>
+      </div>
+    </div>
+
+    <div class="diagram-card">
+      <!-- Flow A -->
+      <div class="tab-panel active" id="flow-human">
+        <div class="diagram-toolbar">
+          <span class="diagram-title">链路 A：人类发送消息 → 0ms SSE 增量广播 → 异步收件箱唤醒成员</span>
+          <span class="badge b-blue">POST /v1/swarms/{id}/messages</span>
+        </div>
+        <div class="diagram-canvas">
+          <svg viewBox="0 0 1140 390" width="1140" height="390" role="img" aria-label="人到群聊消息时序图">
+            <!-- Lifelines -->
+            <g font-size="12.5" font-weight="600" text-anchor="middle" fill="var(--text-primary)">
+              <rect x="24" y="14" width="150" height="38" rx="6" fill="var(--accent-soft)" stroke="var(--accent-border)"/><text x="99" y="38">Web UI / CLI</text>
+              <rect x="246" y="14" width="176" height="38" rx="6" fill="var(--purple-soft)" stroke="var(--purple-border)"/><text x="334" y="38">swarm_routes + plans</text>
+              <rect x="494" y="14" width="156" height="38" rx="6" fill="var(--bg-elevated)" stroke="var(--border-strong)"/><text x="572" y="38">SQLite WAL</text>
+              <rect x="720" y="14" width="166" height="38" rx="6" fill="var(--cyan-soft)" stroke="var(--cyan-border)"/><text x="803" y="38">swarm_stream (SSE)</text>
+              <rect x="954" y="14" width="164" height="38" rx="6" fill="var(--ok-soft)" stroke="var(--ok-border)"/><text x="1036" y="38">异步 Worker / Agent</text>
+            </g>
+            <g stroke="var(--border-subtle)" stroke-dasharray="4 4">
+              <line x1="99" y1="52" x2="99" y2="372"/>
+              <line x1="334" y1="52" x2="334" y2="372"/>
+              <line x1="572" y1="52" x2="572" y2="372"/>
+              <line x1="803" y1="52" x2="803" y2="372"/>
+              <line x1="1036" y1="52" x2="1036" y2="372"/>
+            </g>
+
+            <!-- Step 1 -->
+            <rect x="34" y="66" width="130" height="26" rx="4" fill="var(--accent-soft)" stroke="var(--accent-border)"/>
+            <text x="99" y="83" text-anchor="middle" font-size="11.5" fill="var(--accent)">0ms 乐观渲染上屏</text>
+
+            <!-- Step 2 -->
+            <line x1="99" y1="112" x2="332" y2="112" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arr-blue)"/>
+            <text x="215" y="105" text-anchor="middle" font-size="11.5" fill="var(--text-primary)">1. POST /messages (body, replyTo, audience)</text>
+
+            <!-- Step 3 -->
+            <line x1="334" y1="150" x2="570" y2="150" stroke="var(--purple)" stroke-width="1.6" marker-end="url(#arr-purple)"/>
+            <text x="452" y="142" text-anchor="middle" font-size="11.5" fill="var(--text-primary)">2. 单事务落库：swarm_posts + 路由解析(mentions) + 写 swarm_inbox</text>
+
+            <!-- Step 4 -->
+            <line x1="334" y1="194" x2="801" y2="194" stroke="var(--cyan)" stroke-width="1.6" marker-end="url(#arr)"/>
+            <text x="568" y="186" text-anchor="middle" font-size="11.5" fill="var(--cyan)">3. publish_message({swarmId, sequence, post}) 立即推入内存队列</text>
+
+            <!-- Step 5 -->
+            <line x1="803" y1="228" x2="101" y2="228" stroke="var(--cyan)" stroke-width="1.6" stroke-dasharray="5 3" marker-end="url(#arr)"/>
+            <text x="452" y="220" text-anchor="middle" font-size="11.5" fill="var(--cyan)">4. SSE 下发 event: swarm.message（不阻塞快照重算，多端同步）</text>
+
+            <!-- Step 6 -->
+            <line x1="334" y1="266" x2="101" y2="266" stroke="var(--text-muted)" stroke-width="1.4" stroke-dasharray="3 3" marker-end="url(#arr)"/>
+            <text x="215" y="258" text-anchor="middle" font-size="11.5" fill="var(--text-secondary)">5. HTTP 200 极速返回（不等待终端拉起）</text>
+
+            <!-- Step 7 -->
+            <line x1="334" y1="306" x2="1034" y2="306" stroke="var(--ok)" stroke-width="1.6" marker-end="url(#arr-green)"/>
+            <text x="684" y="298" text-anchor="middle" font-size="11.5" fill="var(--ok)">6. 异步事件 swarm.advance → 唤醒目标成员（离线自动建会话，在线直接注入）</text>
+
+            <!-- Step 8 -->
+            <line x1="1036" y1="348" x2="336" y2="348" stroke="var(--ok)" stroke-width="1.6" marker-end="url(#arr-green)"/>
+            <text x="684" y="340" text-anchor="middle" font-size="11.5" fill="var(--text-primary)">7. 成员产出回复（经 Stop Hook 或 roami swarm say）→ 再次触发 SSE 实时推送</text>
+          </svg>
+        </div>
+      </div>
+
+      <!-- Flow B -->
+      <div class="tab-panel" id="flow-agent">
+        <div class="diagram-toolbar">
+          <span class="diagram-title">链路 B：常驻智能体零登录自发现 + 读收件箱 + 发言并 @队友 协同接力</span>
+          <span class="badge b-purple">Unix Socket · SO_PEERCRED + ROAMI_PANE</span>
+        </div>
+        <div class="diagram-canvas">
+          <svg viewBox="0 0 1140 385" width="1140" height="385" role="img" aria-label="智能体零登录群聊通信时序图">
+            <g font-size="12.5" font-weight="600" text-anchor="middle" fill="var(--text-primary)">
+              <rect x="24" y="14" width="174" height="38" rx="6" fill="var(--ok-soft)" stroke="var(--ok-border)"/><text x="111" y="38">受管终端内 Agent A</text>
+              <rect x="266" y="14" width="166" height="38" rx="6" fill="var(--cyan-soft)" stroke="var(--cyan-border)"/><text x="349" y="38">roami swarm CLI</text>
+              <rect x="502" y="14" width="194" height="38" rx="6" fill="var(--purple-soft)" stroke="var(--purple-border)"/><text x="599" y="38">swarm_socket_auth</text>
+              <rect x="766" y="14" width="154" height="38" rx="6" fill="var(--bg-elevated)" stroke="var(--border-strong)"/><text x="843" y="38">swarm_routes</text>
+              <rect x="978" y="14" width="142" height="38" rx="6" fill="var(--accent-soft)" stroke="var(--accent-border)"/><text x="1049" y="38">被 @ 队友 Agent B</text>
+            </g>
+            <g stroke="var(--border-subtle)" stroke-dasharray="4 4">
+              <line x1="111" y1="52" x2="111" y2="366"/>
+              <line x1="349" y1="52" x2="349" y2="366"/>
+              <line x1="599" y1="52" x2="599" y2="366"/>
+              <line x1="843" y1="52" x2="843" y2="366"/>
+              <line x1="1049" y1="52" x2="1049" y2="366"/>
+            </g>
+
+            <line x1="111" y1="90" x2="347" y2="90" stroke="var(--ok)" stroke-width="1.6" marker-end="url(#arr-green)"/>
+            <text x="229" y="82" text-anchor="middle" font-size="11.5" fill="var(--text-primary)">1. 执行 roami swarm inbox</text>
+
+            <line x1="349" y1="130" x2="597" y2="130" stroke="var(--purple)" stroke-width="1.6" marker-end="url(#arr-purple)"/>
+            <text x="473" y="122" text-anchor="middle" font-size="11.5" fill="var(--purple)">2. UDS POST /v1/swarms/member-session (带 ROAMI_PANE)</text>
+
+            <rect x="514" y="144" width="170" height="34" rx="5" fill="var(--purple-soft)" stroke="var(--purple-border)"/>
+            <text x="599" y="160" text-anchor="middle" font-size="11" fill="var(--text-primary)">内核 SO_PEERCRED 校验 PID</text>
+            <text x="599" y="173" text-anchor="middle" font-size="10.5" fill="var(--purple)">反查所属 swarmId &amp; memberId</text>
+
+            <line x1="599" y1="196" x2="351" y2="196" stroke="var(--purple)" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arr-purple)"/>
+            <text x="475" y="189" text-anchor="middle" font-size="11.5" fill="var(--text-secondary)">3. 签发短期成员凭证（零人工登录态，防角色伪造）</text>
+
+            <line x1="349" y1="234" x2="841" y2="234" stroke="var(--cyan)" stroke-width="1.6" marker-end="url(#arr)"/>
+            <text x="595" y="226" text-anchor="middle" font-size="11.5" fill="var(--cyan)">4. GET /member-inbox 读取未读消息与最近群聊上下文</text>
+
+            <line x1="111" y1="278" x2="347" y2="278" stroke="var(--ok)" stroke-width="1.6" marker-end="url(#arr-green)"/>
+            <text x="229" y="270" text-anchor="middle" font-size="11.5" fill="var(--text-primary)">5. 群聊 say "@审核员..." 或 私信 say --to 审核员 "..."</text>
+
+            <line x1="349" y1="314" x2="841" y2="314" stroke="var(--ok)" stroke-width="1.6" marker-end="url(#arr-green)"/>
+            <text x="595" y="306" text-anchor="middle" font-size="11.5" fill="var(--ok)">6. POST /member-posts（群聊推送 SSE；私信不刷群，仅写收件箱并支持人旁观）</text>
+
+            <line x1="843" y1="350" x2="1047" y2="350" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arr-blue)"/>
+            <text x="945" y="342" text-anchor="middle" font-size="11.5" fill="var(--accent)">7. 自动唤醒 Agent B / Main</text>
+          </svg>
+        </div>
+      </div>
+
+      <!-- Flow C -->
+      <div class="tab-panel" id="flow-tui">
+        <div class="diagram-toolbar">
+          <span class="diagram-title">链路 C：常驻 TUI 终端精准投递与防卡死保障（PR #1417 + #1431 核心修复）</span>
+          <span class="badge b-green">ResidentTUIAdapter · CaptureStyledText</span>
+        </div>
+        <div class="diagram-canvas">
+          <svg viewBox="0 0 1140 340" width="1140" height="340" role="img" aria-label="常驻 TUI 投递判定流程图">
+            <rect x="24" y="44" width="188" height="72" rx="8" fill="var(--purple-soft)" stroke="var(--purple-border)" stroke-width="1.5"/>
+            <text x="118" y="72" text-anchor="middle" font-size="13" font-weight="600" fill="var(--text-primary)">1. 收到唤醒轮次</text>
+            <text x="118" y="92" text-anchor="middle" font-size="11.5" fill="var(--text-secondary)">native_conversation.py</text>
+            <text x="118" y="107" text-anchor="middle" font-size="11" fill="var(--purple)">user 轮次重试设上限</text>
+
+            <line x1="212" y1="80" x2="254" y2="80" stroke="var(--text-muted)" stroke-width="1.6" marker-end="url(#arr)"/>
+
+            <rect x="256" y="32" width="240" height="96" rx="8" fill="var(--ok-soft)" stroke="var(--ok-border)" stroke-width="1.5"/>
+            <text x="376" y="58" text-anchor="middle" font-size="13" font-weight="600" fill="var(--text-primary)">2. 探测终端空闲态</text>
+            <text x="376" y="78" text-anchor="middle" font-size="11.5" fill="var(--text-secondary)">roami-term CaptureStyledText</text>
+            <text x="376" y="96" text-anchor="middle" font-size="11" fill="var(--ok)">解析 ANSI SGR dim（忽略灰色幽灵建议）</text>
+            <text x="376" y="114" text-anchor="middle" font-size="11" fill="var(--warn)">无样式老宿主 + attached==0 → 兜底放行</text>
+
+            <line x1="496" y1="80" x2="544" y2="80" stroke="var(--ok)" stroke-width="1.6" marker-end="url(#arr-green)"/>
+            <text x="520" y="70" text-anchor="middle" font-size="10.5" fill="var(--ok)">就绪</text>
+
+            <rect x="546" y="44" width="234" height="72" rx="8" fill="var(--accent-soft)" stroke="var(--accent-border)" stroke-width="1.5"/>
+            <text x="663" y="72" text-anchor="middle" font-size="13" font-weight="600" fill="var(--text-primary)">3. Bracketed Paste 注入</text>
+            <text x="663" y="92" text-anchor="middle" font-size="11.5" fill="var(--text-secondary)">typed submission API</text>
+            <text x="663" y="107" text-anchor="middle" font-size="11" fill="var(--accent)">完整多行提示词 + 校验防漏回车</text>
+
+            <line x1="780" y1="80" x2="826" y2="80" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arr-blue)"/>
+
+            <rect x="828" y="32" width="286" height="96" rx="8" fill="var(--bg-elevated)" stroke="var(--border-strong)" stroke-width="1.5"/>
+            <text x="971" y="58" text-anchor="middle" font-size="13" font-weight="600" fill="var(--text-primary)">4. 完成回收与回帖</text>
+            <text x="971" y="78" text-anchor="middle" font-size="11.5" fill="var(--text-secondary)">Stop Hook / Transcript Tail / Output Stream</text>
+            <text x="971" y="96" text-anchor="middle" font-size="11" fill="var(--ok)">优先保留 Agent 主动 say 的回复</text>
+            <text x="971" y="114" text-anchor="middle" font-size="11" fill="var(--text-muted)">若未主动发帖则桥接最终总结回群</text>
+
+            <!-- Failure / Retry Branch -->
+            <path d="M376,128 L376,204 L544,204" stroke="var(--warn)" stroke-width="1.5" stroke-dasharray="4 3" fill="none" marker-end="url(#arr)"/>
+            <text x="390" y="176" font-size="11" fill="var(--warn)">确实忙碌 / 人类正在终端打字</text>
+
+            <rect x="546" y="168" width="568" height="140" rx="8" fill="var(--bg-surface)" stroke="var(--warn-border)" stroke-width="1.4"/>
+            <text x="566" y="196" font-size="13" font-weight="600" fill="var(--warn)">防卡死与异常保护边界</text>
+            <text x="566" y="220" font-size="12" fill="var(--text-secondary)">· 返回 SESSION_NOT_IDLE → 退避重试，不再抢夺人类正在输入的终端焦点</text>
+            <text x="566" y="242" font-size="12" fill="var(--text-secondary)">· user 轮次重试上限 max(admission_retry_limit * 2, 6)，彻底消灭 605s 死循环等待</text>
+            <text x="566" y="264" font-size="12" fill="var(--text-secondary)">· 成员切换引擎后，旧会话 generation 自动失效，不会把回复回写到新会话上</text>
+            <text x="566" y="286" font-size="12" fill="var(--text-secondary)">· 若 CLI 进程意外退出，下次收到消息或恢复指令自动按原配置原地拉起新 Pane</text>
+          </svg>
+        </div>
+      </div>
+    </div>
+
+    <!-- Routing matrix -->
+    <div class="panel" style="margin-top: 16px;">
+      <h3>消息路由规则速查（<code>storage/swarm_mentions.py</code>）</h3>
+      <table class="spec">
+        <thead>
+          <tr>
+            <th>消息形态</th>
+            <th>示例</th>
+            <th>路由与唤醒目标</th>
+            <th>关键细节</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><span class="badge b-blue">句首/句中单 @</span></td>
+            <td><code>这条推文请 @X维护 检查一下</code></td>
+            <td>仅唤醒 <strong>X维护</strong></td>
+            <td>支持句中任意位置、最长名称优先匹配、自动豁免邮箱 <code>a@b.com</code></td>
+          </tr>
+          <tr>
+            <td><span class="badge b-purple">单条多 @</span></td>
+            <td><code>@X维护 写文案，@审核员 复核</code></td>
+            <td><strong>X维护</strong> + <strong>审核员</strong> 并行入箱唤醒</td>
+            <td>前端检测到多提及或全体提及时不锁死单一 <code>recipientMemberId</code></td>
+          </tr>
+          <tr>
+            <td><span class="badge b-green">@所有人广播</span></td>
+            <td><code>@所有人 汇报一下今天进展</code></td>
+            <td>唤醒 <strong>Main + 全部活跃未暂停成员</strong></td>
+            <td>支持 <code>@所有人</code> / <code>@全体</code> / <code>@全体成员</code> / <code>@大家</code> / <code>@all</code> / <code>@everyone</code>，<code>@</code> 浮层首位快捷选择</td>
+          </tr>
+          <tr>
+            <td><span class="badge b-muted">群聊无 @</span></td>
+            <td><code>现在项目进展到哪一步了？</code></td>
+            <td>默认兜底路由给 <strong>Main</strong></td>
+            <td>避免无定向消息惊动全员，由 Main 决定直接回答或再 <code>@队友</code></td>
+          </tr>
+          <tr>
+            <td><span class="badge b-cyan">人 ↔ 成员私聊</span></td>
+            <td>在成员 DM 框发送消息</td>
+            <td>直达该成员（<code>audience="member"</code>）</td>
+            <td>独立私聊记录，不污染 <code># 群聊</code>，同时支持一键跳转其原生终端</td>
+          </tr>
+          <tr>
+            <td><span class="badge b-warn">智能体 ↔ 智能体私信</span></td>
+            <td><code>roami swarm say --to 审核员 "先私下对齐下"</code></td>
+            <td>仅写入对方 <code>swarm_inbox</code> 并唤醒（支持 <code>--to main</code>）</td>
+            <td>不刷屏 <code># 群聊</code>；对方 <code>inbox</code> 标注「私信」；人类可在成员「私信记录」中透明旁观</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ===================== 04 代码目录结构 ===================== -->
+  <section class="block" id="tree">
+    <div class="sec-head">
+      <div>
+        <h2><span class="sec-num">04</span>代码目录结构与核心文件映射</h2>
+        <p class="sec-desc">严格对应 <code>origin/main @ cfb5e558</code> 真实目录树。架构分层直接体现在目录边界上，支持关键词过滤与按层筛选。</p>
+      </div>
+    </div>
+
+    <div class="diagram-card">
+      <div class="tree-controls">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <input type="search" id="treeSearch" class="tree-search" placeholder="过滤路径或职责（如 mention / resident_tui / sse / socket）..." aria-label="过滤目录树">
+          <div class="tabs" id="treeFilterTabs">
+            <button type="button" class="tab-btn active" data-cat="all">全部层</button>
+            <button type="button" class="tab-btn" data-cat="frontend">前端 UI</button>
+            <button type="button" class="tab-btn" data-cat="go-host">Go 入口 / CLI / 网关</button>
+            <button type="button" class="tab-btn" data-cat="python">Python Swarm 中间件</button>
+            <button type="button" class="tab-btn" data-cat="execution">Go 执行引擎 &amp; roami-term</button>
+          </div>
+        </div>
+        <div class="tree-actions">
+          <button type="button" class="tab-btn" id="expandAllBtn">全部展开</button>
+          <button type="button" class="tab-btn" id="collapseAllBtn">全部折叠</button>
+        </div>
+      </div>
+
+      <div class="tree-body" id="treeBody"></div>
+      <div class="tree-empty" id="treeEmpty">没有匹配该关键词的目录或文件，请清空搜索框重试。</div>
+    </div>
+
+    <div class="callout">
+      <strong>边界原则（来自 AGENTS.md）：</strong>
+      <code>agent-runtime</code> 与共享执行框架保持与具体业务（如某个 OKR 项目流程）解耦。
+      宿主只负责<strong>身份鉴权、会话隔离、消息总线、配额准入（Go Model Gateway）、可恢复状态与执行回执</strong>；
+      具体业务节奏、分工与验收口径定义在各个项目的 <code>AGENTS.md</code>、成员职责（<code>duty</code>）与 Skills 中。
+    </div>
+  </section>
+
+  <footer>
+    <span>文档位置：<code>docs/design/20261215-swarm-minimal-chat/index.html</code></span>
+    <span>基线版本：<code>origin/main @ cfb5e558</code> · 离线单文件零外部依赖</span>
+  </footer>
+</main>
+
+<script>
+(function () {
+  // Theme toggle
+  const html = document.documentElement;
+  const themeBtn = document.getElementById('themeToggle');
+  function syncThemeLabel() {
+    themeBtn.textContent = html.getAttribute('data-theme') === 'dark' ? '切换浅色' : '切换深色';
+  }
+  themeBtn.addEventListener('click', () => {
+    const next = html.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    html.setAttribute('data-theme', next);
+    syncThemeLabel();
+  });
+  syncThemeLabel();
+
+  // Interactive Layer Inspector
+  const layerMeta = {
+    'frontend': {
+      title: 'Web UI 展现层（桌面 + 手机）',
+      tag: 'L1 · frontend/src/components/swarm/',
+      body: '桌面端为「240px 固定左栏 + 100% 弹性中栏 + 默认 0px 按需右抽屉」，手机端为全屏 MobileSubPage。发送消息先 0ms 乐观渲染上屏，并订阅 SSE swarm.message 增量事件；支持 3 分钟同作者聚合、引用回复与句中 @ / @所有人补全。',
+      files: ['ManagedSwarm.tsx', 'SwarmConversations.tsx', 'SwarmGroupChat.tsx', 'SwarmMemberChat.tsx', 'useSwarmSnapshot.ts', 'swarm-chat-model.ts']
+    },
+    'cli': {
+      title: 'Go CLI（人机共用命令行）',
+      tag: 'L1 · internal/cli/swarm/',
+      body: '提供 roami swarm inbox / say / chat / wake / snapshot / schedule 等命令。受管成员在终端内执行 inbox / say 时，自动携带环境变量 ROAMI_PANE 通过本机 Unix Socket 向 roami-agent 自发现身份，零人工登录直接收发群聊。',
+      files: ['internal/cli/swarm/swarm.go', 'inbox.go', 'mutations.go', 'chat-stream.go', 'snapshot.go', 'runtime-client.go']
+    },
+    'go-server': {
+      title: 'Go 统一入口宿主（cmd/roami）',
+      tag: 'L2 · cmd/roami/ + internal/server/',
+      body: 'systemd roami.service 运行的单一主进程：托管嵌入的 Web UI、提供 HTTPS/SSE 反向代理、管理集群与会话接口，并自动拉起与监督托管子进程 roami-agent（不再单独启用 roami-agent.service，避免 SQLite 锁冲突）。',
+      files: ['cmd/roami/main.go', 'cmd/roami/server.go', 'internal/server/agent-runtime.go', 'internal/server/agentproxy/', 'internal/server/native-sessions.go']
+    },
+    'gateway': {
+      title: 'Model Gateway 统一模型网关',
+      tag: 'L2 · internal/modelgateway/ + internal/agent/providers/',
+      body: '所有模型目录、路由转发、Token/请求配额准入与费用统计唯一归属 Go 网关。无论是 6 大 CLI 智能体还是内置原生智能体，都使用节点保存的统一模型源与动态列表，Python 层不私设配额上限。',
+      files: ['internal/modelgateway/gateway.go', 'internal/modelgateway/routing/', 'internal/modelgateway/accounting/', 'internal/agent/providers/gateway-model-refresh.go']
+    },
+    'python-middleware': {
+      title: 'Python Swarm 轻薄 IM 中间件',
+      tag: 'L3 · agent-runtime/src/roami_agent/{server,dispatch,storage}/',
+      body: '负责群聊/私聊消息落库、@提及与 @所有人路由、内存增量 SSE（swarm.message + swarm.delta）、Unix Socket Peer PID 鉴权、收件箱异步唤醒、成员 4 态 chatState 维护以及热切配置/一键移出。',
+      files: ['server/swarm_routes.py', 'server/swarm_stream.py', 'server/swarm_socket_auth.py', 'dispatch/swarm_plans.py', 'dispatch/swarm_member_config.py', 'dispatch/swarm_member_lifecycle.py', 'storage/swarm_mentions.py', 'storage/swarm_members.py']
+    },
+    'sqlite': {
+      title: 'SQLite WAL 持久化存储',
+      tag: 'L3 · agent-runtime/src/roami_agent/storage/database.py',
+      body: '单写 + 4-Worker 并发读连接池（WAL 模式，PRAGMA busy_timeout=5000），避免写锁拖慢群聊快照与消息读取。存储群聊消息、成员注册表、收件箱、跨引擎会话代际与原生会话映射。',
+      files: ['storage/database.py', 'storage/swarm_repository.py', 'storage/swarm_inbox.py', 'storage/swarm_member_messages.py', 'storage/native_sessions.py']
+    },
+    'execution-tui': {
+      title: '分支 A：统一常驻 TUI 执行层',
+      tag: 'L4 · internal/agent/execution/ + internal/agents/*',
+      body: '通过 ResidentTUIAdapter 统一契约收口 Claude、Codex、Antigravity、MCode、OpenCode、Pi 六种 CLI 智能体。支持 SGR 样式抓屏识别幽灵建议、老宿主 detached 兜底、Bracketed Paste 安全投递与 Stop Hook/Transcript 回收。',
+      files: ['resident_tui_adapter.go', 'resident_tui_claude.go', 'resident_tui_codex.go', 'resident_tui_antigravity.go', 'resident_tui_mcode.go', 'resident_tui_opencode.go', 'resident_tui_pi.go', 'internal/agents/claude/model_picker.go']
+    },
+    'execution-api': {
+      title: '分支 B：内置原生 API 执行路径',
+      tag: 'L4 · agent-runtime/src/roami_agent/{providers,coordinator}/',
+      body: '面向无需 PTY 终端的内置智能体：直接通过 HTTP/Chat Completions 调用 Model Gateway 执行推理与内置工具调用。同时对用户触发轮次的准入退避设有限重试上限，防止无休止等待。',
+      files: ['providers/native_conversation.py', 'providers/local_gateway.py', 'providers/chat_completions.py', 'coordinator/native_main.py', 'coordinator/main_execution.py']
+    },
+    'roami-term': {
+      title: 'roami-term 原生 PTY 终端宿主',
+      tag: 'L5 · cmd/roami-term/ + internal/session/{host,ipc}/',
+      body: '独立守护进程管理所有常驻终端 Pane 与虚拟终端状态（VT），提供 CaptureStyledText 样式抓屏和 Unix IPC 通信。升级二进制时新老宿主并存排空（Draining），确保已有常驻智能体对话零中断。',
+      files: ['cmd/roami-term/main.go', 'internal/session/host/host.go', 'internal/session/host/pane.go', 'internal/session/host/vt.go', 'internal/session/ipc/manager.go', 'internal/session/ipc/host_retirement.go']
+    }
+  };
+
+  const nodes = document.querySelectorAll('.layer-node');
+  const inspTitle = document.getElementById('inspTitle');
+  const inspTag = document.getElementById('inspTag');
+  const inspBody = document.getElementById('inspBody');
+  const inspFiles = document.getElementById('inspFiles');
+
+  function selectLayer(key) {
+    const info = layerMeta[key];
+    if (!info) return;
+    nodes.forEach(n => n.classList.toggle('selected', n.dataset.layer === key));
+    inspTitle.textContent = info.title;
+    inspTag.textContent = info.tag;
+    inspBody.textContent = info.body;
+    inspFiles.innerHTML = info.files.map(f => `<code>${f}</code>`).join('');
+  }
+  nodes.forEach(n => n.addEventListener('click', () => selectLayer(n.dataset.layer)));
+
+  // Communication Flow Tabs
+  const flowTabs = document.querySelectorAll('[data-tab]');
+  const flowPanels = document.querySelectorAll('.tab-panel');
+  flowTabs.forEach(btn => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.tab;
+      flowTabs.forEach(b => b.classList.toggle('active', b === btn));
+      flowPanels.forEach(p => p.classList.toggle('active', p.id === id));
+    });
+  });
+
+  // Directory Structure Data (verified against origin/main @ cfb5e558)
+  const treeData = [
+    {
+      cat: 'go-host',
+      badge: 'b-cyan',
+      badgeText: 'L1 / L2 Go 入口',
+      title: 'cmd/ 与 internal/cli/swarm/ — 主程序入口与群聊 CLI',
+      items: [
+        ['cmd/roami/main.go, server.go, cli.go', '统一 Go 二进制：Web/API 服务、TLS、Model Gateway 与全部 CLI 子命令入口'],
+        ['cmd/roami-term/main.go', '独立原生 PTY 终端宿主守护进程入口（由 roami 按需拉起并支持排空热升级）'],
+        ['internal/cli/swarm/swarm.go', 'roami swarm 子命令总路由（chat / inbox / say / wake / snapshot / schedule）'],
+        ['internal/cli/swarm/inbox.go', '受管智能体查看未读收件箱与近期群聊上下文（自动 Unix Socket 鉴权）'],
+        ['internal/cli/swarm/mutations.go', 'roami swarm say 发言、成员增删改与一键移出，支持受管终端零登录路径'],
+        ['internal/cli/swarm/chat.go, chat-stream.go', '终端交互群聊客户端，直接消费 SSE swarm.message 事件并按 post.id 去重'],
+        ['internal/cli/swarm/snapshot.go, wake.go', '查询 Swarm 快照（含 4 态 chatState / autoWakePaused）与显式唤醒'],
+        ['internal/cli/swarm/runtime-client.go', 'CLI 到 Python agent-runtime 的 HTTP / Unix Socket 传输客户端']
+      ]
+    },
+    {
+      cat: 'go-host',
+      badge: 'b-warn',
+      badgeText: 'L2 Go 宿主与网关',
+      title: 'internal/server/ 与 internal/modelgateway/ — 进程托管、代理与统一模型网关',
+      items: [
+        ['internal/server/agent-runtime.go', '拉起、健康检查并监督托管子进程 roami-agent，确保单实例不锁库'],
+        ['internal/server/agentproxy/', '将 Web UI 的 /v1/swarms/* HTTP 与 SSE 请求反向代理至 agent-runtime'],
+        ['internal/server/native-sessions.go', '对外暴露受管原生终端会话的只读查看与交互接入接口'],
+        ['internal/modelgateway/gateway.go', '统一模型网关主控：上游路由、模型目录聚合、配额准入与 Token 账单'],
+        ['internal/agent/providers/gateway-model-refresh.go', '从网关动态刷新最新可用模型列表并下发至各类 CLI 与前端设置']
+      ]
+    },
+    {
+      cat: 'python',
+      badge: 'b-purple',
+      badgeText: 'L3 接入与 SSE',
+      title: 'agent-runtime/src/roami_agent/server/ — Swarm HTTP / UDS 路由与 0ms 推送',
+      items: [
+        ['server/swarm_routes.py', '群聊全部接口：/messages、/events(SSE)、/members、/member-session、/member-inbox、/member-posts'],
+        ['server/swarm_stream.py', '内存有界增量广播队列（publish_message），独立于快照 cursor 立即推送 swarm.message'],
+        ['server/swarm_socket_auth.py', '本机 Unix Socket 鉴权：通过 SO_PEERCRED Peer PID + ROAMI_PANE 反查成员并签发短凭证'],
+        ['server/http.py, execution_routes.py', 'FastAPI/HTTP 服务装配与执行引擎回调路由']
+      ]
+    },
+    {
+      cat: 'python',
+      badge: 'b-purple',
+      badgeText: 'L3 调度与生命周期',
+      title: 'agent-runtime/src/roami_agent/dispatch/ — 唤醒调度、热切与成员治理',
+      items: [
+        ['dispatch/swarm_plans.py', 'SwarmPlans.send() 单事务收发核心：落库、直推 SSE、异步入队 swarm.advance 唤醒'],
+        ['dispatch/swarm_member_config.py', '无阻塞成员配置热更新：同引擎原地切模型，跨引擎平滑升级 generation 并关旧会话'],
+        ['dispatch/swarm_member_lifecycle.py', '成员注册与一键干净移出（清委派、取消 steer、调度 task.close_session 关终端）'],
+        ['dispatch/swarm_provider_generations.py', '追踪跨引擎切换后的会话代际，防止已淘汰会话覆盖最新成员状态'],
+        ['dispatch/swarm_completion_bridge.py', '将常驻轮次完成回执桥接为群聊回复（尊重 Agent 已主动调用 say 的结果）'],
+        ['dispatch/turn_watchdog.py', '监控卡滞轮次与异常中断，触发可观测超时与自愈回滚'],
+        ['dispatch/swarm_goal_schedule.py', '定时节拍触发器（由项目群自主配置，受 autoWakePaused 统一控制）']
+      ]
+    },
+    {
+      cat: 'python',
+      badge: 'b-purple',
+      badgeText: 'L3 路由与存储',
+      title: 'agent-runtime/src/roami_agent/storage/ — 提及路由、收件箱、4 态与 SQLite WAL',
+      items: [
+        ['storage/database.py', 'SQLite WAL 引擎 + 4-Worker 并发读连接池 + PRAGMA busy_timeout=5000'],
+        ['storage/swarm_mentions.py', '句中任意位置 @、最长名优先、多成员并行 @、@所有人/@all 广播、Main 默认兜底'],
+        ['storage/swarm_members.py', '成员注册表与收敛的 4 态 chatState（idle / working / offline / retired）计算'],
+        ['storage/swarm_inbox.py, swarm_inbox_wakeup.py', '每个成员独立未读收件箱、游标推进与异步唤醒去重队列'],
+        ['storage/swarm_member_messages.py', '群聊与私聊消息查询（LEFT JOIN 保证跨引擎切换或成员移出后历史不丢失）'],
+        ['storage/swarm_repository.py, swarm_state_machine.py', 'Swarm 元数据持久化与轻量状态机约束']
+      ]
+    },
+    {
+      cat: 'python',
+      badge: 'b-blue',
+      badgeText: 'L4 API 分支',
+      title: 'agent-runtime/src/roami_agent/{providers,coordinator,context}/ — 原生 API 执行与精简提示词',
+      items: [
+        ['providers/native_conversation.py', 'Python 调起单轮执行的总入口（含对用户触发轮次的有限退避重试保护）'],
+        ['providers/local_gateway.py, chat_completions.py', '内置原生智能体的 HTTP API 直连路径（走 Go Model Gateway）'],
+        ['coordinator/native_main.py, main_execution.py', 'Main 协调者的原生执行包装与工具证据记录'],
+        ['context/execution_brief.py, swarm_coordination.py', '精简版常驻成员唤醒提示词：引导 Agent 用 roami swarm inbox / say 自主协同'],
+        ['executors/roami_cli.py, native.py', 'Python 调用 Go 执行子命令（roami agent-exec）的桥接封装']
+      ]
+    },
+    {
+      cat: 'execution',
+      badge: 'b-green',
+      badgeText: 'L4 常驻 TUI 分支',
+      title: 'internal/agent/execution/ 与 internal/agents/ — 统一常驻 TUI 契约与 6 大 CLI 适配',
+      items: [
+        ['internal/agent/execution/resident_tui_adapter.go', '6 大 CLI 共用的统一常驻 TUI 契约（启动、空闲探测、注入、完成对账、停止）'],
+        ['internal/agent/execution/resident_tui_claude.go', 'Claude Code 常驻适配（含 SGR 幽灵建议识别 + 老宿主 detached 兜底放行）'],
+        ['internal/agent/execution/resident_tui_codex.go', 'OpenAI Codex 常驻 TUI 适配与续聊控制'],
+        ['internal/agent/execution/resident_tui_antigravity.go', 'Antigravity (agy) 常驻 TUI 适配与状态回收'],
+        ['internal/agent/execution/resident_tui_mcode.go', 'MiniMax MCode 常驻 TUI 适配与自定义模型配置'],
+        ['internal/agent/execution/resident_tui_opencode.go, resident_tui_pi.go', 'OpenCode 与 Pi 常驻 TUI 适配'],
+        ['internal/agent/execution/session-lifecycle.go, native-terminal.go', '会话生命周期、常驻复用、工作区租约与底层终端句柄管理'],
+        ['internal/agents/claude/model_picker.go', 'ClaudeContinuationInputReady 与 ClaudeLegacyUnstyledPromptReady 空闲判定'],
+        ['internal/agents/{claude,codex,antigravity,mcode,opencode,pi}/', '各 CLI 专属启动参数、Transcript Tail 读取、Stop Hook 与异常对账实现']
+      ]
+    },
+    {
+      cat: 'execution',
+      badge: 'b-green',
+      badgeText: 'L5 原生 PTY 宿主',
+      title: 'internal/session/host/ 与 internal/session/ipc/ — roami-term 底层引擎',
+      items: [
+        ['internal/session/host/host.go, pane.go', 'roami-term 宿主进程与单个 PTY Pane 管理（输出缓冲、输入写入、附着计数）'],
+        ['internal/session/host/vt.go', '虚拟终端解析器，支持 CaptureStyledText / IncludeStyles 保留 ANSI SGR 样式'],
+        ['internal/session/host/coorddb.go', '宿主与 Pane 元数据协调库，支持崩溃恢复与进程归属校验'],
+        ['internal/session/ipc/manager.go, protocol.go', 'Go 主进程与 roami-term 之间的 Unix IPC 客户端/协议定义'],
+        ['internal/session/ipc/host_retirement.go', '零中断热升级机制：新宿主接管新会话，老宿主进入 Draining 排空（上限 2 个）']
+      ]
+    },
+    {
+      cat: 'frontend',
+      badge: 'b-blue',
+      badgeText: 'L1 React 前端',
+      title: 'frontend/src/components/swarm/ — 极简桌面两栏+右抽屉与移动端群聊界面',
+      items: [
+        ['ManagedSwarm.tsx', 'Swarm 主外壳：桌面 240px 左栏 + 弹性中栏 + 默认收起右抽屉，手机全屏 MobileSubPage'],
+        ['SwarmConversations.tsx', '左栏频道与成员列表：置顶 # 群聊、裸露 AgentLogo、4 态 CSS 圆点、底部 + 添加成员'],
+        ['SwarmGroupChat.tsx', '群聊主画布：0ms 乐观发送、3 分钟聚合、引用回复、句中 @ 与首位 @所有人 补全'],
+        ['SwarmMemberChat.tsx', '成员私聊画布、私信往来透明记录与原生终端直达按钮'],
+        ['SwarmStudio.tsx, studio/studio-activity.ts, studio/studio-scene.ts', '分层 3D 协作实况（数据投影层 + Three.js 懒加载渲染层 + UI 展示层）：展示谁在干啥、群聊 @ 与内部私信流光动画'],
+        ['useSwarmSnapshot.ts', '订阅 SSE swarm.message 与 swarm.delta，合并本地乐观消息与实时状态'],
+        ['swarm-chat-model.ts, swarm-protocol.ts', '前端消息清洗、多 @ / @所有人解析、协议类型定义'],
+        ['SwarmTeamSettings.tsx, SwarmMemberDetails.tsx', '统一成员配置表单、一键移出、群级「暂停自动唤醒」开关'],
+        ['SwarmScheduleSection.tsx, swarm.css', '右抽屉定时节拍配置与全套 Token 化样式（含桌面 hover 隔离与粗指针 ≥44px 热区）']
+      ]
+    }
+  ];
+
+  const treeBody = document.getElementById('treeBody');
+  const treeEmpty = document.getElementById('treeEmpty');
+  const searchInput = document.getElementById('treeSearch');
+  const catButtons = document.querySelectorAll('#treeFilterTabs [data-cat]');
+  let activeCat = 'all';
+
+  function splitPath(p) {
+    const idx = p.lastIndexOf('/');
+    if (idx === -1) return { dir: '', file: p };
+    return { dir: p.slice(0, idx + 1), file: p.slice(idx + 1) };
+  }
+
+  function renderTree() {
+    treeBody.innerHTML = treeData.map((g, gi) => {
+      const rows = g.items.map(([path, desc]) => {
+        const { dir, file } = splitPath(path);
+        return `<div class="tree-row" data-text="${(path + ' ' + desc).toLowerCase()}">
+          <div class="tree-path"><span class="dir">${dir}</span>${file}</div>
+          <div class="tree-desc">${desc}</div>
+        </div>`;
+      }).join('');
+      return `<div class="tree-group" data-cat="${g.cat}" data-idx="${gi}">
+        <button type="button" class="tree-group-head" aria-expanded="true">
+          <span class="tree-group-left">
+            <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+            <span>${g.title}</span>
+          </span>
+          <span class="badge ${g.badge}">${g.badgeText} · ${g.items.length}</span>
+        </button>
+        <div class="tree-list">${rows}</div>
+      </div>`;
+    }).join('');
+
+    treeBody.querySelectorAll('.tree-group-head').forEach(head => {
+      head.addEventListener('click', () => {
+        const grp = head.closest('.tree-group');
+        const collapsed = grp.classList.toggle('collapsed');
+        head.setAttribute('aria-expanded', String(!collapsed));
+      });
+    });
+  }
+
+  function applyTreeFilter() {
+    const q = searchInput.value.trim().toLowerCase();
+    let visibleGroups = 0;
+    treeBody.querySelectorAll('.tree-group').forEach(grp => {
+      const catMatch = activeCat === 'all' || grp.dataset.cat === activeCat;
+      let visibleRows = 0;
+      grp.querySelectorAll('.tree-row').forEach(row => {
+        const hit = catMatch && (!q || row.dataset.text.includes(q));
+        row.classList.toggle('hidden', !hit);
+        if (hit) visibleRows++;
+      });
+      const showGrp = catMatch && visibleRows > 0;
+      grp.classList.toggle('hidden', !showGrp);
+      if (showGrp) {
+        visibleGroups++;
+        if (q) {
+          grp.classList.remove('collapsed');
+          grp.querySelector('.tree-group-head').setAttribute('aria-expanded', 'true');
+        }
+      }
+    });
+    treeEmpty.style.display = visibleGroups === 0 ? 'block' : 'none';
+  }
+
+  renderTree();
+  searchInput.addEventListener('input', applyTreeFilter);
+  catButtons.forEach(btn => {
+    btn.addEventListener('click', () => {
+      activeCat = btn.dataset.cat;
+      catButtons.forEach(b => b.classList.toggle('active', b === btn));
+      applyTreeFilter();
+    });
+  });
+  document.getElementById('expandAllBtn').addEventListener('click', () => {
+    treeBody.querySelectorAll('.tree-group').forEach(g => {
+      g.classList.remove('collapsed');
+      g.querySelector('.tree-group-head').setAttribute('aria-expanded', 'true');
+    });
+  });
+  document.getElementById('collapseAllBtn').addEventListener('click', () => {
+    treeBody.querySelectorAll('.tree-group').forEach(g => {
+      g.classList.add('collapsed');
+      g.querySelector('.tree-group-head').setAttribute('aria-expanded', 'false');
+    });
+  });
+
+  // Scrollspy for top nav
+  const navLinks = document.querySelectorAll('.nav-links a');
+  const sections = ['arch', 'org', 'comm', 'tree'].map(id => document.getElementById(id));
+  function updateNav() {
+    const y = window.scrollY + 110;
+    let cur = sections[0].id;
+    for (const s of sections) {
+      if (s.offsetTop <= y) cur = s.id;
+    }
+    navLinks.forEach(a => a.classList.toggle('active', a.getAttribute('href') === '#' + cur));
+  }
+  window.addEventListener('scroll', updateNav, { passive: true });
+  updateNav();
+})();
+</script>
+</body>
+</html>

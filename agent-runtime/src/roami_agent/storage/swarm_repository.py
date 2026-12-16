@@ -516,6 +516,22 @@ def snapshot(db, owner, swarm_id, *, work_pause_view):
         and not value["archived"]
         else None
     )
+    recent_direct_messages = rows(
+        db,
+        "SELECT p.id,p.author,r.author_kind AS authorKind,r.author_member_id AS authorMemberId,"
+        "CASE WHEN r.recipient_member_id IS NULL AND r.author_member_id=p.private_member_id "
+        "THEN 'main' ELSE p.private_member_id END AS recipientMemberId,"
+        "CASE WHEN r.recipient_member_id IS NULL AND r.author_member_id=p.private_member_id "
+        "THEN 'main' ELSE COALESCE(rm.name,p.private_member_id) END AS recipientName,"
+        "substr(p.text,1,240) AS text,p.created_ms AS createdMs "
+        "FROM swarm_posts p "
+        "JOIN swarm_post_routes r ON r.post_id=p.id AND r.swarm_id=p.swarm_id "
+        "LEFT JOIN swarm_members rm ON rm.id=p.private_member_id AND rm.swarm_id=p.swarm_id "
+        "WHERE p.swarm_id=? AND p.private_member_id IS NOT NULL "
+        "AND p.delivery_json IS NOT NULL AND r.author_kind!='human' "
+        "ORDER BY p.id DESC LIMIT 20",
+        (swarm_id,),
+    )[::-1]
     work_pause = work_pause_view(db, swarm_id)
     return {
         "id": swarm_id,
@@ -539,6 +555,7 @@ def snapshot(db, owner, swarm_id, *, work_pause_view):
         "memberProtocol": value["member_protocol"],
         "memberYieldSupported": True,
         "posts": posts,
+        "recentDirectMessages": recent_direct_messages,
         "mainMessages": main_messages,
         "mainState": main_turn["state"] if main_turn else "idle",
         "mainSubmission": submission

@@ -121,6 +121,7 @@ def record_post(db, group, spec, author, task_id, binding, delivery_key):
         )
         if not parent:
             raise DomainError("SWARM_MESSAGE_SCOPE_CONFLICT", 409)
+    private_main = spec.get("audience") == "member" and spec.get("recipient") == "main"
     if recipient is not None:
         target = row(
             db,
@@ -142,7 +143,9 @@ def record_post(db, group, spec, author, task_id, binding, delivery_key):
             task_id,
             now_ms(),
             delivery_key,
-            recipient if spec.get("audience") else None,
+            (source["id"] if private_main and source else recipient)
+            if spec.get("audience")
+            else None,
             spec.get("workId") if spec.get("audience") else None,
             spec.get("taskRevision") if spec.get("audience") else None,
             binding.get("turnId") if author_kind == "main" else None,
@@ -191,7 +194,9 @@ def inbox(db, group, *, member_id=None, limit=20, before=None, mark_read=False):
         db,
         "SELECT i.id,i.post_id AS postId,i.created_ms AS createdMs,i.read_ms AS readMs,"
         "p.author,r.author_kind AS authorKind,p.text,p.task_id AS taskId,r.kind,r.source_task_revision AS taskRevision,"
-        "r.source_run_id AS runId,r.author_member_id AS authorMemberId,r.reply_to_post_id AS replyTo,"
+        "r.source_run_id AS runId,r.author_member_id AS authorMemberId,r.recipient_member_id AS recipientMemberId,"
+        "r.reply_to_post_id AS replyTo,"
+        "CASE WHEN p.private_member_id IS NOT NULL THEN 'member' ELSE 'group' END AS audience,"
         "CASE WHEN r.source_run_id IS NULL THEN 1 WHEN t.revision=r.source_task_revision "
         "AND r.source_run_id=(SELECT id FROM task_attempts a WHERE a.task_id=t.id AND a.task_revision=t.revision ORDER BY a.attempt_no DESC LIMIT 1) "
         "THEN 1 ELSE 0 END AS sourceCurrent "
