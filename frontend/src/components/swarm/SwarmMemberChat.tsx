@@ -20,6 +20,7 @@ import { swarmActionErrorKey } from './swarm-action-error'
 import { useSwarmPrivateMessages } from './useSwarmPrivateMessages'
 import { memberDraft, transferMemberDraft } from './swarm-member-draft'
 import { memberSession, memberSessionIdentity } from './swarm-member-session'
+import { cleanMemberName, cleanSwarmMessageText } from './swarm-chat-model'
 import SwarmSessionRecovery from './SwarmSessionRecovery'
 
 type PendingDelivery = { text: string; revision: number | null; key: string; workId: string; taskId?: string }
@@ -221,10 +222,16 @@ export default function SwarmMemberChat({ data, member, onMain, onGroup, onSessi
   const nativeAction = target?.kind === 'native' && <button type="button" className="tt-act swarm-icon-action" aria-label={t('swarm.managed.openSession')} onClick={() => openAgentPage('session', target.id)}><TerminalIcon size={15} /></button>
   const actions = <>{recordsAction}{nativeAction}</>
   const renderPrivateItem = (item: typeof privateHistory.records[number]) => {
-    const route = item.authorKind && item.authorKind !== 'human' && item.author
-      ? t('swarm.workspace.privateRoute', { from: item.author, to: item.recipientName || member.name })
+    const isHuman = !item.authorKind || item.authorKind === 'human'
+    const route = !isHuman && item.author
+      ? t('swarm.workspace.privateRoute', { from: cleanMemberName(item.author), to: cleanMemberName(item.recipientName || member.name) })
       : null
-    return <li key={item.id}>{route && <small>{route}</small>}<p>{item.text}</p><Timestamp value={item.createdMs} /></li>
+    const cleaned = cleanSwarmMessageText(item.text, t('swarm.chat.internalId'))
+    return <li key={item.id} data-author-kind={isHuman ? 'human' : item.authorKind}>
+      {route && <small>{route}</small>}
+      <p className={isHuman ? 'swarm-human-card' : undefined}>{cleaned}</p>
+      <Timestamp value={item.createdMs} />
+    </li>
   }
   const recordsPane = showRecords && <div className="swarm-private-records" role="region" aria-label={t('swarm.workspace.privateRecords')}>
     {!privateHistory.supported ? <p role="status">{t(privateHistory.loading ? 'common.loading' : 'swarm.workspace.privateUnavailable')} <button type="button" className="tt-act" onClick={privateHistory.refresh}>{t('agent.retry')}</button></p> : <>

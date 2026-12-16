@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildStudioModel } from './studio-activity'
+import { buildStudioModel, filterStudioFlows } from './studio-activity'
 import type { SwarmTeamMember } from '../swarm-members'
 import type { SwarmSnapshot } from '../swarm-protocol'
 
@@ -97,6 +97,13 @@ describe('buildStudioModel', () => {
       work: [],
       posts: [
         {
+          id: 20,
+          author: 'human',
+          authorKind: 'human',
+          text: '都干啥了',
+          createdMs: 1000,
+        },
+        {
           id: 21,
           author: 'Writer',
           authorKind: 'member',
@@ -129,13 +136,14 @@ describe('buildStudioModel', () => {
       ['m-editor', 'idle', 'Review copy'],
     ])
 
-    // 2. "Who said what" flows sorted newest first (DM before group mention)
-    expect(model.flows).toHaveLength(2)
+    // 2. "Who said what" flows sorted newest first (DM before agent group mention before human post)
+    expect(model.flows).toHaveLength(3)
     expect(model.flows[0]).toMatchObject({
       id: 'dm:22',
       fromId: 'm-writer',
       toIds: ['m-editor'],
       audience: 'member',
+      isAgent: true,
       toLabel: 'Editor',
     })
     expect(model.flows[1]).toMatchObject({
@@ -143,8 +151,20 @@ describe('buildStudioModel', () => {
       fromId: 'm-writer',
       toIds: ['m-editor'],
       audience: 'group',
+      isAgent: true,
       toLabel: 'Editor',
     })
+    expect(model.flows[2]).toMatchObject({
+      id: 'post:20',
+      fromId: null,
+      audience: 'group',
+      isAgent: false,
+    })
+
+    // 2b. Feed filter modes: agent (default), dm, all
+    expect(filterStudioFlows(model.flows, 'agent').map(flow => flow.id)).toEqual(['dm:22', 'post:21'])
+    expect(filterStudioFlows(model.flows, 'dm').map(flow => flow.id)).toEqual(['dm:22'])
+    expect(filterStudioFlows(model.flows, 'all').map(flow => flow.id)).toEqual(['dm:22', 'post:21', 'post:20'])
 
     // 3. 3D traffic preserves separate group and DM arcs between the same two robots
     expect(model.traffic).toEqual([

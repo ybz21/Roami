@@ -278,7 +278,7 @@ it('hydrates memory after its source recovers without seeding an empty draft', a
   view.rerender(<ManagedSwarm id="sw-one" onBack={vi.fn()} openTerm={vi.fn()} />)
   expect((screen.getByRole('textbox', { name: 'swarm.managed.memory' }) as HTMLTextAreaElement).value).toBe('Recovered source')
 })
-it('opens live 3D studio drawer by default on desktop with studio, tasks/outputs, and schedule tabs', () => {
+it('opens live 3D studio drawer by default on desktop with studio, feed, tasks/outputs, and schedule tabs', () => {
   render(<ManagedSwarm id="sw-one" embedded onBack={vi.fn()} openTerm={vi.fn()} />)
   expect(screen.queryByRole('region', { name: 'swarm.relations.title' })).toBeNull()
   expect(document.querySelector('.conversation-composer')).toBeTruthy()
@@ -287,7 +287,7 @@ it('opens live 3D studio drawer by default on desktop with studio, tasks/outputs
   expect(document.querySelector('.swarm-conversation-workspace')?.getAttribute('data-scene')).toBe('true')
   const workspace = within(screen.getByRole('navigation', { name: 'swarm.managed.workspace' }))
   expect(workspace.getAllByRole('button').map(button => button.textContent)).toEqual([
-    'swarm.studio.title', 'swarm.drawer.tasksAndOutputs', 'swarm.schedule.title',
+    'swarm.studio.title', 'swarm.feed.title', 'swarm.drawer.tasksAndOutputs', 'swarm.schedule.title',
   ])
   chooseConversation('main')
   expect(document.querySelector('.swarm-conversation-pane')?.getAttribute('data-recipient')).toBe('main')
@@ -1350,4 +1350,96 @@ it('does not append slash commands as phantom local group posts', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'common.send' }))
   await waitFor(() => expect((input as HTMLTextAreaElement).value).toBe(''))
   expect(screen.queryByText('/compact')).toBeNull()
+})
+
+it('jumps from the 3D studio live caption to the collaboration feed tab and filters agent/dm/all flows', () => {
+  test.data = {
+    ...snapshot(),
+    memberProtocol: 1,
+    members: [
+      { id: 'm-x', swarm_id: 'sw-one', name: 'X维护', executor: 'claude', dutyPreview: '内容运营', workId: 'w-x', taskId: 't-x', taskRevision: 1, state: 'running', chatState: 'working', memoryPath: '', roundCount: 1 },
+      { id: 'm-data', swarm_id: 'sw-one', name: '数据分析', executor: 'claude', dutyPreview: '数据复盘', workId: null, taskId: null, taskRevision: null, state: 'idle', chatState: 'idle', memoryPath: '', roundCount: 1 },
+    ],
+    work: [
+      { ...snapshot().work[0], id: 'w-x', memberId: 'm-x', member_name: 'X维护', executor: 'claude', title: '撰写英文产品推文', task_id: 't-x', state: 'running', attempt: null },
+    ],
+    posts: [
+      { id: 1, author: 'human', authorKind: 'human', text: '都干啥了', createdMs: 1000 },
+      { id: 2, author: 'X维护', authorKind: 'member', taskId: 't-x', text: '推文初稿已写好，请 @数据分析 核对数字', createdMs: 2000 },
+    ],
+    recentDirectMessages: [
+      { id: 3, author: 'X维护', authorKind: 'member', authorMemberId: 'm-x', recipientMemberId: 'm-data', recipientName: '数据分析', text: '昨日 Star 净增是 48 吗？', createdMs: 3000 },
+    ],
+  }
+  render(<ManagedSwarm id="sw-one" embedded onBack={vi.fn()} openTerm={vi.fn()} />)
+  const caption = screen.getByRole('button', { name: 'swarm.studio.openFeed' })
+  expect(caption.textContent).toContain('昨日 Star 净增是 48 吗？')
+  expect(document.querySelector('.swarm-studio-bubble')).toBeNull()
+  fireEvent.click(caption)
+
+  expect(screen.getByRole('button', { name: 'swarm.feed.title' }).getAttribute('aria-pressed')).toBe('true')
+  const feed = screen.getByRole('region', { name: 'swarm.feed.title' })
+  // Top compact active strip shows only the working member pill
+  const workingStrip = within(feed).getByRole('region', { name: 'swarm.studio.whoIsWorking' })
+  expect(within(workingStrip).getByRole('button', { name: /X维护/ })).toBeTruthy()
+  expect(within(workingStrip).queryByRole('button', { name: /数据分析/ })).toBeNull()
+  // Default filter is 'agent': shows DM + agent group post, excludes human chatter
+  const feedList = within(feed).getByRole('list', { name: 'swarm.feed.liveTitle' })
+  expect(within(feedList).getByText('昨日 Star 净增是 48 吗？')).toBeTruthy()
+  expect(within(feedList).getByText(/推文初稿已写好/)).toBeTruthy()
+  expect(within(feedList).queryByText('都干啥了')).toBeNull()
+
+  // Switch to 'dm': shows only direct message
+  fireEvent.click(within(feed).getByRole('button', { name: 'swarm.feed.filter.dm' }))
+  expect(within(feedList).getByText('昨日 Star 净增是 48 吗？')).toBeTruthy()
+  expect(within(feedList).queryByText(/推文初稿已写好/)).toBeNull()
+
+  // Switch to 'all': shows human chatter too
+  fireEvent.click(within(feed).getByRole('button', { name: 'swarm.feed.filter.all' }))
+  expect(within(feedList).getByText('都干啥了')).toBeTruthy()
+  expect(within(feedList).getByText('昨日 Star 净增是 48 吗？')).toBeTruthy()
+
+  // Clicking a DM feed row opens that member's conversation
+  fireEvent.click(within(feedList).getByText('昨日 Star 净增是 48 吗？').closest('button')!)
+  expect(document.querySelector('.swarm-conversation-pane')?.getAttribute('data-recipient')).toBe('m-data')
+})
+
+it('inserts quick @mention pills into the group composer at the cursor and cleans UUID models and closed-session notices', () => {
+  test.data = {
+    ...snapshot(),
+    memberProtocol: 1,
+    members: [
+      { id: 'm-x', swarm_id: 'sw-one', name: 'X维护-r2', executor: 'claude', dutyPreview: '内容运营', model: '8262b57d-14d7-46c6-a394-97ecdd0c0d21', workId: 'w-x', taskId: 't-x', taskRevision: 1, state: 'running', chatState: 'working', memoryPath: '', roundCount: 1 },
+      { id: 'm-bili', swarm_id: 'sw-one', name: 'B站维护', executor: 'claude', dutyPreview: '视频发布', model: '8262b57d-14d7-46c6-a394-97ecdd0c0d21', workId: 'w-bili', taskId: 't-bili', taskRevision: 1, state: 'failed', chatState: 'offline', memoryPath: '', roundCount: 1 },
+    ],
+    work: [
+      { ...snapshot().work[0], id: 'w-x', memberId: 'm-x', member_name: 'X维护-r2', executor: 'claude', task_id: 't-x', state: 'running', attempt: { runId: 'run-x', state: 'running', summary: '推文已就绪' } },
+      { ...snapshot().work[0], id: 'w-bili', memberId: 'm-bili', member_name: 'B站维护', executor: 'claude', task_id: 't-bili', state: 'failed', attempt: { runId: 'run-bili', state: 'failed', summary: 'SESSION_TARGET_NOT_FOUND' } },
+    ],
+    posts: [],
+  }
+  render(<ManagedSwarm id="sw-one" embedded onBack={vi.fn()} openTerm={vi.fn()} />)
+  // UUID never leaks into sidebar or group chat; graceful engine + duty fallback is shown
+  expect(document.body.textContent).not.toContain('8262b57d-14d7-46c6-a394-97ecdd0c0d21')
+  const directory = screen.getByRole('navigation', { name: 'swarm.conversation.list' })
+  expect(within(directory).getByText('Claude · 内容运营')).toBeTruthy()
+
+  // Group chat hides debug "swarm.managed.report" wrapper and renders closed session as inline notice banner
+  const log = screen.getByRole('log')
+  expect(within(log).queryByText('swarm.managed.report')).toBeNull()
+  expect(within(log).getByText('推文已就绪')).toBeTruthy()
+  const notice = log.querySelector('.swarm-sys-notice') as HTMLElement
+  expect(notice).toBeTruthy()
+  expect(notice.textContent).toContain('B站维护')
+  expect(notice.textContent).toContain('swarm.chat.sessionClosedNotice')
+  expect(within(notice).getByRole('button', { name: 'swarm.sessionRecovery.action' })).toBeTruthy()
+
+  // Quick @mention pills insert @name at cursor
+  const pills = document.querySelector('.swarm-quick-mentions') as HTMLElement
+  expect(pills).toBeTruthy()
+  const input = screen.getByRole('textbox') as HTMLTextAreaElement
+  fireEvent.click(within(pills).getByText('@swarm.chat.mentionAllHandle').closest('button')!)
+  expect(input.value).toBe('@swarm.chat.mentionAllHandle ')
+  fireEvent.click(within(pills).getByText('@X维护').closest('button')!)
+  expect(input.value).toBe('@swarm.chat.mentionAllHandle @X维护 ')
 })

@@ -124,7 +124,10 @@ export default function SwarmConversations({
     const chatState = member.chatState ?? deriveMemberChatState(member.state, member.registered)
     const displayName = cleanMemberName(member.name)
     const model = shortModelName(member.model ?? member.registered?.model ?? member.registered?.provider?.model)
-    const sublabel = model || (isAgentKind(member.executor) ? agentName(member.executor) : stateText(chatState))
+    const engine = isAgentKind(member.executor) ? agentName(member.executor) : ''
+    const duty = member.duty?.trim() || member.registered?.dutyPreview?.trim() || ''
+    const fallback = engine && duty ? `${engine} · ${duty}` : engine || duty || stateText(chatState)
+    const sublabel = model || fallback
     return renderRow(member.id, displayName, member.executor, chatState, sublabel, member)
   }
 

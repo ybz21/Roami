@@ -3,13 +3,21 @@ import type { SwarmTeamMember } from './swarm-members'
 
 export const MESSAGE_GROUP_WINDOW_MS = 3 * 60 * 1000
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const LONG_HEX_ID_RE = /^(?:sw-)?[0-9a-f]{16,}$/i
+const HEX_SEGMENT_ID_RE = /^[0-9a-f]{8,}(?:-[0-9a-f]{4,}){2,}$/i
+
 export function shortModelName(model?: string | null): string {
   if (!model) return ''
   const trimmed = model.trim()
   if (!trimmed) return ''
   const slash = trimmed.lastIndexOf('/')
   const base = slash >= 0 ? trimmed.slice(slash + 1) : trimmed
-  return base.replace(/-\d{8}$/, '')
+  const cleaned = base.replace(/-\d{8}$/, '')
+  if (!cleaned || UUID_RE.test(cleaned) || LONG_HEX_ID_RE.test(cleaned) || HEX_SEGMENT_ID_RE.test(cleaned)) {
+    return ''
+  }
+  return cleaned
 }
 
 export function cleanMemberName(name: string): string {
@@ -33,7 +41,7 @@ export function redactInternalIds(text: string, token: string): string {
 }
 
 export function cleanSwarmMessageText(text: string, internalIdToken: string): string {
-  const stripped = text.replace(/^(?:\[?执行回报\]?|\[?Execution report\]?)\s*[:：\-—]?\s*/i, '')
+  const stripped = text.replace(/^(?:\[?执行(?:器报告|回报)\]?|\[?Execut(?:ion|or) report\]?)\s*[:：\-—]?\s*/i, '')
   return redactInternalIds(stripped, internalIdToken)
 }
 

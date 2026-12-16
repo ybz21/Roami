@@ -11,9 +11,14 @@ import {
 import type { SwarmTeamMember } from './swarm-members'
 
 describe('swarm-chat-model', () => {
-  it('shortens model names cleanly', () => {
+  it('shortens model names cleanly and filters UUIDs or long hex IDs', () => {
     expect(shortModelName('anthropic/claude-sonnet-4-5-20250929')).toBe('claude-sonnet-4-5')
     expect(shortModelName('openai/gpt-5.4')).toBe('gpt-5.4')
+    expect(shortModelName('8262b57d-14d7-46c6-a394-97ecdd0c0d21')).toBe('')
+    expect(shortModelName('provider/8262b57d-14d7-46c6-a394-97ecdd0c0d21')).toBe('')
+    expect(shortModelName('0123456789abcdef0123456789abcdef')).toBe('')
+    expect(shortModelName('sw-0123456789abcdef0123456789abcdef')).toBe('')
+    expect(shortModelName('8262b57d-14d7-46c6-a394')).toBe('')
     expect(shortModelName('  ')).toBe('')
     expect(shortModelName(null)).toBe('')
   })
@@ -25,7 +30,9 @@ describe('swarm-chat-model', () => {
 
   it('cleans execution report prefixes and redacts internal IDs', () => {
     expect(cleanSwarmMessageText('执行回报：完成 sw-0123456789abcdef0123456789abcdef', '[ID]')).toBe('完成 [ID]')
+    expect(cleanSwarmMessageText('执行器报告：已同步完成', '[ID]')).toBe('已同步完成')
     expect(cleanSwarmMessageText('[Execution report] All checks passed', '[ID]')).toBe('All checks passed')
+    expect(cleanSwarmMessageText('Executor report: Ready', '[ID]')).toBe('Ready')
   })
 
   it('groups consecutive same-author messages within 3 minutes', () => {

@@ -2,28 +2,27 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { usePageActive } from '../../page-activity'
 import { useLayout } from '../../layout'
 import { useI18n } from '../../i18n'
-import { isAgentKind } from '../../agent-kind'
-import { AgentLogo, PauseIcon, PlayIcon } from '../../icons'
+import { ArrowRight, PauseIcon, PlayIcon } from '../../icons'
 import { usePersistedViewState } from '../../view-state'
-import { Timestamp } from '../Timestamp'
 import type { SwarmTeamMember } from './swarm-members'
 import type { SwarmSnapshot } from './swarm-protocol'
-import { buildStudioModel, type StudioMessageFlow } from './studio/studio-activity'
+import { buildStudioModel } from './studio/studio-activity'
 import type { createStudio } from './studio/studio-scene'
 
+const CAPTION_CYCLE_MS = 4200
 export default function SwarmStudio({
   data,
   members,
   selected,
   onSelect,
-  onOpenRecipient,
+  onOpenFeed,
   active = true,
 }: {
   data: SwarmSnapshot
   members: SwarmTeamMember[]
   selected: string
   onSelect: (id: string) => void
-  onOpenRecipient: (recipient: string) => void
+  onOpenFeed: () => void
   active?: boolean
 }) {
   const pageActive = usePageActive()
@@ -35,7 +34,8 @@ export default function SwarmStudio({
   const [ready, setReady] = useState(false)
   const [failed, setFailed] = useState(false)
   const [retry, setRetry] = useState(0)
-  const [hoveredFlow, setHoveredFlow] = useState<string | null>(null)
+  const [captionIndex, setCaptionIndex] = useState(0)
+  const [captionPaused, setCaptionPaused] = useState(false)
   const [motion, setMotion] = usePersistedViewState('swarm.studio.motion', 'roami.swarm.motion', true, {
     policy: 'view',
     parse: raw => raw !== 'off',
@@ -56,6 +56,28 @@ export default function SwarmStudio({
     [data, members, t],
   )
 
+  const captionFlows = useMemo(() => {
+    const agentFlows = model.flows.filter(flow => flow.isAgent)
+    return agentFlows.length > 0 ? agentFlows : model.flows
+  }, [model.flows])
+
+  const activeCaption = captionFlows.length > 0 ? captionFlows[captionIndex % captionFlows.length] : null
+  const moving = motion && !layout.reducedMotion
+
+  useEffect(() => {
+    setCaptionIndex(0)
+  }, [captionFlows[0]?.id])
+
+  useEffect(() => {
+    if (!active || !pageActive || !moving || captionPaused || captionFlows.length <= 1) return
+    const timer = window.setInterval(() => {
+      setCaptionIndex(index => (index + 1) % captionFlows.length)
+    }, CAPTION_CYCLE_MS)
+    return () => window.clearInterval(timer)
+  }, [active, pageActive, moving, captionPaused, captionFlows.length])
+
+  const highlightedFlow = captionPaused && activeCaption ? activeCaption.id : null
+
   const latest = useRef({
     nodes: model.nodes,
     traffic: model.traffic,
@@ -63,7 +85,7 @@ export default function SwarmStudio({
     onSelect,
     motion,
     reducedMotion: layout.reducedMotion,
-    hoveredFlow,
+    highlightedFlow,
   })
   latest.current = {
     nodes: model.nodes,
@@ -72,7 +94,7 @@ export default function SwarmStudio({
     onSelect,
     motion,
     reducedMotion: layout.reducedMotion,
-    hoveredFlow,
+    highlightedFlow,
   }
 
   useEffect(() => {
@@ -96,7 +118,7 @@ export default function SwarmStudio({
           scene.current.motion(latest.current.motion, latest.current.reducedMotion)
           scene.current.update(latest.current.nodes, latest.current.traffic)
           scene.current.select(latest.current.selected)
-          scene.current.highlight(latest.current.hoveredFlow)
+          scene.current.highlight(latest.current.highlightedFlow)
           setReady(true)
         } catch {
           setFailed(true)
@@ -119,23 +141,16 @@ export default function SwarmStudio({
     scene.current?.select(selected)
   }, [selected])
   useEffect(() => {
-    scene.current?.highlight(hoveredFlow)
-  }, [hoveredFlow])
+    scene.current?.highlight(highlightedFlow)
+  }, [highlightedFlow])
   useEffect(() => {
     scene.current?.motion(motion, layout.reducedMotion)
   }, [motion, layout.reducedMotion])
 
-  const moving = motion && !layout.reducedMotion
-  const workingNodes = model.nodes.filter(node => node.chatState === 'working')
-
-  const openFlowTarget = (flow: StudioMessageFlow) => {
-    onOpenRecipient(flow.targetRecipient)
-  }
-
   return (
     <section className="swarm-studio" aria-label={t('swarm.studio.title')}>
-      <div className="swarm-studio-stage-wrap">
-        <header className="swarm-studio-bar">
+      <div className="swarm-stage" ref={host}>
+        <div className="swarm-studio-hud-top">
           <div className="swarm-studio-legend">
             <span className="swarm-studio-legend-item">
               <span className="swarm-studio-dot" data-kind="group" aria-hidden="true" />
@@ -148,126 +163,74 @@ export default function SwarmStudio({
           </div>
           <button
             type="button"
-            className="tt-act swarm-icon-action"
+            className="swarm-studio-hud-btn"
             aria-label={t(moving ? 'swarm.studio.motionOn' : 'swarm.studio.motionOff')}
             aria-pressed={moving}
             disabled={layout.reducedMotion}
             onClick={() => setMotion(value => !value)}
           >
-            {moving ? <PauseIcon size={14} /> : <PlayIcon size={14} />}
+            {moving ? <PauseIcon size={13} /> : <PlayIcon size={13} />}
           </button>
-        </header>
+        </div>
 
-        <div className="swarm-stage" ref={host}>
-          <div className="swarm-labels" ref={labelsRef} hidden={!ready || failed}>
-            {model.nodes.slice(0, 24).map(node => {
-              const bubble = model.bubbles[node.id]
-              const logoKind = isAgentKind(node.executor) ? node.executor : 'native'
-              return (
-                <div key={node.id} data-studio-id={node.id} className="swarm-studio-anchor">
-                  {bubble && (
-                    <div className="swarm-studio-bubble" data-audience={bubble.audience}>
-                      <span className="swarm-studio-bubble-target">
-                        {bubble.audience === 'member' ? t('swarm.studio.dmTag') : t('swarm.studio.groupTag')} {bubble.label}
-                      </span>
-                      <span className="swarm-studio-bubble-text">{bubble.text}</span>
-                    </div>
-                  )}
-                  <button
-                    type="button"
-                    className="swarm-studio-label"
-                    data-state={node.chatState || 'idle'}
-                    aria-pressed={node.id === selected}
-                    onClick={() => onSelect(node.id)}
-                  >
-                    <span className="tt-agentmark" aria-hidden="true">
-                      <AgentLogo kind={logoKind} size={12} />
-                    </span>
-                    <span>{node.name}</span>
-                  </button>
-                </div>
-              )
-            })}
-          </div>
-          {failed && (
-            <div className="swarm-scene-fallback" role="status">
-              <p>{t('swarm.studio.unavailable')}</p>
+        <div className="swarm-labels" ref={labelsRef} hidden={!ready || failed}>
+          {model.nodes.slice(0, 24).map(node => (
+            <div key={node.id} data-studio-id={node.id} className="swarm-studio-anchor">
+              <button
+                type="button"
+                className="swarm-studio-label"
+                data-state={node.chatState || 'idle'}
+                aria-pressed={node.id === selected}
+                onClick={() => onSelect(node.id)}
+              >
+                <span className="swarm-status-dot" data-chat-state={node.chatState || 'idle'} aria-hidden="true" />
+                <span>{node.name}</span>
+              </button>
+            </div>
+          ))}
+        </div>
+
+        {failed && (
+          <div className="swarm-scene-fallback" role="status">
+            <p>{t('swarm.studio.unavailable')}</p>
+            <div className="swarm-detail-actions">
               <button type="button" className="tt-act" onClick={() => setRetry(value => value + 1)}>
                 {t('agent.retry')}
               </button>
+              <button type="button" className="tt-act" onClick={onOpenFeed}>
+                {t('swarm.feed.title')}
+              </button>
             </div>
-          )}
-        </div>
-      </div>
-
-      <div className="swarm-studio-scroll">
-        <div className="swarm-studio-section">
-          <div className="swarm-studio-section-head">
-            <strong>{t('swarm.studio.whoIsWorking')}</strong>
-            <span>{workingNodes.length > 0 ? t('swarm.studio.workingCount', { count: workingNodes.length }) : t('swarm.studio.allIdle')}</span>
           </div>
-          <ul className="swarm-studio-roster">
-            {model.nodes.map(node => {
-              const logoKind = isAgentKind(node.executor) ? node.executor : 'native'
-              return (
-                <li key={node.id}>
-                  <button
-                    type="button"
-                    className="swarm-studio-member"
-                    data-state={node.chatState || 'idle'}
-                    onClick={() => onSelect(node.id)}
-                  >
-                    <span className="swarm-studio-member-head">
-                      <span className="swarm-member-dot" data-state={node.chatState || 'idle'} aria-hidden="true" />
-                      <span className="tt-agentmark" aria-hidden="true">
-                        <AgentLogo kind={logoKind} size={14} />
-                      </span>
-                      <span className="swarm-studio-member-name">{node.name}</span>
-                      <span className="swarm-studio-member-state">
-                        {t(`swarm.chat.memberState.${node.chatState || 'idle'}`)}
-                      </span>
-                    </span>
-                    {node.activity && <span className="swarm-studio-member-activity">{node.activity}</span>}
-                  </button>
-                </li>
-              )
-            })}
-          </ul>
-        </div>
+        )}
 
-        <div className="swarm-studio-section">
-          <div className="swarm-studio-section-head">
-            <strong>{t('swarm.studio.liveMessages')}</strong>
-          </div>
-          {!model.flows.length ? (
-            <p className="swarm-note">{t('swarm.studio.noMessages')}</p>
+        <button
+          type="button"
+          className="swarm-studio-caption"
+          data-audience={activeCaption?.audience}
+          aria-label={t('swarm.studio.openFeed')}
+          onMouseEnter={() => setCaptionPaused(true)}
+          onMouseLeave={() => setCaptionPaused(false)}
+          onFocus={() => setCaptionPaused(true)}
+          onBlur={() => setCaptionPaused(false)}
+          onClick={onOpenFeed}
+        >
+          {activeCaption ? (
+            <>
+              <span className="swarm-studio-flow-tag" data-audience={activeCaption.audience}>
+                {activeCaption.audience === 'member' ? t('swarm.studio.dmTag') : t('swarm.studio.groupTag')}
+              </span>
+              <span className="swarm-studio-caption-route">
+                <span>{activeCaption.fromName}</span>
+                <ArrowRight size={12} />
+                <span>{activeCaption.toLabel}</span>
+              </span>
+              <span className="swarm-studio-caption-text">{activeCaption.text}</span>
+            </>
           ) : (
-            <ul className="swarm-studio-feed">
-              {model.flows.map(flow => (
-                <li key={flow.id}>
-                  <button
-                    type="button"
-                    className="swarm-studio-flow"
-                    data-audience={flow.audience}
-                    onMouseEnter={() => setHoveredFlow(flow.id)}
-                    onMouseLeave={() => setHoveredFlow(current => (current === flow.id ? null : current))}
-                    onClick={() => openFlowTarget(flow)}
-                  >
-                    <span className="swarm-studio-flow-head">
-                      <span className="swarm-studio-flow-from">{flow.fromName}</span>
-                      <span className="swarm-studio-flow-tag" data-audience={flow.audience}>
-                        {flow.audience === 'member' ? t('swarm.studio.dmTag') : t('swarm.studio.groupTag')}
-                      </span>
-                      <span className="swarm-studio-flow-to">{flow.toLabel}</span>
-                      <Timestamp value={flow.createdMs} />
-                    </span>
-                    <span className="swarm-studio-flow-text">{flow.text}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
+            <span className="swarm-studio-caption-text">{t('swarm.studio.noMessages')}</span>
           )}
-        </div>
+        </button>
       </div>
     </section>
   )

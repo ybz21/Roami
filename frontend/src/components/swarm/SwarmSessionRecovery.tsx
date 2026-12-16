@@ -4,8 +4,8 @@ import { useI18n } from '../../i18n'
 import { currentNodeId, useCurrentNodeId } from '../cluster/node-url'
 import { refreshSessionLists } from '../sessions/native-session-list'
 
-export default function SwarmSessionRecovery({ swarmId, status, refresh, children, inline = false }: {
-  swarmId?: string; status: string; refresh?: () => void | Promise<void>; children?: ReactNode; inline?: boolean
+export default function SwarmSessionRecovery({ swarmId, status, refresh, children, inline = false, compact = false }: {
+  swarmId?: string; status: string; refresh?: () => void | Promise<void>; children?: ReactNode; inline?: boolean; compact?: boolean
 }) {
   const { t } = useI18n(), node = useCurrentNodeId()
   const [busy, setBusy] = useState(false)
@@ -50,6 +50,10 @@ export default function SwarmSessionRecovery({ swarmId, status, refresh, childre
     aria-label={inline && busy ? t(action) : undefined} onClick={() => void recover()}>
     {t(busy ? (recoverySwarm ? 'swarm.sessionRecovery.working' : 'common.loading') : action)}
   </button>
+  if (compact) return <span className="swarm-sys-notice-action">
+    {button}
+    {refresh && feedback && <span className="swarm-sys-notice-feedback" role="status">{t(feedback)}</span>}
+  </span>
   if (inline) return <div className="swarm-chat-delivery-failed" role="alert">
     <span>{t(status)}</span>
     {children}

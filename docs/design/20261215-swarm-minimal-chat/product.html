@@ -1,0 +1,1789 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Roami Swarm 团队群聊与 3D 协作实况 · UI 设计方案与高保真原型</title>
+<style>
+  :root {
+    --bg-base: #0d1117;
+    --bg-container: #161b22;
+    --bg-elevated: #1b222b;
+    --border: #30363d;
+    --border-subtle: #21262d;
+    --text-bright: #e6edf3;
+    --text-dim: #8b949e;
+    --text-dimmer: #6e7681;
+    --sel-bg: rgba(255, 255, 255, 0.065);
+    --list-hover: rgba(255, 255, 255, 0.025);
+
+    --accent: #58a6ff;
+    --accent-solid: #1f6feb;
+    --accent-soft: rgba(31, 111, 235, 0.14);
+    --accent-border: rgba(88, 166, 255, 0.45);
+    --on-accent: #ffffff;
+
+    --ok: #3fb950;
+    --ok-soft: rgba(63, 185, 80, 0.14);
+    --ok-border: rgba(63, 185, 80, 0.42);
+
+    --warn: #d29922;
+    --warn-soft: rgba(210, 153, 34, 0.12);
+    --warn-border: rgba(210, 153, 34, 0.40);
+
+    --danger: #f85149;
+    --danger-soft: rgba(248, 81, 73, 0.16);
+    --danger-border: rgba(248, 81, 73, 0.45);
+
+    --brand-claude: #d97757;
+    --brand-codex: var(--text-bright);
+
+    --fs-micro: 11px;
+    --fs-meta: 12px;
+    --fs-sm: 13px;
+    --fs-body: 14px;
+    --fs-lg: 16px;
+    --fs-title: 22px;
+
+    --r-xs: 6px;
+    --r-sm: 10px;
+    --r-card: 14px;
+    --r-pill: 999px;
+
+    --sp-1: 4px;
+    --sp-2: 8px;
+    --sp-3: 12px;
+    --sp-4: 16px;
+    --sp-5: 24px;
+
+    --sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans SC", sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+
+  [data-theme="light"] {
+    --bg-base: #f6f8fa;
+    --bg-container: #ffffff;
+    --bg-elevated: #ffffff;
+    --border: #d0d7de;
+    --border-subtle: #e6e9ec;
+    --text-bright: #1f2328;
+    --text-dim: #57606a;
+    --text-dimmer: #8c959f;
+    --sel-bg: rgba(27, 31, 36, 0.055);
+    --list-hover: rgba(27, 31, 36, 0.04);
+
+    --accent: #0969da;
+    --accent-solid: #0969da;
+    --accent-soft: rgba(9, 105, 218, 0.08);
+    --accent-border: rgba(9, 105, 218, 0.35);
+
+    --ok: #1a7f37;
+    --ok-soft: rgba(26, 127, 55, 0.08);
+    --ok-border: rgba(26, 127, 55, 0.35);
+
+    --warn: #9a6700;
+    --warn-soft: rgba(154, 103, 0, 0.08);
+    --warn-border: rgba(154, 103, 0, 0.35);
+
+    --danger: #cf222e;
+    --danger-soft: rgba(207, 34, 46, 0.08);
+    --danger-border: rgba(207, 34, 46, 0.35);
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--bg-base);
+    color: var(--text-bright);
+    font-family: var(--sans);
+    font-size: var(--fs-body);
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  code {
+    font-family: var(--mono);
+    font-size: var(--fs-meta);
+    background: var(--bg-container);
+    border: 1px solid var(--border-subtle);
+    padding: 1px 5px;
+    border-radius: var(--r-xs);
+  }
+
+  /* Page Header */
+  .doc-top {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    background: color-mix(in srgb, var(--bg-base) 90%, transparent);
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .doc-top-inner {
+    max-width: 1440px;
+    margin: 0 auto;
+    padding: 0 var(--sp-5);
+    height: 52px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-3);
+  }
+  .doc-brand {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    font-weight: 600;
+    font-size: var(--fs-body);
+  }
+  .doc-nav {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-1);
+  }
+  .doc-nav a {
+    color: var(--text-dim);
+    text-decoration: none;
+    padding: 6px 10px;
+    border-radius: var(--r-xs);
+    font-size: var(--fs-sm);
+  }
+  .doc-nav a:hover { background: var(--sel-bg); color: var(--text-bright); }
+  .doc-controls {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+  }
+  .ctl-btn {
+    height: 30px;
+    padding: 0 10px;
+    border-radius: var(--r-xs);
+    border: 1px solid var(--border);
+    background: var(--bg-container);
+    color: var(--text-bright);
+    font-size: var(--fs-meta);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .ctl-btn:hover { border-color: var(--accent-border); }
+  .ctl-btn.on {
+    background: var(--accent-soft);
+    border-color: var(--accent-border);
+    color: var(--accent);
+  }
+
+  .wrap {
+    max-width: 1440px;
+    margin: 0 auto;
+    padding: var(--sp-5) var(--sp-5) 80px;
+  }
+
+  .hero {
+    margin-bottom: var(--sp-5);
+    padding-bottom: var(--sp-4);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .eyebrow {
+    font-family: var(--mono);
+    font-size: var(--fs-micro);
+    color: var(--accent);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    margin-bottom: var(--sp-1);
+  }
+  .hero h1 {
+    margin: 0 0 var(--sp-2);
+    font-size: var(--fs-title);
+    line-height: 1.3;
+  }
+  .hero p {
+    margin: 0;
+    color: var(--text-dim);
+    max-width: 880px;
+  }
+
+  section.sec {
+    margin-bottom: 44px;
+    scroll-margin-top: 68px;
+  }
+  .sec-title {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--sp-3);
+    margin-bottom: var(--sp-3);
+    flex-wrap: wrap;
+  }
+  .sec-title h2 {
+    margin: 0;
+    font-size: var(--fs-lg);
+    font-weight: 600;
+  }
+  .sec-title span {
+    font-size: var(--fs-meta);
+    color: var(--text-dim);
+  }
+
+  /* Audit Grid */
+  .audit-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--sp-3);
+  }
+  .audit-card {
+    background: var(--bg-container);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-card);
+    padding: var(--sp-4);
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-2);
+  }
+  .audit-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-2);
+  }
+  .audit-head strong { font-size: var(--fs-body); }
+  .pill {
+    font-size: var(--fs-micro);
+    padding: 1px 7px;
+    border-radius: var(--r-pill);
+    border: 1px solid transparent;
+    white-space: nowrap;
+  }
+  .pill-danger { background: var(--danger-soft); color: var(--danger); border-color: var(--danger-border); }
+  .pill-ok { background: var(--ok-soft); color: var(--ok); border-color: var(--ok-border); }
+  .pill-accent { background: var(--accent-soft); color: var(--accent); border-color: var(--accent-border); }
+  .pill-warn { background: var(--warn-soft); color: var(--warn); border-color: var(--warn-border); }
+  .audit-row {
+    font-size: var(--fs-sm);
+    color: var(--text-dim);
+    line-height: 1.5;
+  }
+  .audit-row b { color: var(--text-bright); font-weight: 500; }
+
+  /* ============ HIGH-FIDELITY INTERACTIVE PROTOTYPE ============ */
+  .proto-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-3);
+    padding: var(--sp-2) var(--sp-3);
+    background: var(--bg-container);
+    border: 1px solid var(--border);
+    border-bottom: none;
+    border-radius: var(--r-card) var(--r-card) 0 0;
+    flex-wrap: wrap;
+  }
+  .proto-toolbar-left {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    font-size: var(--fs-meta);
+    color: var(--text-dim);
+  }
+  .proto-shell {
+    border: 1px solid var(--border);
+    border-radius: 0 0 var(--r-card) var(--r-card);
+    background: var(--bg-base);
+    overflow: hidden;
+    height: 760px;
+    display: flex;
+    flex-direction: column;
+    transition: width 0.2s ease, margin 0.2s ease;
+  }
+  .proto-shell.mobile {
+    width: 390px;
+    height: 780px;
+    margin: 0 auto;
+    border-radius: 28px;
+    border: 2px solid var(--border);
+  }
+
+  /* Simulated App Page Header (OKR / Team context) */
+  .p-okr-head {
+    height: 44px;
+    padding: 0 var(--sp-4);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-shrink: 0;
+    background: var(--bg-base);
+  }
+  .p-okr-left {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-4);
+    min-width: 0;
+  }
+  .p-okr-title {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    font-weight: 600;
+    font-size: var(--fs-body);
+    white-space: nowrap;
+  }
+  .p-okr-tabs {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-3);
+    font-size: var(--fs-sm);
+    color: var(--text-dim);
+  }
+  .p-okr-tabs span.on {
+    color: var(--text-bright);
+    font-weight: 500;
+    position: relative;
+    padding: 10px 0;
+  }
+  .p-okr-tabs span.on::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: -1px;
+    height: 2px;
+    background: var(--accent);
+  }
+
+  /* 3-Column Swarm Workspace */
+  .p-workspace {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: 232px minmax(0, 1fr) 440px;
+    background: var(--bg-base);
+  }
+  .p-workspace.drawer-closed {
+    grid-template-columns: 232px minmax(0, 1fr);
+  }
+  .proto-shell.mobile .p-workspace {
+    grid-template-columns: 1fr;
+  }
+  .proto-shell.mobile .p-left,
+  .proto-shell.mobile .p-right,
+  .proto-shell.mobile .p-okr-tabs {
+    display: none;
+  }
+  .proto-shell.mobile.mobile-studio .p-center { display: none; }
+  .proto-shell.mobile.mobile-studio .p-right { display: flex; border-left: none; }
+
+  /* Left Rail */
+  .p-left {
+    border-right: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    background: var(--bg-base);
+  }
+  .p-left-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: var(--sp-2);
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-3);
+  }
+  .p-chan-btn {
+    width: 100%;
+    border: none;
+    background: transparent;
+    color: var(--text-bright);
+    border-radius: var(--r-sm);
+    padding: var(--sp-2) var(--sp-3);
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    text-align: left;
+    cursor: pointer;
+    position: relative;
+  }
+  .p-chan-btn:hover { background: var(--list-hover); }
+  .p-chan-btn.on { background: var(--sel-bg); }
+  .p-chan-btn.on::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 8px;
+    bottom: 8px;
+    width: 2px;
+    border-radius: 2px;
+    background: var(--accent);
+  }
+  .p-sec-label {
+    font-size: var(--fs-meta);
+    color: var(--text-dimmer);
+    padding: 0 var(--sp-3);
+    margin-bottom: var(--sp-1);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .p-member-row {
+    width: 100%;
+    border: none;
+    background: transparent;
+    color: var(--text-bright);
+    border-radius: var(--r-sm);
+    padding: 7px var(--sp-3);
+    display: flex;
+    align-items: flex-start;
+    gap: var(--sp-2);
+    text-align: left;
+    cursor: pointer;
+    position: relative;
+  }
+  .p-member-row:hover { background: var(--list-hover); }
+  .p-member-row.on { background: var(--sel-bg); }
+  .p-member-row.on::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 8px;
+    bottom: 8px;
+    width: 2px;
+    border-radius: 2px;
+    background: var(--accent);
+  }
+  .p-member-meta {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .p-member-top {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--fs-sm);
+    font-weight: 500;
+  }
+  .p-member-sub {
+    font-size: var(--fs-meta);
+    color: var(--text-dim);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .status-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+  .st-working { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .st-idle { background: var(--ok); }
+  .st-offline { background: var(--text-dimmer); opacity: 0.65; }
+
+  .p-left-foot {
+    padding: var(--sp-2);
+    border-top: 1px solid var(--border-subtle);
+  }
+  .p-add-btn {
+    width: 100%;
+    height: 34px;
+    border: 1px dashed var(--border);
+    border-radius: var(--r-sm);
+    background: transparent;
+    color: var(--text-dim);
+    font-size: var(--fs-sm);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+  }
+  .p-add-btn:hover { color: var(--text-bright); border-color: var(--accent-border); background: var(--list-hover); }
+
+  /* Center Chat Pane */
+  .p-center {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    background: var(--bg-base);
+  }
+  .p-pane-head {
+    height: 44px;
+    padding: 0 var(--sp-4);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-2);
+    flex-shrink: 0;
+  }
+  .p-pane-title {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    min-width: 0;
+  }
+  .p-pane-title strong { font-size: var(--fs-body); font-weight: 600; }
+  .p-pane-title small { font-size: var(--fs-meta); color: var(--text-dim); }
+  .p-icon-btn {
+    width: 30px;
+    height: 30px;
+    border: 1px solid transparent;
+    border-radius: var(--r-xs);
+    background: transparent;
+    color: var(--text-dim);
+    cursor: pointer;
+    display: inline-grid;
+    place-items: center;
+  }
+  .p-icon-btn:hover { color: var(--text-bright); background: var(--sel-bg); }
+  .p-icon-btn.on { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-border); }
+
+  .p-chat-log {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: var(--sp-4) var(--sp-5);
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-4);
+  }
+  .proto-shell.mobile .p-chat-log { padding: var(--sp-3) var(--sp-4); }
+
+  /* Inline System Notice (Replaces ugly closed-session fake agent post) */
+  .p-sys-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-3);
+    padding: var(--sp-2) var(--sp-3);
+    border-radius: var(--r-sm);
+    background: var(--warn-soft);
+    border: 1px solid var(--warn-border);
+    font-size: var(--fs-sm);
+    color: var(--text-bright);
+  }
+  .p-sys-banner span { color: var(--text-dim); font-size: var(--fs-meta); }
+  .p-sys-banner button {
+    flex-shrink: 0;
+    height: 26px;
+    padding: 0 10px;
+    border-radius: var(--r-xs);
+    border: 1px solid var(--warn-border);
+    background: var(--bg-container);
+    color: var(--text-bright);
+    font-size: var(--fs-meta);
+    cursor: pointer;
+  }
+  .p-sys-banner button:hover { border-color: var(--warn); }
+
+  /* Human Bubble: Left-aligned per ui-design-system.md, fit-content width (NO 800px empty brick!) */
+  .p-msg-human {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+  }
+  .p-msg-human-meta {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    font-size: var(--fs-meta);
+    color: var(--text-dim);
+  }
+  .p-human-bubble {
+    width: fit-content;
+    max-width: min(640px, 92%);
+    padding: 9px 14px;
+    border-radius: var(--r-card);
+    background: var(--bg-container);
+    border: 1px solid var(--border-subtle);
+    font-size: var(--fs-body);
+    line-height: 1.55;
+    color: var(--text-bright);
+  }
+  .p-mention {
+    color: var(--accent);
+    background: var(--accent-soft);
+    padding: 0 4px;
+    border-radius: 4px;
+    font-weight: 500;
+  }
+
+  /* Agent / Main Message: Full-width clean editorial typography on --bg-base */
+  .p-msg-agent {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    width: 100%;
+  }
+  .p-msg-agent-head {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    font-size: var(--fs-sm);
+  }
+  .p-msg-agent-head strong { font-weight: 600; }
+  .p-msg-agent-head .role-hint { font-size: var(--fs-meta); color: var(--text-dim); }
+  .p-msg-agent-head time { margin-left: auto; font-size: var(--fs-meta); color: var(--text-dimmer); }
+  .p-quote {
+    margin: 0;
+    padding: 4px 10px;
+    border-left: 2px solid var(--accent);
+    background: var(--list-hover);
+    border-radius: 0 var(--r-xs) var(--r-xs) 0;
+    font-size: var(--fs-meta);
+    color: var(--text-dim);
+    max-width: 520px;
+  }
+  .p-msg-body {
+    font-size: var(--fs-body);
+    line-height: 1.65;
+    color: var(--text-bright);
+    padding-left: 24px;
+  }
+
+  /* Live Activity Strip above Composer */
+  .p-live-strip {
+    padding: 6px var(--sp-5);
+    font-size: var(--fs-meta);
+    color: var(--text-dim);
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+  }
+  .pulse-ring {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--accent);
+    animation: pulse 1.6s infinite;
+  }
+  @keyframes pulse {
+    0% { box-shadow: 0 0 0 0 rgba(88, 166, 255, 0.55); }
+    70% { box-shadow: 0 0 0 6px rgba(88, 166, 255, 0); }
+    100% { box-shadow: 0 0 0 0 rgba(88, 166, 255, 0); }
+  }
+
+  /* Unified .tt-composer */
+  .p-composer-wrap {
+    padding: 0 var(--sp-4) var(--sp-3);
+  }
+  .p-composer {
+    background: var(--bg-container);
+    border: 1px solid var(--border);
+    border-radius: var(--r-card);
+    padding: var(--sp-3) var(--sp-4) var(--sp-2);
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-2);
+  }
+  .p-composer textarea {
+    width: 100%;
+    border: none;
+    outline: none;
+    resize: none;
+    background: transparent;
+    color: var(--text-bright);
+    font: inherit;
+    font-size: var(--fs-body);
+    min-height: 36px;
+    max-height: 96px;
+  }
+  .p-cbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-2);
+  }
+  .p-cgrp {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-1);
+    flex-wrap: wrap;
+  }
+  .p-pill {
+    height: 26px;
+    padding: 0 9px;
+    border-radius: var(--r-pill);
+    border: 1px solid var(--border-subtle);
+    background: transparent;
+    color: var(--text-dim);
+    font-size: var(--fs-meta);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .p-pill:hover { color: var(--text-bright); border-color: var(--border); background: var(--list-hover); }
+  .p-send {
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    border: none;
+    background: var(--accent-solid);
+    color: var(--on-accent);
+    cursor: pointer;
+    display: inline-grid;
+    place-items: center;
+  }
+  .p-send:hover { filter: brightness(1.08); }
+
+  /* Right Pane: Crisp 440px Redesigned 3D Studio */
+  .p-right {
+    border-left: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    background: var(--bg-base);
+  }
+  .p-rtabs {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-1);
+  }
+  .p-rtab {
+    height: 30px;
+    padding: 0 10px;
+    border: none;
+    border-radius: var(--r-xs);
+    background: transparent;
+    color: var(--text-dim);
+    font-size: var(--fs-sm);
+    cursor: pointer;
+  }
+  .p-rtab:hover { color: var(--text-bright); background: var(--list-hover); }
+  .p-rtab.on { color: var(--text-bright); background: var(--sel-bg); font-weight: 500; }
+
+  /* Redesigned Full-Height 3D Stage Tab */
+  .p-tab-pane {
+    flex: 1;
+    min-height: 0;
+    display: none;
+    flex-direction: column;
+  }
+  .p-tab-pane.on { display: flex; }
+
+  .p-stage-box {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    background: radial-gradient(circle at 50% 45%, color-mix(in srgb, var(--accent) 6%, var(--bg-base)) 0%, var(--bg-base) 74%);
+    overflow: hidden;
+  }
+  .p-stage-hud-top {
+    position: absolute;
+    top: var(--sp-2);
+    left: var(--sp-3);
+    right: var(--sp-3);
+    z-index: 4;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    pointer-events: none;
+  }
+  .p-stage-legend {
+    pointer-events: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sp-3);
+    padding: 3px 10px;
+    border-radius: var(--r-pill);
+    background: color-mix(in srgb, var(--bg-container) 82%, transparent);
+    backdrop-filter: blur(6px);
+    border: 1px solid var(--border-subtle);
+    font-size: var(--fs-micro);
+    color: var(--text-dim);
+  }
+  .p-stage-legend i {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    margin-right: 4px;
+    vertical-align: middle;
+  }
+  .p-stage-hud-btn {
+    pointer-events: auto;
+    width: 28px;
+    height: 28px;
+    border-radius: var(--r-xs);
+    border: 1px solid var(--border-subtle);
+    background: color-mix(in srgb, var(--bg-container) 82%, transparent);
+    color: var(--text-dim);
+    cursor: pointer;
+    display: inline-grid;
+    place-items: center;
+  }
+  .p-stage-hud-btn:hover { color: var(--text-bright); border-color: var(--border); }
+
+  /* Floating Live Caption Bar at Bottom of 3D Stage (Replaces overlapping head bubbles!) */
+  .p-stage-caption {
+    position: absolute;
+    left: var(--sp-3);
+    right: var(--sp-3);
+    bottom: var(--sp-2);
+    z-index: 4;
+    padding: 7px 11px;
+    border-radius: var(--r-sm);
+    background: color-mix(in srgb, var(--bg-container) 88%, transparent);
+    backdrop-filter: blur(8px);
+    border: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    font-size: var(--fs-meta);
+    min-width: 0;
+  }
+  .p-stage-caption[data-audience="member"] { border-color: var(--ok-border); }
+  .p-stage-caption[data-audience="group"] { border-color: var(--accent-border); }
+  .p-cap-route {
+    font-weight: 600;
+    color: var(--text-bright);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .p-cap-text {
+    color: var(--text-dim);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+    flex: 1;
+  }
+
+  /* Compact Active Status Strip (Replaces duplicated 5-card "谁在干啥" list!) */
+  .p-working-strip {
+    padding: var(--sp-2) var(--sp-3);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    flex-wrap: wrap;
+    font-size: var(--fs-meta);
+  }
+  .p-working-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 9px;
+    border-radius: var(--r-pill);
+    background: var(--bg-container);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-bright);
+    cursor: pointer;
+  }
+  .p-working-chip:hover { border-color: var(--accent-border); }
+  .p-working-chip small { color: var(--text-dim); }
+
+  /* Flat Hairline Timeline (Zero card-in-card borders!) */
+  .p-feed-head {
+    padding: var(--sp-2) var(--sp-3);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-2);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .p-feed-head strong { font-size: var(--fs-sm); font-weight: 500; }
+  .p-seg {
+    display: inline-flex;
+    background: var(--bg-container);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-xs);
+    padding: 2px;
+    gap: 2px;
+  }
+  .p-seg button {
+    border: none;
+    background: transparent;
+    color: var(--text-dim);
+    font-size: var(--fs-micro);
+    padding: 3px 8px;
+    border-radius: 4px;
+    cursor: pointer;
+  }
+  .p-seg button.on {
+    background: var(--sel-bg);
+    color: var(--text-bright);
+    font-weight: 500;
+  }
+
+  .p-feed-list {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+  }
+  .p-feed-row {
+    width: 100%;
+    text-align: left;
+    border: none;
+    border-bottom: 1px solid var(--border-subtle);
+    background: transparent;
+    color: var(--text-bright);
+    padding: 10px var(--sp-3);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    cursor: pointer;
+  }
+  .p-feed-row:hover, .p-feed-row.hl { background: var(--list-hover); }
+  .p-feed-row.hl { box-shadow: inset 2px 0 0 var(--accent); }
+  .p-feed-row[data-audience="member"].hl { box-shadow: inset 2px 0 0 var(--ok); }
+  .p-feed-top {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--fs-meta);
+  }
+  .p-feed-top strong { font-weight: 600; color: var(--text-bright); }
+  .p-feed-top time { margin-left: auto; color: var(--text-dimmer); font-size: var(--fs-micro); }
+  .p-feed-txt {
+    font-size: var(--fs-sm);
+    color: var(--text-dim);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  /* Spec Table */
+  table.spec {
+    width: 100%;
+    border-collapse: collapse;
+    background: var(--bg-container);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-card);
+    overflow: hidden;
+    font-size: var(--fs-sm);
+  }
+  table.spec th, table.spec td {
+    text-align: left;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border-subtle);
+    vertical-align: top;
+  }
+  table.spec th {
+    font-size: var(--fs-meta);
+    color: var(--text-dim);
+    background: var(--bg-base);
+    font-weight: 600;
+  }
+  table.spec tr:last-child td { border-bottom: none; }
+
+  @media (max-width: 1120px) {
+    .audit-grid { grid-template-columns: 1fr; }
+    .p-workspace { grid-template-columns: 200px minmax(0, 1fr) 360px; }
+  }
+</style>
+</head>
+<body>
+
+<header class="doc-top">
+  <div class="doc-top-inner">
+    <div class="doc-brand">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/></svg>
+      <span>Swarm 团队群聊 &amp; 3D 协作实况 · UI 设计方案</span>
+    </div>
+    <nav class="doc-nav">
+      <a href="#audit">1. 现网截图诊断</a>
+      <a href="#prototype">2. 交互式高保真原型</a>
+      <a href="#spec">3. 组件落地规格</a>
+      <a href="./index.html">架构图总览</a>
+    </nav>
+    <div class="doc-controls">
+      <button type="button" class="ctl-btn" id="themeBtn">切换浅色</button>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="hero">
+    <div class="eyebrow">UI DESIGN PROPOSAL · STRICTLY ALIGNED WITH DOCS/DEVELOPMENT/UI-DESIGN-SYSTEM.MD</div>
+    <h1>让三栏各司其职：零噪音成员栏 + 呼吸感主角群聊 + 大视野 3D 协作实况</h1>
+    <p>
+      针对最新实拍截图中的 6 处核心视觉与信息层级问题（内部 UUID 外露、右栏喧宾夺主宽于主群聊、3D 气泡遮挡糊成一团、右侧与左侧/中间大量重复卡片、人类短消息拉成全宽黑砖、系统提示伪装成发言），
+      在不破坏 Roami「平面同底、细线分隔、克制强调」设计规范的前提下，重新规划三栏空间、信息密度与 3D 舞台交互。
+    </p>
+  </div>
+
+  <!-- ============ 1. 现网截图诊断 ============ -->
+  <section class="sec" id="audit">
+    <div class="sec-title">
+      <h2>1. 现网截图逐项诊断与重构目标</h2>
+      <span>对照 2026-12-16 15:36 实拍图</span>
+    </div>
+    <div class="audit-grid">
+      <div class="audit-card">
+        <div class="audit-head"><strong>3D 舞台缩成一团 + 气泡糊死</strong><span class="pill pill-danger">严重</span></div>
+        <div class="audit-row"><b>现状</b>：舞台仅 280px 高、相机过远；两个头顶气泡直接压住机器人脸并被顶部裁切；上方还多占了一整条 44px 图例栏。</div>
+        <div class="audit-row"><b>重构</b>：舞台独占整个「协作实况」Tab 全高并自动贴合包围盒；机器人仅保留脚下精简名牌，对话内容统一收到<b>舞台底部悬浮字幕条</b>（点击直跳「协作动态」Tab）；图例与暂停键悬浮至舞台角落。</div>
+      </div>
+
+      <div class="audit-card">
+        <div class="audit-head"><strong>右栏比群聊还宽 + 卡片套卡片</strong><span class="pill pill-danger">严重</span></div>
+        <div class="audit-row"><b>现状</b>：超宽屏下右栏膨胀到 ~1100px，反超中栏群聊；「谁在干啥」把左栏 5 个人又用 5 张厚边框卡片复读一遍。</div>
+        <div class="audit-row"><b>重构</b>：右栏收口为 <b>clamp(380px, 30vw, 480px)</b>；右栏拆为 4 个全高 Tab（<b>协作实况 / 协作动态 / 任务与产出 / 定时节拍</b>），舞台与动态互不挤压；「谁在干啥」改为 1 行紧凑活跃胶囊条，协作流改为<b>平面行 + 细线分隔</b>。</div>
+      </div>
+
+      <div class="audit-card">
+        <div class="audit-head"><strong>左栏与群聊大面积暴露 UUID</strong><span class="pill pill-danger">严重</span></div>
+        <div class="audit-row"><b>现状</b>：<code>8262b57d-14d7-46c6-a...</code> 直接打印在 4 名成员下方和群聊发言标题上，外加「执行器报告」调试词。</div>
+        <div class="audit-row"><b>重构</b>：清洗所有 UUID / 哈希路由 ID，模型名不可读时展示可读引擎/职责短句；会话关闭等系统异常改为<b>行内提示条 + 恢复按钮</b>，不再冒充成员发言。</div>
+      </div>
+
+      <div class="audit-card">
+        <div class="audit-head"><strong>人类短消息铺成 800px 全宽黑砖</strong><span class="pill pill-warn">中</span></div>
+        <div class="audit-row"><b>现状</b>：「都干啥了」只有 4 个字却撑满 800px 深灰卡片，多条连续发送像一堵堵压抑的黑墙。</div>
+        <div class="audit-row"><b>重构</b>：严格遵守规范靠左对齐，气泡改为 <b>fit-content（最大 640px）</b> 轻卡片，视觉立刻通透轻盈。</div>
+      </div>
+
+      <div class="audit-card">
+        <div class="audit-head"><strong>协作流重复刷屏「你：都干啥了」</strong><span class="pill pill-warn">中</span></div>
+        <div class="audit-row"><b>现状</b>：右下角把人类群聊寒暄又复读了一遍，真正关心的智能体内部私信和 `@协作` 被淹没。</div>
+        <div class="audit-row"><b>重构</b>：独立到「协作动态」全高 Tab，新增分段筛选 <b>「智能体协作 / 仅私信 / 全部」</b>，默认优先展示智能体互 `@` 与内部私信，点击动态行直达对应群聊或成员私聊。</div>
+      </div>
+
+      <div class="audit-card">
+        <div class="audit-head"><strong>输入卡缺少快捷 `@` 与态感知</strong><span class="pill pill-accent">体验提升</span></div>
+        <div class="audit-row"><b>现状</b>：底部输入区只有光秃秃一个框；用户在群里不知道随时能 `@` 谁、谁正在干活。</div>
+        <div class="audit-row"><b>重构</b>：统一 `.tt-composer` 控制条，左侧提供一键 `@成员` / `@所有人` 快捷胶囊，上方紧贴极简实时活动条。</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 2. 交互式高保真原型 ============ -->
+  <section class="sec" id="prototype">
+    <div class="sec-title">
+      <h2>2. 交互式高保真 UI 原型（可点击体验）</h2>
+      <span>点击 3D 工位、点击底部字幕条或切换「协作动态」Tab、切换桌面/手机与收起右栏</span>
+    </div>
+
+    <div class="proto-toolbar">
+      <div class="proto-toolbar-left">
+        <span class="pill pill-ok">可交互原型</span>
+        <span>模拟数据：Roami 宣传 · 5 位成员（2 处理中 + 内部私信实时流光）</span>
+      </div>
+      <div class="doc-controls">
+        <button type="button" class="ctl-btn on" id="viewDesktopBtn">桌面 3 栏</button>
+        <button type="button" class="ctl-btn" id="viewMobileBtn">手机 390px</button>
+        <button type="button" class="ctl-btn" id="toggleDrawerBtn">收起右栏</button>
+        <button type="button" class="ctl-btn" id="simDmBtn">模拟一条内部私信</button>
+      </div>
+    </div>
+
+    <div class="proto-shell" id="protoShell">
+      <!-- Simulated OKR Page Header -->
+      <div class="p-okr-head">
+        <div class="p-okr-left">
+          <div class="p-okr-title">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--text-dim)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+            <span>Roami 宣传 · OKR</span>
+          </div>
+          <div class="p-okr-tabs">
+            <span>OKR</span>
+            <span>数据看板</span>
+            <span class="on">团队</span>
+            <span>团队记忆</span>
+            <span>项目文件</span>
+          </div>
+        </div>
+        <button type="button" class="ctl-btn" id="mobileStudioBtn" style="display:none">协作实况</button>
+      </div>
+
+      <!-- 3-Column Swarm Workspace -->
+      <div class="p-workspace" id="protoWorkspace">
+        <!-- Left Rail: 232px Clean Members -->
+        <aside class="p-left">
+          <div class="p-left-scroll">
+            <div>
+              <button type="button" class="p-chan-btn on" data-select="group">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="9" x2="20" y2="9"/><line x1="4" y1="15" x2="20" y2="15"/><line x1="10" y1="3" x2="8" y2="21"/><line x1="16" y1="3" x2="14" y2="21"/></svg>
+                <div class="p-member-meta">
+                  <div class="p-member-top"><span>群聊</span></div>
+                  <div class="p-member-sub">5 位成员 · 2 处理中</div>
+                </div>
+              </button>
+            </div>
+
+            <div>
+              <div class="p-sec-label"><span>成员</span><span>5</span></div>
+              <div id="leftMemberList"></div>
+            </div>
+          </div>
+          <div class="p-left-foot">
+            <button type="button" class="p-add-btn">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              <span>添加成员</span>
+            </button>
+          </div>
+        </aside>
+
+        <!-- Center Main Chat -->
+        <section class="p-center">
+          <header class="p-pane-head">
+            <div class="p-pane-title">
+              <svg id="chatTitleIcon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="9" x2="20" y2="9"/><line x1="4" y1="15" x2="20" y2="15"/><line x1="10" y1="3" x2="8" y2="21"/><line x1="16" y1="3" x2="14" y2="21"/></svg>
+              <strong id="chatTitle">群聊</strong>
+              <small id="chatSubtitle">5 位成员 · X维护、数据分析 处理中</small>
+            </div>
+            <div style="display:flex;align-items:center;gap:4px;">
+              <button type="button" class="p-icon-btn on" id="headDrawerBtn" title="切换右侧协作实况">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="15" y1="3" x2="15" y2="21"/></svg>
+              </button>
+              <button type="button" class="p-icon-btn" title="群设置">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+              </button>
+            </div>
+          </header>
+
+          <div class="p-chat-log" id="chatLog">
+            <!-- Clean Inline System Recovery Bar (instead of fake agent post with UUID) -->
+            <div class="p-sys-banner" id="sysBanner">
+              <div>
+                <strong>B站维护、评论运营</strong> <span>的上次终端会话已关闭，发消息时会自动拉起，或立即恢复。</span>
+              </div>
+              <button type="button" id="recoverBtn">恢复会话</button>
+            </div>
+
+            <!-- Compact Left-Aligned Human Bubble (fit-content!) -->
+            <div class="p-msg-human">
+              <div class="p-msg-human-meta"><span>你</span><span>10:55</span></div>
+              <div class="p-human-bubble"><span class="p-mention">@所有人</span> 今天各平台推文和数据复盘进展到哪了？</div>
+            </div>
+
+            <!-- Main Reply -->
+            <div class="p-msg-agent">
+              <div class="p-msg-agent-head">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3" fill="var(--accent)"/></svg>
+                <strong>Roami Main</strong>
+                <span class="role-hint">团队负责人</span>
+                <time>10:56</time>
+              </div>
+              <blockquote class="p-quote">你：@所有人 今天各平台推文和数据复盘进展到哪了？</blockquote>
+              <div class="p-msg-body">
+                已同步唤醒各位成员核对今日交付：<br>
+                1. <span class="p-mention">@X维护</span> 正在起草今日 15:00 发布的英文产品亮点头条；<br>
+                2. <span class="p-mention">@数据分析</span> 正在拉取昨日自然流量与 GitHub Star 转化明细，完成后将直接回传群内。
+              </div>
+            </div>
+
+            <!-- Agent Member Reply (Clean: NO UUID, NO "执行器报告") -->
+            <div class="p-msg-agent">
+              <div class="p-msg-agent-head">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--brand-claude)" stroke-width="2"><path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9"/></svg>
+                <strong>X维护</strong>
+                <span class="role-hint">Claude · 内容运营</span>
+                <time>11:02</time>
+              </div>
+              <div class="p-msg-body">
+                英文推文初稿已写好，重点突出「多智能体群聊 + 3D 实时协作」。已私信 <span class="p-mention">@数据分析</span> 核对昨日 Star 增长数字，确认后 15 分钟内发出。
+              </div>
+            </div>
+          </div>
+
+          <div class="p-live-strip">
+            <span class="pulse-ring"></span>
+            <span><strong>X维护</strong> 正在润色推文配图 · <strong>数据分析</strong> 正在整理昨日转化表</span>
+          </div>
+
+          <div class="p-composer-wrap">
+            <div class="p-composer">
+              <textarea id="protoInput" rows="1" placeholder="发到群聊，输入 @ 提及成员或 @所有人"></textarea>
+              <div class="p-cbar">
+                <div class="p-cgrp">
+                  <button type="button" class="p-pill" data-insert="@所有人 ">@所有人</button>
+                  <button type="button" class="p-pill" data-insert="@X维护 ">@X维护</button>
+                  <button type="button" class="p-pill" data-insert="@数据分析 ">@数据分析</button>
+                </div>
+                <button type="button" class="p-send" id="protoSendBtn" aria-label="发送">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Right Pane: Crisp 440px with 4 Clean Full-Height Tabs -->
+        <aside class="p-right">
+          <header class="p-pane-head">
+            <div class="p-rtabs" id="rightTabs">
+              <button type="button" class="p-rtab on" data-rtab="studio">协作实况</button>
+              <button type="button" class="p-rtab" data-rtab="feed">协作动态</button>
+              <button type="button" class="p-rtab" data-rtab="board">任务与产出</button>
+              <button type="button" class="p-rtab" data-rtab="schedule">定时节拍</button>
+            </div>
+            <button type="button" class="p-icon-btn" id="closeRightBtn" title="收起">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+          </header>
+
+          <!-- Tab 1: Full-Height 3D Studio -->
+          <div class="p-tab-pane on" data-rp="studio">
+            <div class="p-stage-box">
+              <div class="p-stage-hud-top">
+                <div class="p-stage-legend">
+                  <span><i style="background:var(--accent)"></i>群聊 @</span>
+                  <span><i style="background:var(--ok)"></i>内部私信</span>
+                </div>
+                <button type="button" class="p-stage-hud-btn" id="motionBtn" title="暂停/播放动画">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+                </button>
+              </div>
+
+              <canvas id="stageCanvas" style="width:100%;height:100%;display:block;cursor:pointer;"></canvas>
+
+              <!-- Zero-Overlap Single Live Caption Bar at Bottom (click jumps to feed tab) -->
+              <div class="p-stage-caption" id="stageCaption" data-audience="member" style="cursor:pointer;" title="点击查看完整协作动态">
+                <span class="pill pill-ok" id="capBadge">私信</span>
+                <span class="p-cap-route" id="capRoute">X维护 · 数据分析</span>
+                <span class="p-cap-text" id="capText">帮确认下昨天自然新增 Star 是 42 还是 48，我要写进推文</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab 2: Dedicated Full-Height Collaboration Feed (Who is working + Who said what) -->
+          <div class="p-tab-pane" data-rp="feed">
+            <div class="p-working-strip" id="workingStrip"></div>
+            <div class="p-feed-head">
+              <strong>实时协作动态</strong>
+              <div class="p-seg" id="feedFilter">
+                <button type="button" class="on" data-filter="agent">智能体协作</button>
+                <button type="button" data-filter="dm">仅私信</button>
+                <button type="button" data-filter="all">全部</button>
+              </div>
+            </div>
+            <div class="p-feed-list" id="feedList"></div>
+          </div>
+
+          <!-- Tab 3: Tasks & Outputs -->
+          <div class="p-tab-pane" data-rp="board">
+            <div style="padding:16px;color:var(--text-dim);font-size:13px;">置顶产出物直达 + 精简任务列表（沿用现有看板逻辑）。</div>
+          </div>
+
+          <!-- Tab 4: Scheduled Cadence -->
+          <div class="p-tab-pane" data-rp="schedule">
+            <div style="padding:16px;color:var(--text-dim);font-size:13px;">团队定时节拍配置与下一次唤醒时间（沿用现有定时节拍）。</div>
+          </div>
+        </aside>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 3. 组件落地规格 ============ -->
+  <section class="sec" id="spec">
+    <div class="sec-title">
+      <h2>3. 精准代码落地方案（确认后直接实施）</h2>
+      <span>零新依赖 · 100% 遵守 ui-design-system.md</span>
+    </div>
+    <table class="spec">
+      <thead>
+        <tr>
+          <th style="width:200px;">区域 / 文件</th>
+          <th style="width:260px;">核心改动</th>
+          <th>具体设计规格（Token &amp; 交互）</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>整体三栏比例</strong><br><code>swarm.css</code></td>
+          <td>限制右栏最大宽度，确保主群聊永远是视觉主角</td>
+          <td>左栏固定 <code>232px</code>；右栏 <code>clamp(380px, 30vw, 480px)</code>（替换当前在 2560px 下膨胀到 1100px 的比例）；收起时 <code>0px</code> 全还给群聊。</td>
+        </tr>
+        <tr>
+          <td><strong>左栏 &amp; 群聊清洗 UUID</strong><br><code>swarm-chat-model.ts</code><br><code>SwarmConversations.tsx</code><br><code>SwarmGroupChat.tsx</code></td>
+          <td>彻底消灭 <code>8262b57d-14d7-...</code> 与「执行器报告」噪音</td>
+          <td><code>shortModelName()</code> 识别 UUID/32位十六进制 ID 时自动回退引擎友好名（如 <code>Claude</code> / <code>Codex</code>）或成员一句职责；系统会话关闭类提示渲染为 <code>.swarm-sys-notice</code> 行内恢复条，不再伪装成成员发言。</td>
+        </tr>
+        <tr>
+          <td><strong>人类气泡轻量化</strong><br><code>SwarmGroupChat.tsx</code><br><code>swarm.css</code></td>
+          <td>保留规范靠左对齐，去除 800px 空心黑砖</td>
+          <td><code>.swarm-human-bubble</code> 设为 <code>width: fit-content; max-width: min(640px, 92%)</code>，<code>padding: 9px 14px</code>，圆角 <code>--r-card</code>，底色 <code>--bg-container</code>。</td>
+        </tr>
+        <tr>
+          <td><strong>右栏 4-Tab 全高分栏</strong><br><code>ManagedSwarm.tsx</code><br><code>SwarmStudio.tsx</code><br><code>SwarmActivityFeed.tsx</code></td>
+          <td>「协作实况」与「协作动态」各占全高 Tab，互不挤压</td>
+          <td>右栏 Tab 拆为 <b>协作实况 | 协作动态 | 任务与产出 | 定时节拍</b>。Tab 1「协作实况」100% 高度专心渲染 3D 舞台（相机 <code>span</code> 按节点数紧凑填充约 75% 视野 + 脚下精简胶囊名牌 + 顶部悬浮图例/暂停 + 底部悬浮实时字幕条，点击字幕条直跳「协作动态」）。</td>
+        </tr>
+        <tr>
+          <td><strong>独立「协作动态」Tab</strong><br><code>SwarmActivityFeed.tsx</code><br><code>swarm.css</code></td>
+          <td>砍掉 5 张重复大卡片，全高平面时间线 + 协作筛选器</td>
+          <td>顶部 1 行紧凑活跃胶囊条（仅展示正在处理中的成员，全员空闲时一行安静提示）；下方全高<b>平面行 + 1px 细线分隔</b>，默认筛选「智能体协作（私信 + @提及）」，可切换「仅私信 / 全部」，点击动态行直达对应成员私聊或群聊。</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+</main>
+
+<script>
+(function () {
+  // Theme toggle
+  const root = document.documentElement;
+  const themeBtn = document.getElementById('themeBtn');
+  themeBtn.addEventListener('click', () => {
+    const next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    root.setAttribute('data-theme', next);
+    themeBtn.textContent = next === 'dark' ? '切换浅色' : '切换深色';
+  });
+
+  // Prototype State
+  const members = [
+    { id: 'main', name: 'Main', role: '团队负责人', engine: 'Roami', state: 'idle', task: '协调各平台内容排期', color: 'var(--accent)', main: true },
+    { id: 'x', name: 'X维护', role: 'Claude · 内容运营', engine: 'Claude', state: 'working', task: '撰写今日英文产品推文', color: 'var(--brand-claude)' },
+    { id: 'data', name: '数据分析', role: 'Claude · 数据复盘', engine: 'Claude', state: 'working', task: '核对昨日 Star 与自然流量', color: 'var(--brand-claude)' },
+    { id: 'bili', name: 'B站维护', role: 'Claude · 视频发布', engine: 'Claude', state: 'offline', task: '待命 · 准备本周演示视频', color: 'var(--brand-claude)' },
+    { id: 'comment', name: '评论运营', role: 'Claude · 社区互动', engine: 'Claude', state: 'offline', task: '待命 · 监控评论区提问', color: 'var(--brand-claude)' },
+  ];
+
+  const flows = [
+    { id: 'dm-1', from: 'x', fromName: 'X维护', to: 'data', toName: '数据分析', audience: 'member', text: '帮确认下昨天自然新增 Star 是 42 还是 48，我要写进推文', time: '11:03', isAgent: true },
+    { id: 'dm-2', from: 'data', fromName: '数据分析', to: 'x', toName: 'X维护', audience: 'member', text: '核对好了：昨日净增 48（自然流量 39），趋势图已放进共享目录', time: '11:04', isAgent: true },
+    { id: 'g-1', from: 'x', fromName: 'X维护', to: 'main', toName: 'Main', audience: 'group', text: '英文推文初稿已完成，已私信 @数据分析 核对数字，15 分钟内发', time: '11:02', isAgent: true },
+    { id: 'g-2', from: 'main', fromName: 'Main', to: 'x', toName: 'X维护', audience: 'group', text: '收到，优先发 15:00 档，@数据分析 同步输出昨日转化明细', time: '10:56', isAgent: true },
+    { id: 'h-1', from: null, fromName: '你', to: 'main', toName: '所有人', audience: 'group', text: '@所有人 今天各平台推文和数据复盘进展到哪了？', time: '10:55', isAgent: false },
+  ];
+
+  let selectedId = 'group';
+  let feedMode = 'agent';
+  let hoveredFlowId = null;
+  let playing = true;
+  let activeCaptionIdx = 0;
+
+  const leftList = document.getElementById('leftMemberList');
+  const workingStrip = document.getElementById('workingStrip');
+  const feedList = document.getElementById('feedList');
+  const chatTitle = document.getElementById('chatTitle');
+  const chatSubtitle = document.getElementById('chatSubtitle');
+  const capBadge = document.getElementById('capBadge');
+  const capRoute = document.getElementById('capRoute');
+  const capText = document.getElementById('capText');
+  const stageCaption = document.getElementById('stageCaption');
+
+  function logoSvg(m) {
+    if (m.main) {
+      return '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" style="flex-shrink:0;margin-top:2px;"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3" fill="var(--accent)"/></svg>';
+    }
+    return '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--brand-claude)" stroke-width="2" style="flex-shrink:0;margin-top:2px;"><path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9"/></svg>';
+  }
+
+  function renderLeft() {
+    document.querySelector('.p-chan-btn').classList.toggle('on', selectedId === 'group');
+    leftList.innerHTML = members.map(m => {
+      const stCls = m.state === 'working' ? 'st-working' : m.state === 'idle' ? 'st-idle' : 'st-offline';
+      const sub = m.state === 'working' ? m.task : m.role;
+      return `<button type="button" class="p-member-row ${selectedId === m.id ? 'on' : ''}" data-select="${m.id}">
+        ${logoSvg(m)}
+        <div class="p-member-meta">
+          <div class="p-member-top">
+            <span>${m.name}</span>
+            <span class="status-dot ${stCls}"></span>
+          </div>
+          <div class="p-member-sub">${sub}</div>
+        </div>
+      </button>`;
+    }).join('');
+    leftList.querySelectorAll('[data-select]').forEach(btn => {
+      btn.addEventListener('click', () => selectTarget(btn.dataset.select));
+    });
+  }
+
+  function selectTarget(id) {
+    selectedId = id;
+    renderLeft();
+    if (id === 'group') {
+      chatTitle.textContent = '群聊';
+      chatSubtitle.textContent = '5 位成员 · X维护、数据分析 处理中';
+    } else {
+      const m = members.find(x => x.id === id);
+      if (m) {
+        chatTitle.textContent = m.name;
+        chatSubtitle.textContent = `${m.role} · ${m.state === 'working' ? '处理中' : m.state === 'idle' ? '空闲' : '离线（发消息自动拉起）'}`;
+      }
+    }
+  }
+
+  document.querySelector('.p-chan-btn').addEventListener('click', () => selectTarget('group'));
+
+  function renderWorkingStrip() {
+    const busy = members.filter(m => m.state === 'working');
+    if (!busy.length) {
+      workingStrip.innerHTML = '<span style="color:var(--text-dim)">全员待命 · 点击任意 3D 工位发起私聊</span>';
+      return;
+    }
+    workingStrip.innerHTML = busy.map(m =>
+      `<button type="button" class="p-working-chip" data-pick="${m.id}">
+        <span class="status-dot st-working"></span>
+        <span>${m.name}</span>
+        <small>${m.task}</small>
+      </button>`
+    ).join('');
+    workingStrip.querySelectorAll('[data-pick]').forEach(btn => {
+      btn.addEventListener('click', () => selectTarget(btn.dataset.pick));
+    });
+  }
+
+  function updateCaption(flow) {
+    if (!flow) return;
+    stageCaption.dataset.audience = flow.audience;
+    capBadge.className = 'pill ' + (flow.audience === 'member' ? 'pill-ok' : 'pill-accent');
+    capBadge.textContent = flow.audience === 'member' ? '私信' : '群聊';
+    capRoute.textContent = `${flow.fromName} · ${flow.toName}`;
+    capText.textContent = flow.text;
+  }
+
+  function renderFeed() {
+    const list = flows.filter(f => {
+      if (feedMode === 'dm') return f.audience === 'member';
+      if (feedMode === 'agent') return f.isAgent;
+      return true;
+    });
+    feedList.innerHTML = list.map(f => `
+      <button type="button" class="p-feed-row ${hoveredFlowId === f.id ? 'hl' : ''}" data-fid="${f.id}" data-audience="${f.audience}">
+        <div class="p-feed-top">
+          <strong>${f.fromName}</strong>
+          <span class="pill ${f.audience === 'member' ? 'pill-ok' : 'pill-accent'}">${f.audience === 'member' ? '私信' : '群聊'}</span>
+          <strong>${f.toName}</strong>
+          <time>${f.time}</time>
+        </div>
+        <div class="p-feed-txt">${f.text}</div>
+      </button>
+    `).join('');
+    feedList.querySelectorAll('[data-fid]').forEach(row => {
+      row.addEventListener('mouseenter', () => {
+        hoveredFlowId = row.dataset.fid;
+        const f = flows.find(x => x.id === hoveredFlowId);
+        if (f) updateCaption(f);
+        renderFeedHighlight();
+      });
+      row.addEventListener('mouseleave', () => {
+        hoveredFlowId = null;
+        renderFeedHighlight();
+      });
+      row.addEventListener('click', () => {
+        const f = flows.find(x => x.id === row.dataset.fid);
+        if (f) selectTarget(f.audience === 'member' ? f.to : 'group');
+      });
+    });
+  }
+
+  function renderFeedHighlight() {
+    feedList.querySelectorAll('[data-fid]').forEach(r => {
+      r.classList.toggle('hl', r.dataset.fid === hoveredFlowId);
+    });
+  }
+
+  document.querySelectorAll('#feedFilter button').forEach(btn => {
+    btn.addEventListener('click', () => {
+      feedMode = btn.dataset.filter;
+      document.querySelectorAll('#feedFilter button').forEach(b => b.classList.toggle('on', b === btn));
+      renderFeed();
+    });
+  });
+
+  function switchRightTab(name) {
+    document.querySelectorAll('#rightTabs [data-rtab]').forEach(b => b.classList.toggle('on', b.dataset.rtab === name));
+    document.querySelectorAll('[data-rp]').forEach(p => p.classList.toggle('on', p.dataset.rp === name));
+  }
+  document.querySelectorAll('#rightTabs [data-rtab]').forEach(btn => {
+    btn.addEventListener('click', () => switchRightTab(btn.dataset.rtab));
+  });
+  stageCaption.addEventListener('click', () => switchRightTab('feed'));
+
+  // Prototype Controls
+  const shell = document.getElementById('protoShell');
+  const ws = document.getElementById('protoWorkspace');
+  const viewDesktopBtn = document.getElementById('viewDesktopBtn');
+  const viewMobileBtn = document.getElementById('viewMobileBtn');
+  const toggleDrawerBtn = document.getElementById('toggleDrawerBtn');
+  const headDrawerBtn = document.getElementById('headDrawerBtn');
+  const closeRightBtn = document.getElementById('closeRightBtn');
+  const mobileStudioBtn = document.getElementById('mobileStudioBtn');
+
+  function setDrawer(open) {
+    ws.classList.toggle('drawer-closed', !open);
+    headDrawerBtn.classList.toggle('on', open);
+    toggleDrawerBtn.textContent = open ? '收起右栏' : '展开右栏';
+  }
+  toggleDrawerBtn.addEventListener('click', () => setDrawer(ws.classList.contains('drawer-closed')));
+  headDrawerBtn.addEventListener('click', () => setDrawer(ws.classList.contains('drawer-closed')));
+  closeRightBtn.addEventListener('click', () => {
+    if (shell.classList.contains('mobile')) {
+      shell.classList.remove('mobile-studio');
+      mobileStudioBtn.textContent = '协作实况';
+    } else {
+      setDrawer(false);
+    }
+  });
+  viewDesktopBtn.addEventListener('click', () => {
+    shell.classList.remove('mobile', 'mobile-studio');
+    viewDesktopBtn.classList.add('on');
+    viewMobileBtn.classList.remove('on');
+    mobileStudioBtn.style.display = 'none';
+  });
+  viewMobileBtn.addEventListener('click', () => {
+    shell.classList.add('mobile');
+    viewMobileBtn.classList.add('on');
+    viewDesktopBtn.classList.remove('on');
+    mobileStudioBtn.style.display = 'inline-flex';
+    mobileStudioBtn.textContent = '协作实况';
+  });
+  mobileStudioBtn.addEventListener('click', () => {
+    const on = shell.classList.toggle('mobile-studio');
+    mobileStudioBtn.textContent = on ? '返回群聊' : '协作实况';
+  });
+
+  // Quick @ insert & send
+  const protoInput = document.getElementById('protoInput');
+  document.querySelectorAll('[data-insert]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      protoInput.value += btn.dataset.insert;
+      protoInput.focus();
+    });
+  });
+  document.getElementById('protoSendBtn').addEventListener('click', () => {
+    const text = protoInput.value.trim();
+    if (!text) return;
+    const log = document.getElementById('chatLog');
+    const el = document.createElement('div');
+    el.className = 'p-msg-human';
+    el.innerHTML = `<div class="p-msg-human-meta"><span>你</span><span>刚刚</span></div><div class="p-human-bubble"></div>`;
+    el.querySelector('.p-human-bubble').textContent = text;
+    log.appendChild(el);
+    log.scrollTop = log.scrollHeight;
+    protoInput.value = '';
+  });
+
+  document.getElementById('recoverBtn').addEventListener('click', () => {
+    members[3].state = 'idle';
+    members[4].state = 'idle';
+    document.getElementById('sysBanner').style.display = 'none';
+    renderLeft();
+  });
+
+  // Simulate new internal DM
+  const sampleDms = [
+    { from: 'x', fromName: 'X维护', to: 'bili', toName: 'B站维护', text: '把 15:00 推文配的 30 秒动图发你，B站动态同步用' },
+    { from: 'data', fromName: '数据分析', to: 'main', toName: 'Main', text: '私信汇报：今日转化率比昨日提升 24%，建议追加一次晚间播报' },
+    { from: 'comment', fromName: '评论运营', to: 'x', toName: 'X维护', text: '评论区多人问 3D 协作页怎么开，下条推文建议带一张截图' },
+  ];
+  let dmSeq = 0;
+  document.getElementById('simDmBtn').addEventListener('click', () => {
+    const item = sampleDms[dmSeq++ % sampleDms.length];
+    const next = { id: 'dm-sim-' + Date.now(), ...item, audience: 'member', time: '刚刚', isAgent: true };
+    flows.unshift(next);
+    updateCaption(next);
+    renderFeed();
+  });
+
+  document.getElementById('motionBtn').addEventListener('click', () => {
+    playing = !playing;
+  });
+
+  // ============ 2.5D Isometric Live Stage Renderer ============
+  const canvas = document.getElementById('stageCanvas');
+  const ctx = canvas.getContext('2d');
+  let t = 0;
+
+  function token(name) {
+    return getComputedStyle(root).getPropertyValue(name).trim();
+  }
+
+  function layoutNodes(w, h) {
+    const cx = w * 0.5;
+    const cy = h * 0.46;
+    const rx = Math.min(w * 0.34, 152);
+    const ry = Math.min(h * 0.27, 130);
+    const angles = [ -Math.PI * 0.72, -Math.PI * 0.28, Math.PI * 0.24, Math.PI * 0.76 ];
+    return members.map((m, i) => {
+      if (m.main) return { ...m, x: cx, y: cy };
+      const a = angles[i - 1];
+      return { ...m, x: cx + Math.cos(a) * rx, y: cy + Math.sin(a) * ry };
+    });
+  }
+
+  let hitBoxes = [];
+  canvas.addEventListener('click', e => {
+    const r = canvas.getBoundingClientRect();
+    const x = e.clientX - r.left, y = e.clientY - r.top;
+    for (const h of hitBoxes) {
+      if (Math.hypot(x - h.x, y - h.y) <= 32) {
+        selectTarget(h.id);
+        return;
+      }
+    }
+  });
+
+  function drawStage() {
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      if (canvas.width !== Math.round(rect.width * dpr) || canvas.height !== Math.round(rect.height * dpr)) {
+        canvas.width = Math.round(rect.width * dpr);
+        canvas.height = Math.round(rect.height * dpr);
+      }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const w = rect.width, h = rect.height;
+      ctx.clearRect(0, 0, w, h);
+
+      const cx = w * 0.5, cy = h * 0.46;
+      const hexRx = Math.min(w * 0.43, 190), hexRy = Math.min(h * 0.34, 165);
+
+      // Isometric hexagonal studio floor (fills 75% of stage!)
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = (Math.PI / 3) * i - Math.PI / 6;
+        const px = cx + Math.cos(a) * hexRx;
+        const py = cy + Math.sin(a) * hexRy;
+        i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fillStyle = token('--bg-container');
+      ctx.fill();
+      ctx.strokeStyle = token('--border');
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      const nodes = layoutNodes(w, h);
+      const byId = Object.fromEntries(nodes.map(n => [n.id, n]));
+      hitBoxes = nodes;
+
+      // Subtle base topology lines
+      ctx.strokeStyle = token('--border-subtle');
+      ctx.lineWidth = 1;
+      for (const n of nodes) {
+        if (n.main) continue;
+        ctx.beginPath();
+        ctx.moveTo(byId.main.x, byId.main.y);
+        ctx.lineTo(n.x, n.y);
+        ctx.stroke();
+      }
+
+      // Active flying arcs (group @ blue + private DM green)
+      const activeArcs = flows.filter(f => f.from && byId[f.from] && byId[f.to]).slice(0, 4);
+      activeArcs.forEach((f, idx) => {
+        const a = byId[f.from], b = byId[f.to];
+        const boosted = hoveredFlowId === f.id;
+        const dimmed = hoveredFlowId && !boosted;
+        const col = f.audience === 'member' ? token('--ok') : token('--accent');
+        const lift = f.audience === 'member' ? 42 : 28;
+        const mx = (a.x + b.x) / 2;
+        const my = (a.y + b.y) / 2 - lift;
+
+        ctx.save();
+        ctx.strokeStyle = col;
+        ctx.globalAlpha = boosted ? 0.95 : dimmed ? 0.14 : idx === 0 ? 0.72 : 0.38;
+        ctx.lineWidth = boosted ? 2.4 : 1.6;
+        if (f.audience === 'member') ctx.setLineDash([5, 4]);
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y - 10);
+        ctx.quadraticCurveTo(mx, my, b.x, b.y - 10);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        if (!dimmed) {
+          for (let k = 0; k < 3; k++) {
+            const p = ((t * (f.audience === 'member' ? 0.45 : 0.36)) + k / 3 + idx * 0.17) % 1;
+            const ip = 1 - p;
+            const px = ip * ip * a.x + 2 * ip * p * mx + p * p * b.x;
+            const py = ip * ip * (a.y - 10) + 2 * ip * p * my + p * p * (b.y - 10);
+            ctx.beginPath();
+            ctx.arc(px, py, boosted ? 4.4 : 3.4, 0, Math.PI * 2);
+            ctx.fillStyle = col;
+            ctx.globalAlpha = boosted ? 1 : 0.92;
+            ctx.fill();
+          }
+        }
+        ctx.restore();
+      });
+
+      // Draw each isometric workstation + robot + clean zero-overlap bottom pill
+      for (const n of nodes) {
+        const working = n.state === 'working';
+        const bob = playing && working ? Math.sin(t * 5 + n.x) * 2.2 : playing && n.state === 'idle' ? Math.sin(t * 1.8 + n.x) * 0.8 : 0;
+        const ringCol = working ? token('--accent') : n.state === 'idle' ? token('--ok') : token('--border');
+        const isSel = selectedId === n.id;
+
+        // Status ring on floor
+        ctx.beginPath();
+        ctx.ellipse(n.x, n.y + 4, n.main ? 24 : 20, n.main ? 12 : 10, 0, 0, Math.PI * 2);
+        ctx.strokeStyle = isSel ? token('--accent') : ringCol;
+        ctx.lineWidth = isSel ? 2.2 : 1.4;
+        ctx.globalAlpha = n.state === 'offline' ? 0.45 : 0.9;
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+
+        // Isometric Desk
+        ctx.fillStyle = token('--bg-elevated');
+        ctx.strokeStyle = token('--border');
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(n.x - 16, n.y - 12, 32, 12, 3);
+        ctx.fill();
+        ctx.stroke();
+
+        // Robot head + glowing visor
+        const ry = n.y - 24 + bob;
+        ctx.fillStyle = n.state === 'offline' ? token('--text-dimmer') : token('--text-bright');
+        ctx.beginPath();
+        ctx.roundRect(n.x - 10, ry, 20, 14, 4);
+        ctx.fill();
+
+        ctx.fillStyle = token('--bg-base');
+        ctx.beginPath();
+        ctx.roundRect(n.x - 7, ry + 4, 14, 6, 2);
+        ctx.fill();
+
+        ctx.fillStyle = ringCol;
+        ctx.fillRect(n.x - 4, ry + 6, 2.5, 2.5);
+        ctx.fillRect(n.x + 1.5, ry + 6, 2.5, 2.5);
+
+        // Clean compact pill label BELOW the desk (ZERO overlap with neighbors or arcs!)
+        ctx.font = '500 11px Inter, "PingFang SC", sans-serif';
+        const tw = ctx.measureText(n.name).width;
+        const pw = tw + 18, ph = 18;
+        const lx = n.x - pw / 2, ly = n.y + 15;
+        ctx.fillStyle = isSel ? token('--accent-soft') : token('--bg-container');
+        ctx.strokeStyle = isSel ? token('--accent') : token('--border-subtle');
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(lx, ly, pw, ph, 9);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(lx + 7, ly + 9, 2.8, 0, Math.PI * 2);
+        ctx.fillStyle = ringCol;
+        ctx.fill();
+
+        ctx.fillStyle = token('--text-bright');
+        ctx.fillText(n.name, lx + 13, ly + 12.5);
+      }
+    }
+    if (playing) t += 0.016;
+    requestAnimationFrame(drawStage);
+  }
+
+  // Gentle auto-cycle caption when not hovering
+  setInterval(() => {
+    if (hoveredFlowId || !playing) return;
+    const agentFlows = flows.filter(f => f.isAgent);
+    if (!agentFlows.length) return;
+    activeCaptionIdx = (activeCaptionIdx + 1) % agentFlows.length;
+    updateCaption(agentFlows[activeCaptionIdx]);
+  }, 4200);
+
+  renderLeft();
+  renderWorkingStrip();
+  renderFeed();
+  updateCaption(flows[0]);
+  requestAnimationFrame(drawStage);
+})();
+</script>
+</body>
+</html>
