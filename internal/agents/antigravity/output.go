@@ -3,7 +3,6 @@ package antigravity
 import (
 	"encoding/json"
 
-	"github.com/ybz21/Roami/internal/agent"
 	"github.com/ybz21/Roami/internal/agent/execution/output"
 )
 
@@ -28,7 +27,7 @@ func NewStream(provider string) *output.Stream {
 			return
 		}
 		if !initialized {
-			if e.Event != "init" || !agent.ValidAntigravityConversationID(e.ConversationID) {
+			if e.Event != "init" || !ValidConversationID(e.ConversationID) {
 				p.Invalid = true
 				return
 			}
