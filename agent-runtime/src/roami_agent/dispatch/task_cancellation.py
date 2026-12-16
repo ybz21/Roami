@@ -1,5 +1,7 @@
 """Transactional cancellation of a task tree and its outstanding verification jobs."""
 
+import json
+
 from roami_agent.conversation.activity_events import activity_event as event
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity, now_ms
@@ -57,3 +59,63 @@ def request_task_cancellation(db, owner, task_id):
         "taskId": task_id,
         "state": root["state"] if root["state"] in TERMINAL else "cancelling",
     }
+
+
+class TaskCancellationMixin:
+    @staticmethod
+    def cancel_forgotten_in_transaction(db, owner):
+        affected = rows(
+            db,
+            "SELECT t.id FROM tasks t JOIN context_omissions o "
+            "ON o.owner_id=t.owner_id AND o.message_id=t.origin_message_id "
+            "WHERE t.owner_id=? AND t.state NOT IN "
+            "('succeeded','failed','cancelled','interrupted','cancelling')",
+            (owner,),
+        )
+        for task in affected:
+            current = row(db, "SELECT state FROM tasks WHERE id=?", (task["id"],))
+            if current["state"] != "cancelling":
+                request_task_cancellation(db, owner, task["id"])
+
+    async def cancel(self, owner, task_id, *, expected_revision=None):
+        return await self.db.call(
+            lambda db: self.cancel_in_transaction(
+                db, owner, task_id, expected_revision=expected_revision
+            ),
+            write=True,
+        )
+
+    @staticmethod
+    def cancel_in_transaction(db, owner, task_id, *, expected_revision=None):
+        if expected_revision is not None:
+            current = row(
+                db, "SELECT revision FROM tasks WHERE id=? AND owner_id=?", (task_id, owner)
+            )
+            if not current or current["revision"] != expected_revision:
+                raise DomainError("TASK_REVISION_CHANGED", 409)
+        result = request_task_cancellation(db, owner, task_id)
+        pending = rows(
+            db,
+            "WITH RECURSIVE tree(id) AS (SELECT ? UNION SELECT t.id FROM tasks t JOIN tree ON t.parent_task_id=tree.id) SELECT * FROM jobs WHERE kind='task.steer' AND aggregate_id IN (SELECT id FROM tree) AND state='queued'",
+            (task_id,),
+        )
+        for job in pending:
+            payload = json.loads(job["payload_json"])
+            payload["status"] = "cancelled"
+            db.execute(
+                "UPDATE jobs SET state='done',payload_json=? WHERE id=?",
+                (encoded(payload), job["id"]),
+            )
+            task = row(
+                db,
+                "SELECT origin_conversation_id FROM tasks WHERE id=?",
+                (job["aggregate_id"],),
+            )
+            event(
+                db,
+                task["origin_conversation_id"],
+                "task.steer_cancelled",
+                {"taskId": job["aggregate_id"], "operationId": job["id"]},
+                task_id=job["aggregate_id"],
+            )
+        return result
