@@ -158,6 +158,10 @@ func cloneConfig(c Config) (Config, error) {
 	return out, nil
 }
 
+var errNoOpMutation = errors.New("no-op okr mutation")
+
+const maxIdentifierLen = 64
+
 func (s *Store) mutateDefinitions(projectID string, change func(*Workspace) error) (*Workspace, error) {
 	if s.projects != nil {
 		existing, err := s.Get(projectID)
@@ -189,6 +193,9 @@ func (s *Store) mutateDefinitions(projectID string, change func(*Workspace) erro
 			}
 			if err := change(w); err != nil {
 				w.Config = originalConfig
+				if errors.Is(err, errNoOpMutation) {
+					return w, nil
+				}
 				return nil, err
 			}
 			if err := validate(&w.Config); err != nil {
@@ -223,6 +230,10 @@ func (s *Store) mutateDefinitions(projectID string, change func(*Workspace) erro
 			return ErrNotFound
 		}
 		if err := change(w); err != nil {
+			if errors.Is(err, errNoOpMutation) {
+				result = w
+				return nil
+			}
 			return err
 		}
 		if err := validate(&w.Config); err != nil {
@@ -250,6 +261,93 @@ func sortWidgetsByOrder(widgets []DashboardWidget) {
 	sort.SliceStable(widgets, func(i, j int) bool {
 		return widgets[i].Order < widgets[j].Order
 	})
+}
+
+func unassignedOtherMetrics(w *Workspace, excludeMetricID string) []string {
+	explicit := map[string]bool{}
+	for _, widget := range w.Dashboard.Widgets {
+		if widget.Type != "metricTrend" || len(widget.MetricIDs) == 0 {
+			continue
+		}
+		for _, id := range widget.MetricIDs {
+			explicit[id] = true
+		}
+	}
+	remaining := make([]string, 0, len(w.Metrics))
+	for _, m := range w.Metrics {
+		if m.ID != excludeMetricID && !explicit[m.ID] {
+			remaining = append(remaining, m.ID)
+		}
+	}
+	return remaining
+}
+
+// materializeCatchAllWidgetsExcluding replaces catch-all metricTrend widgets (empty MetricIDs)
+// with explicit MetricIDs excluding excludeMetricID so adding a dedicated widget never duplicates it.
+func materializeCatchAllWidgetsExcluding(w *Workspace, excludeMetricID, skipWidgetID string) {
+	remaining := unassignedOtherMetrics(w, excludeMetricID)
+	next := make([]DashboardWidget, 0, len(w.Dashboard.Widgets))
+	for _, widget := range w.Dashboard.Widgets {
+		if widget.Type == "metricTrend" && len(widget.MetricIDs) == 0 && widget.ID != skipWidgetID {
+			if len(remaining) == 0 {
+				continue
+			}
+			widget.MetricIDs = slices.Clone(remaining)
+		}
+		next = append(next, widget)
+	}
+	w.Dashboard.Widgets = next
+}
+
+func removeMetricFromOtherTrendWidgets(w *Workspace, metricID, keepWidgetID string) {
+	next := make([]DashboardWidget, 0, len(w.Dashboard.Widgets))
+	for _, widget := range w.Dashboard.Widgets {
+		if widget.Type == "metricTrend" && widget.ID != keepWidgetID && len(widget.MetricIDs) > 0 && slices.Contains(widget.MetricIDs, metricID) {
+			filtered := make([]string, 0, len(widget.MetricIDs)-1)
+			for _, id := range widget.MetricIDs {
+				if id != metricID {
+					filtered = append(filtered, id)
+				}
+			}
+			if len(filtered) == 0 {
+				continue
+			}
+			widget.MetricIDs = filtered
+		}
+		next = append(next, widget)
+	}
+	w.Dashboard.Widgets = next
+}
+
+func nextWidgetID(widgets []DashboardWidget, metricID string) string {
+	baseID := "trend-" + metricID
+	if len(baseID) > maxIdentifierLen || !identifier.MatchString(baseID) {
+		baseID = metricID
+	}
+	if len(baseID) > maxIdentifierLen {
+		baseID = baseID[:maxIdentifierLen]
+	}
+	if !identifier.MatchString(baseID) {
+		baseID = "trend"
+	}
+	if !widgetExists(widgets, baseID) {
+		return baseID
+	}
+	for suffix := 2; ; suffix++ {
+		tail := fmt.Sprintf("-%d", suffix)
+		prefixMax := maxIdentifierLen - len(tail)
+		if prefixMax < 1 {
+			prefixMax = 1
+		}
+		prefix := baseID
+		if len(prefix) > prefixMax {
+			prefix = prefix[:prefixMax]
+		}
+		candidate := prefix + tail
+		if identifier.MatchString(candidate) && !widgetExists(widgets, candidate) {
+			return candidate
+		}
+	}
 }
 
 func ensureMetricInDashboard(w *Workspace, metricID, widgetID, chartType, group string) error {
@@ -283,9 +381,13 @@ func ensureMetricInDashboard(w *Workspace, metricID, widgetID, chartType, group 
 				if group != "" {
 					w.Dashboard.Widgets[i].Group = group
 				}
+				if len(w.Dashboard.Widgets[i].MetricIDs) > 0 {
+					materializeCatchAllWidgetsExcluding(w, metricID, widgetID)
+				}
 				return nil
 			}
 		}
+		materializeCatchAllWidgetsExcluding(w, metricID, "")
 		w.Dashboard.Widgets = append(w.Dashboard.Widgets, DashboardWidget{
 			ID:        widgetID,
 			Type:      "metricTrend",
@@ -295,24 +397,68 @@ func ensureMetricInDashboard(w *Workspace, metricID, widgetID, chartType, group 
 		})
 		return nil
 	}
-	// If any metricTrend widget already displays all metrics (empty MetricIDs) or explicitly lists
-	// this metric, no widget modification is needed unless chartType/group was explicitly requested.
+	// If no custom chartType/group was requested and any metricTrend widget already covers
+	// this metric (either via catch-all or explicit binding), keep the layout unchanged.
 	if chartType == "" && group == "" {
 		for _, widget := range w.Dashboard.Widgets {
 			if widget.Type == "metricTrend" && (len(widget.MetricIDs) == 0 || slices.Contains(widget.MetricIDs, metricID)) {
 				return nil
 			}
 		}
+	} else {
+		// Update an existing dedicated widget for this metric in place.
+		for i := range w.Dashboard.Widgets {
+			widget := &w.Dashboard.Widgets[i]
+			if widget.Type == "metricTrend" && len(widget.MetricIDs) == 1 && widget.MetricIDs[0] == metricID {
+				if chartType != "" {
+					widget.ChartType = chartType
+				}
+				if group != "" {
+					widget.Group = group
+				}
+				materializeCatchAllWidgetsExcluding(w, metricID, widget.ID)
+				return nil
+			}
+		}
+		// Keep an existing explicit multi-metric widget when its style already matches.
+		for _, widget := range w.Dashboard.Widgets {
+			if widget.Type == "metricTrend" && slices.Contains(widget.MetricIDs, metricID) &&
+				(chartType == "" || widget.ChartType == chartType) &&
+				(group == "" || widget.Group == group) {
+				materializeCatchAllWidgetsExcluding(w, metricID, widget.ID)
+				return nil
+			}
+		}
+		// If a catch-all metricTrend widget exists and this is the only unassigned metric,
+		// specialize that widget directly instead of creating a duplicate.
+		catchAllIdx := -1
+		for i := range w.Dashboard.Widgets {
+			if w.Dashboard.Widgets[i].Type == "metricTrend" && len(w.Dashboard.Widgets[i].MetricIDs) == 0 {
+				catchAllIdx = i
+				break
+			}
+		}
+		if catchAllIdx >= 0 {
+			remaining := unassignedOtherMetrics(w, metricID)
+			if len(remaining) == 0 {
+				w.Dashboard.Widgets[catchAllIdx].MetricIDs = []string{metricID}
+				if chartType != "" {
+					w.Dashboard.Widgets[catchAllIdx].ChartType = chartType
+				}
+				if group != "" {
+					w.Dashboard.Widgets[catchAllIdx].Group = group
+				}
+				keepID := w.Dashboard.Widgets[catchAllIdx].ID
+				materializeCatchAllWidgetsExcluding(w, metricID, keepID)
+				removeMetricFromOtherTrendWidgets(w, metricID, keepID)
+				return nil
+			}
+			materializeCatchAllWidgetsExcluding(w, metricID, "")
+		}
+		removeMetricFromOtherTrendWidgets(w, metricID, "")
 	}
-	// Create a dedicated metricTrend widget with a non-colliding ID.
-	baseID := "trend-" + metricID
-	if !identifier.MatchString(baseID) || len(baseID) > 64 {
-		baseID = metricID
-	}
-	candidate := baseID
-	for suffix := 2; widgetExists(w.Dashboard.Widgets, candidate); suffix++ {
-		candidate = fmt.Sprintf("%s-%d", baseID, suffix)
-	}
+	// Create a dedicated metricTrend widget with a valid non-colliding ID (<= 64 chars).
+	candidate := nextWidgetID(w.Dashboard.Widgets, metricID)
 	w.Dashboard.Widgets = append(w.Dashboard.Widgets, DashboardWidget{
 		ID:        candidate,
 		Type:      "metricTrend",
@@ -616,9 +762,25 @@ func (s *Store) DeleteDashboardWidget(projectID, widgetID string) (*Workspace, e
 }
 
 // UpdateHTMLDashboardMetrics updates the metricIds allowlist of a Schema 2 HTML dashboard
-// and re-captures its confirmed asset bundle.
+// and re-captures its confirmed asset bundle when the allowlist effectively changes.
 func (s *Store) UpdateHTMLDashboardMetrics(projectID string, add, remove []string) (*Workspace, error) {
-	if len(add) == 0 && len(remove) == 0 {
+	cleanAdd := make([]string, 0, len(add))
+	for _, raw := range add {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			return nil, fmt.Errorf("%w: empty metric id in add list", ErrInvalid)
+		}
+		cleanAdd = append(cleanAdd, id)
+	}
+	cleanRemove := make([]string, 0, len(remove))
+	for _, raw := range remove {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			return nil, fmt.Errorf("%w: empty metric id in remove list", ErrInvalid)
+		}
+		cleanRemove = append(cleanRemove, id)
+	}
+	if len(cleanAdd) == 0 && len(cleanRemove) == 0 {
 		return nil, fmt.Errorf("%w: specify at least one metric to add or remove", ErrInvalid)
 	}
 	return s.mutateDefinitions(projectID, func(w *Workspace) error {
@@ -629,14 +791,18 @@ func (s *Store) UpdateHTMLDashboardMetrics(projectID string, add, remove []strin
 		for _, m := range w.Metrics {
 			known[m.ID] = true
 		}
-		removeSet := make(map[string]bool, len(remove))
-		for _, id := range remove {
-			id = strings.TrimSpace(id)
-			if id != "" {
-				removeSet[id] = true
-			}
+		current := make(map[string]bool, len(w.Dashboard.HTML.MetricIDs))
+		for _, id := range w.Dashboard.HTML.MetricIDs {
+			current[id] = true
 		}
-		next := make([]string, 0, len(w.Dashboard.HTML.MetricIDs)+len(add))
+		removeSet := make(map[string]bool, len(cleanRemove))
+		for _, id := range cleanRemove {
+			if !current[id] {
+				return fmt.Errorf("%w: metric %q is not in HTML dashboard metricIds", ErrInvalid, id)
+			}
+			removeSet[id] = true
+		}
+		next := make([]string, 0, len(w.Dashboard.HTML.MetricIDs)+len(cleanAdd))
 		seen := map[string]bool{}
 		for _, id := range w.Dashboard.HTML.MetricIDs {
 			if removeSet[id] || seen[id] {
@@ -645,11 +811,7 @@ func (s *Store) UpdateHTMLDashboardMetrics(projectID string, add, remove []strin
 			next = append(next, id)
 			seen[id] = true
 		}
-		for _, raw := range add {
-			id := strings.TrimSpace(raw)
-			if id == "" {
-				continue
-			}
+		for _, id := range cleanAdd {
 			if !known[id] {
 				return fmt.Errorf("%w: unknown metric %q", ErrInvalid, id)
 			}
@@ -660,6 +822,9 @@ func (s *Store) UpdateHTMLDashboardMetrics(projectID string, add, remove []strin
 		}
 		if len(next) == 0 || len(next) > 64 {
 			return fmt.Errorf("%w: HTML dashboard metricIds must contain 1..64 metrics", ErrInvalid)
+		}
+		if slices.Equal(w.Dashboard.HTML.MetricIDs, next) {
+			return errNoOpMutation
 		}
 		w.Dashboard.HTML.MetricIDs = next
 		return nil

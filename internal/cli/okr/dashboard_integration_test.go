@@ -2,9 +2,11 @@ package okrcli
 
 import (
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -255,5 +257,136 @@ func TestAllNewCLISubcommandHelpTopics(t *testing.T) {
 		if code != 0 || stderr != "" || !strings.Contains(stdout, "roami okr") {
 			t.Errorf("help args %v: code=%d stderr=%q stdout=%q", args, code, stderr, stdout)
 		}
+	}
+}
+
+func TestDashboardUpdatePartialMergeAndFlagValidation(t *testing.T) {
+	srv, _, projectID, _ := liveOKRTestServer(t)
+
+	// Configure a keyResults widget with explicit KeyResultIDs, order, and description.
+	code, stdout, stderr := runTestCLI(t, []string{
+		"dashboard", "add",
+		"--project", projectID,
+		"--server", srv.URL,
+		"--id", "results",
+		"--type", "keyResults",
+		"--title", "Initial KR",
+		"--krs", "kr1",
+		"--order", "-2",
+		"--description", "Primary key results",
+		"--json",
+	}, "")
+	if code != 0 || stderr != "" {
+		t.Fatalf("dashboard add results failed: code=%d stderr=%q stdout=%q", code, stderr, stdout)
+	}
+
+	// Partial update specifying ONLY --title must preserve type=keyResults, keyResultIds, order, and description.
+	code, stdout, stderr = runTestCLI(t, []string{
+		"dashboard", "update",
+		"--project", projectID,
+		"--server", srv.URL,
+		"--id", "results",
+		"--title", "Key Results",
+		"--json",
+	}, "")
+	if code != 0 || stderr != "" {
+		t.Fatalf("dashboard partial update failed: code=%d stderr=%q stdout=%q", code, stderr, stdout)
+	}
+	var updated okr.DashboardWidgetMutationResult
+	if err := json.Unmarshal([]byte(stdout), &updated); err != nil {
+		t.Fatalf("parse partial update output: %v (%q)", err, stdout)
+	}
+	if updated.Widget.Type != "keyResults" ||
+		updated.Widget.Title != "Key Results" ||
+		!slices.Equal(updated.Widget.KeyResultIDs, []string{"kr1"}) ||
+		updated.Widget.Order != -2 ||
+		updated.Widget.Description != "Primary key results" {
+		t.Fatalf("partial update corrupted widget fields: %+v", updated.Widget)
+	}
+
+	// Updating a non-existent widget ID must fail cleanly with OKR_WIDGET_NOT_FOUND instead of creating it.
+	code, stdout, _ = runTestCLI(t, []string{
+		"dashboard", "update",
+		"--project", projectID,
+		"--server", srv.URL,
+		"--id", "does-not-exist",
+		"--title", "Missing",
+		"--json",
+	}, "")
+	if code != 1 || !strings.Contains(stdout, "OKR_WIDGET_NOT_FOUND") {
+		t.Fatalf("expected OKR_WIDGET_NOT_FOUND for missing widget, got code=%d stdout=%q", code, stdout)
+	}
+
+	// Incompatible Schema 1 flags combined with --add-metrics/--remove-metrics must be rejected.
+	for _, extra := range [][]string{
+		{"--title", "Bad"},
+		{"--type", "metricTrend"},
+		{"--chart", "bar"},
+		{"--order", "1"},
+		{"--metrics", "users"},
+	} {
+		args := append([]string{
+			"dashboard", "update",
+			"--project", projectID,
+			"--server", srv.URL,
+			"--add-metrics", "users",
+		}, extra...)
+		code, _, stderr = runTestCLI(t, args, "")
+		if code != 2 || !strings.Contains(stderr, "不能与 Schema1 组件参数") {
+			t.Fatalf("expected CLI_INVALID_ARGS for HTML mode with %v, got code=%d stderr=%q", extra, code, stderr)
+		}
+	}
+}
+
+func TestBatchSizeLimitAndErrorFormattingNeverContainNilPercentW(t *testing.T) {
+	// 1. Batch input > 512 KiB is rejected cleanly by the CLI.
+	oversized := `[{"metricId":"users","value":1,"note":"` + strings.Repeat("x", maxBatchFileBytes) + `"}]`
+	if _, err := readBatchMetricRequests("-", strings.NewReader(oversized), "2026-12-17"); err == nil || !strings.Contains(err.Error(), "512 KiB") {
+		t.Fatalf("expected 512 KiB limit error, got %v", err)
+	}
+
+	// 2. Trailing JSON in array and object forms must never produce %!w(<nil>).
+	for _, raw := range []string{
+		`[{"metricId":"users","value":1}] {"extra":1}`,
+		`{"items":[{"metricId":"users","value":1}]} {"extra":1}`,
+	} {
+		_, err := readBatchMetricRequests("-", strings.NewReader(raw), "2026-12-17")
+		if err == nil {
+			t.Fatalf("expected error for trailing JSON %q", raw)
+		}
+		if strings.Contains(err.Error(), "%!w(<nil>)") {
+			t.Fatalf("error message contains malformed %%!w(<nil>): %q", err.Error())
+		}
+	}
+
+	// 3. Nil data envelope from HTTP server must never produce %!w(<nil>).
+	stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":null}`))
+	}))
+	defer stub.Close()
+	client, err := connectAPI(stub.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.GetDashboardSpec("proj"); err == nil {
+		t.Fatal("expected error for null data envelope")
+	} else if strings.Contains(err.Error(), "%!w(<nil>)") {
+		t.Fatalf("client error contains malformed %%!w(<nil>): %q", err.Error())
+	}
+}
+
+func TestCLIValidateFailsOnMissingSnapshotInExistingBundle(t *testing.T) {
+	srv, _, projectID, projectDir := liveOKRTestServer(t)
+
+	if err := os.Remove(filepath.Join(projectDir, ".roami", "okr", "state", "current.json")); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, stderr := runTestCLI(t, []string{"validate", "--project", projectID, "--server", srv.URL}, "")
+	if code != 1 || stderr != "" {
+		t.Fatalf("expected exit 1 with diagnostic report, got code=%d stderr=%q stdout=%q", code, stderr, stdout)
+	}
+	if !strings.Contains(stdout, "SNAPSHOT_MISSING") || strings.Contains(stdout, "尚未配置 OKR") {
+		t.Fatalf("expected SNAPSHOT_MISSING output instead of unconfigured message, got %q", stdout)
 	}
 }

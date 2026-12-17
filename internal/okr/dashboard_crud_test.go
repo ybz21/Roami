@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -262,5 +263,232 @@ func TestDashboardCRUDWorksInSQLiteMode(t *testing.T) {
 	view, err := s.DashboardView("project")
 	if err != nil || len(view.Metrics) != 2 {
 		t.Fatalf("view=%+v err=%v", view, err)
+	}
+}
+
+func countMetricCoverage(dash Dashboard, metrics []Metric) map[string]int {
+	counts := make(map[string]int, len(metrics))
+	for _, widget := range dash.Widgets {
+		if widget.Type != "metricTrend" {
+			continue
+		}
+		if len(widget.MetricIDs) == 0 {
+			for _, m := range metrics {
+				counts[m.ID]++
+			}
+			continue
+		}
+		for _, id := range widget.MetricIDs {
+			counts[id]++
+		}
+	}
+	return counts
+}
+
+func TestUpsertMetricWithChartOnDefaultDashboardHasNoDuplicates(t *testing.T) {
+	t.Parallel()
+	s, _ := fileStore(t)
+	if _, err := s.Save("project", testConfig()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Adding daily-views with --chart bar to a default Schema 1 dashboard must materialize
+	// the catch-all trends widget to existing metrics instead of rendering daily-views twice.
+	res, err := s.UpsertMetric("project", UpsertMetricRequest{
+		ID:        "daily-views",
+		Name:      "Daily Views",
+		Unit:      strPtr("views"),
+		ChartType: "bar",
+	})
+	if err != nil {
+		t.Fatalf("UpsertMetric with bar chart: %v", err)
+	}
+	w, err := s.Get("project")
+	if err != nil {
+		t.Fatal(err)
+	}
+	coverage := countMetricCoverage(res.Dashboard, w.Metrics)
+	if coverage["users"] != 1 || coverage["daily-views"] != 1 {
+		t.Fatalf("expected each metric covered exactly once, got coverage=%v widgets=%+v", coverage, res.Dashboard.Widgets)
+	}
+	for _, widget := range res.Dashboard.Widgets {
+		if widget.Type == "metricTrend" && len(widget.MetricIDs) == 0 {
+			t.Fatalf("catch-all metricTrend widget should be materialized, got %+v", res.Dashboard.Widgets)
+		}
+	}
+
+	// Updating daily-views with a group must update its dedicated widget in place without duplicating.
+	updated, err := s.UpsertMetric("project", UpsertMetricRequest{
+		ID:    "daily-views",
+		Group: "engagement",
+	})
+	if err != nil {
+		t.Fatalf("UpsertMetric group update: %v", err)
+	}
+	coverage = countMetricCoverage(updated.Dashboard, w.Metrics)
+	if coverage["users"] != 1 || coverage["daily-views"] != 1 {
+		t.Fatalf("expected zero duplicate coverage after group update, got coverage=%v widgets=%+v", coverage, updated.Dashboard.Widgets)
+	}
+
+	// Single-metric workspace on default dashboard updated with chartType specializes trends in-place.
+	s2, _ := fileStore(t)
+	if _, err := s2.Save("project", testConfig()); err != nil {
+		t.Fatal(err)
+	}
+	singleRes, err := s2.UpsertMetric("project", UpsertMetricRequest{
+		ID:        "users",
+		ChartType: "bar",
+	})
+	if err != nil {
+		t.Fatalf("UpsertMetric single-metric chart update: %v", err)
+	}
+	w2, err := s2.Get("project")
+	if err != nil {
+		t.Fatal(err)
+	}
+	coverage = countMetricCoverage(singleRes.Dashboard, w2.Metrics)
+	if coverage["users"] != 1 {
+		t.Fatalf("expected users covered exactly once, got coverage=%v widgets=%+v", coverage, singleRes.Dashboard.Widgets)
+	}
+}
+
+func TestEnsureMetricInDashboardClamps64CharWidgetIDCollision(t *testing.T) {
+	t.Parallel()
+	s, _ := fileStore(t)
+	if _, err := s.Save("project", testConfig()); err != nil {
+		t.Fatal(err)
+	}
+
+	longMetricID := "m" + strings.Repeat("a", 63)
+	// Pre-create a widget whose ID collides with the 64-char metric ID itself.
+	if _, err := s.UpsertDashboardWidget("project", DashboardWidget{
+		ID:        longMetricID,
+		Type:      "metricTrend",
+		MetricIDs: []string{"users"},
+	}); err != nil {
+		t.Fatalf("UpsertDashboardWidget colliding 64-char ID: %v", err)
+	}
+
+	res, err := s.UpsertMetric("project", UpsertMetricRequest{
+		ID:        longMetricID,
+		Name:      "Long Metric",
+		ChartType: "bar",
+	})
+	if err != nil {
+		t.Fatalf("UpsertMetric with colliding 64-char ID failed: %v", err)
+	}
+	var createdWidget *DashboardWidget
+	for i := range res.Dashboard.Widgets {
+		if slices.Contains(res.Dashboard.Widgets[i].MetricIDs, longMetricID) {
+			createdWidget = &res.Dashboard.Widgets[i]
+			break
+		}
+	}
+	if createdWidget == nil {
+		t.Fatalf("expected dedicated widget for %s, got %+v", longMetricID, res.Dashboard.Widgets)
+	}
+	if createdWidget.ID == longMetricID || len(createdWidget.ID) > 64 || !identifier.MatchString(createdWidget.ID) {
+		t.Fatalf("invalid generated widget ID %q (len=%d)", createdWidget.ID, len(createdWidget.ID))
+	}
+}
+
+func TestValidateDetectsMissingCurrentSnapshotInExistingBundle(t *testing.T) {
+	t.Parallel()
+	// Case 1: Previously confirmed bundle with state/current.json deleted.
+	s, project := fileStore(t)
+	if _, err := s.Save("project", testConfig()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(project, bundleRoot, currentRevisionFile)); err != nil {
+		t.Fatal(err)
+	}
+	report, err := s.Validate("project")
+	if err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	if report.Valid {
+		t.Fatalf("expected Valid=false when state/current.json is missing, got %+v", report)
+	}
+	hasMissing := false
+	for _, issue := range report.Issues {
+		if issue.Code == "SNAPSHOT_MISSING" && issue.Severity == "error" {
+			hasMissing = true
+		}
+	}
+	if !hasMissing {
+		t.Fatalf("expected SNAPSHOT_MISSING error issue, got %+v", report.Issues)
+	}
+
+	// Case 2: Unmarked project with working files under .roami/okr/ but no state/current.json.
+	s2, project2 := fileStore(t)
+	okrDir := filepath.Join(project2, bundleRoot)
+	if err := os.MkdirAll(okrDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(okrDir, "okr.json"), []byte(`{"objective":"Draft"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	report2, err := s2.Validate("project")
+	if err != nil {
+		t.Fatalf("Validate unmarked bundle: %v", err)
+	}
+	if report2.Valid {
+		t.Fatalf("expected Valid=false for existing .roami/okr/okr.json without state/current.json, got %+v", report2)
+	}
+	foundMissing2 := false
+	for _, issue := range report2.Issues {
+		if issue.Code == "SNAPSHOT_MISSING" {
+			foundMissing2 = true
+		}
+	}
+	if !foundMissing2 {
+		t.Fatalf("expected SNAPSHOT_MISSING for unmarked working bundle, got %+v", report2.Issues)
+	}
+}
+
+func TestUpdateHTMLDashboardMetricsRejectsUnknownRemoveAndSkipsNoOp(t *testing.T) {
+	t.Parallel()
+	s, project := fileStore(t)
+	dashDir := filepath.Join(project, bundleRoot, "dashboard")
+	if err := os.MkdirAll(dashDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dashDir, "index.html"), []byte(`<main>HTML</main>`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := testConfig()
+	cfg.Dashboard = &Dashboard{
+		SchemaVersion: 2,
+		HTML: &HTMLDashboard{
+			Entry:     "dashboard/index.html",
+			Assets:    []string{"dashboard/index.html"},
+			MetricIDs: []string{"users"},
+		},
+	}
+	saved, err := s.Save("project", cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Removing an ID not in html.metricIds must fail with ErrInvalid and not bump revision.
+	if _, err := s.UpdateHTMLDashboardMetrics("project", nil, []string{"typo-metric"}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("expected ErrInvalid removing unknown metric ID, got %v", err)
+	}
+	afterErr, err := s.Get("project")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterErr.Revision != saved.Revision {
+		t.Fatalf("revision bumped on failed remove: got %d want %d", afterErr.Revision, saved.Revision)
+	}
+
+	// Re-adding an already-present metric ID is a no-op and must not bump revision or digest.
+	noOp, err := s.UpdateHTMLDashboardMetrics("project", []string{"users"}, nil)
+	if err != nil {
+		t.Fatalf("no-op add failed: %v", err)
+	}
+	if noOp.Revision != saved.Revision || noOp.ProjectFiles.DashboardDigest != saved.ProjectFiles.DashboardDigest {
+		t.Fatalf("expected no revision/digest bump on no-op add, got rev=%d/%d digest=%q/%q",
+			noOp.Revision, saved.Revision, noOp.ProjectFiles.DashboardDigest, saved.ProjectFiles.DashboardDigest)
 	}
 }

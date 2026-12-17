@@ -39,7 +39,7 @@ export default function OkrTrend({ workspace, title, chartType = 'line', descrip
   }, [rows, dates, metric, locale, coarse, mode, chartType]) // eslint-disable-line react-hooks/exhaustive-deps
   const subtitle = description || metric?.description || t('okr.recentDays')
   return <section className="okr-trend">
-    <div className="okr-section-head"><div><h3>{title || metric?.name || t('okr.trend')}</h3><p className="okr-muted">{subtitle}</p></div>{metric?.target !== undefined && <span className="okr-muted">{t('okr.metricTarget', { target: number(metric.target), unit: metric.unit || '' })}</span>}</div>
+    <div className="okr-section-head"><div><h3>{title || metric?.name || t('okr.trend')}</h3><p className="okr-muted">{subtitle}</p></div>{metric?.target !== undefined && <span className="okr-muted">{t('okr.metricTarget', { target: number(metric.target), unit: metric.unit || '' }).trim()}</span>}</div>
     {latest ? <>
       <div className="okr-trend-value"><strong>{number(latest.latest.value)} <small>{metric?.unit}</small></strong><span>{day(latest.date)} · {latest.delta === null ? t('okr.noDailyComparison') : t('okr.latestDelta', { value: new Intl.NumberFormat(locale, { signDisplay: 'always', maximumFractionDigits: 2 }).format(latest.delta), unit: metric?.unit || '' })}</span></div>
       {rows.length === 1 && <p className="okr-muted">{t('okr.firstDay')}</p>}

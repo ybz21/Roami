@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"slices"
 )
 
@@ -57,6 +58,9 @@ func (s *Store) Validate(projectID string) (*ValidationReport, error) {
 			return nil, ErrNotFound
 		}
 		if errors.Is(err, fs.ErrNotExist) {
+			if marked, markErr := s.marked(projectID); markErr == nil && marked {
+				addIssue("error", "SNAPSHOT_MISSING", bundleRoot, "OKR bundle directory .roami/okr is missing for a configured project")
+			}
 			return report, nil
 		}
 		if err != nil {
@@ -67,6 +71,10 @@ func (s *Store) Validate(projectID string) (*ValidationReport, error) {
 
 		snapshot, err := loadSnapshot(root)
 		if errors.Is(err, fs.ErrNotExist) {
+			marked, _ := s.marked(projectID)
+			if marked || bundleHasWorkingFiles(root) {
+				addIssue("error", "SNAPSHOT_MISSING", currentRevisionFile, "confirmed snapshot state/current.json is missing in existing .roami/okr bundle")
+			}
 			return report, nil
 		}
 		if err != nil {
@@ -152,6 +160,20 @@ func (s *Store) Validate(projectID string) (*ValidationReport, error) {
 	}
 	validateWorkspaceDashboardMetrics(w, report, addIssue)
 	return report, nil
+}
+
+func bundleHasWorkingFiles(root *os.Root) bool {
+	entries, err := fs.ReadDir(root.FS(), ".")
+	if err != nil {
+		return true
+	}
+	for _, entry := range entries {
+		if entry.Name() == ".lock" {
+			continue
+		}
+		return true
+	}
+	return false
 }
 
 func validateWorkspaceDashboardMetrics(w *Workspace, report *ValidationReport, addIssue func(severity, code, path, msg string)) {

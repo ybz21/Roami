@@ -32,6 +32,8 @@ func parseCSVList(raw string) []string {
 	return out
 }
 
+const maxBatchFileBytes = 512 << 10
+
 func readBatchMetricRequests(filePath string, stdin io.Reader, defaultDate string) ([]okr.RecordMetricRequest, error) {
 	var reader io.Reader = stdin
 	if filePath != "-" {
@@ -42,16 +44,16 @@ func readBatchMetricRequests(filePath string, stdin io.Reader, defaultDate strin
 		defer f.Close()
 		reader = f
 	}
-	raw, err := io.ReadAll(io.LimitReader(reader, maxUpdateFileBytes+1))
+	raw, err := io.ReadAll(io.LimitReader(reader, maxBatchFileBytes+1))
 	if err != nil {
 		return nil, err
+	}
+	if len(raw) > maxBatchFileBytes {
+		return nil, fmt.Errorf("批量输入超过 512 KiB 限制")
 	}
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 {
 		return nil, fmt.Errorf("批量输入为空")
-	}
-	if len(raw) > maxUpdateFileBytes {
-		return nil, fmt.Errorf("批量输入超过 1 MiB 限制")
 	}
 	type rawItem struct {
 		MetricID string   `json:"metricId"`
@@ -64,8 +66,14 @@ func readBatchMetricRequests(filePath string, stdin io.Reader, defaultDate strin
 	if raw[0] == '[' {
 		dec := json.NewDecoder(bytes.NewReader(raw))
 		dec.DisallowUnknownFields()
-		if err := dec.Decode(&rawItems); err != nil || dec.Decode(new(any)) != io.EOF {
+		if err := dec.Decode(&rawItems); err != nil {
 			return nil, fmt.Errorf("解析批量指标数组失败: %w", err)
+		}
+		if err := dec.Decode(new(any)); err != io.EOF {
+			if err != nil {
+				return nil, fmt.Errorf("解析批量指标数组失败: 存在多余内容: %w", err)
+			}
+			return nil, fmt.Errorf("解析批量指标数组失败: 存在多余的 JSON 内容")
 		}
 	} else if raw[0] == '{' {
 		var wrapper struct {
@@ -73,8 +81,14 @@ func readBatchMetricRequests(filePath string, stdin io.Reader, defaultDate strin
 		}
 		dec := json.NewDecoder(bytes.NewReader(raw))
 		dec.DisallowUnknownFields()
-		if err := dec.Decode(&wrapper); err != nil || dec.Decode(new(any)) != io.EOF {
+		if err := dec.Decode(&wrapper); err != nil {
 			return nil, fmt.Errorf("解析批量指标对象失败（需要 {\"items\":[...]}）: %w", err)
+		}
+		if err := dec.Decode(new(any)); err != io.EOF {
+			if err != nil {
+				return nil, fmt.Errorf("解析批量指标对象失败（需要 {\"items\":[...]}）: 存在多余内容: %w", err)
+			}
+			return nil, fmt.Errorf("解析批量指标对象失败（需要 {\"items\":[...]}）: 存在多余的 JSON 内容")
 		}
 		rawItems = wrapper.Items
 	} else {
@@ -112,6 +126,9 @@ func readBatchMetricRequests(filePath string, stdin io.Reader, defaultDate strin
 			Evidence: evPath,
 			Note:     strings.TrimSpace(item.Note),
 		})
+	}
+	if encoded, err := json.Marshal(map[string]any{"items": items}); err == nil && len(encoded) > maxBatchFileBytes {
+		return nil, fmt.Errorf("批量请求体超过 512 KiB 限制")
 	}
 	return items, nil
 }
@@ -397,10 +414,11 @@ func runDashboardUpsert(mode string, args []string, out, stderr io.Writer) int {
 	fs.SetOutput(io.Discard)
 	project := fs.String("project", "", "")
 	id := fs.String("id", "", "")
-	widgetType := fs.String("type", "metricTrend", "")
+	widgetType := fs.String("type", "", "")
 	title := fs.String("title", "", "")
 	metricsCSV := fs.String("metrics", "", "")
 	krsCSV := fs.String("krs", "", "")
+	keyResultsCSV := fs.String("key-results", "", "")
 	chartType := fs.String("chart", "", "")
 	group := fs.String("group", "", "")
 	order := fs.Int("order", 0, "")
@@ -423,24 +441,33 @@ func runDashboardUpsert(mode string, args []string, out, stderr io.Writer) int {
 		writeError(out, stderr, *asJSON, "CLI_INVALID_ARGS", fmt.Errorf("多余参数: %s", strings.Join(positional, " ")))
 		return 2
 	}
+	provided := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { provided[f.Name] = true })
+
 	projectID, err := resolveProjectID(*project)
 	if err != nil {
 		writeError(out, stderr, *asJSON, "MISSING_PROJECT_ID", err)
 		return 2
 	}
-	client, err := connectAPI(*server)
-	if err != nil {
-		writeError(out, stderr, *asJSON, "CLI_CONNECT_FAILED", err)
-		return 1
-	}
 
 	// Schema 2 HTML dashboard metric allowlist mode when --add-metrics or --remove-metrics is provided.
-	addList := parseCSVList(*addHTMLMetrics)
-	removeList := parseCSVList(*removeHTMLMetrics)
-	if len(addList) > 0 || len(removeList) > 0 {
-		if strings.TrimSpace(*id) != "" {
-			writeError(out, stderr, *asJSON, "CLI_INVALID_ARGS", fmt.Errorf("--add-metrics/--remove-metrics 不能与 --id 组件参数同时使用"))
+	if provided["add-metrics"] || provided["remove-metrics"] {
+		for _, incompatible := range []string{"id", "type", "title", "metrics", "krs", "key-results", "chart", "group", "order", "description"} {
+			if provided[incompatible] {
+				writeError(out, stderr, *asJSON, "CLI_INVALID_ARGS", fmt.Errorf("--add-metrics/--remove-metrics 为 HTML 看板参数，不能与 Schema1 组件参数 --%s 同时使用", incompatible))
+				return 2
+			}
+		}
+		addList := parseCSVList(*addHTMLMetrics)
+		removeList := parseCSVList(*removeHTMLMetrics)
+		if len(addList) == 0 && len(removeList) == 0 {
+			writeError(out, stderr, *asJSON, "CLI_INVALID_ARGS", fmt.Errorf("--add-metrics/--remove-metrics 至少需要提供一个指标 ID"))
 			return 2
+		}
+		client, err := connectAPI(*server)
+		if err != nil {
+			writeError(out, stderr, *asJSON, "CLI_CONNECT_FAILED", err)
+			return 1
 		}
 		w, err := client.UpdateHTMLDashboardMetrics(projectID, addList, removeList)
 		if err != nil {
@@ -458,22 +485,101 @@ func runDashboardUpsert(mode string, args []string, out, stderr io.Writer) int {
 		return 0
 	}
 
+	if provided["krs"] && provided["key-results"] {
+		writeError(out, stderr, *asJSON, "CLI_INVALID_ARGS", fmt.Errorf("--krs 与 --key-results 不能同时使用"))
+		return 2
+	}
+
 	widgetID := strings.TrimSpace(*id)
 	if widgetID == "" {
 		writeError(out, stderr, *asJSON, "CLI_INVALID_ARGS", fmt.Errorf("必须提供 --id <WIDGET_ID>（或对 HTML 看板提供 --add-metrics/--remove-metrics）"))
 		return 2
 	}
-	res, err := client.UpsertDashboardWidget(projectID, okr.DashboardWidget{
-		ID:           widgetID,
-		Type:         strings.TrimSpace(*widgetType),
-		Title:        strings.TrimSpace(*title),
-		MetricIDs:    parseCSVList(*metricsCSV),
-		KeyResultIDs: parseCSVList(*krsCSV),
-		ChartType:    strings.TrimSpace(*chartType),
-		Group:        strings.TrimSpace(*group),
-		Order:        *order,
-		Description:  strings.TrimSpace(*description),
-	})
+	client, err := connectAPI(*server)
+	if err != nil {
+		writeError(out, stderr, *asJSON, "CLI_CONNECT_FAILED", err)
+		return 1
+	}
+
+	var widget okr.DashboardWidget
+	if mode == "update" {
+		view, err := client.GetDashboardSpec(projectID)
+		if err != nil {
+			writeError(out, stderr, *asJSON, "OKR_REQUEST_FAILED", err)
+			return 1
+		}
+		if view.Dashboard.HTML != nil {
+			writeError(out, stderr, *asJSON, "OKR_DASHBOARD_UPDATE_FAILED", fmt.Errorf("项目使用 Schema2 HTML 看板，请使用 --add-metrics/--remove-metrics 调整指标白名单"))
+			return 1
+		}
+		found := false
+		for _, existing := range view.Dashboard.Widgets {
+			if existing.ID == widgetID {
+				widget = existing
+				found = true
+				break
+			}
+		}
+		if !found {
+			writeError(out, stderr, *asJSON, "OKR_WIDGET_NOT_FOUND", fmt.Errorf("未找到看板组件 %q（新增组件请使用 roami okr dashboard add）", widgetID))
+			return 1
+		}
+		if provided["type"] {
+			wType := strings.TrimSpace(*widgetType)
+			if wType == "" {
+				writeError(out, stderr, *asJSON, "CLI_INVALID_ARGS", fmt.Errorf("--type 不能为空"))
+				return 2
+			}
+			widget.Type = wType
+		}
+		if provided["title"] {
+			widget.Title = strings.TrimSpace(*title)
+		}
+		if provided["metrics"] {
+			widget.MetricIDs = parseCSVList(*metricsCSV)
+		}
+		if provided["krs"] {
+			widget.KeyResultIDs = parseCSVList(*krsCSV)
+		} else if provided["key-results"] {
+			widget.KeyResultIDs = parseCSVList(*keyResultsCSV)
+		}
+		if provided["chart"] {
+			widget.ChartType = strings.TrimSpace(*chartType)
+		}
+		if provided["group"] {
+			widget.Group = strings.TrimSpace(*group)
+		}
+		if provided["order"] {
+			widget.Order = *order
+		}
+		if provided["description"] {
+			widget.Description = strings.TrimSpace(*description)
+		}
+	} else {
+		wType := strings.TrimSpace(*widgetType)
+		if wType == "" {
+			wType = "metricTrend"
+		}
+		var krIDs []string
+		if provided["key-results"] {
+			krIDs = parseCSVList(*keyResultsCSV)
+		} else {
+			krIDs = parseCSVList(*krsCSV)
+		}
+		widget = okr.DashboardWidget{
+			ID:           widgetID,
+			Type:         wType,
+			Title:        strings.TrimSpace(*title),
+			MetricIDs:    parseCSVList(*metricsCSV),
+			KeyResultIDs: krIDs,
+			ChartType:    strings.TrimSpace(*chartType),
+			Group:        strings.TrimSpace(*group),
+			Order:        *order,
+			Description:  strings.TrimSpace(*description),
+		}
+	}
+
+	res, err := client.UpsertDashboardWidget(projectID, widget)
 	if err != nil {
 		writeError(out, stderr, *asJSON, "OKR_DASHBOARD_UPDATE_FAILED", err)
 		return 1
@@ -789,7 +895,7 @@ func renderValidate(out io.Writer, report *okr.ValidationReport, asJSON bool) er
 	if asJSON {
 		return encodeJSON(out, report)
 	}
-	if !report.Configured {
+	if !report.Configured && report.Valid && len(report.Issues) == 0 {
 		_, err := fmt.Fprintf(out, "项目 %s 尚未配置 OKR\n", report.ProjectID)
 		return err
 	}

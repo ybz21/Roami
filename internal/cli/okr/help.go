@@ -183,6 +183,10 @@ func dashboardUpsertHelpPage(mode string) clihelp.Page {
 	if mode == "update" {
 		summary = "更新看板组件属性（Schema1）或调整 HTML 看板指标白名单（Schema2）"
 	}
+	typeDesc := "组件类型：metricTrend（默认）、keyResults、nextAction"
+	if mode == "update" {
+		typeDesc = "组件类型：metricTrend、keyResults、nextAction（未指定参数保留原值）"
+	}
 	return clihelp.Page{
 		Command: "roami okr dashboard " + mode,
 		Summary: summary,
@@ -195,7 +199,7 @@ func dashboardUpsertHelpPage(mode string) clihelp.Page {
 				Title: "组件参数（Schema1）",
 				Entries: []clihelp.Entry{
 					{Name: "--id WIDGET_ID", Description: "组件 ID"},
-					{Name: "--type TYPE", Description: "组件类型：metricTrend（默认）、keyResults、nextAction"},
+					{Name: "--type TYPE", Description: typeDesc},
 					{Name: "--title TEXT", Description: "组件标题"},
 					{Name: "--metrics IDS", Description: "逗号分隔的指标 ID 列表（留空表示全部指标）"},
 					{Name: "--krs IDS", Description: "逗号分隔的 KR ID 列表（keyResults 类型使用）"},
