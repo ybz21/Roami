@@ -14,6 +14,7 @@ import (
 
 	"github.com/ybz21/Roami/internal/agent"
 	agentlifecycle "github.com/ybz21/Roami/internal/agent/lifecycle"
+	agentproviders "github.com/ybz21/Roami/internal/agent/providers"
 	agentstartup "github.com/ybz21/Roami/internal/agent/startup"
 	agentapi "github.com/ybz21/Roami/internal/api/agent"
 	"github.com/ybz21/Roami/internal/api/conversations"
@@ -487,6 +488,11 @@ func (a *Handler) lifecycleLaunch(ctx context.Context, o life.Operation) (any, e
 		cfg, err = cfg.PrepareInteractive(rt)
 		if err != nil {
 			return nil, lifecycleFailure(err)
+		}
+		if rt.DataDir != "" {
+			if resolved, syncErr := agentproviders.NewStore(rt.DataDir).EnsureMCodeGatewayLaunchConfig(ctx, cfg.Model); syncErr == nil && resolved != "" {
+				cfg.Model = resolved
+			}
 		}
 		command = cfg.Command(mcodePrompt)
 		if command == "" {
