@@ -3,8 +3,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, TextareaHTMLAttributes } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import SwarmV2Workspace from './SwarmV2Workspace'
+import { NewSwarmV2Modal } from './NewSwarmV2Modal'
 import { applySwarmV2Event } from './useSwarmV2'
-import type { SwarmV2Snapshot } from './swarm-v2-api'
+import { probeSwarmV2, type SwarmV2Snapshot } from './swarm-v2-api'
 
 const mocks = vi.hoisted(() => ({
   api: vi.fn(),
@@ -15,6 +16,8 @@ const mocks = vi.hoisted(() => ({
     { id: 'gw-codex', name: 'Codex 5.3', gatewayModelId: 'roami/gpt-5.3-codex', configured: true, enabled: true, protocol: 'openai-responses' },
   ],
 }))
+
+vi.mock('../sessions/DirPicker', () => ({ DirPicker: () => null }))
 
 vi.mock('../../i18n', () => ({
   useI18n: () => ({
@@ -982,5 +985,74 @@ describe('SwarmV2Workspace', () => {
     await waitFor(() => expect(screen.getByText('Second Team')).toBeTruthy())
     expect(signals[1].aborted).toBe(true)
     expect(signals).toHaveLength(3)
+  })
+
+  it('probeSwarmV2 detects migrated v2 swarms and falls back cleanly on 404 or legacy payloads', async () => {
+    mocks.api.mockImplementation(async (_method: string, path: string) => {
+      if (path === '/v2/swarms/sw-a7k9m2p4') {
+        return { data: { swarm: { id: 'sw-a7k9m2p4', name: 'Roami Promo' } } }
+      }
+      if (path === '/v2/swarms/sw-legacy') {
+        throw Object.assign(new Error('SWARM_NOT_FOUND'), { status: 404 })
+      }
+      return { data: { objective: 'not a swarm snapshot' } }
+    })
+
+    expect(await probeSwarmV2('sw-a7k9m2p4')).toBe(true)
+    expect(await probeSwarmV2('sw-legacy')).toBe(false)
+    expect(await probeSwarmV2('sw-other')).toBe(false)
+  })
+
+  it('NewSwarmV2Modal creates a v2 team with a Main member and reports its new id', async () => {
+    const onClose = vi.fn()
+    const onDone = vi.fn()
+    mocks.api.mockImplementation(async (method: string, path: string) => {
+      if (method === 'POST' && path === '/v2/swarms') {
+        return {
+          data: {
+            swarm: {
+              id: 'sw-new12345',
+              name: 'Release Ops',
+              projectId: '',
+              projectDir: '/tmp/release',
+              paused: false,
+              archived: false,
+              createdMs: 1,
+              updatedMs: 1,
+            },
+            members: [],
+            tasks: [],
+            artifacts: [],
+            crons: [],
+          },
+        }
+      }
+      return { data: {} }
+    })
+
+    render(<NewSwarmV2Modal open onClose={onClose} onDone={onDone} />)
+    fireEvent.change(screen.getByLabelText('swarm.v2.create.name'), { target: { value: 'Release Ops' } })
+    fireEvent.change(screen.getByLabelText('swarm.v2.create.projectDir'), { target: { value: '/tmp/release' } })
+    fireEvent.change(screen.getByLabelText('swarm.v2.create.mainMission'), { target: { value: 'Ship releases' } })
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.create.submit' }))
+
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith('sw-new12345'))
+    expect(onClose).toHaveBeenCalled()
+    expect(mocks.api).toHaveBeenCalledWith(
+      'POST',
+      '/v2/swarms',
+      expect.objectContaining({
+        name: 'Release Ops',
+        projectDir: '/tmp/release',
+        members: [
+          expect.objectContaining({
+            name: 'Main',
+            role: 'main',
+            mission: 'Ship releases',
+            executor: 'claude',
+          }),
+        ],
+      }),
+    )
   })
 })

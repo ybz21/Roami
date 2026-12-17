@@ -16,7 +16,7 @@ type backgroundLifecycle struct {
 
 var backgroundWorkers sync.Map
 
-func startBackgroundWorkers(engine *gin.Engine, handler *api.API, cfg Config) *cron.Service {
+func startBackgroundWorkers(engine *gin.Engine, handler *api.API, cfg Config) (*cron.Service, *swarmV2Runtime) {
 	parent := cfg.Lifecycle
 	if parent == nil {
 		parent = context.Background()
@@ -25,6 +25,7 @@ func startBackgroundWorkers(engine *gin.Engine, handler *api.API, cfg Config) *c
 	worker := &backgroundLifecycle{cancel: cancel, done: make(chan struct{})}
 	backgroundWorkers.Store(engine, worker)
 	cronService, cronDone := startCron(ctx, cfg)
+	swarmV2, swarmV2Done := startSwarmV2(ctx, cfg, handler)
 	stopSessions := handler.StartSessionLifecycle(ctx)
 	collectorDone := make(chan struct{})
 	go func() {
@@ -36,11 +37,12 @@ func startBackgroundWorkers(engine *gin.Engine, handler *api.API, cfg Config) *c
 		cancel()
 		stopSessions()
 		<-collectorDone
+		<-swarmV2Done
 		<-cronDone
 		close(worker.done)
 		backgroundWorkers.Delete(engine)
 	}()
-	return cronService
+	return cronService, swarmV2
 }
 
 // Close cancels and joins the background workers for this engine. Managed SQLite connections

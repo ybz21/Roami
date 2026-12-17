@@ -35,6 +35,8 @@ export type SwarmV2WorkspaceProps = {
   swarmId: string
   onOpenFile?: (path: string, projectDir: string) => void
   onOpenSession?: (sessionId: string) => void
+  openTerm?: (sessionId: string) => void
+  onBack?: () => void
 }
 
 type DrawerTab = 'tasks' | 'artifacts' | 'crons'
@@ -79,10 +81,11 @@ function renderMessageWithMentions(body: string, mentionTargets: Set<string>): R
   return nodes.length ? nodes : body
 }
 
-export default function SwarmV2Workspace({ swarmId, onOpenFile, onOpenSession }: SwarmV2WorkspaceProps) {
+export default function SwarmV2Workspace({ swarmId, onOpenFile, onOpenSession, openTerm, onBack }: SwarmV2WorkspaceProps) {
   const { t } = useI18n()
   const { phone } = useLayout()
   const swarm = useSwarmV2(swarmId)
+  const handleOpenSession = onOpenSession ?? openTerm
 
   const [selected, setSelected] = useState<'group' | string>('group')
   const [drawerOpen, setDrawerOpen] = useState(false)
@@ -336,6 +339,7 @@ export default function SwarmV2Workspace({ swarmId, onOpenFile, onOpenSession }:
         <aside className="swarm-v2-sidebar" aria-label={t('swarm.v2.membersNav')}>
           <div className="swarm-v2-sidebar-head">
             <div className="swarm-v2-team-meta">
+              {onBack && <BackButton label={t('common.back')} onClick={onBack} />}
               <h2 className="swarm-v2-team-name">{summary.name}</h2>
               {summary.paused && <span className="swarm-v2-badge warn">{t('swarm.v2.pausedBadge')}</span>}
             </div>
@@ -440,7 +444,7 @@ export default function SwarmV2Workspace({ swarmId, onOpenFile, onOpenSession }:
               onControlSession={swarm.controlMemberSession}
               onSendDirect={(memberId, body) => swarm.sendMessage({ body, recipientMemberId: memberId })}
               onOpenConfig={member => setConfigTarget({ open: true, member })}
-              onOpenSession={onOpenSession}
+              onOpenSession={handleOpenSession}
               onBack={phone ? () => setPhonePane('list') : undefined}
               headerExtra={<>{reconnectingBadge}{drawerToggleButton}</>}
             />
