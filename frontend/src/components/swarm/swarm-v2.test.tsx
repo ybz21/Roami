@@ -9,6 +9,7 @@ import { probeSwarmV2, type SwarmV2Snapshot } from './swarm-v2-api'
 
 const mocks = vi.hoisted(() => ({
   api: vi.fn(),
+  upload: vi.fn(),
   openEventStream: vi.fn(),
   phone: false,
   gatewayModels: [
@@ -43,11 +44,14 @@ vi.mock('../../layout', () => ({
 
 vi.mock('../../api', () => ({
   api: mocks.api,
+  upload: mocks.upload,
+  makeClipboardImageFile: (file: File) => file,
   openEventStream: mocks.openEventStream,
 }))
 
 vi.mock('../cluster/node-url', () => ({
   nodeApi: (path: string) => `/api${path}`,
+  nodePath: (path: string) => path,
   useCurrentNodeId: () => null,
 }))
 
@@ -98,11 +102,13 @@ vi.mock('../files/fileview/FileView', () => ({
     inline,
     tabbed,
     forcePreview,
+    onOpenPath,
   }: {
     path: string
     inline?: boolean
     tabbed?: boolean
     forcePreview?: boolean
+    onOpenPath?: (target: string) => void
   }) => (
     <div
       data-testid="shared-file-view"
@@ -111,7 +117,25 @@ vi.mock('../files/fileview/FileView', () => ({
       data-tabbed={String(Boolean(tabbed))}
       data-force-preview={String(Boolean(forcePreview))}
     >
-      {path}
+      <span>{path}</span>
+      {onOpenPath && (
+        <>
+          <button
+            type="button"
+            data-testid="fileview-open-inside"
+            onClick={() => onOpenPath('/workspace/roami-promo/docs/linked.md')}
+          >
+            open-inside
+          </button>
+          <button
+            type="button"
+            data-testid="fileview-open-outside"
+            onClick={() => onOpenPath('/etc/outside.md')}
+          >
+            open-outside
+          </button>
+        </>
+      )}
     </div>
   ),
 }))
@@ -1222,5 +1246,203 @@ describe('SwarmV2Workspace', () => {
     fireEvent.click(screen.getByRole('button', { name: 'common.back' }))
     fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.stage.title' }))
     expect(screen.getByRole('region', { name: 'swarm.v2.stage.title' })).toBeTruthy()
+  })
+
+  it('does not leak direct-chat draft across members when switching between members (P1-1)', async () => {
+    const snapshot = createFixtureSnapshot()
+    // Make two offline members so both open directly in Direct chat mode
+    const members = snapshot.members as Record<string, unknown>[]
+    members[1] = { ...members[1], sessionId: '', state: 'offline' }
+    mocks.api.mockResolvedValue({ data: snapshot })
+
+    render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
+    await waitFor(() => expect(screen.getByText('Roami Promo')).toBeTruthy())
+
+    const nav = screen.getByRole('navigation', { name: 'swarm.v2.membersNav' })
+    fireEvent.click(within(nav).getByRole('button', { name: /XOps/ }))
+
+    const xopsInput = screen.getByRole<HTMLTextAreaElement>('textbox', {
+      name: 'swarm.v2.member.directPlaceholder name=XOps',
+    })
+    fireEvent.change(xopsInput, { target: { value: 'Secret DM only for XOps' } })
+    expect(xopsInput.value).toBe('Secret DM only for XOps')
+
+    // Switch to Analyst — draft MUST be clean, never carrying XOps's text
+    fireEvent.click(within(nav).getByRole('button', { name: /Analyst/ }))
+    const analystInput = screen.getByRole<HTMLTextAreaElement>('textbox', {
+      name: 'swarm.v2.member.directPlaceholder name=Analyst',
+    })
+    expect(analystInput.value).toBe('')
+  })
+
+  it('omits Back button on phone GroupChat when host omits onBack and wires it when provided (P1-4)', async () => {
+    mocks.phone = true
+    const snapshot = createFixtureSnapshot()
+    mocks.api.mockResolvedValue({ data: snapshot })
+
+    const { rerender } = render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'swarm.v2.groupChat' })).toBeTruthy())
+
+    // Without host onBack, there is NO Back button in GroupChat header (no loop into Members)
+    expect(screen.queryByRole('button', { name: 'common.back' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'swarm.v2.backToMembers' })).toBeNull()
+
+    // With host onBack, Back button appears and invokes host callback directly
+    const hostBack = vi.fn()
+    rerender(<SwarmV2Workspace swarmId="sw-a7k9m2p4" onBack={hostBack} />)
+    const backBtn = screen.getByRole('button', { name: 'common.back' })
+    fireEvent.click(backBtn)
+    expect(hostBack).toHaveBeenCalledTimes(1)
+  })
+
+  it('normalizes absolute FileView onOpenPath and Markdown links to project-relative paths before onOpenFile (P1-5)', async () => {
+    const snapshot = createFixtureSnapshot()
+    snapshot.messages = [
+      {
+        id: 1,
+        kind: 'group',
+        authorKind: 'member',
+        authorMemberId: 'mem-main',
+        authorName: 'Main',
+        recipientMemberId: '',
+        body: 'Review **notes** in [Spec](/workspace/roami-promo/docs/spec.md) and [Outside](/etc/hosts) @XOps',
+        mentions: ['mem-x'],
+        hopCount: 0,
+        createdMs: 1700000006000,
+      },
+    ]
+    const onOpenFile = vi.fn()
+    mocks.api.mockResolvedValue({ data: snapshot })
+
+    const { container } = render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" onOpenFile={onOpenFile} />)
+    await waitFor(() => expect(screen.getByText('Roami Promo')).toBeTruthy())
+
+    // P2-3: rich Markdown message does not duplicate mentions in a separate inline list above the body
+    expect(container.querySelector('.swarm-v2-mention-inline-list')).toBeNull()
+
+    // FileView onOpenPath with absolute path inside projectDir -> normalized to relative
+    fireEvent.click(screen.getByTestId('fileview-open-inside'))
+    expect(onOpenFile).toHaveBeenLastCalledWith('docs/linked.md', '/workspace/roami-promo')
+
+    // FileView onOpenPath with absolute path outside projectDir -> ignored gracefully (no double-join)
+    onOpenFile.mockClear()
+    fireEvent.click(screen.getByTestId('fileview-open-outside'))
+    expect(onOpenFile).not.toHaveBeenCalled()
+
+    // Markdown link inside projectDir -> normalized to relative
+    const specLink = await screen.findByRole('link', { name: 'Spec' })
+    fireEvent.click(specLink)
+    expect(onOpenFile).toHaveBeenLastCalledWith('docs/spec.md', '/workspace/roami-promo')
+
+    // Markdown link outside projectDir -> ignored gracefully
+    onOpenFile.mockClear()
+    fireEvent.click(await screen.findByRole('link', { name: 'Outside' }))
+    expect(onOpenFile).not.toHaveBeenCalled()
+  })
+
+  it('shows concise alert feedback when artifact approval fails instead of unhandled rejection (P2-4)', async () => {
+    const snapshot = createFixtureSnapshot()
+    mocks.api.mockImplementation(async (method: string, path: string) => {
+      if (method === 'GET' && path === '/v2/swarms/sw-a7k9m2p4') return { data: snapshot }
+      if (method === 'POST' && path === '/v2/swarms/sw-a7k9m2p4/messages') {
+        throw new Error('APPROVE_SEND_FAILED')
+      }
+      return { data: {} }
+    })
+
+    render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
+    await waitFor(() => expect(screen.getByText('Roami Promo')).toBeTruthy())
+
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.artifact.approve' }))
+    await waitFor(() => {
+      const alert = screen.getByRole('alert')
+      expect(alert.textContent).toContain('APPROVE_SEND_FAILED')
+    })
+  })
+
+  it('preserves group attachments and reply target when switching to a member pane and returning (P2-5)', async () => {
+    const snapshot = createFixtureSnapshot()
+    mocks.api.mockResolvedValue({ data: snapshot })
+    mocks.upload.mockResolvedValue({
+      dir: '/workspace/roami-promo',
+      saved: ['/workspace/roami-promo/notes.md'],
+    })
+
+    const { container } = render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
+    await waitFor(() => expect(screen.getByText('Roami Promo')).toBeTruthy())
+
+    // Set reply target on message 1
+    const main = screen.getByRole('main')
+    fireEvent.click(within(main).getAllByRole('button', { name: 'swarm.v2.chat.replyAction' })[0])
+    expect(screen.getByText('swarm.chat.replyingToAuthor name=Main')).toBeTruthy()
+
+    // Upload an attachment in group chat
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]')!
+    const file = new File(['content'], 'notes.md', { type: 'text/markdown' })
+    fireEvent.change(fileInput, { target: { files: [file] } })
+    await waitFor(() => expect(screen.getByText('notes.md')).toBeTruthy())
+
+    // Switch to member XOps and back to Group Chat
+    const nav = screen.getByRole('navigation', { name: 'swarm.v2.membersNav' })
+    fireEvent.click(within(nav).getByRole('button', { name: /XOps/ }))
+    await waitFor(() => expect(screen.getByTestId('executor-session-chat')).toBeTruthy())
+
+    fireEvent.click(within(nav).getByRole('button', { name: /swarm\.v2\.groupChat/ }))
+
+    // Reply target and uploaded attachment chip are both still intact
+    await waitFor(() => {
+      expect(screen.getByText('swarm.chat.replyingToAuthor name=Main')).toBeTruthy()
+      expect(screen.getByText('notes.md')).toBeTruthy()
+    })
+  })
+
+  it('uses unified .tt-pill mode controls and direct recipient picker in GroupChat composer (P1-2/P1-6)', async () => {
+    const snapshot = createFixtureSnapshot()
+    mocks.api.mockImplementation(async (method: string, path: string, body?: Record<string, unknown>) => {
+      if (method === 'GET' && path === '/v2/swarms/sw-a7k9m2p4') return { data: snapshot }
+      if (method === 'POST' && path === '/v2/swarms/sw-a7k9m2p4/messages') {
+        return {
+          data: {
+            id: 5,
+            kind: 'direct',
+            authorKind: 'human',
+            authorMemberId: '',
+            authorName: 'human',
+            recipientMemberId: body?.recipientMemberId || '',
+            body: body?.body,
+            mentions: [],
+            hopCount: 0,
+            createdMs: 1700000012000,
+          },
+        }
+      }
+      return { data: {} }
+    })
+
+    const { container } = render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
+    await waitFor(() => expect(screen.getByText('Roami Promo')).toBeTruthy())
+
+    // Mode switch uses .tt-pill buttons inside .swarm-v2-composer-mode (no custom .swarm-v2-mode-group)
+    expect(container.querySelector('.swarm-v2-composer-mode .swarm-v2-mode-group')).toBeNull()
+    const directModeBtn = screen.getByRole('button', { name: 'swarm.v2.member.modeDirect' })
+    expect(directModeBtn.className).toContain('tt-pill')
+
+    // Switch to direct mode, pick XOps via compact .tt-pill.sel native select, and send
+    fireEvent.click(directModeBtn)
+    const recipientSelect = screen.getByLabelText<HTMLSelectElement>('swarm.v2.chat.directTarget')
+    fireEvent.change(recipientSelect, { target: { value: 'mem-x' } })
+
+    const textbox = screen.getByRole<HTMLTextAreaElement>('textbox', {
+      name: 'swarm.v2.member.directPlaceholder name=XOps',
+    })
+    fireEvent.change(textbox, { target: { value: 'Direct ping to XOps' } })
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.send' }))
+
+    await waitFor(() => {
+      expect(mocks.api).toHaveBeenCalledWith('POST', '/v2/swarms/sw-a7k9m2p4/messages', {
+        body: 'Direct ping to XOps',
+        recipientMemberId: 'mem-x',
+      })
+    })
   })
 })

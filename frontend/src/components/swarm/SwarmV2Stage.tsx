@@ -143,7 +143,7 @@ export default function SwarmV2Stage({
   onCollapse,
 }: SwarmV2StageProps) {
   const { t } = useI18n()
-  const { reducedMotion } = useLayout()
+  const { reducedMotion, coarse } = useLayout()
   const pageActive = usePageActive()
 
   const hostRef = useRef<HTMLDivElement>(null)
@@ -153,6 +153,8 @@ export default function SwarmV2Stage({
   const [tickerPaused, setTickerPaused] = useState(false)
   const tickWaveStartRef = useRef<number>(0)
   const lastSeenTickRef = useRef<number>(0)
+  const elapsedRef = useRef<number>(0)
+  const drawFrameRef = useRef<((now: number) => void) | null>(null)
 
   const [motion, setMotion] = usePersistedViewState('swarm.v2.stage.motion', 'roami.swarm.v2.stage.motion', true, {
     policy: 'view',
@@ -183,6 +185,10 @@ export default function SwarmV2Stage({
       tickWaveStartRef.current = performance.now()
     }
   }, [model.latestTickMs])
+
+  useEffect(() => {
+    if (coarse) setTickerPaused(false)
+  }, [coarse])
 
   useEffect(() => {
     if (!moving || tickerPaused || model.flows.length <= 1) return
@@ -252,23 +258,11 @@ export default function SwarmV2Stage({
       }
       return tokenCache.get(name) || ''
     }
-    const clearTokens = () => tokenCache.clear()
-
-    const themeObserver = typeof MutationObserver !== 'undefined'
-      ? new MutationObserver(clearTokens)
-      : null
-    themeObserver?.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ['data-theme', 'class', 'style'],
-    })
-
-    let rafId = 0
-    let lastTs = 0
-    let elapsed = 0
 
     const drawFrame = (now: number) => {
       const { model: currentModel, positions: posMap, selectedMemberId: selId, moving: isMoving, width, height } = renderStateRef.current
       if (!ctx || width <= 0 || height <= 0) return
+      const elapsed = elapsedRef.current
 
       const dpr = Math.min(window.devicePixelRatio || 1, 2)
       const targetW = Math.max(1, Math.floor(width * dpr))
@@ -538,26 +532,53 @@ export default function SwarmV2Stage({
       ctx.restore()
     }
 
+    drawFrameRef.current = drawFrame
+    drawFrame(performance.now())
+
+    const themeObserver = typeof MutationObserver !== 'undefined'
+      ? new MutationObserver(() => {
+        tokenCache.clear()
+        drawFrame(performance.now())
+      })
+      : null
+    themeObserver?.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme', 'class', 'style'],
+    })
+
+    return () => {
+      drawFrameRef.current = null
+      themeObserver?.disconnect()
+    }
+  }, [])
+
+  // Keep rAF loop keyed solely on `moving` so live SSE updates never reset `elapsedRef` or restart the loop.
+  useEffect(() => {
+    if (!moving) {
+      drawFrameRef.current?.(performance.now())
+      return
+    }
+    let rafId = 0
+    let lastTs = 0
     const loop = (ts: number) => {
       if (lastTs) {
         const dt = Math.min((ts - lastTs) / 1000, 0.1)
-        if (renderStateRef.current.moving) elapsed += dt
+        elapsedRef.current += dt
       }
       lastTs = ts
-      drawFrame(ts)
-      if (renderStateRef.current.moving) {
-        rafId = window.requestAnimationFrame(loop)
-      }
-    }
-
-    drawFrame(performance.now())
-    if (moving) {
+      drawFrameRef.current?.(ts)
       rafId = window.requestAnimationFrame(loop)
     }
-
+    rafId = window.requestAnimationFrame(loop)
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId)
-      themeObserver?.disconnect()
+    }
+  }, [moving])
+
+  // When paused / reduced-motion, repaint a single static frame whenever snapshot, selection, or size changes.
+  useEffect(() => {
+    if (!moving) {
+      drawFrameRef.current?.(performance.now())
     }
   }, [moving, model, positions, selectedMemberId, size.width, size.height])
 
@@ -647,12 +668,14 @@ export default function SwarmV2Stage({
           {model.nodes.map(node => {
             const p = positions.get(node.id)
             if (!p) return null
-            const clampedX = Math.max(48, Math.min(size.width - 48, p.x))
-            const clampedY = Math.min(size.height - 26, p.y + 15)
+            const chipHalf = Math.min(64, Math.max(0, size.width / 2 - 2))
+            const clampedX = Math.max(chipHalf, Math.min(size.width - chipHalf, p.x))
+            const clampedY = Math.max(28, Math.min(size.height - 28, p.y + 15))
             const pressed = selectedMemberId === node.id
             const bubble = model.bubbles[node.id]
-            const bubbleX = Math.max(96, Math.min(size.width - 96, p.x))
-            const bubbleY = Math.max(54, p.y - 24)
+            const bubbleHalf = Math.min(96, Math.max(0, size.width / 2 - 4))
+            const bubbleX = Math.max(bubbleHalf, Math.min(size.width - bubbleHalf, p.x))
+            const bubbleY = Math.max(76, Math.min(size.height - 28, p.y - 24))
             const logoKind = isAgentKind(node.executor) ? node.executor : 'native'
 
             return (
@@ -666,10 +689,11 @@ export default function SwarmV2Stage({
                     className="swarm-v2-stage-chip"
                     data-state={node.state}
                     aria-pressed={pressed}
+                    title={node.name}
                     onClick={() => onSelectMember(node.id)}
                   >
                     <span className="swarm-v2-dot" data-state={node.state} aria-hidden="true" />
-                    <span>{node.name}</span>
+                    <span className="swarm-v2-stage-chip-name">{node.name}</span>
                     <span className="tt-agentmark" aria-hidden="true">
                       <AgentLogo kind={logoKind} size={11} />
                     </span>
@@ -702,9 +726,15 @@ export default function SwarmV2Stage({
         type="button"
         className="swarm-v2-stage-ticker"
         disabled={!activeFlow}
-        onMouseEnter={() => setTickerPaused(true)}
-        onMouseLeave={() => setTickerPaused(false)}
-        onFocus={() => setTickerPaused(true)}
+        onPointerEnter={event => {
+          if (!coarse && event.pointerType === 'mouse') setTickerPaused(true)
+        }}
+        onPointerLeave={event => {
+          if (event.pointerType === 'mouse') setTickerPaused(false)
+        }}
+        onFocus={() => {
+          if (!coarse) setTickerPaused(true)
+        }}
         onBlur={() => setTickerPaused(false)}
         onClick={() => {
           if (activeFlow) {

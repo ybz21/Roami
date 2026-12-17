@@ -79,6 +79,49 @@ export function resolveSwarmArtifactPath(artifactPath: string, projectDir: strin
   return `${base}/${raw.replace(/^\/+/, '')}`
 }
 
+function normalizePosixPath(raw: string): string {
+  const isAbs = raw.startsWith('/')
+  const parts: string[] = []
+  for (const part of raw.split('/')) {
+    if (!part || part === '.') continue
+    if (part === '..') {
+      if (parts.length > 0 && parts[parts.length - 1] !== '..') {
+        parts.pop()
+      } else if (!isAbs) {
+        parts.push('..')
+      }
+    } else {
+      parts.push(part)
+    }
+  }
+  return (isAbs ? '/' : '') + parts.join('/')
+}
+
+/**
+ * Normalizes a file path to a project-relative path for `onOpenFile(relPath, projectDir)`.
+ * Returns null if the target points outside `projectDir` to avoid double-joining `baseDir + '/' + absPath`.
+ */
+export function toProjectRelativePath(targetPath: string, projectDir: string): string | null {
+  const cleaned = targetPath.trim().split('#')[0].split('?')[0].replace(/\\/g, '/')
+  if (!cleaned) return null
+  const normalized = normalizePosixPath(cleaned)
+  if (!normalized || normalized === '/') return null
+
+  const base = normalizePosixPath(projectDir.trim().replace(/\\/g, '/')).replace(/\/+$/, '')
+
+  if (normalized.startsWith('/')) {
+    if (!base) return null
+    if (normalized === base) return null
+    if (normalized.startsWith(`${base}/`)) {
+      return normalized.slice(base.length + 1) || null
+    }
+    return null
+  }
+
+  if (normalized === '..' || normalized.startsWith('../')) return null
+  return normalized.replace(/^\/+/, '') || null
+}
+
 export function artifactBaseName(artifactPath: string): string {
   const normalized = artifactPath.replace(/\\/g, '/')
   const idx = normalized.lastIndexOf('/')

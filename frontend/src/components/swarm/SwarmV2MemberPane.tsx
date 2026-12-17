@@ -61,9 +61,14 @@ export default function SwarmV2MemberPane({
   const [sending, setSending] = useState(false)
 
   useEffect(() => {
+    setDraft('')
+    setAttachments([])
+    setActionError('')
+  }, [member.id])
+
+  useEffect(() => {
     setViewMode(Boolean(member.sessionId) && member.state !== 'offline' ? 'terminal' : 'direct')
     setActionError('')
-    setAttachments([])
     // 仅在切换成员或底层会话变更时重置模式，避免 idle/working 状态翻转打断私聊阅读
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [member.id, member.sessionId])

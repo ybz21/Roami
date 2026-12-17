@@ -156,10 +156,23 @@ export default function ConversationComposer({
   const { t } = useI18n()
   const { phone, landscape } = useLayout()
   const composing = useRef(false)
+  const mountedRef = useRef(true)
+  const mentionRafRef = useRef<number | null>(null)
   const formRef = useRef<HTMLFormElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const valueRef = useRef(value)
   valueRef.current = value
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      if (mentionRafRef.current !== null) {
+        window.cancelAnimationFrame(mentionRafRef.current)
+        mentionRafRef.current = null
+      }
+    }
+  }, [])
 
   const [cursorPos, setCursorPos] = useState(value.length)
   const [mentionPickerManual, setMentionPickerManual] = useState(false)
@@ -202,7 +215,10 @@ export default function ConversationComposer({
     setMentionPickerManual(false)
     setDismissedMentionAt(null)
     setCursorPos(nextCursor)
-    window.requestAnimationFrame(() => {
+    if (mentionRafRef.current !== null) window.cancelAnimationFrame(mentionRafRef.current)
+    mentionRafRef.current = window.requestAnimationFrame(() => {
+      mentionRafRef.current = null
+      if (!mountedRef.current) return
       const textarea = getTextarea()
       if (textarea) {
         textarea.focus()
@@ -245,6 +261,7 @@ export default function ConversationComposer({
       if (!entries.length) return
       try {
         const res = await uploader(dir, entries.map(item => item.file))
+        if (!mountedRef.current) return
         const savedPaths = Array.isArray(res?.saved) ? res.saved : []
         fileUpload.onItemsChange(prev => prev.map(item => {
           const idx = entries.findIndex(entry => entry.tempId === item.id)
@@ -259,6 +276,7 @@ export default function ConversationComposer({
           }
         }).filter(item => item.uploading || Boolean(item.path)))
       } catch (cause) {
+        if (!mountedRef.current) return
         const ids = new Set(entries.map(item => item.tempId))
         fileUpload.onItemsChange(prev => prev.filter(item => !ids.has(item.id)))
         const reason = cause instanceof Error ? cause.message : String(cause)

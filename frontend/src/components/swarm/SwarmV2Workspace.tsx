@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Button, Input, Select, Spin } from 'antd'
 import {
   AgentLogo,
@@ -22,6 +22,7 @@ import { useI18n } from '../../i18n'
 import { useLayout } from '../../layout'
 import { usePersistedViewState } from '../../view-state'
 import BackButton from '../BackButton'
+import type { ComposerAttachmentItem } from '../chat/ConversationComposer'
 import MobileSubPage from '../MobileSubPage'
 import Timestamp from '../Timestamp'
 import { shortModelName } from './swarm-chat-model'
@@ -30,7 +31,11 @@ import {
   type SwarmV2Member,
   type SwarmV2TaskStatus,
 } from './swarm-v2-api'
-import { artifactBaseName } from './swarm-v2-message-format'
+import {
+  artifactBaseName,
+  toProjectRelativePath,
+  type SwarmV2ReplyTarget,
+} from './swarm-v2-message-format'
 import { useSwarmV2 } from './useSwarmV2'
 import SwarmV2ArtifactPreview from './SwarmV2ArtifactPreview'
 import SwarmV2ConfigModal from './SwarmV2ConfigModal'
@@ -96,12 +101,20 @@ export default function SwarmV2Workspace({
     member: null,
   })
 
-  // Group composer draft (controlled at workspace level so artifact feedback prefills seamlessly)
+  // Group composer state (lifted so switching to a member pane and back preserves draft, attachments & reply target)
   const [groupDraft, setGroupDraft] = useState('')
+  const [groupAttachments, setGroupAttachments] = useState<ComposerAttachmentItem[]>([])
+  const [groupReplyTarget, setGroupReplyTarget] = useState<SwarmV2ReplyTarget | null>(null)
   const [draftFocusNonce, setDraftFocusNonce] = useState(0)
   const [pauseBusy, setPauseBusy] = useState(false)
   const [workspaceError, setWorkspaceError] = useState('')
   const [expandedTaskIds, setExpandedTaskIds] = useState<Record<string, boolean>>({})
+
+  useEffect(() => {
+    setGroupDraft('')
+    setGroupAttachments([])
+    setGroupReplyTarget(null)
+  }, [swarmId])
 
   // Quick add task form
   const [taskTitle, setTaskTitle] = useState('')
@@ -142,6 +155,16 @@ export default function SwarmV2Workspace({
   )
 
   const defaultCronTarget = cronTarget || activeMembers[0]?.id || ''
+
+  const handleOpenFile = useMemo(() => {
+    if (!onOpenFile) return undefined
+    return (targetPath: string, baseDir: string) => {
+      const effectiveDir = baseDir || swarm.data?.swarm.projectDir || ''
+      const relative = toProjectRelativePath(targetPath, effectiveDir)
+      if (!relative) return
+      onOpenFile(relative, effectiveDir)
+    }
+  }, [onOpenFile, swarm.data?.swarm.projectDir])
 
   const selectChannel = useCallback((next: 'group' | string) => {
     setSelected(next)
@@ -502,7 +525,7 @@ export default function SwarmV2Workspace({
             projectDir={summary.projectDir}
             onApproveArtifact={handleApproveArtifact}
             onRequestChanges={handleRequestArtifactChanges}
-            onOpenFile={onOpenFile}
+            onOpenFile={handleOpenFile}
           />
         )
       )}
@@ -766,6 +789,7 @@ export default function SwarmV2Workspace({
       <main className="swarm-v2-main">
         {selectedMember ? (
           <SwarmV2MemberPane
+            key={selectedMember.id}
             swarmId={swarmId}
             projectDir={summary.projectDir}
             member={selectedMember}
@@ -788,16 +812,20 @@ export default function SwarmV2Workspace({
             hasMoreMessages={swarm.hasMoreMessages}
             draft={groupDraft}
             onDraftChange={setGroupDraft}
+            attachments={groupAttachments}
+            onAttachmentsChange={setGroupAttachments}
+            replyTarget={groupReplyTarget}
+            onReplyTargetChange={setGroupReplyTarget}
             draftFocusNonce={draftFocusNonce}
             memberFilterId={memberFilterId}
             onClearMemberFilter={() => setMemberFilterId(null)}
             onOpenMemberPane={memberId => selectChannel(memberId)}
             onSelectArtifact={handleSelectArtifact}
-            onOpenFile={onOpenFile}
+            onOpenFile={handleOpenFile}
             onSendMessage={swarm.sendMessage}
             onLoadEarlier={() => swarm.loadEarlierMessages()}
             jumpToMessage={jumpToMessage}
-            onBack={phone ? (onBack || (() => setPhoneOverlay('members'))) : undefined}
+            onBack={phone ? onBack : undefined}
             headerActions={phone ? phoneHeaderActions : <>{reconnectingBadge}{desktopInspectorToggle}</>}
           />
         )}
@@ -990,7 +1018,7 @@ export default function SwarmV2Workspace({
               projectDir={summary.projectDir}
               onApproveArtifact={handleApproveArtifact}
               onRequestChanges={handleRequestArtifactChanges}
-              onOpenFile={onOpenFile}
+              onOpenFile={handleOpenFile}
             />
           </div>
         </MobileSubPage>

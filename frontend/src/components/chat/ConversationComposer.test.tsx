@@ -228,3 +228,54 @@ it('handles unified file uploads, attachment chips, removal, and voice transcrip
   fireEvent.click(screen.getByTestId('mock-voice-btn'))
   expect(screen.getByRole<HTMLTextAreaElement>('textbox').value).toBe('dictated note ')
 })
+
+it('cancels pending mention rAF and ignores late upload callbacks after unmount (P2-6)', async () => {
+  let resolveUpload!: (value: { dir: string; saved: string[] }) => void
+  const uploadMock = vi.fn(() => new Promise<{ dir: string; saved: string[] }>(resolve => {
+    resolveUpload = resolve
+  }))
+  const onItemsChange = vi.fn()
+  const onError = vi.fn()
+  const cancelSpy = vi.spyOn(window, 'cancelAnimationFrame')
+
+  const { container, unmount } = render(
+    <ConversationComposer
+      value="Hi @"
+      onChange={vi.fn()}
+      label="Swarm"
+      placeholder="Swarm"
+      showModelPicker={false}
+      mentions={[{ id: 'm1', name: 'Main', handle: 'Main' }]}
+      fileUpload={{
+        directory: '/workspace/demo',
+        items: [],
+        onItemsChange,
+        onUpload: uploadMock,
+        onError,
+      }}
+      send={{ label: 'Send', onClick: vi.fn() }}
+    />,
+  )
+
+  // Trigger mention selection (schedules rAF) and start an upload
+  fireEvent.click(screen.getByRole('button', { name: 'swarm.chat.mentionMember' }))
+  fireEvent.click(screen.getByRole('option', { name: /@Main/ }))
+
+  const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]')!
+  const file = new File(['data'], 'late.md', { type: 'text/markdown' })
+  fireEvent.change(fileInput, { target: { files: [file] } })
+  expect(onItemsChange).toHaveBeenCalledTimes(1)
+
+  // Unmount before rAF fires and before upload resolves
+  unmount()
+  expect(cancelSpy).toHaveBeenCalled()
+
+  resolveUpload({ dir: '/workspace/demo', saved: ['/workspace/demo/late.md'] })
+  await Promise.resolve()
+  await Promise.resolve()
+
+  // No late state updates after unmount
+  expect(onItemsChange).toHaveBeenCalledTimes(1)
+  expect(onError).not.toHaveBeenCalled()
+  cancelSpy.mockRestore()
+})

@@ -5,9 +5,10 @@ import {
   useMemo,
   useRef,
   useState,
+  type Dispatch,
   type ReactNode,
+  type SetStateAction,
 } from 'react'
-import { Select } from 'antd'
 import { agentName, isAgentKind } from '../../agent-kind'
 import { atPaths } from '../../agent-paths'
 import { useI18n } from '../../i18n'
@@ -17,6 +18,7 @@ import {
   ArrowRight,
   AtSignIcon,
   CheckIcon,
+  ChevronDown,
   CloseIcon,
   CopyIcon,
   Disclosure,
@@ -42,7 +44,6 @@ import type {
 } from './swarm-v2-api'
 import {
   artifactBaseName,
-  extractMentionTokens,
   formatArtifactBytes,
   formatReplyQuotePrefix,
   hasRichMarkdown,
@@ -52,6 +53,7 @@ import {
   memberInitial,
   parseSwarmV2Reply,
   resolveSwarmArtifactPath,
+  toProjectRelativePath,
   type SwarmV2ReplyTarget,
 } from './swarm-v2-message-format'
 
@@ -67,6 +69,10 @@ type Props = {
   hasMoreMessages: boolean
   draft: string
   onDraftChange: (value: string) => void
+  attachments: ComposerAttachmentItem[]
+  onAttachmentsChange: Dispatch<SetStateAction<ComposerAttachmentItem[]>>
+  replyTarget: SwarmV2ReplyTarget | null
+  onReplyTargetChange: (target: SwarmV2ReplyTarget | null) => void
   draftFocusNonce: number
   memberFilterId: string | null
   onClearMemberFilter: () => void
@@ -125,6 +131,10 @@ export default function SwarmV2GroupChat({
   hasMoreMessages,
   draft,
   onDraftChange,
+  attachments,
+  onAttachmentsChange,
+  replyTarget,
+  onReplyTargetChange,
   draftFocusNonce,
   memberFilterId,
   onClearMemberFilter,
@@ -142,14 +152,14 @@ export default function SwarmV2GroupChat({
   const nodeId = useCurrentNodeId()
   const sectionRef = useRef<HTMLDivElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
+  const mountedRef = useRef(true)
   const copiedTimerRef = useRef<number | null>(null)
   const flashTimerRef = useRef<number | null>(null)
+  const jumpRafRef = useRef<number | null>(null)
 
   const [filter, setFilter] = useState<SwarmV2ChatFilter>('all')
   const [sendMode, setSendMode] = useState<'group' | 'direct'>('group')
   const [directTargetId, setDirectTargetId] = useState('')
-  const [replyTarget, setReplyTarget] = useState<SwarmV2ReplyTarget | null>(null)
-  const [attachments, setAttachments] = useState<ComposerAttachmentItem[]>([])
   const [sending, setSending] = useState(false)
   const [earlierBusy, setEarlierBusy] = useState(false)
   const [error, setError] = useState('')
@@ -158,9 +168,14 @@ export default function SwarmV2GroupChat({
   const [expandedDirectIds, setExpandedDirectIds] = useState<Record<number, boolean>>({})
   const [expandedSystemIds, setExpandedSystemIds] = useState<Record<number, boolean>>({})
 
-  useEffect(() => () => {
-    if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current)
-    if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current)
+      if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current)
+      if (jumpRafRef.current !== null) window.cancelAnimationFrame(jumpRafRef.current)
+    }
   }, [])
 
   useEffect(() => {
@@ -174,15 +189,15 @@ export default function SwarmV2GroupChat({
   }, [draftFocusNonce])
 
   const scrollToAndFlash = useCallback((messageId: number) => {
-    if (!messageId) return
+    if (!mountedRef.current || !messageId) return
     const el = sectionRef.current?.querySelector<HTMLElement>(`[data-msg-id="${messageId}"]`)
     if (el) {
       el.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
       setFlashMessageId(messageId)
       if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current)
       flashTimerRef.current = window.setTimeout(() => {
-        setFlashMessageId(null)
         flashTimerRef.current = null
+        if (mountedRef.current) setFlashMessageId(null)
       }, 1800)
     }
   }, [])
@@ -191,7 +206,16 @@ export default function SwarmV2GroupChat({
     if (!jumpToMessage?.id) return
     setFilter('all')
     const id = jumpToMessage.id
-    window.requestAnimationFrame(() => scrollToAndFlash(id))
+    if (jumpRafRef.current !== null) window.cancelAnimationFrame(jumpRafRef.current)
+    const rafId = window.requestAnimationFrame(() => {
+      jumpRafRef.current = null
+      scrollToAndFlash(id)
+    })
+    jumpRafRef.current = rafId
+    return () => {
+      window.cancelAnimationFrame(rafId)
+      if (jumpRafRef.current === rafId) jumpRafRef.current = null
+    }
   }, [jumpToMessage, scrollToAndFlash])
 
   const onlineCount = useMemo(
@@ -329,8 +353,8 @@ export default function SwarmV2GroupChat({
         : { body }
       await onSendMessage(req)
       onDraftChange('')
-      setReplyTarget(null)
-      setAttachments([])
+      onReplyTargetChange(null)
+      onAttachmentsChange([])
     } catch (cause) {
       const reason = cause instanceof Error ? cause.message : String(cause)
       setError(t('swarm.v2.sendFailed', { reason }))
@@ -345,8 +369,8 @@ export default function SwarmV2GroupChat({
       setCopiedId(messageId)
       if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current)
       copiedTimerRef.current = window.setTimeout(() => {
-        setCopiedId(null)
         copiedTimerRef.current = null
+        if (mountedRef.current) setCopiedId(null)
       }, 1500)
     } catch {
       setError(t('common.copyFailed'))
@@ -365,7 +389,8 @@ export default function SwarmV2GroupChat({
     }
     if (href.startsWith('/') && onOpenFile) {
       event.preventDefault()
-      onOpenFile(href, projectDir)
+      const relative = toProjectRelativePath(href, projectDir)
+      if (relative) onOpenFile(relative, projectDir)
     }
   }
 
@@ -394,38 +419,43 @@ export default function SwarmV2GroupChat({
   )
 
   const composerModeSlot = (
-    <div className="swarm-v2-composer-mode">
-      <div className="swarm-v2-mode-group" role="group" aria-label={t('swarm.v2.chat.sendMode')}>
-        <button
-          type="button"
-          className="swarm-v2-mode-btn"
-          aria-pressed={sendMode === 'group'}
-          onClick={() => setSendMode('group')}
-        >
-          {t('swarm.v2.groupChat')}
-        </button>
-        <button
-          type="button"
-          className="swarm-v2-mode-btn"
-          aria-pressed={sendMode === 'direct'}
-          disabled={members.length === 0}
-          onClick={() => setSendMode('direct')}
-        >
-          {t('swarm.v2.member.modeDirect')}
-        </button>
-      </div>
+    <div className="swarm-v2-composer-mode" role="group" aria-label={t('swarm.v2.chat.sendMode')}>
+      <button
+        type="button"
+        className={`tt-pill${sendMode === 'group' ? ' on' : ''}`}
+        aria-pressed={sendMode === 'group'}
+        onClick={() => setSendMode('group')}
+      >
+        <span>{t('swarm.v2.groupChat')}</span>
+      </button>
+      <button
+        type="button"
+        className={`tt-pill${sendMode === 'direct' ? ' on ok' : ''}`}
+        aria-pressed={sendMode === 'direct'}
+        disabled={members.length === 0}
+        onClick={() => setSendMode('direct')}
+      >
+        <span>{t('swarm.v2.member.modeDirect')}</span>
+      </button>
       {sendMode === 'direct' && members.length > 0 && (
-        <Select
-          size="small"
-          className="swarm-v2-direct-select"
-          aria-label={t('swarm.v2.chat.directTarget')}
-          value={effectiveDirectTargetId}
-          onChange={setDirectTargetId}
-          options={members.map(member => ({
-            value: member.id,
-            label: member.name,
-          }))}
-        />
+        <label className="tt-pill sel swarm-v2-direct-picker">
+          <span className="swarm-v2-direct-picker-label">
+            {memberById.get(effectiveDirectTargetId)?.name || ''}
+          </span>
+          <ChevronDown size={12} />
+          <select
+            className="swarm-v2-direct-native"
+            aria-label={t('swarm.v2.chat.directTarget')}
+            value={effectiveDirectTargetId}
+            onChange={event => setDirectTargetId(event.target.value)}
+          >
+            {members.map(member => (
+              <option key={member.id} value={member.id}>
+                {member.name}
+              </option>
+            ))}
+          </select>
+        </label>
       )}
     </div>
   )
@@ -441,7 +471,7 @@ export default function SwarmV2GroupChat({
       <header className="swarm-v2-header">
         <div className="swarm-v2-header-left">
           {phone && onBack && (
-            <BackButton label={t('swarm.v2.backToMembers')} onClick={onBack} />
+            <BackButton label={t('common.back')} onClick={onBack} />
           )}
           <HashIcon size={15} />
           <h3 className="swarm-v2-header-title">{t('swarm.v2.groupChat')}</h3>
@@ -583,7 +613,6 @@ export default function SwarmV2GroupChat({
               const parsed = parseSwarmV2Reply(msg.body)
               const rich = hasRichMarkdown(parsed.content)
               const matchedArtifacts = matchedArtifactsByMessage.get(msg.id) || []
-              const mentionedTokens = rich ? extractMentionTokens(parsed.content, mentionTargets) : []
 
               if (isDirectRelayMessage(msg)) {
                 const recipientMember = msg.recipientMemberId ? memberById.get(msg.recipientMemberId) : null
@@ -629,16 +658,7 @@ export default function SwarmV2GroupChat({
                           )}
                           <div className="swarm-v2-prose">
                             {rich ? (
-                              <>
-                                {mentionedTokens.length > 0 && (
-                                  <div className="swarm-v2-mention-inline-list">
-                                    {mentionedTokens.map(tok => (
-                                      <span key={tok} className="swarm-v2-mention">{tok}</span>
-                                    ))}
-                                  </div>
-                                )}
-                                <Markdown onLinkClick={handleMarkdownLinkClick}>{parsed.content}</Markdown>
-                              </>
+                              <Markdown onLinkClick={handleMarkdownLinkClick}>{parsed.content}</Markdown>
                             ) : (
                               <p className="swarm-v2-msg-body">
                                 {renderPlainWithMentions(parsed.content, mentionTargets)}
@@ -710,16 +730,7 @@ export default function SwarmV2GroupChat({
 
                     <div className="swarm-v2-prose">
                       {rich ? (
-                        <>
-                          {mentionedTokens.length > 0 && (
-                            <div className="swarm-v2-mention-inline-list">
-                              {mentionedTokens.map(tok => (
-                                <span key={tok} className="swarm-v2-mention">{tok}</span>
-                              ))}
-                            </div>
-                          )}
-                          <Markdown onLinkClick={handleMarkdownLinkClick}>{parsed.content}</Markdown>
-                        </>
+                        <Markdown onLinkClick={handleMarkdownLinkClick}>{parsed.content}</Markdown>
                       ) : (
                         <p className="swarm-v2-msg-body">
                           {renderPlainWithMentions(parsed.content, mentionTargets)}
@@ -738,7 +749,7 @@ export default function SwarmV2GroupChat({
                         type="button"
                         className="tt-act swarm-v2-msg-act"
                         onClick={() => {
-                          setReplyTarget({
+                          onReplyTargetChange({
                             messageId: msg.id,
                             authorName: authorLabel,
                             excerpt: parsed.content.slice(0, 120),
@@ -855,7 +866,7 @@ export default function SwarmV2GroupChat({
             directory: projectDir || '/tmp',
             imageDirectory: projectDir || '/tmp',
             items: attachments,
-            onItemsChange: setAttachments,
+            onItemsChange: onAttachmentsChange,
             onError: setError,
           }}
           voiceConfig={{
@@ -874,7 +885,7 @@ export default function SwarmV2GroupChat({
                 type="button"
                 className="tt-act ico"
                 aria-label={t('common.cancel')}
-                onClick={() => setReplyTarget(null)}
+                onClick={() => onReplyTargetChange(null)}
               >
                 <CloseIcon size={12} />
               </button>

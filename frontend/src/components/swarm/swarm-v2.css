@@ -106,7 +106,7 @@
 .swarm-v2-nav-body {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: calc(var(--sp-1) / 2);
   min-width: 0;
   flex: 1;
 }
@@ -163,7 +163,7 @@
   display: inline-flex;
   align-items: center;
   gap: var(--sp-1);
-  padding: 2px var(--sp-2);
+  padding: calc(var(--sp-1) / 2) var(--sp-2);
   border-radius: var(--r-pill);
   border: 1px solid var(--border-subtle);
   background: var(--bg-container);
@@ -335,7 +335,7 @@
   display: inline-flex;
   align-items: center;
   gap: var(--sp-2);
-  padding: 2px var(--sp-2);
+  padding: calc(var(--sp-1) / 2) var(--sp-2);
   border: 1px solid var(--accent-border);
   border-radius: var(--r-pill);
   background: var(--accent-soft);
@@ -608,13 +608,6 @@
   font-weight: 500;
 }
 
-.swarm-v2-mention-inline-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--sp-1);
-  margin-bottom: var(--sp-1);
-}
-
 .swarm-v2-quote-strip {
   display: inline-flex;
   align-items: center;
@@ -665,7 +658,7 @@
   align-items: center;
   gap: var(--sp-2);
   width: 100%;
-  min-height: 36px;
+  min-height: var(--row-compact);
   padding: var(--sp-2) var(--sp-3);
   border: 0;
   background: transparent;
@@ -743,7 +736,7 @@
 .swarm-v2-inline-artifact-body {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: calc(var(--sp-1) / 2);
   min-width: 0;
   flex: 1;
 }
@@ -864,16 +857,74 @@ html[data-pointer="coarse"] .swarm-v2-msg-actions {
   flex-wrap: wrap;
 }
 
+.swarm-v2-composer-wrap .conversation-composer-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
+}
+
+.swarm-v2-composer-wrap .conversation-composer-leading {
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: var(--sp-1);
+}
+
+.swarm-v2-composer-wrap .conversation-composer-settings:empty {
+  display: none;
+}
+
 .swarm-v2-composer-mode {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: var(--sp-1);
   min-width: 0;
+  max-width: 100%;
 }
 
-.swarm-v2-direct-select {
-  min-width: 112px;
-  max-width: 160px;
+.swarm-v2-composer-wrap .conversation-composer .tt-pill.on {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.swarm-v2-composer-wrap .conversation-composer .tt-pill.on.ok {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.swarm-v2-direct-picker {
+  position: relative;
+  max-width: 152px;
+  color: var(--text-bright);
+  border: 1px solid var(--border-subtle) !important;
+}
+
+.swarm-v2-direct-picker:focus-within {
+  outline: 1px solid var(--accent-border);
+  outline-offset: 1px;
+}
+
+.swarm-v2-direct-picker-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.swarm-v2-direct-native {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  cursor: pointer;
+  font: inherit;
 }
 
 .swarm-v2-reply-banner {
@@ -956,7 +1007,7 @@ html[data-pointer="coarse"] .swarm-v2-msg-actions {
   display: inline-flex;
   align-items: center;
   gap: var(--sp-1);
-  height: 28px;
+  height: calc(var(--ctl-h) - var(--sp-1));
   padding: 0 var(--sp-2);
   border: 0;
   border-radius: var(--r-xs);
@@ -1042,7 +1093,7 @@ html[data-pointer="coarse"] .swarm-v2-msg-actions {
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-2);
-  min-height: 36px;
+  min-height: var(--row-compact);
   padding: var(--sp-1) var(--sp-3);
   border-bottom: 1px solid var(--border-subtle);
   background: var(--bg-base);
@@ -1138,6 +1189,7 @@ html[data-pointer="coarse"] .swarm-v2-msg-actions {
   display: inline-flex;
   align-items: center;
   gap: var(--sp-1);
+  max-width: 124px;
   height: 22px;
   padding: 0 var(--sp-2);
   border-radius: var(--r-pill);
@@ -1148,8 +1200,16 @@ html[data-pointer="coarse"] .swarm-v2-msg-actions {
   font-size: var(--fs-micro);
   font-weight: 500;
   white-space: nowrap;
+  overflow: hidden;
   cursor: pointer;
   transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.swarm-v2-stage-chip-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 :where(html[data-pointer="fine"]) .swarm-v2-stage-chip:hover {
@@ -1171,7 +1231,7 @@ html[data-pointer="coarse"] .swarm-v2-msg-actions {
   transform: translate(-50%, -100%);
   pointer-events: auto;
   z-index: 3;
-  max-width: 196px;
+  max-width: min(184px, calc(100% - var(--sp-3)));
   padding: var(--sp-1) var(--sp-2);
   border-radius: var(--r-sm);
   border: 1px solid var(--border);
@@ -1196,7 +1256,7 @@ html[data-pointer="coarse"] .swarm-v2-msg-actions {
   gap: var(--sp-1);
   font-weight: 600;
   color: var(--accent);
-  margin-bottom: 2px;
+  margin-bottom: calc(var(--sp-1) / 2);
 }
 
 .swarm-v2-stage-bubble[data-kind="dm"] .swarm-v2-stage-bubble-route { color: var(--ok); }
@@ -1216,7 +1276,7 @@ html[data-pointer="coarse"] .swarm-v2-msg-actions {
   align-items: center;
   gap: var(--sp-2);
   width: 100%;
-  min-height: 34px;
+  min-height: var(--row-compact);
   padding: var(--sp-1) var(--sp-3);
   border: 0;
   border-top: 1px solid var(--border-subtle);
@@ -1284,7 +1344,7 @@ html[data-pointer="coarse"] .swarm-v2-msg-actions {
   display: inline-flex;
   align-items: center;
   gap: var(--sp-1);
-  height: 28px;
+  height: calc(var(--ctl-h) - var(--sp-1));
   padding: 0 var(--sp-2);
   border: 1px solid var(--border-subtle);
   border-radius: var(--r-xs);
@@ -1624,7 +1684,7 @@ html[data-size="medium"] .swarm-v2-chat-scroll {
 
 html[data-size="compact"] .swarm-v2-composer-wrap,
 html[data-size="medium"] .swarm-v2-composer-wrap {
-  padding: var(--sp-2) var(--pad-page) max(var(--sp-3), var(--safe-b));
+  padding: var(--sp-2) var(--pad-page) max(var(--sp-3), var(--safe-b), var(--kb));
 }
 
 html[data-size="compact"] .swarm-v2-msg-content,
@@ -1639,7 +1699,13 @@ html[data-pointer="coarse"] .swarm-v2-mode-btn,
 html[data-pointer="coarse"] .swarm-v2-filter-pill,
 html[data-pointer="coarse"] .swarm-v2-artifact-tab,
 html[data-pointer="coarse"] .swarm-v2-artifact-btn,
-html[data-pointer="coarse"] .swarm-v2-stage-ticker {
+html[data-pointer="coarse"] .swarm-v2-stage-ticker,
+html[data-pointer="coarse"] .swarm-v2-quote-strip,
+html[data-pointer="coarse"] .swarm-v2-dm-head,
+html[data-pointer="coarse"] .swarm-v2-inline-artifact,
+html[data-pointer="coarse"] .swarm-v2-system-pill,
+html[data-pointer="coarse"] .swarm-v2-meta-summary,
+html[data-pointer="coarse"] .swarm-v2-task-desc-btn {
   min-height: var(--tap);
 }
 
@@ -1647,12 +1713,35 @@ html[data-pointer="coarse"] .swarm-v2-stage-chip {
   position: relative;
 }
 
-html[data-pointer="coarse"] .swarm-v2-stage-chip::after {
+html[data-pointer="coarse"] .swarm-v2-stage-chip::after,
+html[data-pointer="coarse"] .swarm-v2-stage-bubble::after {
   content: '';
   position: absolute;
-  left: -6px;
-  right: -6px;
+  left: calc(-1 * var(--sp-1));
+  right: calc(-1 * var(--sp-1));
+  top: 50%;
+  min-height: var(--tap);
+  height: max(100%, var(--tap));
+  transform: translateY(-50%);
+}
+
+html[data-pointer="coarse"] .swarm-v2-direct-native {
   top: 50%;
   height: var(--tap);
   transform: translateY(-50%);
+}
+
+html[data-pointer="coarse"] :is(.swarm-v2, .swarm-v2-mobile-sub) :is(.ant-btn, .ant-input, .ant-select-selector) {
+  min-height: var(--tap);
+}
+
+html[data-pointer="coarse"] :is(.swarm-v2, .swarm-v2-mobile-sub) .ant-select-single {
+  height: auto;
+  min-height: var(--tap);
+}
+
+html[data-pointer="coarse"] :is(.swarm-v2, .swarm-v2-mobile-sub) .ant-select-single .ant-select-selector {
+  display: flex;
+  align-items: center;
+  min-height: var(--tap);
 }

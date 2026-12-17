@@ -15,6 +15,7 @@ import {
   artifactBaseName,
   formatArtifactBytes,
   resolveSwarmArtifactPath,
+  toProjectRelativePath,
 } from './swarm-v2-message-format'
 
 type Props = {
@@ -39,6 +40,7 @@ export default function SwarmV2ArtifactPreview({
   const { t } = useI18n()
   const [copiedPath, setCopiedPath] = useState(false)
   const [approving, setApproving] = useState(false)
+  const [approveError, setApproveError] = useState('')
   const [metaOpen, setMetaOpen] = useState(false)
   const copiedTimerRef = useRef<number | null>(null)
 
@@ -57,6 +59,7 @@ export default function SwarmV2ArtifactPreview({
 
   useEffect(() => {
     setCopiedPath(false)
+    setApproveError('')
     setMetaOpen(false)
   }, [activeArtifact?.id])
 
@@ -87,11 +90,21 @@ export default function SwarmV2ArtifactPreview({
   const handleApprove = async () => {
     if (approving) return
     setApproving(true)
+    setApproveError('')
     try {
       await onApproveArtifact(activeArtifact)
+    } catch (cause) {
+      const reason = cause instanceof Error ? cause.message : String(cause)
+      setApproveError(t('swarm.v2.actionFailed', { reason }))
     } finally {
       setApproving(false)
     }
+  }
+
+  const openNormalizedFile = (target: string) => {
+    if (!onOpenFile) return
+    const relative = toProjectRelativePath(target, projectDir)
+    if (relative) onOpenFile(relative, projectDir)
   }
 
   return (
@@ -160,13 +173,17 @@ export default function SwarmV2ArtifactPreview({
             <button
               type="button"
               className="tt-act"
-              onClick={() => onOpenFile(activeArtifact.path, projectDir)}
+              onClick={() => openNormalizedFile(activeArtifact.path)}
             >
               <OpenInIcon size={12} />
               <span>{t('swarm.v2.artifact.openInFiles')}</span>
             </button>
           )}
         </div>
+
+        {approveError && (
+          <p className="swarm-v2-composer-error" role="alert">{approveError}</p>
+        )}
 
         <details
           className="swarm-v2-meta-disclosure"
@@ -208,7 +225,7 @@ export default function SwarmV2ArtifactPreview({
           tabbed
           forcePreview
           onClose={() => {}}
-          onOpenPath={target => onOpenFile?.(target, projectDir)}
+          onOpenPath={openNormalizedFile}
         />
       </div>
     </div>
