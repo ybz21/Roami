@@ -1,0 +1,593 @@
+package swarm
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func TestWorkingQueueAndIdleFlushBatchDelivery(t *testing.T) {
+	ctx := context.Background()
+	svc, driver, clock, projectDir := openTestServiceEnv(t, nil)
+
+	snap, err := svc.CreateSwarm(ctx, CreateSwarmRequest{
+		Name:       "队列冲刷测试",
+		ProjectDir: projectDir,
+		Members: []AddMemberRequest{
+			{Name: "Alice", Executor: "claude", StartNow: true},
+			{Name: "Bob", Executor: "codex", StartNow: true},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateSwarm: %v", err)
+	}
+	swarmID := snap.Swarm.ID
+	alice := memberByName(t, snap.Members, "Alice")
+	bob := memberByName(t, snap.Members, "Bob")
+
+	// Put Alice into StateWorking; messages targeting Alice must queue without interrupting.
+	driver.setState(alice.SessionID, StateWorking, clock.Now())
+
+	if _, err := svc.SendMessage(ctx, swarmID, SendMessageRequest{
+		Body: "@Alice 第一条群聊提醒",
+	}); err != nil {
+		t.Fatalf("SendMessage group to Alice: %v", err)
+	}
+	if _, err := svc.SendMessage(ctx, swarmID, SendMessageRequest{
+		Body: "@Bob 这是给 Bob 的，不应打扰 Alice",
+	}); err != nil {
+		t.Fatalf("SendMessage group to Bob: %v", err)
+	}
+	if _, err := svc.SendMessage(ctx, swarmID, SendMessageRequest{
+		RecipientMemberID: alice.ID,
+		Body:              "第二条私信给 Alice",
+	}); err != nil {
+		t.Fatalf("SendMessage direct to Alice: %v", err)
+	}
+
+	if got := len(driver.sentForSession(alice.SessionID)); got != 0 {
+		t.Fatalf("working member Alice must not be interrupted, got %d deliveries", got)
+	}
+	if got := len(driver.sentForSession(bob.SessionID)); got != 1 {
+		t.Fatalf("idle member Bob should receive immediately, got %d deliveries", got)
+	}
+
+	// Scheduler flush while Alice is still working must keep messages queued.
+	svc.FlushInboxesOnce(ctx)
+	if got := len(driver.sentForSession(alice.SessionID)); got != 0 {
+		t.Fatalf("still-working Alice must not receive flush, got %d", got)
+	}
+
+	// Transition Alice to StateIdle -> single batched flush delivers both targeted messages.
+	driver.setState(alice.SessionID, StateIdle, clock.Now())
+	svc.FlushInboxesOnce(ctx)
+
+	aliceSent := driver.sentForSession(alice.SessionID)
+	if len(aliceSent) != 1 {
+		t.Fatalf("expected 1 batched flush to Alice, got %d", len(aliceSent))
+	}
+	if !strings.Contains(aliceSent[0].Text, "第一条群聊提醒") || !strings.Contains(aliceSent[0].Text, "第二条私信给 Alice") {
+		t.Fatalf("expected both queued messages in flush text, got:\n%s", aliceSent[0].Text)
+	}
+	if strings.Contains(aliceSent[0].Text, "这是给 Bob 的") {
+		t.Fatalf("non-targeted group message should not be pushed into Alice's terminal:\n%s", aliceSent[0].Text)
+	}
+
+	// Second flush is a no-op because last_delivered_msg_id advanced.
+	svc.FlushInboxesOnce(ctx)
+	if len(driver.sentForSession(alice.SessionID)) != 1 {
+		t.Fatalf("expected no duplicate delivery after cursor advance, got %d", len(driver.sentForSession(alice.SessionID)))
+	}
+
+	// PullInbox marks messages read.
+	inbox, err := svc.PullInbox(ctx, swarmID, alice.ID, true, true)
+	if err != nil || len(inbox) < 2 {
+		t.Fatalf("PullInbox unread: got len=%d err=%v", len(inbox), err)
+	}
+	inbox2, err := svc.PullInbox(ctx, swarmID, alice.ID, true, true)
+	if err != nil || len(inbox2) != 0 {
+		t.Fatalf("expected 0 unread after markRead, got len=%d err=%v", len(inbox2), err)
+	}
+}
+
+func TestOfflineMemberAutoLaunchesOnMentionAndDelivers(t *testing.T) {
+	ctx := context.Background()
+	svc, driver, _, projectDir := openTestServiceEnv(t, nil)
+
+	snap, err := svc.CreateSwarm(ctx, CreateSwarmRequest{
+		Name:       "离线拉起测试",
+		ProjectDir: projectDir,
+		Members: []AddMemberRequest{
+			{Name: "Designer", Executor: "claude", StartNow: false},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateSwarm: %v", err)
+	}
+	swarmID := snap.Swarm.ID
+	designer := snap.Members[0]
+	if designer.SessionID != "" {
+		t.Fatalf("expected initially offline member, got %q", designer.SessionID)
+	}
+
+	if _, err := svc.SendMessage(ctx, swarmID, SendMessageRequest{
+		Body: "@Designer 请出一版封面图",
+	}); err != nil {
+		t.Fatalf("SendMessage: %v", err)
+	}
+
+	updated, err := svc.GetMember(ctx, swarmID, designer.ID)
+	if err != nil {
+		t.Fatalf("GetMember: %v", err)
+	}
+	if updated.SessionID == "" || updated.RuntimeState != StateIdle {
+		t.Fatalf("expected Designer auto-launched, got %+v", updated)
+	}
+	sent := driver.sentForSession(updated.SessionID)
+	if len(sent) != 1 || !strings.Contains(sent[0].Text, "请出一版封面图") {
+		t.Fatalf("expected message delivered right after launch, got %+v", sent)
+	}
+}
+
+func TestIdleTickCursorDeduplicationAndMissionChange(t *testing.T) {
+	ctx := context.Background()
+	svc, driver, clock, projectDir := openTestServiceEnv(t, func(o *ServiceOptions) {
+		o.IdleTickInterval = 3 * time.Minute
+	})
+
+	snap, err := svc.CreateSwarm(ctx, CreateSwarmRequest{
+		Name:       "空闲巡检测试",
+		ProjectDir: projectDir,
+		Members: []AddMemberRequest{
+			{Name: "Analyst", Mission: "每周输出数据报告", Executor: "claude", StartNow: true},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateSwarm: %v", err)
+	}
+	swarmID := snap.Swarm.ID
+	analyst := snap.Members[0]
+
+	// 1. No open tasks, no unread messages, mission unchanged -> silent skip even after 10m idle.
+	clock.Advance(10 * time.Minute)
+	svc.RunIdleTicksOnce(ctx)
+	if got := len(driver.sentForSession(analyst.SessionID)); got != 0 {
+		t.Fatalf("expected silent skip when nothing pending, got %d ticks", got)
+	}
+
+	// 2. Assign a todo task -> cursor changes -> sends 1 Idle Tick.
+	task, err := svc.CreateTask(ctx, swarmID, CreateTaskRequest{
+		Title:            "拉取本周增长数据",
+		AssigneeMemberID: analyst.ID,
+	})
+	if err != nil {
+		t.Fatalf("CreateTask: %v", err)
+	}
+	svc.RunIdleTicksOnce(ctx)
+	if got := len(driver.sentForSession(analyst.SessionID)); got != 1 {
+		t.Fatalf("expected 1 tick for open task, got %d", got)
+	}
+
+	// 3. Another 10 minutes pass with no state change -> cursor unchanged & repeated_count >= 1 -> silent!
+	clock.Advance(10 * time.Minute)
+	svc.RunIdleTicksOnce(ctx)
+	if got := len(driver.sentForSession(analyst.SessionID)); got != 1 {
+		t.Fatalf("expected deduplicated silence on same cursor, got %d ticks", got)
+	}
+
+	// 4. Update task (version increments 1 -> 2) -> cursor changes -> sends 1 new tick.
+	doing := TaskDoing
+	if _, err := svc.UpdateTask(ctx, swarmID, task.ID, UpdateTaskRequest{Status: &doing}); err != nil {
+		t.Fatalf("UpdateTask doing: %v", err)
+	}
+	clock.Advance(4 * time.Minute)
+	svc.RunIdleTicksOnce(ctx)
+	if got := len(driver.sentForSession(analyst.SessionID)); got != 2 {
+		t.Fatalf("expected new tick after task version bump, got %d", got)
+	}
+
+	// 5. Complete task (no open tasks, no unread, mission unchanged) -> silent!
+	done := TaskDone
+	if _, err := svc.UpdateTask(ctx, swarmID, task.ID, UpdateTaskRequest{Status: &done}); err != nil {
+		t.Fatalf("UpdateTask done: %v", err)
+	}
+	clock.Advance(4 * time.Minute)
+	svc.RunIdleTicksOnce(ctx)
+	if got := len(driver.sentForSession(analyst.SessionID)); got != 2 {
+		t.Fatalf("expected silent skip after task done, got %d", got)
+	}
+
+	// 6. Update member mission (mission_version 1 -> 2) -> triggers 1 mission-change tick, then silent!
+	newMission := "每日追踪转化漏斗并输出看板"
+	if _, err := svc.UpdateMember(ctx, swarmID, analyst.ID, UpdateMemberRequest{Mission: &newMission}); err != nil {
+		t.Fatalf("UpdateMember mission: %v", err)
+	}
+	clock.Advance(4 * time.Minute)
+	svc.RunIdleTicksOnce(ctx)
+	sent := driver.sentForSession(analyst.SessionID)
+	if len(sent) != 3 || !strings.Contains(sent[2].Text, "长久主线任务已更新") {
+		t.Fatalf("expected mission update tick, got %+v", sent)
+	}
+	clock.Advance(4 * time.Minute)
+	svc.RunIdleTicksOnce(ctx)
+	if len(driver.sentForSession(analyst.SessionID)) != 3 {
+		t.Fatalf("expected silent after mission update tick dedup, got %d", len(driver.sentForSession(analyst.SessionID)))
+	}
+}
+
+func TestCrashReviveBackoffAndHumanAlert(t *testing.T) {
+	ctx := context.Background()
+	var alertsMu sync.Mutex
+	var alerts []HumanAlert
+	svc, driver, clock, projectDir := openTestServiceEnv(t, func(o *ServiceOptions) {
+		o.ReviveBackoffs = []time.Duration{15 * time.Second, 60 * time.Second, 180 * time.Second}
+		o.OnHumanAlert = func(_ context.Context, alert HumanAlert) {
+			alertsMu.Lock()
+			alerts = append(alerts, alert)
+			alertsMu.Unlock()
+		}
+	})
+
+	snap, err := svc.CreateSwarm(ctx, CreateSwarmRequest{
+		Name:       "崩溃自拉起测试",
+		ProjectDir: projectDir,
+		Members: []AddMemberRequest{
+			{Name: "Runner", Executor: "codex", StartNow: false},
+			{Name: "IdleNoTask", Executor: "claude", StartNow: false},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateSwarm: %v", err)
+	}
+	swarmID := snap.Swarm.ID
+	runner := memberByName(t, snap.Members, "Runner")
+
+	// Force all launches to fail so we exercise the 15s -> 60s -> 180s backoff up to 3 attempts.
+	driver.failLaunch = func(_ LaunchRequest) error {
+		return errors.New("exit status 1")
+	}
+
+	// CreateTask attempts an initial EnsureRunning (which fails cleanly); reset launch counter for scheduler verification.
+	if _, err := svc.CreateTask(ctx, swarmID, CreateTaskRequest{
+		Title:            "执行回归测试",
+		AssigneeMemberID: runner.ID,
+	}); err != nil {
+		t.Fatalf("CreateTask: %v", err)
+	}
+	initialLaunches := driver.launchCount()
+
+	// Attempt 1 (immediate).
+	svc.RunIdleTicksOnce(ctx)
+	if driver.launchCount() != initialLaunches+1 {
+		t.Fatalf("expected revive attempt 1, got %d launches", driver.launchCount()-initialLaunches)
+	}
+
+	// After 10s (< 15s backoff): must NOT retry yet.
+	clock.Advance(10 * time.Second)
+	svc.RunIdleTicksOnce(ctx)
+	if driver.launchCount() != initialLaunches+1 {
+		t.Fatalf("expected backoff to suppress retry before 15s, got %d", driver.launchCount()-initialLaunches)
+	}
+
+	// At +15s: Attempt 2 runs.
+	clock.Advance(5 * time.Second)
+	svc.RunIdleTicksOnce(ctx)
+	if driver.launchCount() != initialLaunches+2 {
+		t.Fatalf("expected revive attempt 2 at +15s, got %d", driver.launchCount()-initialLaunches)
+	}
+
+	// After 30s (< 60s backoff): must NOT retry yet.
+	clock.Advance(30 * time.Second)
+	svc.RunIdleTicksOnce(ctx)
+	if driver.launchCount() != initialLaunches+2 {
+		t.Fatalf("expected backoff to suppress retry before 60s, got %d", driver.launchCount()-initialLaunches)
+	}
+
+	// At +60s: Attempt 3 runs and fails -> stops reviving & fires @human alert + group message!
+	clock.Advance(30 * time.Second)
+	svc.RunIdleTicksOnce(ctx)
+	if driver.launchCount() != initialLaunches+3 {
+		t.Fatalf("expected revive attempt 3 at +60s, got %d", driver.launchCount()-initialLaunches)
+	}
+
+	// Further scans after +200s must NOT retry anymore.
+	clock.Advance(200 * time.Second)
+	svc.RunIdleTicksOnce(ctx)
+	if driver.launchCount() != initialLaunches+3 {
+		t.Fatalf("expected no retries beyond max 3 attempts, got %d", driver.launchCount()-initialLaunches)
+	}
+
+	alertsMu.Lock()
+	if len(alerts) != 1 || alerts[0].Reason != "revive_failed" || alerts[0].MemberID != runner.ID {
+		alertsMu.Unlock()
+		t.Fatalf("expected 1 revive_failed alert for Runner, got %+v", alerts)
+	}
+	alertsMu.Unlock()
+
+	msgs, err := svc.ListMessages(ctx, swarmID, ListMessagesRequest{})
+	if err != nil || len(msgs) != 1 || !strings.Contains(msgs[0].Body, "@human") {
+		t.Fatalf("expected @human group alert message, got %+v err=%v", msgs, err)
+	}
+}
+
+func TestOneShotAndPeriodicCrons(t *testing.T) {
+	ctx := context.Background()
+	svc, driver, clock, projectDir := openTestServiceEnv(t, nil)
+
+	snap, err := svc.CreateSwarm(ctx, CreateSwarmRequest{
+		Name:       "闹钟测试",
+		ProjectDir: projectDir,
+		Members: []AddMemberRequest{
+			{Name: "Main", Role: RoleMain, Executor: "claude", StartNow: false},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateSwarm: %v", err)
+	}
+	swarmID := snap.Swarm.ID
+	mainID := snap.Members[0].ID
+
+	// Validation: invalid cron expression and mutually exclusive options must fail.
+	if _, err := svc.AddCron(ctx, swarmID, AddCronRequest{
+		TargetMemberID: mainID,
+		Schedule:       "not-a-cron",
+		Prompt:         "bad",
+	}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("expected ErrInvalid for bad cron expr, got %v", err)
+	}
+	if _, err := svc.AddCron(ctx, swarmID, AddCronRequest{
+		TargetMemberID: mainID,
+		Schedule:       "* * * * *",
+		AfterSeconds:   60,
+		Prompt:         "conflict",
+	}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("expected ErrInvalid for conflicting schedule+afterSeconds, got %v", err)
+	}
+
+	evCh, cancel := svc.Subscribe(swarmID)
+	defer cancel()
+
+	// 1. One-shot delay alarm (after 30s).
+	oneShot, err := svc.AddCron(ctx, swarmID, AddCronRequest{
+		Name:           "评论巡检",
+		TargetMemberID: mainID,
+		AfterSeconds:   30,
+		Prompt:         "回头复查评论区",
+	})
+	if err != nil {
+		t.Fatalf("AddCron one-shot: %v", err)
+	}
+	if !oneShot.Enabled || oneShot.RunAtMS <= 0 || oneShot.NextRunMS != oneShot.RunAtMS {
+		t.Fatalf("unexpected one-shot cron: %+v", oneShot)
+	}
+
+	// Not due yet at +10s.
+	clock.Advance(10 * time.Second)
+	svc.RunDueCronsOnce(ctx)
+	if driver.launchCount() != 0 {
+		t.Fatalf("one-shot cron fired too early")
+	}
+
+	// Due at +30s -> auto-launches offline Main, delivers prompt, disables one-shot alarm!
+	clock.Advance(25 * time.Second)
+	svc.RunDueCronsOnce(ctx)
+
+	cronsAfter, err := svc.ListCrons(ctx, swarmID, false)
+	if err != nil || len(cronsAfter) != 1 {
+		t.Fatalf("ListCrons: %+v err=%v", cronsAfter, err)
+	}
+	if cronsAfter[0].Enabled || cronsAfter[0].LastRunMS == 0 || cronsAfter[0].NextRunMS != 0 {
+		t.Fatalf("one-shot cron should be disabled after firing: %+v", cronsAfter[0])
+	}
+	mainAfter, err := svc.GetMember(ctx, swarmID, mainID)
+	if err != nil || mainAfter.SessionID == "" {
+		t.Fatalf("expected Main auto-launched by cron, got %+v err=%v", mainAfter, err)
+	}
+	sent := driver.sentForSession(mainAfter.SessionID)
+	if len(sent) != 1 || !strings.Contains(sent[0].Text, "回头复查评论区") {
+		t.Fatalf("expected cron prompt delivered to Main, got %+v", sent)
+	}
+
+	// Verify cron.fired event emitted.
+	firedEventSeen := false
+	deadline := time.After(time.Second)
+	for !firedEventSeen {
+		select {
+		case ev := <-evCh:
+			if ev.Type == EventCronFired {
+				firedEventSeen = true
+			}
+		case <-deadline:
+			t.Fatal("timed out waiting for cron.fired event")
+		}
+	}
+
+	// Second scan does NOT re-fire one-shot alarm.
+	clock.Advance(time.Minute)
+	svc.RunDueCronsOnce(ctx)
+	if len(driver.sentForSession(mainAfter.SessionID)) != 1 {
+		t.Fatalf("one-shot cron must not re-fire, got %d deliveries", len(driver.sentForSession(mainAfter.SessionID)))
+	}
+
+	// 2. Periodic 5-field cron (* * * * * UTC).
+	periodic, err := svc.AddCron(ctx, swarmID, AddCronRequest{
+		Name:           "每分钟巡检",
+		TargetMemberID: mainID,
+		Schedule:       "* * * * *",
+		Timezone:       "UTC",
+		Prompt:         "例行同步状态",
+	})
+	if err != nil {
+		t.Fatalf("AddCron periodic: %v", err)
+	}
+	if !periodic.Enabled || periodic.NextRunMS <= clock.Now().UnixMilli() {
+		t.Fatalf("unexpected periodic cron: %+v", periodic)
+	}
+
+	// Advance clock past periodic.NextRunMS -> fires and advances NextRunMS while staying enabled.
+	jump := time.UnixMilli(periodic.NextRunMS).Sub(clock.Now()) + time.Second
+	if jump > 0 {
+		clock.Advance(jump)
+	}
+	svc.RunDueCronsOnce(ctx)
+
+	cronsNow, err := svc.ListCrons(ctx, swarmID, true)
+	if err != nil || len(cronsNow) != 1 || cronsNow[0].ID != periodic.ID {
+		t.Fatalf("expected periodic cron still enabled, got %+v err=%v", cronsNow, err)
+	}
+	if cronsNow[0].NextRunMS <= periodic.NextRunMS || cronsNow[0].LastRunMS == 0 {
+		t.Fatalf("expected periodic next_run_ms advanced, before=%d after=%+v", periodic.NextRunMS, cronsNow[0])
+	}
+	if len(driver.sentForSession(mainAfter.SessionID)) != 2 {
+		t.Fatalf("expected periodic cron prompt delivered, got %d deliveries", len(driver.sentForSession(mainAfter.SessionID)))
+	}
+
+	if err := svc.DeleteCron(ctx, swarmID, periodic.ID); err != nil {
+		t.Fatalf("DeleteCron: %v", err)
+	}
+}
+
+func TestSwarmAndMemberPauseSilence(t *testing.T) {
+	ctx := context.Background()
+	svc, driver, clock, projectDir := openTestServiceEnv(t, nil)
+
+	snap, err := svc.CreateSwarm(ctx, CreateSwarmRequest{
+		Name:       "暂停静默测试",
+		ProjectDir: projectDir,
+		Members: []AddMemberRequest{
+			{Name: "Main", Role: RoleMain, Executor: "claude", StartNow: false},
+			{Name: "Worker", Executor: "codex", StartNow: false},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateSwarm: %v", err)
+	}
+	swarmID := snap.Swarm.ID
+	mainID := memberByName(t, snap.Members, "Main").ID
+	workerID := memberByName(t, snap.Members, "Worker").ID
+
+	// Pause the entire swarm.
+	paused := true
+	if _, err := svc.UpdateSwarm(ctx, swarmID, SwarmPatch{Paused: &paused}); err != nil {
+		t.Fatalf("UpdateSwarm pause: %v", err)
+	}
+
+	// Create task, send @Main, add due cron, and run all scheduler passes -> ZERO launches & ZERO sends!
+	if _, err := svc.CreateTask(ctx, swarmID, CreateTaskRequest{
+		Title:            "暂停期任务",
+		AssigneeMemberID: mainID,
+	}); err != nil {
+		t.Fatalf("CreateTask: %v", err)
+	}
+	if _, err := svc.SendMessage(ctx, swarmID, SendMessageRequest{
+		Body: "@Main @Worker 暂停期消息",
+	}); err != nil {
+		t.Fatalf("SendMessage: %v", err)
+	}
+	if _, err := svc.AddCron(ctx, swarmID, AddCronRequest{
+		TargetMemberID: mainID,
+		RunAtMS:        clock.Now().UnixMilli() - 1000,
+		Prompt:         "暂停期闹钟",
+	}); err != nil {
+		t.Fatalf("AddCron: %v", err)
+	}
+	if _, err := svc.EnsureRunning(ctx, swarmID, mainID); err != nil {
+		t.Fatalf("EnsureRunning while swarm paused: %v", err)
+	}
+
+	clock.Advance(5 * time.Minute)
+	svc.FlushInboxesOnce(ctx)
+	svc.RunDueCronsOnce(ctx)
+	svc.RunIdleTicksOnce(ctx)
+
+	if driver.launchCount() != 0 || len(driver.allSent()) != 0 {
+		t.Fatalf("paused swarm must remain completely silent: launches=%d sent=%d", driver.launchCount(), len(driver.allSent()))
+	}
+
+	// Unpause swarm, but pause Worker individually.
+	unpaused := false
+	if _, err := svc.UpdateSwarm(ctx, swarmID, SwarmPatch{Paused: &unpaused}); err != nil {
+		t.Fatalf("UpdateSwarm unpause: %v", err)
+	}
+	if _, err := svc.UpdateMember(ctx, swarmID, workerID, UpdateMemberRequest{Paused: &paused}); err != nil {
+		t.Fatalf("UpdateMember pause Worker: %v", err)
+	}
+
+	// @Worker stays silent while @Main wakes normally.
+	if _, err := svc.SendMessage(ctx, swarmID, SendMessageRequest{
+		Body: "@Worker @Main 恢复测试",
+	}); err != nil {
+		t.Fatalf("SendMessage after unpause: %v", err)
+	}
+	mainAfter, _ := svc.GetMember(ctx, swarmID, mainID)
+	workerAfter, _ := svc.GetMember(ctx, swarmID, workerID)
+	if mainAfter.SessionID == "" {
+		t.Fatalf("expected unpaused Main to wake up")
+	}
+	if workerAfter.SessionID != "" {
+		t.Fatalf("expected paused Worker to remain offline, got session %q", workerAfter.SessionID)
+	}
+
+	// Manual ControlMemberSession("start") still works for a paused member if explicitly requested.
+	started, err := svc.ControlMemberSession(ctx, swarmID, workerID, "start")
+	if err != nil || started.SessionID == "" {
+		t.Fatalf("manual start should succeed on paused member, got %+v err=%v", started, err)
+	}
+}
+
+func TestServeBackgroundLoopFlushesAndExitsCleanly(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	svc, driver, clock, projectDir := openTestServiceEnv(t, func(o *ServiceOptions) {
+		o.FlushInterval = 15 * time.Millisecond
+		o.CronInterval = 15 * time.Millisecond
+		o.TickScanInterval = 15 * time.Millisecond
+	})
+
+	snap, err := svc.CreateSwarm(ctx, CreateSwarmRequest{
+		Name:       "Serve循环测试",
+		ProjectDir: projectDir,
+		Members: []AddMemberRequest{
+			{Name: "Main", Role: RoleMain, Executor: "claude", StartNow: true},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateSwarm: %v", err)
+	}
+	swarmID := snap.Swarm.ID
+	mainM := snap.Members[0]
+
+	done := make(chan struct{})
+	go func() {
+		svc.Serve(ctx)
+		close(done)
+	}()
+
+	driver.setState(mainM.SessionID, StateWorking, clock.Now())
+	if _, err := svc.SendMessage(ctx, swarmID, SendMessageRequest{Body: "@Main 后台冲刷测试"}); err != nil {
+		t.Fatalf("SendMessage: %v", err)
+	}
+	driver.setState(mainM.SessionID, StateIdle, clock.Now())
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if len(driver.sentForSession(mainM.SessionID)) > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(driver.sentForSession(mainM.SessionID)) != 1 {
+		t.Fatalf("expected Serve loop to flush inbox, got %d", len(driver.sentForSession(mainM.SessionID)))
+	}
+
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("Serve did not exit promptly after context cancellation")
+	}
+}
