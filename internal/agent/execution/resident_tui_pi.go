@@ -16,6 +16,7 @@ type piResidentTUIAdapter struct{}
 
 var (
 	_ ResidentTUIAdapter           = piResidentTUIAdapter{}
+	_ NativeModelResolver          = piResidentTUIAdapter{}
 	_ EventConversationIDValidator = piResidentTUIAdapter{}
 )
 
@@ -132,6 +133,10 @@ func (piResidentTUIAdapter) StoppedTranscriptTail(binding SessionBinding) (recor
 
 func (piResidentTUIAdapter) ReconcileStatus(s Service, key string, status Status, state *record.Lifecycle, statePath string) (Status, bool, error) {
 	return s.pi().ReconcileCompletion(key, status, state, statePath)
+}
+
+func (piResidentTUIAdapter) NativeModelID(ctx context.Context, s Service, model string) string {
+	return s.resolveProviderGatewayModel(ctx, "pi", model)
 }
 
 func (piResidentTUIAdapter) ReconcileSession(ctx context.Context, s Service, req SessionReconciliationRequest) (Status, error) {

@@ -145,6 +145,11 @@ type ExtendedReconciler interface {
 	ReconcileMissingExecution(ctx context.Context, s Service, key, dir string, spec Spec, receipt Receipt, previous Result, hasResult bool) (Status, bool, error)
 }
 
+// InitialMissingReconciler settles an exited initial launch that never bound a provider session.
+type InitialMissingReconciler interface {
+	ReconcileMissingInitial(ctx context.Context, s Service, key, dir string, spec Spec, receipt Receipt) (Status, bool, error)
+}
+
 var (
 	residentTUIAdaptersMu sync.RWMutex
 	residentTUIAdapters   = map[string]ResidentTUIAdapter{}

@@ -4,7 +4,12 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
 
+	"github.com/ybz21/Roami/internal/agent/execution/journal"
 	"github.com/ybz21/Roami/internal/agent/execution/process"
 	agentlifecycle "github.com/ybz21/Roami/internal/agent/lifecycle"
 
@@ -17,7 +22,13 @@ import (
 
 type mcodeResidentTUIAdapter struct{}
 
-var _ ContinuationInputGuard = mcodeResidentTUIAdapter{}
+var (
+	_ ResidentTUIAdapter       = mcodeResidentTUIAdapter{}
+	_ NativeModelResolver      = mcodeResidentTUIAdapter{}
+	_ ValidatedCommandBuilder  = mcodeResidentTUIAdapter{}
+	_ ContinuationInputGuard   = mcodeResidentTUIAdapter{}
+	_ InitialMissingReconciler = mcodeResidentTUIAdapter{}
+)
 
 func init() { mustRegisterResidentTUIAdapter(mcodeResidentTUIAdapter{}) }
 
@@ -36,13 +47,34 @@ func (a mcodeResidentTUIAdapter) PrepareInteractive(rt runtime.Runtime, ac spawn
 	if err != nil {
 		return prepared, false, err
 	}
-	err = a.ValidateLaunchConfig(prepared, "")
+	if !prepared.HasLifecycleHooks() {
+		return prepared, false, fmt.Errorf("MCODE_LIFECYCLE_CONFIG_MISSING")
+	}
+	err = prepared.ValidateInteractiveLaunch()
 	return prepared, err == nil, err
+}
+
+func validMCodeModelFlag(model string) bool {
+	provider, name, ok := strings.Cut(model, "/")
+	if !ok || provider == "" || name == "" {
+		return false
+	}
+	if rest, custom := strings.CutPrefix(provider, "custom_provider:"); custom {
+		return rest != ""
+	}
+	return true
+}
+
+func (mcodeResidentTUIAdapter) NativeModelID(ctx context.Context, s Service, model string) string {
+	return s.resolveProviderGatewayModel(ctx, "mcode", model)
 }
 
 func (mcodeResidentTUIAdapter) ValidateLaunchConfig(ac spawn.AgentConfig, id string) error {
 	if !ac.HasLifecycleHooks() {
 		return fmt.Errorf("MCODE_LIFECYCLE_CONFIG_MISSING")
+	}
+	if ac.Model != "" && !validMCodeModelFlag(ac.Model) {
+		return fmt.Errorf("INVALID_MCODE_MODEL")
 	}
 	if id != "" && !mcode.ValidConversationID(id) {
 		return fmt.Errorf("INVALID_MCODE_CONVERSATION_ID")
@@ -122,6 +154,123 @@ func (mcodeResidentTUIAdapter) ReconcileStatus(s Service, key string, status Sta
 
 func (mcodeResidentTUIAdapter) ReconcileSession(ctx context.Context, s Service, req SessionReconciliationRequest) (Status, error) {
 	return (mcodesession.Session{Host: providerHost{s}}).Reconcile(ctx, req.Key, req.Dir, req.StatePath, req.Spec, req.Receipt, req.Binding, req.State, req.HasResult)
+}
+
+func matchesUnboundInitialMCode(key string, receipt Receipt, state record.Lifecycle) bool {
+	return state.Executor == "mcode" && state.InitialLaunch && !state.Structured &&
+		state.State == "submitting" && state.LaunchKey == key &&
+		state.TurnID == "" && state.PromptHash == "" && len(state.Tools) == 0 &&
+		state.ProviderConflict == nil && state.Binding.ProviderID == "" &&
+		state.Binding.ID == receipt.Session && state.Binding.Name == receipt.Session &&
+		state.Workspace != nil && receipt.Workspace != nil && *state.Workspace == *receipt.Workspace &&
+		state.Binding.Directory == receipt.Workspace.Directory
+}
+
+func findInitialLifecycleState(dataDir, key string, receipt Receipt) (string, error) {
+	root := filepath.Join(dataDir, "agents", "session-lifecycle")
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", nil
+		}
+		return "", err
+	}
+	var matched string
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		path := filepath.Join(root, entry.Name(), "state.json")
+		var state record.Lifecycle
+		if journal.Read(path, &state) != nil {
+			continue
+		}
+		if matchesUnboundInitialMCode(key, receipt, state) && entry.Name() == state.Binding.ResourceID() {
+			if matched != "" {
+				return "", fmt.Errorf("SESSION_RECONCILIATION_SCOPE_REQUIRED")
+			}
+			matched = path
+		}
+	}
+	return matched, nil
+}
+
+func (mcodeResidentTUIAdapter) ReconcileMissingInitial(ctx context.Context, s Service, key, dir string, spec Spec, receipt Receipt) (Status, bool, error) {
+	if !spec.Persistent || spec.Executor != "mcode" || spec.SessionID != "" || spec.Key != key ||
+		receipt.Binding != nil || receipt.State != "launched" || receipt.Session == "" || receipt.Workspace == nil {
+		return Status{}, false, nil
+	}
+	statePath, err := findInitialLifecycleState(s.Runtime.DataDir, key, receipt)
+	if err != nil {
+		return Status{}, true, err
+	}
+	if statePath == "" {
+		return Status{}, false, nil
+	}
+	stateUnlock, err := journal.Lock(filepath.Join(filepath.Dir(statePath), "state.lock"))
+	if err != nil {
+		return Status{}, true, err
+	}
+	defer stateUnlock()
+	var state record.Lifecycle
+	if journal.Read(statePath, &state) != nil || !matchesUnboundInitialMCode(key, receipt, state) ||
+		filepath.Base(filepath.Dir(statePath)) != state.Binding.ResourceID() {
+		return Status{}, true, fmt.Errorf("SESSION_RECONCILIATION_SCOPE_REQUIRED")
+	}
+	if state.Binding.HostProof == "" || state.Binding.DirectoryProof == "" ||
+		state.Binding.DirectoryProof != sessionDirectoryProof(state.Binding.Directory) {
+		return Status{}, true, fmt.Errorf("SESSION_RECONCILIATION_WORKSPACE_REQUIRED")
+	}
+	if !s.sessionExecutionMissing(state.Binding) {
+		return Status{}, true, fmt.Errorf("SESSION_RECONCILIATION_STOP_UNCONFIRMED")
+	}
+	root, release, err := s.lockWorkspaceWriter(ctx, state.Binding.Directory)
+	if err != nil {
+		return Status{}, true, err
+	}
+	defer release()
+	var writer struct {
+		Key string `json:"key"`
+	}
+	if journal.Read(filepath.Join(root, "writer.json"), &writer) != nil || writer.Key != key {
+		return Status{}, true, fmt.Errorf("SESSION_RECONCILIATION_WORKSPACE_CHANGED")
+	}
+	if err := ctx.Err(); err != nil {
+		return Status{}, true, err
+	}
+	promptHash := record.Hash(record.SessionPrompt(dir, spec))
+	sinceMS := state.UpdatedMS - 5000
+	if sinceMS < 0 {
+		sinceMS = 0
+	}
+	hasPrompt, err := mcode.HasPromptInWorkspace(agentlifecycle.MCodeProfile(s.Runtime.DataDir), state.Binding.Directory, promptHash, sinceMS)
+	if err != nil || hasPrompt || !s.sessionExecutionMissing(state.Binding) {
+		return Status{}, true, fmt.Errorf("SESSION_RECONCILIATION_STOP_UNCONFIRMED")
+	}
+	evidence := record.Hash("mcode-initial-missing\x00" + key + "\x00" + state.Binding.ResourceID() + "\x00" + strconv.FormatInt(state.UpdatedMS, 10))
+	started, stopped := false, true
+	result := &Result{
+		State:            "failed",
+		Summary:          "SESSION_INITIAL_LAUNCH_EXITED",
+		ErrorCode:        "SESSION_INITIAL_LAUNCH_EXITED",
+		ExitCode:         -1,
+		ExecutionStarted: &started,
+		ExitCodeSource:   "not_started",
+		InputStopped:     &stopped,
+		OutcomeKnown:     &stopped,
+		StopEvidence:     evidence,
+		FinishedMS:       time.Now().UnixMilli(),
+	}
+	if err := journal.Write(filepath.Join(dir, "result.json"), result); err != nil {
+		return Status{}, true, err
+	}
+	state.State, state.UnknownReason, state.LaunchKey = "idle", "", ""
+	state.CompletedKey, state.EndedIdle, state.UpdatedMS = key, true, result.FinishedMS
+	if err := journal.Write(statePath, state); err != nil {
+		return Status{}, true, err
+	}
+	receipt.State = result.State
+	return Status{Receipt: receipt, Result: result}, true, nil
 }
 
 func (mcodeResidentTUIAdapter) BindUnmanaged(s Service, binding *SessionBinding, id string) error {

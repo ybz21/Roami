@@ -268,7 +268,7 @@ export default function SwarmTeamSettings({ data, members, refresh, section = 'a
   </div>
 }
 
-const FALLBACK_CLI_EXECUTORS = ['claude', 'codex', 'antigravity', 'pi', 'opencode'] as const
+const FALLBACK_CLI_EXECUTORS = ['claude', 'codex', 'mcode', 'antigravity', 'pi', 'opencode'] as const
 
 function renderExecutorOption(value: unknown, label: ReactNode) {
   const kind = typeof value === 'string' && isAgentKind(value) ? value : 'native'

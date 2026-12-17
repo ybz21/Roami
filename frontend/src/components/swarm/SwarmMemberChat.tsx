@@ -192,7 +192,8 @@ export default function SwarmMemberChat({ data, member, onMain, onGroup, onSessi
   const canRecover = recoverable && sessions.loaded && !sessions.failed
   const latestAttempt = loading ? undefined : loaded.detail?.attempts?.[0]
   const isPrelaunchFailed = !canRecover && Boolean(taskId) && latestAttempt?.state === 'failed'
-    && !latestAttempt?.sessionId && !member.registered?.provider?.sessionId
+    && (!latestAttempt?.sessionId || latestAttempt?.result?.executionStarted === false)
+    && !member.registered?.provider?.sessionId
   const canComposeOffline = !target && memberWritable
   const offlineStatus = wakeSent
     ? (!taskId ? 'swarm.member.startSent' : 'swarm.member.wakeSent')

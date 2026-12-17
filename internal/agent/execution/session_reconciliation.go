@@ -25,11 +25,23 @@ func (s Service) ReconcileSession(ctx context.Context, key string) (Status, erro
 	defer unlock()
 	var spec Spec
 	var receipt Receipt
-	if journal.Read(filepath.Join(dir, "spec.json"), &spec) != nil || spec.Key != key || journal.Read(filepath.Join(dir, "receipt.json"), &receipt) != nil || receipt.Binding == nil || receipt.Binding.ProviderID == "" {
+	if journal.Read(filepath.Join(dir, "spec.json"), &spec) != nil || spec.Key != key || journal.Read(filepath.Join(dir, "receipt.json"), &receipt) != nil {
 		return empty, fmt.Errorf("SESSION_RECONCILIATION_BINDING_REQUIRED")
 	}
 	adapter, ok := residentTUIAdapter(spec.Executor)
 	if !ok {
+		return empty, fmt.Errorf("SESSION_RECONCILIATION_BINDING_REQUIRED")
+	}
+	if receipt.Binding == nil || receipt.Binding.ProviderID == "" {
+		if receipt.Binding == nil && receipt.State == "launched" && receipt.Session != "" && receipt.Workspace != nil {
+			if _, statErr := os.Stat(filepath.Join(dir, "result.json")); errors.Is(statErr, os.ErrNotExist) {
+				if reconciler, ok := adapter.(InitialMissingReconciler); ok {
+					if status, handled, err := reconciler.ReconcileMissingInitial(ctx, s, key, dir, spec, receipt); handled || err != nil {
+						return status, err
+					}
+				}
+			}
+		}
 		return empty, fmt.Errorf("SESSION_RECONCILIATION_BINDING_REQUIRED")
 	}
 	var previous Result

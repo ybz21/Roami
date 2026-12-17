@@ -447,3 +447,17 @@ it('allows retrying a pre-launch failed member directly from private chat', asyn
     audience: 'member', recipientMemberId: 'member', text: 'Retry launch now', commandKey: expect.any(String),
   }))
 })
+
+it('treats failed attempts with executionStarted=false as pre-launch failed even when a pane sessionId was allocated', async () => {
+  state.sessions = []
+  const data = snapshot('mcode')
+  data.work[0].state = 'failed'
+  data.work[0].attempt = { runId: 'run', state: 'failed', sessionId: 'exec-prelaunch' }
+  data.members![0].instance = null
+  data.members![0].provider = null
+  state.api.mockImplementation(async method => method === 'GET'
+    ? { data: { ...detail('mcode'), attempts: [{ id: 'run', revision: 1, sessionId: 'exec-prelaunch', state: 'failed', result: { executionStarted: false, outcomeKnown: true, summary: 'WORKSPACE_PRIOR_RESULT_MISSING' } }] } }
+    : { data: { ok: true } })
+  render(view(data))
+  expect(await screen.findByText('swarm.member.prelaunchFailed')).toBeTruthy()
+})

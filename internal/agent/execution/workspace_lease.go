@@ -12,6 +12,8 @@ import (
 	"github.com/ybz21/Roami/internal/agent/execution/process"
 	"github.com/ybz21/Roami/internal/agent/execution/record"
 	"github.com/ybz21/Roami/internal/filelock"
+	"github.com/ybz21/Roami/internal/project"
+	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 	"github.com/ybz21/Roami/internal/worktree"
 )
 
@@ -136,9 +138,15 @@ func (s Service) workspaceSessionRunning(ctx context.Context, root string, claim
 	var receipt Receipt
 	if journal.Read(filepath.Join(dir, "spec.json"), &spec) != nil || spec.Key != blocked.key ||
 		journal.Read(filepath.Join(dir, "receipt.json"), &receipt) != nil ||
-		receipt.Binding == nil || receipt.Workspace == nil ||
+		receipt.Workspace == nil ||
 		(receipt.DeadlineMS != 0 && receipt.DeadlineMS <= time.Now().UnixMilli()) {
 		return false
+	}
+	if _, err := os.Stat(filepath.Join(dir, "cancel.json")); !errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	if receipt.Binding == nil {
+		return s.initialLaunchRunning(ctx, root, dir, receipt)
 	}
 	binding := *receipt.Binding
 	if binding.ProviderID == "" || receipt.Session != binding.ID || receipt.Workspace.Directory != binding.Directory {
@@ -159,9 +167,6 @@ func (s Service) workspaceSessionRunning(ctx context.Context, root string, claim
 		!record.SamePreparedProvider(binding, state.Binding) {
 		return false
 	}
-	if _, err := os.Stat(filepath.Join(dir, "cancel.json")); !errors.Is(err, os.ErrNotExist) {
-		return false
-	}
 	s.Runtime.Context = ctx
 	current, err := s.paneBinding(binding.ID, false)
 	return err == nil && current.ResourceID() == binding.ResourceID() && current.ID == binding.ID &&
@@ -169,6 +174,77 @@ func (s Service) workspaceSessionRunning(ctx context.Context, root string, claim
 		current.HostProof != "" && current.HostProof == binding.HostProof &&
 		current.DirectoryProof != "" && current.DirectoryProof == binding.DirectoryProof &&
 		process.Token(current.PID) == binding.Processes[binding.PID]
+}
+
+func (s Service) initialLaunchRunning(ctx context.Context, root, dir string, receipt Receipt) bool {
+	if receipt.Session == "" || (receipt.State != "launched" && receipt.State != "starting") {
+		return false
+	}
+	priorRoot, err := s.workspaceWriterRoot(ctx, receipt.Workspace.Directory)
+	if err != nil || root != priorRoot {
+		return false
+	}
+	router, obsCtx, cancel, err := s.nativeTerminal()
+	defer cancel()
+	if err != nil {
+		return false
+	}
+	native, err := router.Observe(obsCtx, receipt.Session)
+	return err == nil && native.Status == sessionbackend.StatusAlive &&
+		executionLaunchMarker(SessionBinding{PID: native.PID, Pane: native.ActivePaneID}, filepath.Base(dir))
+}
+
+func (s Service) existingPersistentWorkspaceDir(ctx context.Context, spec Spec) string {
+	if spec.Directory != "" {
+		return spec.Directory
+	}
+	if spec.WorkspaceID != "" {
+		if ws, err := s.reuseWorkspace(ctx, spec); err == nil {
+			return ws.Directory
+		}
+		return ""
+	}
+	if spec.ProjectID == "" || spec.Base != "" || spec.Remote != "" {
+		return ""
+	}
+	db, err := s.platform(ctx)
+	if err != nil {
+		return ""
+	}
+	entry, ok := project.NewStore(s.Runtime.DataDir, db).Entry(spec.ProjectID)
+	if !ok {
+		return ""
+	}
+	if _, err := worktree.New(s.Runtime.DataDir, db).ResolveRepo(ctx, entry.Dir); err != nil {
+		if problem, ok := err.(*worktree.Err); ok && problem.Code == "NOT_GIT_REPO" {
+			return entry.Dir
+		}
+	}
+	return ""
+}
+
+func (s Service) checkPersistentWorkspaceOccupied(ctx context.Context, spec Spec) error {
+	if !spec.Persistent {
+		return nil
+	}
+	targetDir := s.existingPersistentWorkspaceDir(ctx, spec)
+	if targetDir == "" {
+		return nil
+	}
+	root, release, err := s.lockWorkspaceWriter(ctx, targetDir)
+	if err != nil {
+		if err.Error() == "WORKSPACE_BUSY" {
+			return fmt.Errorf("SESSION_WORKSPACE_OCCUPIED")
+		}
+		return nil
+	}
+	claimErr := s.workspaceWriterReady(root)
+	occupied := claimErr != nil && s.workspaceSessionRunning(ctx, root, claimErr)
+	release()
+	if occupied {
+		return fmt.Errorf("SESSION_WORKSPACE_OCCUPIED")
+	}
+	return nil
 }
 
 func (s Service) workspaceWriterReady(root string) error {

@@ -3,8 +3,10 @@ package mcode
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -417,4 +419,48 @@ func LastActivity(home, id string) (at int64) {
 		return 0
 	}
 	return at
+}
+
+// HasPromptInWorkspace reports whether any non-archived session in directory
+// accepted a user message matching promptHash at or after sinceMS.
+func HasPromptInWorkspace(home, directory, promptHash string, sinceMS int64) (bool, error) {
+	if !filepath.IsAbs(directory) || promptHash == "" {
+		return false, os.ErrInvalid
+	}
+	found := false
+	err := withDB(home, func(ctx context.Context, db *sql.DB) error {
+		rows, err := db.QueryContext(ctx, `SELECT m.data_json
+			FROM local_runtime_message_rows m
+			JOIN local_runtime_sessions s ON s.session_id = m.session_id
+			WHERE s.workspace_dir = ? AND s.archived = 0 AND m.role = 'user'
+			AND typeof(m.created_at_ms) = 'integer' AND m.created_at_ms >= ?
+			AND typeof(m.data_json) = 'text' AND length(CAST(m.data_json AS BLOB)) <= ?`,
+			directory, sinceMS, maxMessage)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var raw string
+			if err := rows.Scan(&raw); err != nil {
+				return err
+			}
+			var prompt struct {
+				Text string `json:"msg_content"`
+			}
+			if json.Unmarshal([]byte(raw), &prompt) != nil || prompt.Text == "" {
+				continue
+			}
+			sum := sha256.Sum256([]byte(prompt.Text))
+			if hex.EncodeToString(sum[:]) == promptHash {
+				found = true
+				return nil
+			}
+		}
+		return rows.Err()
+	})
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return found, err
 }
