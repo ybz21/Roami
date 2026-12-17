@@ -103,10 +103,13 @@ func (a *Handler) lifecycleReview(ctx context.Context, o life.Operation) (any, e
 		command := spec.Command
 		if command == runner.Bin() {
 			command = strings.Join(append([]string{command}, runner.InteractiveArgs(agent.StartOpts{Permission: "dangerously-skip-permissions"})...), " ")
-		} else if flag := agent.Describe(runner).PromptFlag; flag != "" {
-			command += " " + flag
 		}
-		command = reviewAgentCommand(ctx, spec.Agent, command)
+		command = reviewerAgentCommand(ctx, spec.Agent, command)
+		if spec.Command != runner.Bin() {
+			if flag := agent.Describe(runner).PromptFlag; flag != "" {
+				command += " " + flag
+			}
+		}
 		command += " " + shellQuote(prompt)
 		o, err = a.lifecycleCheckpoint(o, "review-launch-intent", true)
 		if err != nil {
@@ -138,13 +141,42 @@ func (a *Handler) lifecycleReview(ctx context.Context, o life.Operation) (any, e
 	return reviewer, nil
 }
 
-func reviewAgentCommand(ctx context.Context, kind, command string) string {
+func reviewCodexBinary(kind, command string) (string, []string, bool) {
 	args := strings.Fields(command)
-	if kind != "codex" || len(args) == 0 || slices.Contains(args, "--no-daemon") {
-		return command
+	if kind != "codex" || len(args) == 0 {
+		return "", nil, false
 	}
 	binary := strings.Trim(args[0], "'\"")
 	if filepath.Base(binary) != "codex" {
+		return "", nil, false
+	}
+	return binary, args, true
+}
+
+func codexHasFeatureOverride(args []string, feature string) bool {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if (arg == "--disable" || arg == "--enable") && i+1 < len(args) && args[i+1] == feature {
+			return true
+		}
+		if arg == "--disable="+feature || arg == "--enable="+feature {
+			return true
+		}
+		if (arg == "-c" || arg == "--config") && i+1 < len(args) {
+			if strings.HasPrefix(strings.Trim(args[i+1], "'\""), "features."+feature+"=") {
+				return true
+			}
+		}
+		if strings.HasPrefix(arg, "--config=features."+feature+"=") || strings.HasPrefix(arg, "-c=features."+feature+"=") {
+			return true
+		}
+	}
+	return false
+}
+
+func reviewAgentCommand(ctx context.Context, kind, command string) string {
+	binary, args, ok := reviewCodexBinary(kind, command)
+	if !ok || slices.Contains(args, "--no-daemon") {
 		return command
 	}
 	// The review CLI must run under its pane; Codex's shared daemon uses the daemon's session context.
@@ -152,6 +184,21 @@ func reviewAgentCommand(ctx context.Context, kind, command string) string {
 	defer cancel()
 	if agentlifecycle.CodexSupportsLocalLaunch(probe, binary) {
 		return command + " --no-daemon"
+	}
+	return command
+}
+
+func reviewerAgentCommand(ctx context.Context, kind, command string) string {
+	command = reviewAgentCommand(ctx, kind, command)
+	binary, args, ok := reviewCodexBinary(kind, command)
+	if !ok || codexHasFeatureOverride(args, "sleep_tool") {
+		return command
+	}
+	// A reviewer that calls clock.sleep stays busy and blocks both readiness and idle-gated review deliveries.
+	probe, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if agentlifecycle.CodexSupportsFeature(probe, binary, "sleep_tool") {
+		return command + " --disable sleep_tool"
 	}
 	return command
 }
@@ -280,20 +327,28 @@ func (a *Handler) reviewEndpoint(ctx context.Context, name, identity, kind strin
 }
 
 func (a *Handler) reviewPaneReady(ctx context.Context, endpoint sessionreview.Endpoint) bool {
+	_, ok := a.readyReviewPaneScreen(ctx, endpoint)
+	return ok
+}
+
+func (a *Handler) readyReviewPaneScreen(ctx context.Context, endpoint sessionreview.Endpoint) (string, bool) {
 	st, ok := a.NativeSession(ctx, endpoint.Session)
 	if !ok || st.Status != sessionbackend.StatusAlive || conversations.NativeIdentity(st.HostInstanceID, st.SessionID) != endpoint.Identity {
-		return false
+		return "", false
 	}
 	root := endpoint.NativeRoot(st)
 	if root <= 1 {
-		return false
+		return "", false
 	}
 	kind, _ := conversations.FindRunningAgent(root)
 	if kind != endpoint.Agent {
-		return false
+		return "", false
 	}
 	screen := a.captureReviewPane(ctx, endpoint)
-	return strings.TrimSpace(screen) != "" && !screenBusy(screen) && !SessionWaiting(screen)
+	if strings.TrimSpace(screen) == "" || screenBusy(screen) || SessionWaiting(screen) {
+		return "", false
+	}
+	return screen, true
 }
 
 func (a *Handler) captureReviewPane(ctx context.Context, endpoint sessionreview.Endpoint) string {
@@ -306,10 +361,10 @@ func (a *Handler) captureReviewPane(ctx context.Context, endpoint sessionreview.
 const reviewReadyLine = "ROAMI_REVIEW_READY"
 
 func (a *Handler) reviewLaunchReady(ctx context.Context, reviewer sessionreview.Endpoint) bool {
-	if !a.reviewPaneReady(ctx, reviewer) {
+	out, ok := a.readyReviewPaneScreen(ctx, reviewer)
+	if !ok {
 		return false
 	}
-	out := a.captureReviewPane(ctx, reviewer)
 	for _, line := range strings.Split(out, "\n") {
 		if strings.TrimSpace(strings.TrimLeft(waitClean(line), "●•◆")) == reviewReadyLine {
 			return true
@@ -367,7 +422,7 @@ func (a *Handler) stopLifecycleReview(ctx context.Context, o life.Operation) err
 }
 
 func reviewerPromptForPair(author, task string) string {
-	return fmt.Sprintf("# Peer review\n\nYou are the reviewer. Start by replying with %s on a line of its own. Wait for a [review.request] from the paired author before using tools or inspecting files. Read the immutable patch at Read-only patch, use the requested snapshot as the review scope and the original task as background, and leave the workspace unchanged. Send one verdict with concrete evidence. Substitute the exact round and full revision from the request. Use one of:\n\nroami session send %s '[review.changes_requested] rN rev=REVISION File:line, issue, evidence and suggested fix'\nroami session send %s '[review.approved] rN rev=REVISION What was checked and the result'\n\nAfter submitting, wait for the next request. Approval covers one snapshot. Future versions will use the same pair. A batch allows up to %d rounds.\n\n# Original task for reference\n\n%s", reviewReadyLine, author, author, sessionreview.MaxRounds, task)
+	return fmt.Sprintf("# Peer review\n\nYou are the reviewer. For this initial turn, reply with %s on a line of its own and end your turn immediately. Do not call any tools (including sleep or wait tools) or inspect files until a [review.request] arrives as a new message while your session is idle.\n\nWhen a [review.request] arrives, read the immutable patch at Read-only patch, use the requested snapshot as the review scope and the original task as background, and leave the workspace unchanged. Send one verdict with concrete evidence. Substitute the exact round and full revision from the request. Use one of:\n\nroami session send %s '[review.changes_requested] rN rev=REVISION File:line, issue, evidence and suggested fix'\nroami session send %s '[review.approved] rN rev=REVISION What was checked and the result'\n\nAfter submitting a verdict, end your turn immediately without calling sleep or wait tools; the host delivers the next request only while your session is idle. Approval covers one snapshot. Future versions will use the same pair. A batch allows up to %d rounds.\n\n# Original task for reference\n\n%s", reviewReadyLine, author, author, sessionreview.MaxRounds, task)
 }
 
 func authorReviewAppendix(reviewer string, trigger string) string {
@@ -375,5 +430,5 @@ func authorReviewAppendix(reviewer string, trigger string) string {
 	if trigger == "idle" {
 		first = "The host submits the first version when you are idle and there are workspace changes. Keep your session open to receive the findings."
 	}
-	return fmt.Sprintf("\n\n# Peer review\n\nYour reviewer is the review session %s. %s After changes are requested, address or explain the findings, verify the new version and submit it again. The host records the exact workspace snapshot and sends the request.\n\nroami session send %s '[review.request] Summarize the changes and verification for this version'\n\nKeep the author session open. After the first request, the host also submits new, stable versions when you are idle. Approval covers one snapshot. A batch allows up to %d rounds. Preserve unresolved findings at the round limit.", reviewer, first, reviewer, sessionreview.MaxRounds)
+	return fmt.Sprintf("\n\n# Peer review\n\nYour reviewer is the review session %s. %s After changes are requested, address or explain the findings, verify the new version and submit it again. The host records the exact workspace snapshot and sends the request.\n\nroami session send %s '[review.request] Summarize the changes and verification for this version'\n\nAfter sending a review request, end your turn without calling sleep or wait tools so the host can deliver the verdict while your session is idle. Keep the author session open. After the first request, the host also submits new, stable versions when you are idle. Approval covers one snapshot. A batch allows up to %d rounds. Preserve unresolved findings at the round limit.", reviewer, first, reviewer, sessionreview.MaxRounds)
 }

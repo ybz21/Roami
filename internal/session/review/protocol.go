@@ -159,7 +159,7 @@ func (s *Store) Deliver(ctx context.Context, author string, ready func(Endpoint)
 		body := fmt.Sprintf("[review.%s] r%d rev=%s\n\n%s", m.Kind, m.Round, m.Version, m.Text)
 		if m.Kind == "request" {
 			body += "\n\nBaseline: " + p.Base + "\nRead-only patch: " + s.SnapshotPath(author, m.Round) +
-				"\nReview only the changes in this snapshot. Tie verification evidence to this version. After sending the verdict, wait for another request from the same pair. Approval only covers this version."
+				"\nReview only the changes in this snapshot. Tie verification evidence to this version. After sending the verdict, end your turn immediately without calling sleep or wait tools; the host delivers another request from the same pair while your session is idle. Approval only covers this version."
 		} else {
 			if err != nil || current != m.Version {
 				body += "\n\nThis verdict covers the requested snapshot. The current workspace has not been verified against it."
