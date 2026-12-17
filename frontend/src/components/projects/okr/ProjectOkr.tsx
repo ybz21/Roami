@@ -231,6 +231,9 @@ export default function ProjectOkr({ projectId, projectName, projectDir, fromOve
   const selectPanel = (next: string) => {
     if (next === 'activities') setChatting(false)
     setMainPanel(next)
+    if (next === 'data' && live.current.loaded && !live.current.blocked && !writing.current) {
+      void refreshDiscussion()
+    }
   }
   const builderLabel = t(workspace ? 'okr.builder.adjust' : 'okr.builder.create')
   const openBuilder = () => { setChatting(false); setBuilding(true) }

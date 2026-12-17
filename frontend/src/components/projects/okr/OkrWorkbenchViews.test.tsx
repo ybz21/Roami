@@ -8,7 +8,7 @@ import type { Workspace } from './okr-workspace'
 vi.mock('../../../layout', () => ({ useLayout: () => ({ phone: false }) }))
 vi.mock('../../../i18n', () => ({ useI18n: () => ({ locale: 'en-US', t: (key: string, vars?: object) => key + (vars ? JSON.stringify(vars) : '') }) }))
 vi.mock('../../swarm/useSwarmSnapshot', () => ({ useSwarmSnapshot: () => ({ data: null, error: false, refresh: vi.fn() }) }))
-vi.mock('./OkrTrend', () => ({ default: ({ title, workspace }: { title?: string; workspace: Workspace }) => <section>{title}<span>{workspace.metrics.map(metric => metric.name).join(',')}</span></section> }))
+vi.mock('./OkrTrend', () => ({ default: ({ title, chartType, description, workspace }: { title?: string; chartType?: string; description?: string; workspace: Workspace }) => <section data-chart-type={chartType || 'line'} data-description={description || ''}>{title}<span>{workspace.metrics.map(metric => metric.name).join(',')}</span></section> }))
 
 const workspace: Workspace = {
   projectId: 'project', objective: 'Reach developers', revision: 4, startDate: '2026-11-01', endDate: '2026-11-30', swarm: 'team', autoCollect: false, updatedAt: '2026-11-03T00:00:00Z',
@@ -59,4 +59,24 @@ it('keeps confirmed Skill bindings read-only while allowing ordinary goal editin
   const bound = screen.getByText('Approved analytics').closest('.okr-editor-row')!
   expect(bound.querySelector('.ant-select')).toBeNull()
   expect((bound.querySelector('button') as HTMLButtonElement).disabled).toBe(true)
+})
+
+it('sorts dashboard widgets by order and forwards chartType and description to trend cards', () => {
+  render(<OkrDashboard workspace={{
+    ...workspace,
+    dashboard: {
+      schemaVersion: 1,
+      widgets: [
+        { id: 'second', type: 'metricTrend', title: 'Watch Trend', metricIds: ['watch'], order: 2, chartType: 'line' },
+        { id: 'first', type: 'metricTrend', title: 'Clicks Bar', metricIds: ['clicks'], order: 1, chartType: 'bar', description: 'Confirmed clicks' },
+      ],
+    },
+  }} />)
+  const cards = screen.getByLabelText('okr.tab.dashboard').querySelectorAll('.okr-trend-grid > section')
+  expect(cards).toHaveLength(2)
+  expect(cards[0].textContent).toBe('Clicks BarX clicks')
+  expect(cards[0].getAttribute('data-chart-type')).toBe('bar')
+  expect(cards[0].getAttribute('data-description')).toBe('Confirmed clicks')
+  expect(cards[1].textContent).toBe('Watch TrendVideo watch time')
+  expect(cards[1].getAttribute('data-chart-type')).toBe('line')
 })

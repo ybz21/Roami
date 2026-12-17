@@ -116,3 +116,14 @@ a standard-library SQLite source store with declarative schemas, immutable row
 versions, transactional/idempotent ingestion, scoped reads/exports and consistent
 backups. Read its SKILL.md before initialization. It starts empty and does not
 replace host confirmation, dataset publication or the read-only HTML SDK.
+
+## CLI quick reference (`roami okr`)
+
+Agents and maintainers with CLI access can inspect, mutate, and validate dashboards
+without hand-editing `okr.json` or SQLite:
+
+- Inspect: `roami okr dashboard show --json`, `roami okr metric list`, `roami okr metric read --days 14`
+- Define / update / remove metrics: `roami okr metric add|update|remove`
+- Manage schema1 widgets or schema2 HTML allowlists: `roami okr dashboard add|update|remove`
+- Record single or atomic batch observations with provenance: `roami okr metric record --metric ... --value ... --evidence ...` or `--batch <file|->`
+- Validate and confirm local edits: `roami okr validate [--strict]`, `roami okr sync`

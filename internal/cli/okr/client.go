@@ -83,6 +83,118 @@ func (c *apiClient) SyncWorkspace(projectID string, revision int64) (*okr.Worksp
 	return envelope.Data, nil
 }
 
+func (c *apiClient) GetDashboardSpec(projectID string) (*okr.DashboardView, error) {
+	raw, err := c.conn.Request("GET", c.projectBasePath(projectID)+"/dashboard/spec", nil)
+	if err != nil {
+		return nil, err
+	}
+	var envelope struct {
+		Data *okr.DashboardView `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &envelope); err != nil || envelope.Data == nil {
+		return nil, fmt.Errorf("解析看板响应失败: %w", err)
+	}
+	return envelope.Data, nil
+}
+
+func (c *apiClient) UpsertMetric(projectID string, req okr.UpsertMetricRequest) (*okr.MetricMutationResult, error) {
+	raw, err := c.conn.Request("POST", c.projectBasePath(projectID)+"/metrics", req)
+	if err != nil {
+		return nil, err
+	}
+	var envelope struct {
+		Data *okr.MetricMutationResult `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &envelope); err != nil || envelope.Data == nil {
+		return nil, fmt.Errorf("解析指标变更响应失败: %w", err)
+	}
+	return envelope.Data, nil
+}
+
+func (c *apiClient) DeleteMetric(projectID, metricID string) (*okr.Workspace, error) {
+	raw, err := c.conn.Request("DELETE", c.projectBasePath(projectID)+"/metrics/"+url.PathEscape(metricID), nil)
+	if err != nil {
+		return nil, err
+	}
+	var envelope struct {
+		Data *okr.Workspace `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &envelope); err != nil || envelope.Data == nil {
+		return nil, fmt.Errorf("解析删除指标响应失败: %w", err)
+	}
+	return envelope.Data, nil
+}
+
+func (c *apiClient) RecordMetricsBatch(projectID string, items []okr.RecordMetricRequest) (*okr.RecordMetricsBatchResult, error) {
+	raw, err := c.conn.Request("POST", c.projectBasePath(projectID)+"/metrics/batch", map[string]any{"items": items})
+	if err != nil {
+		return nil, err
+	}
+	var envelope struct {
+		Data *okr.RecordMetricsBatchResult `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &envelope); err != nil || envelope.Data == nil {
+		return nil, fmt.Errorf("解析批量指标写入响应失败: %w", err)
+	}
+	return envelope.Data, nil
+}
+
+func (c *apiClient) UpsertDashboardWidget(projectID string, widget okr.DashboardWidget) (*okr.DashboardWidgetMutationResult, error) {
+	raw, err := c.conn.Request("POST", c.projectBasePath(projectID)+"/dashboard/widgets", widget)
+	if err != nil {
+		return nil, err
+	}
+	var envelope struct {
+		Data *okr.DashboardWidgetMutationResult `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &envelope); err != nil || envelope.Data == nil {
+		return nil, fmt.Errorf("解析看板组件响应失败: %w", err)
+	}
+	return envelope.Data, nil
+}
+
+func (c *apiClient) DeleteDashboardWidget(projectID, widgetID string) (*okr.Workspace, error) {
+	raw, err := c.conn.Request("DELETE", c.projectBasePath(projectID)+"/dashboard/widgets/"+url.PathEscape(widgetID), nil)
+	if err != nil {
+		return nil, err
+	}
+	var envelope struct {
+		Data *okr.Workspace `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &envelope); err != nil || envelope.Data == nil {
+		return nil, fmt.Errorf("解析删除看板组件响应失败: %w", err)
+	}
+	return envelope.Data, nil
+}
+
+func (c *apiClient) UpdateHTMLDashboardMetrics(projectID string, add, remove []string) (*okr.Workspace, error) {
+	raw, err := c.conn.Request("PATCH", c.projectBasePath(projectID)+"/dashboard/html/metrics", map[string]any{"add": add, "remove": remove})
+	if err != nil {
+		return nil, err
+	}
+	var envelope struct {
+		Data *okr.Workspace `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &envelope); err != nil || envelope.Data == nil {
+		return nil, fmt.Errorf("解析 HTML 看板指标响应失败: %w", err)
+	}
+	return envelope.Data, nil
+}
+
+func (c *apiClient) ValidateWorkspace(projectID string) (*okr.ValidationReport, error) {
+	raw, err := c.conn.Request("GET", c.projectBasePath(projectID)+"/validate", nil)
+	if err != nil {
+		return nil, err
+	}
+	var envelope struct {
+		Data *okr.ValidationReport `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &envelope); err != nil || envelope.Data == nil {
+		return nil, fmt.Errorf("解析校验响应失败: %w", err)
+	}
+	return envelope.Data, nil
+}
+
 func apiErrorCode(err error) string {
 	var failure *webclient.Failure
 	if !errors.As(err, &failure) {

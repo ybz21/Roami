@@ -5,7 +5,7 @@ import { useThemeMode } from '../../../theme'
 import type { EChartsType } from 'echarts/core'
 import { dailyHistory, dateOffset, localDayKey, sourceObservations, type Workspace } from './okr-workspace'
 
-export default function OkrTrend({ workspace, title }: { workspace: Workspace; title?: string }) {
+export default function OkrTrend({ workspace, title, chartType = 'line', description }: { workspace: Workspace; title?: string; chartType?: 'line' | 'bar'; description?: string }) {
   const { t, locale } = useI18n()
   const { coarse } = useLayout()
   const { mode } = useThemeMode()
@@ -30,15 +30,16 @@ export default function OkrTrend({ workspace, title }: { workspace: Workspace; t
     const render = async () => {
       const { createTrend } = await import('./okr-trend-renderer')
       if (disposed || !element.current) return
-      chart.current = createTrend(element.current, dates.map(date => ({ date, label: day(date), value: rows.find(row => row.date === date)?.latest.value ?? null })), metric?.name || '', metric?.unit || '', coarse, number)
+      chart.current = createTrend(element.current, dates.map(date => ({ date, label: day(date), value: rows.find(row => row.date === date)?.latest.value ?? null })), metric?.name || '', metric?.unit || '', coarse, number, chartType)
     }
     if (rows.length) void render().catch(() => { if (!disposed) setFailed(true) })
     const observer = new ResizeObserver(() => chart.current?.resize())
     if (element.current) observer.observe(element.current)
     return () => { disposed = true; observer.disconnect(); chart.current?.dispose(); chart.current = null }
-  }, [rows, dates, metric, locale, coarse, mode]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [rows, dates, metric, locale, coarse, mode, chartType]) // eslint-disable-line react-hooks/exhaustive-deps
+  const subtitle = description || metric?.description || t('okr.recentDays')
   return <section className="okr-trend">
-    <div className="okr-section-head"><div><h3>{title || metric?.name || t('okr.trend')}</h3><p className="okr-muted">{t('okr.recentDays')}</p></div></div>
+    <div className="okr-section-head"><div><h3>{title || metric?.name || t('okr.trend')}</h3><p className="okr-muted">{subtitle}</p></div>{metric?.target !== undefined && <span className="okr-muted">{t('okr.metricTarget', { target: number(metric.target), unit: metric.unit || '' })}</span>}</div>
     {latest ? <>
       <div className="okr-trend-value"><strong>{number(latest.latest.value)} <small>{metric?.unit}</small></strong><span>{day(latest.date)} · {latest.delta === null ? t('okr.noDailyComparison') : t('okr.latestDelta', { value: new Intl.NumberFormat(locale, { signDisplay: 'always', maximumFractionDigits: 2 }).format(latest.delta), unit: metric?.unit || '' })}</span></div>
       {rows.length === 1 && <p className="okr-muted">{t('okr.firstDay')}</p>}

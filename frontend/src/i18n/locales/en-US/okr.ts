@@ -257,4 +257,5 @@ export default {
   'okr.template.metric': "Key progress",
   'okr.template.kr': "Complete a verifiable milestone",
   'okr.goalMap': 'Objective and methods',
+  'okr.metricTarget': 'Target {target} {unit}',
 }

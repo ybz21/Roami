@@ -64,8 +64,10 @@ func okrError(c *gin.Context, err error) {
 	}
 	if status == http.StatusInternalServerError {
 		log.Printf("project OKR request: %v", err)
+		c.JSON(status, gin.H{"error": code})
+		return
 	}
-	c.JSON(status, gin.H{"error": code})
+	c.JSON(status, gin.H{"error": code, "message": err.Error()})
 }
 
 func (a *OKRHandler) okrProject(c *gin.Context) (string, bool) {

@@ -1,7 +1,7 @@
-export type Metric = { id: string; name: string; unit: string; source: 'manual' | 'github'; repo?: string; field?: 'stars' | 'forks'; sourceKey?: string }
+export type Metric = { id: string; name: string; unit: string; source: 'manual' | 'github'; repo?: string; field?: 'stars' | 'forks'; sourceKey?: string; target?: number; direction?: 'up' | 'down'; description?: string }
 export type KeyResult = { id: string; title: string; horizon: 'long' | 'short'; metricId: string; target: number; mode: 'increase' | 'atLeast' | 'atMost'; dueDate: string }
 export type Initiative = { id: string; title: string; channel: string; keyResultIds: string[]; description: string; acceptance: string }
-export type DashboardWidget = { id: string; type: 'keyResults' | 'metricTrend' | 'nextAction'; keyResultIds?: string[]; metricIds?: string[]; title?: string }
+export type DashboardWidget = { id: string; type: 'keyResults' | 'metricTrend' | 'nextAction'; keyResultIds?: string[]; metricIds?: string[]; title?: string; chartType?: 'line' | 'bar'; group?: string; order?: number; description?: string }
 export type HTMLDashboard = { entry: string; assets: string[]; metricIds: string[]; libraries?: 'echarts'[] }
 export type Dashboard = { schemaVersion: 1 | 2; widgets: DashboardWidget[]; html?: HTMLDashboard }
 export type TeamDefinition = { schemaVersion: 1; roles: { id: string; memberId?: string; name: string; executor: string; duty: string }[] }
@@ -50,12 +50,18 @@ export function emptyConfiguration(): Configuration {
 export function configurationOf(value: Configuration): Configuration {
   return {
     objective: value.objective, startDate: value.startDate, endDate: value.endDate,
-    metrics: value.metrics.map(({ id, name, unit, source, repo, field }) => ({ id, name, unit, source, ...(source === 'github' ? { repo, field } : {}) })),
+    metrics: value.metrics.map(({ id, name, unit, source, repo, field, target, direction, description }) => ({
+      id, name, unit, source,
+      ...(source === 'github' ? { repo, field } : {}),
+      ...(target !== undefined ? { target } : {}),
+      ...(direction ? { direction } : {}),
+      ...(description ? { description } : {}),
+    })),
     keyResults: value.keyResults.map(kr => ({ ...kr })), swarm: value.swarm, autoCollect: value.autoCollect,
     ...(value.connectors ? { connectors: value.connectors.map(source => ({ ...source, files: [...source.files], bindings: source.bindings.map(binding => ({ ...binding })) })) } : {}),
     ...(value.team ? { team: { schemaVersion: 1 as const, roles: value.team.roles.map(({ id, name, executor, duty, memberId }) => ({ id, name, executor, duty, ...(memberId !== undefined ? { memberId } : {}) })) } } : {}),
     ...(value.initiatives ? { initiatives: value.initiatives.map(({ id, title, channel, keyResultIds, description, acceptance }) => ({ id, title, channel, keyResultIds: [...keyResultIds], description, acceptance })) } : {}),
-    ...(value.dashboard ? { dashboard: { schemaVersion: value.dashboard.schemaVersion, ...(value.dashboard.html ? { html: { ...value.dashboard.html, assets: [...value.dashboard.html.assets], metricIds: [...value.dashboard.html.metricIds], libraries: [...(value.dashboard.html.libraries || [])] } } : {}), widgets: value.dashboard.widgets.map(({ id, type, title, keyResultIds, metricIds }) => ({ id, type, ...(title !== undefined ? { title } : {}), ...(keyResultIds ? { keyResultIds: [...keyResultIds] } : {}), ...(metricIds ? { metricIds: [...metricIds] } : {}) })) } } : {}),
+    ...(value.dashboard ? { dashboard: { schemaVersion: value.dashboard.schemaVersion, ...(value.dashboard.html ? { html: { ...value.dashboard.html, assets: [...value.dashboard.html.assets], metricIds: [...value.dashboard.html.metricIds], libraries: [...(value.dashboard.html.libraries || [])] } } : {}), widgets: value.dashboard.widgets.map(({ id, type, title, keyResultIds, metricIds, chartType, group, order, description }) => ({ id, type, ...(title !== undefined ? { title } : {}), ...(keyResultIds ? { keyResultIds: [...keyResultIds] } : {}), ...(metricIds ? { metricIds: [...metricIds] } : {}), ...(chartType ? { chartType } : {}), ...(group ? { group } : {}), ...(order ? { order } : {}), ...(description ? { description } : {}) })) } } : {}),
   }
 }
 export function dashboardOf(value: Configuration): Dashboard {

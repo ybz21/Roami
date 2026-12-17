@@ -14,6 +14,7 @@ import (
 )
 
 const maxMetricEvidenceBytes = 4 << 20
+const maxMetricBatchItems = 100
 
 type RecordMetricRequest struct {
 	MetricID string  `json:"metricId"`
@@ -28,6 +29,19 @@ type RecordMetricResult struct {
 	Revision     int64       `json:"revision"`
 	Observation  Observation `json:"observation"`
 	Deduplicated bool        `json:"deduplicated"`
+}
+
+type RecordMetricBatchItem struct {
+	Observation  Observation `json:"observation"`
+	Deduplicated bool        `json:"deduplicated"`
+}
+
+type RecordMetricsBatchResult struct {
+	ProjectID         string                  `json:"projectId"`
+	Revision          int64                   `json:"revision"`
+	RecordedCount     int                     `json:"recordedCount"`
+	DeduplicatedCount int                     `json:"deduplicatedCount"`
+	Items             []RecordMetricBatchItem `json:"items"`
 }
 
 func normalizeEvidencePath(raw string) (string, error) {
@@ -220,4 +234,193 @@ func (s *Store) applyMetricObservation(w *Workspace, metricID, date string, valu
 	}
 	w.Observations = append(w.Observations, obs)
 	return obs, false, nil
+}
+
+type preparedMetricRecord struct {
+	metricID     string
+	date         string
+	value        float64
+	evidencePath string
+	note         string
+}
+
+func (s *Store) prepareMetricRecords(items []RecordMetricRequest) ([]preparedMetricRecord, error) {
+	if len(items) == 0 || len(items) > maxMetricBatchItems {
+		return nil, fmt.Errorf("%w: batch must contain 1..%d items", ErrInvalid, maxMetricBatchItems)
+	}
+	defaultDate := today(s.now())
+	prepared := make([]preparedMetricRecord, 0, len(items))
+	for i, req := range items {
+		metricID := strings.TrimSpace(req.MetricID)
+		note := strings.TrimSpace(req.Note)
+		if metricID == "" || !finite(req.Value) || len(note) > 4000 {
+			return nil, fmt.Errorf("%w: item %d has invalid metricId, value, or note", ErrInvalid, i)
+		}
+		date := strings.TrimSpace(req.Date)
+		if date == "" {
+			date = defaultDate
+		} else if !validDate(date) {
+			return nil, fmt.Errorf("%w: item %d has invalid date %q", ErrInvalid, i, req.Date)
+		}
+		evidencePath, err := normalizeEvidencePath(req.Evidence)
+		if err != nil {
+			return nil, fmt.Errorf("%w: item %d has invalid evidence path", ErrInvalid, i)
+		}
+		prepared = append(prepared, preparedMetricRecord{
+			metricID:     metricID,
+			date:         date,
+			value:        req.Value,
+			evidencePath: evidencePath,
+			note:         note,
+		})
+	}
+	return prepared, nil
+}
+
+// RecordMetricsBatch atomically validates and records up to 100 observations in a single revision.
+func (s *Store) RecordMetricsBatch(projectID string, items []RecordMetricRequest) (*RecordMetricsBatchResult, error) {
+	prepared, err := s.prepareMetricRecords(items)
+	if err != nil {
+		return nil, err
+	}
+	if s.projects != nil {
+		return s.recordMetricsBatchFiles(projectID, prepared)
+	}
+	return s.recordMetricsBatchSQLite(projectID, prepared)
+}
+
+func (s *Store) recordMetricsBatchFiles(projectID string, prepared []preparedMetricRecord) (*RecordMetricsBatchResult, error) {
+	existing, err := s.Get(projectID)
+	if err != nil {
+		return nil, err
+	}
+	if existing == nil {
+		return nil, ErrNotFound
+	}
+	var result *RecordMetricsBatchResult
+	_, err = s.writeBundle(projectID, false, func(root *os.Root) (*Workspace, error) {
+		snapshot, err := loadSnapshot(root)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, ErrNotFound
+		}
+		if err != nil {
+			return nil, err
+		}
+		w := &snapshot.Workspace
+		w.ProjectID = projectID
+
+		// Hash all evidence files before applying any observation so failures stay atomic.
+		hashes := make([]string, len(prepared))
+		for i, item := range prepared {
+			sha, err := s.hashMetricEvidence(projectID, item.evidencePath)
+			if err != nil {
+				return nil, err
+			}
+			hashes[i] = sha
+		}
+
+		// Apply against a cloned observations slice so partial failures cannot mutate snapshot.
+		candidate := *w
+		candidate.Observations = append([]Observation(nil), w.Observations...)
+		batchItems := make([]RecordMetricBatchItem, 0, len(prepared))
+		recorded, deduplicated := 0, 0
+		for i, item := range prepared {
+			obs, dup, err := s.applyMetricObservation(&candidate, item.metricID, item.date, item.value, item.evidencePath, hashes[i], item.note)
+			if err != nil {
+				return nil, fmt.Errorf("%w: item %d (%s)", err, i, item.metricID)
+			}
+			batchItems = append(batchItems, RecordMetricBatchItem{Observation: obs, Deduplicated: dup})
+			if dup {
+				deduplicated++
+			} else {
+				recorded++
+			}
+		}
+		if recorded == 0 {
+			result = &RecordMetricsBatchResult{
+				ProjectID:         projectID,
+				Revision:          w.Revision,
+				RecordedCount:     0,
+				DeduplicatedCount: deduplicated,
+				Items:             batchItems,
+			}
+			return w, nil
+		}
+		w.Observations = candidate.Observations
+		w.Revision++
+		w.UpdatedAt = timestamp(s.now())
+		if err := s.publish(root, snapshot, map[string]Workspace{}, false); err != nil {
+			return nil, err
+		}
+		result = &RecordMetricsBatchResult{
+			ProjectID:         projectID,
+			Revision:          w.Revision,
+			RecordedCount:     recorded,
+			DeduplicatedCount: deduplicated,
+			Items:             batchItems,
+		}
+		return w, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+func (s *Store) recordMetricsBatchSQLite(projectID string, prepared []preparedMetricRecord) (*RecordMetricsBatchResult, error) {
+	var result *RecordMetricsBatchResult
+	err := s.db.Tx(func(tx *sql.Tx) error {
+		w, err := read(tx, projectID)
+		if err != nil {
+			return err
+		}
+		if w == nil {
+			return ErrNotFound
+		}
+		batchItems := make([]RecordMetricBatchItem, 0, len(prepared))
+		recorded, deduplicated := 0, 0
+		for i, item := range prepared {
+			obs, dup, err := s.applyMetricObservation(w, item.metricID, item.date, item.value, item.evidencePath, "", item.note)
+			if err != nil {
+				return fmt.Errorf("%w: item %d (%s)", err, i, item.metricID)
+			}
+			batchItems = append(batchItems, RecordMetricBatchItem{Observation: obs, Deduplicated: dup})
+			if dup {
+				deduplicated++
+			} else {
+				recorded++
+			}
+		}
+		if recorded == 0 {
+			result = &RecordMetricsBatchResult{
+				ProjectID:         projectID,
+				Revision:          w.Revision,
+				RecordedCount:     0,
+				DeduplicatedCount: deduplicated,
+				Items:             batchItems,
+			}
+			return nil
+		}
+		w.Revision++
+		w.UpdatedAt = timestamp(s.now())
+		body, err := json.Marshal(w)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO workspaces(project_id,revision,body) VALUES(?,?,?) ON CONFLICT(project_id) DO UPDATE SET revision=excluded.revision,body=excluded.body`, projectID, w.Revision, string(body)); err != nil {
+			return err
+		}
+		result = &RecordMetricsBatchResult{
+			ProjectID:         projectID,
+			Revision:          w.Revision,
+			RecordedCount:     recorded,
+			DeduplicatedCount: deduplicated,
+			Items:             batchItems,
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
 }
