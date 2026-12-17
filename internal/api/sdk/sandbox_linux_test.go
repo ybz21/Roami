@@ -163,3 +163,45 @@ cat "` + filepath.Join(mcodeDataDir, "skills", "chemmind-fired-heater-copilot", 
 		t.Fatalf("expected host mcp.json unchanged, got %q err=%v", string(afterHost), err)
 	}
 }
+
+func TestSDKBwrapSandboxPreservesResolvConfForDNS(t *testing.T) {
+	if resolveBwrapBinary() == "" {
+		t.Skip("bwrap unavailable in test environment")
+	}
+	if _, err := os.Stat("/etc/resolv.conf"); err != nil {
+		t.Skip("/etc/resolv.conf unavailable on host")
+	}
+
+	base := t.TempDir()
+	workdir := filepath.Join(base, "work")
+	dataDir := filepath.Join(base, "roami-data")
+	overlayDir := filepath.Join(dataDir, "sdk-overlays", "sdk-dns-test")
+	for _, d := range []string{workdir, overlayDir} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	exe, args, env, sandboxed := wrapWithSandbox(sandboxSpec{
+		Owner:      sdk.Principal{AppID: "chemmind", TenantID: "org-1", UserID: "alice"},
+		DataDir:    dataDir,
+		AgentKind:  "mcode",
+		Workdir:    workdir,
+		OverlayDir: overlayDir,
+		Exe:        "/bin/cat",
+		Args:       []string{"/etc/resolv.conf"},
+	})
+	if !sandboxed {
+		t.Fatalf("expected sandboxed=true")
+	}
+	cmd := exec.Command(exe, args...)
+	cmd.Dir = workdir
+	cmd.Env = env
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("expected /etc/resolv.conf to be readable inside bwrap sandbox: %v\noutput:\n%s", err, string(out))
+	}
+	if !strings.Contains(string(out), "nameserver") {
+		t.Fatalf("expected nameserver entry in /etc/resolv.conf inside bwrap sandbox, got:\n%s", string(out))
+	}
+}
