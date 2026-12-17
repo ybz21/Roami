@@ -433,6 +433,18 @@ export async function getSwarmV2Snapshot(swarmId: string, signal?: AbortSignal):
   return normalizeSwarmV2Snapshot(res?.data)
 }
 
+export async function probeSwarmV2(swarmId: string, signal?: AbortSignal): Promise<boolean> {
+  if (!swarmId) return false
+  try {
+    const res = await api('GET', swarmPath(swarmId), undefined, signal ? { signal } : undefined)
+    const data = asRecord(res?.data)
+    const swarm = asRecord(data.swarm)
+    return typeof swarm.id === 'string' && swarm.id === swarmId
+  } catch {
+    return false
+  }
+}
+
 export async function updateSwarmV2(swarmId: string, patch: UpdateSwarmV2Request): Promise<SwarmV2Summary> {
   const res = await api('PATCH', swarmPath(swarmId), patch)
   const payload = asRecord(res?.data)
