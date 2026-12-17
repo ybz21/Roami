@@ -543,6 +543,31 @@ func (s *Service) ListMembers(ctx context.Context, swarmID string, includeRetire
 	return out, nil
 }
 
+func lookupMemberByRef(db *InstanceDB, ref string) (Member, error) {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return Member{}, ErrMemberMissing
+	}
+	m, err := db.GetMember(ref)
+	if err == nil || !errors.Is(err, ErrMemberMissing) {
+		return m, err
+	}
+	return db.GetMemberByName(ref)
+}
+
+func (s *Service) resolveMemberID(swarmID, ref string) (string, error) {
+	var id string
+	err := s.store.WithInstance(swarmID, func(db *InstanceDB) error {
+		m, err := lookupMemberByRef(db, ref)
+		if err != nil {
+			return err
+		}
+		id = m.ID
+		return nil
+	})
+	return id, err
+}
+
 // GetMember returns a single member with live runtime observation.
 func (s *Service) GetMember(ctx context.Context, swarmID, memberID string) (MemberView, error) {
 	if _, err := s.store.GetSwarm(swarmID); err != nil {
@@ -552,11 +577,11 @@ func (s *Service) GetMember(ctx context.Context, swarmID, memberID string) (Memb
 	var unread int
 	err := s.store.WithInstance(swarmID, func(db *InstanceDB) error {
 		var getErr error
-		m, getErr = db.GetMember(memberID)
+		m, getErr = lookupMemberByRef(db, memberID)
 		if getErr != nil {
 			return getErr
 		}
-		unread, _ = db.CountUnreadMessages(memberID)
+		unread, _ = db.CountUnreadMessages(m.ID)
 		return nil
 	})
 	if err != nil {
@@ -627,6 +652,12 @@ func (s *Service) UpdateMember(ctx context.Context, swarmID, memberID string, re
 		req.Executor = &exec
 	}
 
+	resolvedID, err := s.resolveMemberID(swarmID, memberID)
+	if err != nil {
+		return MemberView{}, err
+	}
+	memberID = resolvedID
+
 	mu := s.memberLock(swarmID, memberID)
 	mu.Lock()
 	defer mu.Unlock()
@@ -690,6 +721,12 @@ func (s *Service) SwitchMemberRuntime(ctx context.Context, swarmID, memberID str
 	if err != nil {
 		return MemberView{}, err
 	}
+
+	resolvedID, err := s.resolveMemberID(swarmID, memberID)
+	if err != nil {
+		return MemberView{}, err
+	}
+	memberID = resolvedID
 
 	mu := s.memberLock(swarmID, memberID)
 	mu.Lock()
@@ -761,6 +798,12 @@ func (s *Service) ControlMemberSession(ctx context.Context, swarmID, memberID, a
 		return MemberView{}, fmt.Errorf("%w: invalid session action %q (want start|restart|stop)", ErrInvalid, action)
 	}
 
+	resolvedID, err := s.resolveMemberID(swarmID, memberID)
+	if err != nil {
+		return MemberView{}, err
+	}
+	memberID = resolvedID
+
 	mu := s.memberLock(swarmID, memberID)
 	mu.Lock()
 	defer mu.Unlock()
@@ -817,12 +860,18 @@ func (s *Service) RetireMember(ctx context.Context, swarmID, memberID string) (M
 		return MemberView{}, err
 	}
 
+	resolvedID, err := s.resolveMemberID(swarmID, memberID)
+	if err != nil {
+		return MemberView{}, err
+	}
+	memberID = resolvedID
+
 	mu := s.memberLock(swarmID, memberID)
 	mu.Lock()
 	defer mu.Unlock()
 
 	var member Member
-	err := s.store.WithInstance(swarmID, func(db *InstanceDB) error {
+	err = s.store.WithInstance(swarmID, func(db *InstanceDB) error {
 		var getErr error
 		member, getErr = db.GetMember(memberID)
 		return getErr
@@ -854,6 +903,12 @@ func (s *Service) EnsureRunning(ctx context.Context, swarmID, memberID string) (
 	if err != nil {
 		return MemberView{}, err
 	}
+	resolvedID, err := s.resolveMemberID(swarmID, memberID)
+	if err != nil {
+		return MemberView{}, err
+	}
+	memberID = resolvedID
+
 	mu := s.memberLock(swarmID, memberID)
 	mu.Lock()
 	defer mu.Unlock()

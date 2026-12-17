@@ -529,7 +529,9 @@ func (d *InstanceDB) GetMemberByName(name string) (Member, error) {
 	return scanMember(d.db.QueryRow(
 		`SELECT id, name, role, mission, mission_version, executor, model,
 		        session_id, paused, retired, last_error, created_ms, updated_ms
-		 FROM members WHERE name = ?`,
+		 FROM members WHERE name = ?
+		 ORDER BY retired ASC, updated_ms DESC, id ASC
+		 LIMIT 1`,
 		strings.TrimSpace(name),
 	))
 }

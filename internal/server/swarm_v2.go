@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -15,8 +17,10 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	agentruntime "github.com/ybz21/Roami/internal/agent/runtime"
 	"github.com/ybz21/Roami/internal/api"
 	swarmapi "github.com/ybz21/Roami/internal/api/swarm"
+	"github.com/ybz21/Roami/internal/modelgateway/httpapi"
 	"github.com/ybz21/Roami/internal/storage"
 	"github.com/ybz21/Roami/internal/swarm"
 )
@@ -66,7 +70,8 @@ func startSwarmV2(ctx context.Context, cfg Config, h *api.API) (*swarmV2Runtime,
 	sockPath := resolveSwarmV2SocketPath(paths)
 	var gateway swarm.GatewaySyncer
 	if h != nil && h.AgentProviders != nil {
-		gateway = swarm.NewProviderGatewaySyncer(h.AgentProviders)
+		gateway = swarm.NewProviderGatewaySyncer(h.AgentProviders).
+			WithPublishedModelResolver(buildGatewayPublishedModelResolver(paths.Home, paths.Data))
 	}
 	driver := swarm.NewTerminalDriver(swarm.TerminalDriverConfig{
 		Backend:   cfg.NativeSessionBackend,
@@ -233,5 +238,53 @@ func buildSwarmHumanAlertHandler(h *api.API) func(context.Context, swarm.HumanAl
 			h.Push.Broadcast(payload)
 		}
 		h.Events.Broadcast(payload)
+	}
+}
+
+func buildGatewayPublishedModelResolver(homeDir, dataDir string) func(context.Context, string) string {
+	return func(ctx context.Context, model string) string {
+		model = strings.TrimSpace(model)
+		if model == "" || strings.HasPrefix(model, "roami.gateway/") || strings.HasPrefix(model, "custom_provider:") || strings.Contains(model, "/") {
+			return model
+		}
+		paths, err := agentruntime.Resolve(homeDir, dataDir)
+		if err != nil {
+			return model
+		}
+		socket, err := httpapi.PrivateSocket(paths.Socket)
+		if err != nil {
+			return model
+		}
+		transport := agentruntime.Transport(socket)
+		defer transport.CloseIdleConnections()
+		reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, "http://roami-gateway/v1/model-gateway/catalog", nil)
+		if err != nil {
+			return model
+		}
+		req.Header.Set("X-Roami-Owner", "local")
+		resp, err := (&http.Client{Transport: transport}).Do(req)
+		if err != nil {
+			return model
+		}
+		defer resp.Body.Close()
+		const limit = 4 << 20
+		body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+		if resp.StatusCode != http.StatusOK || err != nil || len(body) > limit {
+			return model
+		}
+		var payload struct {
+			Data struct {
+				PublishedModelIDs map[string]string `json:"publishedModelIds"`
+			} `json:"data"`
+		}
+		if json.Unmarshal(body, &payload) != nil {
+			return model
+		}
+		if published := strings.TrimSpace(payload.Data.PublishedModelIDs[model]); published != "" {
+			return published
+		}
+		return model
 	}
 }

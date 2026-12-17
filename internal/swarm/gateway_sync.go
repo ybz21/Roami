@@ -16,9 +16,10 @@ type modelResolvingGatewaySyncer interface {
 // ProviderGatewaySyncer implements GatewaySyncer on top of agentproviders.Store.
 // Optional pre-launch sync failures never block starting a member session.
 type ProviderGatewaySyncer struct {
-	store       *agentproviders.Store
-	ensureMCode func(ctx context.Context, model string) (string, error)
-	preLaunch   func(ctx context.Context, executor, model string) error
+	store            *agentproviders.Store
+	ensureMCode      func(ctx context.Context, model string) (string, error)
+	resolvePublished func(ctx context.Context, model string) string
+	preLaunch        func(ctx context.Context, executor, model string) error
 }
 
 // NewProviderGatewaySyncer wraps an agentproviders.Store for pre-launch gateway config sync.
@@ -28,6 +29,16 @@ func NewProviderGatewaySyncer(store *agentproviders.Store) *ProviderGatewaySynce
 		syncer.ensureMCode = store.EnsureMCodeGatewayLaunchConfig
 	}
 	return syncer
+}
+
+// WithPublishedModelResolver resolves opaque gateway catalog UUIDs (e.g. pool/route IDs)
+// into published `roami.gateway/...` model IDs before syncing provider configs.
+func (s *ProviderGatewaySyncer) WithPublishedModelResolver(fn func(ctx context.Context, model string) string) *ProviderGatewaySyncer {
+	if s == nil {
+		return nil
+	}
+	s.resolvePublished = fn
+	return s
 }
 
 // WithPreLaunchHook attaches an optional pre-launch callback (such as gateway inject scripts).
@@ -59,34 +70,72 @@ func (s *ProviderGatewaySyncer) PrepareLaunchModel(ctx context.Context, executor
 	if s.preLaunch != nil {
 		_ = s.preLaunch(ctx, executor, model)
 	}
-	if s.store == nil && s.ensureMCode == nil {
+	if s.store == nil && s.ensureMCode == nil && s.resolvePublished == nil {
 		return model, nil
+	}
+	if model != "" && s.resolvePublished != nil {
+		if published := strings.TrimSpace(s.resolvePublished(ctx, model)); published != "" {
+			model = published
+		}
 	}
 
 	switch executor {
 	case "mcode":
-		if s.ensureMCode == nil {
-			return model, nil
-		}
-		// Ensure defaultModel points at custom_provider:* before mcode TUI boots,
-		// preventing the blocking official login prompt.
-		if resolved, err := s.ensureMCode(ctx, model); err == nil && strings.TrimSpace(resolved) != "" {
-			return strings.TrimSpace(resolved), nil
-		}
-		return model, nil
-	case "claude", "opencode":
-		if model == "" || s.store == nil {
-			return model, nil
-		}
-		if view, err := s.store.View(ctx, executor); err == nil {
-			if resolved := strings.TrimSpace(agentproviders.NativeModelID(executor, model, view)); resolved != "" {
-				return resolved, nil
+		if s.ensureMCode != nil {
+			// Ensure defaultModel points at custom_provider:* before mcode TUI boots,
+			// preventing the blocking official login prompt.
+			if resolved, err := s.ensureMCode(ctx, model); err == nil && strings.TrimSpace(resolved) != "" {
+				return strings.TrimSpace(resolved), nil
 			}
 		}
+		// mcode rejects bare opaque IDs without provider/model syntax; drop them so mcode
+		// falls back cleanly to its configured defaultModel instead of exiting immediately.
+		if model != "" && !strings.Contains(model, "/") {
+			return "", nil
+		}
 		return model, nil
-	case "codex", "pi", "antigravity", "native":
+	case "claude", "opencode", "codex", "pi":
+		if model == "" {
+			return "", nil
+		}
+		if s.store != nil {
+			if view, err := s.store.View(ctx, executor); err == nil {
+				if resolved := strings.TrimSpace(agentproviders.NativeModelID(executor, model, view)); resolved != "" && !looksLikeOpaqueUUID(resolved) {
+					return resolved, nil
+				}
+			}
+		}
+		if looksLikeOpaqueUUID(model) {
+			return "", nil
+		}
+		return model, nil
+	case "antigravity", "native":
+		if looksLikeOpaqueUUID(model) {
+			return "", nil
+		}
 		return model, nil
 	default:
 		return model, nil
 	}
+}
+
+func looksLikeOpaqueUUID(value string) bool {
+	if len(value) != 36 {
+		return false
+	}
+	for i := 0; i < len(value); i++ {
+		c := value[i]
+		switch i {
+		case 8, 13, 18, 23:
+			if c != '-' {
+				return false
+			}
+		default:
+			isHex := (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+			if !isHex {
+				return false
+			}
+		}
+	}
+	return true
 }

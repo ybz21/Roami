@@ -137,8 +137,12 @@ func shouldRouteV2(rt runtime.Runtime, args []string) bool {
 	if isMemberModeEnv() {
 		return !hasV1Flag
 	}
-	if v2ShortSwarmID.MatchString(strings.TrimSpace(os.Getenv(envSwarmID))) {
+	envSwarm := strings.TrimSpace(os.Getenv(envSwarmID))
+	if v2ShortSwarmID.MatchString(envSwarm) {
 		return !hasV1Flag && !hasLegacyID
+	}
+	if envSwarm != "" && swarmcore.ValidateSwarmID(envSwarm) != nil {
+		return false
 	}
 	if hasV1Flag || hasLegacyID {
 		return false

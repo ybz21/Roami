@@ -534,9 +534,36 @@ func TestMCodeLaunchTriggersGatewaySyncAndResolvesModel(t *testing.T) {
 			t.Fatalf("expected resolved gateway model %q in command, got %q", wantModel, cmd)
 		}
 
-		// Non-fatal mcode sync error must never block launch.
-		if resolved, err := syncer.PrepareLaunchModel(ctx, "mcode", "fallback-model"); err != nil || resolved != "fallback-model" {
-			t.Fatalf("expected non-blocking fallback on sync error, got (%q, %v)", resolved, err)
+		// Non-fatal mcode sync error must never block launch; provider/model passes through,
+		// while bare opaque IDs without "/" are dropped so mcode falls back to defaultModel.
+		if resolved, err := syncer.PrepareLaunchModel(ctx, "mcode", "minimax/fallback-model"); err != nil || resolved != "minimax/fallback-model" {
+			t.Fatalf("expected non-blocking provider/model fallback on sync error, got (%q, %v)", resolved, err)
+		}
+		if resolved, err := syncer.PrepareLaunchModel(ctx, "mcode", "8262b57d-14d7-46c6-a394-97ecdd0c0d21"); err != nil || resolved != "" {
+			t.Fatalf("expected unresolved opaque UUID dropped for mcode, got (%q, %v)", resolved, err)
+		}
+		if resolved, err := syncer.PrepareLaunchModel(ctx, "codex", "8262b57d-14d7-46c6-a394-97ecdd0c0d21"); err != nil || resolved != "" {
+			t.Fatalf("expected unresolved opaque UUID dropped for codex, got (%q, %v)", resolved, err)
+		}
+
+		// Gateway catalog UUID resolves to published roami.gateway/... before ensureMCode runs.
+		const uuidModel = "8262b57d-14d7-46c6-a394-97ecdd0c0d21"
+		const publishedPool = "roami.gateway/local/node/gateway/pool/workbuddy/674a4676"
+		const resolvedCustom = "custom_provider:roami_demo/" + publishedPool
+		uuidSyncer := NewProviderGatewaySyncer(store).WithPublishedModelResolver(func(_ context.Context, model string) string {
+			if model == uuidModel {
+				return publishedPool
+			}
+			return model
+		})
+		uuidSyncer.ensureMCode = func(_ context.Context, model string) (string, error) {
+			if model == publishedPool {
+				return resolvedCustom, nil
+			}
+			return model, errors.New("unexpected model")
+		}
+		if resolved, err := uuidSyncer.PrepareLaunchModel(ctx, "mcode", uuidModel); err != nil || resolved != resolvedCustom {
+			t.Fatalf("expected UUID resolved through published catalog + ensureMCode, got (%q, %v)", resolved, err)
 		}
 
 		// Optional pre-sync for all other frameworks never fails.
