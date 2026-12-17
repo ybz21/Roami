@@ -5,16 +5,39 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"time"
 
 	"github.com/ybz21/Roami/internal/session"
 	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
+	sessionipc "github.com/ybz21/Roami/internal/session/ipc"
 	sessmeta "github.com/ybz21/Roami/internal/session/store"
 	"github.com/ybz21/Roami/internal/storage"
 )
 
-func nativeCLIList(cli *sessionbackend.Router, paths storage.Paths, args []string, hostRows bool, out, errOut io.Writer) int {
+func reconcileRetiredNativeHosts(mgr *sessionipc.Manager, meta *sessmeta.Store) {
+	if mgr == nil || meta == nil {
+		return
+	}
+	hostIDs, err := meta.LiveHostIDs(string(sessionbackend.BackendNative))
+	if err != nil || len(hostIDs) == 0 {
+		return
+	}
+	retired := mgr.ReconcileRetiredHosts(hostIDs)
+	if len(retired) == 0 {
+		return
+	}
+	bootID := ""
+	if raw, err := os.ReadFile("/proc/sys/kernel/random/boot_id"); err == nil {
+		bootID = strings.TrimSpace(string(raw))
+	}
+	for _, hostID := range retired {
+		meta.ReconcileHostGone(string(sessionbackend.BackendNative), hostID, bootID)
+	}
+}
+
+func nativeCLIList(mgr *sessionipc.Manager, cli *sessionbackend.Router, paths storage.Paths, args []string, hostRows bool, out, errOut io.Writer) int {
 	var asJSON, tree, liveOnly bool
 	for _, arg := range args {
 		switch strings.ToLower(arg) {
@@ -59,6 +82,7 @@ func nativeCLIList(cli *sessionbackend.Router, paths storage.Paths, args []strin
 	} else {
 		meta := sessmeta.New(paths.Home)
 		meta.DataDir = paths.Data
+		reconcileRetiredNativeHosts(mgr, meta)
 		items := session.NativeRoster(list, meta, liveOnly, hostRows)
 		if tree {
 			err = session.WriteSessionTree(items, asJSON, out)

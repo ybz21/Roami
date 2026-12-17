@@ -18,6 +18,10 @@ func SpawnDetached(binary string, args ...string) (int, error) {
 	return cmd.Process.Pid, nil
 }
 
+func hostLaunchSpecs(_ string, binary string, args []string) [][]string {
+	return [][]string{append([]string{binary}, args...)}
+}
+
 func startDetached(cmd *exec.Cmd) error {
 	cmd.Stdin = nil
 	cmd.Stdout = nil

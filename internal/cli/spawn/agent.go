@@ -156,6 +156,9 @@ func (c AgentConfig) prefixStrict(interactive bool) (string, error) {
 	if a != nil {
 		if interactive {
 			args = a.InteractiveArgs(c.startOpts())
+			if pf, ok := a.(interface{ PromptFlag() string }); ok && pf.PromptFlag() != "" && len(args) > 0 && args[len(args)-1] == pf.PromptFlag() {
+				args = args[:len(args)-1]
+			}
 		} else {
 			args = a.OneShotArgs(c.startOpts())
 		}
@@ -204,10 +207,6 @@ func (c AgentConfig) interactivePromptFlag() string {
 	}
 	pf, ok := a.(interface{ PromptFlag() string })
 	if !ok || pf.PromptFlag() == "" {
-		return ""
-	}
-	args := a.InteractiveArgs(c.startOpts())
-	if len(args) > 0 && args[len(args)-1] == pf.PromptFlag() {
 		return ""
 	}
 	return pf.PromptFlag()

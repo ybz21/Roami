@@ -137,3 +137,23 @@ func TestIgnoresCodex(t *testing.T) {
 		t.Fatalf("codex 不该被认: %v", f.got)
 	}
 }
+
+func TestLinksCodexResumeId(t *testing.T) {
+	f := newLinkFixture(t)
+	f.project("/repo/a")
+	f.proc(1, time.Minute, "codex", "resume", u2)
+	l := NewLinker()
+	var gotKind string
+	o1, o2, o3 := projectDirFor, procArgvOf, procStartOf
+	projectDirFor = func(dir string) string { return f.dirs[dir] }
+	procArgvOf = func(pid int) []string { return f.argv[pid] }
+	procStartOf = func(pid int) time.Time { return f.start[pid] }
+	defer func() { projectDirFor, procArgvOf, procStartOf = o1, o2, o3 }()
+	l.Reconcile(map[string]AgentProcess{"s1": {Kind: "codex", Dir: "/repo/a", Pid: 1}}, nil, func(sess, uuid, kind string) {
+		f.got[sess] = uuid
+		gotKind = kind
+	})
+	if f.got["s1"] != u2 || gotKind != "codex" {
+		t.Fatalf("codex resume should link (uuid=%q, kind=%q), want (%q, codex)", f.got["s1"], gotKind, u2)
+	}
+}

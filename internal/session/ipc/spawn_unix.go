@@ -1,4 +1,4 @@
-//go:build linux || darwin
+//go:build darwin
 
 package sessionipc
 
@@ -15,6 +15,10 @@ func SpawnDetached(binary string, args ...string) (int, error) {
 	}
 	go func() { _ = cmd.Wait() }()
 	return cmd.Process.Pid, nil
+}
+
+func hostLaunchSpecs(_ string, binary string, args []string) [][]string {
+	return [][]string{append([]string{binary}, args...)}
 }
 
 func startDetached(cmd *exec.Cmd) error {

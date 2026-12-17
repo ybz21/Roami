@@ -480,6 +480,32 @@ func (s *Store) ReconcileHost(backend, hostInstanceID string, alive map[string]b
 	}
 }
 
+// LiveHostIDs returns distinct non-empty host_instance_id values that still have live rows.
+func (s *Store) LiveHostIDs(backend string) ([]string, error) {
+	if backend == "" {
+		backend = "native"
+	}
+	db, err := s.db()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := db.Query(`SELECT DISTINCT host_instance_id FROM sessions
+		WHERE status='live' AND IFNULL(NULLIF(backend,''),'native')=? AND IFNULL(host_instance_id,'')<>''`, backend)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
 // ReconcileHostGone marks all live sessions owned by one confirmed-gone host shard as host-restart,
 // tagging them with bootID for diagnostics.
 func (s *Store) ReconcileHostGone(backend, hostInstanceID, bootID string) {

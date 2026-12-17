@@ -16,7 +16,7 @@ import (
 	ui "github.com/ybz21/Roami/internal/terminal/ui"
 )
 
-func nativeCLIRename(cli nativeTerminalBackend, args []string, _ io.Writer, errOut io.Writer) (bool, int) {
+func nativeCLIRename(cli nativeTerminalBackend, paths storage.Paths, args []string, _ io.Writer, errOut io.Writer) (bool, int) {
 	if len(args) < 2 {
 		fmt.Fprintln(errOut, "usage: roami session rename <session> <label>")
 		return true, 2
@@ -32,10 +32,14 @@ func nativeCLIRename(cli nativeTerminalBackend, args []string, _ io.Writer, errO
 		fmt.Fprintln(errOut, err)
 		return true, 1
 	}
-	if err := cli.Rename(ctx, sessionID, strings.Join(args[1:], " ")); err != nil {
+	label := strings.Join(args[1:], " ")
+	if err := cli.Rename(ctx, sessionID, label); err != nil {
 		fmt.Fprintln(errOut, err)
 		return true, 1
 	}
+	meta := sessmeta.New(paths.Home)
+	meta.DataDir = paths.Data
+	_ = meta.SetLabel(sessionID, label)
 	return true, 0
 }
 
