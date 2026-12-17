@@ -13,6 +13,7 @@ import (
 
 	agentproviders "github.com/ybz21/Roami/internal/agent/providers"
 	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
+	"github.com/ybz21/Roami/internal/storage"
 )
 
 type fakeSessionBackend struct {
@@ -21,6 +22,8 @@ type fakeSessionBackend struct {
 	submits      []submittedCall
 	closed       []string
 	states       map[string]sessionbackend.SessionState
+	captures     map[string]sessionbackend.CaptureResult
+	captureCalls map[string]int
 	createErr    error
 	submitErr    error
 	observeErr   error
@@ -36,7 +39,9 @@ type submittedCall struct {
 
 func newFakeSessionBackend() *fakeSessionBackend {
 	return &fakeSessionBackend{
-		states: make(map[string]sessionbackend.SessionState),
+		states:       make(map[string]sessionbackend.SessionState),
+		captures:     make(map[string]sessionbackend.CaptureResult),
+		captureCalls: make(map[string]int),
 	}
 }
 
@@ -145,7 +150,13 @@ func (f *fakeSessionBackend) Resize(_ context.Context, _ sessionbackend.Target, 
 func (f *fakeSessionBackend) MoveCursor(_ context.Context, _ sessionbackend.Target, _ uint64, _, _ int) error {
 	return sessionbackend.ErrUnsupported
 }
-func (f *fakeSessionBackend) Capture(_ context.Context, _ sessionbackend.Target, _ sessionbackend.CaptureOpts) (sessionbackend.CaptureResult, error) {
+func (f *fakeSessionBackend) Capture(_ context.Context, target sessionbackend.Target, _ sessionbackend.CaptureOpts) (sessionbackend.CaptureResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.captureCalls[target.SessionID]++
+	if capRes, ok := f.captures[target.SessionID]; ok {
+		return capRes, nil
+	}
 	return sessionbackend.CaptureResult{}, sessionbackend.ErrUnsupported
 }
 
@@ -153,6 +164,30 @@ func (f *fakeSessionBackend) setState(sessionID string, st sessionbackend.Sessio
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.states[sessionID] = st
+}
+
+func (f *fakeSessionBackend) setCapture(sessionID string, capRes sessionbackend.CaptureResult) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.captures[sessionID] = capRes
+}
+
+func (f *fakeSessionBackend) captureCount(sessionID string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.captureCalls[sessionID]
+}
+
+func (f *fakeSessionBackend) submitCallsFor(sessionID string) []submittedCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []submittedCall
+	for _, c := range f.submits {
+		if c.Target.SessionID == sessionID {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 type gatewaySyncCall struct {
@@ -1005,5 +1040,289 @@ func TestBootstrapPromptInboxAndIdleTickFormatting(t *testing.T) {
 
 	if !strings.Contains(SwarmSkillMarkdown, "roami swarm") || !strings.Contains(SwarmSkillMarkdown, "roami okr") {
 		t.Errorf("SwarmSkillMarkdown missing expected CLI quick reference")
+	}
+}
+
+func TestObserveMCodeIdleTransitionWithRedrawsBlinkingCursorAndResize(t *testing.T) {
+	backend := newFakeSessionBackend()
+	currentTime := time.Date(2026, 12, 18, 0, 30, 0, 0, time.UTC)
+	drv := NewTerminalDriver(TerminalDriverConfig{
+		Backend:              backend,
+		IdleSilenceThreshold: 12 * time.Second,
+		MaxSubprocessSilence: 60 * time.Second,
+		PostSendGrace:        5 * time.Second,
+		PromptDir:            t.TempDir(),
+		Now:                  func() time.Time { return currentTime },
+	})
+	ctx := context.Background()
+
+	sid, err := drv.Launch(ctx, LaunchRequest{
+		SwarmID:    "sw-63020cb635af47eeb76d1025a865aa56",
+		SwarmName:  "Roami 宣传",
+		ProjectDir: "/workspace/roami-promo",
+		Member: Member{
+			ID:       "mem-main",
+			Name:     "Main",
+			Role:     RoleMain,
+			Executor: "mcode",
+		},
+	})
+	if err != nil {
+		t.Fatalf("Launch(mcode): %v", err)
+	}
+
+	setLive := func(rawAct time.Time, screen string, cols, rows uint16) {
+		backend.setState(sid, sessionbackend.SessionState{
+			SessionID:      sid,
+			Status:         sessionbackend.StatusAlive,
+			PID:            4201,
+			PaneProcesses:  []sessionbackend.PaneProcess{{PaneID: "p1", PID: 4201}},
+			LastActivityAt: rawAct,
+		})
+		backend.setCapture(sid, sessionbackend.CaptureResult{
+			Text: screen,
+			Mode: sessionbackend.TerminalMode{Cols: cols, Rows: rows, AltScreen: true},
+		})
+	}
+
+	// 1. Active turn with streaming output and busy indicator -> StateWorking.
+	setLive(currentTime, "Drafting #699...\n⠋ Thinking... (2s)\nesc to interrupt\n", 220, 50)
+	obs, err := drv.Observe(ctx, sid)
+	if err != nil || obs.State != StateWorking {
+		t.Fatalf("active turn: got (%+v, %v), want working", obs, err)
+	}
+
+	// 2. Turn finishes cleanly at t+10s and returns to idle mcode prompt.
+	currentTime = currentTime.Add(10 * time.Second)
+	turnFinishedAt := currentTime
+	setLive(turnFinishedAt, "Posted #699 cleanly.\n────────────────────\n❯ █\nmcode · 00:30:10 · ? for shortcuts\n", 220, 50)
+	obs, err = drv.Observe(ctx, sid)
+	if err != nil || obs.State != StateWorking {
+		t.Fatalf("just finished turn (0s quiet): got (%+v, %v), want working", obs, err)
+	}
+
+	// 3. Periodic cursor blink + status clock ticks keep bumping roami-term LastActivityAt every 2s.
+	for step := 1; step <= 5; step++ {
+		currentTime = currentTime.Add(2 * time.Second) // +2, +4, +6, +8, +10s after turn finish
+		cursor := "█"
+		if step%2 == 1 {
+			cursor = " "
+		}
+		screen := "Posted #699 cleanly.\n────────────────────\n❯ " + cursor + "\nmcode · " + currentTime.Format("15:04:05") + " · ? for shortcuts\n"
+		setLive(currentTime.Add(-500*time.Millisecond), screen, 220, 50)
+		obs, err = drv.Observe(ctx, sid)
+		if err != nil || obs.State != StateWorking {
+			t.Fatalf("at +%ds after turn finish: got (%+v, %v), want working", step*2, obs, err)
+		}
+	}
+
+	// 4. At +12s since real content changed, despite raw LastActivityAt being only 500ms ago,
+	// runtimeState must transition to StateIdle and report true content LastActivityAt.
+	currentTime = currentTime.Add(2 * time.Second) // +12s
+	setLive(currentTime.Add(-500*time.Millisecond), "Posted #699 cleanly.\n────────────────────\n❯ █\nmcode · 00:30:22 · ? for shortcuts\n", 220, 50)
+	obs, err = drv.Observe(ctx, sid)
+	if err != nil || obs.State != StateIdle {
+		t.Fatalf("at +12s idle with blinking cursor redraws: got (%+v, %v), want idle", obs, err)
+	}
+	if !obs.LastActivityAt.Equal(turnFinishedAt) {
+		t.Fatalf("LastActivityAt = %v, want true turn finish %v", obs.LastActivityAt, turnFinishedAt)
+	}
+
+	// 5. Resizing the terminal pane while idle re-wraps lines but must not falsely flip back to working.
+	currentTime = currentTime.Add(3 * time.Second)
+	setLive(currentTime, "Posted #699\ncleanly.\n──────────\n❯  \nmcode · 00:30:25 · ? for shortcuts\n", 100, 40)
+	obs, err = drv.Observe(ctx, sid)
+	if err != nil || obs.State != StateIdle {
+		t.Fatalf("resize while idle: got (%+v, %v), want idle", obs, err)
+	}
+
+	// 6. Truly silent observations reuse cached screen state without redundant Capture RPCs.
+	countBefore := backend.captureCount(sid)
+	currentTime = currentTime.Add(5 * time.Second)
+	obs, err = drv.Observe(ctx, sid)
+	if err != nil || obs.State != StateIdle {
+		t.Fatalf("silent confirm observe: got (%+v, %v), want idle", obs, err)
+	}
+	countAfterConfirm := backend.captureCount(sid)
+	currentTime = currentTime.Add(5 * time.Second)
+	obs, err = drv.Observe(ctx, sid)
+	if err != nil || obs.State != StateIdle {
+		t.Fatalf("second silent observe: got (%+v, %v), want idle", obs, err)
+	}
+	if backend.captureCount(sid) != countAfterConfirm || countAfterConfirm > countBefore+1 {
+		t.Fatalf("expected at most 1 confirming capture while silent: before=%d after1=%d after2=%d", countBefore, countAfterConfirm, backend.captureCount(sid))
+	}
+
+	// 7. Static busy indicator ("esc to interrupt") holds StateWorking past 12s, but caps at 60s.
+	currentTime = currentTime.Add(2 * time.Second)
+	busyStart := currentTime
+	setLive(busyStart, "Running slow build...\nesc to interrupt\n", 100, 40)
+	obs, err = drv.Observe(ctx, sid)
+	if err != nil || obs.State != StateWorking {
+		t.Fatalf("static busy start: got (%+v, %v), want working", obs, err)
+	}
+	currentTime = busyStart.Add(25 * time.Second)
+	setLive(currentTime.Add(-1*time.Second), "Running slow build...\nesc to interrupt\n", 100, 40)
+	obs, err = drv.Observe(ctx, sid)
+	if err != nil || obs.State != StateWorking {
+		t.Fatalf("static busy at 25s: got (%+v, %v), want working", obs, err)
+	}
+	currentTime = busyStart.Add(60 * time.Second)
+	setLive(currentTime.Add(-1*time.Second), "Running slow build...\nesc to interrupt\n", 100, 40)
+	obs, err = drv.Observe(ctx, sid)
+	if err != nil || obs.State != StateIdle {
+		t.Fatalf("static busy capped at 60s: got (%+v, %v), want idle", obs, err)
+	}
+}
+
+func TestServiceMCodeIdleTransitionAutoWakesQueuedMentionsAndDMs(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	paths, err := storage.ResolvePaths(root, root)
+	if err != nil {
+		t.Fatalf("ResolvePaths: %v", err)
+	}
+	store, err := OpenStore(paths)
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	var mu sync.Mutex
+	now := time.Date(2026, 12, 18, 0, 35, 0, 0, time.UTC)
+	clock := func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return now
+	}
+	advance := func(d time.Duration) time.Time {
+		mu.Lock()
+		now = now.Add(d)
+		tNow := now
+		mu.Unlock()
+		return tNow
+	}
+
+	backend := newFakeSessionBackend()
+	drv := NewTerminalDriver(TerminalDriverConfig{
+		Backend:              backend,
+		IdleSilenceThreshold: 12 * time.Second,
+		MaxSubprocessSilence: 60 * time.Second,
+		PostSendGrace:        5 * time.Second,
+		PromptDir:            t.TempDir(),
+		Now:                  clock,
+	})
+	svc := NewService(ServiceOptions{
+		Store:  store,
+		Driver: drv,
+		Now:    clock,
+	})
+
+	projectDir := t.TempDir()
+	snap, err := svc.CreateSwarm(ctx, CreateSwarmRequest{
+		ID:         "sw-63020cb635af47eeb76d1025a865aa56",
+		Name:       "Roami 宣传",
+		ProjectDir: projectDir,
+		Members: []AddMemberRequest{
+			{ID: "mem-main", Name: "Main", Role: RoleMain, Executor: "mcode", StartNow: true},
+			{ID: "mem-worker", Name: "Worker", Role: RoleMember, Executor: "codex", StartNow: true},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateSwarm: %v", err)
+	}
+	mainMember := memberByName(t, snap.Members, "Main")
+	workerMember := memberByName(t, snap.Members, "Worker")
+
+	updateMainScreen := func(rawAct time.Time, screen string) {
+		backend.setState(mainMember.SessionID, sessionbackend.SessionState{
+			SessionID:      mainMember.SessionID,
+			Status:         sessionbackend.StatusAlive,
+			PID:            5001,
+			PaneProcesses:  []sessionbackend.PaneProcess{{PaneID: "p1", PID: 5001}},
+			LastActivityAt: rawAct,
+		})
+		backend.setCapture(mainMember.SessionID, sessionbackend.CaptureResult{
+			Text: screen,
+			Mode: sessionbackend.TerminalMode{Cols: 220, Rows: 50, AltScreen: true},
+		})
+	}
+
+	// Main is actively working on #699.
+	updateMainScreen(clock(), "Working on #699...\n⠙ Generating...\nesc to interrupt\n")
+	view, err := svc.GetMember(ctx, snap.Swarm.ID, mainMember.ID)
+	if err != nil || view.RuntimeState != StateWorking {
+		t.Fatalf("Main while working: got (%+v, %v), want working", view, err)
+	}
+
+	// Worker sends @Main group message (#708) and DM (#709) while Main is working -> must queue, not interrupt.
+	if _, err := svc.SendMessage(ctx, snap.Swarm.ID, SendMessageRequest{
+		AuthorMemberID: workerMember.ID,
+		Body:           "@Main 请验收 #708 推文草稿",
+	}); err != nil {
+		t.Fatalf("SendMessage @Main: %v", err)
+	}
+	if _, err := svc.SendMessage(ctx, snap.Swarm.ID, SendMessageRequest{
+		AuthorMemberID:    workerMember.ID,
+		RecipientMemberID: mainMember.ID,
+		Body:              "补充说明 #709 封面已放 artifacts/",
+	}); err != nil {
+		t.Fatalf("SendMessage DM: %v", err)
+	}
+	if got := len(backend.submitCallsFor(mainMember.SessionID)); got != 0 {
+		t.Fatalf("working Main must not be interrupted immediately, got %d submits", got)
+	}
+
+	// Main finishes #699 and sits idle at the mcode prompt, blinking cursor every 3s.
+	finishedAt := advance(4 * time.Second)
+	updateMainScreen(finishedAt, "已完成 #699 汇报。\n──────────────────\n❯ █\nmcode · ? for shortcuts\n")
+	svc.FlushInboxesOnce(ctx)
+	if got := len(backend.submitCallsFor(mainMember.SessionID)); got != 0 {
+		t.Fatalf("Main just finished turn (0s quiet), expected 0 submits yet, got %d", got)
+	}
+
+	// 3s, 6s, 9s after turn finish: cursor blinks keep LastActivityAt fresh, still within 12s silence.
+	for i := 1; i <= 3; i++ {
+		tNow := advance(3 * time.Second)
+		cursor := " "
+		if i%2 == 0 {
+			cursor = "█"
+		}
+		updateMainScreen(tNow.Add(-500*time.Millisecond), "已完成 #699 汇报。\n──────────────────\n❯ "+cursor+"\nmcode · ? for shortcuts\n")
+		svc.FlushInboxesOnce(ctx)
+		if got := len(backend.submitCallsFor(mainMember.SessionID)); got != 0 {
+			t.Fatalf("at +%ds quiet, expected 0 submits yet, got %d", i*3, got)
+		}
+	}
+
+	// +12s after turn finish: despite raw LastActivityAt being 500ms ago from cursor blink,
+	// Main transitions to StateIdle and FlushInboxesOnce automatically delivers both queued messages!
+	tIdle := advance(3 * time.Second)
+	updateMainScreen(tIdle.Add(-500*time.Millisecond), "已完成 #699 汇报。\n──────────────────\n❯ █\nmcode · ? for shortcuts\n")
+
+	beforeWake, err := svc.GetMember(ctx, snap.Swarm.ID, mainMember.ID)
+	if err != nil || beforeWake.RuntimeState != StateIdle || beforeWake.UnreadCount < 2 {
+		t.Fatalf("expected Main idle with unread>=2 before flush, got %+v err=%v", beforeWake, err)
+	}
+
+	svc.FlushInboxesOnce(ctx)
+	submits := backend.submitCallsFor(mainMember.SessionID)
+	if len(submits) != 1 {
+		t.Fatalf("expected 1 auto-wake batch delivery after idle transition, got %d", len(submits))
+	}
+	payload := submits[0].Req.Payload
+	if !strings.Contains(payload, "#708") || !strings.Contains(payload, "#709") {
+		t.Fatalf("expected both #708 and #709 in wake delivery payload, got:\n%s", payload)
+	}
+
+	// Immediately after wake delivery (within 5s post-send grace), Main is working again and next flush is a no-op.
+	advance(2 * time.Second)
+	afterWake, err := svc.GetMember(ctx, snap.Swarm.ID, mainMember.ID)
+	if err != nil || afterWake.RuntimeState != StateWorking {
+		t.Fatalf("expected Main back to working right after wake delivery, got %+v err=%v", afterWake, err)
+	}
+	svc.FlushInboxesOnce(ctx)
+	if got := len(backend.submitCallsFor(mainMember.SessionID)); got != 1 {
+		t.Fatalf("expected no duplicate delivery on subsequent flush, got %d", got)
 	}
 }

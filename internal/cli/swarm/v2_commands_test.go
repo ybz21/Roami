@@ -796,6 +796,137 @@ func TestV2AutoRoutingWithShortSwarmIDAndExplicitPrefix(t *testing.T) {
 	}
 }
 
+func TestV2DefaultRoutingWithMigrated32HexIDAndLiveSocket(t *testing.T) {
+	const migratedID = "sw-63020cb635af47eeb76d1025a865aa56"
+
+	snap := v2SnapshotFixture()
+	snap.Swarm.ID = migratedID
+	snap.Swarm.Name = "Roami 宣传"
+
+	var hitPaths []string
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		hitPaths = append(hitPaths, r.Method+" "+r.URL.Path)
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v2/swarms/"+migratedID:
+			v2Reply(w, http.StatusOK, snap)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v2/swarms/"+migratedID+"/messages":
+			v2Reply(w, http.StatusOK, V2MessagesResponse{
+				Messages: []swarmcore.Message{{ID: 708, Kind: swarmcore.MsgGroup, AuthorName: "Worker", Body: "@Main 已更新"}},
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v2/swarms/"+migratedID+"/messages":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			v2Reply(w, http.StatusCreated, swarmcore.Message{
+				ID:         710,
+				Kind:       swarmcore.MsgGroup,
+				AuthorName: "Main",
+				Body:       fmt.Sprint(body["body"]),
+			})
+		default:
+			v2ErrReply(w, http.StatusNotFound, "NOT_FOUND", r.URL.Path)
+		}
+	})
+
+	root := t.TempDir()
+	sockPath := filepath.Join(root, "run", v2DefaultSock)
+	startV2UnixServer(t, sockPath, mux)
+	rt := runtime.Runtime{HomeDir: root, DataDir: root}
+
+	// 1. Inside a Swarm v2 member terminal (ROAMI_SWARM_ID=32-hex + ROAMI_MEMBER_ID + live swarm-v2.sock, no ROAMI_SWARM_SOCK).
+	t.Setenv(envSwarmSock, "")
+	t.Setenv(envSwarmAPI, "")
+	t.Setenv(envSwarmID, migratedID)
+	t.Setenv(envMemberID, "m-main")
+
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"status"}, migratedID},
+		{[]string{"members"}, "Main"},
+		{[]string{"chat"}, "#708"},
+		{[]string{"say", "收到，开始验收"}, "#710"},
+	} {
+		out, err := runV2TestCommand(t, rt, tc.args...)
+		if err != nil || !strings.Contains(out, tc.want) {
+			t.Fatalf("member terminal %v failed: err=%v out=%s", tc.args, err, out)
+		}
+	}
+
+	// 2. Only ROAMI_SWARM_ID=32-hex set (without ROAMI_MEMBER_ID or ROAMI_SWARM_SOCK) + live swarm-v2.sock.
+	t.Setenv(envMemberID, "")
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"status"}, migratedID},
+		{[]string{"members"}, "Main"},
+		{[]string{"chat"}, "#708"},
+	} {
+		out, err := runV2TestCommand(t, rt, tc.args...)
+		if err != nil || !strings.Contains(out, tc.want) {
+			t.Fatalf("ROAMI_SWARM_ID-only %v failed: err=%v out=%s", tc.args, err, out)
+		}
+	}
+
+	// 3. External shell with live swarm-v2.sock passing the 32-hex migrated swarm ID positionally (no env vars).
+	t.Setenv(envSwarmID, "")
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"status", migratedID}, migratedID},
+		{[]string{"members", migratedID}, "Main"},
+		{[]string{"chat", migratedID}, "#708"},
+		{[]string{"say", migratedID, "外部同步消息"}, "#710"},
+	} {
+		out, err := runV2TestCommand(t, rt, tc.args...)
+		if err != nil || !strings.Contains(out, tc.want) {
+			t.Fatalf("external positional %v failed: err=%v out=%s", tc.args, err, out)
+		}
+	}
+
+	// 4. Legacy v1-only flags and v1-only member subcommands stay on v1 even with a live swarm-v2.sock.
+	for _, v1Args := range [][]string{
+		{"status", migratedID, "--follow"},
+		{"chat", migratedID, "--follow"},
+		{"say", migratedID, "legacy", "--key", "k1"},
+		{"member", "register", migratedID, "api"},
+		{"member", "inspect", migratedID, "m1"},
+	} {
+		if shouldRouteV2(rt, v1Args) {
+			t.Fatalf("expected v1 routing for %v", v1Args)
+		}
+	}
+
+	// 5. A stale/dead swarm-v2.sock file must not hijack routing when no server is listening.
+	staleRoot := t.TempDir()
+	staleSock := filepath.Join(staleRoot, "run", v2DefaultSock)
+	if err := os.MkdirAll(filepath.Dir(staleSock), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("unix", staleSock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if uln, ok := ln.(*net.UnixListener); ok {
+		uln.SetUnlinkOnClose(false)
+	}
+	_ = ln.Close()
+	if _, err := os.Stat(staleSock); err != nil {
+		t.Fatalf("expected stale socket file to remain on disk: %v", err)
+	}
+	staleRT := runtime.Runtime{HomeDir: staleRoot, DataDir: staleRoot}
+	if shouldRouteV2(staleRT, []string{"status", migratedID}) {
+		t.Fatal("stale dead swarm-v2.sock should not route to v2")
+	}
+
+	if len(hitPaths) < 11 {
+		t.Fatalf("expected >=11 v2 API hits, got %d (%v)", len(hitPaths), hitPaths)
+	}
+}
+
 func TestV2HelpAndValidationDoNotTouchNetwork(t *testing.T) {
 	t.Setenv(envSwarmSock, "/nonexistent/swarm-v2.sock")
 	t.Setenv(envSwarmAPI, "")

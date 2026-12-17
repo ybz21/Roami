@@ -3,6 +3,7 @@ package swarm
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -40,7 +41,30 @@ var (
 
 	sessionIDSanitizer = regexp.MustCompile(`[^A-Za-z0-9_-]+`)
 	shellWordSafe      = regexp.MustCompile(`^[A-Za-z0-9_./:+,=@%-]+$`)
+
+	screenANSIRe      = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)`)
+	screenCtrlRe      = regexp.MustCompile(`[\x00-\x08\x0b-\x1f\x7f]`)
+	screenLeadFrameRe = regexp.MustCompile(`^[\s│┃|╎┆┊╭╰├╞┝─━═]+`)
+	screenTailFrameRe = regexp.MustCompile(`[\s│┃|╎┆┊╮╯┤╡┥─━═]+$`)
+	// Standalone software cursor glyphs toggled by interactive TUI prompts (e.g. "❯ █" <-> "❯  ").
+	screenCursorGlyphRe = regexp.MustCompile(`(^|[\s❯>›»])([█▉▊▋▌▍▎▏▮▯])($|\s)`)
+	// Wall-clock HH:MM:SS timestamps in idle bottom status bars.
+	screenStatusClockRe = regexp.MustCompile(`\b(?:[01]?\d|2[0-3]):[0-5]\d:[0-5]\d\b`)
+	// Active turn indicators in the bottom TUI lines (aligned with internal/api/sessions/waiting.go).
+	screenBusyIndicatorRe = regexp.MustCompile(`(?i)\besc\s+(?:again\s+)?to\s+interrupt\b|\S…\s*\([^)\n]*(?:\d+s|thinking)|^[⠁-⣿]\s+(?:Working|Thinking|Running|Generating|Executing)\b|^[⬝■]{3,}\s+esc\s+(?:again\s+)?to\s+interrupt(?:\s|$)`)
 )
+
+const screenCaptureLines = 60
+
+type screenActivityState struct {
+	hash              [sha256.Size]byte
+	cols              uint16
+	rows              uint16
+	lastChangedAt     time.Time
+	lastObservedRawAt time.Time
+	lastCapturedAt    time.Time
+	busy              bool
+}
 
 // SupportedExecutors returns the ordered list of framework kinds accepted by TerminalDriver.
 func SupportedExecutors() []string {
@@ -93,6 +117,7 @@ type TerminalDriver struct {
 	mu              sync.Mutex
 	lastSendAt      map[string]time.Time
 	firstObservedAt map[string]time.Time
+	screenActivity  map[string]screenActivityState
 	promptFiles     map[string]string
 	nativeSessions  map[string]bool
 }
@@ -140,6 +165,7 @@ func NewTerminalDriver(cfg TerminalDriverConfig) *TerminalDriver {
 		now:                  clock,
 		lastSendAt:           make(map[string]time.Time),
 		firstObservedAt:      make(map[string]time.Time),
+		screenActivity:       make(map[string]screenActivityState),
 		promptFiles:          make(map[string]string),
 		nativeSessions:       make(map[string]bool),
 	}
@@ -282,12 +308,14 @@ func (d *TerminalDriver) SendText(ctx context.Context, sessionID, requestID, tex
 	}
 	d.mu.Lock()
 	d.lastSendAt[sessionID] = d.now()
+	delete(d.screenActivity, sessionID)
 	d.mu.Unlock()
 	return nil
 }
 
-// Observe determines lightweight offline/idle/working state solely from roami-term liveness,
-// activity timestamps, Waiting flags, and PaneProcesses.
+// Observe determines lightweight offline/idle/working state from roami-term liveness,
+// Waiting flags, PaneProcesses, and screen-content stability (so periodic TUI redraws
+// or blinking cursors never pin an idle agent in working).
 func (d *TerminalDriver) Observe(ctx context.Context, sessionID string) (RuntimeObservation, error) {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
@@ -314,12 +342,14 @@ func (d *TerminalDriver) Observe(ctx context.Context, sessionID string) (Runtime
 		ExitCode:       st.ExitCode,
 	}
 	if st.Status != sessionbackend.StatusAlive {
+		d.clearScreenActivity(sessionID)
 		obs.State = StateOffline
 		return obs, nil
 	}
 
 	now := d.now()
-	if lastSent, ok := d.getLastSendAt(sessionID); ok && !lastSent.IsZero() && now.Sub(lastSent) < d.postSendGrace {
+	lastSent, hasLastSent := d.getLastSendAt(sessionID)
+	if hasLastSent && !lastSent.IsZero() && now.Sub(lastSent) < d.postSendGrace {
 		obs.State = StateWorking
 		return obs, nil
 	}
@@ -340,12 +370,17 @@ func (d *TerminalDriver) Observe(ctx context.Context, sessionID string) (Runtime
 		d.clearFirstObserved(sessionID)
 	}
 
-	silence := now.Sub(activityAt)
+	effectiveAt, screenBusy, hasScreen := d.observeScreenActivity(ctx, sessionID, activityAt, lastSent, now)
+	if hasScreen {
+		obs.LastActivityAt = effectiveAt
+	}
+
+	silence := now.Sub(effectiveAt)
 	if silence >= d.maxSubprocessSilence {
 		obs.State = StateIdle
 		return obs, nil
 	}
-	if silence >= d.idleSilenceThreshold && !hasActiveSubprocess(st) {
+	if silence >= d.idleSilenceThreshold && !hasActiveSubprocess(st) && !screenBusy {
 		obs.State = StateIdle
 		return obs, nil
 	}
@@ -439,10 +474,141 @@ func (d *TerminalDriver) clearFirstObserved(sessionID string) {
 	d.mu.Unlock()
 }
 
+func (d *TerminalDriver) clearScreenActivity(sessionID string) {
+	d.mu.Lock()
+	delete(d.screenActivity, sessionID)
+	d.mu.Unlock()
+}
+
+func (d *TerminalDriver) observeScreenActivity(
+	ctx context.Context,
+	sessionID string,
+	rawActivityAt, lastSent, now time.Time,
+) (time.Time, bool, bool) {
+	d.mu.Lock()
+	prev, seen := d.screenActivity[sessionID]
+	d.mu.Unlock()
+
+	if seen && !rawActivityAt.After(prev.lastObservedRawAt) && rawActivityAt.Before(prev.lastCapturedAt) {
+		return prev.lastChangedAt, prev.busy, true
+	}
+
+	capRes, err := d.backend.Capture(ctx, sessionbackend.Target{SessionID: sessionID}, sessionbackend.CaptureOpts{
+		Lines: screenCaptureLines,
+	})
+	if err != nil {
+		if seen {
+			return prev.lastChangedAt, prev.busy, true
+		}
+		return rawActivityAt, false, false
+	}
+	if strings.TrimSpace(capRes.Text) == "" && capRes.Mode.Cols == 0 && capRes.Mode.Rows == 0 {
+		if seen {
+			return prev.lastChangedAt, prev.busy, true
+		}
+		return rawActivityAt, false, false
+	}
+
+	busy := screenShowsBusy(capRes.Text)
+	hash := screenContentHash(capRes.Text, busy)
+	next := screenActivityState{
+		hash:              hash,
+		cols:              capRes.Mode.Cols,
+		rows:              capRes.Mode.Rows,
+		lastObservedRawAt: rawActivityAt,
+		lastCapturedAt:    now,
+		busy:              busy,
+	}
+
+	if !seen {
+		baseAt := rawActivityAt
+		if baseAt.After(now) {
+			baseAt = now
+		}
+		if !lastSent.IsZero() && baseAt.Before(lastSent) {
+			baseAt = lastSent
+		}
+		next.lastChangedAt = baseAt
+	} else {
+		next.lastChangedAt = prev.lastChangedAt
+		geometryChanged := (capRes.Mode.Cols > 0 || capRes.Mode.Rows > 0) &&
+			(prev.cols > 0 || prev.rows > 0) &&
+			(capRes.Mode.Cols != prev.cols || capRes.Mode.Rows != prev.rows)
+		if hash != prev.hash && (!geometryChanged || busy) {
+			changedAt := rawActivityAt
+			if changedAt.IsZero() || changedAt.After(now) {
+				changedAt = now
+			}
+			if changedAt.Before(prev.lastChangedAt) {
+				changedAt = now
+			}
+			next.lastChangedAt = changedAt
+		}
+	}
+
+	d.mu.Lock()
+	if curSend, ok := d.lastSendAt[sessionID]; ok && curSend.After(lastSent) {
+		// A newer SendText completed while Capture was in flight; discard the stale pre-send snapshot.
+		d.mu.Unlock()
+		return curSend, false, true
+	}
+	d.screenActivity[sessionID] = next
+	d.mu.Unlock()
+	return next.lastChangedAt, next.busy, true
+}
+
+func screenCleanLine(line string) string {
+	s := screenCtrlRe.ReplaceAllString(screenANSIRe.ReplaceAllString(line, ""), "")
+	s = screenLeadFrameRe.ReplaceAllString(s, "")
+	s = screenTailFrameRe.ReplaceAllString(s, "")
+	return strings.TrimSpace(s)
+}
+
+func screenShowsBusy(capture string) bool {
+	lines := strings.Split(strings.ReplaceAll(capture, "\r", ""), "\n")
+	checked := 0
+	for i := len(lines) - 1; i >= 0 && checked < 12; i-- {
+		clean := screenCleanLine(lines[i])
+		if clean == "" {
+			continue
+		}
+		checked++
+		if screenBusyIndicatorRe.MatchString(clean) {
+			return true
+		}
+	}
+	return false
+}
+
+func screenContentHash(capture string, busy bool) [sha256.Size]byte {
+	plain := screenCtrlRe.ReplaceAllString(screenANSIRe.ReplaceAllString(strings.ReplaceAll(capture, "\r", ""), ""), "")
+	rawLines := strings.Split(plain, "\n")
+	lines := make([]string, 0, len(rawLines))
+	for _, raw := range rawLines {
+		cleaned := screenCursorGlyphRe.ReplaceAllString(raw, "$1 $3")
+		fields := strings.Fields(cleaned)
+		if len(fields) == 0 {
+			continue
+		}
+		lines = append(lines, strings.Join(fields, " "))
+	}
+	if !busy && len(lines) > 0 {
+		start := len(lines) - 3
+		if start < 0 {
+			start = 0
+		}
+		for i := start; i < len(lines); i++ {
+			lines[i] = screenStatusClockRe.ReplaceAllString(lines[i], "00:00:00")
+		}
+	}
+	return sha256.Sum256([]byte(strings.Join(lines, "\n")))
+}
+
 func (d *TerminalDriver) forgetSession(sessionID string) bool {
 	d.mu.Lock()
 	delete(d.lastSendAt, sessionID)
 	delete(d.firstObservedAt, sessionID)
+	delete(d.screenActivity, sessionID)
 	promptFile := d.promptFiles[sessionID]
 	delete(d.promptFiles, sessionID)
 	isNative := d.nativeSessions[sessionID]
