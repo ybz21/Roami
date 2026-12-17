@@ -476,7 +476,7 @@ func TestMergedDetection(t *testing.T) {
 		t.Fatalf("S3 want remoteGone after remote branch deleted, got %+v", w)
 	}
 
-	// ── S2 补丁等价（squash）：远端 main 上是同补丁的新提交 ──
+	// ── S2 补丁等价（squash）：列表不跑重型 cherry，显式单 worktree 预检准确识别并写入 OID 缓存 ──
 	wb, err := s.Create(ctx, CreateReq{Dir: repo, Branch: "roam/feat-b", Base: "main", Remote: "origin"})
 	if err != nil {
 		t.Fatal(err)
@@ -489,17 +489,30 @@ func TestMergedDetection(t *testing.T) {
 	if _, err := s.Sync(ctx, repo); err != nil {
 		t.Fatal(err)
 	}
-	w = find(wb.Path)
+	if listed := find(wb.Path); listed.MergedInto != "" {
+		t.Fatalf("list should stay lightweight and skip squash detection, got %+v", listed)
+	}
+	w, err = s.ClosePreflight(ctx, wb.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if w.MergedInto != "origin/main" || w.MergedKind != "squash" {
-		t.Fatalf("S2 want merged squash, got %+v", w)
+		t.Fatalf("S2 want merged squash via ClosePreflight, got %+v", w)
 	}
 	if w.AheadUnique != 0 {
 		t.Fatalf("S2 want aheadUnique=0, got %d", w.AheadUnique)
 	}
+	// Cached OID proof lets subsequent lightweight list reads display merged state without heavy commands.
+	if listed := find(wb.Path); listed.MergedInto != "origin/main" || listed.MergedKind != "squash" {
+		t.Fatalf("list should surface cached OID merge proof, got %+v", listed)
+	}
 
 	// ── 未合并的真领先：分支再长一个新提交 → 翻回未合并，aheadUnique=1 ──
 	commitFile(t, wb.Path, "b2.txt", "b2\n", "feat b followup")
-	w = find(wb.Path)
+	w, err = s.ClosePreflight(ctx, wb.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if w.MergedInto != "" {
 		t.Fatalf("followup commit must flip back to unmerged, got %+v", w)
 	}

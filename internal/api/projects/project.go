@@ -70,7 +70,10 @@ type projectSummary struct {
 
 // memWarnPercent 内存占到上限这个比例才值得在项目卡/详情页占一个位置。
 // 与看门狗发预警的阈值同源——两处说的是同一件事，不该各有各的数。
-const memWarnPercent = 60
+const (
+	memWarnPercent      = 60
+	coldProjectCacheTTL = 2 * time.Minute
+)
 
 // noteworthyMem 没到警示线就返回 nil：平时安静，涨起来才跳出来。
 func noteworthyMem(m *sessions.MemoryState) *sessions.MemoryState {
@@ -289,6 +292,18 @@ func (a *Handler) readProjects(ctx context.Context, sessionProject string, gener
 	}
 
 	entries := a.Projects.Entries()
+	activeRepos := make(map[string]bool, len(ann))
+	for _, an := range ann {
+		if an != nil && an.Primary != nil && an.Primary.Repo != "" {
+			activeRepos[filepath.Clean(an.Primary.Repo)] = true
+		}
+	}
+	projectCacheTTL := func(key string, e project.Entry) time.Duration {
+		if e.ArchivedAt != 0 && !e.Pinned && key != sessionProject && !activeRepos[filepath.Clean(e.Dir)] {
+			return coldProjectCacheTTL
+		}
+		return 0
+	}
 	// 各项目的 worktree 状态互不依赖，串行按项目排会把这一个接口压到 10s（本机 17 个
 	// 仓库，最慢的一个 2.8s）。预取并发上限 4：与 List 内部一致，再高只是 git 锁互等。
 	type wtResult struct {
@@ -304,14 +319,14 @@ func (a *Handler) readProjects(ctx context.Context, sessionProject string, gener
 	var wtWG sync.WaitGroup
 	wtSem := make(chan struct{}, 4)
 preload:
-	for _, e := range entries {
+	for key, e := range entries {
 		select {
 		case wtSem <- struct{}{}:
 		case <-inventoryCtx.Done():
 			break preload
 		}
 		wtWG.Add(1)
-		go func(dir string) {
+		go func(dir string, maxAge time.Duration) {
 			defer wtWG.Done()
 			defer func() { <-wtSem }()
 			wait := a.repoWaitTimeout
@@ -322,19 +337,19 @@ preload:
 			defer cancel()
 			var result wtResult
 			if _, result.err = os.Stat(dir); result.err == nil {
-				result.repo, result.list, result.err = a.WT.ListWithRepo(repoCtx, dir)
+				result.repo, result.list, result.err = a.WT.ListWithRepoTTL(repoCtx, dir, maxAge)
 			}
 			wtMu.Lock()
 			wtResults[dir] = result
 			wtMu.Unlock()
-		}(e.Dir)
+		}(e.Dir, projectCacheTTL(key, e))
 	}
 	wtWG.Wait()
 
 	for key, e := range entries {
 		pre, ok := wtResults[e.Dir]
 		if !ok {
-			pre.repo, pre.list, pre.err = a.WT.ListWithRepo(inventoryCtx, e.Dir)
+			pre.repo, pre.list, pre.err = a.WT.ListWithRepoTTL(inventoryCtx, e.Dir, projectCacheTTL(key, e))
 		}
 		if os.IsNotExist(pre.err) {
 			if membershipKnown {

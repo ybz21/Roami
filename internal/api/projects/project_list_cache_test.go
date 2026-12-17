@@ -275,3 +275,38 @@ func TestProjectListSWRKeepsSnapshotOnSessionFailure(t *testing.T) {
 	})
 	t.Log("session failure preserved the whole snapshot; the next attempt published the recovered session")
 }
+
+func TestProjectListThrottlesArchivedColdRepoRescan(t *testing.T) {
+	a, router, repo, key := projectListFixture(t)
+	a.Projects.SetArchived(key, time.Now().Add(-24*time.Hour).Unix())
+	dir := projectGitFixture(t, repo, `
+if [ "$2" = "$ROAMI_FIXTURE_REPO" ] && [ "$5" = worktree ] && [ "$6" = list ]; then
+	printf 'list\n' >> "$ROAMI_FIXTURE_DIR/list.log"
+fi`)
+	logPath := filepath.Join(dir, "list.log")
+
+	// First read warms the worktree cache.
+	if w := projectRead(t, router, "/projects"); w.Code != http.StatusOK {
+		t.Fatalf("first read: %d %s", w.Code, w.Body)
+	}
+	count := func() int {
+		b, err := os.ReadFile(logPath)
+		if err != nil {
+			return 0
+		}
+		return strings.Count(string(b), "list\n")
+	}
+	before := count()
+	if before == 0 {
+		t.Fatal("expected initial worktree list scan")
+	}
+
+	// Expire /projects SWR cache and refresh again: archived cold repo must reuse its cached worktree inventory
+	// instead of spawning another worktree list + status scan immediately.
+	expireProjectList(a)
+	projectRead(t, router, "/projects")
+	projectRefreshDone(t, a)
+	if after := count(); after != before {
+		t.Fatalf("archived cold project was rescanned on /projects refresh: before=%d after=%d", before, after)
+	}
+}

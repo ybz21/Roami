@@ -30,7 +30,7 @@ type Worktree = {
   external: boolean; adopted?: boolean; dirty: number; untracked: number
   committedAhead: number; behind: number; lastCommitAt: number
   locked: boolean; prunable: boolean; sessions: WtSession[] | null
-  statusUnavailable?: boolean; mergedInto?: string
+  statusUnavailable?: boolean; mergedInto?: string; mergedKind?: string
 }
 type WorktreeGroup = { repo: string; worktrees: Worktree[] }
 
@@ -147,6 +147,32 @@ function WorktreePanelContents({ open, onClose, openTerm, initialDir, node, embe
     setBusy((m) => ({ ...m, [path]: true }))
     try { await fn() } finally { setBusy((m) => ({ ...m, [path]: false })) }
   }
+
+  const doCheckMerged = (wt: Worktree) => withBusy(wt.path, async () => {
+    if (!canRemoveHere()) return
+    try {
+      const r = await api('POST', '/git/worktree/check-merged', { path: wt.path })
+      if (!canRemoveHere()) return
+      const verified = r?.data
+      if (verified?.path === wt.path) {
+        setSnapshot(current => current?.dir === requestDir ? {
+          ...current,
+          groups: current.groups.map(group => ({
+            ...group,
+            worktrees: group.worktrees.map(item => item.path === wt.path ? { ...item, ...verified } : item),
+          })),
+        } : current)
+      }
+      if (verified?.mergedInto) {
+        message.success(t('project.mergedInto', { target: verified.mergedInto }))
+      } else {
+        message.info(t('worktree.checkMergedNotMerged'))
+      }
+      reload()
+    } catch {
+      if (canRemoveHere()) message.error(t('worktree.checkMergedFailed'))
+    }
+  })
 
   // 删除执行：默认 -d 删分支；409 分流兜底（占用/分支未合并——脏保护通常已被预检确认拦掉）。
   // 收养来的分支（开工时选的「已有分支」）例外：工作区是我们建的，分支不是，默认留着。
@@ -368,6 +394,7 @@ function WorktreePanelContents({ open, onClose, openTerm, initialDir, node, embe
     if (wt.isMain) return null
     const hasStatus = worktreeChangeCount(wt) !== null
     const canMerge = !wt.mergedInto && !wt.external && !wt.prunable && !wt.locked && hasStatus && !!wt.base
+    const canCheckMerged = canMerge && wt.committedAhead > 0
     const canCompare = !wt.prunable && !!wt.base && (!wt.branch?.startsWith('_') || !!wt.mergedInto)
     const canCleanup = !!repoDir && canCleanupMergedWorktree(wt)
     const canDelete = !canCleanup && (!wt.sessions?.length || wt.external) && !wt.prunable && !wt.locked && hasStatus
@@ -377,6 +404,7 @@ function WorktreePanelContents({ open, onClose, openTerm, initialDir, node, embe
       onClick={() => confirmMergedCleanup([wt])}>{t('project.cleanup')}</button>
     if (!wide) {
       const items: any[] = []
+      if (canCheckMerged) items.push({ key: 'checkMerged', label: t('worktree.checkMerged') })
       if (canMerge) {
         items.push({ key: 'squash', label: t('worktree.mergeInto', { base: wt.base }) + ' · squash' })
         items.push({ key: 'merge', label: t('worktree.strategyMerge') })
@@ -392,6 +420,7 @@ function WorktreePanelContents({ open, onClose, openTerm, initialDir, node, embe
             items,
             onClick: ({ key }) => {
               if (key === 'del') beginRemove(wt)
+              else if (key === 'checkMerged') void doCheckMerged(wt)
               else doMerge(wt, key as any)
             },
           }}>
@@ -405,6 +434,9 @@ function WorktreePanelContents({ open, onClose, openTerm, initialDir, node, embe
         {cleanup}
         {!wt.prunable && <button type="button" className="tt-act" disabled={!!busy[wt.path]} onClick={() => doEnter(wt)}>{enterLabel}</button>}
         {compare}
+        {canCheckMerged && <button type="button" className="tt-act" disabled={!!busy[wt.path]} onClick={() => void doCheckMerged(wt)}>
+          {t('worktree.checkMerged')}
+        </button>}
         {canMerge && (
           <Dropdown.Button size="small" loading={!!busy[wt.path]}
             onClick={() => doMerge(wt, 'squash')}
