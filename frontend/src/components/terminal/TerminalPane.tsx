@@ -29,6 +29,7 @@ import MobileSubPage from '../MobileSubPage'
 import { PaneCloseConfirm, type PaneCloseTarget } from './PaneCloseConfirm'
 import { TabContextMenu } from './TabContextMenu'
 import SessionContentTabs from './SessionContentTabs'
+import { useTabStripScroll } from './use-tab-strip-scroll'
 import { taskKeyOf } from '../sessions/task-key'
 import Term, { type TermHandle, type TermStatus } from './Terminal'
 import NativeSplitWorkspace, { type NativeSplitWorkspaceHandle } from './NativeSplitWorkspace'
@@ -448,52 +449,19 @@ export default function TerminalPane(props: {
   const openFileFromChat = useCallback((path: string, line?: number) => openFileRef.current(path, line), [])
 
 
-  // 标签溢出时两侧给渐隐，提示"这边还有"（14 §7.1）。滚动条本身是隐藏的，
-  // 没有这个提示，窄栏下多出来的标签等于不存在。
-  const tabScrollRef = useRef<HTMLDivElement | null>(null)
-  const [fadeL, setFadeL] = useState(false)
-  const [fadeR, setFadeR] = useState(false)
-  const syncFade = useCallback(() => {
-    const el = tabScrollRef.current
-    if (!el) return
-    setFadeL(el.scrollLeft > 2)
-    setFadeR(el.scrollLeft + el.clientWidth < el.scrollWidth - 2)
-  }, [])
-  useEffect(() => {
-    syncFade()
-    const el = tabScrollRef.current
-    if (!el || typeof ResizeObserver === 'undefined') return
-    const ro = new ResizeObserver(syncFade)
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [syncFade, terms.length])
-  // 两端的翻页钮：一下翻八成可视宽（留两成重叠，翻完还认得出刚才看到哪儿了）。
-  // 渐隐只是「这边还有」的暗示，鼠标用户没有横向滚轮时照样够不着——这两枚是能点的那一版。
-  const scrollTabs = (dir: 1 | -1) => {
-    const el = tabScrollRef.current
-    if (!el) return
-    el.scrollBy({ left: dir * Math.max(160, Math.round(el.clientWidth * 0.8)), behavior: 'smooth' })
-  }
-
-  // 标签条是单行横向滑动（见 index.css .tt-tabs）：窄栏/手机上会话一多，当前标签会滑出视口，
-  // 切换后把它带回来——而且是带回**正中间**：贴在条边上的话，左右还有什么邻居全看不见，
-  // 居中之后两边各露一截，接着往哪边翻一目了然。
-  //
-  // 只动标签条自己的 scrollLeft，不用 Element.scrollIntoView：它会连着滚外层祖先
-  //（overflow:hidden 的祖先照滚，只是没有滚动条能看出来），于是页头被顶出可视区——
-  // 文件页那个被裁掉半截的「文件管理」标题就是这么来的。FileWorkspace 早先踩过同一个坑，
-  // 那边的注释还在。
   const activeTabRef = useRef<HTMLSpanElement | null>(null)
-  // 文件标签激活时 active（会话）不变，也得滚：否则点开的文件标签在条外，人不知道开在哪了
-  useEffect(() => {
-    const strip = tabScrollRef.current
-    const el = activeTabRef.current
-    if (!strip || !el) return
-    const sr = strip.getBoundingClientRect(), er = el.getBoundingClientRect()
-    const delta = (er.left + er.width / 2) - (sr.left + sr.width / 2) // 标签中心 → 条中心
-    const next = Math.max(0, Math.min(strip.scrollWidth - strip.clientWidth, strip.scrollLeft + delta))
-    if (Math.abs(next - strip.scrollLeft) > 1) strip.scrollTo({ left: next, behavior: 'smooth' })
-  }, [active, activeFile, activePage, tabBarHost])
+  const {
+    ref: tabScrollRef,
+    fadeL,
+    fadeR,
+    syncFade,
+    scrollTabs,
+    onWheel: onTabWheel,
+  } = useTabStripScroll({
+    activeKey: `${activePage || ''}:${activeFile || ''}:${active || ''}`,
+    activeRef: activeTabRef,
+    syncKey: `${terms.length}:${pageTabs?.length || 0}:${ungroupedFiles.length}:${tabBarHost ? 1 : 0}`,
+  })
 
   // 标签拖拽排序（14 §7.1）：dragTab / dropAt 只用来画反馈（半透明 + 插入线），
   // 落点判定全部走事件本身，见下面两个 helper。
@@ -874,15 +842,49 @@ export default function TerminalPane(props: {
     </TabContextMenu>
   }
   const changeFileMode = (mode: FileTabMode) => onFileMode?.(curFile, mode)
+  const contentSessionKindLabel = contentSession
+    ? t(nativeIdOf(contentSession) || agentKinds[contentSession] || claudeMap[contentSession]?.running || codexMap[contentSession]?.running || openCodeMap[contentSession]?.running
+      ? 'tabs.conversation' : 'tabs.session')
+    : ''
   const contentTabs = contentSession && contentFiles.length > 0 && (
     <SessionContentTabs name={sessionLabel(contentSession) || contentSession} selected={curFile}
+      count={contentFiles.length + 1}
+      overflowMenu={{
+        selectedKeys: [curFile ? 'file:' + curFile : 'session:' + contentSession],
+        items: [
+          {
+            key: 'session:' + contentSession,
+            icon: agentMarks(contentSession, <RoamiLogo />),
+            label: contentSessionKindLabel,
+            onClick: () => setActive(contentSession),
+          },
+          {
+            type: 'group' as const,
+            key: 'g-content-file',
+            label: t('tabs.allFiles'),
+            children: contentFiles.map((f) => {
+              const nm = fileName(f.path)
+              const duplicate = contentFiles.some(other => other.path !== f.path && fileName(other.path) === nm)
+              return {
+                key: 'file:' + f.path,
+                icon: <FileTypeIcon name={nm} />,
+                label: <span className="tt-tabmenu-row" title={f.path}>
+                  <span className="nm">{nm}{duplicate && <span className="tt-file-tab-directory"> {f.path.slice(0, -(nm.length + 1))}</span>}</span>
+                  <button type="button" className="tt-x" aria-label={t('tabs.closeFile', { name: duplicate ? f.path : nm })} title={t('tabs.closeFile', { name: nm })}
+                    onClick={(e) => { e.stopPropagation(); closeFile(f.path) }}>{TI.close}</button>
+                </span>,
+                onClick: () => onFileTab?.(f.path, contentSession),
+              }
+            }),
+          },
+        ],
+      }}
       actions={currentFile && <FileModeButtons path={curFile} mode={currentFile.mode} onMode={changeFileMode} />}>
       <span className={`tt-tab tt-tab-page tt-content-session${curFile ? '' : ' on'}`}>
         <button type="button" className="tt-tab-page-open" aria-current={curFile ? undefined : 'page'}
           onClick={() => setActive(contentSession)}>
           {agentMarks(contentSession, <RoamiLogo />)}
-          {t(nativeIdOf(contentSession) || agentKinds[contentSession] || claudeMap[contentSession]?.running || codexMap[contentSession]?.running || openCodeMap[contentSession]?.running
-            ? 'tabs.conversation' : 'tabs.session')}
+          {contentSessionKindLabel}
         </button>
       </span>
       {contentFiles.map(file => renderFileTab(file, file.path === curFile, contentSession))}
@@ -904,13 +906,7 @@ export default function TerminalPane(props: {
           onClick={() => scrollTabs(-1)}><ChevronLeft size={15} /></button>
       )}
       <div className="tt-tabs" ref={tabScrollRef} data-l={fadeL ? '1' : undefined} data-r={fadeR ? '1' : undefined}
-        onScroll={syncFade}
-        // 竖滚轮横移：标签条只有一行，鼠标滚轮在它上面本来什么也不做
-        onWheel={(e) => {
-          const el = tabScrollRef.current
-          if (!el || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return
-          el.scrollLeft += e.deltaY
-        }}>
+        onScroll={syncFade} onWheel={onTabWheel}>
         {(pageTabs || []).map((page) => (
           <TabContextMenu key={'page:' + page.key}
             menu={tabMenu(`page:${page.key}`, () => onClosePage?.(page.key))}>

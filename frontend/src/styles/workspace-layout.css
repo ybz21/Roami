@@ -238,7 +238,7 @@ html[data-pointer="coarse"] .tt-tree .tt-tree-row { min-height: var(--tap); }
 .tt-pathbar-empty { height: 100%; display: grid; place-items: center; color: var(--text-dimmer); font-size: var(--fs-sm); padding: var(--sp-4); text-align: center; }
 
 /* ── 标签条右端「新建 ▾」与任务空态（22 设计 §3.3）── */
-.tt-tabs-end { display: flex; align-items: center; gap: var(--sp-1); flex: 0 0 auto; padding: 0 6px; border-left: 1px solid var(--border-subtle); }
+.tt-tabs-end { display: flex; align-items: center; gap: var(--sp-1); flex: 0 0 auto; height: 100%; padding: 0 var(--sp-2); border-left: 1px solid var(--border-subtle); }
 .tt-solo-shell {
   position: fixed; inset: 0; display: flex; flex-direction: column;
   overflow: hidden; background: var(--bg-base);
