@@ -90,10 +90,11 @@ type TerminalDriver struct {
 	promptDir            string
 	now                  func() time.Time
 
-	mu             sync.Mutex
-	lastSendAt     map[string]time.Time
-	promptFiles    map[string]string
-	nativeSessions map[string]bool
+	mu              sync.Mutex
+	lastSendAt      map[string]time.Time
+	firstObservedAt map[string]time.Time
+	promptFiles     map[string]string
+	nativeSessions  map[string]bool
 }
 
 // NewTerminalDriver constructs a TerminalDriver with safe production defaults.
@@ -138,6 +139,7 @@ func NewTerminalDriver(cfg TerminalDriverConfig) *TerminalDriver {
 		promptDir:            promptDir,
 		now:                  clock,
 		lastSendAt:           make(map[string]time.Time),
+		firstObservedAt:      make(map[string]time.Time),
 		promptFiles:          make(map[string]string),
 		nativeSessions:       make(map[string]bool),
 	}
@@ -332,8 +334,10 @@ func (d *TerminalDriver) Observe(ctx context.Context, sessionID string) (Runtime
 		activityAt = st.CreatedAt
 	}
 	if activityAt.IsZero() {
-		obs.State = StateWorking
-		return obs, nil
+		// Fall back to local first-observation time so zero timestamps never pin a session in working forever.
+		activityAt = d.firstObservedOrRecord(sessionID, now)
+	} else {
+		d.clearFirstObserved(sessionID)
 	}
 
 	silence := now.Sub(activityAt)
@@ -352,23 +356,29 @@ func (d *TerminalDriver) Observe(ctx context.Context, sessionID string) (Runtime
 
 // Stop closes the underlying roami-term session without requiring stop proofs.
 // Already-missing sessions are treated as successfully stopped.
+// Temporary prompt files are removed only after Close completes.
 func (d *TerminalDriver) Stop(ctx context.Context, sessionID string) error {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
 		return nil
 	}
-	isNative := d.forgetSession(sessionID)
-	if isNative && d.nativeDriver != nil {
-		return d.nativeDriver.Stop(ctx, sessionID)
+	if d.isNativeSession(sessionID) && d.nativeDriver != nil {
+		err := d.nativeDriver.Stop(ctx, sessionID)
+		if err == nil {
+			d.forgetSession(sessionID)
+		}
+		return err
 	}
 	if d.backend == nil {
+		d.forgetSession(sessionID)
 		return nil
 	}
 	err := d.backend.Close(ctx, sessionID)
-	if errors.Is(err, sessionbackend.ErrSessionNotFound) {
-		return nil
+	if err != nil && !errors.Is(err, sessionbackend.ErrSessionNotFound) {
+		return err
 	}
-	return err
+	d.forgetSession(sessionID)
+	return nil
 }
 
 func (d *TerminalDriver) syncGateway(ctx context.Context, executor, model string) (string, error) {
@@ -416,9 +426,26 @@ func (d *TerminalDriver) getLastSendAt(sessionID string) (time.Time, bool) {
 	return t, ok
 }
 
+func (d *TerminalDriver) firstObservedOrRecord(sessionID string, now time.Time) time.Time {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if existing, ok := d.firstObservedAt[sessionID]; ok && !existing.IsZero() {
+		return existing
+	}
+	d.firstObservedAt[sessionID] = now
+	return now
+}
+
+func (d *TerminalDriver) clearFirstObserved(sessionID string) {
+	d.mu.Lock()
+	delete(d.firstObservedAt, sessionID)
+	d.mu.Unlock()
+}
+
 func (d *TerminalDriver) forgetSession(sessionID string) bool {
 	d.mu.Lock()
 	delete(d.lastSendAt, sessionID)
+	delete(d.firstObservedAt, sessionID)
 	promptFile := d.promptFiles[sessionID]
 	delete(d.promptFiles, sessionID)
 	isNative := d.nativeSessions[sessionID]
@@ -451,6 +478,12 @@ func applyResolvedBinary(ac *spawn.AgentConfig) {
 
 func buildInteractiveLaunchCommand(ac spawn.AgentConfig, promptFile string) string {
 	if cmd := ac.InteractiveFromPromptFile(promptFile); cmd != "" {
+		if ac.Kind == "pi" {
+			suffix := ` "$(cat ` + posixSingleQuote(promptFile) + `)"`
+			if base, ok := strings.CutSuffix(cmd, suffix); ok {
+				return base + " --" + suffix
+			}
+		}
 		return cmd
 	}
 	// spawn.AgentConfig requires legacy lifecycle hooks for mcode; Swarm uses lightweight
@@ -485,12 +518,9 @@ func buildInteractiveLaunchCommand(ac spawn.AgentConfig, promptFile string) stri
 	return b.String()
 }
 
-// hasActiveSubprocess reports whether SessionState indicates a foreground/child process
-// running beyond the pane's own root process.
+// hasActiveSubprocess reports whether SessionState indicates an extra foreground/child process
+// in PaneProcesses beyond the pane's own root process.
 func hasActiveSubprocess(st sessionbackend.SessionState) bool {
-	if st.Running && !st.Waiting {
-		return true
-	}
 	if len(st.PaneProcesses) > 1 {
 		return true
 	}

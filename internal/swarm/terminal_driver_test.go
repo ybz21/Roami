@@ -25,6 +25,7 @@ type fakeSessionBackend struct {
 	submitErr    error
 	observeErr   error
 	closeErr     error
+	onClose      func(sessionID string)
 	nextOverride string
 }
 
@@ -94,10 +95,17 @@ func (f *fakeSessionBackend) List(_ context.Context) ([]sessionbackend.SessionSu
 
 func (f *fakeSessionBackend) Close(_ context.Context, sessionID string) error {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.closed = append(f.closed, sessionID)
-	if f.closeErr != nil {
-		return f.closeErr
+	hook := f.onClose
+	closeErr := f.closeErr
+	f.mu.Unlock()
+	if hook != nil {
+		hook(sessionID)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if closeErr != nil {
+		return closeErr
 	}
 	if _, ok := f.states[sessionID]; !ok {
 		return sessionbackend.ErrSessionNotFound
@@ -270,8 +278,7 @@ func TestTerminalDriverLaunchAllFrameworksAndEnv(t *testing.T) {
 			model:    "gpt-5",
 			wantSubstrs: []string{
 				"cd '/workspace/demo' && ",
-				"pi --model gpt-5",
-				`"$(cat '`,
+				`pi --model gpt-5 -- "$(cat '`,
 			},
 		},
 		{
@@ -756,10 +763,112 @@ func TestObserveSilenceThresholdsPostSendGraceAndSubprocessFallback(t *testing.T
 		t.Fatalf("StatusExited: got (%+v, %v), want offline exit=137", obs, err)
 	}
 
-	// 8. Missing session -> StateOffline without error.
+	// 8. Running=true without extra PaneProcesses must still idle at 12s (not degrade to 60s).
+	backend.setState(sid, sessionbackend.SessionState{
+		SessionID:      sid,
+		Status:         sessionbackend.StatusAlive,
+		Running:        true,
+		Waiting:        false,
+		PID:            1001,
+		PaneProcesses:  []sessionbackend.PaneProcess{{PaneID: "p1", PID: 1001}},
+		LastActivityAt: currentTime.Add(-12 * time.Second),
+	})
+	obs, err = drv.Observe(ctx, sid)
+	if err != nil || obs.State != StateIdle {
+		t.Fatalf("12s silence with Running=true and no child process: got (%+v, %v), want idle", obs, err)
+	}
+
+	// 9. Zero LastActivityAt and zero CreatedAt use local first-observed fallback instead of hanging forever.
+	backend.setState(sid, sessionbackend.SessionState{
+		SessionID:     sid,
+		Status:        sessionbackend.StatusAlive,
+		PID:           1001,
+		PaneProcesses: []sessionbackend.PaneProcess{{PaneID: "p1", PID: 1001}},
+	})
+	obs, err = drv.Observe(ctx, sid)
+	if err != nil || obs.State != StateWorking {
+		t.Fatalf("zero timestamps first observe: got (%+v, %v), want working", obs, err)
+	}
+	currentTime = currentTime.Add(12 * time.Second)
+	obs, err = drv.Observe(ctx, sid)
+	if err != nil || obs.State != StateIdle {
+		t.Fatalf("zero timestamps after 12s: got (%+v, %v), want idle", obs, err)
+	}
+
+	// 10. Missing session -> StateOffline without error.
 	obs, err = drv.Observe(ctx, "non-existent-session")
 	if err != nil || obs.State != StateOffline {
 		t.Fatalf("missing session: got (%+v, %v), want offline nil err", obs, err)
+	}
+}
+
+func TestPiDashPrefixedPromptAndStopCleansPromptAfterClose(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+
+	backend := newFakeSessionBackend()
+	promptDir := t.TempDir()
+	drv := NewTerminalDriver(TerminalDriverConfig{
+		Backend:   backend,
+		PromptDir: promptDir,
+	})
+	ctx := context.Background()
+
+	sid, err := drv.Launch(ctx, LaunchRequest{
+		SwarmID:       "sw-pi0001",
+		SwarmName:     "Pi Team",
+		ProjectDir:    "/workspace/it's $(safe) dir",
+		BootstrapText: "--starts-with-dash prompt with `backticks` and $(subshell)",
+		Member: Member{
+			ID:       "mem-pi",
+			Name:     "PiWorker",
+			Role:     RoleMember,
+			Executor: "pi",
+			Model:    "gpt-5",
+		},
+	})
+	if err != nil {
+		t.Fatalf("Launch(pi): %v", err)
+	}
+	cmd := backend.created[0].Args[1]
+	if !strings.Contains(cmd, ` -- "$(cat '`) {
+		t.Fatalf("pi command must separate prompt with -- before $(cat ...), got %q", cmd)
+	}
+	if !strings.Contains(cmd, `cd '/workspace/it'\''s $(safe) dir' && `) {
+		t.Fatalf("workdir not safely single-quoted in %q", cmd)
+	}
+
+	entries, err := os.ReadDir(promptDir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("expected 1 prompt file, got %d (err=%v)", len(entries), err)
+	}
+	promptPath := filepath.Join(promptDir, entries[0].Name())
+
+	// If backend.Close fails, prompt file must not be deleted prematurely.
+	backend.closeErr = errors.New("temporary close failure")
+	if err := drv.Stop(ctx, sid); err == nil {
+		t.Fatalf("expected Stop to surface non-NotFound Close error")
+	}
+	if _, statErr := os.Stat(promptPath); statErr != nil {
+		t.Fatalf("prompt file should remain when Close fails: %v", statErr)
+	}
+
+	// When backend.Close succeeds, prompt file must still exist during Close and be deleted after.
+	backend.closeErr = nil
+	existedDuringClose := false
+	backend.onClose = func(_ string) {
+		if _, statErr := os.Stat(promptPath); statErr == nil {
+			existedDuringClose = true
+		}
+	}
+	if err := drv.Stop(ctx, sid); err != nil {
+		t.Fatalf("Stop(%s): %v", sid, err)
+	}
+	if !existedDuringClose {
+		t.Fatalf("expected prompt file to still exist while backend.Close was executing")
+	}
+	if _, statErr := os.Stat(promptPath); !os.IsNotExist(statErr) {
+		t.Fatalf("expected prompt file to be deleted after Stop completes, statErr=%v", statErr)
 	}
 }
 
