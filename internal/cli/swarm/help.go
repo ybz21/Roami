@@ -12,7 +12,7 @@ import (
 )
 
 func HelpRequested(args []string) bool {
-	if len(args) > 1 && args[len(args)-1] == "help" && NativeHelpTopic(args[:len(args)-1]) {
+	if len(args) > 1 && args[len(args)-1] == "help" && (NativeHelpTopic(args[:len(args)-1]) || args[0] == "v2" || v2OnlyCommands[args[0]]) {
 		return true
 	}
 	if len(args) > 0 && args[0] == "help" {
