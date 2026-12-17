@@ -104,6 +104,9 @@ func (s Service) runPersistent(ctx context.Context, dir string, spec Spec) error
 	if err != nil {
 		return s.failPersistent(dir, err)
 	}
+	if err = s.validatePersistentCommand(ctx, adapter, spec, ac, recoveryModel); err != nil {
+		return s.failPersistent(dir, err)
+	}
 	lease, err := s.claimWorkspace(ctx, binding.Directory, spec.Key)
 	if err != nil {
 		return s.failWorkspaceClaim(dir, err)

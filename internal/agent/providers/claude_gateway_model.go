@@ -14,13 +14,75 @@ func ClaudeGatewayModelID(model string) string {
 	return "roami-claude/" + model
 }
 
+func activeRoamiGatewayProfile(view View) (ProfileSummary, bool) {
+	curBase := strings.TrimRight(view.Current.BaseURL, "/")
+	for _, profile := range view.Profiles {
+		if profile.ID == view.ActiveID && profile.Name == "Roami Gateway" && strings.TrimRight(profile.BaseURL, "/") == curBase {
+			return profile, true
+		}
+	}
+	if curBase != "" {
+		for _, profile := range view.Profiles {
+			if profile.Name == "Roami Gateway" && strings.TrimRight(profile.BaseURL, "/") == curBase {
+				return profile, true
+			}
+		}
+	}
+	return ProfileSummary{}, false
+}
+
+func profileContainsModel(profile ProfileSummary, model string) bool {
+	if profile.Model == model {
+		return true
+	}
+	for _, entry := range profile.Models {
+		if entry.ID == model {
+			return true
+		}
+	}
+	return false
+}
+
+// HasActiveRoamiGateway reports whether kind currently routes through a Roami Gateway profile.
+func HasActiveRoamiGateway(kind string, view View) bool {
+	if kind == "claude" {
+		for _, profile := range view.Profiles {
+			if profile.ID == view.ActiveID && profile.Name == "Roami Gateway" && profile.BaseURL == view.Current.BaseURL {
+				return true
+			}
+		}
+		return false
+	}
+	_, ok := activeRoamiGatewayProfile(view)
+	return ok
+}
+
 func NativeModelID(kind, model string, view View) string {
-	if kind != "claude" || model == "" {
+	if model == "" {
 		return model
 	}
-	for _, profile := range view.Profiles {
-		if profile.ID == view.ActiveID && profile.Name == "Roami Gateway" && profile.BaseURL == view.Current.BaseURL {
+	switch kind {
+	case "claude":
+		if HasActiveRoamiGateway("claude", view) {
 			return ClaudeGatewayModelID(model)
+		}
+	case "mcode":
+		if strings.HasPrefix(model, "custom_provider:") {
+			return model
+		}
+		if profile, ok := activeRoamiGatewayProfile(view); ok &&
+			(model == "roami-default" || strings.HasPrefix(model, "roami.gateway/") || profileContainsModel(profile, model)) {
+			return "custom_provider:roami_" + profile.ID + "/" + model
+		}
+	case "opencode":
+		if profile, ok := activeRoamiGatewayProfile(view); ok {
+			prefix := "roami_" + profile.ID + "/"
+			if strings.HasPrefix(model, prefix) {
+				return model
+			}
+			if model == "roami-default" || strings.HasPrefix(model, "roami.gateway/") || profileContainsModel(profile, model) {
+				return prefix + model
+			}
 		}
 	}
 	return model

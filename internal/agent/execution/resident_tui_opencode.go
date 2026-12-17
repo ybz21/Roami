@@ -17,6 +17,7 @@ type opencodeResidentTUIAdapter struct{}
 
 var (
 	_ ResidentTUIAdapter           = opencodeResidentTUIAdapter{}
+	_ NativeModelResolver          = opencodeResidentTUIAdapter{}
 	_ EventConversationIDValidator = opencodeResidentTUIAdapter{}
 	_ ValidatedCommandBuilder      = opencodeResidentTUIAdapter{}
 )
@@ -136,6 +137,10 @@ func (opencodeResidentTUIAdapter) StoppedTranscriptTail(binding SessionBinding) 
 
 func (opencodeResidentTUIAdapter) ReconcileStatus(s Service, key string, status Status, state *record.Lifecycle, statePath string) (Status, bool, error) {
 	return s.opencode().ReconcileCompletion(key, status, state, statePath)
+}
+
+func (opencodeResidentTUIAdapter) NativeModelID(ctx context.Context, s Service, model string) string {
+	return s.resolveProviderGatewayModel(ctx, "opencode", model)
 }
 
 func (opencodeResidentTUIAdapter) ReconcileSession(ctx context.Context, s Service, req SessionReconciliationRequest) (Status, error) {

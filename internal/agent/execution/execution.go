@@ -123,6 +123,9 @@ func (s Service) Launch(ctx context.Context, spec Spec) (Status, error) {
 	if err = ctx.Err(); err != nil {
 		return Status{}, err
 	}
+	if err = s.checkPersistentWorkspaceOccupied(ctx, spec); err != nil {
+		return Status{}, err
+	}
 	if err = journal.Write(filepath.Join(dir, "spec.json"), spec); err != nil {
 		return Status{}, err
 	}
