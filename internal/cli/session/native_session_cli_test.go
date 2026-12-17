@@ -460,3 +460,87 @@ func TestNewFailsWhenNativeHostIsUnavailable(t *testing.T) {
 		t.Fatalf("explicit --backend native without roami-term should fail fast: handled=%v code=%d out=%q err=%q", handled, code, out.String(), errOut.String())
 	}
 }
+
+func TestNativeSessionHostStatusAndUpgradeCLI(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix shell integration test")
+	}
+
+	tmp := t.TempDir()
+	termBin := filepath.Join(tmp, "roami-term")
+	build := exec.Command("go", "build", "-buildvcs=false", "-o", termBin, "../../../cmd/roami-term")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build roami-term: %v\n%s", err, out)
+	}
+	home, data := filepath.Join(tmp, "home"), filepath.Join(tmp, "data")
+	t.Setenv("ROAMI_TERM_BIN", termBin)
+	t.Setenv("ROAMI_HOME", home)
+	t.Setenv("ROAMI_DATA", data)
+	t.Setenv("ROAMI_DATABASE_DIR", filepath.Join(data, "database"))
+	t.Setenv("ROAMI_BACKUP_DIR", filepath.Join(data, "backups"))
+	t.Setenv("ROAMI_CONFIG", "")
+	t.Setenv("ROAM_CONFIG", "")
+	stopNativeCLIFixture(t, data)
+
+	run := func(cmd string, args ...string) (string, string, bool, int) {
+		var out, errOut bytes.Buffer
+		handled, code := dispatchNativeSessionCLI(cmd, args, bytes.NewReader(nil), &out, &errOut)
+		return strings.TrimSpace(out.String()), strings.TrimSpace(errOut.String()), handled, code
+	}
+
+	// Status works even before any host is started.
+	out, errOut, handled, code := run("host", "status", "--json")
+	if !handled || code != 0 {
+		t.Fatalf("host status before start failed: code=%d out=%q err=%q", code, out, errOut)
+	}
+	var initial struct {
+		CurrentHost string `json:"currentHost"`
+		Generation  int64  `json:"generation"`
+	}
+	if err := json.Unmarshal([]byte(out), &initial); err != nil || initial.CurrentHost != "" {
+		t.Fatalf("unexpected initial status: %q (%v)", out, err)
+	}
+
+	// Start first host via explicit upgrade.
+	out, errOut, handled, code = run("host", "upgrade", "--json")
+	if !handled || code != 0 {
+		t.Fatalf("first host upgrade failed: code=%d out=%q err=%q", code, out, errOut)
+	}
+	var first struct {
+		PreviousHost string `json:"previousHost"`
+		CurrentHost  string `json:"currentHost"`
+		Generation   int64  `json:"generation"`
+		PID          int    `json:"pid"`
+	}
+	if err := json.Unmarshal([]byte(out), &first); err != nil || first.CurrentHost == "" || first.Generation != 1 {
+		t.Fatalf("unexpected first upgrade: %q (%v)", out, err)
+	}
+
+	// Second explicit upgrade replaces the host and bumps generation.
+	out, errOut, handled, code = run("host", "upgrade", "--json")
+	if !handled || code != 0 {
+		t.Fatalf("second host upgrade failed: code=%d out=%q err=%q", code, out, errOut)
+	}
+	var second struct {
+		PreviousHost string `json:"previousHost"`
+		CurrentHost  string `json:"currentHost"`
+		Generation   int64  `json:"generation"`
+		PID          int    `json:"pid"`
+	}
+	if err := json.Unmarshal([]byte(out), &second); err != nil || second.PreviousHost != first.CurrentHost || second.CurrentHost == first.CurrentHost || second.Generation != 2 {
+		t.Fatalf("unexpected second upgrade: %q (%v)", out, err)
+	}
+
+	// Status reflects the new current host.
+	out, errOut, handled, code = run("host", "status", "--json")
+	if !handled || code != 0 {
+		t.Fatalf("host status after upgrade failed: code=%d out=%q err=%q", code, out, errOut)
+	}
+	var after struct {
+		CurrentHost string `json:"currentHost"`
+		Generation  int64  `json:"generation"`
+	}
+	if err := json.Unmarshal([]byte(out), &after); err != nil || after.CurrentHost != second.CurrentHost || after.Generation != 2 {
+		t.Fatalf("unexpected status after upgrade: %q (%v)", out, err)
+	}
+}

@@ -122,6 +122,20 @@ func sessionCommandPage(command string) (Page, bool) {
 		"pane ls": {"列出会话内窗格", "[SESSION] [--window WINDOW]", []Entry{
 			{"--window WINDOW, -w WINDOW", "只列出指定窗口内的窗格"},
 		}, []Entry{{"roami session pane ls dev", ""}}, nil},
+
+		"host": {"管理常驻原生终端宿主（roami-term）", "<status|upgrade> [--json]", []Entry{
+			{"status", "查看当前活跃宿主与排空中宿主状态"},
+			{"upgrade", "显式启动新版 roami-term 并切换新会话入口（已有会话不受影响，排空后旧宿主自动退出）"},
+		}, []Entry{
+			{"roami session host status", "查看终端宿主状态"},
+			{"roami session host upgrade", "显式升级 roami-term 宿主"},
+		}, []string{"平时只要现有宿主存活且协议兼容，重启服务或调用 CLI 都会直接复用，不会自动换代。"}},
+		"host status": {"查看原生终端宿主状态", "[--json]", []Entry{
+			{"--json", "输出 JSON"},
+		}, []Entry{{"roami session host status", ""}}, nil},
+		"host upgrade": {"显式升级原生终端宿主", "[--json]", []Entry{
+			{"--json", "输出 JSON"},
+		}, []Entry{{"roami session host upgrade", ""}}, []string{"已有会话保留在旧宿主上运行，关闭完后旧宿主自动退出。"}},
 		"pane split": {"分割窗格", "[SESSION] [--right|--down] [--window WINDOW] [--pane PANE] [--dir PATH]", []Entry{
 			{"--right, --horizontal, -H", "左右分屏（默认）"},
 			{"--down, --vertical, -V", "上下分屏"},

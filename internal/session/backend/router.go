@@ -4,22 +4,26 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"sort"
 	"sync"
-	"time"
 )
 
-// Router dispatches new sessions to the configured default backend while routing existing
-// sessions to whichever native host owns them (supporting multiple draining native hosts).
+// HostProvider supplies live native hosts dynamically so Router never freezes a stale host snapshot.
+type HostProvider interface {
+	ActiveHost(ctx context.Context) (key string, backend SessionBackend, err error)
+	LiveHosts(ctx context.Context) (backends map[string]SessionBackend, err error)
+}
+
+// Router dispatches new sessions to the active host while routing existing sessions
+// across live/draining native hosts and registered non-native backends (e.g. agent-api).
 type Router struct {
 	mu             sync.RWMutex
 	defaultBackend string
 	backends       map[string]SessionBackend
 	owners         map[string]string // sessionID -> backendKey
-	connect        func(context.Context) (*Router, error)
-	connecting     chan struct{}
-	connectErr     error
-	retryConnectAt time.Time
+	provider       HostProvider
 }
 
 var (
@@ -39,66 +43,36 @@ func NewRouter(defaultKey string, backends map[string]SessionBackend) *Router {
 	}
 }
 
-// NewDeferredRouter reconnects when startup could not reach the native host.
-func NewDeferredRouter(connect func(context.Context) (*Router, error)) *Router {
+// NewDynamicRouter delegates native host discovery and active-host selection to provider.
+func NewDynamicRouter(provider HostProvider) *Router {
 	r := NewRouter("", nil)
-	r.connect = connect
+	r.provider = provider
 	return r
 }
 
-const deferredReconnectDelay = time.Second
-
-func (r *Router) ensureConnected(ctx context.Context) error {
-	for {
-		r.mu.Lock()
-		if r.connect == nil {
-			r.mu.Unlock()
-			return nil
-		}
-		if err := ctx.Err(); err != nil {
-			r.mu.Unlock()
-			return err
-		}
-		if r.connectErr != nil && time.Now().Before(r.retryConnectAt) {
-			err := r.connectErr
-			r.mu.Unlock()
-			return err
-		}
-		if done := r.connecting; done != nil {
-			r.mu.Unlock()
-			select {
-			case <-done:
-				continue
-			case <-ctx.Done():
-				return ctx.Err()
-			}
-		}
-		connect := r.connect
-		done := make(chan struct{})
-		r.connecting = done
-		r.mu.Unlock()
-
-		connected, err := connect(ctx)
-
-		r.mu.Lock()
-		r.connectErr = err
-		if err == nil {
-			r.defaultBackend = connected.defaultBackend
-			if r.backends == nil {
-				r.backends = make(map[string]SessionBackend, len(connected.backends))
-			}
-			for k, v := range connected.backends {
-				r.backends[k] = v
-			}
-			r.connect = nil
-		} else {
-			r.retryConnectAt = time.Now().Add(deferredReconnectDelay)
-		}
-		r.connecting = nil
-		close(done)
-		r.mu.Unlock()
-		return err
+func (r *Router) syncNativeHosts(ctx context.Context) error {
+	if r.provider == nil {
+		return nil
 	}
+	live, err := r.provider.LiveHosts(ctx)
+	r.mu.Lock()
+	for k, v := range r.backends {
+		if v != nil && v.Kind() == BackendNative {
+			if _, ok := live[k]; !ok {
+				delete(r.backends, k)
+			}
+		}
+	}
+	for k, v := range live {
+		r.backends[k] = v
+	}
+	for sid, owner := range r.owners {
+		if _, ok := r.backends[owner]; !ok {
+			delete(r.owners, sid)
+		}
+	}
+	r.mu.Unlock()
+	return err
 }
 
 func (r *Router) Register(key string, backend SessionBackend) {
@@ -136,6 +110,14 @@ func (r *Router) Kind() BackendKind {
 func (r *Router) Capabilities() CapabilitySet {
 	r.mu.RLock()
 	b := r.backends[r.defaultBackend]
+	if b == nil {
+		for _, candidate := range r.backends {
+			if candidate != nil && candidate.Kind() == BackendNative {
+				b = candidate
+				break
+			}
+		}
+	}
 	r.mu.RUnlock()
 	if b != nil {
 		return b.Capabilities()
@@ -159,14 +141,6 @@ func (r *Router) CreateWithBackend(ctx context.Context, backendKey string, spec 
 	b := r.backends[backendKey]
 	r.mu.RUnlock()
 	if b == nil {
-		if err := r.ensureConnected(ctx); err != nil {
-			return SessionRef{}, err
-		}
-		r.mu.RLock()
-		b = r.backends[backendKey]
-		r.mu.RUnlock()
-	}
-	if b == nil {
 		return SessionRef{}, fmt.Errorf("sessionbackend: backend %q not registered", backendKey)
 	}
 	ref, err := b.Create(ctx, spec)
@@ -178,19 +152,18 @@ func (r *Router) CreateWithBackend(ctx context.Context, backendKey string, spec 
 }
 
 func (r *Router) resolve(ctx context.Context, sessionID string) (string, SessionBackend, error) {
-	connectErr := r.ensureConnected(ctx)
 	r.mu.RLock()
-	if len(r.backends) == 0 && connectErr != nil {
-		r.mu.RUnlock()
-		return "", nil, connectErr
-	}
 	if key, ok := r.owners[sessionID]; ok {
 		if b, exists := r.backends[key]; exists {
 			r.mu.RUnlock()
 			return key, b, nil
 		}
 	}
-	// Fallback: probe registered backends when ownership isn't cached yet.
+	r.mu.RUnlock()
+
+	syncErr := r.syncNativeHosts(ctx)
+
+	r.mu.RLock()
 	keys := make([]string, 0, len(r.backends))
 	for k := range r.backends {
 		keys = append(keys, k)
@@ -224,12 +197,48 @@ func (r *Router) resolve(ctx context.Context, sessionID string) (string, Session
 		r.BindSession(sessionID, retainedKey)
 		return retainedKey, backends[retainedKey], nil
 	}
+	if syncErr != nil {
+		return "", nil, syncErr
+	}
 	return "", nil, ErrSessionNotFound
 }
 
+func shouldRetryCreate(err error, spec CreateSpec) bool {
+	if errors.Is(err, ErrStaleGeneration) {
+		return true
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	var opErr *net.OpError
+	if errors.As(err, &opErr) && opErr.Op == "dial" {
+		return true
+	}
+	return spec.OperationID != "" && (errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed) || errors.As(err, &opErr))
+}
+
 func (r *Router) Create(ctx context.Context, spec CreateSpec) (SessionRef, error) {
-	if err := r.ensureConnected(ctx); err != nil {
-		return SessionRef{}, err
+	if r.provider != nil {
+		for attempt := 0; attempt < 2; attempt++ {
+			key, b, err := r.provider.ActiveHost(ctx)
+			if err != nil {
+				return SessionRef{}, err
+			}
+			r.mu.Lock()
+			r.defaultBackend = key
+			r.backends[key] = b
+			r.mu.Unlock()
+			ref, err := b.Create(ctx, spec)
+			if err == nil {
+				r.BindSession(ref.SessionID, key)
+				return ref, nil
+			}
+			if attempt == 0 && shouldRetryCreate(err, spec) {
+				continue
+			}
+			return SessionRef{}, err
+		}
+		return SessionRef{}, ErrStaleGeneration
 	}
 	r.mu.RLock()
 	key := r.defaultBackend
@@ -247,7 +256,7 @@ func (r *Router) Create(ctx context.Context, spec CreateSpec) (SessionRef, error
 }
 
 func (r *Router) Observe(ctx context.Context, sessionID string) (SessionState, error) {
-	_, b, err := r.resolve(ctx, sessionID)
+	key, b, err := r.resolve(ctx, sessionID)
 	if err != nil {
 		status := StatusUnknown
 		if errors.Is(err, ErrSessionNotFound) {
@@ -255,7 +264,18 @@ func (r *Router) Observe(ctx context.Context, sessionID string) (SessionState, e
 		}
 		return SessionState{SessionID: sessionID, Status: status}, err
 	}
-	return b.Observe(ctx, sessionID)
+	st, err := b.Observe(ctx, sessionID)
+	if err != nil && r.provider != nil {
+		r.mu.Lock()
+		if r.owners[sessionID] == key {
+			delete(r.owners, sessionID)
+		}
+		r.mu.Unlock()
+		if _, fresh, rerr := r.resolve(ctx, sessionID); rerr == nil && fresh != b {
+			return fresh.Observe(ctx, sessionID)
+		}
+	}
+	return st, err
 }
 
 // ListStrict requires a complete snapshot across every registered backend.
@@ -273,12 +293,11 @@ func (r *Router) ListByKind(ctx context.Context, kind BackendKind) ([]SessionSum
 }
 
 func (r *Router) list(ctx context.Context, kind BackendKind, strict bool) ([]SessionSummary, error) {
-	connectErr := r.ensureConnected(ctx)
-	r.mu.RLock()
-	if len(r.backends) == 0 && connectErr != nil {
-		r.mu.RUnlock()
-		return nil, connectErr
+	var firstErr error
+	if r.provider != nil && (kind == "" || kind == BackendNative) {
+		firstErr = r.syncNativeHosts(ctx)
 	}
+	r.mu.RLock()
 	entries := make(map[string]SessionBackend, len(r.backends))
 	for k, v := range r.backends {
 		entries[k] = v
@@ -286,7 +305,6 @@ func (r *Router) list(ctx context.Context, kind BackendKind, strict bool) ([]Ses
 	r.mu.RUnlock()
 
 	var all []SessionSummary
-	var firstErr error
 	succeeded := 0
 	for k, b := range entries {
 		if kind != "" && b.Kind() != kind {

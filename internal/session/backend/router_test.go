@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"testing"
-	"time"
 )
 
 type stubBackend struct {
@@ -113,56 +112,77 @@ func TestRouterMultiHostAndPartialHostFailure(t *testing.T) {
 	}
 }
 
-func TestDeferredConnectionBackoffAndCancelableWait(t *testing.T) {
-	started, release := make(chan struct{}), make(chan struct{})
-	unavailable := errors.New("terminal not ready")
-	attempts := 0
-	r := NewDeferredRouter(func(context.Context) (*Router, error) {
-		attempts++
-		if attempts == 1 {
-			close(started)
-			<-release
-			return nil, unavailable
+type stubProvider struct {
+	activeKey string
+	active    SessionBackend
+	live      map[string]SessionBackend
+	liveErr   error
+	onActive  func()
+}
+
+func (p *stubProvider) ActiveHost(context.Context) (string, SessionBackend, error) {
+	if p.onActive != nil {
+		p.onActive()
+	}
+	return p.activeKey, p.active, nil
+}
+
+func (p *stubProvider) LiveHosts(context.Context) (map[string]SessionBackend, error) {
+	return p.live, p.liveErr
+}
+
+type failOnceCreateBackend struct {
+	*stubBackend
+	err error
+}
+
+func (f *failOnceCreateBackend) Create(ctx context.Context, spec CreateSpec) (SessionRef, error) {
+	if f.err != nil {
+		err := f.err
+		f.err = nil
+		return SessionRef{}, err
+	}
+	return f.stubBackend.Create(ctx, spec)
+}
+
+func TestDynamicRouterRecoversFromStaleHostAndPreservesNonNative(t *testing.T) {
+	ctx := context.Background()
+	stale := &failOnceCreateBackend{
+		stubBackend: &stubBackend{kind: BackendNative, sessions: map[string]string{}},
+		err:         ErrStaleGeneration,
+	}
+	fresh := &stubBackend{kind: BackendNative, sessions: map[string]string{}}
+	api := &stubBackend{kind: BackendAgentAPI, sessions: map[string]string{"api-1": "agent"}}
+
+	calls := 0
+	provider := &stubProvider{
+		activeKey: "host-old",
+		active:    stale,
+		live:      map[string]SessionBackend{"host-old": stale, "host-new": fresh},
+	}
+	provider.onActive = func() {
+		calls++
+		if calls > 1 {
+			provider.activeKey = "host-new"
+			provider.active = fresh
 		}
-		return NewRouter("native", map[string]SessionBackend{"native": &stubBackend{kind: BackendNative}}), nil
-	})
-	first := make(chan error, 1)
-	go func() {
-		_, err := r.List(context.Background())
-		first <- err
-	}()
-	<-started
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
-	defer cancel()
-	waiter := make(chan error, 1)
-	go func() {
-		_, err := r.List(ctx)
-		waiter <- err
-	}()
-	select {
-	case err := <-waiter:
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Errorf("queued request: %v", err)
-		}
-	case <-time.After(time.Second):
-		t.Error("queued request waited for host startup after cancellation")
 	}
-	close(release)
-	if err := <-first; !errors.Is(err, unavailable) {
-		t.Fatalf("startup result: %v", err)
+
+	router := NewDynamicRouter(provider)
+	router.Register(string(BackendAgentAPI), api)
+
+	ref, err := router.Create(ctx, CreateSpec{SessionID: "nat-1", OperationID: "op-1", Label: "fresh"})
+	if err != nil || ref.SessionID != "nat-1" {
+		t.Fatalf("Create = %+v err=%v", ref, err)
 	}
-	for i := 0; i < 3; i++ {
-		if _, err := r.List(context.Background()); !errors.Is(err, unavailable) {
-			t.Fatalf("cached connection failure: %v", err)
-		}
+	if _, err := router.Observe(ctx, "api-1"); err != nil {
+		t.Fatalf("non-native backend lost: %v", err)
 	}
-	if attempts != 1 {
-		t.Fatalf("attempted %d connections during cooldown", attempts)
+	provider.liveErr = errors.New("draining host unreachable")
+	if _, err := router.ListStrict(ctx); err == nil {
+		t.Fatal("ListStrict ignored provider live host error")
 	}
-	r.mu.Lock()
-	r.retryConnectAt = time.Time{}
-	r.mu.Unlock()
-	if _, err := r.List(context.Background()); err != nil || attempts != 2 {
-		t.Fatalf("retry after cooldown: attempts=%d err=%v", attempts, err)
+	if rows, err := router.List(ctx); err != nil || len(rows) != 2 {
+		t.Fatalf("List = %+v err=%v", rows, err)
 	}
 }

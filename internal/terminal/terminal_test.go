@@ -17,6 +17,7 @@ func TestMergeEnv(t *testing.T) {
 		"CODEX_SESSION_ID=old", "CODEX_THREAD_ID=old", "CODEX_TOOL_CALL_ID=old", "CODEX_MANAGED_BY_NPM=1",
 		"CODEX_MANAGED_PACKAGE_ROOT=/old", "CODEX_VERSION=old", "CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS=1",
 		"CODEX_SANDBOX=old", "CLAUDECODE=1", "CLAUDE_CODE_ENTRYPOINT=old", "ROAMI_SESSION=old", "ROAMI_PANE=p-old",
+		"ROAMI_TERM_BIN=/old/release/roami-term", "ROAMI_SESSIOND_BIN=/old/release/roami-sessiond",
 	})
 	defaults := []string{"TERM=xterm-256color", "COLORTERM=truecolor"}
 	overrides := []string{"NO_COLOR=1", "TERM=vt100", "COLORTERM=", "ROAMI_SESSION=new", "ROAMI_PANE=p-new"}

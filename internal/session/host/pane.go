@@ -78,9 +78,10 @@ type managedPane struct {
 
 	outputLog      io.WriteCloser
 	terminateGrace time.Duration
+	onExit         func()
 }
 
-func newManagedPane(sessionID, paneID string, paneGen int64, term terminal.Terminal, processID, initialDir string, outputLog io.WriteCloser, cols, rows uint16) *managedPane {
+func newManagedPane(sessionID, paneID string, paneGen int64, term terminal.Terminal, processID, initialDir string, outputLog io.WriteCloser, cols, rows uint16, onExit func()) *managedPane {
 	now := time.Now()
 	p := &managedPane{
 		id:           paneID,
@@ -98,6 +99,7 @@ func newManagedPane(sessionID, paneID string, paneGen int64, term terminal.Termi
 		doneCh:       make(chan struct{}),
 		receipts:     make(map[string]sessionbackend.SubmitReceipt),
 		outputLog:    outputLog,
+		onExit:       onExit,
 	}
 	go p.readLoop()
 	go p.waitLoop()
@@ -173,12 +175,18 @@ func (p *managedPane) handleDrained() {
 func (p *managedPane) finishClose() {
 	p.mu.Lock()
 	p.closeLogLocked()
+	closedNow := false
 	select {
 	case <-p.doneCh:
 	default:
 		close(p.doneCh)
+		closedNow = true
 	}
+	onExit := p.onExit
 	p.mu.Unlock()
+	if closedNow && onExit != nil {
+		onExit()
+	}
 }
 
 func (p *managedPane) handleOutput(chunk []byte) {

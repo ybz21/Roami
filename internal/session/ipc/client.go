@@ -71,6 +71,13 @@ func (c *Client) ensureMux(ctx context.Context) (*yamux.Session, error) {
 	return mux, nil
 }
 
+func (c *Client) isConnected() bool {
+	c.mu.Lock()
+	ok := c.mux != nil && !c.mux.IsClosed()
+	c.mu.Unlock()
+	return ok
+}
+
 func (c *Client) CloseConn() error {
 	c.mu.Lock()
 	mux := c.mux
