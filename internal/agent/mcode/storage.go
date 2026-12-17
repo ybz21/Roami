@@ -282,6 +282,76 @@ func ObserveTurn(home, id, directory, turn string) (result Turn, err error) {
 	return result, err
 }
 
+// AllToolsSettled verifies from MCode's canonical SQLite message rows that every
+// pending PreToolUse tool_call_id has reached a terminal status (2=completed,
+// 3=failed/aborted) with recorded result data. MCode PTC child tool calls can
+// abort without firing a PostToolUse hook even after the turn completes cleanly.
+func AllToolsSettled(home, id, directory, turn string, pending map[string]bool) bool {
+	if len(pending) == 0 {
+		return true
+	}
+	if !ValidConversationID(id) || !ValidTurnID(turn) {
+		return false
+	}
+	settled := map[string]bool{}
+	err := withStore(home, func(ctx context.Context, db *sql.DB, _ *os.Root) error {
+		session, err := lookup(ctx, db, id)
+		if err != nil || session.Directory != directory || session.Status != "idle" && session.Status != "aborted" && session.Status != "error" {
+			return fmt.Errorf("MCODE_SESSION_NOT_IDLE")
+		}
+		var ingress string
+		if err := db.QueryRowContext(ctx, `SELECT status FROM local_runtime_turn_ingress
+			WHERE session_id = ? AND turn_id = ? AND status IN ('completed', 'aborted', 'failed')`, id, turn).Scan(&ingress); err != nil {
+			return err
+		}
+		rows, err := db.QueryContext(ctx, `SELECT data_json FROM local_runtime_message_rows
+			WHERE session_id = ? AND turn_id = ? AND role = 'assistant'
+			AND typeof(data_json) = 'text' AND length(CAST(data_json AS BLOB)) <= ?`, id, turn, maxMessage)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for count := 0; rows.Next(); count++ {
+			if ctx.Err() != nil || count >= 5000 {
+				return os.ErrInvalid
+			}
+			var raw string
+			if err := rows.Scan(&raw); err != nil {
+				return err
+			}
+			var msg struct {
+				ToolCalls []struct {
+					ID         string          `json:"tool_call_id"`
+					Status     json.RawMessage `json:"tool_call_status"`
+					ResultData string          `json:"tool_call_result_data"`
+				} `json:"tool_calls"`
+			}
+			if json.Unmarshal([]byte(raw), &msg) != nil {
+				continue
+			}
+			for _, tc := range msg.ToolCalls {
+				if tc.ID == "" || strings.TrimSpace(tc.ResultData) == "" {
+					continue
+				}
+				status := strings.Trim(strings.TrimSpace(string(tc.Status)), `"`)
+				if status == "2" || status == "3" {
+					settled[tc.ID] = true
+				}
+			}
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return false
+	}
+	for toolID := range pending {
+		if !settled[toolID] {
+			return false
+		}
+	}
+	return true
+}
+
 // MCode can rewind failed assistant rows while retaining the same turn's terminal projection.
 func projectedFailure(ctx context.Context, db *sql.DB, session, turn string, completed int64) (string, error) {
 	var event string

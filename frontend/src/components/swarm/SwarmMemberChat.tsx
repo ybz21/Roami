@@ -194,6 +194,10 @@ export default function SwarmMemberChat({ data, member, onMain, onGroup, onSessi
   const isPrelaunchFailed = !canRecover && Boolean(taskId) && latestAttempt?.state === 'failed'
     && (!latestAttempt?.sessionId || latestAttempt?.result?.executionStarted === false)
     && !member.registered?.provider?.sessionId
+  const isQueuedOrStarting = !canRecover && Boolean(taskId)
+    && (member.work?.state === 'queued'
+      || member.work?.state === 'preparing'
+      || (member.work?.state === 'running' && !member.work?.attempt?.sessionId && !latestAttempt?.sessionId))
   const canRetryMember = !target && !canRecover && memberWritable && Boolean(member.work)
     && !data.paused && !data.workPause
     && (
@@ -223,8 +227,9 @@ export default function SwarmMemberChat({ data, member, onMain, onGroup, onSessi
     ? (!taskId ? 'swarm.member.startSent' : 'swarm.member.wakeSent')
     : !taskId ? 'swarm.member.unassignedStart'
       : canRecover ? 'swarm.member.dormantWake'
-        : isPrelaunchFailed ? 'swarm.member.prelaunchFailed'
-          : 'swarm.member.sessionUnavailable'
+        : isQueuedOrStarting ? 'swarm.member.queuedStarting'
+          : isPrelaunchFailed ? 'swarm.member.prelaunchFailed'
+            : 'swarm.member.sessionUnavailable'
   const sendWake = async () => {
     const body = wakeDraft.trim()
     if (!body || wakeSending || blockedReason || !canComposeOffline) return
@@ -285,7 +290,7 @@ export default function SwarmMemberChat({ data, member, onMain, onGroup, onSessi
             key={identity}
             status={offlineStatus}
             swarmId={canRecover ? data.id : undefined}
-            refresh={canRetryMember ? retryMember : canRecover || taskId ? async () => { setRetry(value => value + 1); await onChanged() } : undefined}
+            refresh={canRetryMember ? retryMember : canRecover || (taskId && !isQueuedOrStarting) ? async () => { setRetry(value => value + 1); await onChanged() } : undefined}
           >
             {taskId && <button type="button" className="tt-act" onClick={() => openAgentPage('tasks', taskId)}>{t('swarm.managed.openTask')}</button>}
             <button type="button" className="tt-act" onClick={onMain}>{t('swarm.relations.adjustMain')}</button>

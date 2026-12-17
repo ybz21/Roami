@@ -484,3 +484,17 @@ it('surfaces localized stop-unconfirmed feedback when member retry is rejected',
   expect(await screen.findByText('swarm.error.memberStopUnconfirmed')).toBeTruthy()
   expect(props.onChanged).toHaveBeenCalledOnce()
 })
+
+it('shows queued starting status instead of session unavailable while waiting for workspace', async () => {
+  state.sessions = []
+  const data = snapshot('mcode')
+  data.work[0].state = 'queued'
+  data.work[0].attempt = { runId: 'run', state: 'accepted', sessionId: null }
+  data.members![0].state = 'queued'
+  data.members![0].instance = null
+  data.members![0].provider = null
+  state.api.mockResolvedValue({ data: { ...detail('mcode'), attempts: [{ id: 'run', revision: 1, sessionId: null, state: 'accepted' }] } })
+  render(view(data))
+  expect(await screen.findByText('swarm.member.queuedStarting')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'agent.retry' })).toBeNull()
+})
