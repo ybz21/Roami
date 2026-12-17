@@ -390,10 +390,7 @@ func (d *TerminalDriver) syncGateway(ctx context.Context, executor, model string
 		if err != nil {
 			return model, err
 		}
-		if strings.TrimSpace(resolved) != "" {
-			return strings.TrimSpace(resolved), nil
-		}
-		return model, nil
+		return strings.TrimSpace(resolved), nil
 	}
 	if err := d.gateway.PrepareLaunch(ctx, executor, model); err != nil {
 		return model, err

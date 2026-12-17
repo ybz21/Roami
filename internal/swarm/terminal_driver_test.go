@@ -566,6 +566,36 @@ func TestMCodeLaunchTriggersGatewaySyncAndResolvesModel(t *testing.T) {
 			t.Fatalf("expected UUID resolved through published catalog + ensureMCode, got (%q, %v)", resolved, err)
 		}
 
+		// When PrepareLaunchModel drops an unresolved UUID to "", Launch must omit --model instead of reverting to raw UUID.
+		dropBackend := newFakeSessionBackend()
+		dropSyncer := NewProviderGatewaySyncer(store)
+		dropSyncer.ensureMCode = func(_ context.Context, model string) (string, error) {
+			return model, errors.New("gateway offline")
+		}
+		dropDrv := NewTerminalDriver(TerminalDriverConfig{
+			Backend:   dropBackend,
+			Gateway:   dropSyncer,
+			PromptDir: t.TempDir(),
+		})
+		if _, err := dropDrv.Launch(ctx, LaunchRequest{
+			SwarmID:    "sw-mcode003",
+			SwarmName:  "测试团队",
+			ProjectDir: "/workspace/proj",
+			Member: Member{
+				ID:       "mem-uuid-drop",
+				Name:     "执行员",
+				Role:     RoleMember,
+				Executor: "mcode",
+				Model:    uuidModel,
+			},
+		}); err != nil {
+			t.Fatalf("Launch with unresolved UUID failed: %v", err)
+		}
+		dropCmd := dropBackend.created[0].Args[1]
+		if strings.Contains(dropCmd, "--model") || strings.Contains(dropCmd, uuidModel) {
+			t.Fatalf("expected unresolved UUID omitted from launch command, got %q", dropCmd)
+		}
+
 		// Optional pre-sync for all other frameworks never fails.
 		for _, kind := range []string{"claude", "codex", "opencode", "pi", "antigravity", "native"} {
 			if err := syncer.PrepareLaunch(ctx, kind, "some-model"); err != nil {
