@@ -319,6 +319,20 @@ func (mcodeResidentTUIAdapter) BindUnmanaged(s Service, binding *SessionBinding,
 	return nil
 }
 
+func (mcodeResidentTUIAdapter) ResolveSubmittedPrompt(s Service, state record.Lifecycle, event SessionEvent) string {
+	home := agentlifecycle.MCodeProfile(s.Runtime.DataDir)
+	if os.Getenv(mcode.DataDirEnv) != home ||
+		!state.InitialLaunch && (state.Binding.ProviderHome != home || state.Binding.ProviderHomeProof != sessionDirectoryProof(home) ||
+			!mcodesession.LiveStore(state.Binding)) {
+		return ""
+	}
+	text, ok := mcode.SubmittedPrompt(home, event.ProviderID, event.TurnID)
+	if !ok {
+		return ""
+	}
+	return text
+}
+
 func (mcodeResidentTUIAdapter) VerifySubmittedTurn(s Service, state record.Lifecycle, event SessionEvent) bool {
 	home := agentlifecycle.MCodeProfile(s.Runtime.DataDir)
 	if os.Getenv(mcode.DataDirEnv) != home ||

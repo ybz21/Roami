@@ -189,7 +189,17 @@ func (s Service) applySessionEvent(executor string, binding SessionBinding, even
 			markSessionUnknown(&state, "SESSION_START_UNTRACKED")
 		}
 	case event.Hook == "UserPromptSubmit":
-		promptHash := adapter.PromptHash(event.Prompt, state.PromptHash)
+		submittedPrompt := event.Prompt
+		if submittedPrompt == "" {
+			if resolver, ok := adapter.(interface {
+				ResolveSubmittedPrompt(Service, record.Lifecycle, SessionEvent) string
+			}); ok {
+				if resolved := resolver.ResolveSubmittedPrompt(s, state, event); resolved != "" {
+					submittedPrompt = resolved
+				}
+			}
+		}
+		promptHash := adapter.PromptHash(submittedPrompt, state.PromptHash)
 		if state.State == "busy" && state.TurnID == event.TurnID && state.PromptHash == promptHash {
 			return nil
 		}
@@ -198,7 +208,7 @@ func (s Service) applySessionEvent(executor string, binding SessionBinding, even
 			var spec Spec
 			specError := journal.Read(filepath.Join(dir, "spec.json"), &spec)
 			expected := record.Hash(record.SessionPrompt(dir, spec))
-			promptHash = adapter.PromptHash(event.Prompt, expected)
+			promptHash = adapter.PromptHash(submittedPrompt, expected)
 			if specError != nil || promptHash != expected || state.State != "submitting" {
 				markSessionUnknown(&state, "SESSION_PROMPT_MISMATCH")
 				return journal.Write(path, state)

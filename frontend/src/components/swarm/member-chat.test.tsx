@@ -5,7 +5,7 @@ import SwarmMemberChat from './SwarmMemberChat'
 import type { SwarmSnapshot } from './swarm-protocol'
 import { swarmMembers } from './swarm-members'
 
-const state = vi.hoisted(() => ({ api: vi.fn(), sessions: [{ name: 'original', agent: 'codex', dormant: false, projectKey: 'project' }], failed: false, antigravityChat: {} as Record<string, string>, privateSupported: true, privateRefresh: vi.fn() }))
+const state = vi.hoisted(() => ({ api: vi.fn(), sessions: [{ name: 'original', agent: 'codex', dormant: false, exited: false, projectKey: 'project' }] as Array<{ name: string; agent: string; dormant: boolean; exited?: boolean; projectKey: string }>, failed: false, antigravityChat: {} as Record<string, string>, privateSupported: true, privateRefresh: vi.fn() }))
 vi.mock('../../api', () => ({ api: (...args: unknown[]) => state.api(...args) }))
 vi.mock('../../i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('../../layout', () => ({ useLayout: () => ({ phone: false, landscape: false }) }))
@@ -497,4 +497,26 @@ it('shows queued starting status instead of session unavailable while waiting fo
   render(view(data))
   expect(await screen.findByText('swarm.member.queuedStarting')).toBeTruthy()
   expect(screen.queryByRole('button', { name: 'agent.retry' })).toBeNull()
+})
+
+it('treats exited pre-launch failed pane as offline with retry instead of dead terminal', async () => {
+  state.sessions = [{
+    name: 'exec-exited-prelaunch',
+    dormant: false,
+    exited: true,
+    agent: 'mcode',
+    projectKey: 'project',
+  }]
+  const data = snapshot('mcode')
+  data.work[0].state = 'failed'
+  data.work[0].attempt = { runId: 'run', state: 'failed', sessionId: 'exec-exited-prelaunch' }
+  data.members![0].instance = null
+  data.members![0].provider = null
+  state.api.mockImplementation(async method => method === 'GET'
+    ? { data: { ...detail('mcode'), attempts: [{ id: 'run', revision: 1, sessionId: 'exec-exited-prelaunch', state: 'failed', result: { executionStarted: false, outcomeKnown: true, inputStopped: true, summary: 'SESSION_INITIAL_LAUNCH_EXITED' } }] } }
+    : { data: { id: 'swarm', revision: 2 } })
+  render(view(data))
+  expect(await screen.findByText('swarm.member.prelaunchFailed')).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'agent.retry' })).toBeTruthy()
+  expect(screen.queryByTestId('terminal')).toBeNull()
 })

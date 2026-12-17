@@ -119,3 +119,39 @@ func storeDirectory(root *os.Root, name string) (*os.Root, error) {
 	}
 	return base, nil
 }
+
+// storeAssetDirectory walks v2/assets/... requiring a strict private v2 parent while
+// allowing MCode's group-writable asset subdirectories under that private parent.
+func storeAssetDirectory(root *os.Root, name string) (*os.Root, error) {
+	parts := strings.Split(filepath.ToSlash(filepath.Clean(name)), "/")
+	if len(parts) < 2 || parts[0] != "v2" || parts[1] != "assets" {
+		return nil, os.ErrInvalid
+	}
+	base, err := root.OpenRoot(".")
+	if err != nil {
+		return nil, err
+	}
+	privateParent := false
+	for i, component := range parts {
+		if component == "" || component == "." || component == ".." {
+			base.Close()
+			return nil, os.ErrInvalid
+		}
+		allowed := func(r *os.Root, info os.FileInfo) bool {
+			return privateParent && ancestorDirectory(r, info, true)
+		}
+		if i == 0 {
+			allowed = strictDirectory
+		}
+		next, info, err := openDirectory(base, component, allowed)
+		base.Close()
+		if err != nil {
+			return nil, err
+		}
+		if i == 0 {
+			privateParent = privateParentDirectory(next, info)
+		}
+		base = next
+	}
+	return base, nil
+}

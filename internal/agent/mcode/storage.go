@@ -257,14 +257,11 @@ func ObserveTurn(home, id, directory, turn string) (result Turn, err error) {
 			}
 			return err
 		}
-		var prompt struct {
-			Text string `json:"msg_content"`
-			Turn string `json:"turnId"`
-		}
-		if json.Unmarshal([]byte(raw), &prompt) != nil || prompt.Turn != turn || prompt.Text == "" {
+		text, ok := extractUserPrompt(root, home, raw, turn)
+		if !ok {
 			return os.ErrInvalid
 		}
-		result.Prompt = prompt.Text
+		result.Prompt = text
 		result.Answer, result.Reason, err = observedMessages(ctx, root, session, turn)
 		if err == nil && result.Reason == "" && result.Ingress == "failed" && session.Status == "error" {
 			result.FailureEvent, err = projectedFailure(ctx, db, id, turn, result.FinishedMS)
@@ -280,6 +277,136 @@ func ObserveTurn(home, id, directory, turn string) (result Turn, err error) {
 		return err
 	})
 	return result, err
+}
+
+// extractUserPrompt returns the submitted user text from a local_runtime_message_rows
+// payload. MCode turns large bracketed pastes into a single pasted-text.txt asset
+// attachment under <home>/v2/assets/ with empty msg_content.
+func extractUserPrompt(root *os.Root, home, raw, turn string) (string, bool) {
+	var prompt struct {
+		Text        string `json:"msg_content"`
+		Turn        string `json:"turnId"`
+		Attachments []struct {
+			Meta struct {
+				AttachmentType string `json:"attachmentType"`
+				FileName       string `json:"fileName"`
+			} `json:"meta"`
+			Local struct {
+				FilePath string `json:"filePath"`
+			} `json:"local"`
+		} `json:"attachments"`
+	}
+	if json.Unmarshal([]byte(raw), &prompt) != nil {
+		return "", false
+	}
+	if turn != "" && prompt.Turn != turn {
+		return "", false
+	}
+	if prompt.Text != "" {
+		return prompt.Text, true
+	}
+	if root == nil || home == "" || len(prompt.Attachments) != 1 {
+		return "", false
+	}
+	att := prompt.Attachments[0]
+	if att.Meta.AttachmentType != "file" || att.Meta.FileName != "pasted-text.txt" || !filepath.IsAbs(att.Local.FilePath) {
+		return "", false
+	}
+	rel, err := filepath.Rel(filepath.Clean(home), filepath.Clean(att.Local.FilePath))
+	if err != nil || rel == "" || strings.HasPrefix(rel, "..") || !strings.HasPrefix(filepath.ToSlash(rel), "v2/assets/") {
+		return "", false
+	}
+	parent, err := storeAssetDirectory(root, filepath.Dir(rel))
+	if err != nil {
+		return "", false
+	}
+	defer parent.Close()
+	file, err := openPrivate(parent, filepath.Base(rel))
+	if err != nil {
+		return "", false
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, maxMessage+1))
+	if err != nil || len(data) == 0 || len(data) > maxMessage {
+		return "", false
+	}
+	return string(data), true
+}
+
+// SubmittedPrompt reads the canonical user prompt text (including pasted-text.txt
+// attachments) recorded for session id and turn.
+func SubmittedPrompt(home, id, turn string) (string, bool) {
+	if !ValidConversationID(id) || !ValidTurnID(turn) {
+		return "", false
+	}
+	var text string
+	err := withStore(home, func(ctx context.Context, db *sql.DB, root *os.Root) error {
+		var raw string
+		if err := db.QueryRowContext(ctx, `SELECT data_json FROM local_runtime_message_rows WHERE session_id = ? AND turn_id = ?
+			AND role = 'user' AND typeof(data_json) = 'text' AND length(CAST(data_json AS BLOB)) <= ?
+			ORDER BY id LIMIT 1`, id, turn, maxMessage).Scan(&raw); err != nil || len(raw) > maxMessage {
+			if err == nil {
+				return os.ErrInvalid
+			}
+			return err
+		}
+		resolved, ok := extractUserPrompt(root, home, raw, turn)
+		if !ok {
+			return os.ErrInvalid
+		}
+		text = resolved
+		return nil
+	})
+	return text, err == nil && text != ""
+}
+
+// FindSubmittedTurnAfter finds the latest admitted turn immediately following previousTurn
+// whose canonical user prompt (including pasted-text.txt attachment) hashes to promptHash.
+func FindSubmittedTurnAfter(home, id, directory, previousTurn, promptHash string) (string, bool) {
+	if !ValidConversationID(id) || !filepath.IsAbs(directory) || promptHash == "" ||
+		(previousTurn != "" && !ValidTurnID(previousTurn)) {
+		return "", false
+	}
+	var matched string
+	err := withStore(home, func(ctx context.Context, db *sql.DB, root *os.Root) error {
+		session, err := lookup(ctx, db, id)
+		if err != nil || session.Directory != directory || session.Status != "idle" && session.Status != "aborted" && session.Status != "error" {
+			return os.ErrInvalid
+		}
+		var latestTurn string
+		var latestSeq int64
+		if err := db.QueryRowContext(ctx, `SELECT turn_id, accepted_sequence
+			FROM local_runtime_turn_ingress WHERE session_id = ?
+			AND typeof(turn_id) = 'text' AND length(CAST(turn_id AS BLOB)) <= ?
+			AND typeof(accepted_sequence) = 'integer' AND accepted_sequence > 0
+			ORDER BY accepted_sequence DESC LIMIT 1`, id, maxTurnID).Scan(&latestTurn, &latestSeq); err != nil || !ValidTurnID(latestTurn) {
+			return os.ErrInvalid
+		}
+		var prev string
+		prevErr := db.QueryRowContext(ctx, `SELECT CASE WHEN typeof(turn_id) = 'text' AND length(CAST(turn_id AS BLOB)) <= ?
+			AND typeof(accepted_sequence) = 'integer' THEN turn_id END FROM local_runtime_turn_ingress
+			WHERE session_id = ? AND accepted_sequence < ? ORDER BY accepted_sequence DESC LIMIT 1`, maxTurnID, id, latestSeq).Scan(&prev)
+		if !(previousTurn == "" && errors.Is(prevErr, sql.ErrNoRows) || prevErr == nil && ValidTurnID(prev) && prev == previousTurn) {
+			return os.ErrInvalid
+		}
+		var raw string
+		if err := db.QueryRowContext(ctx, `SELECT data_json FROM local_runtime_message_rows WHERE session_id = ? AND turn_id = ?
+			AND role = 'user' AND typeof(data_json) = 'text' AND length(CAST(data_json AS BLOB)) <= ?
+			ORDER BY id LIMIT 1`, id, latestTurn, maxMessage).Scan(&raw); err != nil || len(raw) > maxMessage {
+			return os.ErrInvalid
+		}
+		text, ok := extractUserPrompt(root, home, raw, latestTurn)
+		if !ok {
+			return os.ErrInvalid
+		}
+		sum := sha256.Sum256([]byte(text))
+		if hex.EncodeToString(sum[:]) != promptHash {
+			return os.ErrInvalid
+		}
+		matched = latestTurn
+		return nil
+	})
+	return matched, err == nil && matched != ""
 }
 
 // AllToolsSettled verifies from MCode's canonical SQLite message rows that every
@@ -523,7 +650,7 @@ func HasPromptInWorkspace(home, directory, promptHash string, sinceMS int64) (bo
 		return false, os.ErrInvalid
 	}
 	found := false
-	err := withDB(home, func(ctx context.Context, db *sql.DB) error {
+	err := withStore(home, func(ctx context.Context, db *sql.DB, root *os.Root) error {
 		rows, err := db.QueryContext(ctx, `SELECT m.data_json
 			FROM local_runtime_message_rows m
 			JOIN local_runtime_sessions s ON s.session_id = m.session_id
@@ -540,13 +667,11 @@ func HasPromptInWorkspace(home, directory, promptHash string, sinceMS int64) (bo
 			if err := rows.Scan(&raw); err != nil {
 				return err
 			}
-			var prompt struct {
-				Text string `json:"msg_content"`
-			}
-			if json.Unmarshal([]byte(raw), &prompt) != nil || prompt.Text == "" {
+			text, ok := extractUserPrompt(root, home, raw, "")
+			if !ok {
 				continue
 			}
-			sum := sha256.Sum256([]byte(prompt.Text))
+			sum := sha256.Sum256([]byte(text))
 			if hex.EncodeToString(sum[:]) == promptHash {
 				found = true
 				return nil

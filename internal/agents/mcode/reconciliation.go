@@ -21,7 +21,8 @@ func eligible(key string, state *record.Lifecycle, binding *record.SessionBindin
 }
 
 func (s Session) ReconcileStatus(key string, status record.Status, state *record.Lifecycle, path string) (record.Status, bool, error) {
-	if state.State != "busy" || !eligible(key, state, status.Binding) {
+	isPromptMismatch := state.State == "unknown" && state.UnknownReason == "SESSION_PROMPT_MISMATCH"
+	if (state.State != "busy" && !isPromptMismatch) || !eligible(key, state, status.Binding) {
 		return status, false, nil
 	}
 	dir, err := s.Host.Directory(key)
@@ -32,10 +33,29 @@ func (s Session) ReconcileStatus(key string, status record.Status, state *record
 	if err := journal.Read(filepath.Join(dir, "spec.json"), &spec); err != nil {
 		return status, false, err
 	}
-	if spec.Key != key || spec.Executor != "mcode" || record.Hash(record.SessionPrompt(dir, spec)) != state.PromptHash {
+	if spec.Key != key || spec.Executor != "mcode" {
 		return status, false, nil
 	}
-	return s.settle(key, dir, status, state, path)
+	expectedHash := record.Hash(record.SessionPrompt(dir, spec))
+	if state.PromptHash == expectedHash {
+		return s.settle(key, dir, status, state, path)
+	}
+	if !isPromptMismatch {
+		return status, false, nil
+	}
+	matchedTurn, ok := provider.FindSubmittedTurnAfter(
+		state.Binding.ProviderHome, state.Binding.ProviderID, state.Binding.Directory, state.TurnID, expectedHash,
+	)
+	if !ok {
+		return status, false, nil
+	}
+	candidate := *state
+	candidate.TurnID, candidate.PromptHash = matchedTurn, expectedHash
+	settledStatus, settled, err := s.settle(key, dir, status, &candidate, path)
+	if settled {
+		*state = candidate
+	}
+	return settledStatus, settled, err
 }
 
 func (s Session) Reconcile(ctx context.Context, key, dir, path string, spec record.Spec, receipt record.Receipt, binding record.SessionBinding, state *record.Lifecycle, hasResult bool) (record.Status, error) {
@@ -43,8 +63,22 @@ func (s Session) Reconcile(ctx context.Context, key, dir, path string, spec reco
 		binding.ResourceID() != state.Binding.ResourceID() || binding.PID != state.Binding.PID ||
 		binding.Directory != state.Binding.Directory || binding.HostProof != state.Binding.HostProof ||
 		binding.DirectoryProof != state.Binding.DirectoryProof ||
-		spec.Key != key || spec.Executor != "mcode" || record.Hash(record.SessionPrompt(dir, spec)) != state.PromptHash {
+		spec.Key != key || spec.Executor != "mcode" {
 		return record.Status{}, fmt.Errorf("SESSION_RECONCILIATION_SCOPE_REQUIRED")
+	}
+	expectedHash := record.Hash(record.SessionPrompt(dir, spec))
+	candidate := *state
+	if state.PromptHash != expectedHash {
+		if state.UnknownReason != "SESSION_PROMPT_MISMATCH" {
+			return record.Status{}, fmt.Errorf("SESSION_RECONCILIATION_SCOPE_REQUIRED")
+		}
+		matchedTurn, ok := provider.FindSubmittedTurnAfter(
+			state.Binding.ProviderHome, state.Binding.ProviderID, state.Binding.Directory, state.TurnID, expectedHash,
+		)
+		if !ok {
+			return record.Status{}, fmt.Errorf("SESSION_RECONCILIATION_SCOPE_REQUIRED")
+		}
+		candidate.TurnID, candidate.PromptHash = matchedTurn, expectedHash
 	}
 	if receipt.Workspace == nil || receipt.Workspace.Directory != binding.Directory {
 		return record.Status{}, fmt.Errorf("SESSION_RECONCILIATION_WORKSPACE_REQUIRED")
@@ -63,7 +97,10 @@ func (s Session) Reconcile(ctx context.Context, key, dir, path string, spec reco
 	if err := ctx.Err(); err != nil {
 		return record.Status{}, err
 	}
-	status, settled, err := s.settle(key, dir, record.Status{Receipt: receipt}, state, path)
+	status, settled, err := s.settle(key, dir, record.Status{Receipt: receipt}, &candidate, path)
+	if settled {
+		*state = candidate
+	}
 	if err == nil && !settled {
 		err = fmt.Errorf("SESSION_RECONCILIATION_STOP_UNCONFIRMED")
 	}
