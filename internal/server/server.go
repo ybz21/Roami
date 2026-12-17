@@ -2,12 +2,11 @@
 //
 // 前端（React + Vite）是独立项目（仓库根 frontend/），不放在后端目录内。
 // 后端从磁盘提供其构建产物 frontend/dist（路径由 Config.FrontendDir 指定）；
-// 未构建/找不到时回退到后端自带的内嵌单页 fallback.html。
+// 未构建/找不到时返回 503 诊断提示，不再静默回退到已废弃的旧版单页控制台。
 package server
 
 import (
 	"context"
-	_ "embed"
 	"encoding/json"
 	"log"
 	"mime"
@@ -35,14 +34,37 @@ import (
 	"github.com/ybz21/Roami/internal/terminal/pty"
 )
 
-//go:embed fallback.html
-var fallbackHTML []byte
+var missingWebUIHTML = []byte(`<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Roami WebUI Unavailable</title>
+<style>
+  body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0d1117;color:#e6edf3;
+       font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:24px}
+  main{max-width:560px;border:1px solid #30363d;border-radius:10px;padding:24px;background:#161b22}
+  h1{margin:0 0 12px;font-size:18px}
+  p{margin:8px 0;line-height:1.6;color:#8b949e;font-size:14px}
+  code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#e6edf3}
+</style>
+</head>
+<body>
+<main>
+  <h1>Roami WebUI 未构建或未内嵌 / WebUI Unavailable</h1>
+  <p>当前服务未加载 React 前端产物（<code>frontend/dist/index.html</code>），无法提供 Web 控制台。</p>
+  <p>请使用 <code>scripts/build/build-roami.sh</code> 构建自包含二进制，或通过 <code>roami server -web &lt;frontend/dist&gt;</code> 指定前端目录。</p>
+  <p>Build a self-contained binary with <code>scripts/build/build-roami.sh</code> or pass <code>-web &lt;frontend/dist&gt;</code>.</p>
+</main>
+</body>
+</html>
+`)
 
 type Config struct {
 	// Lifecycle cancels background workers; nil requires Close when the engine ends.
 	Lifecycle    context.Context
 	LogsDir      string
-	FrontendDir  string // frontend/dist 的路径；为空或不存在时用内嵌回退页
+	FrontendDir  string // frontend/dist 的路径；为空或缺少 index.html 时返回 503 提示页
 	BrowserHome  string // 浏览器导航起始页地址（供 Chrome 当默认主页）
 	DataDir      string // 数据目录（导航页站点列表等持久化到此）
 	TLSCertPath  string // 自签证书路径（供「下载证书」端点下发；TLS 关闭时为空）
@@ -507,7 +529,11 @@ func mountPublic(r *gin.Engine, a *auth.Auth, cfg Config) {
 	r.POST("/api/setup", a.Setup)                // 首次设置口令（仅当尚未设置口令时可用），成功即发会话
 	r.GET("/api/pubconfig", a.PubConfig)         // 登录页据此决定是否要动态码 / 是否需首次设置
 	r.GET("/api/version", func(c *gin.Context) { // roam 版本 + 仓库（关于页/检测更新，免登录）
-		c.JSON(http.StatusOK, gin.H{"data": gin.H{"version": cfg.Version, "repo": roamRepo}})
+		c.JSON(http.StatusOK, gin.H{"data": gin.H{
+			"version": cfg.Version,
+			"repo":    roamRepo,
+			"webui":   hasWebUI(cfg.FrontendDir),
+		}})
 	})
 	// 检测更新：后端查 GitHub Releases（带缓存 + 优雅降级），避免浏览器直连 GitHub API
 	// 遇到的限流/跨域/网络不通问题。无论成功与否都返回 releases 页地址供手动前往。
@@ -613,9 +639,13 @@ func olderAsset(frontendDir, rel string) string {
 	return ""
 }
 
+func hasWebUI(frontendDir string) bool {
+	return frontendDir != "" && fileExists(filepath.Join(frontendDir, "index.html"))
+}
+
 func mountWeb(r *gin.Engine, frontendDir string, fileFallback func(*gin.Context) bool) {
 	indexPath := filepath.Join(frontendDir, "index.html")
-	useReact := fileExists(indexPath)
+	useReact := hasWebUI(frontendDir)
 
 	if useReact {
 		assetsDir := filepath.Join(frontendDir, "assets")
@@ -667,7 +697,7 @@ func mountWeb(r *gin.Engine, frontendDir string, fileFallback func(*gin.Context)
 			go olderOnce.Do(func() { olderDirs = olderBuilds(frontendDir) })
 		}
 	} else {
-		log.Printf("前端: 内嵌回退页 —— 运行 ./start.sh --dev 会构建 React")
+		log.Printf("前端: 缺少 React 构建产物 —— 请使用 scripts/build/build-roami.sh 构建或通过 -web 指定 frontend/dist")
 	}
 
 	serve := func(c *gin.Context) {
@@ -676,7 +706,7 @@ func mountWeb(r *gin.Engine, frontendDir string, fileFallback func(*gin.Context)
 			c.File(indexPath)
 			return
 		}
-		c.Data(http.StatusOK, "text/html; charset=utf-8", fallbackHTML)
+		c.Data(http.StatusServiceUnavailable, "text/html; charset=utf-8", missingWebUIHTML)
 	}
 	r.GET("/", serve)
 	r.NoRoute(func(c *gin.Context) {

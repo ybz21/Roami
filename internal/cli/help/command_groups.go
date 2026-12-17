@@ -100,6 +100,6 @@ func IndexedNames() []string {
 
 func PrintServerHelp() {
 	_ = (Page{Command: "roami server", Summary: "启动 Web 服务", Usage: []string{"roami server [选项]"}, Sections: []Section{{Title: "参数", Entries: []Entry{
-		{Name: "-config PATH", Description: "配置文件"}, {Name: "-addr HOST:PORT", Description: "监听地址"}, {Name: "-web PATH", Description: "前端构建目录"}, {Name: "-tls", Description: "启用 HTTPS"}, {Name: "-tls-cert PATH", Description: "TLS 证书"}, {Name: "-tls-key PATH", Description: "TLS 私钥"},
+		{Name: "-config PATH", Description: "配置文件"}, {Name: "-addr HOST:PORT", Description: "监听地址"}, {Name: "-web PATH", Description: "前端构建目录"}, {Name: "-allow-no-web", Description: "允许无前端仅启 API"}, {Name: "-tls", Description: "启用 HTTPS"}, {Name: "-tls-cert PATH", Description: "TLS 证书"}, {Name: "-tls-key PATH", Description: "TLS 私钥"},
 	}}}, Examples: []Entry{{Name: "roami server -addr 127.0.0.1:13579"}}, More: "roami --help"}).Render(os.Stdout)
 }

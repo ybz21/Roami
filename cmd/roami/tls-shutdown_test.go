@@ -17,7 +17,7 @@ import (
 func TestTLSShutdownFlushesLoopbackCertificateRejections(t *testing.T) {
 	const fixtureAddr = "ROAMI_TLS_SHUTDOWN_TEST_ADDR"
 	if addr := os.Getenv(fixtureAddr); addr != "" {
-		os.Args = []string{os.Args[0], "server", "-addr", addr, "-tls", "-web", os.Getenv("ROAMI_HOME")}
+		os.Args = []string{os.Args[0], "server", "-addr", addr, "-tls", "-allow-no-web"}
 		main()
 		return
 	}

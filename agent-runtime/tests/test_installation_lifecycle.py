@@ -94,7 +94,13 @@ async def test_go_supervisor_restarts_child_and_closes_it_when_parent_exits(
     child = None
     with (tmp_path / "supervisor.log").open("w") as log:
         process = await asyncio.create_subprocess_exec(
-            *launcher, str(roami_binary), "server", env=env, stdout=log, stderr=log
+            *launcher,
+            str(roami_binary),
+            "server",
+            "-allow-no-web",
+            env=env,
+            stdout=log,
+            stderr=log,
         )
         try:
             initial = await status()

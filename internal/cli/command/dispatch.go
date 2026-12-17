@@ -143,7 +143,7 @@ func (d Dispatcher) Run(args []string) (handled bool, code int) {
 			case "db":
 				return true, d.runDatabase([]string{"help"})
 			case "server":
-				fmt.Println("roami server [-config PATH] [-addr HOST:PORT] [-tls] [-tls-cert PATH] [-tls-key PATH] [-web DIR]")
+				fmt.Println("roami server [-config PATH] [-addr HOST:PORT] [-tls] [-tls-cert PATH] [-tls-key PATH] [-web DIR] [-allow-no-web]")
 				return true, 0
 			}
 		}
