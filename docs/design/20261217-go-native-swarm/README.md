@@ -2,6 +2,7 @@
 # Go 原生极简 Swarm 内核技术设计与任务拆分
 
 - 入口总览：[index.html](index.html)
+- UI 与交互原型：[prototype.html](prototype.html)（Swarm v2 群聊富文本、实时协作舞台动效、右侧复用 `FileView` 产物预览与桌面/手机双端适配）
 - 技术设计文档：[tech.html](tech.html)
 - 任务拆分（边界 / 架构 / 接口）：[tasks.html](tasks.html)
 - 现状与目标架构图：[swarm-architecture.html](../../architecture/swarm-architecture.html)
