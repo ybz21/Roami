@@ -99,6 +99,33 @@ func (s *Store) CreateSwarm(entry SwarmEntry, initialMembers []Member) (SwarmEnt
 		return SwarmEntry{}, err
 	}
 
+	dir, err := s.SwarmDir(entry.ID)
+	if err != nil {
+		return SwarmEntry{}, err
+	}
+
+	var slot *swarmSlot
+	for {
+		slot, err = s.getOrCreateSlot(entry.ID)
+		if err != nil {
+			return SwarmEntry{}, err
+		}
+		slot.mu.Lock()
+		if slot.deleted {
+			slot.mu.Unlock()
+			continue
+		}
+		break
+	}
+	defer slot.mu.Unlock()
+
+	if s.isClosed() {
+		return SwarmEntry{}, errors.New("swarm store is closed")
+	}
+
+	_, statErr := os.Stat(dir)
+	dirExisted := statErr == nil
+
 	now := s.nowMS()
 	if entry.CreatedMS <= 0 {
 		entry.CreatedMS = now
@@ -107,7 +134,7 @@ func (s *Store) CreateSwarm(entry SwarmEntry, initialMembers []Member) (SwarmEnt
 		entry.UpdatedMS = entry.CreatedMS
 	}
 
-	err := s.catalog.Tx(func(tx *sql.Tx) error {
+	err = s.catalog.Tx(func(tx *sql.Tx) error {
 		_, execErr := tx.Exec(
 			`INSERT INTO swarm_catalog(id, name, project_id, project_dir, paused, archived, created_ms, updated_ms)
 			 VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -132,9 +159,9 @@ func (s *Store) CreateSwarm(entry SwarmEntry, initialMembers []Member) (SwarmEnt
 		return SwarmEntry{}, err
 	}
 
-	inst, err := s.openInstanceUnchecked(entry.ID)
+	inst, err := s.openInstanceLocked(entry.ID, slot)
 	if err != nil {
-		s.rollbackCatalogCreation(entry.ID)
+		s.rollbackCatalogCreationLocked(entry.ID, slot, dir, dirExisted)
 		return SwarmEntry{}, err
 	}
 
@@ -148,21 +175,33 @@ func (s *Store) CreateSwarm(entry SwarmEntry, initialMembers []Member) (SwarmEnt
 			return nil
 		})
 		if err != nil {
-			_ = s.CloseInstance(entry.ID)
-			s.rollbackCatalogCreation(entry.ID)
+			s.rollbackCatalogCreationLocked(entry.ID, slot, dir, dirExisted)
 			return SwarmEntry{}, err
 		}
 	}
 
-	if entry.Archived {
-		_ = s.CloseInstance(entry.ID)
+	slot.archived = entry.Archived
+	if entry.Archived && slot.inst != nil {
+		_ = slot.inst.Close()
+		slot.inst = nil
 	}
 	return entry, nil
 }
 
-func (s *Store) rollbackCatalogCreation(swarmID string) {
-	if dir, err := s.SwarmDir(swarmID); err == nil {
+func (s *Store) rollbackCatalogCreationLocked(swarmID string, slot *swarmSlot, dir string, dirExisted bool) {
+	if slot.inst != nil {
+		_ = slot.inst.Close()
+		slot.inst = nil
+	}
+	slot.deleted = true
+	s.removeSlotIfMatch(swarmID, slot)
+	if !dirExisted {
 		_ = os.RemoveAll(dir)
+	} else {
+		dbPath := filepath.Join(dir, "swarm.db")
+		_ = os.Remove(dbPath)
+		_ = os.Remove(dbPath + "-wal")
+		_ = os.Remove(dbPath + "-shm")
 	}
 	_, _ = s.catalog.Exec(`DELETE FROM swarm_catalog WHERE id = ?`, swarmID)
 }
@@ -215,14 +254,25 @@ func (s *Store) ListSwarms(filter SwarmFilter) ([]SwarmEntry, error) {
 }
 
 // UpdateSwarm updates mutable catalog fields (name, paused, archived).
-// Archiving a Swarm closes its cached instance database connection.
+// Archiving a Swarm atomically waits for in-flight WithInstance calls, closes its cached
+// instance connection, and blocks reopening until unarchived.
 func (s *Store) UpdateSwarm(swarmID string, patch SwarmPatch) (SwarmEntry, error) {
 	if err := ValidateSwarmID(swarmID); err != nil {
 		return SwarmEntry{}, err
 	}
 
+	slot, err := s.getOrCreateSlot(swarmID)
+	if err != nil {
+		return SwarmEntry{}, err
+	}
+	slot.mu.Lock()
+	defer slot.mu.Unlock()
+	if slot.deleted {
+		return SwarmEntry{}, fmt.Errorf("%w: %s", ErrNotFound, swarmID)
+	}
+
 	var updated SwarmEntry
-	err := s.catalog.Tx(func(tx *sql.Tx) error {
+	err = s.catalog.Tx(func(tx *sql.Tx) error {
 		cur, err := scanSwarmEntry(tx.QueryRow(
 			`SELECT id, name, project_id, project_dir, paused, archived, created_ms, updated_ms
 			 FROM swarm_catalog WHERE id = ?`,
@@ -261,19 +311,26 @@ func (s *Store) UpdateSwarm(swarmID string, patch SwarmPatch) (SwarmEntry, error
 		return nil
 	})
 	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			slot.deleted = true
+			s.removeSlotIfMatch(swarmID, slot)
+		}
 		return SwarmEntry{}, err
 	}
 
-	if patch.Archived != nil && *patch.Archived {
-		if closeErr := s.CloseInstance(swarmID); closeErr != nil {
+	slot.archived = updated.Archived
+	if updated.Archived && slot.inst != nil {
+		closeErr := slot.inst.Close()
+		slot.inst = nil
+		if closeErr != nil {
 			return updated, closeErr
 		}
 	}
 	return updated, nil
 }
 
-// DeleteSwarm closes the Swarm's database connection, removes its catalog row,
-// and deletes ~/.roami/swarms/<swarm_id>.
+// DeleteSwarm waits for any in-flight WithInstance calls on swarmID, marks the slot deleted,
+// closes the database connection, removes its catalog row, and deletes ~/.roami/swarms/<swarm_id>.
 func (s *Store) DeleteSwarm(swarmID string) error {
 	if err := ValidateSwarmID(swarmID); err != nil {
 		return err
@@ -283,8 +340,14 @@ func (s *Store) DeleteSwarm(swarmID string) error {
 		return err
 	}
 
-	if err := s.CloseInstance(swarmID); err != nil {
+	slot, err := s.getOrCreateSlot(swarmID)
+	if err != nil {
 		return err
+	}
+	slot.mu.Lock()
+	defer slot.mu.Unlock()
+	if slot.deleted {
+		return fmt.Errorf("%w: %s", ErrNotFound, swarmID)
 	}
 
 	var deleted bool
@@ -304,10 +367,21 @@ func (s *Store) DeleteSwarm(swarmID string) error {
 		return err
 	}
 	if !deleted {
+		slot.deleted = true
+		s.removeSlotIfMatch(swarmID, slot)
 		return fmt.Errorf("%w: %s", ErrNotFound, swarmID)
 	}
 
-	return os.RemoveAll(dir)
+	slot.deleted = true
+	var closeErr error
+	if slot.inst != nil {
+		closeErr = slot.inst.Close()
+		slot.inst = nil
+	}
+	s.removeSlotIfMatch(swarmID, slot)
+
+	removeErr := os.RemoveAll(dir)
+	return errors.Join(closeErr, removeErr)
 }
 
 type rowScanner interface {

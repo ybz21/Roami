@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/ybz21/Roami/internal/storage"
 )
@@ -901,5 +902,388 @@ func TestConcurrentWALReadsAndWrites(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatalf("verify concurrent writes: %v", err)
+	}
+}
+
+func TestMemberReadsUpdatedMSOnlyOnAdvance(t *testing.T) {
+	store, _ := openTestStore(t)
+	now := time.UnixMilli(10000)
+	store.now = func() time.Time { return now }
+
+	sw, err := store.CreateSwarm(SwarmEntry{Name: "CursorClock", ProjectDir: t.TempDir()}, nil)
+	if err != nil {
+		t.Fatalf("CreateSwarm: %v", err)
+	}
+
+	err = store.WithInstance(sw.ID, func(db *InstanceDB) error {
+		m, err := db.CreateMember(Member{Name: "Reader", Executor: "claude"})
+		if err != nil {
+			return err
+		}
+
+		// Initial delivered advance records t=10000.
+		r, err := db.AdvanceDeliveredMsgID(m.ID, 10)
+		if err != nil || r.LastDeliveredMsgID != 10 || r.UpdatedMS != 10000 {
+			t.Fatalf("initial delivered advance mismatch: %+v, err=%v", r, err)
+		}
+
+		// Equal and smaller IDs must NOT bump updated_ms.
+		now = time.UnixMilli(20000)
+		r, err = db.AdvanceDeliveredMsgID(m.ID, 10)
+		if err != nil || r.LastDeliveredMsgID != 10 || r.UpdatedMS != 10000 {
+			t.Fatalf("equal delivered cursor unexpectedly bumped updated_ms: %+v, err=%v", r, err)
+		}
+		now = time.UnixMilli(25000)
+		r, err = db.AdvanceDeliveredMsgID(m.ID, 5)
+		if err != nil || r.LastDeliveredMsgID != 10 || r.UpdatedMS != 10000 {
+			t.Fatalf("smaller delivered cursor unexpectedly bumped updated_ms: %+v, err=%v", r, err)
+		}
+
+		// Strictly larger delivered ID advances cursor AND updates updated_ms.
+		now = time.UnixMilli(30000)
+		r, err = db.AdvanceDeliveredMsgID(m.ID, 15)
+		if err != nil || r.LastDeliveredMsgID != 15 || r.UpdatedMS != 30000 {
+			t.Fatalf("larger delivered cursor mismatch: %+v, err=%v", r, err)
+		}
+
+		// Read cursor advances from 0 -> 12 updates updated_ms to 40000.
+		now = time.UnixMilli(40000)
+		r, err = db.AdvanceReadMsgID(m.ID, 12)
+		if err != nil || r.LastReadMsgID != 12 || r.UpdatedMS != 40000 {
+			t.Fatalf("read advance mismatch: %+v, err=%v", r, err)
+		}
+
+		// Equal and smaller read IDs must NOT bump updated_ms.
+		now = time.UnixMilli(50000)
+		r, err = db.AdvanceReadMsgID(m.ID, 12)
+		if err != nil || r.LastReadMsgID != 12 || r.UpdatedMS != 40000 {
+			t.Fatalf("equal read cursor unexpectedly bumped updated_ms: %+v, err=%v", r, err)
+		}
+		now = time.UnixMilli(55000)
+		r, err = db.AdvanceReadMsgID(m.ID, 3)
+		if err != nil || r.LastReadMsgID != 12 || r.UpdatedMS != 40000 {
+			t.Fatalf("smaller read cursor unexpectedly bumped updated_ms: %+v, err=%v", r, err)
+		}
+
+		// Strictly larger read ID updates updated_ms to 60000.
+		now = time.UnixMilli(60000)
+		r, err = db.AdvanceReadMsgID(m.ID, 20)
+		if err != nil || r.LastReadMsgID != 20 || r.UpdatedMS != 60000 {
+			t.Fatalf("larger read cursor mismatch: %+v, err=%v", r, err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("cursor clock test: %v", err)
+	}
+}
+
+func TestDeleteSwarmConcurrentWithInstanceNoZombieHandle(t *testing.T) {
+	store, _ := openTestStore(t)
+
+	for round := 0; round < 10; round++ {
+		sw, err := store.CreateSwarm(SwarmEntry{
+			Name:       fmt.Sprintf("DeleteRace-%d", round),
+			ProjectDir: t.TempDir(),
+		}, nil)
+		if err != nil {
+			t.Fatalf("round %d CreateSwarm: %v", round, err)
+		}
+		// Alternate between hot cache and cold cache to exercise both fast and slow open paths.
+		if round%2 == 1 {
+			if err := store.CloseInstance(sw.ID); err != nil {
+				t.Fatalf("round %d CloseInstance: %v", round, err)
+			}
+		}
+
+		start := make(chan struct{})
+		const workers = 6
+		var wg sync.WaitGroup
+		errCh := make(chan error, workers*10+1)
+
+		for w := 0; w < workers; w++ {
+			wg.Add(1)
+			go func(idx int) {
+				defer wg.Done()
+				<-start
+				for i := 0; i < 8; i++ {
+					callErr := store.WithInstance(sw.ID, func(db *InstanceDB) error {
+						_, err := db.CreateMessage(Message{
+							Kind:       MsgGroup,
+							AuthorKind: AuthorHuman,
+							AuthorName: "human",
+							Body:       fmt.Sprintf("r%d-w%d-%d", round, idx, i),
+						})
+						return err
+					})
+					if callErr != nil && !errors.Is(callErr, ErrNotFound) {
+						errCh <- fmt.Errorf("round %d worker %d unexpected error: %w", round, idx, callErr)
+						return
+					}
+				}
+			}(w)
+		}
+
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			if delErr := store.DeleteSwarm(sw.ID); delErr != nil {
+				errCh <- fmt.Errorf("round %d DeleteSwarm: %w", round, delErr)
+			}
+		}()
+
+		close(start)
+		wg.Wait()
+		close(errCh)
+		for e := range errCh {
+			t.Fatal(e)
+		}
+
+		if store.HasOpenInstance(sw.ID) {
+			t.Fatalf("round %d: zombie open instance left after DeleteSwarm", round)
+		}
+		dir, err := store.SwarmDir(sw.ID)
+		if err != nil {
+			t.Fatalf("round %d SwarmDir: %v", round, err)
+		}
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			t.Fatalf("round %d: swarm directory %s still exists after DeleteSwarm (err=%v)", round, dir, err)
+		}
+		if err := store.WithInstance(sw.ID, func(db *InstanceDB) error { return nil }); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("round %d: expected ErrNotFound after delete, got %v", round, err)
+		}
+		if store.HasOpenInstance(sw.ID) {
+			t.Fatalf("round %d: WithInstance after delete leaked cached handle", round)
+		}
+	}
+}
+
+func TestArchiveSwarmConcurrentWithInstanceBlocksReopen(t *testing.T) {
+	store, _ := openTestStore(t)
+
+	for round := 0; round < 8; round++ {
+		sw, err := store.CreateSwarm(SwarmEntry{
+			Name:       fmt.Sprintf("ArchiveRace-%d", round),
+			ProjectDir: t.TempDir(),
+		}, nil)
+		if err != nil {
+			t.Fatalf("round %d CreateSwarm: %v", round, err)
+		}
+		if round%2 == 1 {
+			if err := store.CloseInstance(sw.ID); err != nil {
+				t.Fatalf("round %d CloseInstance: %v", round, err)
+			}
+		}
+
+		start := make(chan struct{})
+		const workers = 6
+		var wg sync.WaitGroup
+		errCh := make(chan error, workers*10+1)
+
+		for w := 0; w < workers; w++ {
+			wg.Add(1)
+			go func(idx int) {
+				defer wg.Done()
+				<-start
+				for i := 0; i < 8; i++ {
+					callErr := store.WithInstance(sw.ID, func(db *InstanceDB) error {
+						_, err := db.CreateMessage(Message{
+							Kind:       MsgGroup,
+							AuthorKind: AuthorHuman,
+							AuthorName: "human",
+							Body:       fmt.Sprintf("arch-r%d-w%d-%d", round, idx, i),
+						})
+						return err
+					})
+					if callErr != nil && !errors.Is(callErr, ErrInvalid) {
+						errCh <- fmt.Errorf("round %d worker %d unexpected error: %w", round, idx, callErr)
+						return
+					}
+				}
+			}(w)
+		}
+
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			archived := true
+			if _, updErr := store.UpdateSwarm(sw.ID, SwarmPatch{Archived: &archived}); updErr != nil {
+				errCh <- fmt.Errorf("round %d UpdateSwarm(archived=true): %w", round, updErr)
+			}
+		}()
+
+		close(start)
+		wg.Wait()
+		close(errCh)
+		for e := range errCh {
+			t.Fatal(e)
+		}
+
+		if store.HasOpenInstance(sw.ID) {
+			t.Fatalf("round %d: zombie open instance left after archive", round)
+		}
+		if err := store.WithInstance(sw.ID, func(db *InstanceDB) error { return nil }); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("round %d: expected ErrInvalid for archived swarm, got %v", round, err)
+		}
+		if store.HasOpenInstance(sw.ID) {
+			t.Fatalf("round %d: archived swarm reopened handle", round)
+		}
+
+		// Unarchiving must allow reopening cleanly.
+		unarchived := false
+		if _, err := store.UpdateSwarm(sw.ID, SwarmPatch{Archived: &unarchived}); err != nil {
+			t.Fatalf("round %d unarchive: %v", round, err)
+		}
+		if err := store.WithInstance(sw.ID, func(db *InstanceDB) error {
+			_, err := db.ListGroupMessages(0, 0, 5)
+			return err
+		}); err != nil {
+			t.Fatalf("round %d WithInstance after unarchive: %v", round, err)
+		}
+	}
+}
+
+func TestConcurrentUpdateMemberTaskVersionsAndReadCursors(t *testing.T) {
+	store, _ := openTestStore(t)
+	sw, err := store.CreateSwarm(SwarmEntry{Name: "VersionRace", ProjectDir: t.TempDir()}, nil)
+	if err != nil {
+		t.Fatalf("CreateSwarm: %v", err)
+	}
+
+	var memberID, taskID string
+	if err := store.WithInstance(sw.ID, func(db *InstanceDB) error {
+		m, err := db.CreateMember(Member{Name: "Worker", Executor: "claude", Mission: "v1"})
+		if err != nil {
+			return err
+		}
+		memberID = m.ID
+		tsk, err := db.CreateTask(Task{Title: "Concurrent task", AssigneeMemberID: m.ID})
+		if err != nil {
+			return err
+		}
+		taskID = tsk.ID
+		return nil
+	}); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+
+	const workers = 6
+	const iters = 10
+	const total = workers * iters
+
+	var wg sync.WaitGroup
+	errCh := make(chan error, workers*4)
+
+	for w := 0; w < workers; w++ {
+		wg.Add(4)
+		// 1. Concurrent UpdateMemberMission: every call changes mission text uniquely.
+		go func(idx int) {
+			defer wg.Done()
+			for i := 0; i < iters; i++ {
+				err := store.WithInstance(sw.ID, func(db *InstanceDB) error {
+					_, err := db.UpdateMemberMission(memberID, fmt.Sprintf("mission-%d-%d", idx, i))
+					return err
+				})
+				if err != nil {
+					errCh <- err
+					return
+				}
+			}
+		}(w)
+
+		// 2. Concurrent UpdateTask: every call increments task version.
+		go func(idx int) {
+			defer wg.Done()
+			for i := 0; i < iters; i++ {
+				err := store.WithInstance(sw.ID, func(db *InstanceDB) error {
+					desc := fmt.Sprintf("desc-%d-%d", idx, i)
+					_, err := db.UpdateTask(taskID, TaskPatch{Description: &desc})
+					return err
+				})
+				if err != nil {
+					errCh <- err
+					return
+				}
+			}
+		}(w)
+
+		// 3. Concurrent AdvanceDeliveredMsgID with out-of-order IDs 1..total.
+		go func(idx int) {
+			defer wg.Done()
+			for i := iters - 1; i >= 0; i-- {
+				msgID := int64(idx*iters + i + 1)
+				err := store.WithInstance(sw.ID, func(db *InstanceDB) error {
+					r, err := db.AdvanceDeliveredMsgID(memberID, msgID)
+					if err != nil {
+						return err
+					}
+					if r.LastDeliveredMsgID < msgID {
+						return fmt.Errorf("delivered cursor %d < written %d", r.LastDeliveredMsgID, msgID)
+					}
+					return nil
+				})
+				if err != nil {
+					errCh <- err
+					return
+				}
+			}
+		}(w)
+
+		// 4. Concurrent AdvanceReadMsgID with out-of-order IDs 1..total.
+		go func(idx int) {
+			defer wg.Done()
+			for i := iters - 1; i >= 0; i-- {
+				msgID := int64(idx*iters + i + 1)
+				err := store.WithInstance(sw.ID, func(db *InstanceDB) error {
+					r, err := db.AdvanceReadMsgID(memberID, msgID)
+					if err != nil {
+						return err
+					}
+					if r.LastReadMsgID < msgID {
+						return fmt.Errorf("read cursor %d < written %d", r.LastReadMsgID, msgID)
+					}
+					return nil
+				})
+				if err != nil {
+					errCh <- err
+					return
+				}
+			}
+		}(w)
+	}
+
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatalf("concurrent update error: %v", err)
+	}
+
+	if err := store.WithInstance(sw.ID, func(db *InstanceDB) error {
+		m, err := db.GetMember(memberID)
+		if err != nil {
+			return err
+		}
+		if m.MissionVersion != 1+total {
+			t.Fatalf("expected MissionVersion=%d, got %d", 1+total, m.MissionVersion)
+		}
+		tsk, err := db.GetTask(taskID)
+		if err != nil {
+			return err
+		}
+		if tsk.Version != 1+total {
+			t.Fatalf("expected Task.Version=%d, got %d", 1+total, tsk.Version)
+		}
+		r, err := db.GetMemberRead(memberID)
+		if err != nil {
+			return err
+		}
+		if r.LastDeliveredMsgID != total || r.LastReadMsgID != total {
+			t.Fatalf("expected delivered/read cursors=%d, got %+v", total, r)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("verify concurrent versions and cursors: %v", err)
 	}
 }

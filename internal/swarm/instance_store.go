@@ -28,17 +28,28 @@ const (
 	defaultListLimit = 50
 )
 
+type swarmSlot struct {
+	mu       sync.RWMutex
+	inst     *InstanceDB
+	archived bool
+	deleted  bool
+}
+
 // Store owns the global swarm-catalog.db and lazily caches one isolated InstanceDB
 // per active Swarm under <dataRoot>/swarms/<swarm_id>/swarm.db.
+//
+// Lock ordering invariant: never acquire swarmSlot.mu while holding Store.mu.
+// Methods either hold Store.mu briefly for map access, or acquire swarmSlot.mu
+// first and optionally Store.mu second when removing a slot.
 type Store struct {
 	paths     storage.Paths
 	swarmRoot string
 	catalog   *storage.DB
 	now       func() time.Time
 
-	mu        sync.Mutex
-	instances map[string]*InstanceDB
-	closed    bool
+	mu     sync.Mutex
+	slots  map[string]*swarmSlot
+	closed bool
 }
 
 // InstanceDB wraps a single Swarm's physically isolated SQLite database.
@@ -125,7 +136,7 @@ func OpenStore(paths storage.Paths) (*Store, error) {
 		swarmRoot: filepath.Clean(filepath.Join(rootBase, "swarms")),
 		catalog:   catalogDB,
 		now:       time.Now,
-		instances: map[string]*InstanceDB{},
+		slots:     map[string]*swarmSlot{},
 	}, nil
 }
 
@@ -137,18 +148,24 @@ func (s *Store) Close() error {
 		return nil
 	}
 	s.closed = true
-	toClose := make([]*InstanceDB, 0, len(s.instances))
-	for id, inst := range s.instances {
-		toClose = append(toClose, inst)
-		delete(s.instances, id)
+	toClose := make([]*swarmSlot, 0, len(s.slots))
+	for id, slot := range s.slots {
+		toClose = append(toClose, slot)
+		delete(s.slots, id)
 	}
 	s.mu.Unlock()
 
 	var errs []error
-	for _, inst := range toClose {
-		if err := inst.Close(); err != nil {
-			errs = append(errs, err)
+	for _, slot := range toClose {
+		slot.mu.Lock()
+		slot.deleted = true
+		if slot.inst != nil {
+			if err := slot.inst.Close(); err != nil {
+				errs = append(errs, err)
+			}
+			slot.inst = nil
 		}
+		slot.mu.Unlock()
 	}
 	if s.catalog != nil {
 		if err := storage.Discard(s.catalog.Path()); err != nil {
@@ -156,6 +173,40 @@ func (s *Store) Close() error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func (s *Store) isClosed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.closed
+}
+
+func (s *Store) getSlot(swarmID string) *swarmSlot {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.slots[swarmID]
+}
+
+func (s *Store) getOrCreateSlot(swarmID string) (*swarmSlot, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return nil, errors.New("swarm store is closed")
+	}
+	slot, ok := s.slots[swarmID]
+	if !ok {
+		slot = &swarmSlot{}
+		s.slots[swarmID] = slot
+	}
+	return slot, nil
+}
+
+func (s *Store) removeSlotIfMatch(swarmID string, slot *swarmSlot) {
+	s.mu.Lock()
+	if s.slots[swarmID] == slot {
+		delete(s.slots, swarmID)
+	}
+	s.mu.Unlock()
 }
 
 func (s *Store) nowMS() int64 {
@@ -189,37 +240,81 @@ func (s *Store) SwarmDBPath(swarmID string) (string, error) {
 
 // HasOpenInstance reports whether a cached connection for swarmID is currently open.
 func (s *Store) HasOpenInstance(swarmID string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	_, ok := s.instances[swarmID]
-	return ok
+	slot := s.getSlot(swarmID)
+	if slot == nil {
+		return false
+	}
+	slot.mu.RLock()
+	open := !slot.deleted && slot.inst != nil
+	slot.mu.RUnlock()
+	return open
 }
 
-// OpenInstance returns the lazily opened, isolated InstanceDB for an existing Swarm.
+// OpenInstance returns the lazily opened, isolated InstanceDB for an active Swarm.
+// It rejects deleted or archived Swarms so handles cannot be leaked after archive/delete.
 func (s *Store) OpenInstance(swarmID string) (*InstanceDB, error) {
-	if _, err := s.GetSwarm(swarmID); err != nil {
+	if err := ValidateSwarmID(swarmID); err != nil {
 		return nil, err
 	}
-	return s.openInstanceUnchecked(swarmID)
+	slot, err := s.getOrCreateSlot(swarmID)
+	if err != nil {
+		return nil, err
+	}
+	return s.ensureSlotOpened(swarmID, slot)
 }
 
-func (s *Store) openInstanceUnchecked(swarmID string) (*InstanceDB, error) {
+func (s *Store) ensureSlotOpened(swarmID string, slot *swarmSlot) (*InstanceDB, error) {
+	slot.mu.Lock()
+	defer slot.mu.Unlock()
+
+	if s.isClosed() {
+		return nil, errors.New("swarm store is closed")
+	}
+	if slot.deleted {
+		return nil, fmt.Errorf("%w: %s", ErrNotFound, swarmID)
+	}
+	if slot.archived {
+		return nil, fmt.Errorf("%w: swarm %s is archived", ErrInvalid, swarmID)
+	}
+	if slot.inst != nil {
+		if slot.inst.db.Ping() == nil {
+			return slot.inst, nil
+		}
+		_ = slot.inst.Close()
+		slot.inst = nil
+	}
+
+	entry, err := s.GetSwarm(swarmID)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			slot.deleted = true
+			s.removeSlotIfMatch(swarmID, slot)
+		}
+		return nil, err
+	}
+	if entry.Archived {
+		slot.archived = true
+		return nil, fmt.Errorf("%w: swarm %s is archived", ErrInvalid, swarmID)
+	}
+
+	return s.openInstanceLocked(swarmID, slot)
+}
+
+// openInstanceLocked opens and caches swarm.db while the caller holds slot.mu.Lock().
+func (s *Store) openInstanceLocked(swarmID string, slot *swarmSlot) (*InstanceDB, error) {
 	dir, err := s.SwarmDir(swarmID)
 	if err != nil {
 		return nil, err
 	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed {
+	if s.isClosed() {
 		return nil, errors.New("swarm store is closed")
 	}
-	if cached, ok := s.instances[swarmID]; ok {
-		if cached.db.Ping() == nil {
-			return cached, nil
+	if slot.inst != nil {
+		if slot.inst.db.Ping() == nil {
+			return slot.inst, nil
 		}
-		_ = cached.Close()
-		delete(s.instances, swarmID)
+		_ = slot.inst.Close()
+		slot.inst = nil
 	}
 
 	if err := os.MkdirAll(dir, 0700); err != nil {
@@ -244,34 +339,62 @@ func (s *Store) openInstanceUnchecked(swarmID string) (*InstanceDB, error) {
 		db:      sqlDB,
 		now:     s.now,
 	}
-	s.instances[swarmID] = inst
+	slot.inst = inst
 	return inst, nil
 }
 
 // CloseInstance closes and evicts a single Swarm's cached InstanceDB connection.
 func (s *Store) CloseInstance(swarmID string) error {
-	s.mu.Lock()
-	inst, ok := s.instances[swarmID]
-	if ok {
-		delete(s.instances, swarmID)
-	}
-	s.mu.Unlock()
-	if !ok {
+	slot := s.getSlot(swarmID)
+	if slot == nil {
 		return nil
 	}
-	return inst.Close()
+	slot.mu.Lock()
+	defer slot.mu.Unlock()
+	if slot.inst == nil {
+		return nil
+	}
+	err := slot.inst.Close()
+	slot.inst = nil
+	return err
 }
 
-// WithInstance executes fn against the isolated InstanceDB for swarmID.
+// WithInstance executes fn against the isolated InstanceDB for swarmID while holding
+// a shared per-Swarm lifecycle lock so concurrent DeleteSwarm or archive calls wait
+// for in-flight callbacks and cannot race with instance reopening.
 func (s *Store) WithInstance(swarmID string, fn func(db *InstanceDB) error) error {
 	if fn == nil {
 		return fmt.Errorf("%w: instance callback is required", ErrInvalid)
 	}
-	inst, err := s.OpenInstance(swarmID)
-	if err != nil {
+	if err := ValidateSwarmID(swarmID); err != nil {
 		return err
 	}
-	return fn(inst)
+	for {
+		slot, err := s.getOrCreateSlot(swarmID)
+		if err != nil {
+			return err
+		}
+
+		slot.mu.RLock()
+		if slot.deleted {
+			slot.mu.RUnlock()
+			return fmt.Errorf("%w: %s", ErrNotFound, swarmID)
+		}
+		if slot.archived {
+			slot.mu.RUnlock()
+			return fmt.Errorf("%w: swarm %s is archived", ErrInvalid, swarmID)
+		}
+		if slot.inst != nil {
+			err := fn(slot.inst)
+			slot.mu.RUnlock()
+			return err
+		}
+		slot.mu.RUnlock()
+
+		if _, err := s.ensureSlotOpened(swarmID, slot); err != nil {
+			return err
+		}
+	}
 }
 
 func openInstanceSQLite(path string) (*sql.DB, error) {
@@ -1109,7 +1232,10 @@ func (d *InstanceDB) AdvanceDeliveredMsgID(memberID string, msgID int64) (Member
 			 VALUES(?, ?, 0, ?)
 			 ON CONFLICT(member_id) DO UPDATE SET
 			   last_delivered_msg_id = MAX(last_delivered_msg_id, excluded.last_delivered_msg_id),
-			   updated_ms = excluded.updated_ms`,
+			   updated_ms = CASE
+			     WHEN excluded.last_delivered_msg_id > last_delivered_msg_id THEN excluded.updated_ms
+			     ELSE updated_ms
+			   END`,
 			memberID, msgID, now,
 		)
 		if err != nil {
@@ -1140,7 +1266,10 @@ func (d *InstanceDB) AdvanceReadMsgID(memberID string, msgID int64) (MemberRead,
 			 VALUES(?, 0, ?, ?)
 			 ON CONFLICT(member_id) DO UPDATE SET
 			   last_read_msg_id = MAX(last_read_msg_id, excluded.last_read_msg_id),
-			   updated_ms = excluded.updated_ms`,
+			   updated_ms = CASE
+			     WHEN excluded.last_read_msg_id > last_read_msg_id THEN excluded.updated_ms
+			     ELSE updated_ms
+			   END`,
 			memberID, msgID, now,
 		)
 		if err != nil {

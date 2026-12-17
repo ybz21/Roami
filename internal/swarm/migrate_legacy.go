@@ -139,11 +139,19 @@ func (s *Store) MigrateLegacySwarm(opts LegacyMigrateOptions) (LegacyMigrateResu
 	}
 
 	var result LegacyMigrateResult
+	restoreArchived := false
 	existing, err := s.GetSwarm(targetSwarmID)
 	switch {
 	case err == nil:
 		result.Swarm = existing
 		result.AlreadyExisted = true
+		if existing.Archived {
+			unarchived := false
+			if _, err := s.UpdateSwarm(targetSwarmID, SwarmPatch{Archived: &unarchived}); err != nil {
+				return LegacyMigrateResult{}, err
+			}
+			restoreArchived = true
+		}
 	case errors.Is(err, ErrNotFound):
 		created, createErr := s.CreateSwarm(SwarmEntry{
 			ID:         targetSwarmID,
@@ -151,7 +159,7 @@ func (s *Store) MigrateLegacySwarm(opts LegacyMigrateOptions) (LegacyMigrateResu
 			ProjectID:  group.projectID,
 			ProjectDir: group.projectDir,
 			Paused:     group.paused,
-			Archived:   group.archived,
+			Archived:   false,
 			CreatedMS:  group.createdMS,
 			UpdatedMS:  group.updatedMS,
 		}, nil)
@@ -159,6 +167,7 @@ func (s *Store) MigrateLegacySwarm(opts LegacyMigrateOptions) (LegacyMigrateResu
 			return LegacyMigrateResult{}, createErr
 		}
 		result.Swarm = created
+		restoreArchived = group.archived
 	default:
 		return LegacyMigrateResult{}, err
 	}
@@ -255,6 +264,14 @@ func (s *Store) MigrateLegacySwarm(opts LegacyMigrateOptions) (LegacyMigrateResu
 	})
 	if err != nil {
 		return LegacyMigrateResult{}, err
+	}
+	if restoreArchived {
+		archived := true
+		updated, err := s.UpdateSwarm(targetSwarmID, SwarmPatch{Archived: &archived})
+		if err != nil {
+			return LegacyMigrateResult{}, err
+		}
+		result.Swarm = updated
 	}
 	return result, nil
 }
