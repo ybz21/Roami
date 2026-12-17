@@ -1,4 +1,4 @@
-// 会话状态条：输入框正上方一行 —— 模式 · 上下文 · 任务 · 失败 · 分支 · 用时 · 未读回底。
+// 会话状态条：输入框正上方一行 —— 模式 · 上下文 · 任务 · 分支 · 用时 · 未读回底。
 //
 // 数据全都已经躺在转录里（见 15 设计 §11），搭 /transcript 现有轮询的车，不额外开端点。
 // 条上只放**会变的**东西；模型名、推理档这类一整个会话都不动的收进详情，
@@ -8,13 +8,12 @@
 //   模式 → 轮换权限模式（注入 Shift+Tab，跟在 TUI 里按是同一个动作）
 //   上下文 → 详情（绝对值 / 模型 / 推理档）；快满了给「压缩」
 //   任务 → 展开逐条进度
-//   失败 → 跳到最近一次失败那条
 //   分支 → 打开 Git 面板
 //   用时 → 详情
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useI18n } from '../../i18n'
 import { useLayout } from '../../layout'
-import { ArrowToBottom, ChecklistIcon, ChevronRight, UsageRing, WarnIcon } from '../../icons'
+import { ArrowToBottom, ChecklistIcon, ChevronRight, UsageRing } from '../../icons'
 import { BranchIcon } from '../git/parts'
 import { CTX_FULL, CTX_TIGHT, MODE_COLOR, fmtElapsed, fmtTokens, modeKey, type AgentStatus } from './status'
 import { TodoPane } from './tool-parts'
@@ -40,8 +39,6 @@ type Panel = 'none' | 'info' | 'tasks'
 export type StatusActions = {
   /** 换模型：发 /model，Claude Code 自己弹选择框（PromptPanel 接住） */
   onPickModel?: () => void
-  /** 跳到最近一次失败的工具调用 */
-  onJumpError?: () => void
   /** 打开 Git 面板 */
   onOpenGit?: () => void
   /** 让 Agent 压缩上下文（发 /compact） */
@@ -74,7 +71,7 @@ export function StatusBar({ status, accent, unread, onJump, actions = {}, hideMo
     const el = stripRef.current
     if (!el) return
     syncFade()
-    // chip 数量会随会话变（多出一个「失败」就可能从放得下变成放不下），用 RO 而不是只在挂载时量一次
+    // chip 数量会随会话变，用 RO 而不是只在挂载时量一次
     const ro = new ResizeObserver(syncFade)
     ro.observe(el)
     for (const c of Array.from(el.children)) ro.observe(c)
@@ -85,7 +82,7 @@ export function StatusBar({ status, accent, unread, onJump, actions = {}, hideMo
   // 上下文接近满了要变色：85% 起黄，95% 起红。这是唯一会「越用越糟」的指标。
   const tight = !!ctx && ctx.percent >= CTX_TIGHT
   const ctxColor = !ctx ? accent : ctx.percent >= CTX_FULL ? 'var(--danger)' : tight ? 'var(--warn)' : accent
-  const hasAny = (!hideModel && status.mode) || ctx || status.tasks || status.quota != null || status.elapsed != null || status.branch || status.errors || unread > 0
+  const hasAny = (!hideModel && status.mode) || ctx || status.tasks || status.quota != null || status.elapsed != null || status.branch || unread > 0
   if (!hasAny) return null
 
   const modeLabel = status.mode ? t(modeKey(status.mode.id)) : ''
@@ -127,14 +124,6 @@ export function StatusBar({ status, accent, unread, onJump, actions = {}, hideMo
             <span className="cc-st-chev" style={{ transform: panel === 'tasks' ? 'rotate(-90deg)' : 'rotate(90deg)' }}>
               <ChevronRight size={11} />
             </span>
-          </Chip>
-        )}
-
-        {/* 失败数：整条里唯一的红。点了跳到最近一次——「哪儿挂了」是看到这个数字后的下一个问题 */}
-        {!!status.errors && (
-          <Chip onClick={actions.onJumpError} tone="var(--danger)" title={t('chat.errorsTitle', { count: status.errors })}>
-            <WarnIcon size={12} />
-            <span style={{ fontVariantNumeric: 'tabular-nums' }}>{status.errors}</span>
           </Chip>
         )}
 

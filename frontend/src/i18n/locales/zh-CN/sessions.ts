@@ -395,7 +395,6 @@ export default {
   'chat.quotaTitle': '套餐额度已用',
   'chat.quotaShort': '额度已用',
   'chat.modelPick': '点击切换模型',
-  'chat.errorsTitle': '{count} 次失败，点击跳到最近一次',
   'chat.elapsedTitle': '会话时长',
   'chat.elapsed': '时长',
   'chat.cwd': '工作目录',

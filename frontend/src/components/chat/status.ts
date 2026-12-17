@@ -29,8 +29,6 @@ export type AgentStatus = {
   cwd?: string
   /** 任务进度：来自转录归拢出的任务清单，不是后端给的。list 供展开看逐条进度 */
   tasks?: { done: number; total: number; doing?: string; list: TaskInfo[] }
-  /** 失败的工具调用数（前端从消息流数的）；点它跳到最近一次 */
-  errors?: number
   /** 会话时长（毫秒）：首条到末条消息的跨度 */
   elapsed?: number
 }

@@ -169,13 +169,6 @@
   cursor: pointer;
 }
 :where(html[data-pointer="fine"]) .cc-st-act:hover { background: color-mix(in srgb, var(--warn) 22%, transparent); }
-/* 跳到某条消息后闪一下：一屏里可能有好几条红，得指明是「这一条」 */
-.cc-flash { animation: cc-flash 1.2s ease-out; border-radius: var(--r-sm); }
-@keyframes cc-flash {
-  0%, 40% { background: var(--warn-soft); }
-  100% { background: transparent; }
-}
-@media (prefers-reduced-motion: reduce) { .cc-flash { animation: none; outline: 2px solid var(--warn-border); } }
 .cc-st-jump {
   position: relative;
   flex: 0 0 auto;

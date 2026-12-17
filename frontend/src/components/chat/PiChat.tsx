@@ -15,10 +15,10 @@ export default memo(function PiChat({ name, sessionIdentity, onOpenFile, onOpenG
   const { results, view } = useMemo(() => pairToolResults(msgs), [msgs])
   const tasks = useMemo(() => buildTaskIndex(view, results), [view, results])
   const derived = useMemo(() => deriveFromMessages(view), [view])
-  const status = useMemo(() => ({ ...toAgentStatus(raw, tasks), errors: derived.errors, elapsed: derived.elapsed }), [raw, tasks, derived])
+  const status = useMemo(() => ({ ...toAgentStatus(raw, tasks), elapsed: derived.elapsed }), [raw, tasks, derived])
   return <ChatShell name={name} sessionIdentity={sessionIdentity} accent={CODEX_ACCENT} agent="pi" placeholder={t('chat.sendTo', { name: label })}
     emptyHint={resolvedFile !== undefined && !msgs.length ? t('chat.noTranscriptYet') : undefined}
-    error={err} onOpenFile={onOpenFile} onOpenGit={onOpenGit} tasks={tasks} status={status} lastErrorId={derived.lastErrorId}
+    error={err} onOpenFile={onOpenFile} onOpenGit={onOpenGit} tasks={tasks} status={status}
     messages={view} results={results} hasEarlier={hasEarlier} onLoadEarlier={loadEarlier} onTranscriptRefresh={refresh}
     renderMessage={(m, i) => <ChatMessage key={m.id || i} m={m} results={results} side="pi" />}
     pending={serverPending ? <Typing color={CODEX_ACCENT} /> : undefined} busy={serverPending} active={active} onSend={onSend} />

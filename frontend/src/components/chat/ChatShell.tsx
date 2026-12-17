@@ -36,7 +36,7 @@ type ReadingPosition = { height: number; top: number; firstId: string }
 type ReadingState = { position: ReadingPosition; limit: number; atBottom: boolean; seen: number }
 const firstPosition: ReadingPosition = { height: 0, top: 0, firstId: '' }
 
-export function ChatShell({ name, sessionIdentity, accent, placeholder, messages, results, renderMessage, pending, busy, liveOutput = true, mainTurnId, error, onOpenFile, tasks, status, onOpenGit, lastErrorId, hasEarlier, onLoadEarlier, onTranscriptRefresh, agent, emptyHint, active, onSend, onCommand, onStop, stopDisabled, blockedReason, readOnly = false, draftKey: customDraftKey, uploadDirectory, sendLabel, composerDisabled = false, composerLeading, composerSettings, notices, afterTranscript, showPromptPanel = true, showOutbox = true }: {
+export function ChatShell({ name, sessionIdentity, accent, placeholder, messages, results, renderMessage, pending, busy, liveOutput = true, mainTurnId, error, onOpenFile, tasks, status, onOpenGit, hasEarlier, onLoadEarlier, onTranscriptRefresh, agent, emptyHint, active, onSend, onCommand, onStop, stopDisabled, blockedReason, readOnly = false, draftKey: customDraftKey, uploadDirectory, sendLabel, composerDisabled = false, composerLeading, composerSettings, notices, afterTranscript, showPromptPanel = true, showOutbox = true }: {
   /** 这条 composer 发给谁：左端那枚亮着的 agent pill（22 设计 §3.3） */
   onSend?: (text: string) => Promise<void>
   onCommand?: (text: string) => Promise<void>
@@ -74,7 +74,6 @@ export function ChatShell({ name, sessionIdentity, accent, placeholder, messages
   tasks?: TaskIndex
   status?: AgentStatus
   onOpenGit?: () => void
-  lastErrorId?: string
   /** 后端首屏截过头：还有更早的没取过来 */
   hasEarlier?: boolean
   /** 把首屏窗口放大一档重取（往回翻） */
@@ -442,27 +441,18 @@ export function ChatShell({ name, sessionIdentity, accent, placeholder, messages
   const errMsg = sendErr || error
   // 工具行里的路径要能点开：用 context 送到最里层，不然要一路穿过工具注册表
   const actions = useMemo(() => ({ openFile: onOpenFile, tasks }), [onOpenFile, tasks])
-  const hasStatus = !!(status && (status.tasks || status.quota != null || status.elapsed != null || status.branch || status.errors))
+  const hasStatus = !!(status && (status.tasks || status.quota != null || status.elapsed != null || status.branch))
 
-  // 状态条上每一格自己那件事。三件都落在这一层：这里既有会话名（能注入按键、能发消息），
-  // 又有滚动容器（能定位到某条消息），再往上传反而绕。
+  // 状态条上每一格自己那件事：这里有会话名（能注入按键、能发消息），再往上传反而绕。
   // 发一条斜杠命令给 agent（/model /compact /review /goal /approvals）：
   // TUI 自己弹选择框，PromptPanel 在页面里接住。状态条和「+」面板共用这一份。
   const sendCommand = (cmd: string) => { (onCommand ? onCommand(cmd) : api('POST', '/tasks/_/send', { sess: name, msg: cmd })).then(() => onTranscriptRefresh?.()).catch((error: Error) => setSendErr(error.message)) }
 
   const statusActions: StatusActions = useMemo(() => ({
     onOpenGit,
-    onJumpError: lastErrorId ? () => {
-      const el = boxRef.current?.querySelector<HTMLElement>(`[data-msg-id="${CSS.escape(lastErrorId)}"]`)
-      if (!el) return
-      el.scrollIntoView({ block: 'center', behavior: 'smooth' })
-      // 闪一下：一屏里可能有好几条红，得指明是「这一条」
-      el.classList.add('cc-flash')
-      setTimeout(() => el.classList.remove('cc-flash'), 1200)
-    } : undefined,
     onCompact: () => sendCommand('/compact'),
     onPickModel: () => sendCommand('/model'),
-  }), [name, onOpenGit, lastErrorId, onCommand, onTranscriptRefresh])
+  }), [name, onOpenGit, onCommand, onTranscriptRefresh])
 
   // 「+」面板要用的两件事：Shift+Tab 换权限模式，以及上传（走隐藏的 file input）。
   // 换模型 / 压缩上下文与状态条同一份实现（statusActions），面板只是换一种问法。
