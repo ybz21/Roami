@@ -1,0 +1,817 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Roami Swarm 架构图 · 现状与极简目标（定稿）</title>
+<style>
+  :root {
+    --bg: #0f1115;
+    --panel: #171a21;
+    --panel-2: #1c2029;
+    --line: #2a2f3a;
+    --text: #e6e9ef;
+    --muted: #9aa3b2;
+    --c-ui: #4f8ef7;
+    --c-cli: #f7a04f;
+    --c-orch: #f76f8e;
+    --c-exec: #c47af7;
+    --c-store: #4fc3c9;
+    --c-ok: #58c48a;
+    --c-warn: #f0b44c;
+    --c-bad: #f06565;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.65 "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+  }
+  main { max-width: 1320px; margin: 0 auto; padding: 28px 20px 72px; }
+  header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 12px; margin-bottom: 18px; }
+  h1 { font-size: 23px; margin: 0 0 4px; letter-spacing: 0.2px; }
+  .sub { color: var(--muted); font-size: 13px; }
+  .nav-pills { display: flex; flex-wrap: wrap; gap: 8px; }
+  .nav-pills a {
+    color: var(--text); text-decoration: none; font-size: 12.5px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
+    padding: 5px 11px;
+  }
+  .nav-pills a:hover { border-color: var(--c-ui); color: var(--c-ui); }
+  .kpi-row {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+    gap: 10px; margin: 14px 0 24px;
+  }
+  .kpi {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+    padding: 12px 14px;
+  }
+  .kpi .num { font-size: 20px; font-weight: 700; line-height: 1.2; margin-bottom: 4px; }
+  .kpi .lbl { color: var(--muted); font-size: 12px; }
+  .diagram-wrap {
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 10px; padding: 10px; overflow-x: auto;
+  }
+  svg { display: block; width: 100%; height: auto; min-width: 980px; }
+  svg text { font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif; }
+  h2 {
+    font-size: 17px; margin: 36px 0 12px;
+    border-left: 3px solid var(--c-ui); padding-left: 10px;
+  }
+  h2.target { border-left-color: var(--c-ok); }
+  h2.pain { border-left-color: var(--c-bad); }
+  h2.ext { border-left-color: var(--c-cli); }
+  h3 { font-size: 14.5px; margin: 0 0 6px; }
+  .section-note { color: var(--muted); margin: -4px 0 14px; font-size: 13px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; margin: 12px 0 0; color: var(--muted); font-size: 12.5px; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .dot { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+  .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 12px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; }
+  .grid-4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+  .card {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+    padding: 14px 16px;
+  }
+  .card.bad { border-left: 3px solid var(--c-bad); }
+  .card.ok { border-left: 3px solid var(--c-ok); }
+  .card.ext { border-left: 3px solid var(--c-cli); }
+  .card.blue { border-left: 3px solid var(--c-ui); }
+  .card p { margin: 6px 0 0; color: var(--muted); font-size: 13px; }
+  .card .evidence {
+    margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line);
+    font-size: 12px; color: #b8c2d1;
+  }
+  .tag {
+    display: inline-block; font-size: 11px; font-weight: 600;
+    padding: 1px 7px; border-radius: 999px; margin-right: 6px;
+    vertical-align: middle;
+  }
+  .tag.bad { background: rgba(240, 101, 101, 0.16); color: #f79090; border: 1px solid rgba(240, 101, 101, 0.35); }
+  .tag.warn { background: rgba(240, 180, 76, 0.15); color: #f5c973; border: 1px solid rgba(240, 180, 76, 0.35); }
+  .tag.ok { background: rgba(88, 196, 138, 0.15); color: #7cd8a5; border: 1px solid rgba(88, 196, 138, 0.35); }
+  .tag.blue { background: rgba(79, 142, 247, 0.16); color: #8cb7fa; border: 1px solid rgba(79, 142, 247, 0.35); }
+  .tag.purple { background: rgba(196, 122, 247, 0.16); color: #d9b4fb; border: 1px solid rgba(196, 122, 247, 0.35); }
+  table {
+    border-collapse: collapse; width: 100%; background: var(--panel);
+    border: 1px solid var(--line); border-radius: 8px; overflow: hidden;
+  }
+  th, td {
+    border-bottom: 1px solid var(--line); padding: 9px 12px;
+    text-align: left; vertical-align: top; font-size: 13px;
+  }
+  th { color: var(--muted); font-weight: 600; background: var(--panel-2); }
+  tr:last-child td { border-bottom: none; }
+  code {
+    background: #21252e; border: 1px solid var(--line); border-radius: 4px;
+    padding: 1px 5px; font-size: 12px; color: #c9d4e3;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  pre {
+    margin: 8px 0 0; padding: 10px 12px; background: #12151c;
+    border: 1px solid var(--line); border-radius: 6px; overflow-x: auto;
+    font: 12px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    color: #c9d4e3;
+  }
+  .footer-note {
+    margin-top: 28px; padding: 12px 14px; background: var(--panel);
+    border: 1px solid var(--line); border-radius: 8px; color: var(--muted); font-size: 12.5px;
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>Roami Swarm 架构图：现状剖析与极简目标（定稿）</h1>
+      <div class="sub">基于 <code>origin/main</code> 真实代码梳理 + Roami 宣传 OKR 场景评审 · 2026-12-17 · 配套 <a href="roami-architecture.html" style="color:var(--c-ui);text-decoration:none;">整体架构图</a></div>
+    </div>
+    <nav class="nav-pills" aria-label="章节导航">
+      <a href="#as-is">1. 现状架构图</a>
+      <a href="#pain-points">2. 现状卡点</a>
+      <a href="#to-be">3. 极简目标架构</a>
+      <a href="#hot-swap">4. 换框架 / 换模型机制</a>
+      <a href="#skill-cli">5. Skill / CLI &amp; 护栏</a>
+      <a href="#okr-fit">6. OKR 场景闭环</a>
+      <a href="#diff">7. 现状 vs 目标</a>
+    </nav>
+  </header>
+
+  <section class="kpi-row" aria-label="现状复杂度指标">
+    <div class="kpi">
+      <div class="num" style="color:var(--c-orch)">57 个</div>
+      <div class="lbl">Python Swarm 业务文件（<code>dispatch/</code> 23 + <code>storage/</code> 34，不含 15 个 <code>task*</code>）</div>
+    </div>
+    <div class="kpi">
+      <div class="num" style="color:var(--c-store)">29 张表</div>
+      <div class="lbl"><code>runtime.db</code> 中 25 张 <code>swarm_*</code> 表 + 4 张 <code>task/workspace</code> 表</div>
+    </div>
+    <div class="kpi">
+      <div class="num" style="color:var(--c-exec)">124 个</div>
+      <div class="lbl">Go 执行宿主 + Agent 适配非测试文件（<code>execution/</code> 55 + <code>agents/</code> 69）</div>
+    </div>
+    <div class="kpi">
+      <div class="num" style="color:var(--c-cli)">28+ 命令</div>
+      <div class="lbl"><code>roami swarm</code> 子命令（含 revision / generation / rollover / migrate）</div>
+    </div>
+    <div class="kpi">
+      <div class="num" style="color:var(--c-ui)">36 个</div>
+      <div class="lbl">前端 <code>components/swarm/</code> 业务文件，需拼 3 路 API 对齐成员状态</div>
+    </div>
+  </section>
+
+  <!-- ==================== 1. 现状架构图 ==================== -->
+  <h2 id="as-is">1. 现状架构图（As-Is）：五层耦合 + 目录串行锁 + 四套事实源</h2>
+  <p class="section-note">当前 Swarm 不是「共享目录 + 轻量协作中间件」，而是一条横跨前端、Go 代理、Python 重状态机、Go 目录独占锁、Provider 私有 DB 对账的长链条；任意一环状态失配，成员就会陷入 <code>offline / failed / unknown</code>。</p>
+
+  <div class="diagram-wrap">
+  <svg viewBox="0 0 1280 1070" role="img" aria-label="Swarm 现状架构图">
+    <defs>
+      <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="#8b94a3"/>
+      </marker>
+      <marker id="arrRed" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="#f06565"/>
+      </marker>
+      <marker id="arrAmber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="#f0b44c"/>
+      </marker>
+    </defs>
+
+    <!-- L1: 前端 & CLI -->
+    <g>
+      <rect x="20" y="18" width="1240" height="122" rx="10" fill="none" stroke="var(--c-ui)" stroke-opacity="0.5" stroke-dasharray="5 4"/>
+      <text x="38" y="42" fill="var(--c-ui)" font-size="13.5" font-weight="700">层 1 · 交互入口（Web UI 36 文件 + CLI 16 文件）</text>
+
+      <rect x="40" y="54" width="380" height="72" rx="8" fill="#182230" stroke="var(--c-ui)"/>
+      <text x="230" y="76" fill="var(--text)" font-size="13" font-weight="600" text-anchor="middle">Swarm Web 视图（frontend/src/components/swarm/）</text>
+      <text x="230" y="95" fill="var(--muted)" font-size="11.5" text-anchor="middle">SwarmGroupChat · SwarmMemberChat · SwarmSessionRecovery</text>
+      <text x="230" y="113" fill="#f5c973" font-size="11" text-anchor="middle">需同时拼 3 路数据：/swarms + /tasks/{id} + /sessions/overview</text>
+
+      <rect x="450" y="54" width="380" height="72" rx="8" fill="#251f17" stroke="var(--c-cli)"/>
+      <text x="640" y="76" fill="var(--text)" font-size="13" font-weight="600" text-anchor="middle">roami swarm CLI（internal/cli/swarm/）</text>
+      <text x="640" y="95" fill="var(--muted)" font-size="11.5" text-anchor="middle">28+ 子命令：plan / member add / migrate / rollover / dependencies</text>
+      <text x="640" y="113" fill="var(--muted)" font-size="11" text-anchor="middle">say / post / inbox / chat / board / pulse / recover / wake / control</text>
+
+      <rect x="860" y="54" width="380" height="72" rx="8" fill="#1c2029" stroke="var(--line)"/>
+      <text x="1050" y="76" fill="var(--text)" font-size="13" font-weight="600" text-anchor="middle">Go API 代理层（internal/server/agent-runtime.go）</text>
+      <text x="1050" y="95" fill="var(--muted)" font-size="11.5" text-anchor="middle">逐路径白名单放行 /v1/swarms/* · /v1/tasks/*</text>
+      <text x="1050" y="113" fill="var(--muted)" font-size="11" text-anchor="middle">每加一个路由都要同步改 Go 白名单 + Python route</text>
+    </g>
+
+    <line x1="230" y1="126" x2="230" y2="176" stroke="#8b94a3" stroke-width="1.5" marker-end="url(#arr)"/>
+    <line x1="640" y1="126" x2="640" y2="176" stroke="#8b94a3" stroke-width="1.5" marker-end="url(#arr)"/>
+    <line x1="1050" y1="126" x2="1050" y2="176" stroke="#8b94a3" stroke-width="1.5" marker-end="url(#arr)"/>
+
+    <!-- L2: Python 编排与状态机 -->
+    <g>
+      <rect x="20" y="180" width="1240" height="236" rx="10" fill="none" stroke="var(--c-orch)" stroke-opacity="0.55" stroke-dasharray="5 4"/>
+      <text x="38" y="204" fill="var(--c-orch)" font-size="13.5" font-weight="700">层 2 · Python 编排与重状态机（agent-runtime/ · 57 个 swarm 模块 + 15 个 task 模块）</text>
+
+      <rect x="40" y="218" width="275" height="110" rx="8" fill="#2a1a21" stroke="var(--c-orch)"/>
+      <text x="177" y="240" fill="var(--text)" font-size="13" font-weight="600" text-anchor="middle">计划与成员状态机</text>
+      <text x="177" y="260" fill="var(--muted)" font-size="11.5" text-anchor="middle">swarm_plans.py (2447 行)</text>
+      <text x="177" y="278" fill="var(--muted)" font-size="11.5" text-anchor="middle">generation / expectedRevision 乐观锁</text>
+      <text x="177" y="296" fill="var(--muted)" font-size="11.5" text-anchor="middle">execution_migration · context_rollover</text>
+      <text x="177" y="314" fill="#f79090" font-size="11" text-anchor="middle">换执行器/模型需停机证明 + 迁移流程</text>
+
+      <rect x="338" y="218" width="275" height="110" rx="8" fill="#2a1a21" stroke="var(--c-orch)"/>
+      <text x="475" y="240" fill="var(--text)" font-size="13" font-weight="600" text-anchor="middle">受管任务 &amp; 轮次绑定</text>
+      <text x="475" y="260" fill="var(--muted)" font-size="11.5" text-anchor="middle">WorkItem → Task (revision) → Attempt</text>
+      <text x="475" y="278" fill="var(--muted)" font-size="11.5" text-anchor="middle">launch_id = workId:generation:N</text>
+      <text x="475" y="296" fill="var(--muted)" font-size="11.5" text-anchor="middle">task_steer / task_settlement / verify</text>
+      <text x="475" y="314" fill="#f79090" font-size="11" text-anchor="middle">私信/发言必须严格匹配 taskRevision</text>
+
+      <rect x="636" y="218" width="290" height="110" rx="8" fill="#2a1a21" stroke="var(--c-orch)"/>
+      <text x="781" y="240" fill="var(--text)" font-size="13" font-weight="600" text-anchor="middle">消息 / 协调 / 节拍子系统</text>
+      <text x="781" y="260" fill="var(--muted)" font-size="11.5" text-anchor="middle">swarm_posts · swarm_inbox · post_routes</text>
+      <text x="781" y="278" fill="var(--muted)" font-size="11.5" text-anchor="middle">coordination_batches · goal_delegations</text>
+      <text x="781" y="296" fill="var(--muted)" font-size="11.5" text-anchor="middle">goal_schedules · pulse · recovery_attempts</text>
+      <text x="781" y="314" fill="var(--muted)" font-size="11" text-anchor="middle">Main 协调批次 + 定时唤醒 + 自动恢复</text>
+
+      <rect x="948" y="218" width="292" height="110" rx="8" fill="#32191c" stroke="var(--c-bad)" stroke-width="1.6"/>
+      <text x="1094" y="240" fill="#f79090" font-size="13" font-weight="700" text-anchor="middle">瓶颈 1：目录串行排队器</text>
+      <text x="1094" y="260" fill="var(--muted)" font-size="11.5" text-anchor="middle">workspace_queue.py · 工作区目录预占表</text>
+      <text x="1094" y="278" fill="var(--text)" font-size="11.5" text-anchor="middle">同一 project 目录强制单并发</text>
+      <text x="1094" y="296" fill="#f79090" font-size="11.5" text-anchor="middle">1 个成员卡在 busy/unknown</text>
+      <text x="1094" y="314" fill="#f79090" font-size="11.5" text-anchor="middle">→ 同项目其余成员全部排队堵死</text>
+
+      <line x1="315" y1="273" x2="334" y2="273" stroke="#8b94a3" stroke-width="1.3" marker-end="url(#arr)"/>
+      <line x1="613" y1="273" x2="632" y2="273" stroke="#8b94a3" stroke-width="1.3" marker-end="url(#arr)"/>
+      <line x1="926" y1="273" x2="944" y2="273" stroke="#f06565" stroke-width="1.5" marker-end="url(#arrRed)"/>
+
+      <rect x="40" y="342" width="1200" height="58" rx="7" fill="#211820" stroke="var(--line)"/>
+      <text x="640" y="366" fill="var(--text)" font-size="12" font-weight="600" text-anchor="middle">runner.py / scheduler.py 异步作业循环（jobs 表）</text>
+      <text x="640" y="386" fill="var(--muted)" font-size="11.5" text-anchor="middle">依次派发 task.run → task.verify → swarm.coordinate → 轮询 Go 执行宿主 status → 写回 task_attempts &amp; events</text>
+    </g>
+
+    <line x1="475" y1="416" x2="475" y2="466" stroke="#8b94a3" stroke-width="1.5" marker-end="url(#arr)"/>
+    <text x="488" y="446" fill="var(--muted)" font-size="11.5">Unix Socket / CLI 调用受管执行（带 60KB prompt.txt + launchKey + workspace）</text>
+
+    <!-- L3: Go 受管执行宿主 -->
+    <g>
+      <rect x="20" y="470" width="1240" height="234" rx="10" fill="none" stroke="var(--c-exec)" stroke-opacity="0.55" stroke-dasharray="5 4"/>
+      <text x="38" y="494" fill="var(--c-exec)" font-size="13.5" font-weight="700">层 3 · Go 受管执行宿主与 Provider 强耦合对账（internal/agent/execution/ 55 文件 + internal/agents/ 69 文件）</text>
+
+      <rect x="40" y="508" width="280" height="114" rx="8" fill="#32191c" stroke="var(--c-bad)" stroke-width="1.6"/>
+      <text x="180" y="530" fill="#f79090" font-size="13" font-weight="700" text-anchor="middle">瓶颈 2：目录写锁与围栏</text>
+      <text x="180" y="550" fill="var(--muted)" font-size="11.5" text-anchor="middle">workspace_lease.go（writer.json）</text>
+      <text x="180" y="568" fill="var(--text)" font-size="11.5" text-anchor="middle">按目录强校验上一任 result.json</text>
+      <text x="180" y="586" fill="#f79090" font-size="11.5" text-anchor="middle">任一历史运行缺结果 → 触发</text>
+      <text x="180" y="604" fill="#f79090" font-size="11" text-anchor="middle">WORKSPACE_PRIOR_RESULT_MISSING</text>
+
+      <rect x="342" y="508" width="290" height="114" rx="8" fill="#231a2c" stroke="var(--c-exec)"/>
+      <text x="487" y="530" fill="var(--text)" font-size="13" font-weight="600" text-anchor="middle">会话生命周期与严格哈希绑定</text>
+      <text x="487" y="550" fill="var(--muted)" font-size="11.5" text-anchor="middle">session_lifecycle.go · resident_tui_*.go</text>
+      <text x="487" y="568" fill="var(--muted)" font-size="11.5" text-anchor="middle">校验 promptHash / turnId / cgroup PID</text>
+      <text x="487" y="586" fill="var(--muted)" font-size="11.5" text-anchor="middle">依赖 PreToolUse / PostToolUse / Stop Hook</text>
+      <text x="487" y="604" fill="#f5c973" font-size="11" text-anchor="middle">长粘贴/漏 Hook → SESSION_PROMPT_MISMATCH</text>
+
+      <rect x="654" y="508" width="316" height="114" rx="8" fill="#32191c" stroke="var(--c-bad)" stroke-width="1.6"/>
+      <text x="812" y="530" fill="#f79090" font-size="13" font-weight="700" text-anchor="middle">瓶颈 3：深挖 Provider 私有存储对账</text>
+      <text x="812" y="550" fill="var(--muted)" font-size="11.5" text-anchor="middle">每个 CLI 一套解析器：claude / codex / mcode / ...</text>
+      <text x="812" y="568" fill="var(--text)" font-size="11.5" text-anchor="middle">以 mcode 为例：直读 runtime-state.sqlite</text>
+      <text x="812" y="586" fill="#f79090" font-size="11.5" text-anchor="middle">+ messages.jsonl + pasted-text.txt 附件</text>
+      <text x="812" y="604" fill="#f79090" font-size="11" text-anchor="middle">内部注入 runaway guard user 消息即对账失败</text>
+
+      <rect x="992" y="508" width="248" height="114" rx="8" fill="#231a2c" stroke="var(--c-exec)"/>
+      <text x="1116" y="530" fill="var(--text)" font-size="13" font-weight="600" text-anchor="middle">roami-term 原生 PTY 宿主</text>
+      <text x="1116" y="550" fill="var(--muted)" font-size="11.5" text-anchor="middle">每个成员 1 个 exec-* pane</text>
+      <text x="1116" y="568" fill="var(--muted)" font-size="11.5" text-anchor="middle">托管真实交互 TUI 进程</text>
+      <text x="1116" y="586" fill="var(--muted)" font-size="11.5" text-anchor="middle">Claude · Codex · mcode · Pi</text>
+      <text x="1116" y="604" fill="#7cd8a5" font-size="11" text-anchor="middle">（底层 PTY 本身稳定且可复用）</text>
+
+      <rect x="40" y="636" width="1200" height="52" rx="7" fill="#182321" stroke="var(--c-ok)" stroke-opacity="0.6"/>
+      <text x="640" y="658" fill="#7cd8a5" font-size="12.5" font-weight="600" text-anchor="middle">共享 Project 工作目录（例如 /home/ai/codes/roami-promotion）</text>
+      <text x="640" y="677" fill="var(--muted)" font-size="11.5" text-anchor="middle">所有成员进程实际 cwd 都在这里 · 共享代码 / materials / .roami/okr/AGENTS.md / skills / 记忆，却被上层锁成只能串行跑</text>
+    </g>
+
+    <line x1="340" y1="704" x2="340" y2="752" stroke="#f0b44c" stroke-width="1.5" marker-end="url(#arrAmber)"/>
+    <line x1="812" y1="704" x2="812" y2="752" stroke="#f06565" stroke-width="1.5" marker-end="url(#arrRed)"/>
+
+    <!-- L4: 四套割裂的状态存储 -->
+    <g>
+      <rect x="20" y="756" width="1240" height="162" rx="10" fill="none" stroke="var(--c-store)" stroke-opacity="0.55" stroke-dasharray="5 4"/>
+      <text x="38" y="780" fill="var(--c-store)" font-size="13.5" font-weight="700">层 4 · 现状四套状态源（任意两套不同步 → UI 假死 / 无法操作）</text>
+
+      <rect x="40" y="794" width="280" height="106" rx="8" fill="#152428" stroke="var(--c-store)"/>
+      <text x="180" y="816" fill="var(--text)" font-size="12.5" font-weight="600" text-anchor="middle">1. Python runtime.db</text>
+      <text x="180" y="836" fill="var(--muted)" font-size="11" text-anchor="middle">~/.roami/database/agents/runtime.db</text>
+      <text x="180" y="854" fill="var(--muted)" font-size="11" text-anchor="middle">25 张 swarm_* 表 + tasks / task_attempts</text>
+      <text x="180" y="872" fill="var(--muted)" font-size="11" text-anchor="middle">所有 Swarm 混在一个库里，逻辑耦合</text>
+
+      <rect x="342" y="794" width="286" height="106" rx="8" fill="#152428" stroke="var(--c-store)"/>
+      <text x="485" y="816" fill="var(--text)" font-size="12.5" font-weight="600" text-anchor="middle">2. Go 执行目录与生命周期文件</text>
+      <text x="485" y="836" fill="var(--muted)" font-size="11" text-anchor="middle">~/.roami/agents/executions/* · session-lifecycle/*</text>
+      <text x="485" y="854" fill="var(--muted)" font-size="11" text-anchor="middle">spec.json · receipt.json · result.json · state.json</text>
+      <text x="485" y="872" fill="var(--muted)" font-size="11" text-anchor="middle">workspace-leases/writer.json（目录围栏）</text>
+
+      <rect x="650" y="794" width="286" height="106" rx="8" fill="#152428" stroke="var(--c-store)"/>
+      <text x="793" y="816" fill="var(--text)" font-size="12.5" font-weight="600" text-anchor="middle">3. roami-term 会话台账</text>
+      <text x="793" y="836" fill="var(--muted)" font-size="11" text-anchor="middle">~/.roami/session-host.db</text>
+      <text x="793" y="854" fill="var(--muted)" font-size="11" text-anchor="middle">exec-* pane 存活 / exited / dormant</text>
+      <text x="793" y="872" fill="var(--muted)" font-size="11" text-anchor="middle">决定前端是否挂载终端视图</text>
+
+      <rect x="958" y="794" width="282" height="106" rx="8" fill="#2c1b22" stroke="var(--c-bad)"/>
+      <text x="1099" y="816" fill="#f79090" font-size="12.5" font-weight="600" text-anchor="middle">4. 各 Provider 私有数据库/日志</text>
+      <text x="1099" y="836" fill="var(--muted)" font-size="11" text-anchor="middle">~/.minimax/v2/sqlite/runtime-state.sqlite</text>
+      <text x="1099" y="854" fill="var(--muted)" font-size="11" text-anchor="middle">~/.claude/projects/* · ~/.codex/sessions/*</text>
+      <text x="1099" y="872" fill="#f79090" font-size="11" text-anchor="middle">外部工具随时升级格式，宿主被动救火</text>
+    </g>
+
+    <!-- 底部真实故障链路摘要 -->
+    <g>
+      <rect x="20" y="942" width="1240" height="110" rx="10" fill="#19161b" stroke="var(--c-bad)" stroke-opacity="0.5"/>
+      <text x="38" y="968" fill="#f79090" font-size="13" font-weight="700">真实线上故障缩影（Roami 宣传 · OKR 团队，2026-12-17 实测）</text>
+      <text x="38" y="992" fill="var(--muted)" font-size="12">1. B站维护 1 个 PTC 子工具中止漏发 PostToolUse → 宿主判 busy → 目录串行锁把 X维护/评论运营/数据分析全部堵死在 queued。</text>
+      <text x="38" y="1014" fill="var(--muted)" font-size="12">2. X维护 续轮粘贴长提示词 → mcode 存为 pasted-text.txt 附件 → 宿主 promptHash 不匹配 → 标 unknown 锁住下一轮。</text>
+      <text x="38" y="1036" fill="var(--muted)" font-size="12">3. 评论运营 实际 3m38s 干完并成功发 handoff #682 → 因 mcode 内部插了一条 [runaway guard] user 消息，ObserveTurn 要求 users==1 失败 → 状态永卡 running。</text>
+    </g>
+  </svg>
+  </div>
+
+  <div class="legend">
+    <span><i class="dot" style="background:var(--c-ui)"></i>前端 UI / 通知</span>
+    <span><i class="dot" style="background:var(--c-cli)"></i>CLI / OKR 扩展</span>
+    <span><i class="dot" style="background:var(--c-orch)"></i>现状 Python 重状态机</span>
+    <span><i class="dot" style="background:var(--c-exec)"></i>执行层 / Agent Driver / PTY</span>
+    <span><i class="dot" style="background:var(--c-store)"></i>存储实例</span>
+    <span><i class="dot" style="background:var(--c-ok)"></i>目标极简协作内核</span>
+    <span><i class="dot" style="background:var(--c-bad)"></i>现状主要瓶颈</span>
+  </div>
+
+  <!-- ==================== 2. 现状卡点 ==================== -->
+  <h2 id="pain-points" class="pain">2. 现状四大结构性卡点</h2>
+  <div class="grid-2">
+    <div class="card bad">
+      <h3><span class="tag bad">根因 1</span>共享项目目录被强行加上「目录级独占写锁」</h3>
+      <p>Swarm 成员本来就是为了在一个项目目录里协同并行干活，但 <code>workspace_queue.py</code> 和 <code>workspace_lease.go</code> 把目录当成单线程互斥资源：一次只放行 1 个任务，且下个任务启动前必须核验上一个历史任务有完整 <code>result.json</code>。</p>
+      <div class="evidence">后果：任一成员异常退出或卡在 <code>busy/unknown</code>，整支团队立即停摆（<code>WORKSPACE_PRIOR_RESULT_MISSING</code>）。</div>
+    </div>
+    <div class="card bad">
+      <h3><span class="tag bad">根因 2</span>成员身份与框架 / 模型 / 修订号强耦合，无法自由切换</h3>
+      <p>从 Claude Code 换到 Codex 或换模型，需要暂停全队、取停机证明、跑 <code>migrate / rollover</code>、递增 <code>execution_generation</code>、重建 <code>launch_id</code>。任何中间态不齐，成员就会退回「离线/不可用」。</p>
+      <div class="evidence">后果：用户只是想“给这个成员换个框架或模型继续干”，系统却把它做成了一次高风险分布式事务。</div>
+    </div>
+    <div class="card bad">
+      <h3><span class="tag bad">根因 3</span>宿主靠「猜 Provider 私有文件」来判任务是否完成</h3>
+      <p>每个 CLI（Claude/Codex/mcode/OpenCode/Pi/Antigravity）都在快速演进。宿主去反查各家私有 SQLite、<code>messages.jsonl</code>、hook 顺序、附件路径、<code>promptHash</code>，本质上是在跟 6 个第三方工具的内部实现赛跑。</p>
+      <div class="evidence">后果：终端里明明已经干完活、交了文件、发了群消息，宿主却因为少一个 Hook 或多一条内部提示而死活不放行。</div>
+    </div>
+    <div class="card bad">
+      <h3><span class="tag bad">根因 4</span>CLI 契约过重 + 60KB 巨型 Prompt 替代外部协作状态</h3>
+      <p>当前 <code>roami swarm</code> 有 28+ 子命令，成员调一次命令要手传 <code>--task / --run / --task-revision / --key / --expected-revision</code>；每次启动还要拼接几万字上下文塞进 <code>prompt.txt</code>。</p>
+      <div class="evidence">后果：Prompt 越大越容易粘贴失配、吃光上下文，也把成员逼成“围绕宿主状态机写公文”的工具人。</div>
+    </div>
+  </div>
+
+  <!-- ==================== 3. 终版极简目标架构 ==================== -->
+  <h2 id="to-be" class="target">3. 终版极简目标架构（To-Be）：每 Swarm 独立 DB + 自由换框架/模型 + 共享目录并发</h2>
+  <p class="section-note">核心减法原则：<strong>不加目录锁、不做 Chrome/手机隔离、不解析 Provider 私有 DB</strong>。每个 Swarm 独占一个 SQLite 实例物理防串；成员身份与底层框架/模型彻底解耦，可随时在 Claude Code / Codex / mcode / OpenCode / Pi / Antigravity / Native 间自由互切。</p>
+
+  <div class="diagram-wrap">
+  <svg viewBox="0 0 1280 1030" role="img" aria-label="Swarm 终版极简架构图">
+    <defs>
+      <marker id="tArr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="#8b94a3"/>
+      </marker>
+      <marker id="tOk" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="#58c48a"/>
+      </marker>
+      <marker id="tBlue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="#4f8ef7"/>
+      </marker>
+      <marker id="tAmber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="#f7a04f"/>
+      </marker>
+    </defs>
+
+    <!-- 层 1：人 & 控制台 & 通知 -->
+    <g>
+      <rect x="20" y="18" width="1240" height="94" rx="10" fill="none" stroke="var(--c-ui)" stroke-opacity="0.55" stroke-dasharray="5 4"/>
+      <text x="38" y="40" fill="var(--c-ui)" font-size="13.5" font-weight="700">层 1 · 人类随时介入（Web / App · 通知红点 &amp; 一键暂停）</text>
+
+      <rect x="40" y="52" width="228" height="46" rx="7" fill="#182230" stroke="var(--c-ui)"/>
+      <text x="154" y="74" fill="var(--text)" font-size="12" font-weight="600" text-anchor="middle">群聊 &amp; 成员私聊 / 直连终端</text>
+      <text x="154" y="90" fill="var(--muted)" font-size="10.5" text-anchor="middle">随时插话 · 离线 @ 自动拉起</text>
+
+      <rect x="282" y="52" width="228" height="46" rx="7" fill="#182230" stroke="var(--c-ui)"/>
+      <text x="396" y="74" fill="var(--text)" font-size="12" font-weight="600" text-anchor="middle">成员配置（热换框架 / 模型）</text>
+      <text x="396" y="90" fill="var(--muted)" font-size="10.5" text-anchor="middle">改长久主线 · 拉人踢人 · 暂停</text>
+
+      <rect x="524" y="52" width="228" height="46" rx="7" fill="#182230" stroke="var(--c-ui)"/>
+      <text x="638" y="74" fill="var(--text)" font-size="12" font-weight="600" text-anchor="middle">任务板 &amp; 产物列表</text>
+      <text x="638" y="90" fill="var(--muted)" font-size="10.5" text-anchor="middle">查看产出文件 · 验收走对话</text>
+
+      <rect x="766" y="52" width="228" height="46" rx="7" fill="#182230" stroke="var(--c-ui)"/>
+      <text x="880" y="74" fill="var(--text)" font-size="12" font-weight="600" text-anchor="middle">通知中心（@human / 阻塞）</text>
+      <text x="880" y="90" fill="var(--muted)" font-size="10.5" text-anchor="middle">需人工拍板直达红点与手机/IM</text>
+
+      <rect x="1008" y="52" width="232" height="46" rx="7" fill="#251f17" stroke="var(--c-cli)"/>
+      <text x="1124" y="74" fill="#f7b96b" font-size="12" font-weight="600" text-anchor="middle">OKR 进度 &amp; 数据看板（扩展）</text>
+      <text x="1124" y="90" fill="var(--muted)" font-size="10.5" text-anchor="middle">按项目挂载，不侵入 Swarm 内核</text>
+    </g>
+
+    <line x1="480" y1="112" x2="480" y2="152" stroke="#4f8ef7" stroke-width="1.6" marker-end="url(#tBlue)"/>
+    <line x1="1124" y1="112" x2="1124" y2="152" stroke="#f7a04f" stroke-width="1.6" marker-end="url(#tAmber)"/>
+
+    <!-- 层 2：左侧 Swarm 通用协作内核 + 右侧 OKR 领域扩展 -->
+    <g>
+      <rect x="20" y="156" width="930" height="256" rx="10" fill="none" stroke="var(--c-ok)" stroke-opacity="0.65" stroke-dasharray="5 4"/>
+      <text x="38" y="180" fill="var(--c-ok)" font-size="13.5" font-weight="700">层 2A · Go 原生 Swarm 极简内核（internal/swarm · 直连 roami-term，零 Python 跨进程代理）</text>
+
+      <!-- 卡片 1：长久主线 + 任务板 + 成员管理 -->
+      <rect x="40" y="196" width="212" height="200" rx="8" fill="#162620" stroke="var(--c-ok)"/>
+      <text x="146" y="219" fill="#7cd8a5" font-size="13" font-weight="700" text-anchor="middle">① 主线 · 任务 · 成员</text>
+      <text x="146" y="240" fill="var(--text)" font-size="11.5" text-anchor="middle">长久主线任务（成员 Prompt）</text>
+      <text x="146" y="259" fill="var(--text)" font-size="11.5" text-anchor="middle">roami swarm tasks / task</text>
+      <text x="146" y="278" fill="var(--text)" font-size="11.5" text-anchor="middle">roami swarm member</text>
+      <text x="146" y="298" fill="var(--muted)" font-size="11" text-anchor="middle">Main/人：建改任务、增删成员</text>
+      <text x="146" y="316" fill="var(--muted)" font-size="11" text-anchor="middle">随时改主线、热换框架与模型</text>
+      <text x="146" y="334" fill="var(--muted)" font-size="11" text-anchor="middle">状态：todo / doing / done / blocked</text>
+      <text x="146" y="356" fill="#7cd8a5" font-size="10.5" text-anchor="middle">自带版本号，供 Tick 感知变更</text>
+      <text x="146" y="376" fill="#7cd8a5" font-size="10.5" text-anchor="middle">任务与框架/会话彻底解耦</text>
+
+      <!-- 卡片 2：消息总线 -->
+      <rect x="266" y="196" width="212" height="200" rx="8" fill="#162620" stroke="var(--c-ok)"/>
+      <text x="372" y="219" fill="#7cd8a5" font-size="13" font-weight="700" text-anchor="middle">② 消息总线（群聊/私信）</text>
+      <text x="372" y="240" fill="var(--text)" font-size="11.5" text-anchor="middle">roami swarm say / inbox</text>
+      <text x="372" y="259" fill="var(--text)" font-size="11.5" text-anchor="middle">roami swarm chat</text>
+      <text x="372" y="280" fill="var(--muted)" font-size="11" text-anchor="middle">群聊 @队友 / @Main / @human</text>
+      <text x="372" y="298" fill="var(--muted)" font-size="11" text-anchor="middle">带 --to 发队友一对一私信</text>
+      <text x="372" y="316" fill="var(--muted)" font-size="11" text-anchor="middle">working 时进收件箱不打断</text>
+      <text x="372" y="338" fill="#7cd8a5" font-size="10.5" text-anchor="middle">离线被 @ 时按需自动拉起</text>
+      <text x="372" y="356" fill="#7cd8a5" font-size="10.5" text-anchor="middle">互 @ 弹跳上限防死循环</text>
+      <text x="372" y="376" fill="#7cd8a5" font-size="10.5" text-anchor="middle">@human 直达手机与红点通知</text>
+
+      <!-- 卡片 3：产物列表 -->
+      <rect x="492" y="196" width="212" height="200" rx="8" fill="#162620" stroke="var(--c-ok)"/>
+      <text x="598" y="219" fill="#7cd8a5" font-size="13" font-weight="700" text-anchor="middle">③ 产物存储列表（交付清单）</text>
+      <text x="598" y="240" fill="var(--text)" font-size="11.5" text-anchor="middle">roami swarm submit</text>
+      <text x="598" y="259" fill="var(--text)" font-size="11.5" text-anchor="middle">roami swarm artifacts</text>
+      <text x="598" y="280" fill="var(--muted)" font-size="11" text-anchor="middle">在 swarm.db 记录产物清单</text>
+      <text x="598" y="298" fill="var(--muted)" font-size="11" text-anchor="middle">任务ID · 文件路径 · 摘要 · SHA256</text>
+      <text x="598" y="316" fill="var(--muted)" font-size="11" text-anchor="middle">UI/成员随时按列表打开文件</text>
+      <text x="598" y="338" fill="#7cd8a5" font-size="10.5" text-anchor="middle">验收与修改意见全部走对话</text>
+      <text x="598" y="356" fill="#7cd8a5" font-size="10.5" text-anchor="middle">不造独立审批状态机</text>
+      <text x="598" y="376" fill="#7cd8a5" font-size="10.5" text-anchor="middle">不再解析 CLI 私有日志猜完成</text>
+
+      <!-- 卡片 4：定时 Tick + Cron 闹钟 -->
+      <rect x="718" y="196" width="214" height="200" rx="8" fill="#262015" stroke="var(--c-cli)"/>
+      <text x="825" y="219" fill="#f7b96b" font-size="13" font-weight="700" text-anchor="middle">④ Idle Tick &amp; Cron 闹钟</text>
+      <text x="825" y="240" fill="var(--text)" font-size="11.5" text-anchor="middle">Idle Tick（停下来时巡检）</text>
+      <text x="825" y="259" fill="var(--muted)" font-size="11" text-anchor="middle">问：主线/任务改没改？干完没？</text>
+      <text x="825" y="277" fill="var(--muted)" font-size="11" text-anchor="middle">有无未读 @ 或新消息？</text>
+      <text x="825" y="299" fill="var(--text)" font-size="11.5" text-anchor="middle">roami swarm cron（自定闹钟）</text>
+      <text x="825" y="317" fill="var(--muted)" font-size="11" text-anchor="middle">周期 Cron + 一次性延迟闹钟</text>
+      <text x="825" y="338" fill="#f7b96b" font-size="10.5" text-anchor="middle">游标无变化不刷屏 · 暂停即静默</text>
+      <text x="825" y="356" fill="#f7b96b" font-size="10.5" text-anchor="middle">PTY 静默兜底判 idle，永不卡 busy</text>
+      <text x="825" y="376" fill="#f7b96b" font-size="10.5" text-anchor="middle">进程异常挂掉 → 退避自拉起</text>
+
+      <!-- 右侧独立框：OKR 领域扩展 -->
+      <rect x="970" y="156" width="290" height="256" rx="10" fill="none" stroke="var(--c-cli)" stroke-opacity="0.7" stroke-dasharray="5 4"/>
+      <text x="988" y="180" fill="var(--c-cli)" font-size="13.5" font-weight="700">层 2B · OKR 扩展层（按需挂载）</text>
+
+      <rect x="988" y="196" width="254" height="94" rx="8" fill="#251f17" stroke="var(--c-cli)"/>
+      <text x="1115" y="218" fill="#f7b96b" font-size="12.5" font-weight="700" text-anchor="middle">OKR &amp; 看板数据读写 CLI/Skill</text>
+      <text x="1115" y="238" fill="var(--text)" font-size="11.5" text-anchor="middle">roami okr show / update</text>
+      <text x="1115" y="256" fill="var(--text)" font-size="11.5" text-anchor="middle">roami okr metric read / record</text>
+      <text x="1115" y="276" fill="var(--muted)" font-size="10.5" text-anchor="middle">带证据路径写确认快照，看板直出图表</text>
+
+      <rect x="988" y="302" width="254" height="94" rx="8" fill="#1e222b" stroke="var(--line)"/>
+      <text x="1115" y="324" fill="var(--text)" font-size="12.5" font-weight="600" text-anchor="middle">项目自定义 Skill &amp; 已有 CLI</text>
+      <text x="1115" y="344" fill="var(--muted)" font-size="11" text-anchor="middle">roami chrome / roami adb 直接调用</text>
+      <text x="1115" y="362" fill="var(--muted)" font-size="11" text-anchor="middle">（不做额外隔离锁，保持极简）</text>
+      <text x="1115" y="380" fill="var(--muted)" font-size="11" text-anchor="middle">项目 Connectors · 发布 Skill · 记忆文件</text>
+    </g>
+
+    <!-- 双向调用线 -->
+    <line x1="372" y1="412" x2="372" y2="462" stroke="#58c48a" stroke-width="1.6" marker-end="url(#tOk)" marker-start="url(#tOk)"/>
+    <text x="384" y="442" fill="#7cd8a5" font-size="11.5">成员自主调用 Swarm Skill / CLI（受 ROAMI_SWARM_ID 强绑定，绝不跨库串写）</text>
+
+    <line x1="825" y1="396" x2="825" y2="462" stroke="#f7a04f" stroke-width="1.6" stroke-dasharray="5 3" marker-end="url(#tAmber)"/>
+    <text x="838" y="442" fill="#f7b96b" font-size="11.5">Idle Tick / 闹钟到点自动唤醒</text>
+
+    <line x1="1115" y1="412" x2="1115" y2="462" stroke="#f7a04f" stroke-width="1.5" marker-end="url(#tAmber)" marker-start="url(#tAmber)"/>
+
+    <!-- 层 3：自由可切换框架与模型的并发成员会话池 -->
+    <g>
+      <rect x="20" y="466" width="1240" height="278" rx="10" fill="none" stroke="var(--c-exec)" stroke-opacity="0.55" stroke-dasharray="5 4"/>
+      <text x="38" y="490" fill="var(--c-exec)" font-size="13.5" font-weight="700">层 3 · 统一框架 Driver &amp; 并发会话池（roami-term · 任意换框架 / 换模型 · 统一走模型网关）</text>
+
+      <!-- 统一 Driver 适配条 -->
+      <rect x="44" y="502" width="1194" height="44" rx="7" fill="#261c33" stroke="var(--c-exec)"/>
+      <text x="641" y="521" fill="#d9b4fb" font-size="12" font-weight="700" text-anchor="middle">极简框架 Driver 契约（4 方法：LaunchSpec / SendText / DetectIdle(Hook+PTY静默) / Stop）</text>
+      <text x="641" y="538" fill="var(--muted)" font-size="11" text-anchor="middle">支持任意互切：Claude Code ⇄ Codex ⇄ mcode ⇄ OpenCode ⇄ Pi ⇄ Antigravity ⇄ Native · 统一读本地模型网关目录并自动同步免登录配置</text>
+
+      <!-- Main -->
+      <rect x="44" y="558" width="212" height="114" rx="8" fill="#1e1b2e" stroke="var(--c-ui)"/>
+      <text x="150" y="580" fill="var(--text)" font-size="13" font-weight="700" text-anchor="middle">Main（团队负责人）</text>
+      <text x="150" y="599" fill="#8cb7fa" font-size="11" text-anchor="middle">长久主线：统筹 OKR 与复盘</text>
+      <text x="150" y="618" fill="var(--muted)" font-size="11" text-anchor="middle">建改任务 · 验收 · 增删成员</text>
+      <rect x="62" y="632" width="176" height="26" rx="5" fill="#162620" stroke="var(--c-ok)" stroke-opacity="0.6"/>
+      <text x="150" y="649" fill="#7cd8a5" font-size="10.5" text-anchor="middle">框架/模型随时可换</text>
+
+      <!-- Member A -->
+      <rect x="278" y="558" width="222" height="114" rx="8" fill="#231a2c" stroke="var(--c-exec)"/>
+      <text x="389" y="580" fill="var(--text)" font-size="13" font-weight="700" text-anchor="middle">X维护</text>
+      <text x="389" y="599" fill="#d9b4fb" font-size="11" text-anchor="middle">长久主线：每日 X 图文发布</text>
+      <text x="389" y="618" fill="var(--muted)" font-size="11" text-anchor="middle">仅 3 态：offline / idle / working</text>
+      <rect x="296" y="632" width="186" height="26" rx="5" fill="#2d2138" stroke="var(--c-exec)"/>
+      <text x="389" y="649" fill="var(--text)" font-size="10.5" text-anchor="middle">Claude Code ⇄ Codex ⇄ mcode</text>
+
+      <!-- Member B -->
+      <rect x="522" y="558" width="222" height="114" rx="8" fill="#231a2c" stroke="var(--c-exec)"/>
+      <text x="633" y="580" fill="var(--text)" font-size="13" font-weight="700" text-anchor="middle">B站维护</text>
+      <text x="633" y="599" fill="#d9b4fb" font-size="11" text-anchor="middle">长久主线：视频剪辑与投稿</text>
+      <text x="633" y="618" fill="var(--muted)" font-size="11" text-anchor="middle">上下文满一键新开会话续接</text>
+      <rect x="540" y="632" width="186" height="26" rx="5" fill="#2d2138" stroke="var(--c-exec)"/>
+      <text x="633" y="649" fill="var(--text)" font-size="10.5" text-anchor="middle">直接调 roami chrome / ffmpeg</text>
+
+      <!-- Member C -->
+      <rect x="766" y="558" width="222" height="114" rx="8" fill="#231a2c" stroke="var(--c-exec)"/>
+      <text x="877" y="580" fill="var(--text)" font-size="13" font-weight="700" text-anchor="middle">评论运营</text>
+      <text x="877" y="599" fill="#d9b4fb" font-size="11" text-anchor="middle">长久主线：巡检并回复评论</text>
+      <text x="877" y="618" fill="var(--muted)" font-size="11" text-anchor="middle">自定 30m 闹钟周期巡检</text>
+      <rect x="784" y="632" width="186" height="26" rx="5" fill="#2d2138" stroke="var(--c-exec)"/>
+      <text x="877" y="649" fill="var(--text)" font-size="10.5" text-anchor="middle">单成员异常绝不阻塞队友</text>
+
+      <!-- Member D -->
+      <rect x="1010" y="558" width="228" height="114" rx="8" fill="#231a2c" stroke="var(--c-exec)"/>
+      <text x="1124" y="580" fill="var(--text)" font-size="13" font-weight="700" text-anchor="middle">数据分析</text>
+      <text x="1124" y="599" fill="#d9b4fb" font-size="11" text-anchor="middle">长久主线：定时取数与看板</text>
+      <text x="1124" y="618" fill="var(--muted)" font-size="11" text-anchor="middle">Connector + roami okr metric</text>
+      <rect x="1028" y="632" width="192" height="26" rx="5" fill="#2d2138" stroke="var(--c-exec)"/>
+      <text x="1124" y="649" fill="var(--text)" font-size="10.5" text-anchor="middle">故障一键换框架即刻恢复</text>
+
+      <!-- 共享项目目录底座 -->
+      <rect x="44" y="684" width="1194" height="46" rx="7" fill="#162620" stroke="var(--c-ok)"/>
+      <text x="641" y="704" fill="#7cd8a5" font-size="12.5" font-weight="700" text-anchor="middle">共享 Project 工作目录（同一 cwd）· AGENTS.md + materials/ 产出 + memory/ 团队与个人记忆 + .roami/okr/</text>
+      <text x="641" y="721" fill="var(--muted)" font-size="11" text-anchor="middle">纯业务资产留在项目目录（不放运行态 DB，不污染 Git）；全员并发读写，宿主绝不给项目目录加锁</text>
+    </g>
+
+    <line x1="640" y1="744" x2="640" y2="782" stroke="#4fc3c9" stroke-width="1.5" marker-end="url(#tArr)"/>
+
+    <!-- 层 4：薄名录 + 每 Swarm 独立 DB 实例（物理防串） -->
+    <g>
+      <rect x="20" y="786" width="1240" height="226" rx="10" fill="none" stroke="var(--c-store)" stroke-opacity="0.65" stroke-dasharray="5 4"/>
+      <text x="38" y="810" fill="var(--c-store)" font-size="13.5" font-weight="700">层 4 · 物理防串存储：全局薄名录（meta.db）+ 每 Swarm 独立 DB 实例（~/.roami/swarms/&lt;swarm_id&gt;/swarm.db）</text>
+
+      <!-- 左侧：全局薄名录 -->
+      <rect x="40" y="826" width="276" height="114" rx="8" fill="#152428" stroke="var(--c-store)"/>
+      <text x="178" y="848" fill="var(--text)" font-size="12.5" font-weight="700" text-anchor="middle">全局薄名录（meta.db）</text>
+      <text x="178" y="868" fill="var(--muted)" font-size="11" text-anchor="middle">仅 1 张表 5 字段：</text>
+      <text x="178" y="886" fill="#7cd8a5" font-size="11" text-anchor="middle">id · name · project_dir · paused · archived</text>
+      <text x="178" y="906" fill="var(--muted)" font-size="10.5" text-anchor="middle">仅用于列首页与驱动全局调度器</text>
+      <text x="178" y="924" fill="var(--muted)" font-size="10.5" text-anchor="middle">不存消息/任务副本（零多源同步）</text>
+
+      <!-- 中间：Swarm A 独立实例 -->
+      <rect x="336" y="826" width="430" height="114" rx="8" fill="#13292c" stroke="var(--c-ok)" stroke-width="1.5"/>
+      <text x="551" y="848" fill="#7cd8a5" font-size="12.5" font-weight="700" text-anchor="middle">Swarm A 实例：~/.roami/swarms/sw-promo/swarm.db</text>
+      <text x="551" y="868" fill="var(--text)" font-size="11" text-anchor="middle">6 张极简表：members · tasks · messages · artifacts · crons · tick_state</text>
+      <text x="551" y="888" fill="var(--muted)" font-size="11" text-anchor="middle">按 swarm_id 懒加载连接 + 统一幂等 EnsureSchema</text>
+      <text x="551" y="907" fill="#7cd8a5" font-size="10.5" text-anchor="middle">物理隔离：Agent 永远不可跨 Swarm 读写，删/重建/整包搬迁零连坐</text>
+      <text x="551" y="925" fill="var(--muted)" font-size="10.5" text-anchor="middle">（配项目目录 /home/ai/codes/roami-promotion/.roami/okr/ 看板扩展）</text>
+
+      <!-- 右侧：Swarm B 独立实例 -->
+      <rect x="786" y="826" width="454" height="114" rx="8" fill="#152428" stroke="var(--c-store)"/>
+      <text x="1013" y="848" fill="var(--text)" font-size="12.5" font-weight="700" text-anchor="middle">Swarm B 实例：~/.roami/swarms/sw-dev/swarm.db</text>
+      <text x="1013" y="868" fill="var(--text)" font-size="11" text-anchor="middle">同一套 6 张表（软件研发等通用团队，无需 OKR 扩展）</text>
+      <text x="1013" y="888" fill="var(--muted)" font-size="11" text-anchor="middle">与 Swarm A 完全物理隔离，互不抢锁、互不污染</text>
+      <text x="1013" y="907" fill="var(--muted)" font-size="10.5" text-anchor="middle">归档 Swarm 自动释放连接，零常驻资源占用</text>
+      <text x="1013" y="925" fill="var(--muted)" font-size="10.5" text-anchor="middle">（配各自项目代码仓库，不往 Git 仓写任何 .db-wal）</text>
+
+      <!-- 底部极简开场契约 -->
+      <rect x="40" y="952" width="1200" height="46" rx="7" fill="#141922" stroke="var(--line)"/>
+      <text x="640" y="972" fill="var(--text)" font-size="12" font-weight="600" text-anchor="middle">启动极简开场契约（取代 60KB prompt.txt）</text>
+      <text x="640" y="989" fill="var(--muted)" font-size="11.5" text-anchor="middle">新开/换框架会话时只注入：身份 + 长久主线任务 + 项目 AGENTS.md/记忆路径 + 跑 roami swarm tasks &amp; inbox 即可无缝续干</text>
+    </g>
+  </svg>
+  </div>
+
+  <!-- ==================== 4. 换框架 / 换模型热切换机制 ==================== -->
+  <h2 id="hot-swap" class="target">4. 确保任意成员「无缝换框架 &amp; 换模型」（如 Claude Code → Codex）</h2>
+  <p class="section-note">核心设计：<strong>身份与状态留在 <code>members / tasks / messages / memory</code>，底层终端进程彻底做成「可随时替换的无状态执行器」</strong>。换框架、换模型、上下文满了重开会话，全部走同一条 4 步热切换流程。</p>
+
+  <div class="diagram-wrap">
+  <svg viewBox="0 0 1280 250" role="img" aria-label="换框架与换模型热切换流程">
+    <defs>
+      <marker id="hArr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="#58c48a"/>
+      </marker>
+    </defs>
+
+    <!-- Step 1 -->
+    <rect x="24" y="26" width="276" height="148" rx="8" fill="#182230" stroke="var(--c-ui)"/>
+    <text x="162" y="52" fill="#8cb7fa" font-size="13" font-weight="700" text-anchor="middle">步骤 1 · 修改成员配置</text>
+    <text x="162" y="76" fill="var(--text)" font-size="12" text-anchor="middle">UI / CLI 一键切换</text>
+    <text x="162" y="98" fill="var(--muted)" font-size="11" text-anchor="middle">如：claude (sonnet) → codex (gpt-5)</text>
+    <text x="162" y="116" fill="var(--muted)" font-size="11" text-anchor="middle">模型列表实时拉取本地网关最新目录</text>
+    <text x="162" y="136" fill="#7cd8a5" font-size="11" text-anchor="middle">直接写 swarm.db 的 members 表</text>
+    <text x="162" y="156" fill="#7cd8a5" font-size="11" text-anchor="middle">无需暂停全队 · 无需 migration</text>
+
+    <line x1="300" y1="100" x2="334" y2="100" stroke="#58c48a" stroke-width="1.8" marker-end="url(#hArr)"/>
+
+    <!-- Step 2 -->
+    <rect x="338" y="26" width="276" height="148" rx="8" fill="#231a2c" stroke="var(--c-exec)"/>
+    <text x="476" y="52" fill="#d9b4fb" font-size="13" font-weight="700" text-anchor="middle">步骤 2 · 优雅停旧会话</text>
+    <text x="476" y="76" fill="var(--text)" font-size="12" text-anchor="middle">Driver.Stop(oldSession)</text>
+    <text x="476" y="98" fill="var(--muted)" font-size="11" text-anchor="middle">关闭旧框架的 roami-term PTY 进程</text>
+    <text x="476" y="116" fill="var(--muted)" font-size="11" text-anchor="middle">保留旧会话日志可回溯，不删历史</text>
+    <text x="476" y="136" fill="#7cd8a5" font-size="11" text-anchor="middle">不要求旧进程产出停机证明</text>
+    <text x="476" y="156" fill="#7cd8a5" font-size="11" text-anchor="middle">不清理成员任务、消息与记忆</text>
+
+    <line x1="614" y1="100" x2="648" y2="100" stroke="#58c48a" stroke-width="1.8" marker-end="url(#hArr)"/>
+
+    <!-- Step 3 -->
+    <rect x="652" y="26" width="276" height="148" rx="8" fill="#162620" stroke="var(--c-ok)"/>
+    <text x="790" y="52" fill="#7cd8a5" font-size="13" font-weight="700" text-anchor="middle">步骤 3 · 同步网关 &amp; 启新框架</text>
+    <text x="790" y="76" fill="var(--text)" font-size="12" text-anchor="middle">NewDriver.LaunchSpec(dir, model)</text>
+    <text x="790" y="98" fill="var(--muted)" font-size="11" text-anchor="middle">自动写入该框架的本地网关/模型配置</text>
+    <text x="790" y="116" fill="var(--muted)" font-size="11" text-anchor="middle">（如 mcode 默认模型同步免登录）</text>
+    <text x="790" y="136" fill="var(--muted)" font-size="11" text-anchor="middle">在共享 project_dir 起新 PTY 会话</text>
+    <text x="790" y="156" fill="#7cd8a5" font-size="11" text-anchor="middle">自动注入 ROAMI_SWARM_ID / MEMBER_ID</text>
+
+    <line x1="928" y1="100" x2="962" y2="100" stroke="#58c48a" stroke-width="1.8" marker-end="url(#hArr)"/>
+
+    <!-- Step 4 -->
+    <rect x="966" y="26" width="290" height="148" rx="8" fill="#262015" stroke="var(--c-cli)"/>
+    <text x="1111" y="52" fill="#f7b96b" font-size="13" font-weight="700" text-anchor="middle">步骤 4 · 极简接班 &amp; 故障回退</text>
+    <text x="1111" y="76" fill="var(--text)" font-size="12" text-anchor="middle">送入极简开场白自动续干</text>
+    <text x="1111" y="98" fill="var(--muted)" font-size="11" text-anchor="middle">读长久主线 + 个人记忆 + tasks + inbox</text>
+    <text x="1111" y="116" fill="var(--muted)" font-size="11" text-anchor="middle">旧未完任务和未读私信零丢失接上</text>
+    <text x="1111" y="136" fill="#f7b96b" font-size="11" text-anchor="middle">若新框架启动报错 → 仅本成员标离线</text>
+    <text x="1111" y="156" fill="#f7b96b" font-size="11" text-anchor="middle">随时可切回旧框架，绝不丢成员</text>
+
+    <rect x="24" y="190" width="1232" height="44" rx="7" fill="#141922" stroke="var(--line)"/>
+    <text x="640" y="217" fill="var(--muted)" font-size="12" text-anchor="middle">支持全矩阵互切：Claude Code ⇄ Codex ⇄ MiniMax Code (mcode) ⇄ OpenCode ⇄ Pi ⇄ Antigravity ⇄ Native · 成员名、长久主线、任务列表、历史群聊与记忆文件 100% 保持连续</text>
+  </svg>
+  </div>
+
+  <!-- ==================== 5. Skill / CLI 契约 & 实战护栏 ==================== -->
+  <h2 id="skill-cli" class="target">5. 统一 Skill / CLI 契约与 7×24 实战护栏</h2>
+  <p class="section-note">每个成员启动时自动注入 <code>ROAMI_SWARM_ID</code>、<code>ROAMI_MEMBER_ID</code> 与标准 Swarm Skill；无论切换成哪款 Agent 框架，调用方式 100% 一致。</p>
+
+  <div class="grid-3">
+    <div class="card ok">
+      <h3><span class="tag ok">1. 主线 · 任务 · 成员</span>长久主线 + 任务板 CRUD</h3>
+      <p>每个成员拥有可随时修改的<strong>长久主线任务</strong>；Main/人通过任务板拆解阶段性工单并可增删成员、热换框架/模型。</p>
+      <pre>roami swarm whoami                 # 长久主线与身份
+roami swarm tasks [--mine|--all]   # 查任务列表与变更
+roami swarm task add --to X维护 "今日英文图文"
+roami swarm task update &lt;ID&gt; --status doing|done|blocked
+roami swarm member add|remove|mission ...</pre>
+    </div>
+
+    <div class="card ok">
+      <h3><span class="tag ok">2. 消息总线</span>群聊 / 私信 / 自动唤醒</h3>
+      <p>零 <code>revision / runId</code> 样板参数。<code>@成员</code> 自动唤醒（离线自动拉起）；<code>working</code> 中先入收件箱不打断；<code>@human</code> 直达通知。</p>
+      <pre>roami swarm say "初稿好了，请 @Main 审核"
+roami swarm say "账号掉登录，请 @human 扫码"
+roami swarm say --to 数据分析 "核对昨日播放数"
+roami swarm inbox --unread
+roami swarm chat --limit 20</pre>
+    </div>
+
+    <div class="card ok">
+      <h3><span class="tag ok">3. 产物存储列表</span>登记产出文件，验收走对话</h3>
+      <p>数据库只维护一张干净的产物清单（任务、作者、文件路径、摘要、SHA256），方便 UI 预览与检索；验收、拍板、打回意见全部直接在群聊/私信对话里完成，不造审批状态机。</p>
+      <pre>roami swarm submit --task &lt;ID&gt; \
+  --file materials/today/post.md \
+  --summary "完成英文推文初稿与配图"
+roami swarm artifacts [--task &lt;ID&gt;]</pre>
+    </div>
+
+    <div class="card ok">
+      <h3><span class="tag ok">4. Idle Tick + Cron</span>空闲追问 &amp; 自定义闹钟</h3>
+      <p><strong>Idle Tick</strong> 仅在成员停下来时检查变化并轻推；<strong>Cron</strong> 支持周期开班和一次性延迟闹钟（如 30m 后巡检评论）。</p>
+      <pre>roami swarm cron add "0 9 * * *" --to Main "每日开班"
+roami swarm cron add "0 21 * * *" --to 数据分析 "晚间取数"
+roami swarm cron after 30m "回头巡检刚发的推文评论"
+roami swarm cron ls / rm &lt;ID&gt;</pre>
+    </div>
+
+    <div class="card blue">
+      <h3><span class="tag blue">实战护栏</span>判空闲 · 防刷屏 · 暂停 · 通知</h3>
+      <p><strong>判 idle</strong>：轻量 Hook + PTY 静默兜底，绝不再卡 <code>busy</code>。<br>
+      <strong>防死循环</strong>：游标无变化最多追问 1 次；互 <code>@</code> 连续弹跳设上限（如 5 次）。<br>
+      <strong>一键暂停</strong>：团队/成员级暂停开关，暂停时 Tick/Cron/唤醒全部静默。<br>
+      <strong>找人拍板</strong>：<code>@human</code> / 阻塞提醒直推红点、手机与 IM。</p>
+    </div>
+
+    <div class="card ext">
+      <h3><span class="tag warn">OKR 扩展层</span>OKR 进度 &amp; 看板数据读写</h3>
+      <p>不属于 Swarm 底座，仅在 OKR 项目中挂载。服务 UI 的「OKR」与「数据看板」两个 Tab，与旧 <code>coordination_batch</code> 彻底解耦。</p>
+      <pre>roami okr show                     # 读当前 O/KR 与进度
+roami okr metric read --days 14    # 读看板历史指标
+roami okr metric record \
+  --file materials/today/snapshot.json \
+  --evidence materials/today/raw.json</pre>
+    </div>
+  </div>
+
+  <!-- ==================== 6. Roami 宣传 OKR 场景闭环验证 ==================== -->
+  <h2 id="okr-fit" class="ext">6. 对照《Roami 宣传 · OKR》全天运转验证</h2>
+  <table>
+    <thead>
+      <tr>
+        <th style="width:18%">真实场景 / UI Tab</th>
+        <th style="width:48%">在新极简架构下怎么跑</th>
+        <th style="width:34%">所需能力（是否闭环）</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>早 09:00 自动开班</strong></td>
+        <td><code>Main</code> 预设 <code>0 9 * * *</code> 闹钟 → 自动唤醒 Main → 读看板与记忆，用 <code>task add</code> 下发今日任务并群聊 <code>@</code> 同步。</td>
+        <td><span class="tag ok">闭环</span> Cron + 自动拉起 + 任务板 + 群聊</td>
+      </tr>
+      <tr>
+        <td><strong>4 名成员并行干活</strong></td>
+        <td>在 <code>/home/ai/codes/roami-promotion</code> 同目录并行运行，按「长久主线任务」+ 今日任务推进；需要浏览器/手机直接调 <code>roami chrome / adb</code>，无目录锁、无设备隔离。</td>
+        <td><span class="tag ok">闭环</span> 共享目录并发 + 长久主线 + 现有 CLI</td>
+      </tr>
+      <tr>
+        <td><strong>草稿提交与审核发布</strong></td>
+        <td>产出写入 <code>materials/YYYY-MM-DD/</code> 后调用 <code>submit</code> 记入产物列表，并在群聊 <code>@Main</code> 或 <code>@human</code> → 对话里直接说通过或修改意见 → 通过后发布并自定 30m 闹钟巡检评论。</td>
+        <td><span class="tag ok">闭环</span> 产物列表 + 群聊对话验收 + 一次性闹钟</td>
+      </tr>
+      <tr>
+        <td><strong>晚间取数与数据看板</strong></td>
+        <td>21:00 闹钟唤醒 <code>数据分析</code> → 跑项目 Connector 取数 → <code>submit</code> 快照 → <code>roami okr metric record</code> 写确认指标 → 「OKR / 数据看板」Tab 刷新。</td>
+        <td><span class="tag ok">闭环</span> Cron + OKR 看板扩展</td>
+      </tr>
+      <tr>
+        <td><strong>随时换框架 / 换模型 / 重开</strong></td>
+        <td>成员配置里直接把 Claude Code 换成 Codex 或 mcode、切换网关最新模型、或上下文满一键新开会话；旧任务、消息、记忆零丢失，单成员报错不连坐。</td>
+        <td><span class="tag ok">闭环</span> 身份会话解耦 + 4 步热切换</td>
+      </tr>
+      <tr>
+        <td><strong>多 Swarm 并存不串库</strong></td>
+        <td><code>Roami 宣传</code> 与其他研发 Swarm 各自独占 <code>~/.roami/swarms/&lt;id&gt;/swarm.db</code>，删库重建或搬去测试机互不影响。</td>
+        <td><span class="tag ok">闭环</span> 每 Swarm 独立 DB + 环境变量绑定</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <!-- ==================== 7. 现状 vs 目标对照 ==================== -->
+  <h2 id="diff">7. 现状 vs 目标架构逐维对照</h2>
+  <table>
+    <thead>
+      <tr>
+        <th style="width:16%">维度</th>
+        <th style="width:36%">现状（As-Is）</th>
+        <th style="width:32%">目标（To-Be）</th>
+        <th style="width:16%">收敛动作</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>存储与隔离</strong></td>
+        <td>所有 Swarm 混在 <code>runtime.db</code>（29 张表）+ 4 套散落文件</td>
+        <td><code>meta.db</code> 薄名录 + 每 Swarm 独立 <code>swarm.db</code>（6 张表）物理防串；业务资产留项目目录</td>
+        <td><span class="tag ok">每 Swarm 独立实例</span></td>
+      </tr>
+      <tr>
+        <td><strong>目录与设备并发</strong></td>
+        <td><code>workspace_queue.py</code> + <code>workspace_lease.go</code> 目录级强制单并发，前序失败锁死全队</td>
+        <td>共享 Project 目录自由并发；Chrome / 手机直接调 <code>roami chrome / adb</code>，不做额外隔离</td>
+        <td><span class="tag bad">拆除目录锁</span></td>
+      </tr>
+      <tr>
+        <td><strong>换框架 / 换模型</strong></td>
+        <td>强绑 <code>generation / rollover / migration</code>，换框架必须暂停全队 + 取停机证明</td>
+        <td>成员 = <strong>身份 + 长久主线</strong>；Claude / Codex / mcode / OpenCode / Pi / Antigravity 随时 4 步热互切</td>
+        <td><span class="tag purple">彻底解耦热切</span></td>
+      </tr>
+      <tr>
+        <td><strong>空闲与完成态</strong></td>
+        <td>深挖各 CLI 私有 DB / JSONL / Hook / <code>promptHash</code>，稍有变化即假死</td>
+        <td>轻量 Hook + <strong>PTY 静默兜底</strong>判 <code>idle/working</code>；产物只做清单存储，验收与进度全走对话与 <code>task update / submit</code></td>
+        <td><span class="tag bad">去掉私有 DB 对账</span></td>
+      </tr>
+      <tr>
+        <td><strong>持续推进与定时</strong></td>
+        <td><code>goal_delegations / schedules / pulse / coordination_batches / recovery</code> 五套重型子系统</td>
+        <td><strong>Idle Tick</strong>（游标去重防刷屏）+ <strong>Cron 闹钟</strong>（周期/一次性）+ 一键暂停 + <code>@human</code> 通知</td>
+        <td><span class="tag ok">五合一极简</span></td>
+      </tr>
+      <tr>
+        <td><strong>Swarm CLI 与 OKR</strong></td>
+        <td>28+ 子命令混杂修订号参数，OKR 看板耦合在 <code>coordination_batch</code> 里</td>
+        <td>Swarm 底座 5 组极简命令；OKR 进度与看板读写作为独立扩展按需挂载；坚决不加 DAG/修订锁</td>
+        <td><span class="tag ok">清晰分层</span></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="footer-note">
+    <strong>落地路线（Go 原生 Swarm 内核 · 3 阶段平滑重构，兼容现有 <code>Roami 宣传</code> 项目目录与历史产出）：</strong>
+    ① <strong>底座与隔离（Go <code>internal/swarm</code>）</strong>：薄名录（<code>meta.db</code>）+ 每 Swarm 独立 <code>swarm.db</code>（6 表：<code>members/tasks/messages/artifacts/crons/tick_state</code>）+ 统一框架 Driver（自由换 Claude/Codex/mcode/OpenCode/Pi/Antigravity/Native 与网关模型 + PTY 静默判 <code>idle</code> + 离线自动拉起）；
+    ② <strong>极简 API / CLI / Skill</strong>：Go HTTP API + <code>roami swarm</code> 极简命令（<code>whoami / tasks / task / say / inbox / chat / submit / artifacts / cron / member</code>）+ 独立 <code>roami okr</code> 看板读写薄 CLI + 轻量 Idle Tick / Cron 调度器与防刷屏/暂停护栏；
+    ③ <strong>前端对接与减法</strong>：前端「团队」Tab 对接新 Go Swarm API（展示在线态 + 长久主线 + 一键换框架/模型 + 产物列表 + 群聊/私聊），现有 <code>Roami 宣传</code> 平滑迁移并下线旧的重状态机与跨进程 Python 代理。
+  </div>
+</main>
+</body>
+</html>

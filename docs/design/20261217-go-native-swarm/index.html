@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Go 原生极简 Swarm 内核 · 设计总览</title>
+<style>
+  :root {
+    --bg: #0f1115; --panel: #171a21; --panel-2: #1c2029; --line: #2a2f3a;
+    --text: #e6e9ef; --muted: #9aa3b2;
+    --c-ui: #4f8ef7; --c-ok: #58c48a; --c-cli: #f7a04f; --c-exec: #c47af7; --c-store: #4fc3c9;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.65 "PingFang SC","Microsoft YaHei","Noto Sans CJK SC",system-ui,sans-serif; }
+  main { max-width: 1180px; margin: 0 auto; padding: 32px 20px 64px; }
+  h1 { font-size: 24px; margin: 0 0 6px; }
+  .sub { color: var(--muted); font-size: 13px; margin-bottom: 24px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; margin-bottom: 28px; }
+  .card {
+    display: block; text-decoration: none; color: inherit;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+    padding: 18px 20px; transition: border-color 0.15s;
+  }
+  .card:hover { border-color: var(--c-ui); }
+  .card h2 { font-size: 16px; margin: 0 0 6px; color: var(--text); }
+  .card p { margin: 0; color: var(--muted); font-size: 13px; }
+  .badge {
+    display: inline-block; font-size: 11px; font-weight: 600; padding: 2px 8px;
+    border-radius: 999px; margin-bottom: 10px;
+  }
+  .b-ok { background: rgba(88,196,138,.16); color: #7cd8a5; border: 1px solid rgba(88,196,138,.35); }
+  .b-blue { background: rgba(79,142,247,.16); color: #8cb7fa; border: 1px solid rgba(79,142,247,.35); }
+  .b-amber { background: rgba(247,160,79,.16); color: #f7b96b; border: 1px solid rgba(247,160,79,.35); }
+  h3 { font-size: 16px; margin: 28px 0 10px; border-left: 3px solid var(--c-ok); padding-left: 10px; }
+  table { border-collapse: collapse; width: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  th, td { border-bottom: 1px solid var(--line); padding: 9px 12px; text-align: left; vertical-align: top; font-size: 13px; }
+  th { background: var(--panel-2); color: var(--muted); font-weight: 600; }
+  tr:last-child td { border-bottom: none; }
+  code { background: #21252e; border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; font-size: 12px; color: #c9d4e3; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Go 原生极简 Swarm 内核 · 设计总览</h1>
+  <div class="sub">2026-12-17 · 文档集入口 · 用于架构评审与分阶段开发对齐</div>
+
+  <section class="cards">
+    <a class="card" href="../../architecture/swarm-architecture.html">
+      <span class="badge b-amber">架构图</span>
+      <h2>现状 vs 目标架构图</h2>
+      <p>可视化对比当前 5 层耦合重状态机与新 Go 原生极简内核，含 4 步热切换流程图与《Roami 宣传 · OKR》全天闭环验证。</p>
+    </a>
+    <a class="card" href="tech.html">
+      <span class="badge b-blue">技术设计</span>
+      <h2>技术设计文档（tech.html）</h2>
+      <p>包依赖边界、每 Swarm 独立 DB 的完整 SQL Schema、4 方法框架 Driver、热切换时序、PTY 静默判 idle、HTTP/SSE/CLI 契约、OKR 接入与存量迁移。</p>
+    </a>
+    <a class="card" href="tasks.html">
+      <span class="badge b-ok">任务拆分</span>
+      <h2>6 阶段任务拆分（tasks.html）</h2>
+      <p>逐任务列出 In/Out of Scope 边界、新增/修改文件清单、核心 Go/HTTP/CLI/前端接口签名、必测用例与 Review 重点。</p>
+    </a>
+  </section>
+
+  <h3>已锁定核心决策速查</h3>
+  <table>
+    <thead>
+      <tr><th style="width:22%">决策项</th><th>锁定结论</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><strong>实现载体</strong></td><td>Go 单体直接实现（<code>internal/swarm</code> + <code>internal/api/swarm</code>），直连 <code>roami-term</code> 与模型网关，砍掉 Go↔Python 跨进程代理。</td></tr>
+      <tr><td><strong>存储隔离</strong></td><td>全局薄名录 <code>~/.roami/database/swarm-catalog.db</code>（1 表 8 字段）+ 每 Swarm 独立 <code>~/.roami/swarms/&lt;swarm_id&gt;/swarm.db</code>（7 表）物理防串；项目目录只存纯业务资产，不放运行态 DB。</td></tr>
+      <tr><td><strong>并发与隔离</strong></td><td>共享 Project 目录自由并发，<strong>拆除目录级独占锁</strong>；Chrome/手机直接调 <code>roami chrome / adb</code>，不做额外设备隔离。</td></tr>
+      <tr><td><strong>成员定位与热切换</strong></td><td>成员 = 稳定身份 + <strong>长久主线任务（可热改 Prompt）</strong>；底层框架（Claude Code / Codex / mcode / OpenCode / Pi / Antigravity / Native）与模型随时 4 步热切换，不要求停机证明。</td></tr>
+      <tr><td><strong>空闲判定</strong></td><td>轻量 Hook（可选）+ <strong>PTY 输出静默兜底</strong>判 <code>offline / idle / working</code>；<code>working</code> 中消息先入收件箱不打断；彻底放弃解析 Provider 私有 SQLite/JSONL。</td></tr>
+      <tr><td><strong>产物与验收</strong></td><td><code>artifacts</code> 表只做干净的产物存储清单（路径、摘要、SHA256）；<strong>验收与修改意见全走群聊/私信对话</strong>，不造审批状态机。</td></tr>
+      <tr><td><strong>持续推进与护栏</strong></td><td><strong>Idle Tick</strong>（游标无变化最多追问 1 次）+ <strong>自定义 Cron/闹钟</strong>（周期 &amp; 一次性）+ 互 <code>@</code> 弹跳上限（5 次）+ 团队/成员级一键暂停 + <code>@human</code> 通知直达红点/手机。</td></tr>
+      <tr><td><strong>OKR 领域扩展</strong></td><td>完全复用现有 Go <code>internal/okr</code> 与前端 5-Tab；在 Go CLI 补 4 条极简 <code>roami okr</code> 命令读写目标与看板指标；权限与口径由项目 <code>AGENTS.md</code> 决定。</td></tr>
+    </tbody>
+  </table>
+</main>
+</body>
+</html>
