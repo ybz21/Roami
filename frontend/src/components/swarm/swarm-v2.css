@@ -651,6 +651,16 @@
   color: var(--text-dim);
 }
 
+.swarm-v2-task-desc {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 /* ── 配置弹窗内部布局 ── */
 .swarm-v2-form {
   display: flex;

@@ -8,6 +8,7 @@ import { type AgentKind } from '../../agent-kind'
 import { AgentLogo, ChevronDown, CloseIcon, HomeIcon, MoreIcon, OpenInIcon, PencilIcon, PlusIcon, TerminalIcon, TrashIcon } from '../../icons'
 import type { ProjectSwarm } from '../projects/okr/okr-directory'
 import SwarmMark from '../swarm/SwarmMark'
+import { isManagedSwarmSession } from '../swarm/swarm-session-membership'
 import { formatSessionLabel, useSessionLabelRevision } from '../sessions/session-label'
 import { isLooseTask, taskKeyOf, type TaskKey } from '../sessions/task-key'
 import { sessionBranches, type SessionBranch } from './session-lineage'
@@ -139,7 +140,7 @@ export function ProjectTree({ tree, activeTask, activeSession, projectSwarms, ma
   // 早先是先过滤再分组，父会话一旦被 managedSwarmSessions 摘掉，它的子会话就找不到父、
   // 塌成平铺——同一行缩进一会儿有一会儿没有。改成子会话提到父那一层，缩进就稳了。
   const branchRows = (branch: SessionBranch): ReactNode => {
-    if (managedSwarmSessions?.has(branch.session.name)) {
+    if (isManagedSwarmSession(branch.session.name, managedSwarmSessions)) {
       return <Fragment key={branch.session.name}>{branch.children.map(branchRows)}</Fragment>
     }
     return (
@@ -154,7 +155,7 @@ export function ProjectTree({ tree, activeTask, activeSession, projectSwarms, ma
     const regular: SessionBranch[] = []
     const managed: SessionBranch[] = []
     const walk = (branch: SessionBranch) => {
-      if (managedSwarmSessions?.has(branch.session.name)) {
+      if (isManagedSwarmSession(branch.session.name, managedSwarmSessions)) {
         branch.children.forEach(walk)
         return
       }
@@ -219,7 +220,7 @@ export function ProjectTree({ tree, activeTask, activeSession, projectSwarms, ma
         )
       })}
 
-      {tree.loose.some(session => !managedSwarmSessions?.has(session.name)) && (() => {
+      {tree.loose.some(session => !isManagedSwarmSession(session.name, managedSwarmSessions)) && (() => {
         const { regular, managed } = partitionManaged(sessionBranches(tree.loose.map(session => ({ session, task: null }))))
         return (
           <div className="tt-tree-proj loose">

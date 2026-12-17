@@ -683,7 +683,7 @@ export default function SwarmV2Workspace({ swarmId, onOpenFile, onOpenSession, o
                               }))}
                             />
                           </div>
-                          {task.description && <p className="swarm-v2-hint">{task.description}</p>}
+                          {task.description && <p className="swarm-v2-hint swarm-v2-task-desc">{task.description}</p>}
                           <div className="swarm-v2-row-meta">
                             <span>{assignee ? assignee.name : t('swarm.v2.task.unassigned')}</span>
                             {task.needHuman && (

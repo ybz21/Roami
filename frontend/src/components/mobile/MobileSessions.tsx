@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Input, Modal, Spin, App as AntApp } from 'antd'
 import { api } from '../../api'
 import { pollWhileVisible } from '../../visible-poll'
-import { useSwarmSessionMembership } from '../swarm/swarm-session-membership'
+import { isManagedSwarmSession, useSwarmSessionMembership } from '../swarm/swarm-session-membership'
 import { useI18n } from '../../i18n'
 import { AgentLogo, ChevronRight, CloseIcon, PencilIcon, StopIcon, SwarmIcon, TerminalIcon, PlusIcon } from '../../icons'
 import { MobileSheet, SheetRow } from '../shell/MobileSheet'
@@ -59,7 +59,7 @@ export default function MobileSessions({ onOpen, onNewTask, onNewInWorktree, ope
   const allItems = useMemo<OverviewItem[]>(() => [...(items || []), ...unmanagedNative.map(session => {
     const record = nativeSessionRecord(session), project = projects?.find(project => project.key === session.projectId)
     return { ...record, project: project?.name, projectDir: project?.dir }
-  })].filter(session => !managedSwarmSessions?.has(session.name))
+  })].filter(session => !isManagedSwarmSession(session.name, managedSwarmSessions))
     .map(session => ({
       ...session,
       label: formatSessionLabel(session.label, { createdBy: 'createdBy' in session ? session.createdBy : undefined, agent: session.agent || undefined, name: session.name }) || session.name,

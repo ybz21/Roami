@@ -835,6 +835,9 @@ func (s *Service) ControlMemberSession(ctx context.Context, swarmID, memberID, a
 			if obs.State != StateOffline {
 				return buildMemberView(member, obs, s.countUnreadBestEffort(swarmID, memberID)), nil
 			}
+			// Reap the exited/dead PTY session before creating a replacement so roami-term never accumulates zombies.
+			s.stopSessionBestEffort(ctx, swarmID, memberID, member.SessionID)
+			member = s.clearSessionInDB(swarmID, memberID, member)
 		}
 		view, launchErr := s.launchMemberLocked(ctx, entry, member)
 		if launchErr == nil {
@@ -938,6 +941,8 @@ func (s *Service) ensureRunningLocked(ctx context.Context, entry SwarmEntry, mem
 		if obs.State != StateOffline {
 			return buildMemberView(member, obs, unread), nil
 		}
+		s.stopSessionBestEffort(ctx, entry.ID, member.ID, member.SessionID)
+		member = s.clearSessionInDB(entry.ID, member.ID, member)
 	}
 	return s.launchMemberLocked(ctx, entry, member)
 }
