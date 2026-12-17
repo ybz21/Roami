@@ -9,10 +9,11 @@ import (
 	"io"
 	"log"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/ybz21/Roami/internal/fsguard"
 )
 
 const (
@@ -1478,11 +1479,10 @@ func (s *Service) SubmitArtifact(ctx context.Context, swarmID string, req Submit
 		return Artifact{}, err
 	}
 
-	realPath, size, digest, err := verifyAndHashArtifactFile(entry.ProjectDir, cleanRel)
+	size, digest, err := verifyAndHashArtifactFile(entry.ProjectDir, cleanRel)
 	if err != nil {
 		return Artifact{}, err
 	}
-	_ = realPath
 
 	var created Artifact
 	var broadcast Message
@@ -1539,48 +1539,61 @@ func (s *Service) SubmitArtifact(ctx context.Context, swarmID string, req Submit
 	return created, nil
 }
 
-func verifyAndHashArtifactFile(projectDir, cleanRel string) (string, int64, string, error) {
-	realRoot, err := filepath.EvalSymlinks(projectDir)
+// verifyAndHashArtifactFile pins projectDir with os.OpenRoot and opens cleanRel atomically
+// without following symlinks (O_NOFOLLOW + O_NONBLOCK), eliminating path/symlink TOCTOU races.
+func verifyAndHashArtifactFile(projectDir, cleanRel string) (int64, string, error) {
+	root, err := os.OpenRoot(projectDir)
 	if err != nil {
-		return "", 0, "", fmt.Errorf("%w: project directory unavailable: %v", ErrInvalid, err)
+		return 0, "", fmt.Errorf("%w: project directory unavailable: %v", ErrInvalid, err)
 	}
-	realRoot = filepath.Clean(realRoot)
+	defer root.Close()
 
-	candidate := filepath.Join(projectDir, filepath.FromSlash(cleanRel))
-	realTarget, err := filepath.EvalSymlinks(candidate)
+	f, err := fsguard.OpenRootReadNoFollow(root, cleanRel)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return "", 0, "", fmt.Errorf("%w: artifact file %q does not exist", ErrInvalid, cleanRel)
+		if errors.Is(err, os.ErrNotExist) {
+			return 0, "", fmt.Errorf("%w: artifact file %q does not exist", ErrInvalid, cleanRel)
 		}
-		return "", 0, "", fmt.Errorf("%w: resolve artifact path %q: %v", ErrInvalid, cleanRel, err)
-	}
-	realTarget = filepath.Clean(realTarget)
-
-	rel, err := filepath.Rel(realRoot, realTarget)
-	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
-		return "", 0, "", fmt.Errorf("%w: artifact path %q escapes project directory", ErrScopeMismatch, cleanRel)
-	}
-
-	info, err := os.Stat(realTarget)
-	if err != nil {
-		return "", 0, "", fmt.Errorf("%w: stat artifact %q: %v", ErrInvalid, cleanRel, err)
-	}
-	if info.IsDir() {
-		return "", 0, "", fmt.Errorf("%w: artifact path %q is a directory", ErrInvalid, cleanRel)
-	}
-
-	f, err := os.Open(realTarget)
-	if err != nil {
-		return "", 0, "", fmt.Errorf("open artifact %q: %w", cleanRel, err)
+		if isRootEscapeOrSymlinkError(root, cleanRel, err) {
+			return 0, "", fmt.Errorf("%w: artifact path %q escapes project directory or is a symlink", ErrScopeMismatch, cleanRel)
+		}
+		return 0, "", fmt.Errorf("%w: open artifact %q: %v", ErrInvalid, cleanRel, err)
 	}
 	defer f.Close()
+
+	info, err := f.Stat()
+	if err != nil {
+		return 0, "", fmt.Errorf("%w: stat artifact %q: %v", ErrInvalid, cleanRel, err)
+	}
+	if info.IsDir() {
+		return 0, "", fmt.Errorf("%w: artifact path %q is a directory", ErrInvalid, cleanRel)
+	}
+	if !info.Mode().IsRegular() {
+		return 0, "", fmt.Errorf("%w: artifact path %q is not a regular file", ErrInvalid, cleanRel)
+	}
 
 	h := sha256.New()
 	n, err := io.Copy(h, f)
 	if err != nil {
-		return "", 0, "", fmt.Errorf("hash artifact %q: %w", cleanRel, err)
+		return 0, "", fmt.Errorf("hash artifact %q: %w", cleanRel, err)
 	}
-	return realTarget, n, hex.EncodeToString(h.Sum(nil)), nil
+	return n, hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func isRootEscapeOrSymlinkError(root *os.Root, cleanRel string, openErr error) bool {
+	if openErr == nil {
+		return false
+	}
+	low := strings.ToLower(openErr.Error())
+	if strings.Contains(low, "escapes from parent") ||
+		strings.Contains(low, "symbolic link") ||
+		strings.Contains(low, "symlink") ||
+		strings.Contains(low, "too many levels") {
+		return true
+	}
+	if linfo, err := root.Lstat(cleanRel); err == nil && linfo.Mode()&os.ModeSymlink != 0 {
+		return true
+	}
+	return false
 }
 
 // ==================== 6. Cron Alarms ====================

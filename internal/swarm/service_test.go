@@ -571,6 +571,126 @@ func TestMentionHopLimitCircuitBreakerAndReset(t *testing.T) {
 	}
 }
 
+func TestMentionHopLimitAcrossGroupAndDirectMessages(t *testing.T) {
+	ctx := context.Background()
+	var alertsMu sync.Mutex
+	var alerts []HumanAlert
+	svc, driver, _, projectDir := openTestServiceEnv(t, func(o *ServiceOptions) {
+		o.MaxMentionHops = 5
+		o.OnHumanAlert = func(_ context.Context, alert HumanAlert) {
+			alertsMu.Lock()
+			alerts = append(alerts, alert)
+			alertsMu.Unlock()
+		}
+	})
+
+	snap, err := svc.CreateSwarm(ctx, CreateSwarmRequest{
+		Name:       "跨群私信熔断回归",
+		ProjectDir: projectDir,
+		Members: []AddMemberRequest{
+			{Name: "Alice", Executor: "claude", StartNow: true},
+			{Name: "Bob", Executor: "codex", StartNow: true},
+			{Name: "Carol", Executor: "mcode", StartNow: true},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateSwarm: %v", err)
+	}
+	swarmID := snap.Swarm.ID
+	alice := memberByName(t, snap.Members, "Alice")
+	bob := memberByName(t, snap.Members, "Bob")
+	carol := memberByName(t, snap.Members, "Carol")
+
+	// Human starts in group chat (hop=0).
+	if _, err := svc.SendMessage(ctx, swarmID, SendMessageRequest{
+		Body: "@Alice 开始讨论",
+	}); err != nil {
+		t.Fatalf("human start: %v", err)
+	}
+
+	// Alternating Group @ -> DM -> Group @ -> DM -> DM must continuously increment hop 1..5.
+	m1, err := svc.SendMessage(ctx, swarmID, SendMessageRequest{
+		AuthorMemberID: alice.ID,
+		Body:           "@Bob 群里第1跳",
+	})
+	if err != nil || m1.HopCount != 1 {
+		t.Fatalf("expected hop=1 for group @Bob, got %+v err=%v", m1, err)
+	}
+
+	m2, err := svc.SendMessage(ctx, swarmID, SendMessageRequest{
+		AuthorMemberID:    bob.ID,
+		RecipientMemberID: alice.ID,
+		Body:              "私信回 Alice 第2跳",
+	})
+	if err != nil || m2.HopCount != 2 {
+		t.Fatalf("expected hop=2 for DM Bob->Alice after group @Bob, got %+v err=%v", m2, err)
+	}
+
+	m3, err := svc.SendMessage(ctx, swarmID, SendMessageRequest{
+		AuthorMemberID: alice.ID,
+		Body:           "@Bob 再回群里第3跳",
+	})
+	if err != nil || m3.HopCount != 3 {
+		t.Fatalf("expected hop=3 for group @Bob after DM, got %+v err=%v", m3, err)
+	}
+
+	m4, err := svc.SendMessage(ctx, swarmID, SendMessageRequest{
+		AuthorMemberID:    bob.ID,
+		RecipientMemberID: alice.ID,
+		Body:              "再私信回 Alice 第4跳",
+	})
+	if err != nil || m4.HopCount != 4 {
+		t.Fatalf("expected hop=4 for DM Bob->Alice, got %+v err=%v", m4, err)
+	}
+
+	// 5th hop via DM must trip circuit breaker and NOT deliver to Bob.
+	bobBefore := len(driver.sentForSession(bob.SessionID))
+	m5, err := svc.SendMessage(ctx, swarmID, SendMessageRequest{
+		AuthorMemberID:    alice.ID,
+		RecipientMemberID: bob.ID,
+		Body:              "私信第5跳应当熔断",
+	})
+	if err != nil || m5.HopCount != 5 {
+		t.Fatalf("expected hop=5 circuit breaker via DM, got %+v err=%v", m5, err)
+	}
+	if len(driver.sentForSession(bob.SessionID)) != bobBefore {
+		t.Fatalf("expected hop=5 DM not delivered to Bob")
+	}
+	svc.FlushInboxesOnce(ctx)
+	if len(driver.sentForSession(bob.SessionID)) != bobBefore {
+		t.Fatalf("expected scheduler flush not to deliver hop=5 DM to Bob")
+	}
+
+	alertsMu.Lock()
+	if len(alerts) != 1 || alerts[0].Reason != "mention_hop_limit" {
+		alertsMu.Unlock()
+		t.Fatalf("expected 1 mention_hop_limit alert, got %+v", alerts)
+	}
+	alertsMu.Unlock()
+
+	// Human intervention resets; 3-way Group @Bob -> Bob DM Carol must also preserve hop chain (1 -> 2).
+	if _, err := svc.SendMessage(ctx, swarmID, SendMessageRequest{
+		Body: "@Alice 人类重置后开始三方接力",
+	}); err != nil {
+		t.Fatalf("human reset: %v", err)
+	}
+	g1, err := svc.SendMessage(ctx, swarmID, SendMessageRequest{
+		AuthorMemberID: alice.ID,
+		Body:           "@Bob 接力第1跳",
+	})
+	if err != nil || g1.HopCount != 1 {
+		t.Fatalf("expected hop=1, got %+v err=%v", g1, err)
+	}
+	d2, err := svc.SendMessage(ctx, swarmID, SendMessageRequest{
+		AuthorMemberID:    bob.ID,
+		RecipientMemberID: carol.ID,
+		Body:              "转发给 Carol 第2跳",
+	})
+	if err != nil || d2.HopCount != 2 {
+		t.Fatalf("expected hop=2 for 3-way group->DM relay, got %+v err=%v", d2, err)
+	}
+}
+
 func TestSubmitArtifactPathTraversalSymlinkAndSHA256(t *testing.T) {
 	ctx := context.Background()
 	svc, _, _, projectDir := openTestServiceEnv(t, nil)
@@ -670,6 +790,30 @@ func TestSubmitArtifactPathTraversalSymlinkAndSHA256(t *testing.T) {
 		Path:     "escape-link.txt",
 	}); !errors.Is(err, ErrScopeMismatch) {
 		t.Fatalf("expected ErrScopeMismatch for symlink escape, got %v", err)
+	}
+
+	// Symlink to an internal file must also be rejected (O_NOFOLLOW prevents TOCTOU swap).
+	internalLink := filepath.Join(projectDir, "internal-link.md")
+	if err := os.Symlink(validFile, internalLink); err != nil {
+		t.Fatalf("create internal symlink: %v", err)
+	}
+	if _, err := svc.SubmitArtifact(ctx, swarmID, SubmitArtifactRequest{
+		MemberID: memberID,
+		Path:     "internal-link.md",
+	}); !errors.Is(err, ErrScopeMismatch) {
+		t.Fatalf("expected ErrScopeMismatch for final-component symlink, got %v", err)
+	}
+
+	// Intermediate directory symlink escaping projectDir must be blocked atomically by os.OpenRoot.
+	escapeDirLink := filepath.Join(projectDir, "escape-dir")
+	if err := os.Symlink(outsideDir, escapeDirLink); err != nil {
+		t.Fatalf("create escape dir symlink: %v", err)
+	}
+	if _, err := svc.SubmitArtifact(ctx, swarmID, SubmitArtifactRequest{
+		MemberID: memberID,
+		Path:     "escape-dir/secret.txt",
+	}); !errors.Is(err, ErrScopeMismatch) {
+		t.Fatalf("expected ErrScopeMismatch for intermediate dir symlink escape, got %v", err)
 	}
 
 	// Directory path must also be rejected.

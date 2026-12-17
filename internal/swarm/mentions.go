@@ -252,23 +252,35 @@ func shouldDeliverMessageToMember(msg Message, memberID string, maxHops int) boo
 }
 
 // latestConversationHop returns the hop_count of the most recent conversational or cron
-// message relevant to authorMemberID so member-to-member replies increment hop_count accurately.
+// message relevant to authorMemberID so member-to-member replies increment hop_count
+// continuously across both group @mentions and direct messages.
 // Human messages and Cron messages have hop_count=0, naturally resetting the counter.
 func latestConversationHop(db *InstanceDB, authorMemberID, recipientMemberID string) (int, error) {
 	var hop int
 	var err error
+	authorQuoted := `"` + authorMemberID + `"`
 	if recipientMemberID != "" {
 		err = db.db.QueryRow(
 			`SELECT hop_count FROM messages
-			 WHERE (kind = 'group' AND author_kind = 'human')
+			 WHERE (kind = 'group' AND (
+			         author_kind = 'human'
+			         OR (hop_count > 0 AND (
+			              author_member_id = ?
+			              OR author_member_id = ?
+			              OR instr(mentions_json, ?) > 0
+			              OR instr(mentions_json, '"all"') > 0
+			         ))
+			       ))
 			    OR (kind = 'cron' AND recipient_member_id = ?)
 			    OR (kind = 'direct' AND (
-			         (author_member_id = ? AND recipient_member_id = ?)
+			         recipient_member_id = ?
 			         OR (author_member_id = ? AND recipient_member_id = ?)
 			       ))
 			 ORDER BY id DESC
 			 LIMIT 1`,
-			authorMemberID, authorMemberID, recipientMemberID, recipientMemberID, authorMemberID,
+			authorMemberID, recipientMemberID, authorQuoted,
+			authorMemberID,
+			authorMemberID, authorMemberID, recipientMemberID,
 		).Scan(&hop)
 	} else {
 		err = db.db.QueryRow(
