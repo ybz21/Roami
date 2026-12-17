@@ -173,6 +173,31 @@ func wrapWithSandbox(spec sandboxSpec) (string, []string, []string, bool) {
 		args = append(args, flag, p, p)
 	}
 
+	// Preserve DNS resolution when /etc/resolv.conf symlinks outside /etc
+	// (e.g. Ubuntu systemd-resolved's ../run/systemd/resolve/stub-resolv.conf)
+	// without exposing the rest of /run.
+	if resolvedResolv, err := filepath.EvalSymlinks("/etc/resolv.conf"); err == nil &&
+		filepath.IsAbs(resolvedResolv) &&
+		resolvedResolv != "/etc/resolv.conf" &&
+		!strings.HasPrefix(resolvedResolv, "/etc/") {
+		if rawTarget, linkErr := os.Readlink("/etc/resolv.conf"); linkErr == nil {
+			rawAbs := rawTarget
+			if !filepath.IsAbs(rawAbs) {
+				rawAbs = filepath.Clean(filepath.Join("/etc", rawTarget))
+			}
+			if strings.HasPrefix(rawAbs, "/var/run/") {
+				args = append(args, "--symlink", "/run", "/var/run")
+			}
+		}
+		resolvDir := filepath.Dir(resolvedResolv)
+		switch resolvDir {
+		case "/run/systemd/resolve", "/run/NetworkManager", "/run/resolvconf", "/run/connman":
+			bindDir("--ro-bind", resolvDir)
+		default:
+			bindDir("--ro-bind", resolvedResolv)
+		}
+	}
+
 	// Authorized workspace & explicitly mounted folders only.
 	if spec.ReadOnly {
 		bindDir("--ro-bind", spec.Workdir)
