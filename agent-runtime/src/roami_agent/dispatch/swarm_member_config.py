@@ -197,3 +197,94 @@ def update_member(db, owner, sid, member_id, spec):
         apply,
         swarm_id=sid,
     )
+
+
+def retry_member(db, owner, sid, member_id, spec):
+    """Relaunch a settled failed/cancelled/interrupted member onto a fresh execution generation."""
+    from roami_agent.dispatch.swarm_member_lifecycle import schedule_task_session_close
+    from roami_agent.dispatch.swarm_plans import SwarmPlans
+
+    def apply():
+        team = group(db, owner, sid)
+        SwarmPlans.mutable(team, spec)
+        if team["paused"]:
+            raise DomainError("SWARM_PAUSED", 409)
+        if work_pause_view(db, sid) is not None:
+            raise DomainError("SWARM_WORK_PAUSED", 409)
+        member = row(db, "SELECT * FROM swarm_members WHERE swarm_id=? AND id=?", (sid, member_id))
+        if not member:
+            raise DomainError("SWARM_MEMBER_NOT_FOUND", 404)
+        if member["retired_ms"] is not None:
+            raise DomainError("SWARM_MEMBER_RETIRED", 409)
+
+        work = (
+            row(
+                db,
+                "SELECT * FROM swarm_work_items WHERE id=? AND swarm_id=?",
+                (member["current_work_id"], sid),
+            )
+            if member["current_work_id"]
+            else None
+        )
+        if not work:
+            raise DomainError("SWARM_MEMBER_RETRY_UNAVAILABLE", 409)
+        task = (
+            row(db, "SELECT * FROM tasks WHERE id=?", (work["task_id"],))
+            if work["task_id"]
+            else None
+        )
+        if task:
+            if task["state"] not in {"failed", "cancelled", "interrupted"}:
+                raise DomainError("SWARM_MEMBER_RETRY_UNAVAILABLE", 409)
+            require_member_model_settled(db, task["id"])
+            require_stopped_member_task(db, owner, team, task, allow_settled_native=True)
+            schedule_task_session_close(db, owner, task["id"])
+
+        next_generation = (
+            max(member["execution_generation"], work["execution_generation"]) + 1
+            if (task or work["dispatch_error"])
+            else member["execution_generation"]
+        )
+        db.execute(
+            "UPDATE swarm_members SET execution_generation=? WHERE id=?",
+            (next_generation, member_id),
+        )
+        db.execute(
+            "UPDATE swarm_work_items SET task_id=NULL,dispatch_error=NULL,"
+            "required_task_revision=1,execution_generation=? WHERE id=?",
+            (next_generation, work["id"]),
+        )
+        if member["executor"] == "native":
+            from roami_agent.storage.member_instances import ensure_native_instance
+
+            db.execute(
+                "DELETE FROM swarm_member_instances WHERE member_id=? AND task_id IS NOT NULL",
+                (member_id,),
+            )
+            ensure_native_instance(
+                db, row(db, "SELECT * FROM swarm_members WHERE id=?", (member_id,))
+            )
+        db.execute("UPDATE swarm_groups SET revision=revision+1 WHERE id=?", (sid,))
+        team["revision"] += 1
+        changed(db, team, "swarm.members_changed")
+        enqueue(db, sid, identity())
+        return {
+            "id": sid,
+            "revision": team["revision"],
+            "member": {
+                "id": member_id,
+                "name": member["name"],
+                "executor": member["executor"],
+                "model": member["model"],
+                "executionGeneration": next_generation,
+            },
+        }
+
+    return receipt(
+        db,
+        owner,
+        spec["commandKey"],
+        {"swarmId": sid, "memberId": member_id, "action": "retry", **spec},
+        apply,
+        swarm_id=sid,
+    )

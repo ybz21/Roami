@@ -457,7 +457,30 @@ it('treats failed attempts with executionStarted=false as pre-launch failed even
   data.members![0].provider = null
   state.api.mockImplementation(async method => method === 'GET'
     ? { data: { ...detail('mcode'), attempts: [{ id: 'run', revision: 1, sessionId: 'exec-prelaunch', state: 'failed', result: { executionStarted: false, outcomeKnown: true, summary: 'WORKSPACE_PRIOR_RESULT_MISSING' } }] } }
-    : { data: { ok: true } })
+    : { data: { id: 'swarm', revision: 2 } })
   render(view(data))
   expect(await screen.findByText('swarm.member.prelaunchFailed')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'agent.retry' }))
+  await waitFor(() => expect(state.api).toHaveBeenCalledWith(
+    'POST',
+    '/agent/swarms/swarm/members/member/retry',
+    { expectedRevision: 1, commandKey: expect.any(String) },
+  ))
+  expect(props.onChanged).toHaveBeenCalledOnce()
+})
+
+it('surfaces localized stop-unconfirmed feedback when member retry is rejected', async () => {
+  state.sessions = []
+  const data = snapshot('mcode')
+  data.work[0].state = 'failed'
+  data.work[0].attempt = { runId: 'run', state: 'failed', sessionId: null }
+  data.members![0].instance = null
+  data.members![0].provider = null
+  state.api.mockImplementation(async method => method === 'GET'
+    ? { data: { ...detail('mcode'), attempts: [{ id: 'run', revision: 1, sessionId: null, state: 'failed', result: { executionStarted: false, outcomeKnown: true } }] } }
+    : Promise.reject(Object.assign(new Error('unconfirmed'), { apiError: { code: 'SWARM_MEMBER_STOP_UNCONFIRMED' } })))
+  render(view(data))
+  fireEvent.click(await screen.findByRole('button', { name: 'agent.retry' }))
+  expect(await screen.findByText('swarm.error.memberStopUnconfirmed')).toBeTruthy()
+  expect(props.onChanged).toHaveBeenCalledOnce()
 })

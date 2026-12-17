@@ -1346,3 +1346,119 @@ async def test_member_registration_model_and_patch_update_without_pausing_team(t
         },
     )
     assert switched_idle["member"]["executor"] == "mcode"
+
+
+async def test_retry_member_relaunches_settled_failed_member_and_rejects_unresolved(team, store):
+    runtime, group = team
+    member, work = await assigned(runtime, group)
+    sid, mid = group["id"], member["id"]
+    snap = await runtime.swarms.snapshot("alice", sid)
+    async with httpx.AsyncClient(
+        transport=host_transport(create_app, runtime), base_url="http://roami.local"
+    ) as client:
+        # Running member cannot be retried.
+        running_resp = await client.post(
+            f"/v1/swarms/{sid}/members/{mid}/retry",
+            headers={"X-Roami-Owner": "alice"},
+            json={"expectedRevision": snap["revision"], "commandKey": "retry-running"},
+        )
+        assert running_resp.status_code == 409
+        assert running_resp.json()["error"]["code"] == "SWARM_MEMBER_RETRY_UNAVAILABLE"
+
+        # Unresolved failed member must not bypass stop confirmation.
+        await store.call(
+            lambda db: (
+                db.execute("UPDATE tasks SET state='failed' WHERE id=?", (work["task_id"],)),
+                db.execute(
+                    "UPDATE task_attempts SET state='unknown',finished_ms=1,result_json=? WHERE task_id=?",
+                    (
+                        '{"state":"unknown","outcomeKnown":false,"inputStopped":false}',
+                        work["task_id"],
+                    ),
+                ),
+                db.execute("UPDATE jobs SET state='done' WHERE aggregate_id=?", (work["task_id"],)),
+            ),
+            write=True,
+        )
+        unknown_resp = await client.post(
+            f"/v1/swarms/{sid}/members/{mid}/retry",
+            headers={"X-Roami-Owner": "alice"},
+            json={"expectedRevision": snap["revision"], "commandKey": "retry-unknown"},
+        )
+        assert unknown_resp.status_code == 409
+        assert unknown_resp.json()["error"]["code"] == "SWARM_MEMBER_STOP_UNCONFIRMED"
+
+        # Settled pre-launch failure (executionStarted=false) cleanly relaunches on a new generation.
+        await store.call(
+            lambda db: (
+                db.execute(
+                    "UPDATE task_attempts SET state='failed',finished_ms=2,result_json=? WHERE task_id=?",
+                    (
+                        '{"state":"failed","summary":"SESSION_INITIAL_LAUNCH_EXITED","executionStarted":false,"outcomeKnown":true,"inputStopped":true}',
+                        work["task_id"],
+                    ),
+                ),
+                db.execute(
+                    "UPDATE turns SET state='failed' WHERE branch_id IN (SELECT native_branch_id FROM task_attempts WHERE task_id=?)",
+                    (work["task_id"],),
+                ),
+            ),
+            write=True,
+        )
+        retried = await client.post(
+            f"/v1/swarms/{sid}/members/{mid}/retry",
+            headers={"X-Roami-Owner": "alice"},
+            json={"expectedRevision": snap["revision"], "commandKey": "retry-settled"},
+        )
+        assert retried.status_code == 200
+        body = retried.json()["data"]
+        assert body["member"]["executionGeneration"] == 2
+        # Same commandKey replays idempotently without bumping generation again.
+        replayed = await client.post(
+            f"/v1/swarms/{sid}/members/{mid}/retry",
+            headers={"X-Roami-Owner": "alice"},
+            json={"expectedRevision": snap["revision"], "commandKey": "retry-settled"},
+        )
+        assert replayed.status_code == 200
+        assert replayed.json()["data"] == body
+
+    await runtime.swarms.advance({"id": "adv-after-retry", "aggregate_id": sid})
+    after = await runtime.swarms.snapshot("alice", sid)
+    rebound = next(w for w in after["work"] if w["memberId"] == mid)
+    assert rebound["task_id"] is not None and rebound["task_id"] != work["task_id"]
+
+
+async def test_private_message_to_prelaunch_failed_member_starts_fresh_generation(team, store):
+    runtime, group = team
+    member, work = await assigned(runtime, group)
+    sid, mid = group["id"], member["id"]
+    await store.call(
+        lambda db: (
+            db.execute("UPDATE tasks SET state='failed' WHERE id=?", (work["task_id"],)),
+            db.execute(
+                "UPDATE task_attempts SET state='failed',finished_ms=2,result_json=? WHERE task_id=?",
+                (
+                    '{"state":"failed","summary":"WORKSPACE_PRIOR_RESULT_MISSING","executionStarted":false,"outcomeKnown":true,"inputStopped":true}',
+                    work["task_id"],
+                ),
+            ),
+            db.execute("UPDATE jobs SET state='done' WHERE aggregate_id=?", (work["task_id"],)),
+        ),
+        write=True,
+    )
+    delivery = await runtime.swarms.send(
+        "alice",
+        sid,
+        {
+            "audience": "member",
+            "recipientMemberId": mid,
+            "text": "Please restart and analyze the data",
+            "commandKey": "wake-prelaunch-failed",
+        },
+    )
+    assert delivery["kind"] == "assigned"
+    assert delivery["recipients"][0]["taskId"] is None
+    await runtime.swarms.advance({"id": "adv-after-wake", "aggregate_id": sid})
+    after = await runtime.swarms.snapshot("alice", sid)
+    rebound = next(w for w in after["work"] if w["memberId"] == mid)
+    assert rebound["task_id"] is not None and rebound["task_id"] != work["task_id"]

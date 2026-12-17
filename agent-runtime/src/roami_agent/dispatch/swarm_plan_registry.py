@@ -388,6 +388,16 @@ class SwarmPlanRegistryMixin:
             self.wakeup.set()
         return result
 
+    async def retry_member(self, owner, sid, member_id, spec):
+        from roami_agent.dispatch.swarm_member_config import retry_member
+
+        async with self.lock(sid):
+            result = await self.db.call(
+                lambda db: retry_member(db, owner, sid, member_id, spec), write=True
+            )
+        self.wakeup.set()
+        return result
+
     async def change_members(self, owner, sid, spec):
         from roami_agent.dispatch.swarm_member_lifecycle import change_members
 

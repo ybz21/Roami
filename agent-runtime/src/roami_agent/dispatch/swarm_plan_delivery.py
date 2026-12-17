@@ -14,6 +14,18 @@ CHAT_MEMBER_ACCEPTANCE = "Respond clearly to the message and share verifiable ou
 DEAD_SESSION_FAILURE_CODES = frozenset({"SESSION_TARGET_NOT_FOUND", "TASK_SESSION_CLOSED"})
 
 
+def is_dead_or_unstarted_failure(task_state, run, result):
+    if task_state != "failed" or not isinstance(result, dict):
+        return False
+    if result.get("outcomeKnown") is False or result.get("inputStopped") is False:
+        return False
+    return (
+        str(result.get("summary") or "").strip() in DEAD_SESSION_FAILURE_CODES
+        or result.get("executionStarted") is False
+        or (run is not None and run["executor_kind"] == "cli" and run["session_id"] is None)
+    )
+
+
 def _changed(*args, **kwargs):
     from roami_agent.dispatch import swarm_plans
 
@@ -85,6 +97,16 @@ def assign_member_work_in_transaction(db, team, member, text, *, detach_closed_t
                 "required_task_revision=1,execution_generation=? WHERE id=?",
                 (next_gen, existing["id"]),
             )
+            if member["executor"] == "native":
+                from roami_agent.storage.member_instances import ensure_native_instance
+
+                db.execute(
+                    "DELETE FROM swarm_member_instances WHERE member_id=? AND task_id IS NOT NULL",
+                    (member["id"],),
+                )
+                ensure_native_instance(
+                    db, row(db, "SELECT * FROM swarm_members WHERE id=?", (member["id"],))
+                )
             existing["task_id"] = None
         else:
             return existing, True
@@ -239,12 +261,7 @@ def wake_member_for_message(
             (task["id"], task["revision"]),
         )
         result = json.loads(run["result_json"]) if run and run["result_json"] else {}
-        if (
-            task["state"] == "failed"
-            and str(result.get("summary") or "").strip() in DEAD_SESSION_FAILURE_CODES
-            and result.get("outcomeKnown") is not False
-            and result.get("inputStopped") is not False
-        ):
+        if is_dead_or_unstarted_failure(task["state"], run, result):
             work, _ = assign_member_work_in_transaction(
                 db, team, member, text, detach_closed_task=True
             )
