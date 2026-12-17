@@ -106,3 +106,46 @@ it('does not mark projectsLoaded from an empty catalog before /projects complete
   await waitFor(() => expect(result.current.projectsLoaded).toBe(true))
   expect(result.current.treeSrc.projects.map((p: any) => p.key)).toEqual(['p1'])
 })
+
+it('batches worktree scans and preserves cached worktrees on transient fetch failure', async () => {
+  const cachedProjects = [
+    { key: 'p1', name: 'Roami', dir: '/repo1', git: true },
+    { key: 'p2', name: 'Chem', dir: '/repo2', git: true },
+  ]
+  const cachedWorktrees = {
+    p1: [{ path: '/repo1', branch: 'main', isMain: true, sessions: [{ session: 's1' }] }],
+    p2: [{ path: '/repo2', branch: 'main', isMain: true, sessions: [{ session: 's2' }] }],
+  }
+  saveTreeSrc({
+    projects: cachedProjects,
+    worktrees: cachedWorktrees,
+    projectSwarms: [{ projectId: 'p1', id: 'sw1', name: 'Team', state: 'blocked', pending: 0 }],
+    managedSwarmSessions: ['exec-1'],
+  })
+
+  mock.api.mockImplementation((_method: string, path: string) => {
+    if (path === '/projects/catalog') return Promise.resolve({ data: { projects: cachedProjects } })
+    if (path === '/projects') return Promise.resolve({ data: { projects: cachedProjects } })
+    if (path === '/sessions/annotations') return Promise.resolve({ data: {} })
+    if (path.includes('repo1')) return Promise.resolve({ data: cachedWorktrees.p1 })
+    if (path.includes('repo2')) return Promise.reject(new Error('transient git timeout'))
+    return Promise.resolve({ data: [] })
+  })
+
+  let renders = 0
+  const { result } = renderHook(() => {
+    renders++
+    return useProjectDirectory(true, '', [{ name: 's1', label: 'A', projectKey: 'p1' }], true)
+  })
+  // Cached swarm metadata is available immediately on first paint before /swarms returns.
+  expect(result.current.projectSwarms?.map(s => s.id)).toEqual(['sw1'])
+  expect(result.current.managedSwarmSessions?.has('exec-1')).toBe(true)
+
+  const initialTreeSrc = result.current.treeSrc
+  await waitFor(() => expect(mock.api).toHaveBeenCalledWith('GET', '/git/worktrees?dir=%2Frepo2'))
+  await act(async () => { await Promise.resolve() })
+  // Unchanged projects + preserved fallback worktree keep the same treeSrc reference without per-project thrashing.
+  expect(result.current.treeSrc).toBe(initialTreeSrc)
+  expect(result.current.treeSrc.worktrees.p2).toEqual(cachedWorktrees.p2)
+  expect(renders).toBeLessThanOrEqual(4)
+})

@@ -119,7 +119,13 @@ html[data-pointer="coarse"] .tt-rail-btn::after {
 /* ── 侧边导航 / Activity Bar（14 §4.4）──
    两态一套样式：展开 224、轨 48。轨态只是把文字和分组标题去掉，间距结构不变，
    所以图标在两态之间不会左右跳。 */
-.tt-nav { display: flex; flex-direction: column; height: 100%; padding: 0 8px 8px; }
+/* 隔离侧栏绘制层并收敛 antd 默认 transition:all 与 -0.1px 偏移，避免 Windows Chrome 刷新时与右侧 WebGL 终端互扰闪块 */
+.tt-sider.ant-layout-sider {
+  isolation: isolate;
+  transition: width .18s ease, min-width .18s ease, max-width .18s ease, flex-basis .18s ease;
+}
+.tt-sider > .ant-layout-sider-children { margin-top: 0; padding-top: 0; }
+.tt-nav { display: flex; flex-direction: column; height: 100%; padding: 0 8px 8px; background: var(--bg-base); }
 /* 轨态 48：容器不留横向留白，每一项自己铺满整轨——选中的那条 accent 线要贴在栏的
    最左边，而 .tt-nav-list 是 overflow-y:auto（横向随之被裁），负偏移的线会被剪掉。 */
 .tt-nav.rail { padding: 0 0 8px; }

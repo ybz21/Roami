@@ -43,7 +43,7 @@ type ProjectActionOptions = {
 }
 export function useProjectActions({ data, directory, workspace, runtime, isMobile, agentKinds, go }: ProjectActionOptions) {
   const { terms, active, activeTask, activeTaskRef, projTable, keyOf, space, returnToTask } = workspace
-  const { sessIds, sessList, sessListLoaded } = data
+  const { sessIds, sessList, sessListLoaded, nativeSessionsLoaded, overviewLoaded } = data
   const { treeSrc, treeSrcRef, setTreeSrc } = directory
   const { termRefs } = runtime
   const [prefs] = usePreferences()
@@ -88,14 +88,27 @@ export function useProjectActions({ data, directory, workspace, runtime, isMobil
     window.addEventListener('hashchange', openQuickTask)
     return () => window.removeEventListener('hashchange', openQuickTask)
   }, [isMobile, antMessage])
+  const effectiveSessions = useMemo(() => {
+    const cached = treeSrc.sessions
+    if (!sessListLoaded) return cached?.length ? cached : sessList
+    if (!cached?.length || (nativeSessionsLoaded && overviewLoaded)) return sessList
+    const cachedByName = new Map(cached.map(s => [s.name, s]))
+    const merged = overviewLoaded
+      ? sessList
+      : sessList.map(s => (s.agent ? s : { ...s, agent: cachedByName.get(s.name)?.agent }))
+    if (nativeSessionsLoaded) return merged
+    const existing = new Set(merged.map(s => s.name))
+    const cachedNative = cached.filter(s => nativeSessionId(s.name) && !existing.has(s.name))
+    return cachedNative.length ? [...merged, ...cachedNative] : merged
+  }, [sessList, sessListLoaded, nativeSessionsLoaded, overviewLoaded, treeSrc.sessions])
   const tree = useMemo(() => buildTaskTree({
-    projects: treeSrc.projects, worktrees: treeSrc.worktrees, sessions: sessList, placement: projTable,
+    projects: treeSrc.projects, worktrees: treeSrc.worktrees, sessions: effectiveSessions, placement: projTable,
     nameOf: (p) => prefs.taskNames?.[p] || undefined,
     agentOf: (n) => agentKinds[n],
-    sessionsLoaded: sessListLoaded,
+    sessionsLoaded: sessListLoaded || !!treeSrc.sessions?.length,
     projectsLoaded: directory.projectsLoaded || directory.projectsError,
     nameOfId: (id) => sessIds?.byId[id],
-  }), [treeSrc, sessList, agentKinds, projTable, prefs.taskNames, sessIds, sessListLoaded, directory.projectsLoaded, directory.projectsError])
+  }), [treeSrc, effectiveSessions, agentKinds, projTable, prefs.taskNames, sessIds, sessListLoaded, directory.projectsLoaded, directory.projectsError])
 
   const onTreeTask = (key: TaskKey) => {
     const open = terms.filter((n) => keyOf(n) === key)

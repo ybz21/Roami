@@ -9,9 +9,32 @@ import { managedSessionLabelMap, navigationSessionIds } from '../components/swar
 import { setManagedSessionLabels } from '../components/sessions/session-label'
 import { matchesSwarmProject, type SwarmSnapshot } from '../components/swarm/swarm-protocol'
 import { buildSessionProjects, setSessionProjects, type SessionProject } from '../components/sessions/session-project'
-import { loadTreeSrc, saveTreeSrc, type TreeSrc } from '../components/shell/task-tree-snapshot'
+import { loadTreeSrc, saveTreeSrc, type TreeSessionSnapshot, type TreeSrc } from '../components/shell/task-tree-snapshot'
 
-type SessionAttributionInput = { name: string; projectKey?: string; cwd?: string; worktree?: string; branch?: string }
+type SessionAttributionInput = TreeSessionSnapshot & { lifecycle?: string }
+
+function sameJson(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  try { return JSON.stringify(a) === JSON.stringify(b) } catch { return false }
+}
+
+function toSessionSnapshots(sessions: SessionAttributionInput[]): TreeSessionSnapshot[] {
+  return sessions
+    .filter(s => s.lifecycle !== 'preparing' && s.lifecycle !== 'closing')
+    .map(({ name, label, lastActivity, agent, parent, createdBy, projectKey, cwd, worktree, branch, review }) => ({
+      name,
+      ...(label ? { label } : {}),
+      ...(lastActivity ? { lastActivity } : {}),
+      ...(agent ? { agent } : {}),
+      ...(parent ? { parent } : {}),
+      ...(createdBy ? { createdBy } : {}),
+      ...(projectKey ? { projectKey } : {}),
+      ...(cwd ? { cwd } : {}),
+      ...(worktree ? { worktree } : {}),
+      ...(branch ? { branch } : {}),
+      ...(review ? { review } : {}),
+    }))
+}
 
 function mergeCatalogProjects(current: any[], catalog: any[], replace: boolean): any[] {
   const byKey = new Map(current.map(p => [p.key, p]))
@@ -27,22 +50,28 @@ function mergeCatalogProjects(current: any[], catalog: any[], replace: boolean):
   return merged
 }
 
-export function useProjectDirectory(hasSider: boolean, gitDir: string, sessions: SessionAttributionInput[] = []) {
+export function useProjectDirectory(hasSider: boolean, gitDir: string, sessions: SessionAttributionInput[] = [], sessionsLoaded = false) {
   const node = useCurrentNodeId()
   const native = useNativeSessionList()
   const nativeRef = useRef(native.value)
   const sessionsRef = useRef(sessions)
+  const sessionsLoadedRef = useRef(sessionsLoaded)
   const annotations = useRef<Record<string, any>>({})
   const annotationsLoaded = useRef(false)
   const seedPlacement = useRef<Record<string, SessionProject>>({})
+  const placementRef = useRef<Record<string, SessionProject>>({})
+  const worktreesReadyRef = useRef(false)
   nativeRef.current = native.value
   sessionsRef.current = sessions
+  sessionsLoadedRef.current = sessionsLoaded
   const [treeSrc, setTreeSrc] = useState<TreeSrc>(() => {
     const s = loadTreeSrc()
     if (s.placement && Object.keys(s.placement).length) {
       seedPlacement.current = s.placement
+      placementRef.current = s.placement
       setSessionProjects(s.placement)
     }
+    if (Object.keys(s.worktrees).length > 0) worktreesReadyRef.current = true
     return s
   })
   const syncPlacement = (projects: any[], ann: Record<string, any>) => {
@@ -50,6 +79,7 @@ export function useProjectDirectory(hasSider: boolean, gitDir: string, sessions:
     const next = !annotationsLoaded.current && Object.keys(seedPlacement.current).length
       ? { ...seedPlacement.current, ...computed }
       : computed
+    placementRef.current = next
     setSessionProjects(next)
     return next
   }
@@ -63,12 +93,34 @@ export function useProjectDirectory(hasSider: boolean, gitDir: string, sessions:
   const treeReload = useRef<(() => void) | null>(null)
   const [unfinished, setUnfinished] = useState(0)
   const [swarmCount, setSwarmCount] = useState(0)
-  const [swarmIndex, setSwarmIndex] = useState<{ node: string | null; teams: ProjectSwarm[] | 'failed' }>()
-  const [sessionIndex, setSessionIndex] = useState<{ node: string | null; ids: ReadonlySet<string> }>()
+  const [swarmIndex, setSwarmIndex] = useState<{ node: string | null; teams: ProjectSwarm[] | 'failed' } | undefined>(() =>
+    treeSrc.projectSwarms ? { node, teams: treeSrc.projectSwarms } : undefined,
+  )
+  const [sessionIndex, setSessionIndex] = useState<{ node: string | null; ids: ReadonlySet<string> } | undefined>(() =>
+    treeSrc.managedSwarmSessions ? { node, ids: new Set(treeSrc.managedSwarmSessions) } : undefined,
+  )
   const managedSwarmSessions = sessionIndex?.node === node ? sessionIndex.ids : undefined
   const teams = swarmIndex?.node === node ? swarmIndex.teams : undefined
   const projectSwarms = Array.isArray(teams) ? teams : null
   const projectSwarmsError = teams === 'failed'
+  const projectSwarmsRef = useRef(projectSwarms)
+  const managedSwarmSessionsRef = useRef(managedSwarmSessions)
+  projectSwarmsRef.current = projectSwarms
+  managedSwarmSessionsRef.current = managedSwarmSessions
+  const persistSnapshot = (projects: any[], worktrees: Record<string, any[]>, placement: Record<string, SessionProject>) => {
+    saveTreeSrc({
+      projects,
+      worktrees,
+      placement,
+      sessions: sessionsLoadedRef.current ? toSessionSnapshots(sessionsRef.current) : treeSrcRef.current.sessions,
+      projectSwarms: projectSwarmsRef.current ?? treeSrcRef.current.projectSwarms,
+      managedSwarmSessions: managedSwarmSessionsRef.current ? [...managedSwarmSessionsRef.current] : treeSrcRef.current.managedSwarmSessions,
+    })
+  }
+  useEffect(() => {
+    if (!hasSider || !worktreesReadyRef.current || !sessionsLoaded || !treeSrc.projects.length) return
+    persistSnapshot(treeSrc.projects, treeSrc.worktrees, placementRef.current)
+  }, [hasSider, sessionsLoaded, sessions, projectSwarms, managedSwarmSessions])
   const [git, setGit] = useState<{ branch: string; ahead: number; behind: number; files: number; state: string; conflicts: number } | null>(null)
   const gitDirRef = useRef(gitDir)
   gitDirRef.current = gitDir
@@ -121,7 +173,10 @@ export function useProjectDirectory(hasSider: boolean, gitDir: string, sessions:
       if (catalog.length === 0 && !replace) return
       setProjectsLoaded(true)
       setProjectsError(false)
-      setTreeSrc((cur) => ({ ...cur, projects: mergeCatalogProjects(cur.projects, catalog, replace) }))
+      setTreeSrc((cur) => {
+        const merged = mergeCatalogProjects(cur.projects, catalog, replace)
+        return sameJson(cur.projects, merged) ? cur : { ...cur, projects: merged }
+      })
     }).catch(() => null)
     const load = async () => {
       if (stop || document.hidden) return
@@ -166,21 +221,22 @@ export function useProjectDirectory(hasSider: boolean, gitDir: string, sessions:
         }
         const placement = syncPlacement(projects, annotations.current)
         void loadGit()
-        setTreeSrc((cur) => ({ ...cur, projects }))
-        // Worktree scans are expensive: serialize them and keep the slower cadence.
+        setTreeSrc((cur) => (sameJson(cur.projects, projects) ? cur : { ...cur, projects }))
+        // Worktree scans are expensive: serialize them, keep the slower cadence, and commit once
+        // so refreshes do not thrash the sidebar through N per-project re-renders.
         if (hasSider && Date.now() - wtAt > 60000) {
           wtAt = Date.now()
           const worktrees: Record<string, any[]> = {}
           for (const p of projects.filter((x: any) => x.git)) {
             if (stop) return
             try { worktrees[p.key] = (await api('GET', `/git/worktrees?dir=${encodeURIComponent(p.dir)}`))?.data || [] }
-            catch { worktrees[p.key] = [] }
+            catch { worktrees[p.key] = treeSrcRef.current.worktrees[p.key] || [] }
             if (stop) return
-            setTreeSrc((cur) => ({ projects, worktrees: { ...cur.worktrees, [p.key]: worktrees[p.key] } }))
           }
           if (stop) return
-          setTreeSrc({ projects, worktrees })
-          saveTreeSrc({ projects, worktrees, placement })
+          worktreesReadyRef.current = true
+          setTreeSrc((cur) => (sameJson(cur.projects, projects) && sameJson(cur.worktrees, worktrees) ? cur : { ...cur, projects, worktrees }))
+          persistSnapshot(projects, worktrees, placement)
         }
       } catch { if (!stop) setProjectsError(true) }
     }
