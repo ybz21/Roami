@@ -30,11 +30,34 @@ func claudeChangedInputEvidence(state record.Lifecycle, since int64) (*record.Re
 	}
 	digest := sha256.New()
 	input := io.TeeReader(io.NewSectionReader(file, 0, info.Size()), digest)
-	finished := readClaudeChangedInputStop(input, state, since)
+	finished, _ := readClaudeChangedInputStopWith(input, state, since, "")
 	if finished == 0 || !stableClaudeTranscript(path, file, info) {
 		return nil, ""
 	}
 	return &record.Result{FinishedMS: finished}, hex.EncodeToString(digest.Sum(nil))
+}
+
+func claudeChangedContinuationEvidence(state record.Lifecycle, expectedHash string, since int64) (*record.Result, string, string) {
+	path, info := ownedClaudeTranscriptPath(state.Binding)
+	if info == nil || expectedHash == "" || since <= 0 {
+		return nil, "", ""
+	}
+	file, err := fsguard.OpenReadNoFollow(path)
+	if err != nil {
+		return nil, "", ""
+	}
+	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil || !sameClaudeInputFile(info, opened) {
+		return nil, "", ""
+	}
+	digest := sha256.New()
+	input := io.TeeReader(io.NewSectionReader(file, 0, info.Size()), digest)
+	finished, turnID := readClaudeChangedInputStopWith(input, state, since, expectedHash)
+	if finished == 0 || turnID == "" || !stableClaudeTranscript(path, file, info) {
+		return nil, "", ""
+	}
+	return &record.Result{FinishedMS: finished}, hex.EncodeToString(digest.Sum(nil)), turnID
 }
 
 type claudeChangedInputStop struct {
@@ -54,6 +77,11 @@ func (s claudeChangedInputStop) duration(r claudeCompletionRecord, provider stri
 }
 
 func readClaudeChangedInputStop(input io.Reader, state record.Lifecycle, since int64) int64 {
+	finished, _ := readClaudeChangedInputStopWith(input, state, since, "")
+	return finished
+}
+
+func readClaudeChangedInputStopWith(input io.Reader, state record.Lifecycle, since int64, expectedContinuationHash string) (int64, string) {
 	binding := state.Binding
 	lines := transcriptLines(input)
 	companions := newClaudeCompanions(binding)
@@ -63,7 +91,7 @@ func readClaudeChangedInputStop(input io.Reader, state record.Lifecycle, since i
 	var lastResultMS int64
 	var changed bool
 	queued := 0
-	active := ""
+	active, matchedTurn := "", ""
 	latest := time.Now().Add(time.Second)
 	for lines.Scan() {
 		line := bytes.TrimSpace(lines.Bytes())
@@ -79,19 +107,19 @@ func readClaudeChangedInputStop(input io.Reader, state record.Lifecycle, since i
 			} `json:"attachment"`
 		}
 		if json.Unmarshal(line, &row) != nil || row.Sidechain {
-			return 0
+			return 0, ""
 		}
 		r := row.claudeCompletionRecord
 		r.Attachment.Type = row.Attachment.Type
 		var blocks []claudeInterruptedBlock
 		if content := bytes.TrimSpace(r.Message.Content); (r.Type == "user" || r.Type == "assistant") &&
 			len(content) > 0 && content[0] == '[' && json.Unmarshal(content, &blocks) != nil {
-			return 0
+			return 0, ""
 		}
 		if r.Type == "assistant" {
 			for _, block := range blocks {
 				if !companions.call(block) {
-					return 0
+					return 0, ""
 				}
 			}
 		}
@@ -101,33 +129,42 @@ func readClaudeChangedInputStop(input io.Reader, state record.Lifecycle, since i
 			if r.Type == "user" && r.Meta {
 				companions.accept(r, r.PromptID)
 			}
-			if r.Type != "user" || r.Meta || r.Compact || r.VisibleOnly || r.PromptID != state.TurnID {
+			if r.Type != "user" || r.Meta || r.Compact || r.VisibleOnly {
+				continue
+			}
+			text := claudeReportText(r.Message.Content)
+			if expectedContinuationHash != "" {
+				if r.PromptID == "" || r.PromptID == state.TurnID || !claudeContainsPastedInput(text, expectedContinuationHash) {
+					continue
+				}
+			} else if r.PromptID != state.TurnID {
 				continue
 			}
 			stamp, err := time.Parse(time.RFC3339Nano, r.Timestamp)
 			_, owned := reportDirectory(binding.Directory, r.Cwd)
-			text := claudeReportText(r.Message.Content)
 			if r.SessionID != binding.ProviderID || !filepath.IsAbs(r.Cwd) || !owned || r.UUID == "" ||
-				err != nil || stamp.UnixMilli() < since || stamp.After(latest) ||
-				ClaudeInputHash(text, state.PromptHash) != state.PromptHash {
-				return 0
+				err != nil || stamp.UnixMilli() < since || stamp.After(latest) {
+				return 0, ""
+			}
+			if expectedContinuationHash == "" && ClaudeInputHash(text, state.PromptHash) != state.PromptHash {
+				return 0, ""
 			}
 			for _, block := range blocks {
 				if block.Type == "tool_result" || block.Type == "tool_use" {
-					return 0
+					return 0, ""
 				}
 			}
-			changed = record.Hash(text) != state.PromptHash
-			active = r.UUID
+			changed = expectedContinuationHash != "" || record.Hash(text) != state.PromptHash
+			active, matchedTurn = r.UUID, r.PromptID
 			branches[r.UUID] = active
 			continue
 		}
 		if r.SessionID != "" && r.SessionID != binding.ProviderID || r.SnakeSessionID != "" && r.SnakeSessionID != binding.ProviderID {
-			return 0
+			return 0, ""
 		}
 		if r.Cwd != "" {
 			if _, owned := reportDirectory(binding.Directory, r.Cwd); !owned || !filepath.IsAbs(r.Cwd) {
-				return 0
+				return 0, ""
 			}
 		}
 
@@ -154,7 +191,7 @@ func readClaudeChangedInputStop(input io.Reader, state record.Lifecycle, since i
 			case "popAll":
 				queued = 0
 			default:
-				return 0
+				return 0, ""
 			}
 			continue
 		case "attachment":
@@ -169,7 +206,7 @@ func readClaudeChangedInputStop(input io.Reader, state record.Lifecycle, since i
 			switch r.Subtype {
 			case "compact_boundary":
 				if r.UUID == "" || r.SessionID != binding.ProviderID || branch == "" || len(pending) != 0 {
-					return 0
+					return 0, ""
 				}
 				clear(branches)
 				active, branch = r.UUID, r.UUID
@@ -185,13 +222,13 @@ func readClaudeChangedInputStop(input io.Reader, state record.Lifecycle, since i
 			case "turn_duration":
 				stop = claudeChangedInputStop{finishedMS: stop.duration(r, binding.ProviderID, latest)}
 			default:
-				return 0
+				return 0, ""
 			}
 		case "user", "assistant":
 			stamp, err := time.Parse(time.RFC3339Nano, r.Timestamp)
 			if branch == "" || r.UUID == "" || r.SessionID != binding.ProviderID ||
 				err != nil || stamp.UnixMilli() < since || stamp.After(latest) {
-				return 0
+				return 0, ""
 			}
 			stop = claudeChangedInputStop{}
 			text := claudeReportText(r.Message.Content)
@@ -200,10 +237,10 @@ func readClaudeChangedInputStop(input io.Reader, state record.Lifecycle, since i
 				for _, block := range blocks {
 					switch block.Type {
 					case "tool_use":
-						return 0
+						return 0, ""
 					case "tool_result":
 						if !pending[block.ToolUseID] {
-							return 0
+							return 0, ""
 						}
 						delete(pending, block.ToolUseID)
 						completed[block.ToolUseID] = true
@@ -223,11 +260,11 @@ func readClaudeChangedInputStop(input io.Reader, state record.Lifecycle, since i
 					case "text", "thinking", "redacted_thinking":
 					case "tool_use":
 						if block.ID == "" || pending[block.ID] || completed[block.ID] {
-							return 0
+							return 0, ""
 						}
 						pending[block.ID] = true
 					default:
-						return 0
+						return 0, ""
 					}
 				}
 				if branch == active && !r.APIError && r.Message.StopReason == "end_turn" &&
@@ -237,26 +274,26 @@ func readClaudeChangedInputStop(input io.Reader, state record.Lifecycle, since i
 			}
 		default:
 			if r.Type != "api-request" && !strings.HasPrefix(r.Type, "api-request-") {
-				return 0
+				return 0, ""
 			}
 			stop = claudeChangedInputStop{}
 			continue
 		}
 		if branch != "" && r.UUID != "" {
 			if branches[r.UUID] != "" {
-				return 0
+				return 0, ""
 			}
 			branches[r.UUID] = branch
 		}
 		companions.observe(r, blocks)
 	}
 	if lines.Err() != nil || !changed || queued > 0 || stop.finishedMS < lastResultMS || len(pending) != 0 || !companions.settled() {
-		return 0
+		return 0, ""
 	}
 	for tool := range state.Tools {
 		if !completed[tool] {
-			return 0
+			return 0, ""
 		}
 	}
-	return stop.finishedMS
+	return stop.finishedMS, matchedTurn
 }
