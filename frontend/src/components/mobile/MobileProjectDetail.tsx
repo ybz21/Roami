@@ -188,7 +188,7 @@ export default function MobileProjectDetail({ projectId, dir, swarm, managedSwar
           {gitAt && <GitPanel dir={gitAt} onClose={() => setGitAt(null)} />}
         </Suspense>
       </AdaptivePanel>
-      {finish?.dir === dir && finish.node === node && <FinishModal w={finish.worktree} onClose={() => setFinish(null)}
+      {finish?.dir === dir && finish.node === node && <FinishModal key={finish.worktree.path} w={finish.worktree} onClose={() => setFinish(null)}
         onRevive={w => onNewInWorktree('shell', w.path)} onDone={path => refreshWorktrees(new Set([path]))} />}
     </div>
   )

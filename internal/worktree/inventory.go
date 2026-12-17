@@ -18,7 +18,7 @@ func (s *Service) List(ctx context.Context, dir string) ([]Worktree, error) {
 	if err != nil {
 		return nil, err
 	}
-	_, list, err := s.listInventory(ctx, dir, repo)
+	_, list, err := s.listInventory(ctx, dir, repo, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -32,6 +32,12 @@ func (s *Service) List(ctx context.Context, dir string) ([]Worktree, error) {
 
 // ListWithRepo may return the last inventory alongside a failed observation.
 func (s *Service) ListWithRepo(ctx context.Context, dir string) (Repo, []Worktree, error) {
+	return s.ListWithRepoTTL(ctx, dir, 0)
+}
+
+// ListWithRepoTTL behaves like ListWithRepo but lets callers (e.g. cold/archived projects)
+// accept a longer cache age unless Service.ListCacheTTL is explicitly configured.
+func (s *Service) ListWithRepoTTL(ctx context.Context, dir string, maxAge time.Duration) (Repo, []Worktree, error) {
 	if err := ctx.Err(); err != nil {
 		return s.previousInventory(ctx, dir, Repo{}, err)
 	}
@@ -43,16 +49,20 @@ func (s *Service) ListWithRepo(ctx context.Context, dir string) (Repo, []Worktre
 		}
 		return s.previousInventory(ctx, dir, Repo{}, err)
 	}
-	return s.listInventory(ctx, dir, Repo{CommonDir: common})
+	return s.listInventory(ctx, dir, Repo{CommonDir: common}, maxAge)
 }
 
-func (s *Service) listInventory(ctx context.Context, dir string, repo Repo) (Repo, []Worktree, error) {
+func (s *Service) listInventory(ctx context.Context, dir string, repo Repo, maxAge time.Duration) (Repo, []Worktree, error) {
 	for ctx.Err() == nil {
 		s.mu.Lock()
 		entry := s.cache[repo.CommonDir]
 		ttl := s.ListCacheTTL
 		if ttl <= 0 {
-			ttl = listCacheTTL
+			if maxAge > 0 {
+				ttl = maxAge
+			} else {
+				ttl = listCacheTTL
+			}
 		}
 		if entry == nil || (!entry.at.IsZero() && (entry.err != nil || time.Since(entry.at) >= ttl)) {
 			var previous []Worktree
@@ -197,7 +207,7 @@ func (s *Service) readList(ctx context.Context, dir, commonDir string) ([]Worktr
 			continue
 		}
 		scans.Go(func() error {
-			s.enrichWorktree(ctx, w, rs)
+			s.enrichWorktree(ctx, w, rs, commonDir)
 			return nil
 		})
 	}

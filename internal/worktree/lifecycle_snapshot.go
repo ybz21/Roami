@@ -198,29 +198,36 @@ func (s *Service) RemovalComplete(ctx context.Context, repoDirectory, path strin
 }
 
 func (s *Service) LifecycleDetails(ctx context.Context, path string) (Worktree, error) {
+	_, w, err := s.lifecycleDetailsWithRepo(ctx, path)
+	return w, err
+}
+
+func (s *Service) lifecycleDetailsWithRepo(ctx context.Context, path string) (Repo, Worktree, error) {
 	repo, err := s.ResolveRepo(ctx, path)
 	if err != nil {
-		return Worktree{}, err
+		return Repo{}, Worktree{}, err
 	}
-	if canonical(path) == repo.Root || !s.isRegisteredWorktree(ctx, repo, canonical(path)) {
-		return Worktree{}, errf("LIFECYCLE_WORKSPACE_PROTECTED", "not a linked worktree")
+	cleanPath := canonical(path)
+	reg, ok := s.registeredWorktree(ctx, repo, cleanPath)
+	if cleanPath == repo.Root || !ok {
+		return repo, Worktree{}, errf("LIFECYCLE_WORKSPACE_PROTECTED", "not a linked worktree")
 	}
-	w := Worktree{Path: canonical(path)}
+	w := Worktree{
+		Path:     cleanPath,
+		Locked:   reg.Locked,
+		Prunable: reg.Prunable,
+	}
 	w.Branch, err = lifecycleBranch(ctx, path)
 	if err != nil {
-		return w, err
+		return repo, w, err
 	}
 	w.Branch = strings.TrimPrefix(w.Branch, "refs/heads/")
 	w.Head, err = s.Head(ctx, path)
 	if err != nil {
-		return w, err
+		return repo, w, err
 	}
-	w.Base, _ = git(ctx, path, "config", "--worktree", "--get", "roam.baseref")
-	w.CreatedBy, _ = git(ctx, path, "config", "--worktree", "--get", "roam.createdby")
-	adopted, _ := git(ctx, path, "config", "--worktree", "--get", "roam.adopted")
-	w.Adopted = strings.TrimSpace(adopted) == "1"
-	w.External = w.CreatedBy != "roam"
-	return w, nil
+	readWorktreeConfig(ctx, &w)
+	return repo, w, nil
 }
 
 func lifecycleBranch(ctx context.Context, path string) (string, error) {

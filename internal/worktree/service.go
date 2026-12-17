@@ -54,7 +54,9 @@ type Service struct {
 	lifecycle                      *sessionlifecycle.Store
 	mu                             sync.Mutex
 	cache                          map[string]*listCache // key: commonDir
+	mergeProofs                    map[mergeProofKey]mergeProof
 	onInvalidate                   func()
+	beforeRemoveLockHook           func()
 	remote                         map[string]remoteState // key: commonDir（Sync 的远端观测，进程内缓存）
 	homes                          *homeStore             // session → 钉死的归属目录（见 sessionhome.go）
 	nativeSessions                 func(context.Context) []sessionbackend.SessionSummary
@@ -87,6 +89,7 @@ func New(dataDir string, db *metadb.DB) *Service {
 	return &Service{
 		remoteHeads: map[remoteHeadKey]*remoteHeadEntry{},
 		cache:       map[string]*listCache{},
+		mergeProofs: map[mergeProofKey]mergeProof{},
 		remote:      map[string]remoteState{},
 		homes:       newHomeStore(dataDir, db),
 		lifecycle:   lifecycle,

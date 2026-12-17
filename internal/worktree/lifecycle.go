@@ -394,6 +394,33 @@ func (s *Service) remove(ctx context.Context, req RemoveReq, merged *Worktree) e
 	if path == repo.Root {
 		return errf("MAIN_WORKTREE", "refusing to remove the main worktree")
 	}
+	// Run heavy merge verification outside the repository lock against pinned commit OIDs,
+	// then re-verify checkout, target ancestry, dirtiness, and session occupancy under the lock.
+	var pre Worktree
+	var preTarget, preTargetOID string
+	if merged != nil {
+		var preErr error
+		pre, preErr = s.LifecycleDetails(ctx, path)
+		if preErr != nil {
+			return preErr
+		}
+		if pre.IdentityUnavailable {
+			return errf("GIT_ERROR", "cannot verify worktree metadata")
+		}
+		if pre.External || pre.Head != merged.Head || pre.Branch != merged.Branch {
+			return errf("WORKTREE_CHANGED", "worktree changed after confirmation")
+		}
+		preTarget, preTargetOID, preErr = s.enrichWorktreeFull(ctx, &pre, remoteState{}, repo.CommonDir, false)
+		if preErr != nil {
+			return preErr
+		}
+		if pre.MergedInto == "" {
+			return errf("WORKTREE_NOT_MERGED", "worktree is no longer merged")
+		}
+	}
+	if s.beforeRemoveLockHook != nil {
+		s.beforeRemoveLockHook()
+	}
 	unlock, err := s.lock(ctx, repo)
 	if err != nil {
 		return err
@@ -405,13 +432,27 @@ func (s *Service) remove(ctx context.Context, req RemoveReq, merged *Worktree) e
 		if err != nil {
 			return err
 		}
+		if current.IdentityUnavailable {
+			return errf("GIT_ERROR", "cannot verify worktree metadata")
+		}
 		if current.External || current.Head != merged.Head || current.Branch != merged.Branch {
 			return errf("WORKTREE_CHANGED", "worktree changed after confirmation")
 		}
-		s.enrichWorktree(ctx, &current, remoteState{})
-		if current.MergedInto == "" {
-			return errf("WORKTREE_NOT_MERGED", "worktree is no longer merged")
+		lockedTarget, lockedTargetOID := resolveMergeTarget(ctx, path, current.Base)
+		if pre.MergedInto == "" ||
+			current.Head != pre.Head ||
+			current.Base != pre.Base ||
+			current.StartOid != pre.StartOid ||
+			lockedTarget != preTarget ||
+			lockedTargetOID == "" ||
+			!isCommitAncestor(ctx, path, preTargetOID, lockedTargetOID) {
+			return errf("WORKTREE_CHANGED", "worktree or merge target changed before lock; retry cleanup")
 		}
+		current.MergedInto = pre.MergedInto
+		current.MergedKind = pre.MergedKind
+		current.CommittedAhead = pre.CommittedAhead
+		current.Behind = pre.Behind
+		current.AheadUnique = pre.AheadUnique
 		if len(s.joinSessions(ctx, []Worktree{current})[0].Sessions) > 0 {
 			return errf("SESSIONS_INSIDE", "sessions are still using this worktree")
 		}
@@ -521,18 +562,41 @@ func (s *Service) remove(ctx context.Context, req RemoveReq, merged *Worktree) e
 // isRegisteredWorktree 校验 path 是本仓库注册的 linked worktree（含半删残缺态——
 // gitfile 没了注册表还在时 worktree list 依然列出）。RemoveAll 兜底前的安全闸。
 func (s *Service) isRegisteredWorktree(ctx context.Context, repo Repo, path string) bool {
+	_, ok := s.registeredWorktree(ctx, repo, path)
+	return ok
+}
+
+func (s *Service) registeredWorktree(ctx context.Context, repo Repo, path string) (Worktree, bool) {
 	out, err := git(ctx, repo.Root, "worktree", "list", "--porcelain")
 	if err != nil {
-		return false
+		return Worktree{}, false
+	}
+	var cur *Worktree
+	match := func() (Worktree, bool) {
+		if cur != nil && cur.Path == path && cur.Path != repo.Root {
+			return *cur, true
+		}
+		return Worktree{}, false
 	}
 	for _, line := range strings.Split(out, "\n") {
-		if p, ok := strings.CutPrefix(line, "worktree "); ok {
-			if c := canonical(p); c == path && c != repo.Root {
-				return true
+		switch {
+		case strings.HasPrefix(line, "worktree "):
+			if w, ok := match(); ok {
+				return w, true
 			}
+			cur = &Worktree{Path: canonical(strings.TrimPrefix(line, "worktree "))}
+		case cur == nil:
+		case strings.HasPrefix(line, "HEAD "):
+			cur.Head = strings.TrimPrefix(line, "HEAD ")
+		case strings.HasPrefix(line, "branch "):
+			cur.Branch = strings.TrimPrefix(strings.TrimPrefix(line, "branch "), "refs/heads/")
+		case line == "locked" || strings.HasPrefix(line, "locked "):
+			cur.Locked = true
+		case line == "prunable" || strings.HasPrefix(line, "prunable "):
+			cur.Prunable = true
 		}
 	}
-	return false
+	return match()
 }
 
 func (s *Service) Prune(ctx context.Context, dir string) error {

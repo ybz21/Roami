@@ -138,3 +138,23 @@ it('does not send a confirmed manual delete to a different node', async () => {
   await act(async () => { await ui.confirm.mock.calls[0][0].onOk() })
   expect(postCalls()).toEqual([])
 })
+
+it('verifies a squash-merged worktree on demand and reveals safe cleanup', async () => {
+  let inventory: Array<ReturnType<typeof wt> & { committedAhead: number; mergedKind?: string }> = [
+    { ...wt('squashed'), mergedInto: '', committedAhead: 2 },
+  ]
+  vi.mocked(api).mockImplementation(async (method, url) => {
+    if (method === 'GET') return { data: inventory }
+    if (method === 'POST' && url === '/git/worktree/check-merged') {
+      inventory = [{ ...inventory[0], mergedInto: 'origin/main', mergedKind: 'squash' }]
+      return { data: inventory[0] }
+    }
+    return { data: { ok: true } }
+  })
+  mount()
+  await screen.findByText('squashed')
+  const checkBtn = row('squashed').getByRole('button', { name: 'worktree.checkMerged' })
+  fireEvent.click(checkBtn)
+  await waitFor(() => expect(api).toHaveBeenCalledWith('POST', '/git/worktree/check-merged', { path: inventory[0].path }))
+  await waitFor(() => expect(row('squashed').getByRole('button', { name: 'project.cleanup' })).toBeTruthy())
+})

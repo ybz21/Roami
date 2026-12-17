@@ -12,30 +12,46 @@ import (
 
 // ── 合入信号链（10 设计 §4）─────────────────────────────────
 
-// mergeSignal 判定 worktree 是否已并入 target；命中返回 (kind, true)，否则 (_, false)。
+// patchMergeSignal 判定 worktree 是否已按补丁等价并入 target；命中返回 (kind, true, nil)。
 // 允许读/标注 w（如 S2 顺手记 AheadUnique）。约定：调用前已确保 ownWork（worktree 真
 // 离开分叉点），故各判据只管「HEAD 是否已进 target」，无需再自防空 worktree。
-type mergeSignal func(ctx context.Context, w *Worktree, target string) (kind string, merged bool)
+type patchMergeSignal func(ctx context.Context, w *Worktree, target string) (kind string, merged bool, err error)
 
-// mergeSignals 合入判据链，顺序即优先级——命中即止。横向可扩展：加新判据（如
-// note-based、PR 号回填、reflog 溯源…）只需往本表追加一项，List 主流程零改动。
-var mergeSignals = []mergeSignal{
-	// S1 祖先：merge commit / ff / rebase 后 ff——HEAD 已是 target 的祖先。
-	func(ctx context.Context, w *Worktree, target string) (string, bool) {
-		if _, e := git(ctx, w.Path, "merge-base", "--is-ancestor", "HEAD", target); e == nil {
-			return "ancestry", true
-		}
-		return "", false
-	},
+// S1 祖先：merge commit / ff / rebase 后 ff——HEAD 已是 target 的祖先（轻量 DAG 判定，可用于列表）。
+func ancestryMergeSignal(ctx context.Context, w *Worktree, target string) (string, bool) {
+	headRef := w.Head
+	if headRef == "" {
+		headRef = "HEAD"
+	}
+	if _, e := git(ctx, w.Path, "merge-base", "--is-ancestor", headRef, target); e == nil {
+		return "ancestry", true
+	}
+	return "", false
+}
+
+// patchMergeSignals 仅用于单 worktree 显式权威校验（ClosePreflight / RemoveMerged），
+// 不在 /projects 或 /git/worktrees 列表轮询中执行。
+var patchMergeSignals = []patchMergeSignal{
 	// S2 补丁等价：squash/逐提交 rebase 后，任务分支提交按 patch-id 全被 target 覆盖
 	// （cherry 全 `-`）。出现 `+` 即有真领先，宁可漏判不错判。
-	func(ctx context.Context, w *Worktree, target string) (string, bool) {
+	func(ctx context.Context, w *Worktree, target string) (string, bool, error) {
 		if w.CommittedAhead <= 0 {
-			return "", false
+			return "", false, nil
 		}
-		out, e := git(ctx, w.Path, "cherry", target, "HEAD")
+		if w.Behind == 0 {
+			w.AheadUnique = w.CommittedAhead
+			return "", false, nil
+		}
+		headRef := w.Head
+		if headRef == "" {
+			headRef = "HEAD"
+		}
+		out, e := git(ctx, w.Path, "cherry", target, headRef)
 		if e != nil {
-			return "", false
+			if ctx.Err() != nil {
+				return "", false, ctx.Err()
+			}
+			return "", false, errf("GIT_ERROR", "cherry: %s", out)
 		}
 		plus := 0
 		for _, l := range strings.Split(out, "\n") {
@@ -44,7 +60,7 @@ var mergeSignals = []mergeSignal{
 			}
 		}
 		w.AheadUnique = plus
-		return "squash", plus == 0 && strings.TrimSpace(out) != ""
+		return "squash", plus == 0 && strings.TrimSpace(out) != "", nil
 	},
 	detectCombinedSquash,
 }
@@ -304,10 +320,9 @@ func (s *Service) remoteBranches(ctx context.Context, repo Repo) []RemoteBranch 
 
 // ── Worktree Enrichment ──────────────────────────────────
 
-// enrichWorktree 给一条 worktree 补状态：身份、脏改动、相对 base 的领先/落后、合入判定、已推送、最近提交。
-// 只写自己这一条 w；rs 是本轮的远端观测（只读）。List 里并发调用。
-func (s *Service) enrichWorktree(ctx context.Context, w *Worktree, rs remoteState) {
+func readWorktreeConfig(ctx context.Context, w *Worktree) {
 	// Missing config identifies external worktrees; a failed observation leaves ownership unknown.
+	w.Base, w.StartOid, w.CreatedBy, w.CreatedAt, w.Adopted = "", "", "", "", false
 	out, configErr := git(ctx, w.Path, "config", "--worktree", "--get-regexp", `^roam\.`)
 	w.IdentityUnavailable = configErr != nil && !noWorktreeConfig(out, configErr)
 	if configErr == nil {
@@ -331,7 +346,51 @@ func (s *Service) enrichWorktree(ctx context.Context, w *Worktree, rs remoteStat
 		}
 	}
 	w.External = w.CreatedBy != "roam"
+}
+
+// resolveMergeTarget resolves the preferred merge target name and its pinned commit OID.
+func resolveMergeTarget(ctx context.Context, path, base string) (string, string) {
+	if base == "" {
+		return "", ""
+	}
+	if oid, e := git(ctx, path, "rev-parse", "--verify", "-q", "refs/remotes/origin/"+base+"^{commit}"); e == nil && strings.TrimSpace(oid) != "" {
+		return "origin/" + base, strings.TrimSpace(oid)
+	}
+	if oid, e := git(ctx, path, "rev-parse", "--verify", "-q", base+"^{commit}"); e == nil && strings.TrimSpace(oid) != "" {
+		return base, strings.TrimSpace(oid)
+	}
+	return base, ""
+}
+
+func isCommitAncestor(ctx context.Context, path, olderOID, newerOID string) bool {
+	if olderOID == "" || newerOID == "" {
+		return false
+	}
+	if olderOID == newerOID {
+		return true
+	}
+	_, err := git(ctx, path, "merge-base", "--is-ancestor", olderOID, newerOID)
+	return err == nil
+}
+
+// enrichWorktree 给列表中的单条 worktree 补轻量状态（身份、脏改动、领先/落后、S1 祖先合入、已缓存 squash 证据、已推送、最近提交）。
+// 不运行 git cherry 或 patch-id，避免 /projects 和 /git/worktrees 列表轮询触发重型历史扫描。
+func (s *Service) enrichWorktree(ctx context.Context, w *Worktree, rs remoteState, commonDir string) {
+	_, _, _ = s.enrichWorktreeMode(ctx, w, rs, commonDir, false, true)
+}
+
+// enrichWorktreeFull 为单条 worktree 执行权威合入校验（含 S1 祖先与受进程级并发限制和 OID 缓存保护的 S2/S2b squash 判定），
+// 返回本次核对所钉定的目标 ref 名及其精确 commit OID。
+func (s *Service) enrichWorktreeFull(ctx context.Context, w *Worktree, rs remoteState, commonDir string, readConfig bool) (string, string, error) {
+	return s.enrichWorktreeMode(ctx, w, rs, commonDir, true, readConfig)
+}
+
+func (s *Service) enrichWorktreeMode(ctx context.Context, w *Worktree, rs remoteState, commonDir string, includePatchSignals, readConfig bool) (string, string, error) {
+	if readConfig {
+		readWorktreeConfig(ctx, w)
+	}
 	// 状态
+	w.Dirty, w.Untracked = 0, 0
 	st, statusErr := git(ctx, w.Path, "status", "--porcelain=v1")
 	w.StatusUnavailable = statusErr != nil
 	if statusErr == nil {
@@ -343,14 +402,24 @@ func (s *Service) enrichWorktree(ctx context.Context, w *Worktree, rs remoteStat
 			}
 		}
 	}
+	w.Behind, w.CommittedAhead, w.AheadUnique = 0, 0, 0
+	w.MergedInto, w.MergedKind = "", ""
+	w.RemoteGone, w.Pushed = false, false
+	var target, targetOID string
 	if w.Base != "" && !w.IsMain {
 		// 对比目标优先远端主干（Sync fetch 更新的 origin/<base>）：远端 PR 合并后
 		// 本地 base 没 pull 也能翻绿；无远端跟踪 ref 时退回本地 base（旧行为）。
-		target := w.Base
-		if _, e := git(ctx, w.Path, "rev-parse", "--verify", "-q", "refs/remotes/origin/"+w.Base); e == nil {
-			target = "origin/" + w.Base
+		target, targetOID = resolveMergeTarget(ctx, w.Path, w.Base)
+		targetRef := targetOID
+		if targetRef == "" {
+			targetRef = target
 		}
-		if cnt, e := git(ctx, w.Path, "rev-list", "--left-right", "--count", target+"...HEAD"); e == nil {
+		headRef := w.Head
+		if headRef == "" {
+			headRef = "HEAD"
+		}
+		cnt, revListErr := git(ctx, w.Path, "rev-list", "--left-right", "--count", targetRef+"..."+headRef)
+		if revListErr == nil {
 			parts := strings.Fields(cnt)
 			if len(parts) == 2 {
 				behind, behindErr := strconv.Atoi(parts[0])
@@ -359,21 +428,58 @@ func (s *Service) enrichWorktree(ctx context.Context, w *Worktree, rs remoteStat
 					w.Behind, w.CommittedAhead = behind, ahead
 				}
 			}
+		} else if includePatchSignals {
+			if ctx.Err() != nil {
+				return target, targetOID, ctx.Err()
+			}
+			return target, targetOID, errf("GIT_ERROR", "rev-list: %s", cnt)
 		}
-		// 合入判定：横向可扩展的信号链（mergeSignals），命中即定 kind、靠前优先。
 		// 统一前置 ownWork——worktree 必须真离开建时分叉点(StartOid)才算干过活；否则
 		// 新开的空 worktree HEAD==分叉点，天然是 target 的祖先，S1 会把它秒判「已合入」。
-		// StartOid 建时锁定、不随本地 base 分支移动/删除而失真，比对本地 base ref 更稳；
-		// 老 worktree 无 StartOid 时退回「相对 target 有领先提交」兜底（空 worktree=0 不判）。
 		ownWork := w.Head != w.StartOid
 		if w.StartOid == "" {
 			ownWork = w.CommittedAhead > 0
 		}
 		if ownWork {
-			for _, sig := range mergeSignals {
-				if kind, ok := sig(ctx, w, target); ok {
-					w.MergedInto, w.MergedKind = target, kind
-					break
+			if kind, ok := ancestryMergeSignal(ctx, w, targetRef); ok {
+				w.MergedInto, w.MergedKind = target, kind
+			} else if w.CommittedAhead > 0 {
+				if w.Behind == 0 {
+					w.AheadUnique = w.CommittedAhead
+				} else if proof, ok := s.lookupMergeProof(commonDir, w.Head, targetOID); ok {
+					w.AheadUnique = proof.aheadUnique
+					if proof.merged {
+						w.MergedInto, w.MergedKind = target, proof.kind
+					}
+				} else if includePatchSignals {
+					var mergedKind string
+					var merged bool
+					err := withHeavyMergeSlot(ctx, func() error {
+						for _, sig := range patchMergeSignals {
+							kind, ok, sigErr := sig(ctx, w, targetRef)
+							if sigErr != nil {
+								return sigErr
+							}
+							if ok {
+								mergedKind, merged = kind, true
+								break
+							}
+						}
+						return nil
+					})
+					if err != nil {
+						return target, targetOID, err
+					}
+					if merged {
+						w.MergedInto, w.MergedKind = target, mergedKind
+					}
+					if ctx.Err() == nil {
+						s.storeMergeProof(commonDir, w.Head, targetOID, mergeProof{
+							merged:      merged,
+							kind:        mergedKind,
+							aheadUnique: w.AheadUnique,
+						})
+					}
 				}
 			}
 		}
@@ -387,7 +493,7 @@ func (s *Service) enrichWorktree(ctx context.Context, w *Worktree, rs remoteStat
 		// 已推送：当前 HEAD 已是 origin/<branch> 的祖先（含相等）=提交都已在远端。
 		// 纯本地跟踪 ref 判定（Sync fetch 会刷新它），ref 不存在时 merge-base 报错→false。
 		if w.Branch != "" {
-			if _, e := git(ctx, w.Path, "merge-base", "--is-ancestor", "HEAD", "refs/remotes/origin/"+w.Branch); e == nil {
+			if _, e := git(ctx, w.Path, "merge-base", "--is-ancestor", headRef, "refs/remotes/origin/"+w.Branch); e == nil {
 				w.Pushed = true
 			}
 		}
@@ -397,6 +503,10 @@ func (s *Service) enrichWorktree(ctx context.Context, w *Worktree, rs remoteStat
 			w.LastCommitAt = parsed
 		}
 	}
+	if includePatchSignals && ctx.Err() != nil {
+		return target, targetOID, ctx.Err()
+	}
+	return target, targetOID, nil
 }
 
 func noWorktreeConfig(out string, err error) bool {
