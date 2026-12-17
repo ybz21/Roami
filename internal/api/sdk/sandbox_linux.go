@@ -230,6 +230,19 @@ func wrapWithSandbox(spec sandboxSpec) (string, []string, []string, bool) {
 				// MCode writes PID lock files under .mcode-active; back it with a private writable tmpfs.
 				args = append(args, "--tmpfs", filepath.Join(mcInstall, ".mcode-active"))
 			}
+			// Project the session's isolated overlay mcp.json and skills/ into MINIMAX_DATA_DIR
+			// inside the mount namespace so MCode auto-mounts per-session MCP tools and skills
+			// without mutating host ~/.minimax or leaking host-global MCPs across sessions.
+			if spec.AgentStateDir != "" && spec.OverlayDir != "" {
+				overlayMCP := filepath.Join(spec.OverlayDir, "mcp.json")
+				if pathExists(overlayMCP) {
+					args = append(args, "--ro-bind", overlayMCP, filepath.Join(spec.AgentStateDir, "mcp.json"))
+				}
+				overlaySkills := filepath.Join(spec.OverlayDir, "skills")
+				if pathExists(overlaySkills) {
+					args = append(args, "--ro-bind", overlaySkills, filepath.Join(spec.AgentStateDir, "skills"))
+				}
+			}
 		}
 	}
 

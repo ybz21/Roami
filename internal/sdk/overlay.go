@@ -140,7 +140,7 @@ func init() {
 	RegisterOverlayAdapter(funcOverlayAdapter{
 		kind:        "mcode",
 		mode:        "MINIMAX_DATA_DIR + skills/ + mcp.json",
-		materialize: materializeGeneric,
+		materialize: materializeMCode,
 	})
 	for _, nativeKind := range []string{"roami", "native"} {
 		RegisterOverlayAdapter(funcOverlayAdapter{
@@ -318,11 +318,26 @@ func materializeSkillsInto(skillsDir string, skills []SkillInput) error {
 	return nil
 }
 
+func normalizeMCPTypeForAgent(agentKind, transport string) string {
+	t := strings.ToLower(strings.TrimSpace(transport))
+	switch strings.ToLower(strings.TrimSpace(agentKind)) {
+	case "mcode", "claude":
+		if t == "streamable_http" || t == "streamable-http" {
+			return "http"
+		}
+	}
+	return t
+}
+
 func buildMCPServersMap(mcps []MCPServerInput, secrets map[string]string, redact bool) map[string]any {
+	return buildMCPServersMapForAgent("", mcps, secrets, redact)
+}
+
+func buildMCPServersMapForAgent(agentKind string, mcps []MCPServerInput, secrets map[string]string, redact bool) map[string]any {
 	out := make(map[string]any, len(mcps))
 	for _, m := range mcps {
 		entry := map[string]any{
-			"type": m.Transport,
+			"type": normalizeMCPTypeForAgent(agentKind, m.Transport),
 		}
 		if m.URL != "" {
 			entry["url"] = m.URL
@@ -398,7 +413,7 @@ func materializeClaude(root string, spec OverlaySpec, skills []SkillInput, mcps 
 		}
 	}
 	mcpPath := filepath.Join(root, "mcp.json")
-	mcpPayload := map[string]any{"mcpServers": buildMCPServersMap(mcps, secrets, false)}
+	mcpPayload := map[string]any{"mcpServers": buildMCPServersMapForAgent("claude", mcps, secrets, false)}
 	raw, err := json.MarshalIndent(mcpPayload, "", "  ")
 	if err != nil {
 		return err
@@ -424,7 +439,7 @@ func materializeClaude(root string, spec OverlaySpec, skills []SkillInput, mcps 
 			res.LaunchArgs = append(res.LaunchArgs, "--add-dir", f.RealDir)
 		}
 	}
-	redacted, err := json.MarshalIndent(map[string]any{"mcpServers": buildMCPServersMap(mcps, secrets, true)}, "", "  ")
+	redacted, err := json.MarshalIndent(map[string]any{"mcpServers": buildMCPServersMapForAgent("claude", mcps, secrets, true)}, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -565,6 +580,29 @@ func materializeRoamiNative(root string, spec OverlaySpec, skills []SkillInput, 
 		return err
 	}
 	res.LaunchPreview = string(raw)
+	return nil
+}
+
+func materializeMCode(root string, spec OverlaySpec, skills []SkillInput, mcps []MCPServerInput, secrets map[string]string, res *MaterializedOverlay) error {
+	skillsDir := filepath.Join(root, "skills")
+	if err := materializeSkillsInto(skillsDir, skills); err != nil {
+		return err
+	}
+	mcpPath := filepath.Join(root, "mcp.json")
+	raw, err := json.MarshalIndent(map[string]any{"mcpServers": buildMCPServersMapForAgent("mcode", mcps, secrets, false)}, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(mcpPath, raw, 0o600); err != nil {
+		return err
+	}
+	res.Env = append(res.Env, "ROAMI_SDK_OVERLAY_DIR="+root)
+	res.EnvPreview["ROAMI_SDK_OVERLAY_DIR"] = root
+	redacted, err := json.MarshalIndent(map[string]any{"mcpServers": buildMCPServersMapForAgent("mcode", mcps, secrets, true)}, "", "  ")
+	if err != nil {
+		return err
+	}
+	res.LaunchPreview = fmt.Sprintf("ROAMI_SDK_OVERLAY_DIR=%s\n\n# mcp.json\n%s", root, string(redacted))
 	return nil
 }
 

@@ -1,6 +1,7 @@
 package sdk
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -160,6 +161,58 @@ func TestOverlayRegistrySupportsGenericFallbackAndCustomAdapters(t *testing.T) {
 	}
 	if ov.EnvPreview["ROAMI_SDK_OVERLAY_DIR"] == "" {
 		t.Fatalf("expected ROAMI_SDK_OVERLAY_DIR in env preview: %+v", ov.EnvPreview)
+	}
+}
+
+func TestMaterializeMCodeMapsStreamableHTTPToHTTP(t *testing.T) {
+	dataDir := t.TempDir()
+	ov, err := Materialize(dataDir, OverlaySpec{
+		SessionID: "sess-mcode-mcp-1",
+		Agent:     "mcode",
+		Workdir:   dataDir,
+		Skills:    []SkillInput{{Source: "inline", Name: "heater-copilot", SkillMD: "# Heater\n"}},
+		MCPs: []MCPServerInput{
+			{
+				Name:             "chemmind-frnc",
+				Transport:        "streamable_http",
+				URL:              "https://chem.example.com/mcp",
+				HeaderSecretRefs: map[string]string{"Authorization": "chem_tok"},
+			},
+			{
+				Name:      "legacy-sse",
+				Transport: "sse",
+				URL:       "https://chem.example.com/sse",
+			},
+		},
+	}, map[string]string{"chem_tok": "Bearer top-secret"})
+	if err != nil {
+		t.Fatalf("mcode materialize failed: %v", err)
+	}
+	if strings.Contains(ov.LaunchPreview, "top-secret") {
+		t.Fatal("secret leaked into mcode launch preview")
+	}
+	raw, err := os.ReadFile(filepath.Join(ov.OverlayDir, "mcp.json"))
+	if err != nil {
+		t.Fatalf("read mcode mcp.json: %v", err)
+	}
+	var doc struct {
+		MCPServers map[string]struct {
+			Type    string            `json:"type"`
+			URL     string            `json:"url"`
+			Headers map[string]string `json:"headers"`
+		} `json:"mcpServers"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("parse mcode mcp.json: %v\n%s", err, string(raw))
+	}
+	if got := doc.MCPServers["chemmind-frnc"].Type; got != "http" {
+		t.Fatalf("expected mcode streamable_http mapped to type=http, got %q (raw=%s)", got, string(raw))
+	}
+	if got := doc.MCPServers["chemmind-frnc"].Headers["Authorization"]; got != "Bearer top-secret" {
+		t.Fatalf("expected resolved secret header in mcode mcp.json, got %q", got)
+	}
+	if got := doc.MCPServers["legacy-sse"].Type; got != "sse" {
+		t.Fatalf("expected sse transport preserved, got %q", got)
 	}
 }
 
