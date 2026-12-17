@@ -53,6 +53,7 @@ type Host struct {
 	draining atomic.Bool
 	paneOps  sync.RWMutex
 	retiring bool
+	idleCh   chan struct{}
 }
 
 var (
@@ -81,6 +82,7 @@ func NewHost(cfg Config) *Host {
 		backend:        b,
 		terminateGrace: grace,
 		sessions:       make(map[string]*managedSession),
+		idleCh:         make(chan struct{}, 1),
 	}
 }
 
@@ -88,6 +90,17 @@ func (h *Host) HostID() string                   { return h.hostID }
 func (h *Host) Kind() sessionbackend.BackendKind { return sessionbackend.BackendNative }
 func (h *Host) SetDraining(v bool)               { h.draining.Store(v) }
 func (h *Host) IsDraining() bool                 { return h.draining.Load() }
+func (h *Host) IdleNotify() <-chan struct{}      { return h.idleCh }
+
+func (h *Host) notifyIdle() {
+	if h.ActivePaneCount() != 0 {
+		return
+	}
+	select {
+	case h.idleCh <- struct{}{}:
+	default:
+	}
+}
 
 func (h *Host) Capabilities() sessionbackend.CapabilitySet {
 	caps := h.backend.Capabilities()
@@ -181,6 +194,15 @@ func (h *Host) Create(ctx context.Context, spec sessionbackend.CreateSpec) (sess
 		}
 	} else if h.draining.Load() {
 		return sessionbackend.SessionRef{}, sessionbackend.ErrStaleGeneration
+	} else if h.coord != nil {
+		// Reject ad-hoc creates once host_pointer moves on so draining hosts can actually drain.
+		ptr, err := h.coord.Pointer()
+		if err != nil {
+			return sessionbackend.SessionRef{}, err
+		}
+		if ptr.CurrentHost != h.hostID || (spec.ExpectedGeneration > 0 && ptr.Generation != spec.ExpectedGeneration) {
+			return sessionbackend.SessionRef{}, sessionbackend.ErrStaleGeneration
+		}
 	}
 
 	sessionID := spec.SessionID
@@ -313,7 +335,7 @@ func (h *Host) spawnPane(ctx context.Context, sessionID, paneID string, spec ter
 	if rows == 0 {
 		rows = terminal.DefaultRows
 	}
-	p := newManagedPane(sessionID, paneID, int64(h.seq.Add(1)), term, procID, spec.Cwd, outputLog, cols, rows)
+	p := newManagedPane(sessionID, paneID, int64(h.seq.Add(1)), term, procID, spec.Cwd, outputLog, cols, rows, h.notifyIdle)
 	p.terminateGrace = h.terminateGrace
 	return p, nil
 }
@@ -498,6 +520,7 @@ func (h *Host) Close(ctx context.Context, sessionID string) error {
 		delete(h.sessions, sessionID)
 	}
 	h.mu.Unlock()
+	h.notifyIdle()
 	return nil
 }
 

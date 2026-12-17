@@ -6,20 +6,19 @@ import (
 	"fmt"
 	"sort"
 	"sync"
-	"time"
 )
 
-// Router dispatches new sessions to the configured default backend while routing existing
-// sessions to whichever native host owns them (supporting multiple draining native hosts).
+// Router dispatches new sessions to the default backend while routing existing sessions
+// across registered backend kinds (e.g. native terminal manager and built-in agent-api).
 type Router struct {
 	mu             sync.RWMutex
 	defaultBackend string
 	backends       map[string]SessionBackend
 	owners         map[string]string // sessionID -> backendKey
-	connect        func(context.Context) (*Router, error)
-	connecting     chan struct{}
-	connectErr     error
-	retryConnectAt time.Time
+}
+
+type strictLister interface {
+	ListStrict(context.Context) ([]SessionSummary, error)
 }
 
 var (
@@ -36,68 +35,6 @@ func NewRouter(defaultKey string, backends map[string]SessionBackend) *Router {
 		defaultBackend: defaultKey,
 		backends:       cp,
 		owners:         make(map[string]string),
-	}
-}
-
-// NewDeferredRouter reconnects when startup could not reach the native host.
-func NewDeferredRouter(connect func(context.Context) (*Router, error)) *Router {
-	r := NewRouter("", nil)
-	r.connect = connect
-	return r
-}
-
-const deferredReconnectDelay = time.Second
-
-func (r *Router) ensureConnected(ctx context.Context) error {
-	for {
-		r.mu.Lock()
-		if r.connect == nil {
-			r.mu.Unlock()
-			return nil
-		}
-		if err := ctx.Err(); err != nil {
-			r.mu.Unlock()
-			return err
-		}
-		if r.connectErr != nil && time.Now().Before(r.retryConnectAt) {
-			err := r.connectErr
-			r.mu.Unlock()
-			return err
-		}
-		if done := r.connecting; done != nil {
-			r.mu.Unlock()
-			select {
-			case <-done:
-				continue
-			case <-ctx.Done():
-				return ctx.Err()
-			}
-		}
-		connect := r.connect
-		done := make(chan struct{})
-		r.connecting = done
-		r.mu.Unlock()
-
-		connected, err := connect(ctx)
-
-		r.mu.Lock()
-		r.connectErr = err
-		if err == nil {
-			r.defaultBackend = connected.defaultBackend
-			if r.backends == nil {
-				r.backends = make(map[string]SessionBackend, len(connected.backends))
-			}
-			for k, v := range connected.backends {
-				r.backends[k] = v
-			}
-			r.connect = nil
-		} else {
-			r.retryConnectAt = time.Now().Add(deferredReconnectDelay)
-		}
-		r.connecting = nil
-		close(done)
-		r.mu.Unlock()
-		return err
 	}
 }
 
@@ -159,14 +96,6 @@ func (r *Router) CreateWithBackend(ctx context.Context, backendKey string, spec 
 	b := r.backends[backendKey]
 	r.mu.RUnlock()
 	if b == nil {
-		if err := r.ensureConnected(ctx); err != nil {
-			return SessionRef{}, err
-		}
-		r.mu.RLock()
-		b = r.backends[backendKey]
-		r.mu.RUnlock()
-	}
-	if b == nil {
 		return SessionRef{}, fmt.Errorf("sessionbackend: backend %q not registered", backendKey)
 	}
 	ref, err := b.Create(ctx, spec)
@@ -178,12 +107,7 @@ func (r *Router) CreateWithBackend(ctx context.Context, backendKey string, spec 
 }
 
 func (r *Router) resolve(ctx context.Context, sessionID string) (string, SessionBackend, error) {
-	connectErr := r.ensureConnected(ctx)
 	r.mu.RLock()
-	if len(r.backends) == 0 && connectErr != nil {
-		r.mu.RUnlock()
-		return "", nil, connectErr
-	}
 	if key, ok := r.owners[sessionID]; ok {
 		if b, exists := r.backends[key]; exists {
 			r.mu.RUnlock()
@@ -228,9 +152,6 @@ func (r *Router) resolve(ctx context.Context, sessionID string) (string, Session
 }
 
 func (r *Router) Create(ctx context.Context, spec CreateSpec) (SessionRef, error) {
-	if err := r.ensureConnected(ctx); err != nil {
-		return SessionRef{}, err
-	}
 	r.mu.RLock()
 	key := r.defaultBackend
 	b := r.backends[key]
@@ -273,12 +194,7 @@ func (r *Router) ListByKind(ctx context.Context, kind BackendKind) ([]SessionSum
 }
 
 func (r *Router) list(ctx context.Context, kind BackendKind, strict bool) ([]SessionSummary, error) {
-	connectErr := r.ensureConnected(ctx)
 	r.mu.RLock()
-	if len(r.backends) == 0 && connectErr != nil {
-		r.mu.RUnlock()
-		return nil, connectErr
-	}
 	entries := make(map[string]SessionBackend, len(r.backends))
 	for k, v := range r.backends {
 		entries[k] = v
@@ -292,7 +208,19 @@ func (r *Router) list(ctx context.Context, kind BackendKind, strict bool) ([]Ses
 		if kind != "" && b.Kind() != kind {
 			continue
 		}
-		rows, err := b.List(ctx)
+		var (
+			rows []SessionSummary
+			err  error
+		)
+		if strict {
+			if sl, ok := b.(strictLister); ok {
+				rows, err = sl.ListStrict(ctx)
+			} else {
+				rows, err = b.List(ctx)
+			}
+		} else {
+			rows, err = b.List(ctx)
+		}
 		if err != nil {
 			if firstErr == nil {
 				firstErr = err

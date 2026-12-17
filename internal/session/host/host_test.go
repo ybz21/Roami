@@ -694,3 +694,34 @@ func TestCaptureIncludeStylesPreservesDimPromptSuggestion(t *testing.T) {
 	got, _ := h.Capture(ctx, target, sessionbackend.CaptureOpts{Lines: 10, IncludeStyles: true})
 	t.Fatalf("expected styled dim capture, got %q", got.Text)
 }
+
+func TestHostRejectsAdHocCreateAfterPointerSwitch(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	coord, err := OpenCoordDB(filepath.Join(t.TempDir(), "session-host.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer coord.Close()
+
+	h := NewHost(Config{HostID: "h-old", LogsDir: t.TempDir(), Coord: coord})
+	defer h.Shutdown(ctx)
+
+	if err := coord.RegisterHost(HostRecord{HostID: "h-old", State: HostStateReady}); err != nil {
+		t.Fatal(err)
+	}
+	if err := coord.RegisterHost(HostRecord{HostID: "h-new", State: HostStateReady}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := coord.SwitchHost("h-old", "", 0, 2); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := coord.SwitchHost("h-new", "h-old", 1, 2); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := h.Create(ctx, sessionbackend.CreateSpec{Exe: "/bin/sh", Args: []string{"-c", "sleep 5"}}); !errors.Is(err, sessionbackend.ErrStaleGeneration) {
+		t.Fatalf("demoted host accepted ad-hoc Create: err=%v, want ErrStaleGeneration", err)
+	}
+}

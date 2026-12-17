@@ -21,8 +21,34 @@ import (
 
 var ErrNoActiveHost = errors.New("sessionipc: no active host recorded")
 
+// HostUpgradeResult describes an explicit roami-term host replacement.
+type HostUpgradeResult struct {
+	PreviousHost string `json:"previousHost,omitempty"`
+	CurrentHost  string `json:"currentHost"`
+	Generation   int64  `json:"generation"`
+	PID          int    `json:"pid"`
+}
+
+// HostInfo summarizes one non-retired roami-term process for inspection commands.
+type HostInfo struct {
+	HostID      string `json:"hostId"`
+	State       string `json:"state"`
+	PID         int    `json:"pid"`
+	ActivePanes int    `json:"activePanes"`
+	Reachable   bool   `json:"reachable"`
+	Current     bool   `json:"current"`
+}
+
+// HostStatusReport captures the active pointer and live/draining host table.
+type HostStatusReport struct {
+	CurrentHost string     `json:"currentHost"`
+	Generation  int64      `json:"generation"`
+	Hosts       []HostInfo `json:"hosts"`
+}
+
 // Manager connects to the active and draining roami-term hosts for an instance root,
-// optionally spawning a detached host on demand when none is running.
+// spawning a detached host only when no healthy compatible host is running or when
+// UpgradeHost is invoked explicitly.
 type Manager struct {
 	instanceRoot string
 	termBin      string
@@ -32,6 +58,7 @@ type Manager struct {
 
 	mu      sync.Mutex
 	clients map[string]*Client
+	owners  map[string]string // sessionID -> hostID
 }
 
 func NewManager(instanceRoot, termBin, configPath string, omitHostEnv ...string) *Manager {
@@ -56,6 +83,7 @@ func NewManager(instanceRoot, termBin, configPath string, omitHostEnv ...string)
 		hostEnv:      hostEnv,
 		paneEnv:      paneEnv,
 		clients:      make(map[string]*Client),
+		owners:       make(map[string]string),
 	}
 }
 
@@ -85,8 +113,10 @@ func (m *Manager) ConnectExisting(ctx context.Context) (*Client, sessioncoord.Ho
 	return cli, ptr, err
 }
 
-// ConnectActive returns a live IPC client to the current active host, spawning one on demand
-// when termBin is configured and the active host is unreachable or superseded.
+// ConnectActive returns a live IPC client to the current active host.
+// Any healthy host speaking a compatible protocol is reused as-is; a new host is
+// spawned only when none is running, the recorded active host died, or its protocol
+// is incompatible.
 func (m *Manager) ConnectActive(ctx context.Context) (*Client, sessioncoord.HostPointer, error) {
 	coord, err := sessioncoord.OpenContext(ctx, filepath.Join(m.instanceRoot, "session-host.db"))
 	if err != nil {
@@ -98,7 +128,7 @@ func (m *Manager) ConnectActive(ctx context.Context) (*Client, sessioncoord.Host
 	if err != nil {
 		return nil, sessioncoord.HostPointer{}, err
 	}
-	if cli := m.connectMatchingHost(ctx, coord, ptr); cli != nil {
+	if cli := m.connectCompatibleHost(ctx, coord, ptr); cli != nil {
 		return cli, ptr, nil
 	}
 	if m.termBin == "" {
@@ -114,67 +144,134 @@ func (m *Manager) ConnectActive(ctx context.Context) (*Client, sessioncoord.Host
 	if err != nil {
 		return nil, ptr, err
 	}
-	if cli := m.connectMatchingHost(ctx, coord, ptr); cli != nil {
+	if cli := m.connectCompatibleHost(ctx, coord, ptr); cli != nil {
 		return cli, ptr, nil
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, ptr, err
 	}
+	if ptr.CurrentHost != "" {
+		if rec, hostErr := coord.Host(ptr.CurrentHost); hostErr == nil && rec.State != sessioncoord.HostStateRetired && isHostProcessGone(rec) {
+			_ = coord.RecordHostExit(rec)
+		}
+	}
+	return m.startHost(ctx, coord, ptr)
+}
+
+// UpgradeHost explicitly starts a fresh roami-term from termBin and switches host_pointer
+// to it. Existing sessions stay alive on the previous host, which retires itself once empty.
+func (m *Manager) UpgradeHost(ctx context.Context) (HostUpgradeResult, error) {
+	if m.termBin == "" {
+		return HostUpgradeResult{}, fmt.Errorf("sessionipc: no roami-term binary configured for %s", m.instanceRoot)
+	}
+	coord, err := sessioncoord.OpenContext(ctx, filepath.Join(m.instanceRoot, "session-host.db"))
+	if err != nil {
+		return HostUpgradeResult{}, err
+	}
+	defer coord.Close()
+
+	release, err := m.waitForStartupLease(ctx)
+	if err != nil {
+		return HostUpgradeResult{}, err
+	}
+	defer release()
+
+	ptr, err := coord.Pointer()
+	if err != nil {
+		return HostUpgradeResult{}, err
+	}
+	if hosts, listErr := coord.ListHosts(); listErr == nil {
+		for _, h := range hosts {
+			if h.State != sessioncoord.HostStateRetired && isHostProcessGone(h) {
+				_ = coord.RecordHostExit(h)
+			}
+		}
+	}
+	cli, nextPtr, err := m.startHost(ctx, coord, ptr)
+	if err != nil {
+		return HostUpgradeResult{}, err
+	}
+	if ptr.CurrentHost != "" && ptr.CurrentHost != nextPtr.CurrentHost {
+		// Best-effort fast path when the superseded host is already idle; otherwise it self-retires.
+		hintCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+		if prevCli, dialErr := m.dialHost(hintCtx, coord, ptr.CurrentHost); dialErr == nil {
+			if health, hErr := prevCli.Health(hintCtx); hErr == nil && health.ActivePanes == 0 && health.IdleRetirement {
+				var retiring bool
+				_ = prevCli.call(hintCtx, "retire-idle", nil, &retiring)
+			}
+		}
+		cancel()
+	}
+	return HostUpgradeResult{
+		PreviousHost: ptr.CurrentHost,
+		CurrentHost:  nextPtr.CurrentHost,
+		Generation:   nextPtr.Generation,
+		PID:          cli.desc.PID,
+	}, nil
+}
+
+// HostStatus inspects the active pointer and all non-retired roami-term processes.
+func (m *Manager) HostStatus(ctx context.Context) (HostStatusReport, error) {
+	dbPath := filepath.Join(m.instanceRoot, "session-host.db")
+	if _, err := os.Stat(dbPath); errors.Is(err, os.ErrNotExist) {
+		return HostStatusReport{}, nil
+	} else if err != nil {
+		return HostStatusReport{}, err
+	}
+	coord, err := sessioncoord.OpenContext(ctx, dbPath)
+	if err != nil {
+		return HostStatusReport{}, err
+	}
+	defer coord.Close()
+
+	ptr, err := coord.Pointer()
+	if err != nil {
+		return HostStatusReport{}, err
+	}
 	hosts, err := coord.ListHosts()
 	if err != nil {
-		return nil, ptr, err
+		return HostStatusReport{}, err
 	}
-	want := executableIdentity(m.termBin)
-	for _, host := range hosts {
-		if want == nil || host.HostID == ptr.CurrentHost || (host.State != sessioncoord.HostStateDraining && host.State != sessioncoord.HostStateReady) {
+	report := HostStatusReport{
+		CurrentHost: ptr.CurrentHost,
+		Generation:  ptr.Generation,
+	}
+	for _, h := range hosts {
+		if h.State == sessioncoord.HostStateRetired {
 			continue
 		}
-		if cli, health := m.probeHost(ctx, coord, host.HostID); cli != nil && !health.Draining && want.matches(cli.desc) {
-			next, err := coord.SwitchHost(host.HostID, ptr.CurrentHost, ptr.Generation, sessioncoord.DefaultMaxDrainingHosts)
-			if errors.Is(err, sessionbackend.ErrDrainingCap) {
-				others := slices.DeleteFunc(slices.Clone(hosts), func(other sessioncoord.HostRecord) bool { return other.HostID == host.HostID })
-				m.retireDrainedHosts(ctx, coord, others, ptr)
-				if err := ctx.Err(); err != nil {
-					return nil, ptr, err
-				}
-				next, err = coord.SwitchHost(host.HostID, ptr.CurrentHost, ptr.Generation, sessioncoord.DefaultMaxDrainingHosts)
-			}
-			if err != nil {
-				return m.activeAtCapacity(ctx, coord, ptr, err)
-			}
-			return cli, next, nil
+		if isHostProcessGone(h) {
+			_ = coord.RecordHostExit(h)
+			continue
 		}
+		info := HostInfo{
+			HostID:  h.HostID,
+			State:   h.State,
+			PID:     h.PID,
+			Current: h.HostID == ptr.CurrentHost,
+		}
+		probeCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+		if cli, dialErr := m.dialHost(probeCtx, coord, h.HostID); dialErr == nil {
+			if health, hErr := cli.Health(probeCtx); hErr == nil {
+				info.Reachable = true
+				info.ActivePanes = health.ActivePanes
+			}
+		}
+		cancel()
+		report.Hosts = append(report.Hosts, info)
 	}
-	m.retireDrainedHosts(ctx, coord, hosts, ptr)
-	if err := ctx.Err(); err != nil {
-		return nil, ptr, err
-	}
-	if err := coord.CheckReplacementCapacity(ptr); err != nil {
-		return m.activeAtCapacity(ctx, coord, ptr, err)
-	}
-	cli, next, err := m.startHost(ctx, coord, ptr)
-	if err != nil {
-		return m.activeAtCapacity(ctx, coord, ptr, err)
-	}
-	return cli, next, nil
+	return report, nil
 }
 
-func (m *Manager) activeAtCapacity(ctx context.Context, coord *sessioncoord.DB, ptr sessioncoord.HostPointer, err error) (*Client, sessioncoord.HostPointer, error) {
-	if errors.Is(err, sessionbackend.ErrDrainingCap) && ptr.CurrentHost != "" {
-		// A blocked upgrade must keep serving sessions on the healthy active host.
-		if cli, health := m.probeHost(ctx, coord, ptr.CurrentHost); cli != nil && !health.Draining {
-			return cli, ptr, nil
-		}
-	}
-	return nil, ptr, err
-}
-
-func (m *Manager) connectMatchingHost(ctx context.Context, coord *sessioncoord.DB, ptr sessioncoord.HostPointer) *Client {
+func (m *Manager) connectCompatibleHost(ctx context.Context, coord *sessioncoord.DB, ptr sessioncoord.HostPointer) *Client {
 	if ptr.CurrentHost == "" {
 		return nil
 	}
 	cli, err := m.dialHost(ctx, coord, ptr.CurrentHost)
-	if err != nil || !executableIdentity(m.termBin).matches(cli.desc) {
+	if err != nil {
+		return nil
+	}
+	if cli.desc.ProtocolMax > 0 && cli.desc.ProtocolMax < ProtocolVersion {
 		return nil
 	}
 	return cli
@@ -311,7 +408,7 @@ func (m *Manager) startHost(ctx context.Context, coord *sessioncoord.DB, ptr ses
 	if err := ready.Err(); err != nil {
 		return nil, ptr, err
 	}
-	nextPtr, err := coord.SwitchHost(hostID, ptr.CurrentHost, ptr.Generation, sessioncoord.DefaultMaxDrainingHosts)
+	nextPtr, err := coord.SwitchHost(hostID, ptr.CurrentHost, ptr.Generation, -1)
 	if err == nil {
 		activated = true
 		return cli, nextPtr, nil
@@ -333,72 +430,28 @@ func (m *Manager) startHost(ctx context.Context, coord *sessioncoord.DB, ptr ses
 	return current, nextPtr, err
 }
 
-// Router builds a multi-host SessionBackend router containing the active host and any live draining hosts.
+// Router ensures an active host is running and returns a Router backed by this Manager.
 func (m *Manager) Router(ctx context.Context) (*sessionbackend.Router, error) {
-	active, ptr, err := m.ConnectActive(ctx)
-	if err != nil {
+	if _, _, err := m.ConnectActive(ctx); err != nil {
 		return nil, err
 	}
-	return m.router(ctx, active, ptr), nil
+	return sessionbackend.NewRouter(string(sessionbackend.BackendNative), map[string]sessionbackend.SessionBackend{
+		string(sessionbackend.BackendNative): m.Backend(),
+	}), nil
 }
 
+// ExistingRouter returns a Router backed by this Manager only when at least one host is already running.
 func (m *Manager) ExistingRouter(ctx context.Context) (*sessionbackend.Router, error) {
-	active, ptr, err := m.ConnectExisting(ctx)
-	if err == nil {
-		return m.router(ctx, active, ptr), nil
-	}
-	if errors.Is(err, ErrNoActiveHost) || ptr.CurrentHost == "" {
-		return nil, err
-	}
-	coord, openErr := sessioncoord.Open(filepath.Join(m.instanceRoot, "session-host.db"))
-	if openErr != nil {
-		return nil, err
-	}
-	defer coord.Close()
-	rec, hostErr := coord.Host(ptr.CurrentHost)
-	if hostErr != nil || (rec.State != sessioncoord.HostStateRetired && !isHostProcessGone(rec)) {
-		return nil, err
-	}
-	if rec.State != sessioncoord.HostStateRetired {
-		_ = coord.RecordHostExit(rec)
-	}
-	backends := make(map[string]sessionbackend.SessionBackend)
-	defaultHost := ""
-	if hosts, listErr := coord.ListHosts(); listErr == nil {
-		for _, h := range hosts {
-			if h.HostID == ptr.CurrentHost || (h.State != sessioncoord.HostStateDraining && h.State != sessioncoord.HostStateRetiring) {
-				continue
-			}
-			if cli, dialErr := m.dialHost(ctx, coord, h.HostID); dialErr == nil {
-				backends[h.HostID] = cli
-				if defaultHost == "" {
-					defaultHost = h.HostID
-				}
-			}
+	clients, err := m.liveClients(ctx)
+	if len(clients) == 0 {
+		if err != nil {
+			return nil, err
 		}
-	}
-	if len(backends) == 0 {
 		return nil, ErrNoActiveHost
 	}
-	return sessionbackend.NewRouter(defaultHost, backends), nil
-}
-
-func (m *Manager) router(ctx context.Context, active *Client, ptr sessioncoord.HostPointer) *sessionbackend.Router {
-	backends := map[string]sessionbackend.SessionBackend{ptr.CurrentHost: active}
-	if coord, err := sessioncoord.Open(filepath.Join(m.instanceRoot, "session-host.db")); err == nil {
-		defer coord.Close()
-		if hosts, err := coord.ListHosts(); err == nil {
-			for _, h := range hosts {
-				if h.HostID == ptr.CurrentHost || (h.State != sessioncoord.HostStateDraining && h.State != sessioncoord.HostStateRetiring) {
-					continue
-				}
-				if cli, err := m.dialHost(ctx, coord, h.HostID); err == nil {
-					backends[h.HostID] = cli
-				}
-			}
-		}
-	}
-	return sessionbackend.NewRouter(ptr.CurrentHost, backends)
+	return sessionbackend.NewRouter(string(sessionbackend.BackendNative), map[string]sessionbackend.SessionBackend{
+		string(sessionbackend.BackendNative): m.Backend(),
+	}), nil
 }
 
 func (m *Manager) dialHost(ctx context.Context, coord *sessioncoord.DB, hostID string) (*Client, error) {
@@ -408,14 +461,25 @@ func (m *Manager) dialHost(ctx context.Context, coord *sessioncoord.DB, hostID s
 		if _, err := existing.Health(ctx); err == nil {
 			return existing, nil
 		}
-		_ = existing.CloseConn()
-		m.mu.Lock()
-		if m.clients[hostID] == existing {
-			delete(m.clients, hostID)
-		}
+		m.dropClient(hostID, existing)
+	} else {
+		m.mu.Unlock()
+	}
+
+	return m.dialHostFresh(ctx, coord, hostID)
+}
+
+func (m *Manager) clientForHost(ctx context.Context, coord *sessioncoord.DB, hostID string) (*Client, error) {
+	m.mu.Lock()
+	if existing, ok := m.clients[hostID]; ok && existing.isConnected() {
+		m.mu.Unlock()
+		return existing, nil
 	}
 	m.mu.Unlock()
+	return m.dialHostFresh(ctx, coord, hostID)
+}
 
+func (m *Manager) dialHostFresh(ctx context.Context, coord *sessioncoord.DB, hostID string) (*Client, error) {
 	rec, err := coord.Host(hostID)
 	if err != nil {
 		return nil, err
@@ -434,14 +498,26 @@ func (m *Manager) dialHost(ctx context.Context, coord *sessioncoord.DB, hostID s
 	}
 	cli.paneEnv = m.paneEnv
 	m.mu.Lock()
-	if existing := m.clients[hostID]; existing != nil {
+	if existing := m.clients[hostID]; existing != nil && existing.isConnected() {
 		m.mu.Unlock()
 		_ = cli.CloseConn()
 		return existing, nil
 	}
+	if old := m.clients[hostID]; old != nil {
+		_ = old.CloseConn()
+	}
 	m.clients[hostID] = cli
 	m.mu.Unlock()
 	return cli, nil
+}
+
+func (m *Manager) dropClient(hostID string, cli *Client) {
+	_ = cli.CloseConn()
+	m.mu.Lock()
+	if m.clients[hostID] == cli {
+		delete(m.clients, hostID)
+	}
+	m.mu.Unlock()
 }
 
 func (m *Manager) Close() {
@@ -451,6 +527,7 @@ func (m *Manager) Close() {
 		_ = cli.CloseConn()
 		delete(m.clients, id)
 	}
+	clear(m.owners)
 }
 
 // ResolveTerminalBinary finds the bundled host or the configured installation.

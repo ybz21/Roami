@@ -30,7 +30,7 @@ func TestManagerOnDemandSpawnAndRouter(t *testing.T) {
 
 	polluted := map[string]string{
 		"NO_COLOR": "1", "TERM": "dumb", "COLORTERM": "", "CODEX_CI": "1", "FORCE_COLOR": "false", "CLICOLOR": "0",
-		"CODEX_THREAD_ID": "stale", "ROAMI_SESSION": "stale",
+		"CODEX_THREAD_ID": "stale", "ROAMI_SESSION": "stale", "ROAMI_TERM_BIN": "/old/release/roami-term",
 	}
 	for key, value := range polluted {
 		t.Setenv(key, value)
@@ -108,7 +108,7 @@ func awaitPaneText(t *testing.T, ctx context.Context, router *sessionbackend.Rou
 	t.Fatalf("pane capture missing %q; got %q", want, captured)
 }
 
-func TestManagerActivatesChangedBinaryWithoutInterruptingSessions(t *testing.T) {
+func TestManagerReusesHealthyHostAndUpgradesExplicitly(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -119,35 +119,32 @@ func TestManagerActivatesChangedBinaryWithoutInterruptingSessions(t *testing.T) 
 		t.Fatal(err)
 	}
 	defer registry.Close()
-	old := NewManager(root, oldBin, "")
-	defer old.Close()
-	oldClient, previous, err := old.ConnectActive(ctx)
+
+	// Long-lived server manager + router, like roami server.
+	serverMgr := NewManager(root, oldBin, "")
+	defer serverMgr.Close()
+	serverRouter, err := serverMgr.Router(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = syscall.Kill(oldClient.desc.PID, syscall.SIGTERM) })
-	oldRef, err := oldClient.Create(ctx, sessionbackend.CreateSpec{Exe: "/bin/sh", SessionID: "before-upgrade"})
+	oldClient, previous, err := serverMgr.ConnectActive(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer oldClient.Close(ctx, oldRef.SessionID)
+	t.Cleanup(func() { stopFixtureHost(oldClient.desc.PID) })
+
+	oldRef, err := serverRouter.Create(ctx, sessionbackend.CreateSpec{Exe: "/bin/sh", SessionID: "before-upgrade"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	target := sessionbackend.Target{SessionID: oldRef.SessionID, PaneID: oldRef.PaneID}
-	attachment, err := oldClient.Attach(ctx, target, sessionbackend.AttachOpts{})
+	attachment, err := serverRouter.Attach(ctx, target, sessionbackend.AttachOpts{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer attachment.Close()
 
-	alias := filepath.Join(t.TempDir(), "current")
-	if err := os.Symlink(oldBin, alias); err != nil {
-		t.Fatal(err)
-	}
-	aliasManager := NewManager(root, alias, "")
-	defer aliasManager.Close()
-	if _, ptr, err := aliasManager.ConnectActive(ctx); err != nil || ptr != previous {
-		t.Fatalf("equivalent executable changed the pointer: %+v %v", ptr, err)
-	}
-
+	// A different binary path MUST reuse the healthy active host without spawning or switching.
 	newBin := filepath.Join(t.TempDir(), "roami-term")
 	source, err := os.Open(oldBin)
 	if err != nil {
@@ -162,44 +159,57 @@ func TestManagerActivatesChangedBinaryWithoutInterruptingSessions(t *testing.T) 
 	if err := errors.Join(copyErr, copyBin.Close()); err != nil {
 		t.Fatal(err)
 	}
-	// Linux legacy hosts have no executable metadata in their endpoint descriptor.
-	if runtime.GOOS == "linux" {
-		desc := oldClient.desc
-		desc.Executable = nil
-		if err := WriteEndpointDescriptor(filepath.Join(root, "hosts", previous.CurrentHost+".json"), desc); err != nil {
-			t.Fatal(err)
-		}
+
+	cliMgr := NewManager(root, newBin, "")
+	defer cliMgr.Close()
+	if _, ptr, err := cliMgr.ConnectActive(ctx); err != nil || ptr != previous {
+		t.Fatalf("ConnectActive with different binary path switched host unexpectedly: %+v %v", ptr, err)
 	}
-	upgraded := NewManager(root, newBin, "")
-	defer upgraded.Close()
-	if _, ptr, err := upgraded.ConnectExisting(ctx); err != nil || ptr != previous {
-		t.Fatalf("ConnectExisting upgraded the host: %+v %v", ptr, err)
+	if records, err := registry.ListHosts(); err != nil || len(records) != 1 {
+		t.Fatalf("ConnectActive spawned extra host: %v %v", records, err)
 	}
-	router, err := upgraded.Router(ctx)
+
+	// Explicit UpgradeHost starts a new host and moves host_pointer forward without disrupting existing sessions.
+	upgrade, err := cliMgr.UpgradeHost(ctx)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("UpgradeHost failed: %v", err)
 	}
-	newClient, current, err := upgraded.ConnectActive(ctx)
-	if err != nil || current.CurrentHost == previous.CurrentHost || current.Generation != previous.Generation+1 {
-		t.Fatalf("new binary was not activated exactly once: %+v %v", current, err)
+	t.Cleanup(func() { stopFixtureHost(upgrade.PID) })
+	if upgrade.PreviousHost != previous.CurrentHost || upgrade.CurrentHost == previous.CurrentHost || upgrade.Generation != previous.Generation+1 {
+		t.Fatalf("unexpected upgrade result: %+v", upgrade)
 	}
-	t.Cleanup(func() { _ = syscall.Kill(newClient.desc.PID, syscall.SIGTERM) })
 	oldHost, err := registry.Host(previous.CurrentHost)
 	if err != nil || oldHost.State != sessioncoord.HostStateDraining {
-		t.Fatalf("old host %+v: %v", oldHost, err)
+		t.Fatalf("old host = %+v err=%v, want draining", oldHost, err)
 	}
-	newRef, err := router.Create(ctx, sessionbackend.CreateSpec{Exe: "/bin/sh", OperationID: "post-upgrade"})
-	if err != nil || newRef.HostInstanceID != current.CurrentHost {
-		t.Fatalf("new session routed to the wrong host: %+v %v", newRef, err)
+
+	// An old binary calling ConnectActive MUST NOT roll host_pointer backwards.
+	if _, ptr, err := serverMgr.ConnectActive(ctx); err != nil || ptr.CurrentHost != upgrade.CurrentHost || ptr.Generation != upgrade.Generation {
+		t.Fatalf("old binary rolled back host_pointer: %+v %v", ptr, err)
 	}
-	defer router.Close(ctx, newRef.SessionID)
-	if state, err := router.Observe(ctx, oldRef.SessionID); err != nil || state.ProcessID != oldRef.ProcessID || state.PID != oldRef.PID {
+
+	// The pre-existing long-lived serverRouter seamlessly routes both lifecycle (OperationID) and ad-hoc
+	// creates to the upgraded host with zero STALE_GENERATION failures.
+	newRef, err := serverRouter.Create(ctx, sessionbackend.CreateSpec{Exe: "/bin/sh", OperationID: "post-upgrade"})
+	if err != nil || newRef.HostInstanceID != upgrade.CurrentHost {
+		t.Fatalf("lifecycle Create after explicit upgrade = %+v err=%v", newRef, err)
+	}
+	defer serverRouter.Close(ctx, newRef.SessionID)
+
+	adhocRef, err := serverRouter.Create(ctx, sessionbackend.CreateSpec{Exe: "/bin/sh", SessionID: "post-upgrade-shell"})
+	if err != nil || adhocRef.HostInstanceID != upgrade.CurrentHost {
+		t.Fatalf("ad-hoc Create after explicit upgrade = %+v err=%v", adhocRef, err)
+	}
+	defer serverRouter.Close(ctx, adhocRef.SessionID)
+
+	// Existing session on the draining host remains live and attached through serverRouter.
+	if state, err := serverRouter.Observe(ctx, oldRef.SessionID); err != nil || state.ProcessID != oldRef.ProcessID || state.PID != oldRef.PID {
 		t.Fatalf("old session process changed: %+v %v", state, err)
 	}
-	if err := router.WriteInput(ctx, target, 0, []byte("printf 'old-%s\\n' pane-alive\n")); err != nil {
+	if err := serverRouter.WriteInput(ctx, target, 0, []byte("printf 'old-%s\\n' pane-alive\n")); err != nil {
 		t.Fatal(err)
 	}
-	awaitPaneText(t, ctx, router, target, "old-pane-alive")
+	awaitPaneText(t, ctx, serverRouter, target, "old-pane-alive")
 	deadline := time.After(3 * time.Second)
 	var output strings.Builder
 	for !strings.Contains(output.String(), "old-pane-alive") {
@@ -215,12 +225,24 @@ func TestManagerActivatesChangedBinaryWithoutInterruptingSessions(t *testing.T) 
 			t.Fatalf("existing attachment lost post-upgrade output: %q", output.String())
 		}
 	}
-	returned, rollback, err := aliasManager.ConnectActive(ctx)
-	if err != nil || returned.desc.PID != oldClient.desc.PID || rollback.CurrentHost != previous.CurrentHost || rollback.Generation != current.Generation+1 {
-		t.Fatalf("live draining binary was not reactivated: %+v %v", rollback, err)
+
+	// Closing the last session on the draining host causes it to self-retire cleanly without any external reaper.
+	if err := serverRouter.Close(ctx, oldRef.SessionID); err != nil {
+		t.Fatal(err)
 	}
-	if records, err := registry.ListHosts(); err != nil || len(records) != 2 {
-		t.Fatalf("reactivation spawned another host: %v %v", records, err)
+	retireDeadline := time.Now().Add(5 * time.Second)
+	for {
+		host, err := registry.Host(previous.CurrentHost)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if host.State == sessioncoord.HostStateRetired {
+			break
+		}
+		if time.Now().After(retireDeadline) {
+			t.Fatalf("draining host did not self-retire after last session closed: %+v", host)
+		}
+		time.Sleep(25 * time.Millisecond)
 	}
 }
 
@@ -337,7 +359,7 @@ func TestManagerConcurrentConnectionsWaitForSameHost(t *testing.T) {
 	}
 }
 
-func TestManagerRetiresOnlyIdleHostsBeforeReplacement(t *testing.T) {
+func TestManagerDrainingHostWaitsForPendingOperationThenSelfRetires(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -348,83 +370,38 @@ func TestManagerRetiresOnlyIdleHostsBeforeReplacement(t *testing.T) {
 	}
 	defer registry.Close()
 	bin := buildManagerHost(t, ctx)
-	managers := []*Manager{NewManager(root, bin, "")}
-	for range 3 {
-		path := filepath.Join(t.TempDir(), "roami-term")
-		if err := os.Link(bin, path); err != nil {
-			t.Fatal(err)
-		}
-		managers = append(managers, NewManager(root, path, ""))
-	}
-	var pointers []sessioncoord.HostPointer
-	var drainingSession string
-	for i, manager := range managers[:3] {
-		defer manager.Close()
-		cli, ptr, err := manager.ConnectActive(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		pointers = append(pointers, ptr)
-		t.Cleanup(func() { stopFixtureHost(cli.desc.PID) })
-		switch i {
-		case 0:
-			ref, err := cli.Create(ctx, sessionbackend.CreateSpec{Exe: "/bin/sh", Args: []string{"-c", "exit 0"}})
-			if err != nil {
-				t.Fatal(err)
-			}
-			deadline := time.Now().Add(2 * time.Second)
-			for {
-				state, err := cli.Observe(ctx, ref.SessionID)
-				if err == nil && state.Status == sessionbackend.StatusExited {
-					break
-				}
-				if time.Now().After(deadline) {
-					t.Fatalf("fixture session did not exit: %+v %v", state, err)
-				}
-				time.Sleep(10 * time.Millisecond)
-			}
-			if _, _, err := registry.AdmitCreate("pending", "digest", ptr.CurrentHost, ptr.Generation); err != nil {
-				t.Fatal(err)
-			}
-		case 1:
-			ref, err := cli.Create(ctx, sessionbackend.CreateSpec{Exe: "/bin/sh"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			drainingSession = ref.SessionID
-			defer cli.Close(ctx, ref.SessionID)
-		}
-	}
-	last := managers[3]
-	defer last.Close()
-	router, err := last.Router(ctx)
+
+	mgr := NewManager(root, bin, "")
+	defer mgr.Close()
+	firstCli, firstPtr, err := mgr.ConnectActive(ctx)
 	if err != nil {
-		t.Fatalf("router unavailable while both draining hosts were busy: %v", err)
-	}
-	if state, err := router.Observe(ctx, drainingSession); err != nil || state.Status != sessionbackend.StatusAlive {
-		t.Fatalf("existing session on draining host unavailable: %+v %v", state, err)
-	}
-	ref, err := router.Create(ctx, sessionbackend.CreateSpec{Exe: "/bin/sh"})
-	if err != nil || ref.HostInstanceID != pointers[2].CurrentHost {
-		t.Fatalf("create did not use the active host at capacity: %+v %v", ref, err)
-	}
-	if err := router.Close(ctx, ref.SessionID); err != nil {
 		t.Fatal(err)
 	}
-	if records, err := registry.ListHosts(); err != nil || len(records) != 3 {
-		t.Fatalf("capacity check spawned another host: %v %v", records, err)
-	}
-	if err := registry.CompleteOperation("pending", "", "fixture"); err != nil {
+	t.Cleanup(func() { stopFixtureHost(firstCli.desc.PID) })
+
+	// Record a pending create operation on the first host before upgrading.
+	if _, _, err := registry.AdmitCreate("pending-op", "digest", firstPtr.CurrentHost, firstPtr.Generation); err != nil {
 		t.Fatal(err)
 	}
-	cli, ptr, err := last.ConnectActive(ctx)
-	if err != nil || ptr.Generation != pointers[2].Generation+1 {
-		t.Fatalf("replacement did not use the free slot: %+v %v", ptr, err)
+	upgrade, err := mgr.UpgradeHost(ctx)
+	if err != nil {
+		t.Fatalf("UpgradeHost failed: %v", err)
 	}
-	t.Cleanup(func() { stopFixtureHost(cli.desc.PID) })
-	deadline := time.Now().Add(2 * time.Second)
+	t.Cleanup(func() { stopFixtureHost(upgrade.PID) })
+
+	// While pending-op is in flight, the draining host must stay draining.
+	host, err := registry.Host(firstPtr.CurrentHost)
+	if err != nil || host.State != sessioncoord.HostStateDraining {
+		t.Fatalf("host with pending operation changed state prematurely: %+v %v", host, err)
+	}
+
+	// Once pending-op settles, the idle draining host retires itself automatically.
+	if err := registry.CompleteOperation("pending-op", "", "cancelled"); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
 	for {
-		host, err := registry.Host(pointers[0].CurrentHost)
+		host, err := registry.Host(firstPtr.CurrentHost)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -432,12 +409,18 @@ func TestManagerRetiresOnlyIdleHostsBeforeReplacement(t *testing.T) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("idle host remained in %s", host.State)
+			t.Fatalf("idle draining host remained in %s", host.State)
 		}
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(25 * time.Millisecond)
 	}
-	if host, err := registry.Host(pointers[1].CurrentHost); err != nil || host.State != sessioncoord.HostStateDraining || syscall.Kill(host.PID, 0) != nil {
-		t.Fatalf("live draining host was disturbed: %+v %v", host, err)
+
+	// Status reports only the current active host.
+	status, err := mgr.HostStatus(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.CurrentHost != upgrade.CurrentHost || len(status.Hosts) != 1 || !status.Hosts[0].Current || !status.Hosts[0].Reachable {
+		t.Fatalf("HostStatus = %+v", status)
 	}
 }
 

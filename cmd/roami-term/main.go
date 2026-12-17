@@ -121,6 +121,25 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	// Draining hosts retire themselves once all panes have exited and no operations are pending.
+	go func() {
+		ticker := time.NewTicker(2 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-host.IdleNotify():
+			case <-ticker.C:
+			}
+			if retiring, err := host.RetireIfIdle(); err == nil && retiring {
+				log.Printf("roami-term (%s): drained and retiring", id)
+				cancel()
+				return
+			}
+		}
+	}()
+
 	sigCh := make(chan os.Signal, 2)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 	go func() {

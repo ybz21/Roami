@@ -106,7 +106,7 @@ func (a App) Run(args []string) error {
 		}
 		return session.List(a.meta(), nil, out)
 	case "new", "fork", "a", "attach", "d", "detach", "kill", "rename", "processes", "process-stop", "pause", "resume", "reclaim", "compact", "resolve", "send", "keys",
-		"window", "pane", "nw", "lw", "kw", "sp", "split", "kp", "capture":
+		"window", "pane", "host", "nw", "lw", "kw", "sp", "split", "kp", "capture":
 		return fmt.Errorf("session %s requires the native terminal host (roami-term)", cmd)
 	case "children":
 		return session.Children(a.meta(), rest, out)
@@ -243,7 +243,7 @@ func sessionCommand(command string) bool {
 	switch command {
 	case "__autoconfirm", "_plugin-host", "help", "-h", "--help", "-i", "--interactive", "completion", "-v", "--version",
 		"ls", "new", "fork", "children", "parent", "a", "attach", "d", "detach", "kill", "rename", "processes", "process-stop", "pause", "resume", "reclaim", "compact", "memory-status", "memory-setup-script", "resolve", "send", "keys",
-		"window", "pane", "nw", "lw", "kw", "sp", "split", "kp", "capture", "status", "env", "info", "swarm", "db", "plugin":
+		"window", "pane", "host", "nw", "lw", "kw", "sp", "split", "kp", "capture", "status", "env", "info", "swarm", "db", "plugin":
 		return true
 	}
 	return false

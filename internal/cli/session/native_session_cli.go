@@ -35,7 +35,7 @@ func maybeRunNativeSessionCLI(args []string) (bool, int) {
 	}
 	cmd, rest := args[0], args[1:]
 	switch cmd {
-	case "new", "fork", "resolve", "ls", "a", "attach", "window", "pane", "sp", "split", "kp", "nw", "lw", "kw", "capture", "send", "keys", "rename", "kill", "processes", "process-stop", "pause", "resume", "reclaim", "compact":
+	case "new", "fork", "resolve", "ls", "a", "attach", "window", "pane", "host", "sp", "split", "kp", "nw", "lw", "kw", "capture", "send", "keys", "rename", "kill", "processes", "process-stop", "pause", "resume", "reclaim", "compact":
 	default:
 		return false, 0
 	}
@@ -47,7 +47,7 @@ func maybeRunNativeSessionCLI(args []string) (bool, int) {
 
 func isHelpInvocation(cmd string, rest []string) bool {
 	if len(rest) == 0 {
-		return cmd == "window" || cmd == "pane"
+		return cmd == "window" || cmd == "pane" || cmd == "host"
 	}
 	// Preserve literal payloads for `send <session> --help` and legacy `sp -h` (horizontal split).
 	if cmd == "send" && len(rest) >= 2 {
@@ -138,6 +138,10 @@ func dispatchNativeSessionCLI(cmd string, args []string, in io.Reader, out, errO
 	termBin := sessionipc.ResolveTerminalBinary(selfBin)
 	mgr := sessionipc.NewManager(paths.Data, termBin, config.ResolvePath(), memguard.EnvMax, memguard.EnvHigh, memguard.EnvSwap)
 	defer mgr.Close()
+
+	if cmd == "host" {
+		return nativeCLIHost(mgr, rest, out, errOut)
+	}
 
 	connCtx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	var cli *sessionbackend.Router

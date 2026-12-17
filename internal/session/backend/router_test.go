@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"testing"
-	"time"
 )
 
 type stubBackend struct {
@@ -113,56 +112,41 @@ func TestRouterMultiHostAndPartialHostFailure(t *testing.T) {
 	}
 }
 
-func TestDeferredConnectionBackoffAndCancelableWait(t *testing.T) {
-	started, release := make(chan struct{}), make(chan struct{})
-	unavailable := errors.New("terminal not ready")
-	attempts := 0
-	r := NewDeferredRouter(func(context.Context) (*Router, error) {
-		attempts++
-		if attempts == 1 {
-			close(started)
-			<-release
-			return nil, unavailable
-		}
-		return NewRouter("native", map[string]SessionBackend{"native": &stubBackend{kind: BackendNative}}), nil
+type strictStubBackend struct {
+	*stubBackend
+	failStrict bool
+}
+
+func (s *strictStubBackend) ListStrict(ctx context.Context) ([]SessionSummary, error) {
+	if s.failStrict {
+		return nil, errors.New("partial native host snapshot")
+	}
+	return s.List(ctx)
+}
+
+func TestRouterForwardsListStrictToNestedBackend(t *testing.T) {
+	ctx := context.Background()
+	native := &strictStubBackend{
+		stubBackend: &stubBackend{kind: BackendNative, sessions: map[string]string{"nat-1": "demo"}},
+		failStrict:  true,
+	}
+	api := &stubBackend{kind: BackendAgentAPI, sessions: map[string]string{"api-1": "agent"}}
+	router := NewRouter(string(BackendNative), map[string]SessionBackend{
+		string(BackendNative):   native,
+		string(BackendAgentAPI): api,
 	})
-	first := make(chan error, 1)
-	go func() {
-		_, err := r.List(context.Background())
-		first <- err
-	}()
-	<-started
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
-	defer cancel()
-	waiter := make(chan error, 1)
-	go func() {
-		_, err := r.List(ctx)
-		waiter <- err
-	}()
-	select {
-	case err := <-waiter:
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Errorf("queued request: %v", err)
-		}
-	case <-time.After(time.Second):
-		t.Error("queued request waited for host startup after cancellation")
+
+	if rows, err := router.List(ctx); err != nil || len(rows) != 2 {
+		t.Fatalf("List = %+v err=%v", rows, err)
 	}
-	close(release)
-	if err := <-first; !errors.Is(err, unavailable) {
-		t.Fatalf("startup result: %v", err)
+	if _, err := router.ListStrict(ctx); err == nil {
+		t.Fatal("ListStrict ignored nested backend strict failure")
 	}
-	for i := 0; i < 3; i++ {
-		if _, err := r.List(context.Background()); !errors.Is(err, unavailable) {
-			t.Fatalf("cached connection failure: %v", err)
-		}
+	if _, err := router.ListByKind(ctx, BackendNative); err == nil {
+		t.Fatal("ListByKind(native) ignored nested backend strict failure")
 	}
-	if attempts != 1 {
-		t.Fatalf("attempted %d connections during cooldown", attempts)
-	}
-	r.mu.Lock()
-	r.retryConnectAt = time.Time{}
-	r.mu.Unlock()
-	if _, err := r.List(context.Background()); err != nil || attempts != 2 {
-		t.Fatalf("retry after cooldown: attempts=%d err=%v", attempts, err)
+	native.failStrict = false
+	if rows, err := router.ListByKind(ctx, BackendNative); err != nil || len(rows) != 1 || rows[0].ID != "nat-1" {
+		t.Fatalf("ListByKind(native) = %+v err=%v", rows, err)
 	}
 }
