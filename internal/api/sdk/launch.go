@@ -12,6 +12,7 @@ import (
 	"github.com/ybz21/Roami/internal/agent"
 	agentlifecycle "github.com/ybz21/Roami/internal/agent/lifecycle"
 	"github.com/ybz21/Roami/internal/agent/mcode"
+	agentproviders "github.com/ybz21/Roami/internal/agent/providers"
 	"github.com/ybz21/Roami/internal/sdk"
 	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 )
@@ -24,6 +25,7 @@ type preparedNativeLaunch struct {
 	binary        string
 	lifecycleArgs []string
 	scopedEnv     map[string]string
+	resolvedModel string
 }
 
 func normalizeAgentKind(kind string) string {
@@ -111,6 +113,11 @@ func (h *Handler) prepareNativeLaunch(ctx context.Context, kind, model, workdir 
 		plan.scopedEnv = scopedEnv
 	}
 	plan.lifecycleArgs = args
+	if normalizeAgentKind(a.Kind()) == "mcode" && absDataDir != "" {
+		if resolved, syncErr := agentproviders.NewStore(absDataDir).EnsureMCodeGatewayLaunchConfig(ctx, model); syncErr == nil && resolved != "" {
+			plan.resolvedModel = resolved
+		}
+	}
 	return plan, nil
 }
 
@@ -205,6 +212,9 @@ func buildNativeLaunchSpec(plan *preparedNativeLaunch, model string, overlay *sd
 		if resolved, err := exec.LookPath(exe); err == nil && resolved != "" {
 			exe = resolved
 		}
+	}
+	if plan.resolvedModel != "" {
+		model = plan.resolvedModel
 	}
 	args := plan.agent.InteractiveArgs(agent.StartOpts{Model: model})
 	args = append(args, plan.lifecycleArgs...)

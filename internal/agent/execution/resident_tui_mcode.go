@@ -12,6 +12,7 @@ import (
 	"github.com/ybz21/Roami/internal/agent/execution/journal"
 	"github.com/ybz21/Roami/internal/agent/execution/process"
 	agentlifecycle "github.com/ybz21/Roami/internal/agent/lifecycle"
+	agentproviders "github.com/ybz21/Roami/internal/agent/providers"
 
 	"github.com/ybz21/Roami/internal/agent/execution/record"
 	"github.com/ybz21/Roami/internal/agent/mcode"
@@ -50,6 +51,15 @@ func (a mcodeResidentTUIAdapter) PrepareInteractive(rt runtime.Runtime, ac spawn
 	if !prepared.HasLifecycleHooks() {
 		return prepared, false, fmt.Errorf("MCODE_LIFECYCLE_CONFIG_MISSING")
 	}
+	if rt.DataDir != "" {
+		ctx := rt.Context
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		if resolved, syncErr := agentproviders.NewStore(rt.DataDir).EnsureMCodeGatewayLaunchConfig(ctx, prepared.Model); syncErr == nil && resolved != "" {
+			prepared.Model = resolved
+		}
+	}
 	err = prepared.ValidateInteractiveLaunch()
 	return prepared, err == nil, err
 }
@@ -66,6 +76,12 @@ func validMCodeModelFlag(model string) bool {
 }
 
 func (mcodeResidentTUIAdapter) NativeModelID(ctx context.Context, s Service, model string) string {
+	published := s.resolveGatewayPublishedModelID(ctx, model)
+	if s.Runtime.DataDir != "" {
+		if resolved, err := agentproviders.NewStore(s.Runtime.DataDir).EnsureMCodeGatewayLaunchConfig(ctx, published); err == nil && resolved != "" {
+			return resolved
+		}
+	}
 	return s.resolveProviderGatewayModel(ctx, "mcode", model)
 }
 
