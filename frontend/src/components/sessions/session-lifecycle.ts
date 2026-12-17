@@ -147,7 +147,7 @@ export function lifecycleHandedOff(op?: LifecycleOperation): boolean {
 }
 
 export function blockingLifecycle(ops: LifecycleOperation[], name: string) {
-  const op = ops.find(op => op.resourceId === name)
+  const op = ops.find(op => op.resourceId === name && !(op.kind === 'close' && op.state === 'cancelled'))
   return op && (op.kind === 'close' || op.state !== 'succeeded') ? op : undefined
 }
 

@@ -257,6 +257,7 @@ const NativeSplitWorkspace = forwardRef<NativeSplitWorkspaceHandle, NativeSplitW
             const effectiveWin: WindowLayout = isCurrent
               ? { ...win, activePaneId: currentPaneId || win.activePaneId }
               : win
+            const isWindowVisible = isCurrent && active
             return (
               <div
                 key={win.id}
@@ -264,8 +265,10 @@ const NativeSplitWorkspace = forwardRef<NativeSplitWorkspaceHandle, NativeSplitW
                 style={{
                   position: 'absolute',
                   inset: 0,
-                  visibility: isCurrent ? 'visible' : 'hidden',
-                  pointerEvents: isCurrent ? 'auto' : 'none',
+                  // Inherit visibility/pointer-events instead of forcing visible/auto so an inactive
+                  // TerminalPane tab's visibility:hidden cannot be overridden by a child window.
+                  visibility: isWindowVisible ? 'inherit' : 'hidden',
+                  pointerEvents: isWindowVisible ? 'inherit' : 'none',
                   zIndex: isCurrent ? 1 : 0,
                 }}
               >

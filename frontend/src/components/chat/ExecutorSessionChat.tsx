@@ -50,7 +50,7 @@ export default function ExecutorSessionChat({ sessionId, sessionIdentity, execut
   return <div className="executor-session-chat">
     {actionsContainer === undefined ? actions : actionsContainer && createPortal(actions, actionsContainer)}
     <div className="executor-session-view">
-      {(terminalOpened || !canRenderChat) && <div className="executor-session-terminal" style={{ visibility: showChat ? 'hidden' : 'visible', pointerEvents: showChat ? 'none' : 'auto' }} aria-hidden={showChat}>
+      {(terminalOpened || !canRenderChat) && <div className="executor-session-terminal" style={{ visibility: showChat ? 'hidden' : 'inherit', pointerEvents: showChat ? 'none' : 'inherit' }} aria-hidden={showChat}>
         <Term name={sessionId} fontSize={Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--fs-sm'))} active={!showChat} restore={false} />
       </div>}
       {showChat && (executor === 'antigravity' && antigravityIdentity

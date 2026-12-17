@@ -9,6 +9,7 @@ import TerminalPane from './TerminalPane'
 
 const mocks = vi.hoisted(() => ({
   api: vi.fn(),
+  lifecycleOps: [] as any[],
   layout: { size: 'large' as 'large' | 'compact', pointer: 'fine' as 'fine' | 'coarse', phone: false, desktop: true, coarse: false, keyboard: 0 },
   termMounts: [] as Array<{ name: string; paneId?: string }>,
   termUnmounts: [] as Array<{ name: string; paneId?: string }>,
@@ -24,7 +25,10 @@ vi.mock('../../layout', () => ({ useLayout: () => mocks.layout }))
 vi.mock('../../preferences', () => ({ usePreferences: () => [{ workspace: {}, quickCommands: [] }], savePreferences: vi.fn(), saveWorkspace: vi.fn() }))
 vi.mock('../../agent-registry', () => ({ useRegisteredAgents: () => [], agentDefinition: () => undefined }))
 vi.mock('../cluster/node-url', () => ({ currentNodeId: () => null, useCurrentNodeId: () => null }))
-vi.mock('../sessions/session-lifecycle', () => ({ useSessionLifecycle: () => ({ value: [] }), blockingLifecycle: () => undefined, lifecycleStartupPrompt: () => undefined }))
+vi.mock('../sessions/session-lifecycle', async importOriginal => ({
+  ...(await importOriginal<typeof import('../sessions/session-lifecycle')>()),
+  useSessionLifecycle: () => ({ value: mocks.lifecycleOps }),
+}))
 vi.mock('../sessions/SessionLifecyclePanel', () => ({ PendingSessionLifecycle: () => null, SessionInitialTaskBanner: () => null, SessionLifecycleDraftNotice: () => null }))
 vi.mock('../sessions/SessionReviewStatus', () => ({ default: () => null }))
 vi.mock('../sessions/SessionMemoryControl', () => ({ SessionMemoryBanner: () => null }))
@@ -121,6 +125,7 @@ beforeEach(() => {
   localStorage.setItem('ttmux-locale', 'zh-CN')
   mocks.termMounts = []
   mocks.termUnmounts = []
+  mocks.lifecycleOps = []
   mocks.layout = { size: 'large', pointer: 'fine', phone: false, desktop: true, coarse: false, keyboard: 0 }
   mocks.api.mockImplementation((_method: string, path: string) => {
     if (path === '/sessions/tab-a/windows') return Promise.resolve(layoutFor('p-a'))
@@ -191,5 +196,38 @@ describe('TerminalPane tab preloading and banner isolation', () => {
     expect(queryByTestId('term-tab-a-p-a')).toBeNull()
     expect(getByTestId('term-tab-b-p-b')).toBeTruthy()
     expect(getByTestId('term-tab-c-p-c')).toBeTruthy()
+  })
+
+  it('mounts a live session after a cancelled close and keeps hidden sibling tab windows hidden', async () => {
+    mocks.lifecycleOps = [
+      {
+        operationId: 'close-cancelled',
+        resourceId: 'tab-b',
+        requestKey: 'k1',
+        kind: 'close',
+        intent: { name: 'review' },
+        state: 'cancelled',
+        stage: 'inspect',
+        revision: 2,
+        cancelRequested: false,
+        receipts: {},
+        acceptedAt: 1,
+        updatedAt: 2,
+      },
+    ]
+
+    const { getByTestId } = render(paneEl({ terms: ['tab-a', 'tab-b'], active: 'tab-b' }))
+
+    await waitFor(() => {
+      expect(getByTestId('term-tab-a-p-a')).toBeTruthy()
+      expect(getByTestId('term-tab-b-p-b')).toBeTruthy()
+    })
+
+    const hiddenWindow = getByTestId('term-tab-a-p-a').closest('[data-window-id]') as HTMLElement
+    const activeWindow = getByTestId('term-tab-b-p-b').closest('[data-window-id]') as HTMLElement
+    expect(hiddenWindow.style.visibility).toBe('hidden')
+    expect(hiddenWindow.style.pointerEvents).toBe('none')
+    expect(activeWindow.style.visibility).toBe('inherit')
+    expect(activeWindow.style.pointerEvents).toBe('inherit')
   })
 })

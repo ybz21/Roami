@@ -1309,8 +1309,9 @@ export default function TerminalPane(props: {
           // 单会话通知条放在各会话独立 flex 列内，避免切换不同会话时改变兄弟终端高度触发 SIGWINCH。
           return <div key={termName} aria-hidden={!isVisibleTab} style={{
             position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column',
-            visibility: isVisibleTab ? 'visible' : 'hidden',
-            pointerEvents: isVisibleTab ? 'auto' : 'none',
+            background: 'var(--bg-term)',
+            visibility: isVisibleTab ? 'inherit' : 'hidden',
+            pointerEvents: isVisibleTab ? 'inherit' : 'none',
             zIndex: isVisibleTab ? 1 : 0,
           }}>
             {!curFile && (
