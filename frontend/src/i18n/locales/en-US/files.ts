@@ -114,7 +114,7 @@ export default {
   'file.invalidUploadTarget': 'Invalid upload destination',
   'file.folderUploadFailed': 'Folder upload failed',
   'file.open': 'Open',
-  'file.pathPlaceholder': 'Enter /absolute/path or ./../relative/path',
+  'file.pathPlaceholder': 'Enter /absolute, ~/home, or ./../relative path',
   'file.pathHint': 'Press Enter to open · current folder entries are suggested',
   'file.insertPath': 'Insert path',
   'file.emptyDirectory': 'Empty folder',

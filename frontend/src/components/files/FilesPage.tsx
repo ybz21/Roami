@@ -1,5 +1,7 @@
 import { usePageEffect } from '../../page-activity'
 import { FileWorkspaceStateProvider, useFileWorkspaceState } from './file-workspace-state'
+import { filesPageMemoryKey } from './files-page-memory'
+import { useCurrentNodeId } from '../cluster/node-url'
 import FileBrowser from './FileBrowser'
 import FileWorkspace from './FileWorkspace'
 import MobileSubPage from '../MobileSubPage'
@@ -18,7 +20,8 @@ import { sessionCreateError } from '../sessions/native-session-create'
 import { App as AntApp } from 'antd'
 
 export default function FilesPage({ openTerm }: { openTerm: (name: string) => void }) {
-  return <FileWorkspaceStateProvider><FilesPageContent openTerm={openTerm} /></FileWorkspaceStateProvider>
+  const nodeId = useCurrentNodeId()
+  return <FileWorkspaceStateProvider persistKey={filesPageMemoryKey(nodeId)}><FilesPageContent openTerm={openTerm} /></FileWorkspaceStateProvider>
 }
 
 function FilesPageContent({ openTerm }: { openTerm: (name: string) => void }) {

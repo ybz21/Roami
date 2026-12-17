@@ -52,7 +52,7 @@ func Files(c *gin.Context) {
 		home, _ := os.UserHomeDir()
 		p = home
 	}
-	p = filepath.Clean(p)
+	p = resolveHomePath(p)
 
 	type readResult struct {
 		entries []os.DirEntry
@@ -98,7 +98,7 @@ const fileReadCap = 512 * 1024
 
 // File GET /file?path=<file> —— 读取文件内容（限大小；含 NUL 的二进制不返回正文）。
 func File(c *gin.Context) {
-	p := filepath.Clean(c.Query("path"))
+	p := resolveHomePath(c.Query("path"))
 	if p == "" || !filepath.IsAbs(p) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_PATH"}})
 		return
@@ -142,7 +142,7 @@ func FileSave(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_FORM", "message": err.Error()}})
 		return
 	}
-	p := filepath.Clean(req.Path)
+	p := resolveHomePath(req.Path)
 	rt := runtime.New()
 	rt.Context = c.Request.Context()
 	unlock, leaseErr := rt.WorkspaceLease(filepath.Dir(p))
@@ -175,7 +175,7 @@ func FileSave(c *gin.Context) {
 // FileSearch GET /file/search?dir=<dir>&q=<query> —— 从 dir 递归按文件名模糊(子串,忽略大小写)搜文件。
 // 有界：跳过 .git/node_modules，限制访问条目与返回条数，避免大目录卡死。
 func FileSearch(c *gin.Context) {
-	dir := filepath.Clean(c.Query("dir"))
+	dir := resolveHomePath(c.Query("dir"))
 	q := strings.TrimSpace(c.Query("q"))
 	if dir == "" || !filepath.IsAbs(dir) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_PATH"}})
@@ -253,7 +253,7 @@ func globToRegex(g string) string {
 
 // FileRaw GET /file/raw?path=<file> —— 原样返回文件字节（图片等内联预览用，Content-Type 按扩展名嗅探）。
 func FileRaw(c *gin.Context) {
-	p := filepath.Clean(c.Query("path"))
+	p := resolveHomePath(c.Query("path"))
 	if p == "" || !filepath.IsAbs(p) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_PATH"}})
 		return
@@ -278,16 +278,20 @@ func FilePath(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_PATH"}})
 		return
 	}
-	// A single separator commonly stands for the filesystem root; relative links fall back to cwd.
-	absolute := filepath.Clean("/" + p)
-	if _, err := os.Stat(absolute); !os.IsNotExist(err) {
-		p = absolute
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		p = resolveHomePath(p)
 	} else {
-		var err error
-		p, err = filepath.Abs(p)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_PATH"}})
-			return
+		// A single separator commonly stands for the filesystem root; relative links fall back to cwd.
+		absolute := filepath.Clean("/" + p)
+		if _, err := os.Stat(absolute); !os.IsNotExist(err) {
+			p = absolute
+		} else {
+			var err error
+			p, err = filepath.Abs(p)
+			if err != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_PATH"}})
+				return
+			}
 		}
 	}
 	c.Params = append(c.Params, gin.Param{Key: "path", Value: p})
@@ -337,7 +341,7 @@ var officePreviewExt = map[string]bool{
 
 // FilePreview GET /file/preview?path=<office-file> —— 使用本机 LibreOffice/soffice 转成 PDF 后内嵌预览。
 func FilePreview(c *gin.Context) {
-	p := filepath.Clean(c.Query("path"))
+	p := resolveHomePath(c.Query("path"))
 	if p == "" || !filepath.IsAbs(p) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_PATH"}})
 		return
@@ -405,7 +409,7 @@ var ErrBadPath = errors.New("bad download path")
 // 与 FileDownload 原有内联校验逐字节一致：路径空/非绝对 → ErrBadPath；Stat 失败 → 原始错误。
 // HTTP 下载与 P2P serveFile 共用同一函数，保证两处权限完全一致（评审点4）。
 func ValidateDownloadPath(raw string) (string, error) {
-	p := filepath.Clean(raw)
+	p := resolveHomePath(raw)
 	if p == "" || !filepath.IsAbs(p) {
 		return "", ErrBadPath
 	}
@@ -453,7 +457,7 @@ func asciiFilename(s string) string {
 
 // FileStat GET /file/stat?path=<file-or-dir> —— 判断路径是否存在以及返回基础元数据。
 func FileStat(c *gin.Context) {
-	p := filepath.Clean(c.Query("path"))
+	p := resolveHomePath(c.Query("path"))
 	if p == "" || !filepath.IsAbs(p) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_PATH"}})
 		return
@@ -489,7 +493,7 @@ func FileRename(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_FORM", "message": err.Error()}})
 		return
 	}
-	src := filepath.Clean(req.Path)
+	src := resolveHomePath(req.Path)
 	if src == "" || !filepath.IsAbs(src) || src == string(filepath.Separator) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_PATH"}})
 		return
@@ -529,8 +533,8 @@ func FileCopy(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_FORM", "message": err.Error()}})
 		return
 	}
-	src := filepath.Clean(req.Path)
-	target := filepath.Clean(req.Target)
+	src := resolveHomePath(req.Path)
+	target := resolveHomePath(req.Target)
 	if src == "" || target == "" || !filepath.IsAbs(src) || !filepath.IsAbs(target) || src == string(filepath.Separator) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_PATH"}})
 		return
@@ -588,8 +592,8 @@ func FileMove(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_FORM", "message": err.Error()}})
 		return
 	}
-	src := filepath.Clean(req.Path)
-	target := filepath.Clean(req.Target)
+	src := resolveHomePath(req.Path)
+	target := resolveHomePath(req.Target)
 	if src == "" || target == "" || !filepath.IsAbs(src) || !filepath.IsAbs(target) || src == string(filepath.Separator) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_PATH"}})
 		return
@@ -682,7 +686,7 @@ func FileTouch(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_FORM", "message": err.Error()}})
 		return
 	}
-	dir := filepath.Clean(req.Dir)
+	dir := resolveHomePath(req.Dir)
 	if dir == "" || !filepath.IsAbs(dir) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_PATH"}})
 		return
@@ -781,7 +785,7 @@ func FileDownload(c *gin.Context) {
 
 // FileDelete DELETE /file?path=<path>[&recursive=1] —— 删除文件或目录；非空目录需 recursive=1。
 func FileDelete(c *gin.Context) {
-	p := filepath.Clean(c.Query("path"))
+	p := resolveHomePath(c.Query("path"))
 	if p == "" || !filepath.IsAbs(p) || p == string(filepath.Separator) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_PATH"}})
 		return
@@ -848,7 +852,7 @@ func FileMkdir(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_FORM", "message": err.Error()}})
 		return
 	}
-	dir := filepath.Clean(req.Dir)
+	dir := resolveHomePath(req.Dir)
 	if dir == "" || !filepath.IsAbs(dir) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_PATH"}})
 		return
@@ -955,7 +959,7 @@ func uniquePath(p string) string {
 // Upload POST /upload —— multipart 上传文件到指定目录(dir)。
 // form: dir=<绝对目录> + 一个或多个 files=<文件>。返回保存后的绝对路径。
 func Upload(c *gin.Context) {
-	dir := filepath.Clean(c.PostForm("dir"))
+	dir := resolveHomePath(c.PostForm("dir"))
 	if dir == "" || !filepath.IsAbs(dir) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_PATH"}})
 		return
