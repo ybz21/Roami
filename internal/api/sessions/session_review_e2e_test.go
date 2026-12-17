@@ -51,6 +51,59 @@ func TestReviewCodexLaunchKeepsToolsInPane(t *testing.T) {
 	}
 }
 
+func TestReviewerCodexLaunchDisablesSleepTool(t *testing.T) {
+	binary := filepath.Join(t.TempDir(), "codex")
+	script := "#!/bin/sh\nif [ \"$1\" = \"--help\" ]; then\n  printf '%s\\n' --no-daemon\n  exit 0\nfi\nif [ \"$1\" = \"features\" ] && [ \"$2\" = \"list\" ]; then\n  printf '%s\\n' 'sleep_tool stable true'\n  exit 0\nfi\nexit 1\n"
+	if err := os.WriteFile(binary, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	command := shellQuote(binary) + " -m fixture"
+	got := reviewerAgentCommand(context.Background(), "codex", command)
+	want := command + " --no-daemon --disable sleep_tool"
+	if got != want {
+		t.Fatalf("reviewer command: got %q want %q", got, want)
+	}
+	if again := reviewerAgentCommand(context.Background(), "codex", got); again != want {
+		t.Fatalf("reviewer command not idempotent: got %q want %q", again, want)
+	}
+	withNoDaemon := command + " --no-daemon"
+	if got := reviewerAgentCommand(context.Background(), "codex", withNoDaemon); got != want {
+		t.Fatalf("existing --no-daemon should still disable sleep_tool: got %q want %q", got, want)
+	}
+	for _, explicit := range []string{
+		command + " --no-daemon --enable sleep_tool",
+		command + " --no-daemon --disable=sleep_tool",
+		command + " --no-daemon -c features.sleep_tool=false",
+	} {
+		if got := reviewerAgentCommand(context.Background(), "codex", explicit); got != explicit {
+			t.Fatalf("explicit sleep_tool override was modified: got %q want %q", got, explicit)
+		}
+	}
+	if got := reviewerAgentCommand(context.Background(), "claude", command); got != command {
+		t.Fatalf("non-codex reviewer was modified: %q", got)
+	}
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\nif [ \"$1\" = \"--help\" ]; then printf '%s\\n' --no-daemon; fi\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if got := reviewerAgentCommand(context.Background(), "codex", command); got != command+" --no-daemon" {
+		t.Fatalf("older codex without sleep_tool should only get --no-daemon: %q", got)
+	}
+}
+
+func TestReviewerPromptRequiresImmediateIdleTurn(t *testing.T) {
+	prompt := reviewerPromptForPair("2026-1217-1605-gqyo", "Check peer review")
+	for _, want := range []string{
+		reviewReadyLine,
+		"end your turn immediately",
+		"sleep or wait tools",
+		"while your session is idle",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("reviewer prompt missing %q:\n%s", want, prompt)
+		}
+	}
+}
+
 func TestSessionReviewHarness(t *testing.T) {
 	mode := os.Getenv("ROAMI_REVIEW_FIXTURE_MODE")
 	if mode == "" {

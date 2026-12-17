@@ -21,6 +21,13 @@ func TestMain(m *testing.M) {
 		switch os.Args[1] {
 		case "--help":
 			fmt.Println("Codex fixture --no-daemon --settings")
+		case "features":
+			if len(os.Args) > 2 && os.Args[2] == "list" {
+				fmt.Println("sleep_tool                               stable             true")
+				fmt.Println("apply_patch_freeform                     removed            false")
+			} else {
+				os.Exit(1)
+			}
 		case "app-server":
 			decoder, encoder := json.NewDecoder(os.Stdin), json.NewEncoder(os.Stdout)
 			for {
@@ -199,4 +206,22 @@ func TestInstalledCodexReadOnlyConfigurationContract(t *testing.T) {
 		t.Fatalf("installed CLI rejected scoped configuration: %v", err)
 	}
 
+}
+
+func TestCodexSupportsFeature(t *testing.T) {
+	t.Setenv("ROAMI_LIFECYCLE_FIXTURE", "1")
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if !CodexSupportsFeature(ctx, binary, "sleep_tool") {
+		t.Fatal("expected active sleep_tool feature to be detected")
+	}
+	if CodexSupportsFeature(ctx, binary, "apply_patch_freeform") {
+		t.Fatal("removed feature should not be treated as supported")
+	}
+	if CodexSupportsFeature(ctx, binary, "unknown_feature") || CodexSupportsFeature(ctx, binary, "") {
+		t.Fatal("unknown or empty feature should not be reported as supported")
+	}
 }

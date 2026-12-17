@@ -129,6 +129,27 @@ func CodexSupportsLocalLaunch(ctx context.Context, binary string) bool {
 	return help.Run() == nil && bytes.Contains(output.data, []byte("--no-daemon"))
 }
 
+func CodexSupportsFeature(ctx context.Context, binary, feature string) bool {
+	if feature == "" {
+		return false
+	}
+	output := &boundedOutput{limit: 256_000}
+	cmd := exec.CommandContext(ctx, binary, "features", "list")
+	cmd.Stdout = output
+	cmd.Stderr = io.Discard
+	cmd.WaitDelay = time.Second
+	if cmd.Run() != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(output.data), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) >= 2 && fields[0] == feature && fields[1] != "removed" {
+			return true
+		}
+	}
+	return false
+}
+
 type boundedOutput struct {
 	data  []byte
 	limit int
