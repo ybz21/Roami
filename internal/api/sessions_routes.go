@@ -56,6 +56,7 @@ func (a *API) StartSessionLifecycle(ctx context.Context) func() {
 	return a.sessionsRoutes().StartSessionLifecycle(ctx)
 }
 func (a *API) SyncLoop()                            { a.sessionsRoutes().SyncLoop() }
+func (a *API) WorktreeCheckMerged(c *gin.Context)   { a.sessionsRoutes().WorktreeCheckMerged(c) }
 func (a *API) WorktreeCleanupMerged(c *gin.Context) { a.sessionsRoutes().WorktreeCleanupMerged(c) }
 func (a *API) WorktreeCreate(c *gin.Context)        { a.sessionsRoutes().WorktreeCreate(c) }
 func (a *API) WorktreeDiff(c *gin.Context)          { a.sessionsRoutes().WorktreeDiff(c) }

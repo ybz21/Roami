@@ -6,12 +6,31 @@ import (
 	"strings"
 )
 
+// Process-wide limit shared across all Service instances so heavy history scans never stack.
+var heavyMergeSlots = make(chan struct{}, 1)
+
+func acquireHeavyMergeSlot(ctx context.Context) (func(), error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	select {
+	case heavyMergeSlots <- struct{}{}:
+		return func() { <-heavyMergeSlots }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
 // Multi-commit squashes preserve the combined patch, not each original commit's patch-id.
 func detectCombinedSquash(ctx context.Context, w *Worktree, target string) (string, bool) {
-	if w.CommittedAhead < 2 || w.AheadUnique == 0 {
+	if w.CommittedAhead < 2 || w.Behind == 0 || w.AheadUnique == 0 {
 		return "", false
 	}
-	base, err := git(ctx, w.Path, "merge-base", "HEAD", target)
+	headRef := w.Head
+	if headRef == "" {
+		headRef = "HEAD"
+	}
+	base, err := git(ctx, w.Path, "merge-base", headRef, target)
 	if err != nil || strings.Contains(base, "\n") {
 		return "", false
 	}
@@ -20,7 +39,7 @@ func detectCombinedSquash(ctx context.Context, w *Worktree, target string) (stri
 		"--full-index", "--binary", "--src-prefix=a/", "--dst-prefix=b/",
 		"--diff-algorithm=myers", "--unified=3", "--inter-hunk-context=0",
 	}
-	combined, err := patchIDs(ctx, w.Path, append(append([]string{"diff"}, options...), base, "HEAD", "--")...)
+	combined, err := patchIDs(ctx, w.Path, append(append([]string{"diff"}, options...), base, headRef, "--")...)
 	if err != nil || len(combined) != 1 {
 		return "", false
 	}

@@ -394,6 +394,31 @@ func (s *Service) remove(ctx context.Context, req RemoveReq, merged *Worktree) e
 	if path == repo.Root {
 		return errf("MAIN_WORKTREE", "refusing to remove the main worktree")
 	}
+	// Run heavy merge verification outside the repository lock against pinned commit OIDs,
+	// then re-verify checkout, target OID, dirtiness, and session occupancy under the lock.
+	var pre Worktree
+	var preTarget, preTargetOID string
+	if merged != nil {
+		var preErr error
+		pre, preErr = s.LifecycleDetails(ctx, path)
+		if preErr != nil {
+			return preErr
+		}
+		readWorktreeConfig(ctx, &pre)
+		if pre.IdentityUnavailable {
+			return errf("GIT_ERROR", "cannot verify worktree metadata")
+		}
+		if pre.External || pre.Head != merged.Head || pre.Branch != merged.Branch {
+			return errf("WORKTREE_CHANGED", "worktree changed after confirmation")
+		}
+		preTarget, preTargetOID, preErr = s.enrichWorktreeFull(ctx, &pre, remoteState{})
+		if preErr != nil {
+			return preErr
+		}
+		if pre.MergedInto == "" {
+			return errf("WORKTREE_NOT_MERGED", "worktree is no longer merged")
+		}
+	}
 	unlock, err := s.lock(ctx, repo)
 	if err != nil {
 		return err
@@ -405,13 +430,28 @@ func (s *Service) remove(ctx context.Context, req RemoveReq, merged *Worktree) e
 		if err != nil {
 			return err
 		}
+		readWorktreeConfig(ctx, &current)
+		if current.IdentityUnavailable {
+			return errf("GIT_ERROR", "cannot verify worktree metadata")
+		}
 		if current.External || current.Head != merged.Head || current.Branch != merged.Branch {
 			return errf("WORKTREE_CHANGED", "worktree changed after confirmation")
 		}
-		s.enrichWorktree(ctx, &current, remoteState{})
-		if current.MergedInto == "" {
-			return errf("WORKTREE_NOT_MERGED", "worktree is no longer merged")
+		lockedTarget, lockedTargetOID := resolveMergeTarget(ctx, path, current.Base)
+		if pre.MergedInto == "" ||
+			current.Head != pre.Head ||
+			current.Base != pre.Base ||
+			current.StartOid != pre.StartOid ||
+			lockedTarget != preTarget ||
+			lockedTargetOID == "" ||
+			lockedTargetOID != preTargetOID {
+			return errf("WORKTREE_CHANGED", "worktree or merge target changed before lock; retry cleanup")
 		}
+		current.MergedInto = pre.MergedInto
+		current.MergedKind = pre.MergedKind
+		current.CommittedAhead = pre.CommittedAhead
+		current.Behind = pre.Behind
+		current.AheadUnique = pre.AheadUnique
 		if len(s.joinSessions(ctx, []Worktree{current})[0].Sessions) > 0 {
 			return errf("SESSIONS_INSIDE", "sessions are still using this worktree")
 		}

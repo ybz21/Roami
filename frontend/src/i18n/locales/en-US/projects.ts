@@ -162,6 +162,8 @@ export default {
   'project.finish.title': 'Finish task',
   'project.finish.kept': 'Session closed; worktree kept at {path}',
   'project.finish.stats': 'Based on {base} · ↑{ahead} unmerged commits · {dirty} uncommitted changes',
+  'project.finish.checkingMerged': 'Checking merge status…',
+  'project.finish.checkMergedFailed': 'Could not verify merge status. Retry before merging.',
   'project.finish.take': 'What will be carried (vs {base})',
   'project.finish.uncommitted': '{count} uncommitted change(s) — a wip-commit collects them before merging',
   'project.finish.optMerge': 'Merge into {base} and delete',

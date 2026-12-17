@@ -154,6 +154,38 @@ func (a *Handler) WorktreeRemove(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"data": gin.H{"ok": true}})
 }
 
+// WorktreeCheckMerged POST /git/worktree/check-merged {path}
+// Explicit single-worktree authoritative merge check (includes squash patch-id verification).
+// Never called by automatic list polling.
+func (a *Handler) WorktreeCheckMerged(c *gin.Context) {
+	var b struct {
+		Path string `json:"path"`
+	}
+	if err := c.ShouldBindJSON(&b); err != nil || !filepath.IsAbs(b.Path) {
+		respond.WorktreeError(c, &worktree.Err{Code: "BAD_REQUEST"})
+		return
+	}
+	ctx, cancel := respond.WorktreeContext(c)
+	defer cancel()
+	w, err := a.WT.VerifyMerged(ctx, b.Path)
+	if err != nil {
+		respond.WorktreeError(c, err)
+		return
+	}
+	if w.StatusUnavailable {
+		w.Dirty, w.Untracked = 0, 0
+	}
+	for _, session := range a.ListNativeSummaries(ctx) {
+		if session.Dir == "" {
+			continue
+		}
+		if withinWorktree(resolveWorktreePath(session.Dir), w.Path) {
+			w.Sessions = append(w.Sessions, worktree.SessRef{Session: session.ID, Primary: true})
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"data": w})
+}
+
 // WorktreeCleanupMerged POST /git/worktree/cleanup-merged {path, branch, head}
 func (a *Handler) WorktreeCleanupMerged(c *gin.Context) {
 	var b struct {

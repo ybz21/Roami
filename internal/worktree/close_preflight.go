@@ -4,7 +4,7 @@ import "context"
 
 // ClosePreflight reuses proven local merge evidence; unknown branches fetch only their base.
 func (s *Service) ClosePreflight(ctx context.Context, path string) (Worktree, error) {
-	w, err := s.inspectCloseWorktree(ctx, path)
+	w, target, targetOID, err := s.inspectCloseWorktree(ctx, path)
 	if err != nil || w.MergedInto != "" || w.Base == "" || w.Head == w.StartOid {
 		return w, err
 	}
@@ -15,17 +15,31 @@ func (s *Service) ClosePreflight(ctx context.Context, path string) (Worktree, er
 	// No branch enumeration or sibling worktree inspection is needed to verify this base.
 	_, _ = gitRemote(ctx, path, "origin", w.Base, 1, timeout, "fetch", "--no-tags", "--no-write-fetch-head",
 		"--no-recurse-submodules", "--no-auto-maintenance", "--refmap=", "origin", "+refs/heads/"+w.Base+":refs/remotes/origin/"+w.Base)
+	afterTarget, afterOID := resolveMergeTarget(ctx, path, w.Base)
+	if afterTarget == target && afterOID == targetOID && afterOID != "" {
+		return w, nil
+	}
 	if repo, err := s.ResolveRepo(ctx, path); err == nil {
 		s.invalidate(repo)
 	}
-	return s.inspectCloseWorktree(ctx, path)
+	w, _, _, err = s.inspectCloseWorktree(ctx, path)
+	return w, err
 }
 
-func (s *Service) inspectCloseWorktree(ctx context.Context, path string) (Worktree, error) {
+// VerifyMerged performs an explicit single-worktree authoritative merge check and joins sessions.
+func (s *Service) VerifyMerged(ctx context.Context, path string) (Worktree, error) {
+	w, err := s.ClosePreflight(ctx, path)
+	if err != nil {
+		return Worktree{}, err
+	}
+	return s.joinSessions(ctx, []Worktree{w})[0], nil
+}
+
+func (s *Service) inspectCloseWorktree(ctx context.Context, path string) (Worktree, string, string, error) {
 	w, err := s.LifecycleDetails(ctx, path)
 	if err != nil {
-		return w, err
+		return w, "", "", err
 	}
-	s.enrichWorktree(ctx, &w, remoteState{})
-	return w, nil
+	target, targetOID, err := s.enrichWorktreeFull(ctx, &w, remoteState{})
+	return w, target, targetOID, err
 }
