@@ -16,6 +16,13 @@ func RunCLI(args []string) int {
 		}
 		return 0
 	}
+	if shouldRouteV2(runtime.Runtime{}, args) && !isV2MigrateCommand(args) {
+		if err := Run(runtime.New(), args, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		return 0
+	}
 	release, err := instance.Lease()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

@@ -19,6 +19,9 @@ func Run(rt runtime.Runtime, args []string, w io.Writer) error {
 	return runCommand(ctx, rt, args, w, os.Stdin)
 }
 func runCommand(ctx context.Context, rt runtime.Runtime, args []string, w io.Writer, input io.Reader) error {
+	if shouldRouteV2(rt, args) {
+		return runV2Command(ctx, rt, args, w)
+	}
 	if len(args) > 1 && args[len(args)-1] == "help" && NativeHelpTopic(args[:len(args)-1]) {
 		return showHelp(w, args[:len(args)-1])
 	}
