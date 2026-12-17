@@ -540,13 +540,21 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         )
         if (signal?.aborted) return
 
-        const fileChanged = Boolean(cur.file && page.file && cur.file !== page.file)
+        const fileChanged = Boolean(page.replace || (cur.file && page.file && cur.file !== page.file))
         if (fileChanged) {
           cur.turnCount = 0
         }
         if (page.file) cur.file = page.file
         if (typeof page.nextOffset === 'number' && page.nextOffset >= 0) {
           cur.offset = page.nextOffset
+        }
+
+        if (typeof page.pending === 'boolean') {
+          if (page.pending) {
+            setAwaitingReply(true)
+          } else if (page.messages.length > 0 || cur.offset > 0) {
+            setAwaitingReply(false)
+          }
         }
 
         if (!page.messages.length) return
@@ -565,31 +573,42 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         cur.turnCount += page.messages.length
         if (!incoming.length) return
 
-        let sawFinalAssistant = false
-        for (const item of incoming) {
-          if (item.role === 'assistant' && (item.final || item.text.trim().length > 0)) {
-            sawFinalAssistant = true
+        if (typeof page.pending !== 'boolean') {
+          let sawFinalAssistant = false
+          for (const item of incoming) {
+            const hasToolUse = Boolean(item.blocks?.some((b) => b.kind === 'tool_use'))
+            if (item.role === 'assistant' && (item.final || (!hasToolUse && item.text.trim().length > 0))) {
+              sawFinalAssistant = true
+            }
           }
+          if (sawFinalAssistant) setAwaitingReply(false)
         }
-        if (sawFinalAssistant) setAwaitingReply(false)
 
         setMessages((prev) => {
           const base = fileChanged ? prev.filter((m) => m.source === 'system') : [...prev]
-          const existingIds = new Set(base.map((m) => m.id))
+          const indexById = new Map<string, number>()
+          for (let i = 0; i < base.length; i++) {
+            indexById.set(base[i].id, i)
+          }
           for (const item of incoming) {
-            if (existingIds.has(item.id)) continue
+            const existingIdx = indexById.get(item.id)
+            if (existingIdx !== undefined) {
+              // Update streaming rows in-place (e.g. MCode repeats the latest row as content/tool results arrive).
+              base[existingIdx] = item
+              continue
+            }
             if (item.role === 'user') {
               const optIdx = base.findIndex(
                 (m) => m.source === 'optimistic' && m.role === 'user' && m.text.trim() === item.text.trim(),
               )
               if (optIdx >= 0) {
                 base[optIdx] = item
-                existingIds.add(item.id)
+                indexById.set(item.id, optIdx)
                 continue
               }
             }
+            indexById.set(item.id, base.length)
             base.push(item)
-            existingIds.add(item.id)
           }
           return base
         })
@@ -979,18 +998,37 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     [client, ensureOrResumeSession, fetchTranscript, reportError, session],
   )
 
+  const activeAgentInfo = agents.find((a) => a.kind === agent)
+  const activeModelSwitchMode =
+    activeAgentInfo?.modelSwitchMode || (agent === 'mcode' ? 'restart' : 'slash_command')
+
   const changeModel = useCallback(
     async (nextModel: string) => {
       const trimmed = nextModel.trim()
       if (!trimmed) return null
       setBusy(true)
       setError(null)
+      const previous = session
       try {
         const active = session ?? (await ensureOrResumeSession())
         if (!active) return null
         const optimistic: SessionRecord = { ...active, model: trimmed }
         setSession(optimistic)
         setSessions((prev) => prev.map((s) => (s.sessionId === active.sessionId ? optimistic : s)))
+
+        if (activeModelSwitchMode === 'restart') {
+          // Restart-based agents (e.g. MiniMax Code) switch models via PATCH /sessions/:id
+          // relaunching with --model; never send "/model <name>" into the TUI (which triggers Add provider).
+          const updated = await client.patchSession(active.sessionId, { model: trimmed })
+          const merged: SessionRecord = updated?.sessionId
+            ? { ...active, ...updated, model: updated.model || trimmed }
+            : optimistic
+          setSession(merged)
+          setSessions((prev) => prev.map((s) => (s.sessionId === active.sessionId ? merged : s)))
+          void fetchTranscript(merged)
+          return merged
+        }
+
         try {
           const updated = await client.patchSession(active.sessionId, { model: trimmed })
           if (updated && updated.sessionId) {
@@ -1005,17 +1043,24 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         void fetchTranscript(optimistic)
         return optimistic
       } catch (err) {
+        if (previous) {
+          setSession(previous)
+          setSessions((prev) => prev.map((s) => (s.sessionId === previous.sessionId ? previous : s)))
+        }
         throw reportError(err)
       } finally {
         setBusy(false)
       }
     },
-    [client, ensureOrResumeSession, fetchTranscript, reportError, session],
+    [activeModelSwitchMode, client, ensureOrResumeSession, fetchTranscript, reportError, session],
   )
 
   const changeEffort = useCallback(
     async (nextEffort: 'default' | 'low' | 'medium' | 'high') => {
       setEffort(nextEffort)
+      if (activeModelSwitchMode === 'restart') {
+        return null
+      }
       const cmd =
         agent === 'claude'
           ? nextEffort === 'default'
@@ -1024,14 +1069,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           : '/model'
       return sendCommand(cmd)
     },
-    [agent, sendCommand],
+    [activeModelSwitchMode, agent, sendCommand],
   )
 
   return {
     agents,
     agentsLoaded,
     agent,
-    model: session?.model || opts.defaultModel?.[agent] || '',
+    model: session?.model || opts.defaultModel?.[agent] || activeAgentInfo?.defaultModel || '',
     effort,
     sessions,
     session,

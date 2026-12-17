@@ -11,6 +11,7 @@ import (
 
 	"github.com/ybz21/Roami/internal/agent"
 	agentlifecycle "github.com/ybz21/Roami/internal/agent/lifecycle"
+	"github.com/ybz21/Roami/internal/agent/mcode"
 	"github.com/ybz21/Roami/internal/sdk"
 	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 )
@@ -192,7 +193,7 @@ func ensureBinaryDirInEnv(env []string, exe string) []string {
 
 // buildNativeLaunchSpec builds the direct executable + argv for launching an SDK agent process
 // without any intermediate interactive login shell.
-func buildNativeLaunchSpec(plan *preparedNativeLaunch, model string, overlay *sdk.MaterializedOverlay, prompt string) (string, []string) {
+func buildNativeLaunchSpec(plan *preparedNativeLaunch, model string, overlay *sdk.MaterializedOverlay, prompt, resumeID string) (string, []string) {
 	if plan == nil || plan.agent == nil {
 		return "", nil
 	}
@@ -208,6 +209,9 @@ func buildNativeLaunchSpec(plan *preparedNativeLaunch, model string, overlay *sd
 	args := plan.agent.InteractiveArgs(agent.StartOpts{Model: model})
 	args = append(args, plan.lifecycleArgs...)
 	args = append(args, overlay.LaunchArgs...)
+	if normalizeAgentKind(plan.agent.Kind()) == "mcode" && mcode.ValidConversationID(strings.TrimSpace(resumeID)) {
+		args = append(args, "--session", strings.TrimSpace(resumeID))
+	}
 
 	if strings.TrimSpace(prompt) != "" {
 		switch plan.descriptor.InitialPromptMode {
@@ -229,31 +233,75 @@ func buildNativeLaunchSpec(plan *preparedNativeLaunch, model string, overlay *sd
 	return exe, args
 }
 
+type nativePaneLaunchOpts struct {
+	SessionID string
+	Owner     sdk.Principal
+	Policy    sdk.Policy
+	Label     string
+	Workdir   string
+	Folders   []sdk.FolderMount
+	Plan      *preparedNativeLaunch
+	Model     string
+	Overlay   *sdk.MaterializedOverlay
+	Prompt    string
+	ResumeID  string
+}
+
 // startAgentNativePane directly execs the agent binary as the PTY root process (LoginShell=false).
-// It never spawns an interactive host shell and fails closed if the target binary is missing or a shell.
-func (h *Handler) startAgentNativePane(
-	ctx context.Context,
-	sessionID, label, workdir string,
-	plan *preparedNativeLaunch,
-	model string,
-	overlay *sdk.MaterializedOverlay,
-	prompt string,
-) (bool, error) {
+// It never spawns an interactive host shell, fails closed if the target binary is missing or a shell,
+// and wraps restricted third-party sessions in bubblewrap filesystem/env isolation when available.
+func (h *Handler) startAgentNativePane(ctx context.Context, opts nativePaneLaunchOpts) (bool, error) {
 	if h.NativeBackend == nil {
 		return false, nil
 	}
-	exe, args := buildNativeLaunchSpec(plan, model, overlay, prompt)
+	exe, args := buildNativeLaunchSpec(opts.Plan, opts.Model, opts.Overlay, opts.Prompt, opts.ResumeID)
 	if exe == "" || isInteractiveShellBinary(exe) {
 		return false, fmt.Errorf("SDK_AGENT_EXEC_REQUIRED: refusing to start interactive shell for agent pane")
 	}
-	paneEnv := ensureBinaryDirInEnv(mergeLaunchEnv(overlay, plan.scopedEnv), exe)
+	var scopedEnv map[string]string
+	agentKind := ""
+	if opts.Plan != nil {
+		scopedEnv = opts.Plan.scopedEnv
+		if opts.Plan.agent != nil {
+			agentKind = opts.Plan.agent.Kind()
+		}
+	}
+	paneEnv := ensureBinaryDirInEnv(mergeLaunchEnv(opts.Overlay, scopedEnv), exe)
+	launchExe, launchArgs, launchEnv := exe, args, paneEnv
+
+	if shouldSandboxSDKProcess(opts.Owner, opts.Policy) {
+		stateDir := opts.Owner.AgentStateDir(h.DataDir, agentKind)
+		if normalizeAgentKind(agentKind) == "mcode" {
+			if mcodeProfile := agentlifecycle.MCodeProfile(h.DataDir); mcodeProfile != "" {
+				stateDir = mcodeProfile
+			}
+		}
+		overlayDir := ""
+		if opts.Overlay != nil {
+			overlayDir = opts.Overlay.OverlayDir
+		}
+		launchExe, launchArgs, launchEnv, _ = wrapWithSandbox(sandboxSpec{
+			Owner:         opts.Owner,
+			DataDir:       h.DataDir,
+			AgentKind:     agentKind,
+			Workdir:       opts.Workdir,
+			ReadOnly:      opts.Policy.ReadOnly,
+			Folders:       opts.Folders,
+			OverlayDir:    overlayDir,
+			AgentStateDir: stateDir,
+			Exe:           exe,
+			Args:          args,
+			Env:           paneEnv,
+		})
+	}
+
 	if _, err := h.NativeBackend.Create(ctx, sessionbackend.CreateSpec{
-		SessionID:  sessionID,
-		Label:      label,
-		Dir:        workdir,
-		Exe:        exe,
-		Args:       args,
-		Env:        paneEnv,
+		SessionID:  opts.SessionID,
+		Label:      opts.Label,
+		Dir:        opts.Workdir,
+		Exe:        launchExe,
+		Args:       launchArgs,
+		Env:        launchEnv,
 		LoginShell: false,
 	}); err != nil {
 		return false, err

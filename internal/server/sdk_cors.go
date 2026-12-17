@@ -5,13 +5,43 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/ybz21/Roami/internal/server/auth"
 	"github.com/ybz21/Roami/internal/server/config"
 )
 
-// sdkCORSMiddleware allows configured remote origins to call Roami APIs using Bearer EmbedTokens.
+// sdkRouteGuard restricts requests authenticated with an SDK EmbedToken or WS ticket
+// strictly to /api/sdk/* (admin config is separately guarded) and /api/term/native/*
+// (ownership-checked before WebSocket upgrade), blocking all host admin endpoints.
+func sdkRouteGuard(c *gin.Context) {
+	if _, isSDK := auth.SDKClaimsFromContext(c.Request.Context()); !isSDK {
+		c.Next()
+		return
+	}
+	path := c.Request.URL.Path
+	if strings.HasPrefix(path, "/api/sdk/") || strings.HasPrefix(path, "/api/term/native/") {
+		c.Next()
+		return
+	}
+	c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
+		"error": gin.H{
+			"code":    "FORBIDDEN_BY_POLICY",
+			"message": "SDK tokens are restricted to /api/sdk/* and owned /api/term/native/* views",
+		},
+	})
+}
+
+func isSDKCORSPath(path string) bool {
+	return strings.HasPrefix(path, "/api/sdk/") || strings.HasPrefix(path, "/api/term/native/")
+}
+
+// sdkCORSMiddleware allows configured remote origins to call Roami SDK APIs using Bearer EmbedTokens.
 // Reads live SDK config on each request so changes saved via /api/sdk/config hot-reload immediately.
 func sdkCORSMiddleware(getCfg func() config.SDK) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		if !isSDKCORSPath(c.Request.URL.Path) {
+			c.Next()
+			return
+		}
 		origin := strings.TrimRight(strings.TrimSpace(c.GetHeader("Origin")), "/")
 		if origin == "" {
 			c.Next()
@@ -47,7 +77,6 @@ func sdkCORSMiddleware(getCfg func() config.SDK) gin.HandlerFunc {
 
 		c.Header("Vary", "Origin")
 		c.Header("Access-Control-Allow-Origin", origin)
-		c.Header("Access-Control-Allow-Credentials", "true")
 		c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 		c.Header("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Roami-SDK-Key, X-Roami-Node")
 		c.Header("Access-Control-Max-Age", "600")

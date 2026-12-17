@@ -217,6 +217,26 @@ func TestDisplayBudgetIncludesMetadata(t *testing.T) {
 	}
 }
 
+func TestDisplayToleratesNullRoleTodoEventRows(t *testing.T) {
+	home, directory, _ := mcodeStore(t, "")
+	updateMCodeStore(t, home, "DELETE FROM local_runtime_message_rows")
+	updateMCodeStore(t, home, "INSERT INTO local_runtime_message_rows VALUES(1, ?, ?, 'user', '{\"msg_content\":\"Run E2E\"}', 'u1', 100)", sampleSessionID, sampleTurnID)
+	updateMCodeStore(t, home, "INSERT INTO local_runtime_message_rows VALUES(2, ?, ?, NULL, '{\"msg_type\":3,\"msg_content\":\"{\\\"eventType\\\":\\\"todo_updated\\\"}\"}', 'todo_1', 200)", sampleSessionID, sampleTurnID)
+	updateMCodeStore(t, home, "INSERT INTO local_runtime_message_rows VALUES(3, ?, ?, 'assistant', '{\"msg_content\":\"All 7 tasks done\",\"finish_reason\":\"stop\"}', 'a1', 300)", sampleSessionID, sampleTurnID)
+
+	rows, more, err := Display(home, sampleSessionID, 0, 0, 50)
+	if err != nil || more || len(rows) != 3 {
+		t.Fatalf("expected Display to tolerate NULL-role todo row, got rows=%d more=%t err=%v", len(rows), more, err)
+	}
+	if rows[1].Role != "" || rows[2].Role != "assistant" {
+		t.Fatalf("unexpected row roles: %+v", rows)
+	}
+	found, err := FindLatestForDir(home, directory, 0)
+	if err != nil || found.ID != sampleSessionID {
+		t.Fatalf("FindLatestForDir failed: %+v err=%v", found, err)
+	}
+}
+
 func TestMCodeProjectedModelFailureRequiresExactStoppedTurn(t *testing.T) {
 	user := `{"turn_id":"` + sampleTurnID + `","message":{"role":"user"}}` + "\n"
 	for _, tc := range []struct{ name, change string }{

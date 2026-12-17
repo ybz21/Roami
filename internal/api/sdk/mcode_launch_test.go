@@ -198,7 +198,12 @@ printf "DATA_DIR=%s\nPROFILE=%s\nARGS=%s\n" "$MINIMAX_DATA_DIR" "$MINIMAX_PROFIL
 
 	// Refuse empty or interactive shell binaries in startAgentNativePane.
 	for _, badBin := range []string{"", "/bin/sh", "/bin/bash", "/usr/bin/zsh", "fish"} {
-		if _, err := h.startAgentNativePane(ctx, "sdk-bad-shell", "bad", data, &preparedNativeLaunch{binary: badBin}, "", nil, ""); err == nil {
+		if _, err := h.startAgentNativePane(ctx, nativePaneLaunchOpts{
+			SessionID: "sdk-bad-shell",
+			Label:     "bad",
+			Workdir:   data,
+			Plan:      &preparedNativeLaunch{binary: badBin},
+		}); err == nil {
 			t.Fatalf("expected startAgentNativePane to reject shell/empty binary %q", badBin)
 		}
 	}

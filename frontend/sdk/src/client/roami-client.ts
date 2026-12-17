@@ -418,6 +418,8 @@ export class RoamiClient {
       nextOffset: typeof data?.nextOffset === 'number' ? data.nextOffset : 0,
       file: typeof data?.file === 'string' ? data.file : '',
       more: Boolean(data?.more),
+      pending: typeof data?.pending === 'boolean' ? data.pending : undefined,
+      replace: Boolean(data?.replace),
     }
   }
 

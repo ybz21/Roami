@@ -32,12 +32,21 @@ export interface ConnectionProbe {
   error?: string
 }
 
+export interface AgentModelOption {
+  id: string
+  label: string
+  provider?: string
+}
+
 export interface AgentDescriptor {
   kind: AgentKind
   displayName: string
   command?: string
   interactive: boolean
   models: boolean
+  defaultModel?: string
+  availableModels?: AgentModelOption[]
+  modelSwitchMode?: 'slash_command' | 'restart'
   renderedChat: boolean
   hotReloadable: boolean
   requiresScopedLaunch?: boolean
@@ -275,6 +284,8 @@ export interface TranscriptPage {
   nextOffset: number
   file: string
   more?: boolean
+  pending?: boolean
+  replace?: boolean
 }
 
 export class RoamiApiError extends Error {

@@ -3,6 +3,7 @@ export { RoamiApiError } from './types'
 export type {
   AgentDescriptor,
   AgentKind,
+  AgentModelOption,
   ConnectionProbe,
   CreateSessionInput,
   EnsureSessionResult,

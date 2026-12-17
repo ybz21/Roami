@@ -286,4 +286,105 @@ describe('useAgentSession workspace & workdir preservation', () => {
     expect(result.current.session?.workspaceId).toBe(newWsId)
     expect(result.current.workdir).toBe('/srv/workspaces/project-c')
   })
+
+  it('updates repeated streaming transcript message IDs in-place and respects pending state', async () => {
+    let pollStep = 0
+    const streamingFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const method = init?.method || 'GET'
+      const json = (data: unknown) =>
+        new Response(JSON.stringify({ data }), { status: 200, headers: { 'content-type': 'application/json' } })
+
+      if (url.includes('/api/sdk/agents')) {
+        return json({
+          agents: [{ kind: 'mcode', displayName: 'MiniMax Code', interactive: true, models: true, modelSwitchMode: 'restart', renderedChat: true, hotReloadable: false }],
+        })
+      }
+      if (url.includes('/api/sdk/skills') || url.includes('/api/sdk/mcps')) {
+        return json({ skills: [], mcps: [] })
+      }
+      if (url.includes('/api/sdk/sessions/ensure') && method === 'POST') {
+        return json({
+          resumed: true,
+          session: {
+            sessionId: 'sess_mc',
+            workspaceId: 'ws_mc',
+            agent: 'mcode',
+            workdir: '/srv/workspaces/project-a',
+            folders: [],
+            skills: [],
+            mcps: [],
+            nativeSession: true,
+            createdAt: '2026-12-17T00:00:00Z',
+          },
+        })
+      }
+      if (url.includes('/api/sdk/sessions/sess_mc/transcript')) {
+        pollStep++
+        if (pollStep === 1) {
+          return json({
+            file: 'mvs_1',
+            nextOffset: 2,
+            pending: true,
+            messages: [
+              { id: 'u1', role: 'user', blocks: [{ kind: 'text', text: 'Run analysis' }], ts: '2026-12-17T00:00:01Z' },
+              { id: 'a1', role: 'assistant', blocks: [{ kind: 'text', text: 'Step 1/7 running...' }], ts: '2026-12-17T00:00:02Z', final: false },
+            ],
+          })
+        }
+        return json({
+          file: 'mvs_1',
+          nextOffset: 3,
+          pending: false,
+          messages: [
+            // Same id "a1" updated in-place + new final assistant message "a2".
+            { id: 'a1', role: 'assistant', blocks: [{ kind: 'text', text: 'Step 1/7 complete' }], ts: '2026-12-17T00:00:02Z', final: false },
+            { id: 'a2', role: 'assistant', blocks: [{ kind: 'text', text: 'All 7/7 tasks finished' }], ts: '2026-12-17T00:05:00Z', final: true },
+          ],
+        })
+      }
+      if (url.includes('/files')) {
+        return json({ workspace: { id: 'ws_mc', mode: 'path', workdir: '/srv/workspaces/project-a', ephemeral: false, readOnly: false, folders: [], createdAt: '', totalBytes: 0 }, files: [] })
+      }
+      return json({ sessions: [] })
+    })
+
+    const client = new RoamiClient({
+      serverUrl: 'https://roami-remote.example.com:13579',
+      fetch: streamingFetch as typeof globalThis.fetch,
+    })
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <RoamiProvider client={client} locale="zh-CN">
+        {children}
+      </RoamiProvider>
+    )
+
+    const { result } = renderHook(
+      () =>
+        useAgentSession({
+          defaultAgent: 'mcode',
+          pollTranscript: true,
+          workspace: { mode: 'path', path: '/srv/workspaces/project-a' },
+        }),
+      { wrapper },
+    )
+
+    // Poll 1: pending=true keeps awaitingReply=true even though assistant text arrived.
+    await waitFor(() => {
+      expect(result.current.messages.some((m) => m.text === 'Step 1/7 running...')).toBe(true)
+    })
+    expect(result.current.awaitingReply).toBe(true)
+
+    // Poll 2 (1.5s interval): repeated id "a1" updates in-place and final "a2" clears awaitingReply.
+    await waitFor(
+      () => {
+        expect(result.current.messages.some((m) => m.text === 'Step 1/7 complete')).toBe(true)
+        expect(result.current.messages.some((m) => m.text === 'All 7/7 tasks finished')).toBe(true)
+        expect(result.current.awaitingReply).toBe(false)
+      },
+      { timeout: 4000 },
+    )
+    // Ensure a1 was updated in-place rather than duplicated.
+    expect(result.current.messages.filter((m) => m.id === 'tr_a1')).toHaveLength(1)
+  })
 })
