@@ -52,7 +52,7 @@ func (d Dispatcher) ShowHelp(args []string) (bool, int) {
 		name = "plugin ls"
 		path = []string{"plugin", "ls"}
 	}
-	if name == "session" || strings.HasPrefix(name, "session ") || name == "swarm" || strings.HasPrefix(name, "swarm ") || name == "adb" || strings.HasPrefix(name, "adb ") {
+	if name == "session" || strings.HasPrefix(name, "session ") || name == "swarm" || strings.HasPrefix(name, "swarm ") || name == "okr" || strings.HasPrefix(name, "okr ") || name == "adb" || strings.HasPrefix(name, "adb ") {
 		return false, 0
 	}
 	if clihelp.IsGroup(name) && (requested || len(args) > 0 && name != "") {

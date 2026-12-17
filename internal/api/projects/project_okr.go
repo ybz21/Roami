@@ -223,6 +223,43 @@ func (a *OKRHandler) ProjectOKRObserve(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"data": w})
 }
 
+func (a *OKRHandler) ProjectOKRMetricRecord(c *gin.Context) {
+	projectID, ok := a.okrProject(c)
+	if !ok {
+		return
+	}
+	raw, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10))
+	if err != nil {
+		okrError(c, okr.ErrInvalid)
+		return
+	}
+	var body struct {
+		MetricID string   `json:"metricId"`
+		Date     string   `json:"date"`
+		Value    *float64 `json:"value"`
+		Evidence string   `json:"evidence"`
+		Note     string   `json:"note"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&body) != nil || decoder.Decode(new(any)) != io.EOF || body.Value == nil {
+		okrError(c, okr.ErrInvalid)
+		return
+	}
+	result, err := a.ProjectOKR.RecordMetric(projectID, okr.RecordMetricRequest{
+		MetricID: body.MetricID,
+		Date:     body.Date,
+		Value:    *body.Value,
+		Evidence: body.Evidence,
+		Note:     body.Note,
+	})
+	if err != nil {
+		okrError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": result})
+}
+
 func (a *OKRHandler) ProjectOKRCollect(c *gin.Context) {
 	projectID, ok := a.okrProject(c)
 	if !ok {
