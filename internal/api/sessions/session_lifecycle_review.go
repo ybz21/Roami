@@ -40,8 +40,10 @@ func (a *Handler) lifecycleReview(ctx context.Context, o life.Operation) (any, e
 	if spec == nil {
 		return nil, a.stopLifecycleReview(ctx, o)
 	}
-	if spec.Agent == "mcode" || agent.IsMCodeCommand(spec.Command) {
-		return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_REVIEW_INVALID"))
+	if !agent.IsAPI(spec.Agent) {
+		if err := validateScopedCommand(spec.Agent, spec.Command); err != nil {
+			return nil, lifecycleFailure(err)
+		}
 	}
 	prepared, err := life.Result[lifecycleWorkspace](o, "workspace")
 	if err != nil {
@@ -54,10 +56,22 @@ func (a *Handler) lifecycleReview(ctx context.Context, o life.Operation) (any, e
 	}
 	apiReviewer := agent.IsAPI(spec.Agent)
 	if !apiReviewer {
-		fields := strings.Fields(spec.Command)
-		if len(fields) > 0 && fields[0] == runner.Bin() {
-			if _, err = agent.ResolveBinary(spec.Agent); err != nil {
-				return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_REVIEW_NOT_READY: %w", err))
+		if spec.Agent == "mcode" {
+			binary, _, err := agent.MCodeInvocation(spec.Command)
+			if err != nil {
+				return nil, lifecycleFailure(err)
+			}
+			if binary == runner.Bin() {
+				if _, err = agent.ResolveBinary(spec.Agent); err != nil {
+					return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_REVIEW_NOT_READY: %w", err))
+				}
+			}
+		} else {
+			fields := strings.Fields(spec.Command)
+			if len(fields) > 0 && fields[0] == runner.Bin() {
+				if _, err = agent.ResolveBinary(spec.Agent); err != nil {
+					return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_REVIEW_NOT_READY: %w", err))
+				}
 			}
 		}
 	}
@@ -124,17 +138,25 @@ func (a *Handler) lifecycleReview(ctx context.Context, o life.Operation) (any, e
 	if !apiReviewer {
 		if !o.Has("review-launch-intent") {
 			prompt := reviewerPromptForPair(author.Session, o.Intent.Launch.Task)
+			runPreLaunchGatewayInject(ctx, rt.HomeDir, rt.DataDir, spec.Agent)
 			command := spec.Command
-			if command == runner.Bin() {
-				command = strings.Join(append([]string{command}, runner.InteractiveArgs(agent.StartOpts{Permission: "dangerously-skip-permissions"})...), " ")
-			}
-			command = reviewerAgentCommand(ctx, spec.Agent, command)
-			if spec.Command != runner.Bin() {
-				if flag := agent.Describe(runner).PromptFlag; flag != "" {
-					command += " " + flag
+			if spec.Agent == "mcode" {
+				command, err = buildMCodeInteractiveCommand(ctx, rt, prepared.Path, spec.Command, prompt)
+				if err != nil {
+					return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_REVIEW_NOT_READY: %w", err))
 				}
+			} else {
+				if command == runner.Bin() {
+					command = strings.Join(append([]string{command}, runner.InteractiveArgs(agent.StartOpts{Permission: "dangerously-skip-permissions"})...), " ")
+				}
+				command = reviewerAgentCommand(ctx, spec.Agent, command)
+				if spec.Command != runner.Bin() {
+					if flag := agent.Describe(runner).PromptFlag; flag != "" {
+						command += " " + flag
+					}
+				}
+				command += " " + shellQuote(prompt)
 			}
-			command += " " + shellQuote(prompt)
 			o, err = a.lifecycleCheckpoint(o, "review-launch-intent", true)
 			if err != nil {
 				return nil, err
