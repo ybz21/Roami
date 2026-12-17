@@ -181,6 +181,10 @@ export default function SwarmV2ConfigModal({ open, member, onClose, onAdd, onUpd
         if (paused !== member.paused) patch.paused = paused
         const runtimeChanged = executor !== member.executor || model !== member.model
         if (runtimeChanged && restartOnSwitch) patch.restart = true
+        if (Object.keys(patch).length === 0) {
+          onClose()
+          return
+        }
         await onUpdate(member.id, patch)
       } else {
         await onAdd({

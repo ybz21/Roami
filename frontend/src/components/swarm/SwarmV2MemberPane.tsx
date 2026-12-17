@@ -54,9 +54,15 @@ export default function SwarmV2MemberPane({
   const [sending, setSending] = useState(false)
 
   useEffect(() => {
-    setViewMode(member.state !== 'offline' && Boolean(member.sessionId) ? 'terminal' : 'direct')
+    setViewMode(Boolean(member.sessionId) && member.state !== 'offline' ? 'terminal' : 'direct')
     setActionError('')
-  }, [member.id, member.sessionId, member.state])
+    // 仅在切换成员或底层会话变更时重置模式，避免 idle/working 状态翻转打断私聊阅读
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [member.id, member.sessionId])
+
+  useEffect(() => {
+    if (!isOnline && viewMode === 'terminal') setViewMode('direct')
+  }, [isOnline, viewMode])
 
   const directMessages = useMemo(
     () => messages.filter(

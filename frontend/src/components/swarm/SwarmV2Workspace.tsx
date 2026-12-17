@@ -97,12 +97,15 @@ export default function SwarmV2Workspace({ swarmId, onOpenFile, onOpenSession }:
   const [groupDraft, setGroupDraft] = useState('')
   const [groupSending, setGroupSending] = useState(false)
   const [groupError, setGroupError] = useState('')
+  const [earlierBusy, setEarlierBusy] = useState(false)
   const [pauseBusy, setPauseBusy] = useState(false)
+  const [workspaceError, setWorkspaceError] = useState('')
 
   // 任务板快捷添加表单
   const [taskTitle, setTaskTitle] = useState('')
   const [taskAssignee, setTaskAssignee] = useState('')
   const [taskBusy, setTaskBusy] = useState(false)
+  const [taskError, setTaskError] = useState('')
 
   // 闹钟快捷添加表单
   const [cronMode, setCronMode] = useState<'cron' | 'once'>('cron')
@@ -111,6 +114,7 @@ export default function SwarmV2Workspace({ swarmId, onOpenFile, onOpenSession }:
   const [cronTarget, setCronTarget] = useState('')
   const [cronPrompt, setCronPrompt] = useState('')
   const [cronBusy, setCronBusy] = useState(false)
+  const [cronError, setCronError] = useState('')
 
   const activeMembers = useMemo(() => {
     const list = (swarm.data?.members || []).filter(item => !item.retired)
@@ -164,10 +168,28 @@ export default function SwarmV2Workspace({ swarmId, onOpenFile, onOpenSession }:
   const handleTogglePause = async () => {
     if (pauseBusy || !swarm.data) return
     setPauseBusy(true)
+    setWorkspaceError('')
     try {
       await swarm.toggleTeamPause(!swarm.data.swarm.paused)
+    } catch (cause) {
+      const reason = cause instanceof Error ? cause.message : String(cause)
+      setWorkspaceError(t('swarm.v2.actionFailed', { reason }))
     } finally {
       setPauseBusy(false)
+    }
+  }
+
+  const handleLoadEarlier = async () => {
+    if (earlierBusy) return
+    setEarlierBusy(true)
+    setGroupError('')
+    try {
+      await swarm.loadEarlierMessages()
+    } catch (cause) {
+      const reason = cause instanceof Error ? cause.message : String(cause)
+      setGroupError(t('swarm.v2.loadEarlierFailed', { reason }))
+    } finally {
+      setEarlierBusy(false)
     }
   }
 
@@ -198,14 +220,28 @@ export default function SwarmV2Workspace({ swarmId, onOpenFile, onOpenSession }:
     const title = taskTitle.trim()
     if (!title || taskBusy) return
     setTaskBusy(true)
+    setTaskError('')
     try {
       await swarm.createTask({
         title,
         assigneeMemberId: taskAssignee || undefined,
       })
       setTaskTitle('')
+    } catch (cause) {
+      const reason = cause instanceof Error ? cause.message : String(cause)
+      setTaskError(t('swarm.v2.actionFailed', { reason }))
     } finally {
       setTaskBusy(false)
+    }
+  }
+
+  const handleUpdateTaskStatus = async (taskId: string, status: SwarmV2TaskStatus) => {
+    setTaskError('')
+    try {
+      await swarm.updateTask(taskId, { status })
+    } catch (cause) {
+      const reason = cause instanceof Error ? cause.message : String(cause)
+      setTaskError(t('swarm.v2.actionFailed', { reason }))
     }
   }
 
@@ -214,6 +250,7 @@ export default function SwarmV2Workspace({ swarmId, onOpenFile, onOpenSession }:
     const targetMemberId = defaultCronTarget
     if (!prompt || !targetMemberId || cronBusy) return
     setCronBusy(true)
+    setCronError('')
     try {
       if (cronMode === 'cron') {
         const schedule = cronSchedule.trim()
@@ -225,8 +262,21 @@ export default function SwarmV2Workspace({ swarmId, onOpenFile, onOpenSession }:
         await swarm.createCron({ targetMemberId, afterSeconds: Math.round(minutes * 60), prompt })
       }
       setCronPrompt('')
+    } catch (cause) {
+      const reason = cause instanceof Error ? cause.message : String(cause)
+      setCronError(t('swarm.v2.actionFailed', { reason }))
     } finally {
       setCronBusy(false)
+    }
+  }
+
+  const handleDeleteCron = async (cronId: string) => {
+    setCronError('')
+    try {
+      await swarm.deleteCron(cronId)
+    } catch (cause) {
+      const reason = cause instanceof Error ? cause.message : String(cause)
+      setCronError(t('swarm.v2.actionFailed', { reason }))
     }
   }
 
@@ -263,6 +313,10 @@ export default function SwarmV2Workspace({ swarmId, onOpenFile, onOpenSession }:
   const showSidebar = !phone || phonePane === 'list'
   const showMain = !phone || phonePane === 'content'
   const showDrawer = phone ? phonePane === 'drawer' : drawerOpen
+
+  const reconnectingBadge = swarm.reconnecting && !swarm.connected ? (
+    <span className="swarm-v2-badge warn" role="status">{t('swarm.v2.reconnecting')}</span>
+  ) : null
 
   const drawerToggleButton = (
     <button
@@ -306,6 +360,13 @@ export default function SwarmV2Workspace({ swarmId, onOpenFile, onOpenSession }:
               </button>
             </div>
           </div>
+
+          {workspaceError && (
+            <div className="swarm-v2-error-banner" role="alert">
+              <WarnIcon size={14} />
+              <span className="swarm-v2-error-banner-text">{workspaceError}</span>
+            </div>
+          )}
 
           <nav className="swarm-v2-member-list" aria-label={t('swarm.v2.membersNav')}>
             <button
@@ -381,7 +442,7 @@ export default function SwarmV2Workspace({ swarmId, onOpenFile, onOpenSession }:
               onOpenConfig={member => setConfigTarget({ open: true, member })}
               onOpenSession={onOpenSession}
               onBack={phone ? () => setPhonePane('list') : undefined}
-              headerExtra={drawerToggleButton}
+              headerExtra={<>{reconnectingBadge}{drawerToggleButton}</>}
             />
           ) : (
             <>
@@ -400,6 +461,7 @@ export default function SwarmV2Workspace({ swarmId, onOpenFile, onOpenSession }:
                   </span>
                 </div>
                 <div className="swarm-v2-header-actions">
+                  {reconnectingBadge}
                   {drawerToggleButton}
                 </div>
               </header>
@@ -410,7 +472,8 @@ export default function SwarmV2Workspace({ swarmId, onOpenFile, onOpenSession }:
                     <button
                       type="button"
                       className="tt-act"
-                      onClick={() => void swarm.loadEarlierMessages()}
+                      disabled={earlierBusy}
+                      onClick={() => void handleLoadEarlier()}
                     >
                       {t('swarm.v2.loadEarlier')}
                     </button>
@@ -590,6 +653,7 @@ export default function SwarmV2Workspace({ swarmId, onOpenFile, onOpenSession }:
                       {t('swarm.v2.task.create')}
                     </Button>
                   </div>
+                  {taskError && <p className="swarm-v2-composer-error" role="alert">{taskError}</p>}
                 </form>
 
                 {tasks.length === 0 ? (
@@ -607,7 +671,7 @@ export default function SwarmV2Workspace({ swarmId, onOpenFile, onOpenSession }:
                               aria-label={`${t('swarm.v2.task.statusLabel')}: ${task.title}`}
                               value={task.status}
                               onChange={status => {
-                                void swarm.updateTask(task.id, { status: status as SwarmV2TaskStatus })
+                                void handleUpdateTaskStatus(task.id, status as SwarmV2TaskStatus)
                               }}
                               options={TASK_STATUSES.map(status => ({
                                 value: status,
@@ -740,6 +804,7 @@ export default function SwarmV2Workspace({ swarmId, onOpenFile, onOpenSession }:
                       {t('swarm.v2.cron.add')}
                     </Button>
                   </div>
+                  {cronError && <p className="swarm-v2-composer-error" role="alert">{cronError}</p>}
                 </form>
 
                 {crons.length === 0 ? (
@@ -756,7 +821,7 @@ export default function SwarmV2Workspace({ swarmId, onOpenFile, onOpenSession }:
                               type="button"
                               className="tt-act danger ico"
                               aria-label={`${t('swarm.v2.cron.delete')}: ${cron.prompt}`}
-                              onClick={() => void swarm.deleteCron(cron.id)}
+                              onClick={() => void handleDeleteCron(cron.id)}
                             >
                               <TrashIcon size={13} />
                             </button>

@@ -194,6 +194,7 @@ type SwarmV2StoreState = {
   error: string | null
   missing: boolean
   connected: boolean
+  reconnecting: boolean
   hasMoreMessages: boolean
 }
 
@@ -205,6 +206,7 @@ function emptyState(scope: string): SwarmV2StoreState {
     error: null,
     missing: false,
     connected: false,
+    reconnecting: false,
     hasMoreMessages: false,
   }
 }
@@ -215,6 +217,7 @@ export type UseSwarmV2Result = {
   error: string | null
   missing: boolean
   connected: boolean
+  reconnecting: boolean
   hasMoreMessages: boolean
   refresh: () => Promise<void>
   loadEarlierMessages: (recipientMemberId?: string) => Promise<void>
@@ -264,33 +267,36 @@ export function useSwarmV2(swarmId: string, options?: { enabled?: boolean }): Us
     })
   }, [scope])
 
-  const refresh = useCallback(async () => {
-    if (!enabled || !swarmId) return
+  const loadSnapshot = useCallback(async (): Promise<SwarmV2Snapshot | null> => {
+    if (!enabled || !swarmId) return null
     try {
       const next = await fetchSnapshotShared(scope, swarmId)
-      if (!mountedRef.current || scopeRef.current !== scope) return
-      patchState(prev => {
-        const mergedMessages = mergeMessages(prev.data?.messages || [], next.messages)
-        const snapshot: SwarmV2Snapshot = {
-          ...next,
-          messages: mergedMessages,
-          messagesLoaded: next.messagesLoaded || Boolean(prev.data?.messagesLoaded),
-        }
-        dataRef.current = snapshot
-        return {
-          ...prev,
-          data: snapshot,
-          loading: false,
-          error: null,
-          missing: false,
-          hasMoreMessages: prev.hasMoreMessages || next.messages.length >= INITIAL_MESSAGE_LIMIT,
-        }
-      })
+      if (!mountedRef.current || scopeRef.current !== scope) return null
+      const mergedMessages = mergeMessages(dataRef.current?.messages || [], next.messages)
+      const snapshot: SwarmV2Snapshot = {
+        ...next,
+        messages: mergedMessages,
+        messagesLoaded: next.messagesLoaded || Boolean(dataRef.current?.messagesLoaded),
+      }
+      dataRef.current = snapshot
+      missingRef.current = false
+      patchState(prev => ({
+        ...prev,
+        data: snapshot,
+        loading: false,
+        error: null,
+        missing: false,
+        hasMoreMessages: prev.hasMoreMessages || next.messages.length >= INITIAL_MESSAGE_LIMIT,
+      }))
+      return snapshot
     } catch (cause) {
-      if (!mountedRef.current || scopeRef.current !== scope) return
+      if (!mountedRef.current || scopeRef.current !== scope) return null
       const status = (cause as { status?: number }).status
       const isMissing = status === 404
-      if (isMissing) missingRef.current = true
+      if (isMissing) {
+        missingRef.current = true
+        dataRef.current = null
+      }
       const message = cause instanceof Error ? cause.message : 'REQUEST_FAILED'
       patchState(prev => ({
         ...prev,
@@ -299,8 +305,13 @@ export function useSwarmV2(swarmId: string, options?: { enabled?: boolean }): Us
         error: isMissing ? null : message,
         data: isMissing ? null : prev.data,
       }))
+      return dataRef.current
     }
   }, [enabled, swarmId, scope, patchState])
+
+  const refresh = useCallback(async () => {
+    await loadSnapshot()
+  }, [loadSnapshot])
 
   usePageEffect(() => {
     if (!enabled || !swarmId) return
@@ -326,40 +337,45 @@ export function useSwarmV2(swarmId: string, options?: { enabled?: boolean }): Us
       const isAlive = () => !stopped && !document.hidden && !controller.signal.aborted && scopeRef.current === scope
 
       try {
-        await refresh()
+        const snapshot = await loadSnapshot()
         if (!isAlive()) return
-        if (!dataRef.current) {
+        if (!snapshot) {
           // 404 stops retrying; transient errors back off.
           if (missingRef.current) return
+          patchState(prev => (prev.reconnecting ? prev : { ...prev, connected: false, reconnecting: true }))
           scheduleReconnect()
           return
         }
         failures = 0
-        patchState(prev => (prev.connected ? prev : { ...prev, connected: true }))
+        patchState(prev => (prev.connected && !prev.reconnecting ? prev : { ...prev, connected: true, reconnecting: false }))
         for await (const event of subscribeSwarmV2Events(swarmId, controller.signal)) {
           if (!isAlive()) return
           failures = 0
           patchState(prev => {
             if (!prev.data) return prev
             const updated = applySwarmV2Event(prev.data, event)
-            if (updated === prev.data) return prev.connected ? prev : { ...prev, connected: true }
+            if (updated === prev.data) {
+              return prev.connected && !prev.reconnecting ? prev : { ...prev, connected: true, reconnecting: false }
+            }
             dataRef.current = updated
-            return { ...prev, data: updated, connected: true, error: null }
+            return { ...prev, data: updated, connected: true, reconnecting: false, error: null }
           })
         }
         if (isAlive()) {
-          patchState(prev => (prev.connected ? { ...prev, connected: false } : prev))
+          patchState(prev => (!prev.connected && prev.reconnecting ? prev : { ...prev, connected: false, reconnecting: true }))
           scheduleReconnect()
         }
       } catch (cause) {
         if (!isAlive()) return
         const status = (cause as { status?: number }).status
+        const terminal = status === 404 || status === 401
         patchState(prev => ({
           ...prev,
           connected: false,
+          reconnecting: !terminal,
           missing: status === 404 ? true : prev.missing,
         }))
-        if (status === 404 || status === 401) return
+        if (terminal) return
         scheduleReconnect()
       }
     }
@@ -368,7 +384,7 @@ export function useSwarmV2(swarmId: string, options?: { enabled?: boolean }): Us
       if (document.hidden) {
         clearTimeout(reconnectTimer)
         abort?.abort()
-        patchState(prev => (prev.connected ? { ...prev, connected: false } : prev))
+        patchState(prev => (!prev.connected && !prev.reconnecting ? prev : { ...prev, connected: false, reconnecting: false }))
       } else {
         failures = 0
         void connect()
@@ -384,7 +400,7 @@ export function useSwarmV2(swarmId: string, options?: { enabled?: boolean }): Us
       abort?.abort()
       document.removeEventListener('visibilitychange', onVisibilityChange)
     }
-  }, [enabled, swarmId, scope, refresh, patchState])
+  }, [enabled, swarmId, scope, loadSnapshot, patchState])
 
   const loadEarlierMessages = useCallback(async (recipientMemberId?: string) => {
     if (!swarmId) return
@@ -537,6 +553,7 @@ export function useSwarmV2(swarmId: string, options?: { enabled?: boolean }): Us
     error: current.error,
     missing: current.missing,
     connected: current.connected,
+    reconnecting: current.reconnecting,
     hasMoreMessages: current.hasMoreMessages,
     refresh,
     loadEarlierMessages,
@@ -557,6 +574,7 @@ export function useSwarmV2(swarmId: string, options?: { enabled?: boolean }): Us
     current.error,
     current.missing,
     current.connected,
+    current.reconnecting,
     current.hasMoreMessages,
     refresh,
     loadEarlierMessages,

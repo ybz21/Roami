@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, TextareaHTMLAttributes } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import SwarmV2Workspace from './SwarmV2Workspace'
@@ -681,5 +681,306 @@ describe('SwarmV2Workspace', () => {
       },
     })
     expect(duplicate).toBe(withMsg)
+  })
+
+  it('applies all contract SSE events incrementally and preserves references on duplicates', () => {
+    const base: SwarmV2Snapshot = {
+      swarm: {
+        id: 'sw-1',
+        name: 'Team',
+        projectId: 'p1',
+        projectDir: '/tmp',
+        paused: false,
+        archived: false,
+        createdMs: 1,
+        updatedMs: 1,
+      },
+      members: [
+        {
+          id: 'm1',
+          name: 'Main',
+          role: 'main',
+          mission: 'Lead',
+          missionVersion: 1,
+          executor: 'claude',
+          model: 'roami/claude-sonnet',
+          sessionId: 'sess-1',
+          paused: false,
+          retired: false,
+          lastError: '',
+          state: 'idle',
+          createdMs: 10,
+          updatedMs: 10,
+        },
+      ],
+      tasks: [
+        {
+          id: 't1',
+          title: 'Ship v2',
+          description: '',
+          assigneeMemberId: 'm1',
+          status: 'todo',
+          needHuman: false,
+          version: 1,
+          createdBy: 'human',
+          createdMs: 10,
+          updatedMs: 10,
+        },
+      ],
+      artifacts: [],
+      crons: [
+        {
+          id: 'c1',
+          name: 'Daily',
+          targetMemberId: 'm1',
+          schedule: '0 9 * * *',
+          timezone: '',
+          runAtMs: 0,
+          prompt: 'Check status',
+          enabled: true,
+          lastRunMs: 0,
+          nextRunMs: 1000,
+          createdBy: 'human',
+          createdMs: 10,
+        },
+      ],
+      messages: [],
+      messagesLoaded: true,
+    }
+
+    // 1. member.updated
+    const memberPayload = { ...base.members[0], state: 'working', updatedMs: 20 }
+    const afterMember = applySwarmV2Event(base, { type: 'member.updated', payload: { member: memberPayload } })
+    expect(afterMember.members[0].state).toBe('working')
+    expect(applySwarmV2Event(afterMember, { type: 'member.updated', payload: { member: memberPayload } })).toBe(afterMember)
+
+    // 2. task.updated
+    const taskPayload = { ...base.tasks[0], status: 'doing', needHuman: true, version: 2, updatedMs: 30 }
+    const afterTask = applySwarmV2Event(afterMember, { type: 'task.updated', payload: { task: taskPayload } })
+    expect(afterTask.tasks[0].status).toBe('doing')
+    expect(afterTask.tasks[0].needHuman).toBe(true)
+    expect(applySwarmV2Event(afterTask, { type: 'task.updated', payload: { task: taskPayload } })).toBe(afterTask)
+
+    // 3. artifact.created
+    const artifactPayload = {
+      id: 'a1',
+      taskId: 't1',
+      memberId: 'm1',
+      memberName: 'Main',
+      path: 'docs/report.md',
+      summary: 'Weekly summary',
+      sha256: 'deadbeef',
+      bytes: 512,
+      createdMs: 40,
+    }
+    const afterArtifact = applySwarmV2Event(afterTask, { type: 'artifact.created', payload: { artifact: artifactPayload } })
+    expect(afterArtifact.artifacts).toHaveLength(1)
+    expect(afterArtifact.artifacts[0].path).toBe('docs/report.md')
+    expect(applySwarmV2Event(afterArtifact, { type: 'artifact.created', payload: { artifact: artifactPayload } })).toBe(afterArtifact)
+
+    // 4. cron.fired
+    const cronFiredPayload = { cronId: 'c1', lastRunMs: 1000, nextRunMs: 87400 }
+    const afterCron = applySwarmV2Event(afterArtifact, { type: 'cron.fired', payload: cronFiredPayload })
+    expect(afterCron.crons[0].lastRunMs).toBe(1000)
+    expect(afterCron.crons[0].nextRunMs).toBe(87400)
+    expect(applySwarmV2Event(afterCron, { type: 'cron.fired', payload: cronFiredPayload })).toBe(afterCron)
+  })
+
+  it('keeps member direct chat mode when member.state flips idle <-> working via SSE', async () => {
+    const snapshot = createFixtureSnapshot()
+    let pushSse!: (chunk: string) => void
+    mocks.openEventStream.mockImplementationOnce((_path: string, signal: AbortSignal) => {
+      const encoder = new TextEncoder()
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          pushSse = (chunk: string) => controller.enqueue(encoder.encode(chunk))
+          signal.addEventListener('abort', () => {
+            try { controller.close() } catch { /* already closed */ }
+          })
+        },
+      })
+      return Promise.resolve(new Response(stream, {
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream' },
+      }))
+    })
+    mocks.api.mockResolvedValue({ data: snapshot })
+
+    render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
+    await waitFor(() => expect(screen.getByText('Roami Promo')).toBeTruthy())
+
+    // Select Main (online, idle) and manually switch to Direct chat mode
+    const nav = screen.getByRole('navigation', { name: 'swarm.v2.membersNav' })
+    fireEvent.click(within(nav).getByRole('button', { name: /Main/ }))
+    await waitFor(() => expect(screen.getByTestId('executor-session-chat')).toBeTruthy())
+
+    const directBtn = screen.getByRole('button', { name: 'swarm.v2.member.modeDirect' })
+    fireEvent.click(directBtn)
+    expect(directBtn.getAttribute('aria-pressed')).toBe('true')
+    expect(screen.queryByTestId('executor-session-chat')).toBeNull()
+
+    // SSE flips Main state from idle -> working (same sessionId)
+    const updatedMain = {
+      ...(snapshot.members as Record<string, unknown>[])[0],
+      state: 'working',
+      updatedMs: 1700000099000,
+    }
+    await act(async () => {
+      pushSse(`event: member.updated\ndata: ${JSON.stringify({ member: updatedMain })}\n\n`)
+    })
+
+    // User stays on Direct chat rather than being forcibly bounced back to Terminal
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'swarm.v2.member.modeDirect' }).getAttribute('aria-pressed')).toBe('true')
+      expect(screen.queryByTestId('executor-session-chat')).toBeNull()
+    })
+  })
+
+  it('closes config modal without sending an empty PATCH when no fields changed', async () => {
+    const snapshot = createFixtureSnapshot()
+    mocks.api.mockResolvedValue({ data: snapshot })
+
+    render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
+    await waitFor(() => expect(screen.getByText('Roami Promo')).toBeTruthy())
+
+    const nav = screen.getByRole('navigation', { name: 'swarm.v2.membersNav' })
+    fireEvent.click(within(nav).getByRole('button', { name: /XOps/ }))
+
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.member.config' }))
+    const dialog = screen.getByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'swarm.v2.config.save' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(mocks.api).not.toHaveBeenCalledWith('PATCH', expect.any(String), expect.anything())
+  })
+
+  it('surfaces errors for pause, task, cron, and loadEarlier actions without unhandled rejections', async () => {
+    const snapshot = createFixtureSnapshot()
+    // Populate 50 messages so hasMoreMessages is true
+    snapshot.messages = Array.from({ length: 50 }, (_, idx) => ({
+      id: idx + 1,
+      kind: 'group',
+      authorKind: 'member',
+      authorMemberId: 'mem-main',
+      authorName: 'Main',
+      recipientMemberId: '',
+      body: `msg-${idx + 1}`,
+      mentions: [],
+      hopCount: 0,
+      createdMs: 1700000000000 + idx * 1000,
+    }))
+    mocks.api.mockImplementation(async (method: string, path: string) => {
+      if (method === 'GET' && path === '/v2/swarms/sw-a7k9m2p4') return { data: snapshot }
+      if (method === 'PATCH' && path === '/v2/swarms/sw-a7k9m2p4') throw new Error('PAUSE_DENIED')
+      if (method === 'GET' && path.startsWith('/v2/swarms/sw-a7k9m2p4/messages')) throw new Error('HISTORY_FAILED')
+      if (method === 'POST' && path === '/v2/swarms/sw-a7k9m2p4/tasks') throw new Error('TASK_FAILED')
+      if (method === 'POST' && path === '/v2/swarms/sw-a7k9m2p4/crons') throw new Error('CRON_FAILED')
+      return { data: {} }
+    })
+
+    render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
+    await waitFor(() => expect(screen.getByText('Roami Promo')).toBeTruthy())
+
+    // 1. toggleTeamPause error
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.pauseTeam' }))
+    await waitFor(() => {
+      expect(screen.getByText(/PAUSE_DENIED/)).toBeTruthy()
+    })
+
+    // 2. loadEarlierMessages error
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.loadEarlier' }))
+    await waitFor(() => {
+      expect(screen.getByText(/HISTORY_FAILED/)).toBeTruthy()
+    })
+
+    // 3. handleAddTask error
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.openDrawer' }))
+    fireEvent.change(screen.getByLabelText('swarm.v2.task.titlePlaceholder'), { target: { value: 'New task' } })
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.task.create' }))
+    await waitFor(() => {
+      expect(screen.getByText(/TASK_FAILED/)).toBeTruthy()
+    })
+
+    // 4. handleAddCron error
+    fireEvent.click(screen.getByRole('tab', { name: /swarm\.v2\.drawer\.crons/ }))
+    fireEvent.change(screen.getByLabelText('swarm.v2.cron.promptPlaceholder'), { target: { value: 'Ping team' } })
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.cron.add' }))
+    await waitFor(() => {
+      expect(screen.getByText(/CRON_FAILED/)).toBeTruthy()
+    })
+  })
+
+  it('shows reconnecting indicator on SSE drop, pauses when hidden, and cleans up on swarmId switch', async () => {
+    const firstSnapshot = createFixtureSnapshot()
+    const secondSnapshot = {
+      ...createFixtureSnapshot(),
+      swarm: {
+        id: 'sw-second',
+        name: 'Second Team',
+        projectId: 'proj-2',
+        projectDir: '/workspace/second',
+        paused: false,
+        archived: false,
+        createdMs: 1700000000000,
+        updatedMs: 1700000005000,
+      },
+    }
+    const signals: AbortSignal[] = []
+    let closeFirstStream!: () => void
+
+    mocks.openEventStream.mockImplementation((_path: string, signal: AbortSignal) => {
+      signals.push(signal)
+      const callIndex = signals.length
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          if (callIndex === 1) {
+            closeFirstStream = () => controller.close()
+          }
+          signal.addEventListener('abort', () => {
+            try { controller.close() } catch { /* already closed */ }
+          })
+        },
+      })
+      return Promise.resolve(new Response(stream, {
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream' },
+      }))
+    })
+
+    mocks.api.mockImplementation(async (method: string, path: string) => {
+      if (method === 'GET' && path === '/v2/swarms/sw-a7k9m2p4') return { data: firstSnapshot }
+      if (method === 'GET' && path === '/v2/swarms/sw-second') return { data: secondSnapshot }
+      return { data: {} }
+    })
+
+    const { rerender } = render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
+    await waitFor(() => expect(screen.getByText('Roami Promo')).toBeTruthy())
+    await waitFor(() => expect(signals).toHaveLength(1))
+
+    // 1. SSE disconnect surfaces lightweight reconnecting status
+    await act(async () => {
+      closeFirstStream()
+    })
+    await waitFor(() => expect(screen.getByText('swarm.v2.reconnecting')).toBeTruthy())
+
+    // 2. Document hidden pauses SSE & clears reconnecting badge; visible reconnects
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true })
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    expect(signals[0].aborted).toBe(true)
+    expect(screen.queryByText('swarm.v2.reconnecting')).toBeNull()
+
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => false })
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    await waitFor(() => expect(signals).toHaveLength(2))
+
+    // 3. Switching swarmId aborts previous stream and loads the new team cleanly
+    rerender(<SwarmV2Workspace swarmId="sw-second" />)
+    await waitFor(() => expect(screen.getByText('Second Team')).toBeTruthy())
+    expect(signals[1].aborted).toBe(true)
+    expect(signals).toHaveLength(3)
   })
 })
