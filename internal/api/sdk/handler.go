@@ -54,6 +54,7 @@ type TranscriptDelegate interface {
 	OpenCodeTranscript(c *gin.Context)
 	PiTranscript(c *gin.Context)
 	MCodeTranscript(c *gin.Context)
+	MCodeTranscriptFromRoot(c *gin.Context, mcodeHome, workdir, providerSessionID string, createdAfterMS int64) string
 	AntigravityTranscript(c *gin.Context)
 }
 
@@ -256,15 +257,18 @@ func (h *Handler) IssueWSTicket(c *gin.Context) {
 func (h *Handler) Agents(c *gin.Context) {
 	claims, _ := auth.SDKClaimsFromContext(c.Request.Context())
 	type agentInfo struct {
-		Kind                 string `json:"kind"`
-		DisplayName          string `json:"displayName"`
-		Command              string `json:"command,omitempty"`
-		Interactive          bool   `json:"interactive"`
-		Models               bool   `json:"models"`
-		RenderedChat         bool   `json:"renderedChat"`
-		HotReloadable        bool   `json:"hotReloadable"`
-		RequiresScopedLaunch bool   `json:"requiresScopedLaunch,omitempty"`
-		OverlayMode          string `json:"overlayMode"`
+		Kind                 string             `json:"kind"`
+		DisplayName          string             `json:"displayName"`
+		Command              string             `json:"command,omitempty"`
+		Interactive          bool               `json:"interactive"`
+		Models               bool               `json:"models"`
+		DefaultModel         string             `json:"defaultModel,omitempty"`
+		AvailableModels      []AgentModelOption `json:"availableModels,omitempty"`
+		ModelSwitchMode      string             `json:"modelSwitchMode,omitempty"`
+		RenderedChat         bool               `json:"renderedChat"`
+		HotReloadable        bool               `json:"hotReloadable"`
+		RequiresScopedLaunch bool               `json:"requiresScopedLaunch,omitempty"`
+		OverlayMode          string             `json:"overlayMode"`
 	}
 	descriptors := agent.Descriptors()
 	list := make([]agentInfo, 0, len(descriptors)+1)
@@ -272,12 +276,16 @@ func (h *Handler) Agents(c *gin.Context) {
 		if !claims.AllowsAgent(d.Kind) {
 			continue
 		}
+		defModel, availModels, switchMode := h.agentModelCatalog(d.Kind)
 		list = append(list, agentInfo{
 			Kind:                 d.Kind,
 			DisplayName:          d.DisplayName,
 			Command:              d.Command,
 			Interactive:          d.Interactive,
 			Models:               d.Models,
+			DefaultModel:         defModel,
+			AvailableModels:      availModels,
+			ModelSwitchMode:      switchMode,
 			RenderedChat:         d.Interactive,
 			HotReloadable:        sdk.IsHotReloadable(d.Kind),
 			RequiresScopedLaunch: agentlifecycle.RequiresScopedLaunch(d.Kind),
@@ -286,13 +294,14 @@ func (h *Handler) Agents(c *gin.Context) {
 	}
 	if claims.AllowsAgent(nativeRuntimeAgentKind) {
 		list = append(list, agentInfo{
-			Kind:          nativeRuntimeAgentKind,
-			DisplayName:   "Roami",
-			Interactive:   true,
-			Models:        true,
-			RenderedChat:  true,
-			HotReloadable: sdk.IsHotReloadable(nativeRuntimeAgentKind),
-			OverlayMode:   sdk.OverlayModeFor(nativeRuntimeAgentKind),
+			Kind:            nativeRuntimeAgentKind,
+			DisplayName:     "Roami",
+			Interactive:     true,
+			Models:          true,
+			ModelSwitchMode: "restart",
+			RenderedChat:    true,
+			HotReloadable:   sdk.IsHotReloadable(nativeRuntimeAgentKind),
+			OverlayMode:     sdk.OverlayModeFor(nativeRuntimeAgentKind),
 		})
 	}
 	c.JSON(http.StatusOK, gin.H{"data": gin.H{"agents": list}})
@@ -558,6 +567,28 @@ func (h *Handler) Transcript(c *gin.Context) {
 	kind := normalizeAgentKind(rec.Agent)
 	if kind == "claude" && rec.TranscriptRoot != "" {
 		h.Transcripts.ClaudeTranscriptFromRoot(c, rec.TranscriptRoot, rec.Workdir, rec.ProviderSessionID)
+		return
+	}
+	if kind == "mcode" {
+		c.Params = append(c.Params, gin.Param{Key: "name", Value: rec.ID})
+		mcodeHome := rec.TranscriptRoot
+		if mcodeHome == "" {
+			mcodeHome = agentlifecycle.MCodeProfile(h.DataDir)
+		}
+		createdAfterMS := int64(0)
+		if !rec.CreatedAt.IsZero() {
+			createdAfterMS = rec.CreatedAt.Add(-5 * time.Second).UnixMilli()
+		}
+		resolvedID := h.Transcripts.MCodeTranscriptFromRoot(c, mcodeHome, rec.Workdir, rec.ProviderSessionID, createdAfterMS)
+		if resolvedID != "" && (resolvedID != rec.ProviderSessionID || (mcodeHome != "" && rec.TranscriptRoot != mcodeHome)) {
+			h.mu.Lock()
+			rec.ProviderSessionID = resolvedID
+			if mcodeHome != "" {
+				rec.TranscriptRoot = mcodeHome
+			}
+			h.mu.Unlock()
+			h.persistSession(rec)
+		}
 		return
 	}
 	if !rec.NativeSession {

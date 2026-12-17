@@ -148,3 +148,89 @@ func TestMCodeChatCapabilityTracksAttributableInteractiveProcess(t *testing.T) {
 		t.Fatalf("headless exec acquired transcript activity: %+v", list[0])
 	}
 }
+
+func TestMCodeTranscriptFromRootPersistsAcrossRefreshWithTodoAndToolRows(t *testing.T) {
+	profile, work := t.TempDir(), t.TempDir()
+	if err := os.Chmod(profile, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(profile, "v2/sqlite/runtime-state.sqlite")
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = file.Close()
+
+	const id = "mvs_46d5b663465e4d42abae275506c9b9ab"
+	const turn = "turn_roundone_input"
+	history := "2026/12/17/01-01-01-001-session_" + base64.RawURLEncoding.EncodeToString([]byte(id))
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, q := range []string{
+		`CREATE TABLE local_runtime_sessions(session_id TEXT,workspace_dir TEXT,status TEXT,history_relative_dir TEXT,created_at_ms INTEGER,updated_at_ms INTEGER,parent_session_id TEXT,session_kind TEXT,archived INTEGER)`,
+		`CREATE TABLE local_runtime_message_rows(id INTEGER,session_id TEXT,turn_id TEXT,role TEXT,data_json TEXT,msg_id TEXT,created_at_ms INTEGER)`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	nowMS := time.Now().UnixMilli()
+	if _, err := db.Exec(`INSERT INTO local_runtime_sessions VALUES(?,?,'idle',?,?,?,NULL,'conversation',0)`, id, work, history, nowMS, nowMS+1000); err != nil {
+		t.Fatal(err)
+	}
+	toolRow := `{"msg_content":"","thinking_content":"Checking furnace state","finish_reason":"toolUse","tool_calls":[{"tool_name":"run_code","tool_call_id":"tc_1","tool_call_status":2,"tool_call_args":"{\"cmd\":\"check\"}","tool_call_result_data":{"output":"ok"}}]}`
+	for _, r := range []struct {
+		id   int
+		role any
+		data string
+		mid  string
+	}{
+		{1, "user", `{"msg_content":"Run E2E check"}`, "u_1"},
+		{2, "assistant", toolRow, "a_1"},
+		{3, nil, `{"msg_type":3,"msg_content":"{\"eventType\":\"todo_updated\"}"}`, "todo_1"},
+		{4, "assistant", `{"msg_content":"7/7 tasks complete","finish_reason":"stop"}`, "a_2"},
+	} {
+		if _, err := db.Exec(`INSERT INTO local_runtime_message_rows VALUES(?,?,?,?,?,?,?)`, r.id, id, turn, r.role, r.data, r.mid, nowMS+int64(r.id*10)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	handler := &Handler{}
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	var resolved string
+	router.GET("/sdk/transcript", func(c *gin.Context) {
+		resolved = handler.MCodeTranscriptFromRoot(c, profile, work, "", nowMS-1000)
+	})
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/sdk/transcript", nil))
+	if w.Code != http.StatusOK || resolved != id {
+		t.Fatalf("unexpected transcript response: code=%d resolved=%q body=%s", w.Code, resolved, w.Body.String())
+	}
+	var resp struct {
+		Data struct {
+			File       string `json:"file"`
+			NextOffset int64  `json:"nextOffset"`
+			Pending    bool   `json:"pending"`
+			Messages   []cMsg `json:"messages"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Data.File != id || resp.Data.NextOffset != 4 || resp.Data.Pending || len(resp.Data.Messages) != 3 {
+		t.Fatalf("expected 3 chat messages (user, tool-only assistant, final assistant), got %+v", resp.Data)
+	}
+	if len(resp.Data.Messages[1].Blocks) != 3 || resp.Data.Messages[1].Blocks[0].Kind != "thinking" || resp.Data.Messages[1].Blocks[1].Kind != "tool_use" || resp.Data.Messages[1].Blocks[2].Kind != "tool_result" {
+		t.Fatalf("expected thinking + tool_use + tool_result blocks on tool-only assistant row, got %+v", resp.Data.Messages[1].Blocks)
+	}
+	if !resp.Data.Messages[2].Final || resp.Data.Messages[2].Blocks[0].Text != "7/7 tasks complete" {
+		t.Fatalf("expected final assistant report, got %+v", resp.Data.Messages[2])
+	}
+}

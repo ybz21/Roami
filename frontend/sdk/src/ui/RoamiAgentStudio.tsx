@@ -729,6 +729,9 @@ export function RoamiAgentStudio(props: RoamiAgentStudioProps) {
               agent={sessionState.agent}
               agentDisplayName={activeAgentInfo?.displayName || sessionState.agent || 'Agent'}
               model={sessionState.model}
+              defaultModel={activeAgentInfo?.defaultModel}
+              availableModels={activeAgentInfo?.availableModels}
+              modelSwitchMode={activeAgentInfo?.modelSwitchMode}
               effort={sessionState.effort}
               sessionTitle={sessionState.session?.title}
               workdir={sessionState.workdir}

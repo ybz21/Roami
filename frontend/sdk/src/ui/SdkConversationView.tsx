@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import type { SkillInput, TranscriptBlock } from '../client'
+import type { AgentModelOption, SkillInput, TranscriptBlock } from '../client'
 import type { ChatTimelineItem } from '../react'
 import {
   ArchiveIcon,
@@ -27,6 +27,9 @@ export interface SdkConversationViewProps {
   agent?: string
   agentDisplayName: string
   model?: string
+  defaultModel?: string
+  availableModels?: AgentModelOption[]
+  modelSwitchMode?: 'slash_command' | 'restart'
   effort?: EffortLevel
   sessionTitle?: string
   workdir?: string
@@ -311,6 +314,9 @@ export function SdkConversationView(props: SdkConversationViewProps) {
     agent = '',
     agentDisplayName,
     model = '',
+    defaultModel = '',
+    availableModels,
+    modelSwitchMode,
     effort = 'default',
     sessionTitle,
     workdir,
@@ -365,14 +371,41 @@ export function SdkConversationView(props: SdkConversationViewProps) {
     }
   }, [composerMenu])
 
-  const modelPresets = useMemo(() => {
-    const base = AGENT_MODEL_PRESETS[agent] || ['claude-sonnet-4-6', 'gpt-5.4']
-    const set = new Set<string>(base)
-    if (model.trim()) set.add(model.trim())
-    return Array.from(set)
-  }, [agent, model])
+  const resolvedSwitchMode: 'slash_command' | 'restart' =
+    modelSwitchMode || (agent === 'mcode' ? 'restart' : 'slash_command')
 
-  const showEffort = agent === 'claude' || agent === 'codex' || agent === 'mcode'
+  const modelOptions = useMemo<AgentModelOption[]>(() => {
+    const list: AgentModelOption[] = []
+    const seen = new Set<string>()
+    const add = (opt: AgentModelOption) => {
+      const id = opt.id.trim()
+      if (!id || seen.has(id.toLowerCase())) return
+      seen.add(id.toLowerCase())
+      list.push({ id, label: opt.label.trim() || id, provider: opt.provider })
+    }
+    if (availableModels && availableModels.length > 0) {
+      for (const m of availableModels) add(m)
+    } else {
+      const base = AGENT_MODEL_PRESETS[agent] || ['claude-sonnet-4-6', 'gpt-5.4']
+      for (const id of base) add({ id, label: id })
+    }
+    const active = (model || defaultModel).trim()
+    if (active && !seen.has(active.toLowerCase())) {
+      const shortLabel = active.includes('/') ? active.split('/').pop() || active : active
+      list.unshift({ id: active, label: shortLabel })
+    }
+    return list
+  }, [agent, availableModels, defaultModel, model])
+
+  const activeModelId = (model || defaultModel).trim()
+  const activeModelLabel = useMemo(() => {
+    if (!activeModelId) return ''
+    const matched = modelOptions.find((m) => m.id.toLowerCase() === activeModelId.toLowerCase())
+    if (matched) return matched.label
+    return activeModelId.includes('/') ? activeModelId.split('/').pop() || activeModelId : activeModelId
+  }, [activeModelId, modelOptions])
+
+  const showEffort = resolvedSwitchMode === 'slash_command' && (agent === 'claude' || agent === 'codex')
   const stopOnly = awaitingReply && !draft.trim()
   const submitDraft = () => {
     if (busy || !draft.trim()) return
@@ -607,7 +640,7 @@ export function SdkConversationView(props: SdkConversationViewProps) {
               >
                 <span className="ic"><BotIcon /></span>
                 <span className="nm">{zh ? '切换模型' : 'Switch model'}</span>
-                <span className="val">{model || (zh ? '默认' : 'Default')}</span>
+                <span className="val">{activeModelLabel || (zh ? '默认' : 'Default')}</span>
               </button>
               <button
                 type="button"
@@ -646,52 +679,62 @@ export function SdkConversationView(props: SdkConversationViewProps) {
           <div className="roami-sdk-plus-menu roami-sdk-model-menu" role="menu" aria-label={zh ? '切换模型' : 'Switch model'}>
             <div className="roami-sdk-plus-grp">
               <div className="roami-sdk-plus-head">{zh ? '选择模型' : 'Select model'}</div>
-              {modelPresets.map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={model === m}
-                  className="roami-sdk-plus-row"
-                  onClick={() => pickModel(m)}
-                >
-                  <span className="ic">{model === m ? <CheckIcon /> : <BotIcon />}</span>
-                  <span className="nm">{m}</span>
-                  {model === m && <span className="val">{zh ? '当前' : 'Active'}</span>}
-                </button>
-              ))}
+              {modelOptions.map((m) => {
+                const isSelected = activeModelId !== '' && activeModelId.toLowerCase() === m.id.toLowerCase()
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={isSelected}
+                    className="roami-sdk-plus-row"
+                    title={m.provider ? `${m.label} · ${m.provider}` : m.id}
+                    onClick={() => pickModel(m.id)}
+                  >
+                    <span className="ic">{isSelected ? <CheckIcon /> : <BotIcon />}</span>
+                    <span className="nm">{m.label}</span>
+                    {isSelected ? (
+                      <span className="val">{zh ? '当前' : 'Active'}</span>
+                    ) : m.provider ? (
+                      <span className="val">{m.provider}</span>
+                    ) : null}
+                  </button>
+                )
+              })}
             </div>
-            <div className="roami-sdk-plus-grp">
-              <form
-                className="roami-sdk-model-custom"
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  pickModel(customModelDraft)
-                }}
-              >
-                <input
-                  value={customModelDraft}
-                  onChange={(e) => setCustomModelDraft(e.target.value)}
-                  placeholder={zh ? '输入自定义模型名…' : 'Custom model name…'}
-                  aria-label={zh ? '自定义模型名' : 'Custom model name'}
-                />
-                <button type="submit" className="roami-sdk-chip" disabled={!customModelDraft.trim()}>
-                  {zh ? '切换' : 'Apply'}
-                </button>
-              </form>
-              {allowTerminal && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="roami-sdk-plus-row"
-                  onClick={triggerInteractiveModel}
+            {resolvedSwitchMode === 'slash_command' && (
+              <div className="roami-sdk-plus-grp">
+                <form
+                  className="roami-sdk-model-custom"
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    pickModel(customModelDraft)
+                  }}
                 >
-                  <span className="ic"><TerminalIcon /></span>
-                  <span className="nm">{zh ? '在原生模式交互选择' : 'Interactive picker in native view'}</span>
-                  <kbd>/model</kbd>
-                </button>
-              )}
-            </div>
+                  <input
+                    value={customModelDraft}
+                    onChange={(e) => setCustomModelDraft(e.target.value)}
+                    placeholder={zh ? '输入自定义模型名…' : 'Custom model name…'}
+                    aria-label={zh ? '自定义模型名' : 'Custom model name'}
+                  />
+                  <button type="submit" className="roami-sdk-chip" disabled={!customModelDraft.trim()}>
+                    {zh ? '切换' : 'Apply'}
+                  </button>
+                </form>
+                {allowTerminal && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="roami-sdk-plus-row"
+                    onClick={triggerInteractiveModel}
+                  >
+                    <span className="ic"><TerminalIcon /></span>
+                    <span className="nm">{zh ? '在原生模式交互选择' : 'Interactive picker in native view'}</span>
+                    <kbd>/model</kbd>
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -770,7 +813,7 @@ export function SdkConversationView(props: SdkConversationViewProps) {
                 aria-expanded={composerMenu === 'model'}
                 onClick={() => setComposerMenu((m) => (m === 'model' ? 'none' : 'model'))}
               >
-                <span>{model || (zh ? '模型' : 'Model')}</span>
+                <span>{activeModelLabel || (zh ? '模型' : 'Model')}</span>
                 <ChevronDownIcon />
               </button>
               {showEffort && (

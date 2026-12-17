@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -191,6 +192,16 @@ func (h *Handler) CanAttachNativeSession(claims *auth.SDKClaims, sessionID strin
 	return kind != nativeRuntimeAgentKind && isRegisteredAgent(kind)
 }
 
+func (h *Handler) resolvedTranscriptRoot(agentKind, overlayRoot string) string {
+	if strings.TrimSpace(overlayRoot) != "" {
+		return overlayRoot
+	}
+	if normalizeAgentKind(agentKind) == "mcode" {
+		return agentlifecycle.MCodeProfile(h.DataDir)
+	}
+	return ""
+}
+
 func (h *Handler) ensureRuntimeRunning(ctx context.Context, rec *SessionRecord, policy sdk.Policy, resume bool) {
 	if rec == nil || h.NativeBackend == nil || normalizeAgentKind(rec.Agent) == nativeRuntimeAgentKind {
 		return
@@ -232,10 +243,25 @@ func (h *Handler) ensureRuntimeRunning(ctx context.Context, rec *SessionRecord, 
 	if strings.TrimSpace(label) == "" {
 		label = fmt.Sprintf("sdk:%s", rec.Agent)
 	}
-	if started, err := h.startAgentNativePane(ctx, rec.ID, label, rec.Workdir, plan, rec.Model, overlay, ""); err == nil && started {
+	resumeID := ""
+	if resume {
+		resumeID = rec.ProviderSessionID
+	}
+	if started, err := h.startAgentNativePane(ctx, nativePaneLaunchOpts{
+		SessionID: rec.ID,
+		Owner:     rec.Owner,
+		Policy:    policy,
+		Label:     label,
+		Workdir:   rec.Workdir,
+		Folders:   rec.Folders,
+		Plan:      plan,
+		Model:     rec.Model,
+		Overlay:   overlay,
+		ResumeID:  resumeID,
+	}); err == nil && started {
 		h.mu.Lock()
 		rec.Overlay = overlay
-		rec.TranscriptRoot = overlay.TranscriptRoot
+		rec.TranscriptRoot = h.resolvedTranscriptRoot(rec.Agent, overlay.TranscriptRoot)
 		rec.NativeSession = true
 		rec.State = "running"
 		rec.LastActiveAt = time.Now().UTC()
@@ -294,6 +320,12 @@ func (h *Handler) createOwnedSession(c *gin.Context, req createSessionRequest) (
 		return nil, false
 	}
 	policy := h.effectivePolicy(c)
+	if resolvedModel, mErr := h.resolveAgentModel(agentKind, req.Model); mErr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "MODEL_NOT_CONFIGURED", "message": mErr.Error()}})
+		return nil, false
+	} else {
+		req.Model = resolvedModel
+	}
 	for _, s := range req.Skills {
 		if err := sdk.ValidateSkill(s, policy); err != nil {
 			writePolicyError(c, err)
@@ -383,16 +415,18 @@ func (h *Handler) createOwnedSession(c *gin.Context, req createSessionRequest) (
 				return nil, false
 			}
 		}
-		if started, err := h.startAgentNativePane(
-			c.Request.Context(),
-			sessID,
-			fmt.Sprintf("sdk:%s", agentKind),
-			ws.Workdir,
-			launchPlan,
-			req.Model,
-			overlay,
-			req.Prompt,
-		); err == nil && started {
+		if started, err := h.startAgentNativePane(c.Request.Context(), nativePaneLaunchOpts{
+			SessionID: sessID,
+			Owner:     owner,
+			Policy:    policy,
+			Label:     fmt.Sprintf("sdk:%s", agentKind),
+			Workdir:   ws.Workdir,
+			Folders:   ws.Folders,
+			Plan:      launchPlan,
+			Model:     req.Model,
+			Overlay:   overlay,
+			Prompt:    req.Prompt,
+		}); err == nil && started {
 			nativeStarted = true
 		}
 	}
@@ -418,7 +452,7 @@ func (h *Handler) createOwnedSession(c *gin.Context, req createSessionRequest) (
 		ContextEnvelope:   req.ContextEnvelope,
 		Generation:        1,
 		ProviderSessionID: providerID,
-		TranscriptRoot:    overlay.TranscriptRoot,
+		TranscriptRoot:    h.resolvedTranscriptRoot(agentKind, overlay.TranscriptRoot),
 		State:             state,
 		Overlay:           overlay,
 		NativeSession:     nativeStarted,
@@ -544,16 +578,17 @@ func (h *Handler) ResetSession(c *gin.Context) {
 	nativeStarted := false
 	if h.NativeBackend != nil && normalizeAgentKind(rec.Agent) != nativeRuntimeAgentKind {
 		if plan, prepErr := h.prepareNativeLaunch(c.Request.Context(), rec.Agent, rec.Model, rec.Workdir); prepErr == nil {
-			if started, err := h.startAgentNativePane(
-				c.Request.Context(),
-				rec.ID,
-				fmt.Sprintf("sdk:%s", rec.Agent),
-				rec.Workdir,
-				plan,
-				rec.Model,
-				overlay,
-				"",
-			); err == nil && started {
+			if started, err := h.startAgentNativePane(c.Request.Context(), nativePaneLaunchOpts{
+				SessionID: rec.ID,
+				Owner:     owner,
+				Policy:    policy,
+				Label:     fmt.Sprintf("sdk:%s", rec.Agent),
+				Workdir:   rec.Workdir,
+				Folders:   rec.Folders,
+				Plan:      plan,
+				Model:     rec.Model,
+				Overlay:   overlay,
+			}); err == nil && started {
 				nativeStarted = true
 			}
 		}
@@ -562,7 +597,7 @@ func (h *Handler) ResetSession(c *gin.Context) {
 	h.mu.Lock()
 	rec.Generation++
 	rec.ProviderSessionID = newProviderID
-	rec.TranscriptRoot = overlay.TranscriptRoot
+	rec.TranscriptRoot = h.resolvedTranscriptRoot(rec.Agent, overlay.TranscriptRoot)
 	rec.Overlay = overlay
 	rec.NativeSession = nativeStarted
 	if nativeStarted {
@@ -697,6 +732,12 @@ func (h *Handler) SwitchAgent(c *gin.Context) {
 		c.JSON(http.StatusForbidden, gin.H{"error": gin.H{"code": "FORBIDDEN_BY_POLICY", "message": "agent not allowed"}})
 		return
 	}
+	if resolvedModel, mErr := h.resolveAgentModel(targetAgent, req.Model); mErr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "MODEL_NOT_CONFIGURED", "message": mErr.Error()}})
+		return
+	} else {
+		req.Model = resolvedModel
+	}
 
 	workspaceID, workdir, branch, folders := h.resolveInheritedWorkspace(owner, prev)
 	if workdir == "" {
@@ -746,16 +787,18 @@ func (h *Handler) SwitchAgent(c *gin.Context) {
 		if strategy == "handoff" && strings.TrimSpace(req.HandoffBrief) != "" {
 			prompt = req.HandoffBrief
 		}
-		if started, err := h.startAgentNativePane(
-			c.Request.Context(),
-			newID,
-			fmt.Sprintf("sdk:%s", targetAgent),
-			workdir,
-			launchPlan,
-			req.Model,
-			overlay,
-			prompt,
-		); err == nil && started {
+		if started, err := h.startAgentNativePane(c.Request.Context(), nativePaneLaunchOpts{
+			SessionID: newID,
+			Owner:     owner,
+			Policy:    policy,
+			Label:     fmt.Sprintf("sdk:%s", targetAgent),
+			Workdir:   workdir,
+			Folders:   folders,
+			Plan:      launchPlan,
+			Model:     req.Model,
+			Overlay:   overlay,
+			Prompt:    prompt,
+		}); err == nil && started {
 			nativeStarted = true
 		}
 	}
@@ -784,7 +827,7 @@ func (h *Handler) SwitchAgent(c *gin.Context) {
 		ContextEnvelope:   contextEnvelope,
 		Generation:        1,
 		ProviderSessionID: providerID,
-		TranscriptRoot:    overlay.TranscriptRoot,
+		TranscriptRoot:    h.resolvedTranscriptRoot(targetAgent, overlay.TranscriptRoot),
 		State:             state,
 		Overlay:           overlay,
 		NativeSession:     nativeStarted,
@@ -844,17 +887,34 @@ func (h *Handler) PatchSession(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_REQUEST", "message": err.Error()}})
 		return
 	}
+	nextModel := ""
+	modelChanged := false
+	if req.Model != nil {
+		resolved, mErr := h.resolveAgentModel(rec.Agent, *req.Model)
+		if mErr != nil {
+			code := "BAD_REQUEST"
+			if errors.Is(mErr, errModelNotConfigured) {
+				code = "MODEL_NOT_CONFIGURED"
+			}
+			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": code, "message": mErr.Error()}})
+			return
+		}
+		nextModel = resolved
+		modelChanged = nextModel != rec.Model
+	}
+
 	h.mu.Lock()
 	if req.Title != nil {
 		rec.Title = strings.TrimSpace(*req.Title)
 	}
 	if req.Model != nil {
-		rec.Model = strings.TrimSpace(*req.Model)
+		rec.Model = nextModel
 	}
 	if req.ContextEnvelope != nil {
 		rec.ContextEnvelope = req.ContextEnvelope
 	}
-	if req.Archived != nil && *req.Archived {
+	archived := req.Archived != nil && *req.Archived
+	if archived {
 		rec.State = "archived"
 		if h.NativeBackend != nil && rec.NativeSession {
 			_ = h.NativeBackend.Close(c.Request.Context(), rec.ID)
@@ -863,6 +923,52 @@ func (h *Handler) PatchSession(c *gin.Context) {
 	}
 	rec.LastActiveAt = time.Now().UTC()
 	h.mu.Unlock()
+
+	// For agents whose TUI does not accept "/model <name>" (e.g. MCode), cleanly relaunch
+	// the process with "--model <canonical>" and "--session <id>" so switching models never
+	// traps the TUI in an interactive "Add provider" modal.
+	if modelChanged && !archived && modelSwitchModeFor(rec.Agent) == "restart" &&
+		h.NativeBackend != nil && normalizeAgentKind(rec.Agent) != nativeRuntimeAgentKind {
+		policy := h.effectivePolicy(c)
+		_ = h.NativeBackend.Close(c.Request.Context(), rec.ID)
+		if plan, prepErr := h.prepareNativeLaunch(c.Request.Context(), rec.Agent, rec.Model, rec.Workdir); prepErr == nil {
+			mergedSkills, mergedMCPs := h.mergeWithUserLibrary(owner, rec.Skills, rec.MCPs)
+			if overlay, ovErr := sdk.Materialize(h.DataDir, sdk.OverlaySpec{
+				SessionID:         rec.ID,
+				Owner:             owner,
+				DataDir:           h.DataDir,
+				ProviderSessionID: rec.ProviderSessionID,
+				Resume:            rec.ProviderSessionID != "",
+				Agent:             rec.Agent,
+				Model:             rec.Model,
+				Workdir:           rec.Workdir,
+				Folders:           rec.Folders,
+				Skills:            mergedSkills,
+				MCPs:              mergedMCPs,
+			}, policy.SecretBindings); ovErr == nil {
+				if started, startErr := h.startAgentNativePane(c.Request.Context(), nativePaneLaunchOpts{
+					SessionID: rec.ID,
+					Owner:     owner,
+					Policy:    policy,
+					Label:     fmt.Sprintf("sdk:%s", rec.Agent),
+					Workdir:   rec.Workdir,
+					Folders:   rec.Folders,
+					Plan:      plan,
+					Model:     rec.Model,
+					Overlay:   overlay,
+					ResumeID:  rec.ProviderSessionID,
+				}); startErr == nil && started {
+					h.mu.Lock()
+					rec.Overlay = overlay
+					rec.TranscriptRoot = h.resolvedTranscriptRoot(rec.Agent, overlay.TranscriptRoot)
+					rec.NativeSession = true
+					rec.State = "running"
+					h.mu.Unlock()
+				}
+			}
+		}
+	}
+
 	h.persistSession(rec)
 	c.JSON(http.StatusOK, gin.H{"data": rec})
 }

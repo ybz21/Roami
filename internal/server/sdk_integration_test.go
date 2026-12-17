@@ -224,7 +224,8 @@ func TestSDKRemoteOriginAuthWorkspaceOverlayAndSwitchFlow(t *testing.T) {
 		t.Fatalf("expected ws ticket replay 401, got %d", w.Code)
 	}
 
-	// 10. Security guardrail: SDK tokens cannot create/list host shell sessions or attach to non-SDK sessions.
+	// 10. Security guardrail: SDK tokens are restricted strictly to /api/sdk/* and owned /api/term/native/*
+	// and cannot access host shell sessions or non-SDK admin routes.
 	for _, tc := range []struct {
 		method string
 		path   string
@@ -234,6 +235,10 @@ func TestSDKRemoteOriginAuthWorkspaceOverlayAndSwitchFlow(t *testing.T) {
 		{http.MethodGet, "/api/native-sessions", ""},
 		{http.MethodGet, "/api/term/host-shell", ""},
 		{http.MethodGet, "/api/term/native/host-shell", ""},
+		{http.MethodGet, "/api/env", ""},
+		{http.MethodGet, "/api/projects", ""},
+		{http.MethodGet, "/api/sessions", ""},
+		{http.MethodGet, "/api/info", ""},
 	} {
 		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
 		if tc.body != "" {
@@ -245,6 +250,23 @@ func TestSDKRemoteOriginAuthWorkspaceOverlayAndSwitchFlow(t *testing.T) {
 		if w.Code != http.StatusForbidden {
 			t.Fatalf("expected 403 for SDK token on %s %s, got %d %s", tc.method, tc.path, w.Code, w.Body.String())
 		}
+	}
+
+	// Verify CORS never sets Allow-Credentials: true and does not emit CORS headers on admin endpoints.
+	corsCheck := httptest.NewRequest(http.MethodGet, "/api/sdk/agents", nil)
+	corsCheck.Header.Set("Origin", "https://thirdparty.example.com")
+	corsCheck.Header.Set("Authorization", "Bearer "+embedToken)
+	w = httptest.NewRecorder()
+	engine.ServeHTTP(w, corsCheck)
+	if w.Header().Get("Access-Control-Allow-Credentials") != "" {
+		t.Fatalf("SDK CORS must not set Access-Control-Allow-Credentials, got %q", w.Header().Get("Access-Control-Allow-Credentials"))
+	}
+	adminCors := httptest.NewRequest(http.MethodOptions, "/api/env", nil)
+	adminCors.Header.Set("Origin", "https://thirdparty.example.com")
+	w = httptest.NewRecorder()
+	engine.ServeHTTP(w, adminCors)
+	if w.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Fatalf("non-SDK admin route must not emit SDK CORS headers, got %q", w.Header().Get("Access-Control-Allow-Origin"))
 	}
 
 	// 11. Hosted iframe embed page returns configured frame-ancestors CSP.

@@ -113,6 +113,31 @@ func Lookup(home, id string) (session Session, err error) {
 	return session, err
 }
 
+// FindLatestForDir finds the most recently updated non-archived conversation in home
+// matching directory created at or after minCreatedMS.
+func FindLatestForDir(home, directory string, minCreatedMS int64) (session Session, err error) {
+	if !filepath.IsAbs(home) || !filepath.IsAbs(directory) {
+		return session, os.ErrInvalid
+	}
+	err = withDB(home, func(ctx context.Context, db *sql.DB) error {
+		var id string
+		if qErr := db.QueryRowContext(ctx, `SELECT
+			CASE WHEN typeof(session_id) = 'text' AND length(CAST(session_id AS BLOB)) <= 128 THEN session_id END
+			FROM local_runtime_sessions
+			WHERE workspace_dir = ? AND parent_session_id IS NULL AND archived = 0
+			AND session_kind = 'conversation' AND created_at_ms >= ?
+			ORDER BY updated_at_ms DESC LIMIT 1`, directory, minCreatedMS).Scan(&id); qErr != nil {
+			return qErr
+		}
+		if !ValidConversationID(id) {
+			return os.ErrInvalid
+		}
+		session, err = lookup(ctx, db, id)
+		return err
+	})
+	return session, err
+}
+
 func lookup(ctx context.Context, db *sql.DB, id string) (session Session, err error) {
 	session.ID = id
 	err = db.QueryRowContext(ctx, `SELECT workspace_dir, status, history_relative_dir, created_at_ms, updated_at_ms
@@ -160,7 +185,7 @@ func Display(home, id string, offset, before int64, limit int) (messages []Displ
 		rows, err := db.QueryContext(ctx, `SELECT
 			CASE WHEN typeof(id) = 'integer' THEN id END,
 			CASE WHEN typeof(msg_id) = 'text' AND length(CAST(msg_id AS BLOB)) <= ? THEN msg_id END,
-			CASE WHEN typeof(role) = 'text' AND length(CAST(role AS BLOB)) <= ? THEN role END,
+			CASE WHEN role IS NULL THEN '' WHEN typeof(role) = 'text' AND length(CAST(role AS BLOB)) <= ? THEN role END,
 			CASE WHEN turn_id IS NULL THEN '' WHEN typeof(turn_id) = 'text' AND length(CAST(turn_id AS BLOB)) <= ? THEN turn_id END,
 			CASE WHEN typeof(created_at_ms) = 'integer' THEN created_at_ms END,
 			CASE WHEN typeof(data_json) = 'text' AND length(CAST(data_json AS BLOB)) <= ? THEN data_json END
@@ -177,7 +202,7 @@ func Display(home, id string, offset, before int64, limit int) (messages []Displ
 			if err := rows.Scan(&m.Row, &m.ID, &m.Role, &m.Turn, &m.Time, &raw); err != nil {
 				return err
 			}
-			if !boundedText(m.ID, maxMsgID) || !boundedText(m.Role, maxRole) ||
+			if !boundedText(m.ID, maxMsgID) || (m.Role != "" && !boundedText(m.Role, maxRole)) ||
 				m.Turn != "" && !ValidTurnID(m.Turn) || m.Row <= 0 || m.Time <= 0 || len(raw) > maxMessage {
 				return os.ErrInvalid
 			}
