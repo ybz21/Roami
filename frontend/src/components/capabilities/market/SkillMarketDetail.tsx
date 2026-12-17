@@ -8,6 +8,8 @@ import { ChevronRight, CodeIcon, FileTextIcon, GithubIcon, OpenInIcon } from '..
 import type { ManagedEntry } from './capability-format'
 import { skillDocument, skillFileText } from './skill-document'
 
+const MARKET_SKILL_TARGETS = ['local', 'claude', 'codex', 'antigravity', 'opencode', 'pi', 'mcode', 'roami']
+
 export default function SkillMarketDetail({ entry, images = {}, marketUrl, repository, installs, phone, busy, targets, onTargets, installError, canInstall, onInstall, onBack, variant, loading = { document: false, files: false, images: false }, loadError, loadDiagnostic, onRetry }: {
   entry: ManagedEntry; images?: Record<string, string>; marketUrl?: string; repository: string; installs?: string; phone: boolean; busy: boolean
   targets: string[]; onTargets: (values: string[]) => void; installError: string; canInstall: boolean
@@ -23,7 +25,7 @@ export default function SkillMarketDetail({ entry, images = {}, marketUrl, repos
   const preparing = loading.document || loading.files || loading.images
   const installButton = <Button type="primary" loading={busy || preparing} disabled={!canInstall || !targets.length} onClick={onInstall}>{t(preparing ? 'capabilities.market.preparing' : 'capabilities.market.install')}</Button>
   const installChoices = <>
-    <Checkbox.Group className="tt-market-targets" value={targets} disabled={busy} onChange={onTargets} options={['local', 'claude', 'opencode', 'roami'].map(value => ({ value, label: t('capabilities.market.target.' + value) }))} />
+    <Checkbox.Group className="tt-market-targets" value={targets} disabled={busy} onChange={onTargets} options={MARKET_SKILL_TARGETS.map(value => ({ value, label: t('capabilities.market.target.' + value) }))} />
     <p className="tt-skill-note">{t('capabilities.market.installHint')}</p>
   </>
   const sourceLinks = <div className="tt-skill-links">

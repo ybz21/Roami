@@ -168,6 +168,9 @@ var commandGuides = map[string]commandGuide{
 	"plugin status":                      {"查看插件守护进程状态", "", "roami plugin status ", "", nil},
 	"plugin track":                       {"登记会话供插件跟踪", "SESSION [--label KEY=VALUE ...]", "roami plugin track SESSION [--label KEY=VALUE ...]", "", nil},
 	"plugin daemon":                      {"启动插件守护进程", "[--foreground]", "roami plugin daemon [--foreground]", "", nil},
+	"skill ls":                           {"列出内置 Skill 及各家 Agent 安装状态（别名 list）", "[--json]", "roami skill ls", "json", nil},
+	"skill show":                         {"查看内置 Skill 正文", "[NAME]", "roami skill show roami", "", []string{"省略 NAME 时默认查看 roami。"}},
+	"skill install":                      {"将内置 roami Skill 安装到各家 Agent 技能目录", "[NAME...] [--target TARGETS] [--dir PATH] [--json]", "roami skill install", "target dir json", []string{"默认安装 roami 到 ~/.agents/skills 及本机已检测到的 Claude Code、Codex、Antigravity、OpenCode、Pi、MiniMax Code 目录。", "支持 --target all（安装到全部受支持目录）、逗号分隔目标名，或 --dir 指定任意目录；重复执行幂等更新。"}},
 }
 
 func GuidePage(name string) Page {

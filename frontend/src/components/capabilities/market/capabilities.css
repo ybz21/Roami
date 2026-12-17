@@ -12,7 +12,15 @@ html:is([data-size="compact"],[data-size="medium"]) .tt-capability-tabs > .ant-t
 .tt-capability-tabs > .ant-tabs-content-holder { min-height:0; overflow:hidden; }
 .tt-capability-tabs > .ant-tabs-content-holder > .ant-tabs-content,
 .tt-capability-tabs > .ant-tabs-content-holder > .ant-tabs-content > .ant-tabs-tabpane { height:100%; min-height:0; }
- .tt-capability-catalog { height:100%; overflow:auto; padding:var(--sp-5) var(--pad-page); }
+.tt-skills-workspace { display:flex; flex-direction:column; height:100%; min-height:0; min-width:0; background:var(--bg-base); }
+.tt-skills-switch { flex-shrink:0; }
+html[data-pointer="coarse"] .tt-skills-switch .ant-segmented-item-label { min-height:var(--tap); display:flex; align-items:center; justify-content:center; }
+.tt-capability-catalog { height:100%; overflow:auto; padding:var(--sp-5) var(--pad-page); }
+.tt-capability-catalog.tt-skills-catalog { display:flex; flex-direction:column; padding:0; overflow:hidden; }
+.tt-capability-catalog.tt-skills-catalog > .tt-capability-catalog-body { height:100%; overflow:auto; padding:var(--sp-5) var(--pad-page); }
+.tt-capability-catalog.tt-skills-catalog .tt-capability-toolbar,
+.tt-capability-catalog.tt-skills-catalog .tt-capability-list,
+.tt-capability-catalog.tt-skills-catalog .tt-capability-alert { max-width:none; }
 .tt-capability-toolbar { display:flex; align-items:center; flex-wrap:wrap; gap:var(--sp-3); max-width:var(--content-overview); margin:0 auto var(--sp-5); }
 .tt-capability-toolbar > .ant-input-affix-wrapper { flex:1; max-width:calc(var(--sp-5) * 22); min-width:calc(var(--sp-5) * 7); }
 .tt-capability-toolbar-actions { display:flex; gap:var(--sp-2); margin-left:auto; }
@@ -55,6 +63,27 @@ html:is([data-size="compact"],[data-size="medium"]) .tt-capability-editor-action
 .tt-capability-editor-actions { display:flex; justify-content:flex-end; gap:var(--sp-2); flex-shrink:0; padding:var(--sp-3) 0; background:var(--bg-base); border-top:1px solid var(--border-subtle); }
 .tt-capability-modal .tt-capability-editor-actions { background:var(--bg-elevated); }
 .tt-capability-actions,.tt-capability-references { display:flex; flex-wrap:wrap; gap:var(--sp-2); }
+.tt-skill-sync-line { display:inline-flex; align-items:center; gap:var(--sp-2); font-size:var(--fs-meta); color:var(--text-dim); }
+.tt-skill-sync-line i { display:block; width:var(--sp-2); height:var(--sp-2); border-radius:var(--r-pill); background:var(--text-dimmer); flex-shrink:0; }
+.tt-skill-sync-line.installed { color:var(--ok); }
+.tt-skill-sync-line.installed i { background:var(--ok); }
+.tt-skill-sync-line.outdated { color:var(--warn); }
+.tt-skill-sync-line.outdated i { background:var(--warn); }
+.tt-capability-target-label { display:inline-flex; align-items:center; gap:var(--sp-2); flex-wrap:wrap; }
+.tt-capability-target-state { font-size:var(--fs-meta); color:var(--text-dim); }
+.tt-capability-target-state.installed { color:var(--ok); }
+.tt-capability-target-state.outdated { color:var(--warn); }
+.tt-skill-return-actions { display:flex; align-items:center; gap:var(--sp-2); margin-left:auto; flex-shrink:0; }
+.tt-skill-ref-bar { margin-bottom:var(--sp-4); }
+.tt-skill-target-list .ant-checkbox-wrapper { align-items:flex-start; }
+.tt-skill-target-item { display:flex; flex-direction:column; gap:var(--sp-1); min-width:0; }
+.tt-skill-target-path { font-size:var(--fs-meta); color:var(--text-dim); overflow-wrap:anywhere; font-family:var(--mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace); }
+.tt-skill-install-actions { display:flex; flex-direction:column; gap:var(--sp-2); margin-top:var(--sp-4); }
+.tt-skill-install-actions .ant-btn { width:100%; }
+.tt-skill-mobile-all { width:100%; margin-top:var(--sp-3); }
+html[data-size="compact"] .tt-skills-switch { width:100%; }
+html[data-size="compact"] .tt-skills-switch .ant-segmented-group { width:100%; }
+html[data-size="compact"] .tt-skills-switch .ant-segmented-item { flex:1; }
 html[data-size="compact"] .tt-capability-toolbar > .ant-input-affix-wrapper { flex-basis:100%; max-width:none; }
 html[data-size="compact"] .tt-capability-toolbar-actions { margin-left:0; width:100%; }
 html[data-size="compact"] .tt-capability-toolbar-actions .ant-btn { flex:1; }

@@ -53,27 +53,51 @@ queued / preparing 不代表已给 Codex 投递，失败不静默创建第二个
 
 ## 完整 Go CLI：供专业 Agent / 终端使用
 
+### 1. 会话父子层级铁律（`fork` 子会话 vs `new` 平级会话）
+
+- **拆子任务必须用 `fork`**：在 Roami 原生终端（`roami-term`）中，宿主自动注入 `$ROAMI_SESSION` 和 `$ROAMI_PANE`。从当前会话拆出并行开发、审查、回归或辅助 Agent 时，必须用 `roami session fork` 保留父子层级，否则侧边栏会堆满平级顶层会话。
+- **`fork` 不做三件事**：不自动创建 Git worktree、不复制当前 Agent 对话、不自动启动 Agent。并行改代码时先 `git worktree add`，再 `fork --dir`，再 `capture` 确认 shell 就绪，再 `send` 启动本机已安装的执行器（`claude` / `codex` / `agy` / `opencode` / `pi` / `mcode`）。绝不要把自然语言直接 `send` 给裸 shell。
+- **何时才用 `new`**：仅当不在任何 Roami 会话中，或用户明确要求新建独立平级会话时才用 `roami session new`。同名默认复用已存活会话，加 `--no-reuse` 强制新建；创建 Roami 托管原生任务会话用 `--kind roami --task TEXT`。
+- **误建平级如何补救**：直接运行 `roami session parent set <子会话ID> <父会话ID>` 挂回父会话下，并用 `roami session ls --tree` 核对，无需删掉重建。
+
 ```bash
+# 项目管理
 roami project ls --json
-roami project show PROJECT_ID --json
+roami project show PROJECT_ID [--identity] --json
 roami project sessions PROJECT_ID --json
 roami project activity PROJECT_ID --json
 roami project create /absolute/repository --name "显示名" --json
 roami project prefs PROJECT_ID --name "新显示名" --pinned true --agent codex --base main --json
+
+# 会话查询、派生与父子层级
 roami session ls --live --json
-roami session ls --tree --json
+roami session ls --tree [--json]
 roami session resolve "目标" --strict --json
-roami session children "父会话" --json
-roami session rename "旧名称" "新名称"
-roami session fork "父会话" "子会话" --dir /absolute/workspace --detach --json
+roami session fork "$ROAMI_SESSION" "子会话" --dir /absolute/workspace --detach --json
+roami session children "$ROAMI_SESSION" --json
+roami session parent get|set|clear ...
+roami session rename "会话ID" "新名称"
+roami session capture "会话ID" --lines 100 [--window W] [--pane P] [--history]
+roami session send "会话ID" "需要提交的输入"
+roami session keys "会话ID" Down Enter
+
+# 同会话窗口与分屏（跑伴随命令优先用窗口/分屏，不开多余会话）
+roami session window new|ls|select|kill ...
+roami session pane ls|split|kill ...           # split 支持 --right / --down
+
+# 进程、内存与安全收尾
+roami session processes "会话ID" --json
+roami session process-stop "会话ID" PID START [--force] --json
+roami session pause|resume|reclaim|compact "会话ID" --json
+roami session kill "会话ID" --yes [--cascade]
 ```
 
-项目 create 可用 `--clone URL`，受管新项目供给还使用 `--provision-key KEY --base-dir DIR`，由宿主产生幂等键。`project remove PROJECT_ID` 删除的是项目登记，不得推断为删磁盘仓库；操作前以节点帮助及用户范围为准。
+项目 `create` 可用 `--clone URL`，受管新项目供给还使用 `--provision-key KEY --base-dir DIR`，由宿主产生幂等键。`project remove PROJECT_ID` 删除的是项目登记，不得推断为删磁盘仓库；操作前以节点帮助及用户范围为准。
 
-会话其他命令：`new [名称]`、`a [名称]` 附加、`d [名称]` 分离、`kill [名称] [--cascade]`、`parent set 子 父 / clear 子 / get 子`；`nw/lw/kw` 管窗口，`sp [-h|-v]/kp` 管窗格。附加是交互操作，不在无人值守工具调用里阻塞等待。关闭 / 级联关闭不属于一般派活的附带动作，不用 killall 清理任务。
+`attach`（别名 `a`）会接管 TTY，不在无人值守工具调用里阻塞等待；`kill` 默认保留子会话并调整归属，仅在确认关闭整个子树时加 `--cascade`，不用 `killall` 清理任务。
 
 ## 团队与环境
 
-`roami session help` 查看团队命令索引；`roami session swarm ls --json` 列出团队。swarm 没有 help 子命令，不猜用法。支持 new/add/ls/status/activate/done/adopt/archive/rm、say/feed/listen/watch、board/task/sql。先区分查看看板、向群发言和创建多人执行任务；用户仅问进度时不启动新团队，也不把 Main Fork 当成终端 session fork。
+团队编排与 `roami swarm` 全量命令见 `skill://roami/references/swarm.md`（或同目录 `references/swarm.md`）。先区分查看看板、向群发言和创建多人执行任务；用户仅问进度时不启动新团队，也不把 Main Fork 当成终端 session fork。
 
-`roami session env set KEY=VALUE / rm KEY / clear / push` 修改后续会话环境；`info` 查看服务器、环境或归属修改仅在任务确实要求时执行，不从对话正文复制密钥到全局环境。`roami session` 拒绝未知命令；拼写不确定时先读帮助。
+`roami session env ls / set KEY=VALUE / rm KEY / clear / push [--preview]` 修改后续会话环境；`info` 查看终端服务信息。环境或归属修改仅在任务确实要求时执行，不从对话正文复制密钥到全局环境。`roami session` 拒绝未知命令；拼写不确定时先读帮助。

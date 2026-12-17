@@ -96,6 +96,7 @@ func TestAgentRoutesUseExistingAuthAndDoNotExposeLocalCallbacks(t *testing.T) {
 		{"POST", "/api/agent/capability-markets/preview"},
 		{"POST", "/api/agent/capability-markets/prepare"},
 		{"POST", "/api/agent/capability-markets/install"},
+		{"POST", "/api/agent/capability-skills/roami/install"},
 		{"POST", "/api/agent/notifications/read"},
 		{"POST", "/api/agent/tasks/probe/close-session"},
 		{"POST", "/api/agent/tasks/probe/reconcile"},

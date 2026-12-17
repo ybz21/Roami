@@ -27,7 +27,7 @@ it('loads popular skills on entry and installs the reviewed bundle to all target
   await waitFor(() => expect(api).toHaveBeenCalledWith('GET', '/agent/capability-markets/skills-sh/search?query=', undefined, expect.anything()))
   fireEvent.click(await screen.findByRole('button', { name: 'capabilities.market.view' }))
   fireEvent.click(await screen.findByRole('button', { name: 'capabilities.market.install' }))
-  await waitFor(() => expect(api).toHaveBeenCalledWith('POST', '/agent/capability-markets/install', { previewId: 'pinned-preview', option: 0, targets: ['local', 'claude', 'opencode', 'roami'] }))
+  await waitFor(() => expect(api).toHaveBeenCalledWith('POST', '/agent/capability-markets/install', { previewId: 'pinned-preview', option: 0, targets: ['local', 'claude', 'codex', 'antigravity', 'opencode', 'pi', 'mcode', 'roami'] }))
   expect(await screen.findByText('capabilities.market.installed')).toBeTruthy()
 })
 
@@ -78,7 +78,7 @@ it('keeps the selected install targets and pinned preview after installation fai
   fireEvent.click(screen.getByRole('button', { name: 'capabilities.market.install' }))
   await screen.findByRole('alert')
   expect((screen.getByRole('checkbox', { name: 'capabilities.market.target.claude' }) as HTMLInputElement).checked).toBe(false)
-  expect(api).toHaveBeenLastCalledWith('POST', '/agent/capability-markets/install', { previewId: 'pinned-preview', option: 0, targets: ['local', 'opencode', 'roami'] })
+  expect(api).toHaveBeenLastCalledWith('POST', '/agent/capability-markets/install', { previewId: 'pinned-preview', option: 0, targets: ['local', 'codex', 'antigravity', 'opencode', 'pi', 'mcode', 'roami'] })
   expect(screen.getByRole('button', { name: 'capabilities.market.install' }).hasAttribute('disabled')).toBe(false)
 })
 

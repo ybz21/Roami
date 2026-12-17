@@ -19,7 +19,7 @@ var helpGroups = map[string]string{
 	"agent execution": "查看与管理执行器任务", "agent gateway": "管理模型网关配置与用量",
 	"agent mcp": "管理独立 MCP 服务", "speech": "使用节点语音服务",
 	"chrome": "操作浏览器标签页与页面", "chrome record": "录制浏览器画面",
-	"plugin": "管理插件", "cron": "管理全局定时任务",
+	"plugin": "管理插件", "cron": "管理全局定时任务", "skill": "查看与安装内置 Skill 到各家 Agent",
 	"okr": "读写项目 OKR 目标与数据看板指标", "okr metric": "读取与记录 OKR 数据看板指标",
 }
 
@@ -46,7 +46,7 @@ func GroupPage(name string) Page {
 		p.Sections = append(p.Sections, Section{Title: "全局路径选项（放在命令之前）", Entries: []Entry{{Name: "--home PATH", Description: "实例目录"}, {Name: "--data-dir PATH", Description: "数据目录"}, {Name: "--database-dir PATH", Description: "数据库目录"}, {Name: "--backup-dir PATH", Description: "备份目录"}, {Name: "--config PATH", Description: "配置文件"}}})
 		p.Examples = []Entry{{Name: "roami project ls"}, {Name: "roami session ls --tree"}, {Name: "roami session fork -h"}}
 	} else {
-		for _, example := range []string{"project ls", "auth login", "db status", "agent status", "agent capability list", "agent reminder ls", "agent notification-preferences get", "agent control ls", "agent trace", "speech transcribe", "chrome tabs", "plugin ls"} {
+		for _, example := range []string{"project ls", "auth login", "db status", "agent status", "agent capability list", "agent reminder ls", "agent notification-preferences get", "agent control ls", "agent trace", "speech transcribe", "chrome tabs", "plugin ls", "skill install"} {
 			if strings.HasPrefix(example, prefix) && commandGuides[example].example != "" {
 				p.Examples = []Entry{{Name: commandGuides[example].example}}
 				break

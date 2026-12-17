@@ -7,12 +7,12 @@ import { useCurrentNodeId } from '../../cluster/node-url'
 import { type AgentKind } from '../../../agent-kind'
 import { AgentCatalog } from './AgentCatalog'
 import { CapabilityCatalog } from './CapabilityCatalog'
+import SkillsWorkspace, { type SkillsView } from './SkillsWorkspace'
 import './capabilities.css'
 
 const PluginsPanel = lazy(() => import('../../plugins/PluginsPanel'))
-const CapabilityMarket = lazy(() => import('./CapabilityMarket'))
 const ModelHub = lazy(() => import('../models/ModelHub'))
-const kinds = ['models', 'agents', 'plugins', 'skills', 'mcp', 'cli', 'tools', 'markets'] as const
+const kinds = ['models', 'agents', 'plugins', 'skills', 'mcp', 'cli', 'tools'] as const
 export type CapabilityKind = typeof kinds[number]
 
 export default function CapabilitiesPage({ sub = '', onNav, onLaunchAgent, onOpenSession }: {
@@ -23,7 +23,16 @@ export default function CapabilitiesPage({ sub = '', onNav, onLaunchAgent, onOpe
   const node = useCurrentNodeId()
   const [category, ...rest] = sub.split('/')
   const requested = decodeRouteSegment(category)
-  const active = kinds.includes(requested as CapabilityKind) ? requested as CapabilityKind : requested === 'import' ? 'models' : 'agents'
+  const active: CapabilityKind = kinds.includes(requested as CapabilityKind)
+    ? requested as CapabilityKind
+    : requested === 'markets'
+      ? 'skills'
+      : requested === 'import'
+        ? 'models'
+        : 'agents'
+  const skillsView: SkillsView = requested === 'markets' || (requested === 'skills' && decodeRouteSegment(rest[0] || '') === 'market')
+    ? 'market'
+    : 'installed'
   const content = (kind: CapabilityKind) => {
     switch (kind) {
       case 'models': return <Suspense fallback={<Spin />}><ModelHub sub={requested === 'import' ? 'import' : rest.join('/')} onNav={onNav} /></Suspense>
@@ -37,7 +46,7 @@ export default function CapabilitiesPage({ sub = '', onNav, onLaunchAgent, onOpe
           onSelect={id => onNav('capabilities/plugins' + (id ? '/' + encodeURIComponent(id) : ''))}
           onNav={onNav} onOpenSession={onOpenSession} /></Suspense>
       }
-      case 'markets': return <Suspense fallback={<Spin />}><CapabilityMarket /></Suspense>
+      case 'skills': return <SkillsWorkspace view={skillsView} onViewChange={next => onNav(next === 'market' ? 'capabilities/skills/market' : 'capabilities/skills')} />
       default: return <CapabilityCatalog kind={kind} />
     }
   }

@@ -639,7 +639,7 @@ export default {
   'agent.capabilities.tab.mcp': "MCP",
   'agent.capabilities.tab.skills': "Skill",
   'agent.capabilities.tab.cli': "CLI",
-  'agent.capabilities.skillDescription.roami': 'Use Roami CLI for projects, sessions, background tasks, reminders and memory.',
+  'agent.capabilities.skillDescription.roami': 'Use Roami CLI for sessions (fork sub-sessions), swarms, projects, background tasks, reminders and node operations.',
   'agent.capabilities.cliDescription.roami': 'Manage projects, sessions, tasks, executors, reminders and memory.',
   'agent.capabilities.cliDescription.roami chrome': 'Browse, research, interact with pages, take screenshots and record video.',
   'agent.capabilities.toolDescription.computer_open': 'Observe the desktop and claim control for this task.',

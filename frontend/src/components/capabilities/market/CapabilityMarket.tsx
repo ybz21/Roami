@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Alert, Button, Empty, Form, Input, Modal, Select, Tabs, Spin } from 'antd'
 import { api, streamMarketPreview } from '../../../api'
 import { useI18n } from '../../../i18n'
@@ -18,7 +18,9 @@ type Ranking = 'all-time' | 'trending' | 'hot'
 type Recovery = { kind: 'sources' } | { kind: 'search'; source: string; query: string; cursor: string; ranking: Ranking } | { kind: 'preview'; source: string; item: Listing }
 type Failure = ReturnType<typeof marketError> & { recovery: Recovery }
 
-export default function CapabilityMarket() {
+const DEFAULT_MARKET_TARGETS = ['local', 'claude', 'codex', 'antigravity', 'opencode', 'pi', 'mcode', 'roami']
+
+export default function CapabilityMarket({ toolbarLead }: { toolbarLead?: ReactNode } = {}) {
   const { t, locale } = useI18n()
   const { phone } = useLayout()
   const [sources, setSources] = useState<MarketSource[] | null>(null)
@@ -42,7 +44,7 @@ export default function CapabilityMarket() {
   const [editing, setEditing] = useState(false)
   const [retry, setRetry] = useState(0)
   const [previewId, setPreviewId] = useState('')
-  const [targets, setTargets] = useState(['local', 'claude', 'opencode', 'roami'])
+  const [targets, setTargets] = useState(DEFAULT_MARKET_TARGETS)
   const [installError, setInstallError] = useState('')
   const request = useRef<AbortController>()
   const lastQuery = useRef('')
@@ -83,7 +85,7 @@ export default function CapabilityMarket() {
     setBusy(!skill); setFailure(null); setSuccess(''); setInstallError(''); setPreviewId('')
     if (skill) {
       setListing(item); setOption(0)
-      if (rememberOpener) { setPreview({ previewId: '', kind: 'skills', options: [{ label: item.name, entry: { name: item.name, description: item.description } }] }); setTargets(['local', 'claude', 'opencode', 'roami']) }
+      if (rememberOpener) { setPreview({ previewId: '', kind: 'skills', options: [{ label: item.name, entry: { name: item.name, description: item.description } }] }); setTargets(DEFAULT_MARKET_TARGETS) }
       setPending({ document: rememberOpener || !preview?.options[0]?.entry.text, files: rememberOpener || !preview?.options[0]?.entry.files, images: rememberOpener || !preview?.options[0]?.images })
     }
     try {
@@ -98,7 +100,7 @@ export default function CapabilityMarket() {
       }, abort.signal)
       else {
         const { data } = await api('POST', '/agent/capability-markets/preview', payload, { signal: abort.signal })
-        if (!abort.signal.aborted) { setPreviewId(data.previewId || ''); setListing(item); setPreview(data); setOption(0); setTargets(['local', 'claude', 'opencode', 'roami']) }
+        if (!abort.signal.aborted) { setPreviewId(data.previewId || ''); setListing(item); setPreview(data); setOption(0); setTargets(DEFAULT_MARKET_TARGETS) }
       }
     } catch (caught: unknown) { if (!abort.signal.aborted) { setPending({ document: false, files: false, images: false }); setFailure({ ...marketError(caught, 'previewFailed', t), recovery: { kind: 'preview', source: sourceId, item } }) } } finally { if (!abort.signal.aborted) setBusy(false) }
   }
@@ -132,6 +134,7 @@ export default function CapabilityMarket() {
   return <section className={"tt-capability-catalog tt-market" + (skillPreview && !phone ? " tt-market-reader" : "")} >
     <div className="tt-market-browser" hidden={Boolean(skillPreview && !phone)}>
     <Form className="tt-capability-toolbar" onFinish={() => { void search() }}>
+      {toolbarLead}
       <Select aria-label={t('capabilities.market.source')} value={source || undefined} onChange={reset} options={(sources || []).filter(item => item.enabled).map(item => ({ value: item.id, label: item.name }))} />
       <Input prefix={<SearchIcon size={16} />} aria-label={t('capabilities.market.query')} placeholder={t(popular ? 'capabilities.market.skillQuery' : 'capabilities.market.query')} value={query} onChange={event => setQuery(event.target.value)} allowClear />
       <Button type="primary" htmlType="submit" loading={busy} disabled={!source || (!query.trim() && !popular)}>{t('capabilities.market.search')}</Button>

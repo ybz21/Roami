@@ -1,23 +1,50 @@
 #!/usr/bin/env bash
 #
-# skills/sync-skills.sh — 把仓库 skills/ 安装到 Claude Code 与 Codex 的技能目录。
+# skills/sync-skills.sh — 把仓库 skills/ 安装到通用目录与各家 Agent 技能目录。
 #
 # 单一真源：install.sh(本地分支) 与 start.sh --dev(开发模式) 共用这套合并逻辑，
 # 避免两处重复。curl|bash 安装(无本地文件)时 install.sh 走自己的 GitHub 下载分支。
 #
-#   用法: bash skills/sync-skills.sh [Claude技能目录]   # 默认 ~/.claude/skills
-#   存在 ~/.codex 时，会一并同步到 ~/.codex/skills（codex 成员/指挥也能用）。
+#   用法: bash skills/sync-skills.sh [Claude技能目录]   # 默认 ${CLAUDE_CONFIG_DIR:-~/.claude}/skills
+#   同时始终同步到 ~/.agents/skills（Antigravity / Codex / Pi / OpenCode / mcode 等通用标准目录），
+#   以及已检测到的 Codex / Antigravity (~/.gemini) / OpenCode / Pi / MiniMax Code 目录。
 #
 set -euo pipefail
 
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"   # 仓库 skills/ 目录
-DEST="${1:-${HOME}/.claude/skills}"
+DEST="${1:-${CLAUDE_CONFIG_DIR:-${HOME}/.claude}/skills}"
 source "${SRC}/../scripts/install/retire-session-entries.sh"
 
-# 目标技能目录：Claude + (存在则) Codex。两者都用目录形式 <名>/SKILL.md，
+# 目标技能目录去重追加。各家 Agent 均采用目录形式 <名>/SKILL.md，
 # 扁平 <名>.md 不被 Claude Code v2.1+ 识别（会报「Unknown command: /<名>」）。
-TARGETS=("$DEST")
-[[ -d "${HOME}/.codex" ]] && TARGETS+=("${HOME}/.codex/skills")
+TARGETS=()
+add_target() {
+    local dir="$1" existing
+    [[ -n "$dir" ]] || return 0
+    for existing in "${TARGETS[@]+"${TARGETS[@]}"}"; do
+        [[ "$existing" == "$dir" ]] && return 0
+    done
+    TARGETS+=("$dir")
+}
+
+add_target "$DEST"
+add_target "${HOME}/.agents/skills"
+
+CODEX_BASE="${CODEX_HOME:-${HOME}/.codex}"
+[[ -d "$CODEX_BASE" ]] && add_target "${CODEX_BASE}/skills"
+
+[[ -d "${HOME}/.gemini" ]] && add_target "${HOME}/.gemini/config/skills"
+
+OPENCODE_BASE="${XDG_CONFIG_HOME:-${HOME}/.config}/opencode"
+if [[ -d "$OPENCODE_BASE" || -d "${HOME}/.opencode" ]]; then
+    add_target "${OPENCODE_BASE}/skills"
+fi
+
+PI_BASE="${PI_CODING_AGENT_DIR:-${HOME}/.pi/agent}"
+[[ -d "$PI_BASE" ]] && add_target "${PI_BASE}/skills"
+
+MCODE_BASE="${MINIMAX_DATA_DIR:-${HOME}/.minimax}"
+[[ -d "$MCODE_BASE" ]] && add_target "${MCODE_BASE}/skills"
 
 # 子文档拼接顺序；与 scripts/install/install-roami.sh 的 GitHub 下载分支保持一致。
 DEV_ROLES_DOCS="plaza board chrome pm architect frontend backend fullstack qa designer reviewer devops docs"
@@ -34,24 +61,21 @@ merge_skill() {  # <out> <skill名> <doc顺序…>
     done
 }
 
-# cc-swarm / dev-roles：SKILL.md + docs/*.md 先合并到临时文件，再分发到各目标。
-tmp_cc="$(mktemp)"; merge_skill "$tmp_cc" cc-swarm
+# dev-roles：SKILL.md + docs/*.md 先合并到临时文件，再分发到各目标。
 tmp_dr="$(mktemp)"; merge_skill "$tmp_dr" dev/dev-roles $DEV_ROLES_DOCS
 
 for d in "${TARGETS[@]}"; do
     mkdir -p "$d"
-    rm -f "${d}/cc-swarm.md"   # 清掉历史遗留的扁平文件
-    # roami session skill：单文件（chrome CLI 不单独建技能，由 cc-swarm 的 CLI 列表引用）
-    if [[ -f "${SRC}/roami-session/SKILL.md" ]]; then
-        mkdir -p "${d}/roami-session"
-        cp "${SRC}/roami-session/SKILL.md" "${d}/roami-session/SKILL.md"
+    # roami skill：核心 CLI、会话派活与团队协作（完整包：SKILL.md + references/*.md）
+    if [[ -f "${SRC}/roami/SKILL.md" ]]; then
+        mkdir -p "${d}/roami"
+        cp "${SRC}/roami/SKILL.md" "${d}/roami/SKILL.md"
+        if [[ -d "${SRC}/roami/references" ]]; then
+            mkdir -p "${d}/roami/references"
+            cp "${SRC}/roami/references/"*.md "${d}/roami/references/"
+        fi
     fi
     retire_roami_session_skill "$d"
-    # cc-swarm skill
-    if [[ -s "$tmp_cc" ]]; then
-        mkdir -p "${d}/cc-swarm"
-        cp "$tmp_cc" "${d}/cc-swarm/SKILL.md"
-    fi
     # dev-roles skill（SKILL.md + 各角色子文档合并；供 swarm leader 拆班子）
     if [[ -s "$tmp_dr" ]]; then
         mkdir -p "${d}/dev-roles"
@@ -64,6 +88,6 @@ for d in "${TARGETS[@]}"; do
         cp "${SRC}/dev/babysit-pr/wait-codex-review.sh" "${d}/babysit-pr/wait-codex-review.sh"
         chmod +x "${d}/babysit-pr/wait-codex-review.sh"
     fi
-    echo "✔ skills 已同步到 ${d} (roami-session, cc-swarm, dev-roles, babysit-pr)"
+    echo "✔ skills 已同步到 ${d} (roami, dev-roles, babysit-pr)"
 done
-rm -f "$tmp_cc" "$tmp_dr"
+rm -f "$tmp_dr"
