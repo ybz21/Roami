@@ -77,7 +77,7 @@ export function useSessionDirectory() {
     const pending = overview.value.filter(item => item.lifecycle && !cliSessions.some(session => session.name === item.name) && !nativeIds.has(item.name)).map(item => ({ ...item, agent: item.agent || undefined }))
     return [...pending, ...cliSessions.filter(session => !overview.closingNames?.has(session.name)).map(session => {
       const location = locations.get(session.name)
-      return { ...session, parent: session.parent || location?.parent, createdBy: session.createdBy || location?.createdBy, projectKey: location?.projectKey || session.projectKey, cwd: location?.cwd || session.cwd, worktree: location?.worktree, branch: location?.branch, review: location?.review, lifecycle: location?.lifecycle }
+      return { ...session, agent: session.agent || (location?.agent || undefined), parent: session.parent || location?.parent, createdBy: session.createdBy || location?.createdBy, projectKey: location?.projectKey || session.projectKey, cwd: location?.cwd || session.cwd, worktree: location?.worktree, branch: location?.branch, review: location?.review, lifecycle: location?.lifecycle }
     }), ...native.value.map(nativeSessionRecord)]
   }, [cliSessions, native.value, nativeIds, overview.value, overview.closingNames])
   useEffect(() => {
@@ -92,6 +92,6 @@ export function useSessionDirectory() {
     const { [oldName]: _drop, ...rest } = m.byName
     return { byId: { ...m.byId, [id]: newName }, byName: { ...rest, [newName]: id } }
   })
-  return { sessIds, sessList, cliIds, nativeIds, closingNames: overview.closingNames, nativeSessionsLoaded: native.loaded, sessListLoaded, rename, refresh: () => sessReload.current?.() }
+  return { sessIds, sessList, cliIds, nativeIds, closingNames: overview.closingNames, nativeSessionsLoaded: native.loaded, overviewLoaded: Boolean(overview.loaded), sessListLoaded, rename, refresh: () => sessReload.current?.() }
 }
 export type SessionDirectory = ReturnType<typeof useSessionDirectory>

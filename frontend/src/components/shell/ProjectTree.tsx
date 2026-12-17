@@ -74,16 +74,17 @@ export function ProjectTree({ tree, activeTask, activeSession, projectSwarms, ma
   const [, tick] = useReducer((n: number) => n + 1, 0)
   useEffect(() => {
     let timer: ReturnType<typeof setInterval> | undefined
-    const sync = () => {
+    const arm = () => {
       clearInterval(timer)
-      if (!document.hidden) {
-        tick()
-        timer = setInterval(tick, 15_000)
-      }
+      if (!document.hidden) timer = setInterval(tick, 15_000)
     }
-    sync()
-    document.addEventListener('visibilitychange', sync)
-    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', sync) }
+    const onVisibility = () => {
+      arm()
+      if (!document.hidden) tick()
+    }
+    arm()
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', onVisibility) }
   }, [])
   const toggle = (key: string) => setClosed((cur) => {
     const next = new Set(cur)

@@ -78,7 +78,7 @@ function AppShellContent({ routing, logout }: AppShellProps) {
   const cluster = useClusterNavigation(go)
   const { clusterNodes, curNode, hubHealth, nodeItems } = cluster
   const activeProject = useSessionProject(active)
-  const directory = useProjectDirectory(hasSider, activeProject?.worktree || activeProject?.dir || '', data.sessList)
+  const directory = useProjectDirectory(hasSider, activeProject?.worktree || activeProject?.dir || '', data.sessList, data.sessListLoaded)
   const { treeSrc, unfinished, swarmCount, git } = directory
   const sessionVisible = (isMobile ? overlay : space.mode !== 'page') && !curFile
   const runtime = useTerminalRuntime(sessionVisible ? active : null, inventory)
@@ -206,9 +206,9 @@ function AppShellContent({ routing, logout }: AppShellProps) {
         <UpdateBanner />
 
         {hasSider && (
-          <Sider collapsible trigger={null} collapsedWidth={NAV_RAIL} width={NAV_WIDTH} theme={mode}
+          <Sider className="tt-sider" collapsible trigger={null} collapsedWidth={NAV_RAIL} width={NAV_WIDTH} theme={mode}
             collapsed={navRail}
-            style={{ position: 'sticky', top: 0, height: '100%', background: 'var(--bg-base)', borderRight: '1px solid var(--border-subtle)' }}>
+            style={{ height: '100%', background: 'var(--bg-base)', borderRight: '1px solid var(--border-subtle)' }}>
             <Navigation
               rail={navRail} active={tab === 'projects' && routing.projectView === 'okr' && !routing.projectSwarm ? 'okr' : tab} groups={navGroups} onGo={selectPage}
               settings={{ key: 'settings', label: t('nav.env'), icon: ICONS.settings }}

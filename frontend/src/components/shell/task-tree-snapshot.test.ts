@@ -37,4 +37,15 @@ describe('项目树本地快照', () => {
     expect(kept).toContain('e')
     expect(kept.length).toBe(4)
   })
+
+  it('会保留快照里的会话列表、项目蜂群与受管会话名单', () => {
+    const rich = {
+      ...src,
+      sessions: [{ name: 's1', label: '优化迭代', agent: 'antigravity' as const, parent: 'p1', projectKey: 'roam' }],
+      projectSwarms: [{ projectId: 'roam', id: 'sw1', name: 'Team', state: 'blocked' as const, pending: 0 }],
+      managedSwarmSessions: ['exec-1'],
+    }
+    saveTreeSrc(rich, 'n1')
+    expect(loadTreeSrc('n1')).toEqual(rich)
+  })
 })
