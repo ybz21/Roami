@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/ybz21/Roami/internal/runtime"
@@ -766,9 +767,14 @@ func TestV2MemberModeBlocksListAndCrossSwarmAccess(t *testing.T) {
 }
 
 func TestV2AutoRoutingWithShortSwarmIDAndExplicitPrefix(t *testing.T) {
-	var hitPaths []string
+	var (
+		hitMu    sync.Mutex
+		hitPaths []string
+	)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hitMu.Lock()
 		hitPaths = append(hitPaths, r.URL.Path)
+		hitMu.Unlock()
 		v2Reply(w, http.StatusOK, v2SnapshotFixture())
 	}))
 	t.Cleanup(srv.Close)
@@ -785,8 +791,11 @@ func TestV2AutoRoutingWithShortSwarmIDAndExplicitPrefix(t *testing.T) {
 	if err != nil {
 		t.Fatalf("short-ID auto-routing failed: %v", err)
 	}
-	if !strings.Contains(out, testV2SwarmID) || len(hitPaths) != 1 || hitPaths[0] != "/api/v2/swarms/"+testV2SwarmID {
-		t.Fatalf("expected /api/v2/swarms/%s, got paths=%v out=%s", testV2SwarmID, hitPaths, out)
+	hitMu.Lock()
+	gotPaths := append([]string(nil), hitPaths...)
+	hitMu.Unlock()
+	if !strings.Contains(out, testV2SwarmID) || len(gotPaths) != 1 || gotPaths[0] != "/api/v2/swarms/"+testV2SwarmID {
+		t.Fatalf("expected /api/v2/swarms/%s, got paths=%v out=%s", testV2SwarmID, gotPaths, out)
 	}
 
 	// Explicit `v2` prefix routes to v2 as well.
@@ -797,16 +806,24 @@ func TestV2AutoRoutingWithShortSwarmIDAndExplicitPrefix(t *testing.T) {
 }
 
 func TestV2DefaultRoutingWithMigrated32HexIDAndLiveSocket(t *testing.T) {
-	const migratedID = "sw-63020cb635af47eeb76d1025a865aa56"
+	const (
+		migratedID   = "sw-63020cb635af47eeb76d1025a865aa56"
+		unmigratedID = "sw-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	)
 
 	snap := v2SnapshotFixture()
 	snap.Swarm.ID = migratedID
 	snap.Swarm.Name = "Roami 宣传"
 
-	var hitPaths []string
+	var (
+		hitMu    sync.Mutex
+		hitPaths []string
+	)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		hitMu.Lock()
 		hitPaths = append(hitPaths, r.Method+" "+r.URL.Path)
+		hitMu.Unlock()
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v2/swarms/"+migratedID:
 			v2Reply(w, http.StatusOK, snap)
@@ -832,6 +849,15 @@ func TestV2DefaultRoutingWithMigrated32HexIDAndLiveSocket(t *testing.T) {
 	sockPath := filepath.Join(root, "run", v2DefaultSock)
 	startV2UnixServer(t, sockPath, mux)
 	rt := runtime.Runtime{HomeDir: root, DataDir: root}
+
+	// Materialize local v2 swarm.db ONLY for migratedID; unmigratedID intentionally has no local swarm.db.
+	migratedDB := filepath.Join(root, "swarms", migratedID, "swarm.db")
+	if err := os.MkdirAll(filepath.Dir(migratedDB), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(migratedDB, []byte("sqlite"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	// 1. Inside a Swarm v2 member terminal (ROAMI_SWARM_ID=32-hex + ROAMI_MEMBER_ID + live swarm-v2.sock, no ROAMI_SWARM_SOCK).
 	t.Setenv(envSwarmSock, "")
@@ -887,6 +913,40 @@ func TestV2DefaultRoutingWithMigrated32HexIDAndLiveSocket(t *testing.T) {
 		}
 	}
 
+	// 3b. Coexistence: an unmigrated legacy 32-hex ID (no local swarm.db) stays on v1
+	// even while swarm-v2.sock is live, unless explicit v2 flags/prefix are passed.
+	for _, legacyArgs := range [][]string{
+		{"status", unmigratedID},
+		{"members", unmigratedID},
+		{"member", "ls", unmigratedID},
+		{"chat", unmigratedID},
+		{"say", unmigratedID, "legacy message"},
+	} {
+		if shouldRouteV2(rt, legacyArgs) {
+			t.Fatalf("unmigrated legacy 32-hex ID %v must stay on v1 even with live swarm-v2.sock", legacyArgs)
+		}
+	}
+	t.Setenv(envSwarmID, unmigratedID)
+	t.Setenv(envMemberID, "")
+	for _, legacyEnvArgs := range [][]string{
+		{"chat"},
+		{"inbox"},
+		{"say", "legacy env message"},
+	} {
+		if shouldRouteV2(rt, legacyEnvArgs) {
+			t.Fatalf("unmigrated ROAMI_SWARM_ID %v must stay on v1 even with live swarm-v2.sock", legacyEnvArgs)
+		}
+	}
+	t.Setenv(envSwarmID, "")
+	for _, explicitV2Args := range [][]string{
+		{"status", "--swarm", unmigratedID},
+		{"v2", "status", unmigratedID},
+	} {
+		if !shouldRouteV2(rt, explicitV2Args) {
+			t.Fatalf("explicit v2 invocation %v must route to v2", explicitV2Args)
+		}
+	}
+
 	// 4. Legacy v1-only flags and v1-only member subcommands stay on v1 even with a live swarm-v2.sock.
 	for _, v1Args := range [][]string{
 		{"status", migratedID, "--follow"},
@@ -922,8 +982,18 @@ func TestV2DefaultRoutingWithMigrated32HexIDAndLiveSocket(t *testing.T) {
 		t.Fatal("stale dead swarm-v2.sock should not route to v2")
 	}
 
-	if len(hitPaths) < 11 {
-		t.Fatalf("expected >=11 v2 API hits, got %d (%v)", len(hitPaths), hitPaths)
+	// 6. RunCLI evaluates v2 routing once and executes against the resolved ROAMI_HOME/ROAMI_DATA socket.
+	t.Setenv("ROAMI_HOME", root)
+	t.Setenv("ROAMI_DATA", root)
+	if code := RunCLI([]string{"status", migratedID}); code != 0 {
+		t.Fatalf("RunCLI(status %s) = %d, want 0", migratedID, code)
+	}
+
+	hitMu.Lock()
+	gotHits := append([]string(nil), hitPaths...)
+	hitMu.Unlock()
+	if len(gotHits) < 12 {
+		t.Fatalf("expected >=12 v2 API hits, got %d (%v)", len(gotHits), gotHits)
 	}
 }
 

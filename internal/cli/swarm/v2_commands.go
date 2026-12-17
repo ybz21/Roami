@@ -161,15 +161,13 @@ func shouldRouteV2(rt runtime.Runtime, args []string) bool {
 		return false
 	}
 	if findDefaultV2Socket(rt.HomeDir, rt.DataDir) != "" {
-		// When an explicit runtime dir is available (real CLI via runtime.New() or isolated test
-		// runtime) and swarm-v2.sock is live, route shared commands—including migrated 32-hex v2
-		// swarm IDs—directly to v2.
-		if strings.TrimSpace(rt.HomeDir) != "" || strings.TrimSpace(rt.DataDir) != "" {
-			return true
+		if hasLegacyID {
+			return hasLocalV2SwarmArg(rt.HomeDir, rt.DataDir, args[1:])
 		}
-		if !hasLegacyID || hasLocalV2SwarmArg(rt.HomeDir, rt.DataDir, args[1:]) {
-			return true
+		if managedID.MatchString(envSwarm) {
+			return hasLocalV2SwarmArg(rt.HomeDir, rt.DataDir, []string{envSwarm})
 		}
+		return true
 	}
 	return false
 }
@@ -266,19 +264,22 @@ func hasLocalV2SwarmArg(homeDir, dataDir string, args []string) bool {
 	if err != nil {
 		return false
 	}
-	baseDir := paths.Data
-	if baseDir == "" {
-		baseDir = paths.Home
+	baseDirs := make([]string, 0, 2)
+	baseDirs = appendUniqueString(baseDirs, paths.Data)
+	if paths.Home != "" && filepath.Clean(paths.Home) != filepath.Clean(paths.Data) {
+		baseDirs = appendUniqueString(baseDirs, paths.Home)
 	}
-	if baseDir == "" {
+	if len(baseDirs) == 0 {
 		return false
 	}
 	for _, arg := range args {
 		if !managedID.MatchString(arg) {
 			continue
 		}
-		if _, err := os.Stat(filepath.Join(baseDir, "swarms", arg, "swarm.db")); err == nil {
-			return true
+		for _, baseDir := range baseDirs {
+			if _, err := os.Stat(filepath.Join(baseDir, "swarms", arg, "swarm.db")); err == nil {
+				return true
+			}
 		}
 	}
 	return false

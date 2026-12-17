@@ -29,6 +29,7 @@ type fakeSessionBackend struct {
 	observeErr   error
 	closeErr     error
 	onClose      func(sessionID string)
+	onCapture    func(ctx context.Context, sessionID string) (sessionbackend.CaptureResult, error, bool)
 	nextOverride string
 }
 
@@ -150,10 +151,18 @@ func (f *fakeSessionBackend) Resize(_ context.Context, _ sessionbackend.Target, 
 func (f *fakeSessionBackend) MoveCursor(_ context.Context, _ sessionbackend.Target, _ uint64, _, _ int) error {
 	return sessionbackend.ErrUnsupported
 }
-func (f *fakeSessionBackend) Capture(_ context.Context, target sessionbackend.Target, _ sessionbackend.CaptureOpts) (sessionbackend.CaptureResult, error) {
+func (f *fakeSessionBackend) Capture(ctx context.Context, target sessionbackend.Target, _ sessionbackend.CaptureOpts) (sessionbackend.CaptureResult, error) {
+	f.mu.Lock()
+	f.captureCalls[target.SessionID]++
+	hook := f.onCapture
+	f.mu.Unlock()
+	if hook != nil {
+		if res, err, handled := hook(ctx, target.SessionID); handled {
+			return res, err
+		}
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.captureCalls[target.SessionID]++
 	if capRes, ok := f.captures[target.SessionID]; ok {
 		return capRes, nil
 	}
@@ -1325,4 +1334,377 @@ func TestServiceMCodeIdleTransitionAutoWakesQueuedMentionsAndDMs(t *testing.T) {
 	if got := len(backend.submitCallsFor(mainMember.SessionID)); got != 1 {
 		t.Fatalf("expected no duplicate delivery on subsequent flush, got %d", got)
 	}
+}
+
+func TestScreenShowsBusyAlignedWithWaitingFixtures(t *testing.T) {
+	cases := []struct {
+		name    string
+		capture string
+		busy    bool
+	}{
+		{"pi working", "── ⠸ Working ──────────\n~/codes/project\n↑46k ↓18k", true},
+		{"pi idle", "Result delivered\n~/codes/project\n↑46k ↓18k", false},
+		{"opencode running", "Output in progress\nesc interrupt\n", true},
+		{"opencode progress bar", "Output in progress\n⬝■■■⬝⬝⬝⬝ esc interrupt      79.8K (8%)  ctrl+p commands\n", true},
+		{"opencode progress armed", "Output in progress\n■■⬝⬝⬝ esc again to interrupt      79.8K (8%)\n", true},
+		{"opencode interrupt armed", "Output in progress\nesc again to interrupt\n", true},
+		{"opencode idle", "Output complete\n~/codes/project\n", false},
+		{"historical opencode status", "esc interrupt\n" + strings.Repeat("new output\n", 12), false},
+		{"claude esc to interrupt", "Running tool...\nesc to interrupt\n", true},
+		{"claude finished summary", "Done.\n✻ Crunched for 17s\n❯ █\n", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := screenShowsBusy(tc.capture); got != tc.busy {
+				t.Fatalf("screenShowsBusy(%q) = %v, want %v", tc.name, got, tc.busy)
+			}
+		})
+	}
+}
+
+func TestObserveScreenNormalizationClockChromeAndBusyCap(t *testing.T) {
+	ctx := context.Background()
+	backend := newFakeSessionBackend()
+	currentTime := time.Date(2026, 12, 18, 1, 0, 0, 0, time.UTC)
+	drv := NewTerminalDriver(TerminalDriverConfig{
+		Backend:              backend,
+		IdleSilenceThreshold: 12 * time.Second,
+		MaxSubprocessSilence: 60 * time.Second,
+		PostSendGrace:        5 * time.Second,
+		PromptDir:            t.TempDir(),
+		Now:                  func() time.Time { return currentTime },
+	})
+
+	sid := "sw-norm-session"
+	setLive := func(rawAct time.Time, screen string) {
+		backend.setState(sid, sessionbackend.SessionState{
+			SessionID:      sid,
+			Status:         sessionbackend.StatusAlive,
+			PID:            7001,
+			PaneProcesses:  []sessionbackend.PaneProcess{{PaneID: "p1", PID: 7001}},
+			LastActivityAt: rawAct,
+		})
+		backend.setCapture(sid, sessionbackend.CaptureResult{
+			Text: screen,
+			Mode: sessionbackend.TerminalMode{Cols: 200, Rows: 45, AltScreen: true},
+		})
+	}
+
+	// (a) Clock outside last 3 non-empty lines (both HH:MM:SS and HH:MM with 4 footer lines below)
+	// must still transition to StateIdle at 12s.
+	idleBase := currentTime
+	makeClockScreen := func(tNow time.Time, cursor string) string {
+		return "Summary ready.\n" +
+			"❯ " + cursor + "\n" +
+			"status · " + tNow.Format("15:04:05") + " · " + tNow.Format("15:04") + " · main\n" +
+			"footer hint 1\n" +
+			"footer hint 2\n" +
+			"footer hint 3\n" +
+			"footer hint 4\n"
+	}
+	setLive(idleBase, makeClockScreen(idleBase, "█"))
+	if obs, err := drv.Observe(ctx, sid); err != nil || obs.State != StateWorking {
+		t.Fatalf("clock baseline: got (%+v, %v), want working", obs, err)
+	}
+	for step := 1; step <= 5; step++ {
+		currentTime = idleBase.Add(time.Duration(step*2) * time.Second)
+		cursor := " "
+		if step%2 == 0 {
+			cursor = "█"
+		}
+		setLive(currentTime.Add(-200*time.Millisecond), makeClockScreen(currentTime, cursor))
+		if obs, err := drv.Observe(ctx, sid); err != nil || obs.State != StateWorking {
+			t.Fatalf("clock outside last 3 lines at +%ds: got (%+v, %v), want working", step*2, obs, err)
+		}
+	}
+	currentTime = idleBase.Add(12 * time.Second)
+	setLive(currentTime.Add(-200*time.Millisecond), makeClockScreen(currentTime.Add(time.Minute), "█"))
+	if obs, err := drv.Observe(ctx, sid); err != nil || obs.State != StateIdle {
+		t.Fatalf("clock outside last 3 lines at +12s: got (%+v, %v), want idle", obs, err)
+	}
+
+	// (b) busy=true with OpenCode esc interrupt + ticking clock + rotating spinner/progress bar
+	// stays working past 12s (at 25s) and STILL hits the 60s maxSubprocessSilence cap.
+	currentTime = currentTime.Add(5 * time.Second)
+	busyStart := currentTime
+	spinners := []string{"⠋", "⠙", "⠹", "⠸"}
+	bars := []string{"⬝■■■⬝⬝⬝⬝", "■■⬝⬝⬝⬝⬝⬝", "⬝⬝■■■⬝⬝⬝", "⬝⬝⬝■■■⬝⬝"}
+	makeBusyScreen := func(i int, elapsedSec int, tNow time.Time) string {
+		return "Running OpenCode tool call...\n" +
+			spinners[i%len(spinners)] + " Working... (" + time.Duration(elapsedSec*int(time.Second)).String() + ")\n" +
+			bars[i%len(bars)] + " esc interrupt      79.8K (8%)  " + tNow.Format("15:04:05") + "\n"
+	}
+	setLive(busyStart, makeBusyScreen(0, 1, busyStart))
+	if obs, err := drv.Observe(ctx, sid); err != nil || obs.State != StateWorking {
+		t.Fatalf("opencode busy start: got (%+v, %v), want working", obs, err)
+	}
+	for i, sec := range []int{10, 20, 25, 45, 55} {
+		currentTime = busyStart.Add(time.Duration(sec) * time.Second)
+		setLive(currentTime.Add(-200*time.Millisecond), makeBusyScreen(i+1, sec+1, currentTime))
+		if obs, err := drv.Observe(ctx, sid); err != nil || obs.State != StateWorking {
+			t.Fatalf("opencode ticking busy at +%ds: got (%+v, %v), want working", sec, obs, err)
+		}
+	}
+	currentTime = busyStart.Add(60 * time.Second)
+	setLive(currentTime.Add(-200*time.Millisecond), makeBusyScreen(6, 61, currentTime))
+	if obs, err := drv.Observe(ctx, sid); err != nil || obs.State != StateIdle {
+		t.Fatalf("opencode ticking busy at +60s cap: got (%+v, %v), want idle", obs, err)
+	}
+
+	// (c) Ticking chrome line like "✻ Working for 1s" -> "✻ Working for 12s" on an idle screen
+	// must not defeat 12s idle detection.
+	currentTime = currentTime.Add(5 * time.Second)
+	chromeStart := currentTime
+	setLive(chromeStart, "Final report written.\n✻ Working for 1s\n❯ █\n")
+	if obs, err := drv.Observe(ctx, sid); err != nil || obs.State != StateWorking {
+		t.Fatalf("chrome baseline: got (%+v, %v), want working", obs, err)
+	}
+	for sec := 3; sec <= 9; sec += 3 {
+		currentTime = chromeStart.Add(time.Duration(sec) * time.Second)
+		setLive(currentTime.Add(-100*time.Millisecond), "Final report written.\n✻ Working for "+time.Duration(sec*int(time.Second)).String()+"\n❯  \n")
+		if obs, err := drv.Observe(ctx, sid); err != nil || obs.State != StateWorking {
+			t.Fatalf("chrome at +%ds: got (%+v, %v), want working", sec, obs, err)
+		}
+	}
+	currentTime = chromeStart.Add(12 * time.Second)
+	setLive(currentTime.Add(-100*time.Millisecond), "Final report written.\n✻ Working for 12s\n❯ █\n")
+	if obs, err := drv.Observe(ctx, sid); err != nil || obs.State != StateIdle {
+		t.Fatalf("chrome ticking at +12s: got (%+v, %v), want idle", obs, err)
+	}
+}
+
+func TestObserveCaptureTimeoutAndConcurrencyEpochGuard(t *testing.T) {
+	ctx := context.Background()
+
+	// 1. Bounded Capture timeout prevents a stalled PTY capture from hanging Observe.
+	t.Run("capture timeout", func(t *testing.T) {
+		backend := newFakeSessionBackend()
+		now := time.Date(2026, 12, 18, 2, 0, 0, 0, time.UTC)
+		sid := "sw-timeout-session"
+		backend.setState(sid, sessionbackend.SessionState{
+			SessionID:      sid,
+			Status:         sessionbackend.StatusAlive,
+			PID:            8001,
+			PaneProcesses:  []sessionbackend.PaneProcess{{PaneID: "p1", PID: 8001}},
+			LastActivityAt: now.Add(-20 * time.Second),
+		})
+		var sawDeadline bool
+		backend.onCapture = func(capCtx context.Context, _ string) (sessionbackend.CaptureResult, error, bool) {
+			_, sawDeadline = capCtx.Deadline()
+			<-capCtx.Done()
+			return sessionbackend.CaptureResult{}, capCtx.Err(), true
+		}
+
+		drv := NewTerminalDriver(TerminalDriverConfig{
+			Backend:              backend,
+			IdleSilenceThreshold: 12 * time.Second,
+			MaxSubprocessSilence: 60 * time.Second,
+			CaptureTimeout:       40 * time.Millisecond,
+			PromptDir:            t.TempDir(),
+			Now:                  func() time.Time { return now },
+		})
+
+		start := time.Now()
+		obs, err := drv.Observe(ctx, sid)
+		elapsed := time.Since(start)
+		if err != nil {
+			t.Fatalf("Observe with timed-out Capture returned error: %v", err)
+		}
+		if !sawDeadline {
+			t.Fatal("Capture context must have a bounded deadline")
+		}
+		if elapsed > 500*time.Millisecond {
+			t.Fatalf("Observe took %v on stalled Capture, expected prompt timeout", elapsed)
+		}
+		if obs.State != StateIdle {
+			t.Fatalf("fallback on stalled first Capture = %+v, want idle", obs)
+		}
+	})
+
+	// 2. Observe racing Stop/forgetSession must NEVER resurrect deleted screenActivity/screenEpoch entries.
+	t.Run("observe racing stop does not resurrect", func(t *testing.T) {
+		backend := newFakeSessionBackend()
+		now := time.Date(2026, 12, 18, 2, 5, 0, 0, time.UTC)
+		sid := "sw-stop-race"
+		backend.setState(sid, sessionbackend.SessionState{
+			SessionID:      sid,
+			Status:         sessionbackend.StatusAlive,
+			PID:            8002,
+			PaneProcesses:  []sessionbackend.PaneProcess{{PaneID: "p1", PID: 8002}},
+			LastActivityAt: now.Add(-20 * time.Second),
+		})
+
+		inCapture := make(chan struct{})
+		releaseCapture := make(chan struct{})
+		backend.onCapture = func(_ context.Context, _ string) (sessionbackend.CaptureResult, error, bool) {
+			close(inCapture)
+			<-releaseCapture
+			return sessionbackend.CaptureResult{
+				Text: "Idle prompt\n❯ █\n",
+				Mode: sessionbackend.TerminalMode{Cols: 120, Rows: 40},
+			}, nil, true
+		}
+
+		drv := NewTerminalDriver(TerminalDriverConfig{
+			Backend:              backend,
+			IdleSilenceThreshold: 12 * time.Second,
+			MaxSubprocessSilence: 60 * time.Second,
+			CaptureTimeout:       2 * time.Second,
+			PromptDir:            t.TempDir(),
+			Now:                  func() time.Time { return now },
+		})
+
+		done := make(chan struct{})
+		go func() {
+			_, _ = drv.Observe(ctx, sid)
+			close(done)
+		}()
+
+		<-inCapture
+		if err := drv.Stop(ctx, sid); err != nil {
+			t.Fatalf("Stop: %v", err)
+		}
+		close(releaseCapture)
+		<-done
+
+		drv.mu.Lock()
+		_, hasScreen := drv.screenActivity[sid]
+		_, hasEpoch := drv.screenEpoch[sid]
+		_, hasLock := drv.screenLocks[sid]
+		drv.mu.Unlock()
+		if hasScreen || hasEpoch || hasLock {
+			t.Fatalf("Stop/forgetSession race leaked state: hasScreen=%v hasEpoch=%v hasLock=%v", hasScreen, hasEpoch, hasLock)
+		}
+	})
+
+	// 3. Observe racing SendText must discard the pre-send idle snapshot and return StateWorking.
+	t.Run("observe racing sendtext discards stale snapshot", func(t *testing.T) {
+		backend := newFakeSessionBackend()
+		var clockMu sync.Mutex
+		now := time.Date(2026, 12, 18, 2, 10, 0, 0, time.UTC)
+		clock := func() time.Time {
+			clockMu.Lock()
+			defer clockMu.Unlock()
+			return now
+		}
+
+		sid := "sw-send-race"
+		backend.setState(sid, sessionbackend.SessionState{
+			SessionID:      sid,
+			Status:         sessionbackend.StatusAlive,
+			PID:            8003,
+			PaneProcesses:  []sessionbackend.PaneProcess{{PaneID: "p1", PID: 8003}},
+			LastActivityAt: now.Add(-30 * time.Second),
+		})
+
+		inCapture := make(chan struct{})
+		releaseCapture := make(chan struct{})
+		backend.onCapture = func(_ context.Context, _ string) (sessionbackend.CaptureResult, error, bool) {
+			close(inCapture)
+			<-releaseCapture
+			return sessionbackend.CaptureResult{
+				Text: "Old idle screen\n❯ █\n",
+				Mode: sessionbackend.TerminalMode{Cols: 120, Rows: 40},
+			}, nil, true
+		}
+
+		drv := NewTerminalDriver(TerminalDriverConfig{
+			Backend:              backend,
+			IdleSilenceThreshold: 12 * time.Second,
+			MaxSubprocessSilence: 60 * time.Second,
+			PostSendGrace:        5 * time.Second,
+			CaptureTimeout:       2 * time.Second,
+			PromptDir:            t.TempDir(),
+			Now:                  clock,
+		})
+
+		type obsResult struct {
+			obs RuntimeObservation
+			err error
+		}
+		resCh := make(chan obsResult, 1)
+		go func() {
+			obs, err := drv.Observe(ctx, sid)
+			resCh <- obsResult{obs: obs, err: err}
+		}()
+
+		<-inCapture
+		clockMu.Lock()
+		now = now.Add(1 * time.Second)
+		clockMu.Unlock()
+		if err := drv.SendText(ctx, sid, "req-race-1", "wake up"); err != nil {
+			t.Fatalf("SendText: %v", err)
+		}
+		close(releaseCapture)
+
+		res := <-resCh
+		if res.err != nil {
+			t.Fatalf("Observe error: %v", res.err)
+		}
+		if res.obs.State != StateWorking {
+			t.Fatalf("Observe racing SendText = %+v, want working", res.obs)
+		}
+		drv.mu.Lock()
+		_, hasScreen := drv.screenActivity[sid]
+		drv.mu.Unlock()
+		if hasScreen {
+			t.Fatal("stale pre-send capture must not populate screenActivity")
+		}
+	})
+
+	// 4. Concurrent Observe + SendText + Stop/forgetSession stress test under -race.
+	t.Run("concurrent observe sendtext stop race", func(t *testing.T) {
+		backend := newFakeSessionBackend()
+		sid := "sw-concurrent-race"
+		base := time.Now()
+		backend.setState(sid, sessionbackend.SessionState{
+			SessionID:      sid,
+			Status:         sessionbackend.StatusAlive,
+			PID:            8004,
+			PaneProcesses:  []sessionbackend.PaneProcess{{PaneID: "p1", PID: 8004}},
+			LastActivityAt: base.Add(-15 * time.Second),
+		})
+		backend.setCapture(sid, sessionbackend.CaptureResult{
+			Text: "Ready\n❯ █\n",
+			Mode: sessionbackend.TerminalMode{Cols: 120, Rows: 40},
+		})
+
+		drv := NewTerminalDriver(TerminalDriverConfig{
+			Backend:              backend,
+			IdleSilenceThreshold: 12 * time.Second,
+			MaxSubprocessSilence: 60 * time.Second,
+			PostSendGrace:        5 * time.Second,
+			CaptureTimeout:       1 * time.Second,
+			PromptDir:            t.TempDir(),
+		})
+
+		var wg sync.WaitGroup
+		for i := 0; i < 6; i++ {
+			wg.Add(1)
+			go func(idx int) {
+				defer wg.Done()
+				for j := 0; j < 25; j++ {
+					_, _ = drv.Observe(ctx, sid)
+					if j%5 == 0 {
+						_ = drv.SendText(ctx, sid, "", "ping")
+					}
+					if idx == 0 && j == 20 {
+						_ = drv.Stop(ctx, sid)
+					}
+				}
+			}(i)
+		}
+		wg.Wait()
+
+		// Final cleanup check after all goroutines finish.
+		_ = drv.Stop(ctx, sid)
+		drv.mu.Lock()
+		_, hasScreen := drv.screenActivity[sid]
+		_, hasEpoch := drv.screenEpoch[sid]
+		_, hasLock := drv.screenLocks[sid]
+		drv.mu.Unlock()
+		if hasScreen || hasEpoch || hasLock {
+			t.Fatalf("final Stop left stale state: hasScreen=%v hasEpoch=%v hasLock=%v", hasScreen, hasEpoch, hasLock)
+		}
+	})
 }
