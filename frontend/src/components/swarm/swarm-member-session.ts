@@ -23,7 +23,7 @@ export function memberSession(data: SwarmSnapshot, member: SwarmTeamMember, deta
   const currentSession = executor === 'native' ? attempt?.sessionId : provider?.sessionId || attempt?.sessionId
   const matches = currentSession ? sessions.filter(session => session.name === currentSession) : []
   const matched = matches.length === 1 ? matches[0] : undefined
-  const live = matched && !matched.dormant && matched.agent === executor ? matched : undefined
+  const live = matched && !matched.dormant && !matched.exited && matched.agent === executor ? matched : undefined
   const missing = !matches.length || matched?.dormant && matched.agent === executor && !matched.lifecycle
     && (!project || !matched.projectKey || matched.projectKey === project)
   const canRecover = !data.archived && isAgentKind(executor) && !registered?.retiredAtMs && !!currentSession && !!missing
@@ -44,6 +44,7 @@ export function memberSession(data: SwarmSnapshot, member: SwarmTeamMember, deta
     return { target: { kind: 'native', id: task.nativeSession.id, taskId: task.id, projectId: project } }
   }
   if (task.nativeSession || work.attempt?.sessionId !== attempt.sessionId) return {}
+  if (attempt.state === 'failed' && attempt.result?.executionStarted === false) return {}
   if (!live) {
     return { recoverable: canRecover && (taskMatchesProject || legacyProject && !!provider?.sessionId) }
   }

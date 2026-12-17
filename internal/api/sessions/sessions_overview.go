@@ -83,6 +83,7 @@ type overviewItem struct {
 	Cwd             string                `json:"cwd,omitempty"`
 	LastActivity    int64                 `json:"lastActivity"`
 	Dormant         bool                  `json:"dormant"`
+	Exited          bool                  `json:"exited,omitempty"`
 	ProjectKey      string                `json:"projectKey,omitempty"`
 	Project         string                `json:"project,omitempty"`
 	ProjectDir      string                `json:"projectDir,omitempty"`
@@ -141,7 +142,7 @@ func (a *Handler) SessionsOverview(c *gin.Context) {
 		if strings.HasPrefix(s.Name, "_ttmux-") {
 			continue
 		}
-		it := overviewItem{Name: s.Name, Label: s.Label, Parent: s.Parent, CreatedBy: s.CreatedBy, Cwd: s.Dir, LastActivity: a.Live.SessionActivity(s), Dormant: s.State == "dormant", Agent: s.Agent, NativeSessionID: s.NativeSessionID}
+		it := overviewItem{Name: s.Name, Label: s.Label, Parent: s.Parent, CreatedBy: s.CreatedBy, Cwd: s.Dir, LastActivity: a.Live.SessionActivity(s), Dormant: s.State == "dormant", Exited: s.State == "exited", Agent: s.Agent, NativeSessionID: s.NativeSessionID}
 		it.Identity = s.identity()
 		if sum, ok := summaryByID[s.Name]; ok {
 			it.Identity = sessionSummaryIdentity(sum)
