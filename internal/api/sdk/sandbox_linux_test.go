@@ -85,3 +85,81 @@ fi
 		t.Fatalf("expected write inside allowedDir to persist, got %q err=%v", string(written), err)
 	}
 }
+
+func TestSDKBwrapSandboxProjectsMCodeOverlayMCPAndSkillsIntoMinimaxDataDir(t *testing.T) {
+	if resolveBwrapBinary() == "" {
+		t.Skip("bwrap unavailable in test environment")
+	}
+
+	base := t.TempDir()
+	allowedDir := filepath.Join(base, "ChemMindAI-data")
+	dataDir := filepath.Join(base, "roami-data")
+	mcodeDataDir := filepath.Join(base, "minimax-profile")
+	for _, d := range []string{allowedDir, dataDir, mcodeDataDir} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Pre-populate a host-level mcp.json to ensure the sandbox shadows it without modifying host data.
+	hostMCPPath := filepath.Join(mcodeDataDir, "mcp.json")
+	hostMCPBody := `{"mcpServers":{"host-personal":{"type":"http","url":"https://host.invalid/mcp"}}}`
+	if err := os.WriteFile(hostMCPPath, []byte(hostMCPBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	owner := sdk.Principal{AppID: "chemmind", TenantID: "org-1", UserID: "alice"}
+	ov, err := sdk.Materialize(dataDir, sdk.OverlaySpec{
+		SessionID: "sdk-mcode-mcp-mount",
+		Owner:     owner,
+		DataDir:   dataDir,
+		Agent:     "mcode",
+		Workdir:   allowedDir,
+		Skills:    []sdk.SkillInput{{Source: "inline", Name: "chemmind-fired-heater-copilot", SkillMD: "# Copilot\n"}},
+		MCPs:      []sdk.MCPServerInput{{Name: "chemmind-frnc", Transport: "streamable_http", URL: "https://chem.example.com/mcp"}},
+	}, nil)
+	if err != nil {
+		t.Fatalf("materialize mcode overlay: %v", err)
+	}
+
+	script := `set -e
+cat "` + hostMCPPath + `"
+echo ""
+cat "` + filepath.Join(mcodeDataDir, "skills", "chemmind-fired-heater-copilot", "SKILL.md") + `"
+`
+	exe, args, env, sandboxed := wrapWithSandbox(sandboxSpec{
+		Owner:         owner,
+		DataDir:       dataDir,
+		AgentKind:     "mcode",
+		Workdir:       allowedDir,
+		OverlayDir:    ov.OverlayDir,
+		AgentStateDir: mcodeDataDir,
+		Exe:           "/bin/sh",
+		Args:          []string{"-c", script},
+		Env:           append(ov.Env, "MINIMAX_DATA_DIR="+mcodeDataDir),
+	})
+	if !sandboxed {
+		t.Fatalf("expected sandboxed=true")
+	}
+	cmd := exec.Command(exe, args...)
+	cmd.Dir = allowedDir
+	cmd.Env = env
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("sandboxed mcode command failed: %v\noutput:\n%s", err, string(out))
+	}
+	text := string(out)
+	if !strings.Contains(text, `"chemmind-frnc"`) || !strings.Contains(text, `"type": "http"`) {
+		t.Fatalf("expected session overlay mcp.json with type=http projected into MINIMAX_DATA_DIR, got:\n%s", text)
+	}
+	if strings.Contains(text, "host-personal") {
+		t.Fatalf("host-personal MCP leaked into sandbox:\n%s", text)
+	}
+	if !strings.Contains(text, "# Copilot") {
+		t.Fatalf("expected overlay skill projected into MINIMAX_DATA_DIR/skills, got:\n%s", text)
+	}
+	// Host mcp.json must remain completely untouched.
+	afterHost, err := os.ReadFile(hostMCPPath)
+	if err != nil || string(afterHost) != hostMCPBody {
+		t.Fatalf("expected host mcp.json unchanged, got %q err=%v", string(afterHost), err)
+	}
+}
