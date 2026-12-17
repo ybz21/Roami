@@ -687,39 +687,81 @@ func TestMountLocalUnixSocketAndMemberRestrictions(t *testing.T) {
 		t.Fatalf("expected 2 swarms via unix socket, got %d", len(listResp.Data))
 	}
 
-	// 2. Member session (carrying X-Roami-Swarm-Member) is forbidden from listing swarms.
-	req, _ := http.NewRequest(http.MethodGet, "http://unix/api/v2/swarms", nil)
-	req.Header.Set(HeaderSwarmMember, aliceID)
-	resp, err = client.Do(req)
-	if err != nil {
-		t.Fatalf("member list request: %v", err)
-	}
-	var errEnv apiErrorEnvelope
-	_ = json.NewDecoder(resp.Body).Decode(&errEnv)
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusForbidden || errEnv.Error.Code != "SWARM_SCOPE_MISMATCH" {
-		t.Fatalf("expected 403 SWARM_SCOPE_MISMATCH for member ls, got %d %+v", resp.StatusCode, errEnv)
-	}
-
-	// 3. Cross-Swarm header mismatch is rejected with 403 SWARM_SCOPE_MISMATCH.
-	req, _ = http.NewRequest(http.MethodGet, "http://unix/api/v2/swarms/"+snapB.Swarm.ID, nil)
-	req.Header.Set(HeaderSwarmMember, aliceID)
-	req.Header.Set(HeaderSwarmID, snapA.Swarm.ID)
-	resp, err = client.Do(req)
-	if err != nil {
-		t.Fatalf("cross swarm request: %v", err)
-	}
-	_ = json.NewDecoder(resp.Body).Decode(&errEnv)
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusForbidden || errEnv.Error.Code != "SWARM_SCOPE_MISMATCH" {
-		t.Fatalf("expected 403 SWARM_SCOPE_MISMATCH on cross-swarm access, got %d %+v", resp.StatusCode, errEnv)
+	// 2. Member session (either X-Roami-Member-Id or X-Roami-Swarm-Member) is forbidden from listing swarms.
+	for _, hdr := range []string{HeaderMemberID, HeaderSwarmMember} {
+		req, _ := http.NewRequest(http.MethodGet, "http://unix/api/v2/swarms", nil)
+		req.Header.Set(hdr, aliceID)
+		resp, err = client.Do(req)
+		if err != nil {
+			t.Fatalf("member list request (%s): %v", hdr, err)
+		}
+		var errEnv apiErrorEnvelope
+		_ = json.NewDecoder(resp.Body).Decode(&errEnv)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden || errEnv.Error.Code != "SWARM_SCOPE_MISMATCH" {
+			t.Fatalf("expected 403 SWARM_SCOPE_MISMATCH for member ls (%s), got %d %+v", hdr, resp.StatusCode, errEnv)
+		}
 	}
 
-	// 4. Member can post to its own Swarm and authorMemberId is inferred from X-Roami-Swarm-Member.
-	req, _ = http.NewRequest(http.MethodPost, "http://unix/api/v2/swarms/"+snapA.Swarm.ID+"/messages", strings.NewReader(`{"body":"Reporting in"}`))
+	// 3a. Cross-Swarm access with mismatched X-Roami-Swarm-Id is rejected with 403 SWARM_SCOPE_MISMATCH.
+	assertForbidden := func(name string, method, url string, body string, headers map[string]string) {
+		t.Helper()
+		var rdr *strings.Reader
+		if body != "" {
+			rdr = strings.NewReader(body)
+		} else {
+			rdr = strings.NewReader("")
+		}
+		req, _ := http.NewRequest(method, url, rdr)
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("%s: request error: %v", name, err)
+		}
+		var errEnv apiErrorEnvelope
+		_ = json.NewDecoder(resp.Body).Decode(&errEnv)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden || errEnv.Error.Code != "SWARM_SCOPE_MISMATCH" {
+			t.Fatalf("%s: expected 403 SWARM_SCOPE_MISMATCH, got %d %+v", name, resp.StatusCode, errEnv)
+		}
+	}
+
+	assertForbidden("mismatched Swarm-Id header",
+		http.MethodGet, "http://unix/api/v2/swarms/"+snapB.Swarm.ID, "",
+		map[string]string{HeaderSwarmMember: aliceID, HeaderSwarmID: snapA.Swarm.ID})
+
+	// 3b. Omitting X-Roami-Swarm-Id while accessing another Swarm is STILL rejected by DB membership check.
+	assertForbidden("omitted Swarm-Id accessing other swarm (X-Roami-Member-Id)",
+		http.MethodGet, "http://unix/api/v2/swarms/"+snapB.Swarm.ID, "",
+		map[string]string{HeaderMemberID: aliceID})
+	assertForbidden("omitted Swarm-Id posting to other swarm (X-Roami-Swarm-Member)",
+		http.MethodPost, "http://unix/api/v2/swarms/"+snapB.Swarm.ID+"/messages", `{"body":"hijack"}`,
+		map[string]string{HeaderSwarmMember: aliceID})
+
+	// 3c. Forging X-Roami-Swarm-Id to match target Swarm B is STILL rejected because Alice does not belong to Swarm B.
+	assertForbidden("forged Swarm-Id matching target swarm",
+		http.MethodPost, "http://unix/api/v2/swarms/"+snapB.Swarm.ID+"/messages", `{"body":"forged"}`,
+		map[string]string{HeaderMemberID: aliceID, HeaderSwarmID: snapB.Swarm.ID})
+
+	// 3d. Forging a nonexistent member ID is rejected with 403 SWARM_SCOPE_MISMATCH.
+	assertForbidden("forged nonexistent member ID",
+		http.MethodGet, "http://unix/api/v2/swarms/"+snapA.Swarm.ID, "",
+		map[string]string{HeaderMemberID: "mem-does-not-exist", HeaderSwarmID: snapA.Swarm.ID})
+
+	// 3e. Conflicting primary & alias member headers are rejected.
+	assertForbidden("conflicting member headers",
+		http.MethodGet, "http://unix/api/v2/swarms/"+snapA.Swarm.ID, "",
+		map[string]string{HeaderMemberID: aliceID, HeaderSwarmMember: "mem-other"})
+
+	// 4. Member can post to its own Swarm using X-Roami-Member-Id (without X-Roami-Swarm-Id) and authorMemberId is inferred.
+	req, _ := http.NewRequest(http.MethodPost, "http://unix/api/v2/swarms/"+snapA.Swarm.ID+"/messages", strings.NewReader(`{"body":"Reporting in"}`))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set(HeaderSwarmMember, aliceID)
-	req.Header.Set(HeaderSwarmID, snapA.Swarm.ID)
+	req.Header.Set(HeaderMemberID, aliceID)
 	resp, err = client.Do(req)
 	if err != nil {
 		t.Fatalf("member send message: %v", err)
@@ -735,4 +777,12 @@ func TestMountLocalUnixSocketAndMemberRestrictions(t *testing.T) {
 	if msgResp.Data.AuthorMemberID != aliceID || msgResp.Data.AuthorKind != swarm.AuthorMember {
 		t.Fatalf("expected inferred member author %s, got %+v", aliceID, msgResp.Data)
 	}
+
+	// 5. Once Alice is retired, her member ID is rejected with 403 SWARM_SCOPE_MISMATCH.
+	if _, err := svc.RetireMember(context.Background(), snapA.Swarm.ID, aliceID); err != nil {
+		t.Fatalf("retire alice: %v", err)
+	}
+	assertForbidden("retired member accessing former swarm",
+		http.MethodGet, "http://unix/api/v2/swarms/"+snapA.Swarm.ID, "",
+		map[string]string{HeaderMemberID: aliceID})
 }

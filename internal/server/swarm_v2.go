@@ -26,7 +26,24 @@ const (
 	maxUnixSocketLen    = 103
 )
 
-func startSwarmV2(ctx context.Context, cfg Config, h *api.API) (*swarm.Service, <-chan struct{}) {
+type swarmV2Runtime struct {
+	service   *swarm.Service
+	lifecycle context.Context
+	streams   *swarmapi.StreamTracker
+}
+
+func (r *swarmV2Runtime) mount(g *gin.RouterGroup) {
+	if r == nil {
+		swarmapi.Mount(g, nil)
+		return
+	}
+	swarmapi.MountWithOptions(g, r.service, swarmapi.Options{
+		Lifecycle: r.lifecycle,
+		Streams:   r.streams,
+	})
+}
+
+func startSwarmV2(ctx context.Context, cfg Config, h *api.API) (*swarmV2Runtime, <-chan struct{}) {
 	done := make(chan struct{})
 	if cfg.DataDir == "" {
 		close(done)
@@ -61,6 +78,7 @@ func startSwarmV2(ctx context.Context, cfg Config, h *api.API) (*swarm.Service, 
 		Driver:       driver,
 		OnHumanAlert: buildSwarmHumanAlertHandler(h),
 	})
+	streams := &swarmapi.StreamTracker{}
 
 	schedDone := make(chan struct{})
 	go func() {
@@ -68,11 +86,14 @@ func startSwarmV2(ctx context.Context, cfg Config, h *api.API) (*swarm.Service, 
 		svc.Serve(ctx)
 	}()
 
-	sockDone := startSwarmV2UnixServer(ctx, sockPath, svc)
+	sockDone := startSwarmV2UnixServer(ctx, sockPath, svc, streams)
 
 	go func() {
 		defer close(done)
 		<-ctx.Done()
+		// Stop accepting and drain all SSE streams (both main HTTP and Unix socket)
+		// and wait for the local HTTP server + scheduler to stop before closing Store.
+		streams.CloseAndWait()
 		<-sockDone
 		<-schedDone
 		if closeErr := store.Close(); closeErr != nil {
@@ -80,7 +101,11 @@ func startSwarmV2(ctx context.Context, cfg Config, h *api.API) (*swarm.Service, 
 		}
 	}()
 
-	return svc, done
+	return &swarmV2Runtime{
+		service:   svc,
+		lifecycle: ctx,
+		streams:   streams,
+	}, done
 }
 
 func resolveSwarmV2SocketPath(paths storage.Paths) string {
@@ -98,7 +123,7 @@ func resolveSwarmV2SocketPath(paths storage.Paths) string {
 	return filepath.Join(shortDir, "swarm-v2-"+hex.EncodeToString(sum[:6])+".sock")
 }
 
-func startSwarmV2UnixServer(ctx context.Context, sockPath string, svc *swarm.Service) <-chan struct{} {
+func startSwarmV2UnixServer(ctx context.Context, sockPath string, svc *swarm.Service, streams *swarmapi.StreamTracker) <-chan struct{} {
 	done := make(chan struct{})
 	if sockPath == "" || svc == nil {
 		close(done)
@@ -130,11 +155,15 @@ func startSwarmV2UnixServer(ctx context.Context, sockPath string, svc *swarm.Ser
 
 	localEngine := gin.New()
 	localEngine.Use(gin.Recovery())
-	swarmapi.MountLocal(localEngine, svc)
+	swarmapi.MountLocalWithOptions(localEngine, svc, swarmapi.Options{
+		Lifecycle: ctx,
+		Streams:   streams,
+	})
 
 	srv := &http.Server{
 		Handler:           localEngine,
 		ReadHeaderTimeout: 10 * time.Second,
+		BaseContext:       func(net.Listener) context.Context { return ctx },
 	}
 
 	serveErrCh := make(chan error, 1)
@@ -150,9 +179,12 @@ func startSwarmV2UnixServer(ctx context.Context, sockPath string, svc *swarm.Ser
 		select {
 		case <-ctx.Done():
 			shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			_ = srv.Shutdown(shutdownCtx)
+			if err := srv.Shutdown(shutdownCtx); err != nil {
+				// Force-close lingering connections (e.g. stalled clients) so Serve returns cleanly before Store.Close.
+				_ = srv.Close()
+			}
 			cancel()
-			_ = ln.Close()
+			<-serveErrCh
 		case err := <-serveErrCh:
 			if err != nil {
 				log.Printf("swarm v2: unix server error on %s: %v", sockPath, err)

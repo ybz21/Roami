@@ -10,9 +10,18 @@ import (
 	"github.com/ybz21/Roami/internal/swarm"
 )
 
-const defaultSSEHeartbeat = 20 * time.Second
+const (
+	defaultSSEHeartbeat = 20 * time.Second
+	sseWriteTimeout     = 10 * time.Second
+)
 
 func (h *handler) streamEvents(c *gin.Context) {
+	if h.lifecycle.Err() != nil || !h.streams.Acquire() {
+		writeError(c, http.StatusServiceUnavailable, "SWARM_UNAVAILABLE", "Swarm service is shutting down")
+		return
+	}
+	defer h.streams.Release()
+
 	swarmID := c.Param("id")
 	if _, err := h.svc.GetSwarmSnapshot(c.Request.Context(), swarmID); err != nil {
 		writeServiceError(c, err)
@@ -34,11 +43,12 @@ func (h *handler) streamEvents(c *gin.Context) {
 	c.Header("X-Accel-Buffering", "no")
 	c.Status(http.StatusOK)
 
+	rc := http.NewResponseController(c.Writer)
+
 	// Flush an initial comment frame so clients complete the fetch handshake immediately.
-	if _, err := fmt.Fprint(c.Writer, ": connected\n\n"); err != nil {
+	if err := writeSSEComment(c.Writer, rc, flusher, ": connected\n\n"); err != nil {
 		return
 	}
-	flusher.Flush()
 
 	heartbeat := time.NewTicker(h.heartbeat)
 	defer heartbeat.Stop()
@@ -48,16 +58,20 @@ func (h *handler) streamEvents(c *gin.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-h.lifecycle.Done():
+			return
 		case <-heartbeat.C:
-			if _, err := fmt.Fprint(c.Writer, ": heartbeat\n\n"); err != nil {
+			if err := writeSSEComment(c.Writer, rc, flusher, ": heartbeat\n\n"); err != nil {
 				return
 			}
-			flusher.Flush()
 		case ev, open := <-ch:
 			if !open {
 				return
 			}
 			if ev.Type == swarm.EventResyncRequired {
+				if ctx.Err() != nil || h.lifecycle.Err() != nil {
+					return
+				}
 				if snap, err := h.svc.GetSwarmSnapshot(ctx, swarmID); err == nil {
 					ev = swarm.Event{
 						Type:      "snapshot",
@@ -68,12 +82,22 @@ func (h *handler) streamEvents(c *gin.Context) {
 					}
 				}
 			}
+			_ = rc.SetWriteDeadline(time.Now().Add(sseWriteTimeout))
 			if err := writeSSEEvent(c.Writer, ev); err != nil {
 				return
 			}
 			flusher.Flush()
 		}
 	}
+}
+
+func writeSSEComment(w http.ResponseWriter, rc *http.ResponseController, flusher http.Flusher, comment string) error {
+	_ = rc.SetWriteDeadline(time.Now().Add(sseWriteTimeout))
+	if _, err := fmt.Fprint(w, comment); err != nil {
+		return err
+	}
+	flusher.Flush()
+	return nil
 }
 
 func writeSSEEvent(w http.ResponseWriter, ev swarm.Event) error {

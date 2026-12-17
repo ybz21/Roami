@@ -1,8 +1,10 @@
 package server
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -115,8 +117,34 @@ func TestServerMountsSwarmV2AndUnixSocketLifecycle(t *testing.T) {
 		t.Fatalf("unexpected unix response: status=%d data=%+v", resp.StatusCode, listResp.Data)
 	}
 
-	// 4. Close shuts down the Unix socket server and removes the socket file.
-	Close(engine)
+	// 4. Keep an active SSE stream open over the Unix socket and confirm Close drains it cleanly before Store.Close.
+	sseResp, err := unixClient.Get("http://unix/api/v2/swarms/" + listResp.Data[0].ID + "/events")
+	if err != nil {
+		t.Fatalf("open unix SSE stream: %v", err)
+	}
+	sseReader := bufio.NewReader(sseResp.Body)
+	if line, readErr := sseReader.ReadString('\n'); readErr != nil || !strings.HasPrefix(line, ": connected") {
+		sseResp.Body.Close()
+		t.Fatalf("expected initial SSE connected frame, got %q err=%v", line, readErr)
+	}
+
+	closeDone := make(chan struct{})
+	go func() {
+		defer close(closeDone)
+		Close(engine)
+	}()
+
+	select {
+	case <-closeDone:
+	case <-time.After(4 * time.Second):
+		sseResp.Body.Close()
+		t.Fatal("Close hung while an SSE stream was active")
+	}
+
+	// Reading the closed stream should reach EOF cleanly rather than hanging.
+	_, _ = io.ReadAll(sseReader)
+	_ = sseResp.Body.Close()
+
 	if _, err := os.Stat(sockPath); !os.IsNotExist(err) {
 		t.Fatalf("expected socket %s to be removed on Close, stat err=%v", sockPath, err)
 	}

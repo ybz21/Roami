@@ -106,7 +106,7 @@ export function NewSwarmV2Modal({ open, initialDir, projectId, onClose, onDone }
         title={t('swarm.v2.create.title')}
         onCancel={onClose}
         footer={null}
-        destroyOnClose
+        destroyOnHidden
       >
         <form
           className="swarm-v2-form"

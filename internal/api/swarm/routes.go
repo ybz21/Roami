@@ -2,12 +2,14 @@
 package swarmapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -15,7 +17,9 @@ import (
 )
 
 const (
-	// HeaderSwarmMember identifies a Swarm member session calling over the local Unix socket.
+	// HeaderMemberID is the primary member identity header sent by Swarm CLI sessions.
+	HeaderMemberID = "X-Roami-Member-Id"
+	// HeaderSwarmMember is a compatible alias for member identity on local Unix socket calls.
 	HeaderSwarmMember = "X-Roami-Swarm-Member"
 	// HeaderSwarmID optionally pins the caller's Swarm ID for cross-Swarm isolation checks.
 	HeaderSwarmID = "X-Roami-Swarm-Id"
@@ -24,9 +28,53 @@ const (
 	maxPageLimit     = 500
 )
 
-// Options customizes route behavior (primarily for testing SSE heartbeats).
+// StreamTracker coordinates race-free SSE stream admission and shutdown draining.
+type StreamTracker struct {
+	mu     sync.Mutex
+	closed bool
+	wg     sync.WaitGroup
+}
+
+// Acquire registers a new active SSE stream; returns false once CloseAndWait has started.
+func (t *StreamTracker) Acquire() bool {
+	if t == nil {
+		return true
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed {
+		return false
+	}
+	t.wg.Add(1)
+	return true
+}
+
+// Release marks a previously acquired SSE stream as finished.
+func (t *StreamTracker) Release() {
+	if t != nil {
+		t.wg.Done()
+	}
+}
+
+// CloseAndWait rejects new SSE streams and blocks until every active stream has exited.
+func (t *StreamTracker) CloseAndWait() {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	t.closed = true
+	t.mu.Unlock()
+	t.wg.Wait()
+}
+
+// Options customizes route behavior, SSE heartbeats, and graceful shutdown draining.
 type Options struct {
 	HeartbeatInterval time.Duration
+	// Lifecycle cancels active SSE streams when the owning server shuts down.
+	Lifecycle context.Context
+	// Streams tracks in-flight SSE handlers so shutdown can wait for them to exit
+	// before closing the underlying Swarm store.
+	Streams *StreamTracker
 }
 
 // Mount attaches /v2/swarms/* routes to an existing authenticated /api RouterGroup.
@@ -58,6 +106,8 @@ func MountLocalWithOptions(r *gin.Engine, svc *swarm.Service, opts Options) {
 type handler struct {
 	svc       *swarm.Service
 	heartbeat time.Duration
+	lifecycle context.Context
+	streams   *StreamTracker
 }
 
 func newHandler(svc *swarm.Service, opts Options) *handler {
@@ -65,7 +115,28 @@ func newHandler(svc *swarm.Service, opts Options) *handler {
 	if hb <= 0 {
 		hb = defaultSSEHeartbeat
 	}
-	return &handler{svc: svc, heartbeat: hb}
+	lc := opts.Lifecycle
+	if lc == nil {
+		lc = context.Background()
+	}
+	return &handler{
+		svc:       svc,
+		heartbeat: hb,
+		lifecycle: lc,
+		streams:   opts.Streams,
+	}
+}
+
+func resolveCallerMemberHeader(c *gin.Context) (string, error) {
+	primary := strings.TrimSpace(c.GetHeader(HeaderMemberID))
+	alias := strings.TrimSpace(c.GetHeader(HeaderSwarmMember))
+	if primary != "" && alias != "" && primary != alias {
+		return "", swarm.ErrScopeMismatch
+	}
+	if primary != "" {
+		return primary, nil
+	}
+	return alias, nil
 }
 
 func (h *handler) mount(g *gin.RouterGroup, localMode bool) {
@@ -82,12 +153,29 @@ func (h *handler) mount(g *gin.RouterGroup, localMode bool) {
 				return
 			}
 		}
-		if localMode && c.Request.Method == http.MethodGet &&
-			strings.TrimSuffix(c.Request.URL.Path, "/") == "/api/v2/swarms" &&
-			strings.TrimSpace(c.GetHeader(HeaderSwarmMember)) != "" {
-			writeError(c, http.StatusForbidden, swarm.ErrScopeMismatch.Error(), "listing swarms is not permitted for member sessions")
+		memberID, hdrErr := resolveCallerMemberHeader(c)
+		if hdrErr != nil {
+			writeError(c, http.StatusForbidden, swarm.ErrScopeMismatch.Error(), "conflicting member identity headers")
 			c.Abort()
 			return
+		}
+		if localMode && memberID != "" {
+			if c.Request.Method == http.MethodGet &&
+				strings.TrimSuffix(c.Request.URL.Path, "/") == "/api/v2/swarms" {
+				writeError(c, http.StatusForbidden, swarm.ErrScopeMismatch.Error(), "listing swarms is not permitted for member sessions")
+				c.Abort()
+				return
+			}
+			if paramID := strings.TrimSpace(c.Param("id")); paramID != "" {
+				// Authoritatively verify the caller member belongs to :id and is still active,
+				// regardless of whether X-Roami-Swarm-Id was omitted or forged.
+				member, err := h.svc.GetMember(c.Request.Context(), paramID, memberID)
+				if err != nil || member.Retired {
+					writeError(c, http.StatusForbidden, swarm.ErrScopeMismatch.Error(), "member does not belong to target swarm")
+					c.Abort()
+					return
+				}
+			}
 		}
 		c.Next()
 	})
@@ -295,7 +383,7 @@ func (h *handler) createTask(c *gin.Context) {
 		return
 	}
 	if strings.TrimSpace(req.CreatedBy) == "" {
-		if hdr := strings.TrimSpace(c.GetHeader(HeaderSwarmMember)); hdr != "" {
+		if hdr, _ := resolveCallerMemberHeader(c); hdr != "" {
 			req.CreatedBy = hdr
 		}
 	}
@@ -380,7 +468,7 @@ func (h *handler) sendMessage(c *gin.Context) {
 		return
 	}
 	if strings.TrimSpace(req.AuthorMemberID) == "" && req.AuthorKind != swarm.AuthorHuman && req.AuthorKind != swarm.AuthorSystem {
-		if hdr := strings.TrimSpace(c.GetHeader(HeaderSwarmMember)); hdr != "" {
+		if hdr, _ := resolveCallerMemberHeader(c); hdr != "" {
 			req.AuthorMemberID = hdr
 		}
 	}
@@ -437,7 +525,7 @@ func (h *handler) submitArtifact(c *gin.Context) {
 		return
 	}
 	if strings.TrimSpace(req.MemberID) == "" {
-		if hdr := strings.TrimSpace(c.GetHeader(HeaderSwarmMember)); hdr != "" {
+		if hdr, _ := resolveCallerMemberHeader(c); hdr != "" {
 			req.MemberID = hdr
 		}
 	}
@@ -472,7 +560,7 @@ func (h *handler) addCron(c *gin.Context) {
 		return
 	}
 	if strings.TrimSpace(req.CreatedBy) == "" {
-		if hdr := strings.TrimSpace(c.GetHeader(HeaderSwarmMember)); hdr != "" {
+		if hdr, _ := resolveCallerMemberHeader(c); hdr != "" {
 			req.CreatedBy = hdr
 		}
 	}
