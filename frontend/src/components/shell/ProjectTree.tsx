@@ -3,7 +3,7 @@ import { useRegisteredAgents } from '../../agent-registry'
 import { Fragment, useEffect, useReducer, useState, type ReactNode } from 'react'
 import { Dropdown, Tooltip } from 'antd'
 import { useI18n } from '../../i18n'
-import { withNativeAgent, type AgentKind } from '../../agent-kind'
+import { type AgentKind } from '../../agent-kind'
 
 import { AgentLogo, ChevronDown, CloseIcon, HomeIcon, MoreIcon, OpenInIcon, PencilIcon, PlusIcon, TerminalIcon, TrashIcon } from '../../icons'
 import type { ProjectSwarm } from '../projects/okr/okr-directory'
@@ -67,7 +67,7 @@ export function ProjectTree({ tree, activeTask, activeSession, projectSwarms, ma
   /** 项目行「…」菜单里的「移除项目」（只动台账，不动目录和会话） */
   onRemoveProject?: (key: string) => void
 }) {
-  const agents = withNativeAgent(useRegisteredAgents())
+  const agents = useRegisteredAgents()
   const { t } = useI18n()
   useSessionLabelRevision()
   const [closed, setClosed] = useState<Set<string>>(readClosed)

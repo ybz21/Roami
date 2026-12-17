@@ -282,7 +282,7 @@ function useExecutorOptions(enabled = true) {
   const registeredAgents = useRegisteredAgents(enabled)
   return useMemo(() => {
     const cli = registeredAgents.length
-      ? registeredAgents.filter(agent => agent.managed !== false).map(agent => ({
+      ? registeredAgents.filter(agent => agent.managed !== false && agent.driverMode !== 'api' && agent.kind !== 'native').map(agent => ({
         value: agent.kind,
         label: agent.displayName || (agent.kind === 'claude' ? 'Claude Code' : agentName(agent.kind)),
       }))

@@ -204,6 +204,7 @@ func (a *Handler) SessionEventLoop() {
 			continue
 		}
 		sessions := make(map[string]string, len(nativeRows))
+		allSessions := make(map[string]string, len(nativeRows))
 		rows := make(map[string]RosterItem, len(nativeRows))
 		reviewAuthors := make(map[string]bool, len(nativeRows))
 		lineage := meta.Lineage()
@@ -215,6 +216,14 @@ func (a *Handler) SessionEventLoop() {
 			if label == "" {
 				label = row.ID
 			}
+			allSessions[row.ID] = label
+			reviewAuthors[row.ID] = true
+			if parent := lineage[row.ID].Parent; parent != "" {
+				reviewAuthors[parent] = true
+			}
+			if row.HostInstanceID == "" {
+				continue
+			}
 			sessions[row.ID] = label
 			rows[row.ID] = RosterItem{
 				Name:           row.ID,
@@ -222,10 +231,6 @@ func (a *Handler) SessionEventLoop() {
 				HostInstanceID: row.HostInstanceID,
 				Created:        strconv.FormatInt(row.CreatedAt.Unix(), 10),
 				LastActivity:   json.RawMessage(strconv.FormatInt(row.LastActivityAt.Unix(), 10)),
-			}
-			reviewAuthors[row.ID] = true
-			if parent := lineage[row.ID].Parent; parent != "" {
-				reviewAuthors[parent] = true
 			}
 		}
 		panes := a.NativeAgentPanes(context.Background(), nativeRows)
@@ -333,8 +338,18 @@ func (a *Handler) SessionEventLoop() {
 			}
 			a.Live.set(name, snap)
 		}
-		a.Live.prune(sessions)
-		a.driveSessionReviews(sessions, reviewAuthors, nil, reviewProbes, now)
+		for _, row := range nativeRows {
+			if row.Status == sessionbackend.StatusAlive && row.AgentKind != "" && row.HostInstanceID == "" {
+				a.Live.set(row.ID, liveSnap{
+					Agent:   row.AgentKind,
+					Busy:    row.Running,
+					Waiting: row.Waiting,
+					At:      now,
+				})
+			}
+		}
+		a.Live.prune(allSessions)
+		a.driveSessionReviews(allSessions, reviewAuthors, nil, reviewProbes, now)
 		for k := range files { // 进程换了就丢缓存
 			if p, ok := procs[k.name]; !ok || p.Pid != k.pid {
 				delete(files, k)

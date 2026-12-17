@@ -1,65 +1,59 @@
 package sessions
 
 import (
-	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
-	"net/url"
 	"strings"
-	"time"
 
-	agentruntime "github.com/ybz21/Roami/internal/agent/runtime"
+	"github.com/ybz21/Roami/internal/agent"
 	agentapi "github.com/ybz21/Roami/internal/api/agent"
+	"github.com/ybz21/Roami/internal/api/conversations"
 	runtime "github.com/ybz21/Roami/internal/runtime"
+	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
+	backendagentapi "github.com/ybz21/Roami/internal/session/backend/agentapi"
+	driverapi "github.com/ybz21/Roami/internal/session/driver/api"
 	life "github.com/ybz21/Roami/internal/session/lifecycle"
+	sessionreview "github.com/ybz21/Roami/internal/session/review"
+	sessmeta "github.com/ybz21/Roami/internal/session/store"
 )
 
-const nativeAgentPrefix = "roami:"
-
-var errNativeSessionNotFound = errors.New("NATIVE_SESSION_NOT_FOUND")
-
-type lifecycleNativeAgentSession struct {
-	SessionID string `json:"sessionId,omitempty"`
-	TaskID    string `json:"taskId,omitempty"`
+func isAPIAgentCreate(intent life.Intent) bool {
+	return intent.Launch != nil && agent.IsAPI(intent.Launch.Agent)
 }
 
-func isNativeAgentCreate(intent life.Intent) bool {
-	return intent.Launch != nil && intent.Launch.Agent == "native"
+func isAPIBackendIdentity(identity string) bool {
+	return strings.HasPrefix(identity, backendagentapi.IdentityPrefix)
 }
 
-func nativeSessionID(resource string) string {
-	if !strings.HasPrefix(resource, nativeAgentPrefix) {
-		return ""
+func sessionStateIdentity(st sessionbackend.SessionState) string {
+	if st.Backend == sessionbackend.BackendAgentAPI && st.ProcessID != "" {
+		return st.ProcessID
 	}
-	return strings.TrimPrefix(resource, nativeAgentPrefix)
+	return conversations.NativeIdentity(st.HostInstanceID, st.SessionID)
 }
 
-func newNativeSessionID(now time.Time) string {
-	var raw [6]byte
-	_, _ = rand.Read(raw[:])
-	utc := now.UTC()
-	return fmt.Sprintf("%s%03dZ-%s", utc.Format("20060102T150405"), utc.Nanosecond()/1_000_000, hex.EncodeToString(raw[:]))
-}
-
-func lifecycleWorktreeSlug(o life.Operation) string {
-	if ident := nativeSessionID(o.ResourceID); ident != "" {
-		return ident
+func sessionSummaryIdentity(s sessionbackend.SessionSummary) string {
+	if s.Backend == sessionbackend.BackendAgentAPI && s.AgentSessionUUID != "" {
+		return backendagentapi.Identity(s.AgentSessionUUID)
 	}
-	return o.ResourceID
+	return conversations.NativeIdentity(s.HostInstanceID, s.ID)
 }
 
-func truncateRunes(value string, max int) string {
-	runes := []rune(value)
-	if len(runes) <= max {
-		return value
+func nativeAgentFailure(err error) error {
+	var apiErr *driverapi.RuntimeAPIError
+	if errors.As(err, &apiErr) {
+		code := apiErr.Code
+		if code == "" {
+			if apiErr.Status >= 500 {
+				code = "AGENT_RUNTIME_UNAVAILABLE"
+			} else {
+				code = "LIFECYCLE_STEP_FAILED"
+			}
+		}
+		return &life.Failure{Code: code, Err: apiErr}
 	}
-	return string(runes[:max])
+	return &life.Failure{Code: "AGENT_RUNTIME_UNAVAILABLE", Err: err}
 }
 
 func buildNativeStartupPrompt(o life.Operation, prepared lifecycleWorkspace) (string, error) {
@@ -106,198 +100,91 @@ func buildNativeStartupPrompt(o life.Operation, prepared lifecycleWorkspace) (st
 	return launch.TaskHeading + "\n\n{{TASK}}\n\n" + setup, nil
 }
 
-type nativeRuntimeAPIError struct {
-	Status  int
-	Code    string
-	Message string
+func (a *Handler) createAPISession(ctx context.Context, spec sessionbackend.CreateSpec) (sessionbackend.SessionRef, error) {
+	if router, ok := a.NativeBackend.(*sessionbackend.Router); ok {
+		return router.CreateWithBackend(ctx, string(sessionbackend.BackendAgentAPI), spec)
+	}
+	rt := lifecycleRuntime(ctx)
+	return backendagentapi.New(rt.HomeDir, rt.DataDir).Create(ctx, spec)
 }
 
-func (e *nativeRuntimeAPIError) Error() string {
-	if e.Message != "" && e.Code != "" {
-		return e.Code + ": " + e.Message
+func (a *Handler) recordAPISessionLedger(ctx context.Context, rt runtime.Runtime, sessionID, label, parent, createdBy, dir, explicitProjectID, agentKind, agentUUID string) error {
+	repoRoot := ""
+	if dir != "" {
+		if repo, err := a.WT.ResolveRepo(ctx, dir); err == nil {
+			repoRoot = repo.Root
+		}
 	}
-	if e.Code != "" {
-		return e.Code
+	projectID := a.resolveSessionProjectID(explicitProjectID, dir, repoRoot)
+	meta := sessmeta.New(rt.HomeDir)
+	meta.DataDir = rt.DataDir
+	if err := meta.Put(sessmeta.Row{
+		Session:    sessionID,
+		Label:      label,
+		Parent:     parent,
+		CreatedBy:  createdBy,
+		InitialCwd: dir,
+		ProjectID:  projectID,
+		Backend:    string(sessionbackend.BackendAgentAPI),
+	}); err != nil {
+		return err
 	}
-	if e.Message != "" {
-		return e.Message
+	if err := meta.SetAgentKind(sessionID, agentKind); err != nil {
+		return err
 	}
-	return fmt.Sprintf("agent runtime returned %d", e.Status)
-}
-
-func nativeRuntimeClient(rt runtime.Runtime) (*http.Client, error) {
-	paths, err := agentruntime.Resolve(rt.HomeDir, rt.DataDir)
-	if err != nil {
-		return nil, err
-	}
-	tr := agentruntime.Transport(paths.Socket)
-	tr.DisableKeepAlives = true
-	return &http.Client{
-		Transport: tr,
-		Timeout:   15 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}, nil
-}
-
-func nativeRuntimeRequest(ctx context.Context, client *http.Client, method, path string, body any, output any) error {
-	var reader io.Reader
-	if body != nil {
-		encoded, err := json.Marshal(body)
-		if err != nil {
+	if agentUUID != "" {
+		if err := meta.SetAgentSession(sessionID, agentUUID); err != nil {
 			return err
 		}
-		reader = bytes.NewReader(encoded)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, "http://roami-agent"+path, reader)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("X-Roami-Owner", "local")
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		var failure struct {
-			Error struct {
-				Code    string `json:"code"`
-				Message string `json:"message"`
-			} `json:"error"`
+	if dir != "" {
+		if err := meta.SetHome(sessionID, dir, repoRoot); err != nil {
+			return err
 		}
-		_ = json.Unmarshal(raw, &failure)
-		if resp.StatusCode == http.StatusNotFound && failure.Error.Code == "NATIVE_SESSION_NOT_FOUND" {
-			return errNativeSessionNotFound
-		}
-		return &nativeRuntimeAPIError{
-			Status:  resp.StatusCode,
-			Code:    failure.Error.Code,
-			Message: failure.Error.Message,
-		}
+		a.WT.BindSessionHome(sessionID, dir)
 	}
-	if output != nil {
-		return json.Unmarshal(raw, output)
+	if projectID != "" {
+		_ = meta.SetProject(sessionID, projectID)
 	}
 	return nil
 }
 
-func nativeAgentFailure(err error) error {
-	var apiErr *nativeRuntimeAPIError
-	if errors.As(err, &apiErr) {
-		code := apiErr.Code
-		if code == "" {
-			if apiErr.Status >= 500 {
-				code = "AGENT_RUNTIME_UNAVAILABLE"
-			} else {
-				code = "LIFECYCLE_STEP_FAILED"
-			}
-		}
-		return &life.Failure{Code: code, Err: apiErr}
-	}
-	return &life.Failure{Code: "AGENT_RUNTIME_UNAVAILABLE", Err: err}
-}
-
-func lookupNativeAgentSession(ctx context.Context, client *http.Client, ident string) (lifecycleNativeAgentSession, error) {
-	var reply struct {
-		Data struct {
-			NativeSessionID string `json:"nativeSessionId"`
-			TaskID          string `json:"taskId"`
-		} `json:"data"`
-	}
-	if err := nativeRuntimeRequest(ctx, client, http.MethodGet, "/v1/native-sessions/"+url.PathEscape(ident), nil, &reply); err != nil {
-		return lifecycleNativeAgentSession{}, err
-	}
-	if reply.Data.NativeSessionID == "" {
-		return lifecycleNativeAgentSession{}, errNativeSessionNotFound
-	}
-	return lifecycleNativeAgentSession{SessionID: reply.Data.NativeSessionID, TaskID: reply.Data.TaskID}, nil
-}
-
-func closeNativeAgentTask(ctx context.Context, client *http.Client, taskID string) error {
-	var detail struct {
-		Data struct {
-			Task struct {
-				Revision int `json:"revision"`
-			} `json:"task"`
-			Attempts []struct {
-				ID string `json:"id"`
-			} `json:"attempts"`
-			SessionClosure *struct {
-				State string `json:"state"`
-			} `json:"sessionClosure"`
-		} `json:"data"`
-	}
-	if err := nativeRuntimeRequest(ctx, client, http.MethodGet, "/v1/tasks/"+url.PathEscape(taskID), nil, &detail); err != nil {
-		return err
-	}
-	if detail.Data.SessionClosure != nil && (detail.Data.SessionClosure.State == "closed" || detail.Data.SessionClosure.State == "closing") {
-		return nil
-	}
-	runID := ""
-	if len(detail.Data.Attempts) > 0 {
-		runID = detail.Data.Attempts[0].ID
-	}
-	return nativeRuntimeRequest(ctx, client, http.MethodPost, "/v1/tasks/"+url.PathEscape(taskID)+"/close-session", map[string]any{
-		"revision": detail.Data.Task.Revision,
-		"runId":    runID,
-	}, nil)
-}
-
-func (a *Handler) lifecyclePrepareNativeAgentSession(ctx context.Context, o life.Operation) (any, error) {
-	ident := nativeSessionID(o.ResourceID)
-	if ident == "" {
-		return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_IDENTITY_CHANGED"))
-	}
-	rt := lifecycleRuntime(ctx)
-	if o.CancelRequested && !o.Has("session-intent") {
-		return lifecycleNativeAgentSession{}, nil
-	}
-	client, err := nativeRuntimeClient(rt)
-	if err != nil {
-		if o.CancelRequested {
-			return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_RESULT_UNKNOWN: %w", err))
-		}
-		return nil, nativeAgentFailure(err)
-	}
-	defer client.CloseIdleConnections()
-	if o.CancelRequested {
-		existing, err := lookupNativeAgentSession(ctx, client, ident)
-		if errors.Is(err, errNativeSessionNotFound) {
-			return lifecycleNativeAgentSession{}, nil
-		}
+func (a *Handler) lifecyclePrepareAPISession(ctx context.Context, o life.Operation, rt runtime.Runtime, prepared lifecycleWorkspace) (lifecycleSession, error) {
+	if !o.Has("session-intent") {
+		var err error
+		o, err = a.lifecycleCheckpoint(o, "session-intent", sessionbackend.BackendAgentAPI)
 		if err != nil {
-			return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_RESULT_UNKNOWN: %w", err))
-		}
-		return existing, nil
-	}
-	prepared, err := life.Result[lifecycleWorkspace](o, "workspace")
-	if err != nil {
-		return nil, err
-	}
-	if o.Has("session-intent") {
-		existing, err := lookupNativeAgentSession(ctx, client, ident)
-		if err == nil {
-			return existing, nil
-		}
-		if !errors.Is(err, errNativeSessionNotFound) {
-			return nil, nativeAgentFailure(err)
+			return lifecycleSession{}, err
 		}
 	}
+	if err := a.recordAPISessionLedger(ctx, rt, o.ResourceID, o.Intent.Name, o.Intent.Parent, "lifecycle", prepared.Path, o.Intent.ProjectID, o.Intent.Launch.Agent, ""); err != nil {
+		return lifecycleSession{}, err
+	}
+	return lifecycleSession{Identity: backendagentapi.IdentityPrefix + "pending:" + o.ID}, nil
+}
+
+func (a *Handler) lifecycleLaunchAPIAgent(ctx context.Context, o life.Operation, rt runtime.Runtime, prepared lifecycleWorkspace) (any, error) {
 	startupPrompt, err := buildNativeStartupPrompt(o, prepared)
 	if err != nil {
 		return nil, lifecycleFailure(err)
 	}
-	if !o.Has("session-intent") {
-		o, err = a.lifecycleCheckpoint(o, "session-intent", "agent-native")
+	if o.Intent.Review != nil {
+		reviewer, err := life.Result[sessionreview.Endpoint](o, "review")
+		if err != nil || reviewer.Session == "" {
+			return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_REVIEW_NOT_READY"))
+		}
+		if identity, err := a.resolveSessionIdentity(ctx, reviewer.Session); err != nil || identity == "" || identity != reviewer.Identity {
+			return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_REVIEW_NOT_READY"))
+		}
+		appendix := authorReviewAppendix(reviewer.Session, o.Intent.Review.Trigger)
+		if startupPrompt != "" {
+			startupPrompt += appendix
+		} else {
+			startupPrompt = "{{TASK}}" + appendix
+		}
+	}
+	if !o.Has("launch-intent") {
+		o, err = a.lifecycleCheckpoint(o, "launch-intent", true)
 		if err != nil {
 			return nil, err
 		}
@@ -306,62 +193,32 @@ func (a *Handler) lifecyclePrepareNativeAgentSession(ctx context.Context, o life
 	if o.Intent.Launch != nil && o.Intent.Launch.Task != "" {
 		task = o.Intent.Launch.Task
 	}
-	payload := map[string]any{
-		"requestKey": "lifecycle:" + o.ID,
-		"sessionId":  ident,
-		"title":      truncateRunes(strings.TrimSpace(o.Intent.Name), 80),
-		"task":       task,
-	}
-	if prepared.Path != "" {
-		payload["directory"] = prepared.Path
-	}
-	if startupPrompt != "" {
-		payload["startupPrompt"] = startupPrompt
-	}
-	var created struct {
-		Data struct {
-			Session string `json:"session"`
-			TaskID  string `json:"taskId"`
-		} `json:"data"`
-	}
-	if err := nativeRuntimeRequest(ctx, client, http.MethodPost, "/v1/native-sessions", payload, &created); err != nil {
+	// CreateSession is idempotent via RequestKey ("lifecycle:" + o.ID), so retrying after a transient failure is safe.
+	ref, err := a.createAPISession(ctx, sessionbackend.CreateSpec{
+		SessionID:     o.ResourceID,
+		OperationID:   "lifecycle:" + o.ID,
+		Label:         o.Intent.Name,
+		Dir:           prepared.Path,
+		Task:          task,
+		StartupPrompt: startupPrompt,
+		Env:           []string{"ROAMI_SESSION=" + o.ResourceID},
+	})
+	if err != nil {
 		return nil, nativeAgentFailure(err)
 	}
-	if created.Data.Session != o.ResourceID {
-		return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_IDENTITY_CHANGED"))
+	meta := sessmeta.New(rt.HomeDir)
+	meta.DataDir = rt.DataDir
+	if err := meta.SetAgentSession(o.ResourceID, ref.AgentSessionUUID); err != nil {
+		return nil, err
 	}
-	return lifecycleNativeAgentSession{SessionID: ident, TaskID: created.Data.TaskID}, nil
-}
-
-func (a *Handler) lifecycleCompensateNativeAgent(ctx context.Context, o life.Operation) (any, error) {
-	if !o.CancelRequested {
-		return nil, nil
+	if o.Intent.Review != nil {
+		_ = sessionreview.Open(rt).Change(ctx, o.ResourceID, func(p *sessionreview.Pair) (bool, error) {
+			if p.Author.Identity == ref.ProcessID {
+				return false, nil
+			}
+			p.Author.Identity = ref.ProcessID
+			return true, nil
+		})
 	}
-	if o.Has("session") || o.Has("session-intent") {
-		rt := lifecycleRuntime(ctx)
-		client, err := nativeRuntimeClient(rt)
-		if err != nil {
-			return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_STOP_UNCONFIRMED: %w", err))
-		}
-		defer client.CloseIdleConnections()
-		var session lifecycleNativeAgentSession
-		if o.Has("session") {
-			session, err = life.Result[lifecycleNativeAgentSession](o, "session")
-			if err != nil {
-				return nil, err
-			}
-		} else {
-			existing, lookupErr := lookupNativeAgentSession(ctx, client, nativeSessionID(o.ResourceID))
-			if lookupErr != nil && !errors.Is(lookupErr, errNativeSessionNotFound) {
-				return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_STOP_UNCONFIRMED: %w", lookupErr))
-			}
-			session = existing
-		}
-		if session.TaskID != "" {
-			if err := closeNativeAgentTask(ctx, client, session.TaskID); err != nil {
-				return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_STOP_UNCONFIRMED: %w", err))
-			}
-		}
-	}
-	return a.lifecycleCompensateWorkspace(ctx, o)
+	return lifecycleLaunchResult{HandedOff: true, AgentUUID: ref.AgentSessionUUID, TaskID: ref.TaskID}, nil
 }

@@ -3,7 +3,7 @@ import SessionLocation from './SessionLocation'
 import { SessionLifecycleInbox } from './SessionLifecyclePanel'
 import { SessionPauseButton } from './SessionMemoryControl'
 import { useNativeSessionList } from './native-session-list'
-import { nativeSessionName, nativeSessionRecord } from './session-record'
+import { nativeSessionName, nativeSessionRecord, unmanagedNativeSessions } from './session-record'
 import { useRegisteredAgents } from '../../agent-registry'
 import { agentName, useAgentKinds } from '../../agent-kind'
 // ── 会话（可新建/指定目录 / 进终端 / 关闭） ──
@@ -40,7 +40,8 @@ export default function Sessions({ openTerm, closeTerm, activeTerm, embedded }: 
   const [cliList, setList] = useState<any[]>([])
   const native = useNativeSessionList()
   const overview = useSessionOverview()
-  const list = useMemo(() => [...overview.value.filter(item => item.lifecycle && !cliList.some(session => session.name === item.name) && !native.value.some(record => nativeSessionName(record.nativeSessionId) === item.name)).map(item => ({ ...item, created: item.lastActivity })), ...cliList.filter(item => !overview.closingNames?.has(item.name)).map(item => ({ ...item, lifecycle: overview.value.find(session => session.name === item.name)?.lifecycle })), ...native.value.map(record => ({ ...nativeSessionRecord(record), last_activity: record.lastActivity, created: Date.parse(record.createdAt || '') / 1000 }))], [cliList, native.value, overview.value, overview.closingNames])
+  const unmanagedNative = useMemo(() => unmanagedNativeSessions(native.value, [...cliList, ...overview.value]), [native.value, cliList, overview.value])
+  const list = useMemo(() => [...overview.value.filter(item => item.lifecycle && !cliList.some(session => session.name === item.name) && !unmanagedNative.some(record => nativeSessionName(record.nativeSessionId) === item.name)).map(item => ({ ...item, created: item.lastActivity })), ...cliList.filter(item => !overview.closingNames?.has(item.name)).map(item => ({ ...item, lifecycle: overview.value.find(session => session.name === item.name)?.lifecycle })), ...unmanagedNative.filter(record => !overview.closingNames?.has(nativeSessionName(record.nativeSessionId))).map(record => ({ ...nativeSessionRecord(record), last_activity: record.lastActivity, created: Date.parse(record.createdAt || '') / 1000 }))], [cliList, unmanagedNative, overview.value, overview.closingNames])
   const agentKinds = useAgentKinds()
   const agents = useRegisteredAgents()
   const needsInput = useMemo(() => Object.fromEntries(overview.value.map(item => [item.name, item.waiting])), [overview.value])

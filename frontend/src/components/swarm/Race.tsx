@@ -71,7 +71,7 @@ export function RaceCreateModal({ open, onClose, onDone }: {
   const [branches, setBranches] = useState<string[]>([])
   const [defBranch, setDefBranch] = useState('')
   const [prompt, setPrompt] = useState('')
-  const registered = useRegisteredAgents(open).filter(agent => agent.kind !== 'mcode')
+  const registered = useRegisteredAgents(open).filter(agent => agent.driverMode !== 'api' && agent.kind !== 'native' && agent.kind !== 'mcode')
   const [agents, setAgents] = useState<string[]>(['claude', 'codex'])
   const [creating, setCreating] = useState(false)
   const { message } = AntApp.useApp()

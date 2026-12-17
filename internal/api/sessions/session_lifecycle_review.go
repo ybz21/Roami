@@ -52,10 +52,13 @@ func (a *Handler) lifecycleReview(ctx context.Context, o life.Operation) (any, e
 	if runner == nil || !agent.Describe(runner).Interactive {
 		return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_REVIEW_INVALID"))
 	}
-	fields := strings.Fields(spec.Command)
-	if len(fields) > 0 && fields[0] == runner.Bin() {
-		if _, err = agent.ResolveBinary(spec.Agent); err != nil {
-			return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_REVIEW_NOT_READY: %w", err))
+	apiReviewer := agent.IsAPI(spec.Agent)
+	if !apiReviewer {
+		fields := strings.Fields(spec.Command)
+		if len(fields) > 0 && fields[0] == runner.Bin() {
+			if _, err = agent.ResolveBinary(spec.Agent); err != nil {
+				return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_REVIEW_NOT_READY: %w", err))
+			}
 		}
 	}
 	plan := reviewPlan{}
@@ -69,7 +72,11 @@ func (a *Handler) lifecycleReview(ctx context.Context, o life.Operation) (any, e
 			return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_REVIEW_REPOSITORY: %w", err))
 		}
 		plan.Session = id.NewAt(time.Now())
-		plan.Backend = sessionbackend.BackendNative
+		if apiReviewer {
+			plan.Backend = sessionbackend.BackendAgentAPI
+		} else {
+			plan.Backend = sessionbackend.BackendNative
+		}
 		o, err = a.lifecycleCheckpoint(o, "review-intent", plan)
 		if err != nil {
 			return nil, err
@@ -79,59 +86,77 @@ func (a *Handler) lifecycleReview(ctx context.Context, o life.Operation) (any, e
 	if err != nil {
 		return nil, err
 	}
-	if authorSession.Pane == nil && conversations.IsNativeIdentity(authorSession.Identity) {
-		// A resumed older operation can reuse the author pane from an already bound pair.
-		pair, err := sessionreview.Open(rt).Load(o.ResourceID)
-		if err == nil && pair.Author.Session == o.ResourceID && pair.Author.Identity == authorSession.Identity &&
-			pair.Author.Agent == o.Intent.Launch.Agent {
-			authorSession.Pane = &sessionbackend.PaneProcess{
-				PaneID: pair.Author.Pane, PID: pair.Author.RootPID, ProcessID: pair.Author.ProcessID,
+	var author sessionreview.Endpoint
+	if isAPIAgentCreate(o.Intent) {
+		author = sessionreview.Endpoint{
+			Session:    o.ResourceID,
+			Identity:   authorSession.Identity,
+			Agent:      o.Intent.Launch.Agent,
+			VerifyPane: false,
+		}
+	} else {
+		if authorSession.Pane == nil && conversations.IsNativeIdentity(authorSession.Identity) {
+			// A resumed older operation can reuse the author pane from an already bound pair.
+			pair, err := sessionreview.Open(rt).Load(o.ResourceID)
+			if err == nil && pair.Author.Session == o.ResourceID && pair.Author.Identity == authorSession.Identity &&
+				pair.Author.Agent == o.Intent.Launch.Agent {
+				authorSession.Pane = &sessionbackend.PaneProcess{
+					PaneID: pair.Author.Pane, PID: pair.Author.RootPID, ProcessID: pair.Author.ProcessID,
+				}
 			}
 		}
+		author, err = a.reviewEndpoint(ctx, o.ResourceID, authorSession.Identity, o.Intent.Launch.Agent, authorSession.Pane)
+		if err != nil {
+			return nil, lifecycleFailure(err)
+		}
 	}
-	author, err := a.reviewEndpoint(ctx, o.ResourceID, authorSession.Identity, o.Intent.Launch.Agent, authorSession.Pane)
-	if err != nil {
-		return nil, lifecycleFailure(err)
+	var reviewer sessionreview.Endpoint
+	var next life.Operation
+	if apiReviewer {
+		reviewer, next, err = a.prepareAPIReviewChild(ctx, rt, o, plan, prepared, author.Session, spec.Agent)
+	} else {
+		reviewer, next, err = a.prepareReviewChild(ctx, rt, o, plan, prepared.Path, spec.Agent)
 	}
-	reviewer, next, err := a.prepareReviewChild(ctx, rt, o, plan, prepared.Path, spec.Agent)
 	if err != nil {
 		return nil, err
 	}
 	o = next
-	if !o.Has("review-launch-intent") {
-		prompt := reviewerPromptForPair(author.Session, o.Intent.Launch.Task)
-		command := spec.Command
-		if command == runner.Bin() {
-			command = strings.Join(append([]string{command}, runner.InteractiveArgs(agent.StartOpts{Permission: "dangerously-skip-permissions"})...), " ")
-		}
-		command = reviewerAgentCommand(ctx, spec.Agent, command)
-		if spec.Command != runner.Bin() {
-			if flag := agent.Describe(runner).PromptFlag; flag != "" {
-				command += " " + flag
+	if !apiReviewer {
+		if !o.Has("review-launch-intent") {
+			prompt := reviewerPromptForPair(author.Session, o.Intent.Launch.Task)
+			command := spec.Command
+			if command == runner.Bin() {
+				command = strings.Join(append([]string{command}, runner.InteractiveArgs(agent.StartOpts{Permission: "dangerously-skip-permissions"})...), " ")
+			}
+			command = reviewerAgentCommand(ctx, spec.Agent, command)
+			if spec.Command != runner.Bin() {
+				if flag := agent.Describe(runner).PromptFlag; flag != "" {
+					command += " " + flag
+				}
+			}
+			command += " " + shellQuote(prompt)
+			o, err = a.lifecycleCheckpoint(o, "review-launch-intent", true)
+			if err != nil {
+				return nil, err
+			}
+			if err = a.submitLifecycleLaunch(ctx, reviewer.Session, reviewer.Pane, o.ID+"-review", command); err != nil {
+				return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_REVIEW_NOT_READY: %w", err))
 			}
 		}
-		command += " " + shellQuote(prompt)
-		o, err = a.lifecycleCheckpoint(o, "review-launch-intent", true)
-		if err != nil {
-			return nil, err
-		}
-		if err = a.submitLifecycleLaunch(ctx, reviewer.Session, reviewer.Pane, o.ID+"-review", command); err != nil {
-			return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_REVIEW_NOT_READY: %w", err))
-		}
-	}
-	wait, stop := context.WithTimeout(ctx, 75*time.Second)
-	defer stop()
-	ticker := time.NewTicker(500 * time.Millisecond)
-	defer ticker.Stop()
-	for !a.reviewLaunchReady(ctx, reviewer) {
-		current, err := a.Lifecycle.Get(o.ID)
-		if err != nil || current.CancelRequested {
-			return nil, err
-		}
-		select {
-		case <-wait.Done():
-			return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_REVIEW_NOT_READY"))
-		case <-ticker.C:
+		wait, stop := context.WithTimeout(ctx, 75*time.Second)
+		defer stop()
+		ticker := time.NewTicker(500 * time.Millisecond)
+		defer ticker.Stop()
+		for !a.reviewLaunchReady(ctx, reviewer) {
+			current, err := a.Lifecycle.Get(o.ID)
+			if err != nil || current.CancelRequested {
+				return nil, err
+			}
+			select {
+			case <-wait.Done():
+				return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_REVIEW_NOT_READY"))
+			case <-ticker.C:
+			}
 		}
 	}
 	pair := sessionreview.Pair{Author: author, Reviewer: reviewer, Directory: prepared.Path, Base: plan.Base, Trigger: spec.Trigger}
@@ -139,6 +164,46 @@ func (a *Handler) lifecycleReview(ctx context.Context, o life.Operation) (any, e
 		return nil, err
 	}
 	return reviewer, nil
+}
+
+func (a *Handler) prepareAPIReviewChild(ctx context.Context, rt runtime.Runtime, o life.Operation, plan reviewPlan, prepared lifecycleWorkspace, authorSession, agentKind string) (sessionreview.Endpoint, life.Operation, error) {
+	if o.Has("review-endpoint-intent") {
+		var endpoint sessionreview.Endpoint
+		if err := o.Receipt("review-endpoint-intent", &endpoint); err != nil {
+			return endpoint, o, err
+		}
+		identity, err := a.observeSessionIdentity(ctx, endpoint.Session, false)
+		if err != nil || identity == "" || identity != endpoint.Identity {
+			return endpoint, o, lifecycleFailure(fmt.Errorf("LIFECYCLE_IDENTITY_CHANGED"))
+		}
+		return endpoint, o, nil
+	}
+	task := ""
+	if o.Intent.Launch != nil {
+		task = o.Intent.Launch.Task
+	}
+	ref, err := a.createAPISession(ctx, sessionbackend.CreateSpec{
+		SessionID:   plan.Session,
+		OperationID: "lifecycle:" + o.ID + ":review",
+		Label:       "review",
+		Dir:         prepared.Path,
+		Task:        reviewerPromptForPair(authorSession, task),
+		Env:         []string{"ROAMI_SESSION=" + plan.Session},
+	})
+	if err != nil {
+		return sessionreview.Endpoint{}, o, nativeAgentFailure(err)
+	}
+	if err := a.recordAPISessionLedger(ctx, rt, plan.Session, "review", o.ResourceID, "review", prepared.Path, o.Intent.ProjectID, agentKind, ref.AgentSessionUUID); err != nil {
+		return sessionreview.Endpoint{}, o, err
+	}
+	endpoint := sessionreview.Endpoint{
+		Session:    plan.Session,
+		Identity:   ref.ProcessID,
+		Agent:      agentKind,
+		VerifyPane: false,
+	}
+	o, err = a.lifecycleCheckpoint(o, "review-endpoint-intent", endpoint)
+	return endpoint, o, err
 }
 
 func reviewCodexBinary(kind, command string) (string, []string, bool) {
@@ -304,7 +369,7 @@ func (a *Handler) reviewEndpoint(ctx context.Context, name, identity, kind strin
 	if !ok || st.Status != sessionbackend.StatusAlive || conversations.NativeIdentity(st.HostInstanceID, st.SessionID) != identity {
 		return sessionreview.Endpoint{}, lifecycleFailure(fmt.Errorf("LIFECYCLE_IDENTITY_CHANGED"))
 	}
-	endpoint := sessionreview.Endpoint{Session: name, Identity: identity, Agent: kind, Pane: st.ActivePaneID}
+	endpoint := sessionreview.Endpoint{Session: name, Identity: identity, Agent: kind, Pane: st.ActivePaneID, VerifyPane: true}
 	if initialPane != nil && initialPane.PaneID != "" {
 		endpoint.Pane, endpoint.RootPID, endpoint.ProcessID = initialPane.PaneID, initialPane.PID, initialPane.ProcessID
 	} else {
@@ -398,12 +463,15 @@ func (a *Handler) stopLifecycleReview(ctx context.Context, o life.Operation) err
 		}
 	}
 	if hasReviewer {
-		if !conversations.IsNativeIdentity(reviewer.Identity) || reviewer.Session != plan.Session {
+		if reviewer.Session != plan.Session {
+			return lifecycleFailure(fmt.Errorf("LIFECYCLE_STOP_UNCONFIRMED"))
+		}
+		if !conversations.IsNativeIdentity(reviewer.Identity) && !isAPIBackendIdentity(reviewer.Identity) {
 			return lifecycleFailure(fmt.Errorf("LIFECYCLE_STOP_UNCONFIRMED"))
 		}
 		return a.lifecycleStopNative(ctx, plan.Session, reviewer.Identity)
 	}
-	if plan.Backend != sessionbackend.BackendNative {
+	if plan.Backend != sessionbackend.BackendNative && plan.Backend != sessionbackend.BackendAgentAPI {
 		return lifecycleFailure(fmt.Errorf("LIFECYCLE_STOP_UNCONFIRMED"))
 	}
 	identity, err := a.resolveSessionIdentity(ctx, plan.Session)
@@ -415,7 +483,7 @@ func (a *Handler) stopLifecycleReview(ctx context.Context, o life.Operation) err
 	meta.DataDir = rt.DataDir
 	row, found := meta.Get(plan.Session)
 	if !ok || !found || row.Parent != o.ResourceID || row.CreatedBy != "review" ||
-		row.HostInstanceID != state.HostInstanceID || identity != conversations.NativeIdentity(state.HostInstanceID, state.SessionID) {
+		row.HostInstanceID != state.HostInstanceID || identity != sessionStateIdentity(state) {
 		return lifecycleFailure(fmt.Errorf("LIFECYCLE_RESULT_UNKNOWN"))
 	}
 	return a.lifecycleStopNative(ctx, plan.Session, identity)

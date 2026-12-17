@@ -69,7 +69,7 @@ func TestEveryAgentAnswersTheContract(t *testing.T) {
 		if strings.TrimSpace(a.DisplayName()) == "" {
 			t.Errorf("%s: DisplayName 为空", k)
 		}
-		if strings.TrimSpace(a.Bin()) == "" {
+		if Describe(a).DriverMode != DriverModeAPI && strings.TrimSpace(a.Bin()) == "" {
 			t.Errorf("%s: Bin 为空", k)
 		}
 		// 恢复命令必须含对话 id —— 少了它就是「恢复到最近一段」，

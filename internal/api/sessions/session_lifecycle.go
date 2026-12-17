@@ -80,22 +80,16 @@ func (a *Handler) LifecycleAccept(c *gin.Context) {
 		}
 		if review := b.Intent.Review; review != nil {
 			launch := b.Intent.Launch
-			if launch == nil || agent.Get(launch.Agent) == nil || strings.TrimSpace(launch.Command) == "" || strings.TrimSpace(launch.Task) == "" ||
-				agent.Get(review.Agent) == nil || review.Agent == "mcode" || agent.IsMCodeCommand(review.Command) || strings.TrimSpace(review.Command) == "" || len(review.Command) > 8192 ||
-				(review.Trigger != "submit" && review.Trigger != "idle") || launch.AutoReview {
+			launchValid := launch != nil && strings.TrimSpace(launch.Task) != "" && agent.Get(launch.Agent) != nil &&
+				(agent.IsAPI(launch.Agent) || strings.TrimSpace(launch.Command) != "")
+			reviewValid := agent.Get(review.Agent) != nil && review.Agent != "mcode" && !agent.IsMCodeCommand(review.Command) &&
+				(agent.IsAPI(review.Agent) || (strings.TrimSpace(review.Command) != "" && len(review.Command) <= 8192))
+			if !launchValid || !reviewValid || (review.Trigger != "submit" && review.Trigger != "idle") || launch.AutoReview {
 				respond.LifecycleError(c, fmt.Errorf("LIFECYCLE_REVIEW_INVALID"))
 				return
 			}
 		}
-		if isNativeAgentCreate(b.Intent) {
-			if b.Intent.Parent != "" {
-				c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_REQUEST"}})
-				return
-			}
-			b.ResourceID = nativeAgentPrefix + newNativeSessionID(time.Now())
-		} else {
-			b.ResourceID = id.NewAt(time.Now())
-		}
+		b.ResourceID = id.NewAt(time.Now())
 	} else {
 		// 关闭以会话名为目标：早于可读 id 格式的旧会话（swarm-*、api …）也必须能关，
 		// 用 id.Valid 挡会把它们的关闭请求直接拒在 400。

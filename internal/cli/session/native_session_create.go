@@ -16,7 +16,6 @@ import (
 	"github.com/ybz21/Roami/internal/session"
 	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 	sessmeta "github.com/ybz21/Roami/internal/session/store"
-	"github.com/ybz21/Roami/internal/storage"
 )
 
 func parseTermSize(raw string) (cols, rows uint16, err error) {
@@ -185,7 +184,7 @@ func nativeCLICreate(cli nativeTerminalBackend, args []string, in io.Reader, out
 	return 0
 }
 
-func nativeCLIFork(cli nativeTerminalBackend, paths storage.Paths, args []string, in io.Reader, out, errOut io.Writer) (bool, int) {
+func nativeCLIFork(cli nativeTerminalBackend, args []string, in io.Reader, out, errOut io.Writer) (bool, int) {
 	var pos []string
 	dir, detach, asJSON := "", false, false
 	for i := 0; i < len(args); i++ {
@@ -232,20 +231,23 @@ func nativeCLIFork(cli nativeTerminalBackend, paths storage.Paths, args []string
 		return true, 2
 	}
 	parentID, err := resolveNativeSessionID(ctx, cli, parentQuery)
-	var parentCwd string
-	if err == nil {
-		var state sessionbackend.SessionState
-		state, err = cli.Observe(ctx, parentID)
-		parentCwd = state.Cwd
-	}
 	if err != nil {
 		fmt.Fprintln(errOut, err)
 		return true, 1
 	}
-	releaseParent, err := rt.InputLease("=" + parentID)
+	state, err := cli.Observe(ctx, parentID)
 	if err != nil {
 		fmt.Fprintln(errOut, err)
 		return true, 1
+	}
+	parentCwd := state.Cwd
+	var releaseParent func()
+	if state.Backend == sessionbackend.BackendNative {
+		releaseParent, err = rt.InputLease("=" + parentID)
+		if err != nil {
+			fmt.Fprintln(errOut, err)
+			return true, 1
+		}
 	}
 	defer func() {
 		if releaseParent != nil {
@@ -267,8 +269,8 @@ func nativeCLIFork(cli nativeTerminalBackend, paths storage.Paths, args []string
 		fmt.Fprintln(errOut, err)
 		return true, 1
 	}
-	meta := sessmeta.New(paths.Home)
-	meta.DataDir = paths.Data
+	meta := sessmeta.New(rt.HomeDir)
+	meta.DataDir = rt.DataDir
 	_ = meta.Put(sessmeta.Row{
 		Session:        ref.SessionID,
 		Label:          strings.TrimSpace(childLabel),
@@ -281,8 +283,10 @@ func nativeCLIFork(cli nativeTerminalBackend, paths storage.Paths, args []string
 	if dir != "" {
 		_ = meta.SetHome(ref.SessionID, dir, "")
 	}
-	releaseParent()
-	releaseParent = nil
+	if releaseParent != nil {
+		releaseParent()
+		releaseParent = nil
+	}
 	if asJSON {
 		_ = json.NewEncoder(out).Encode(map[string]any{
 			"session": ref.SessionID,

@@ -4,6 +4,7 @@ import { submitLifecycle, lifecycleAction, lifecycleRequestError } from './sessi
 import { useI18n } from '../../i18n'
 import { Checkbox, Modal, Radio, Select, App as AntApp } from 'antd'
 import { closeSession, sessionActionError } from './session-actions'
+import { refreshSessionLists } from './native-session-list'
 import { sessionLabel } from './session-label'
 import { SessionClosePosition } from './SessionClosePosition'
 
@@ -37,9 +38,12 @@ export function CloseWorktreeModal({ info, onClose, onDone, checking = false, se
     try {
       if (pendingCreation) await lifecycleAction(pendingCreation, dismissPending ? 'dismiss' : 'cancel')
       else if (sessionConfirmation && !choices && !removeOption) await closeSession(info.name)
-      else await submitLifecycle('close', {
-        mode: choices ? mode : removeToo ? 'discard' : 'keep', path: st.path, snapshot: st.snapshot, sessionIdentity: st.sessionIdentity, ...(choices && mode === 'merge' ? { strategy } : {}),
-      }, info.name)
+      else {
+        await submitLifecycle('close', {
+          mode: choices ? mode : removeToo ? 'discard' : 'keep', path: st.path, snapshot: st.snapshot, sessionIdentity: st.sessionIdentity, ...(choices && mode === 'merge' ? { strategy } : {}),
+        }, info.name)
+        refreshSessionLists()
+      }
       message.success(t(dismissPending ? 'session.lifecycle.dismissed' : pendingCreation ? 'session.lifecycle.cancelling' : 'session.lifecycle.closeAccepted'))
       onClose(); onDone(info.name)
     } catch (e: any) {

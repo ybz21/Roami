@@ -57,7 +57,7 @@ func TermDriverDescriptor() sessiondriver.DriverDescriptor {
 // TermExecutorDescriptors is the single source of truth for all terminal-backed
 // CLI executor descriptors. Discovery never invokes providers or infers auth.
 func TermExecutorDescriptors() []sessiondriver.ExecutorDescriptor {
-	kinds := agent.Kinds()
+	kinds := agent.CLIKinds()
 	out := make([]sessiondriver.ExecutorDescriptor, 0, len(kinds))
 	for _, kind := range kinds {
 		_, err := agent.ResolveBinary(kind)

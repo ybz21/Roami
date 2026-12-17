@@ -4,12 +4,16 @@ const (
 	InitialPromptPositional = "positional"
 	InitialPromptFlag       = "flag"
 	InitialPromptDeferred   = "deferred"
+
+	DriverModeTerm = "term"
+	DriverModeAPI  = "api"
 )
 
 // Descriptor is the UI and discovery contract for a registered harness.
 type Descriptor struct {
 	Kind              string `json:"kind"`
 	DisplayName       string `json:"displayName"`
+	DriverMode        string `json:"driverMode,omitempty"`
 	PromptFlag        string `json:"promptFlag,omitempty"`
 	InitialPromptMode string `json:"initialPromptMode,omitempty"`
 	SetupCommand      string `json:"setupCommand,omitempty"`
@@ -43,7 +47,10 @@ func Describe(a Agent) Descriptor {
 			d.InitialPromptMode = mode
 		}
 	}
-	if d.InitialPromptMode == "" {
+	if d.DriverMode == "" {
+		d.DriverMode = DriverModeTerm
+	}
+	if d.DriverMode == DriverModeTerm && d.InitialPromptMode == "" {
 		d.InitialPromptMode = InitialPromptPositional
 		if d.PromptFlag != "" {
 			d.InitialPromptMode = InitialPromptFlag
@@ -55,12 +62,34 @@ func Describe(a Agent) Descriptor {
 	return d
 }
 
-func Descriptors() []Descriptor {
-	out := make([]Descriptor, 0)
+// IsAPI reports whether kind is a registered API-driven agent (non-terminal runtime).
+func IsAPI(kind string) bool {
+	a := Get(kind)
+	return a != nil && Describe(a).DriverMode == DriverModeAPI
+}
+
+// CLIKinds returns registered terminal-backed CLI agent kinds (excluding API-driven agents).
+func CLIKinds() []string {
+	var out []string
 	for _, kind := range Kinds() {
-		out = append(out, Describe(Get(kind)))
+		if !IsAPI(kind) {
+			out = append(out, kind)
+		}
 	}
 	return out
+}
+
+func Descriptors() []Descriptor {
+	var apiDescs, termDescs []Descriptor
+	for _, kind := range Kinds() {
+		d := Describe(Get(kind))
+		if d.DriverMode == DriverModeAPI {
+			apiDescs = append(apiDescs, d)
+		} else {
+			termDescs = append(termDescs, d)
+		}
+	}
+	return append(apiDescs, termDescs...)
 }
 
 func InstallPackage(kind string) (Package, bool) {

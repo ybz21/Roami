@@ -398,6 +398,7 @@ class AgentLoop:
                             "originMessageId": origin["id"] if origin else None,
                             "toolCallId": call["id"],
                             "workspace": turn.get("workspace"),
+                            "env": turn.get("env"),
                             "finalizing": finalizing,
                         }
                         value = (

@@ -10,7 +10,6 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { createPortal } from 'react-dom'
 import type { ReactNode } from 'react'
 import NativeSession from '../agent/native/NativeSession'
-import { nativeSessionId } from '../sessions/session-record'
 import { refreshSessionLists } from '../sessions/native-session-list'
 import { stopSession, sendSessionPrompt, sessionActionError } from '../sessions/session-actions'
 import ClaudeChat from '../chat/ClaudeChat'
@@ -47,7 +46,7 @@ import { useLayout } from '../../layout'
 import { savePreferences, saveWorkspace, usePreferences } from '../../preferences'
 import { PromptDialog } from '../prompt'
 import { readSessionScreen, useSessionScreen } from './session-screen'
-import { TabName, sessionDisplay, sessionLabel, useSessionLabel } from '../sessions/session-label'
+import { TabName, sessionDisplay, sessionLabel, sessionNativeId, useSessionLabel, useSessionLabelRevision } from '../sessions/session-label'
 import { sessionProject, useSessionProject } from '../sessions/session-project'
 import AdaptivePanel from '../shell/AdaptivePanel'
 import { useEdgeSwipe } from '../shell/edge-swipe'
@@ -58,7 +57,7 @@ import { tabCloseTargets, type TabCloseScope } from '../shell/tab-actions'
 import { Button, Dropdown, Input, Modal, Spin, Tooltip, App as AntApp } from 'antd'
 import { AgentLogo, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CopyIcon, PlusIcon, RoamiLogo, StopIcon, TabsIcon, TerminalIcon, PanelRightIcon } from '../../icons'
 import { useRegisteredAgents } from '../../agent-registry'
-import { agentName, withNativeAgent, type AgentKind } from '../../agent-kind'
+import { agentName, type AgentKind } from '../../agent-kind'
 import { useViewState, useWorkspaceStateStore } from '../../view-state'
 import { readPersisted, writePersisted } from '../../workspace-state'
 
@@ -221,10 +220,19 @@ export default function TerminalPane(props: {
     setSessionLayouts({})
     layoutPendingRef.current.clear()
   }
+  const labelRevision = useSessionLabelRevision()
+  const nativeIdOf = useCallback((name?: string | null): string | null => {
+    if (!name) return null
+    const known = sessionNativeId(name)
+    if (known) return known
+    const created = lifecycle.value.find(op => op.kind === 'create' && op.resourceId === name)
+    const uuid = created?.receipts.launch?.result?.agentUuid || created?.receipts.session?.result?.agentUuid
+    return typeof uuid === 'string' && uuid ? uuid : null
+  }, [lifecycle.value, labelRevision])
   const layoutMenuState = active ? sessionLayouts[active] ?? null : null
   const refreshLayoutMenuState = useCallback(async (sessionName?: string) => {
     const target = sessionName || active
-    if (!target || nativeSessionId(target) || preparingSession(target)) return
+    if (!target || nativeIdOf(target) || preparingSession(target)) return
     const reqKey = `${node || 'local'}:${target}`
     if (layoutPendingRef.current.has(reqKey)) return
     layoutPendingRef.current.add(reqKey)
@@ -243,13 +251,13 @@ export default function TerminalPane(props: {
     } finally {
       layoutPendingRef.current.delete(reqKey)
     }
-  }, [active, node, lifecycle.value])
+  }, [active, node, lifecycle.value, nativeIdOf])
 
   // Prefetch window layouts for all mounted session tabs so switching tabs never tears down
   // a fallback <Term> to remount <SplitTree><Term paneId={...} /></SplitTree>.
   useEffect(() => {
     for (const termName of terms) {
-      if (nativeSessionId(termName) || preparingSession(termName)) continue
+      if (nativeIdOf(termName) || preparingSession(termName)) continue
       if (!(termName in sessionLayouts)) void refreshLayoutMenuState(termName)
     }
     setSessionLayouts((prev) => {
@@ -259,12 +267,12 @@ export default function TerminalPane(props: {
       for (const k of keys) if (terms.includes(k)) next[k] = prev[k]
       return next
     })
-  }, [terms, node, lifecycle.value, sessionLayouts, refreshLayoutMenuState])
+  }, [terms, node, lifecycle.value, sessionLayouts, refreshLayoutMenuState, nativeIdOf])
 
   useEffect(() => {
-    if (!active || nativeSessionId(active) || preparingSession(active)) return
+    if (!active || nativeIdOf(active) || preparingSession(active)) return
     void refreshLayoutMenuState(active)
-  }, [active, node, refreshLayoutMenuState])
+  }, [active, node, refreshLayoutMenuState, nativeIdOf])
 
   const [recentMobileTerms, setRecentMobileTerms] = useState<string[]>(() => (active ? [active] : []))
   useEffect(() => {
@@ -328,7 +336,7 @@ export default function TerminalPane(props: {
     if (statusMap[name] === 'exited') return 'var(--text-dimmer)'
     if (activityMap?.[name]?.waiting) return 'var(--warn)'
     if (activityMap?.[name]?.running) return 'var(--ok)'
-    if (nativeSessionId(name) || statusMap[name] === 'connected' || agentKinds[name] || claudeMap[name]?.running || codexMap[name]?.running) return 'var(--text-dimmer)'
+    if (nativeIdOf(name) || statusMap[name] === 'connected' || agentKinds[name] || claudeMap[name]?.running || codexMap[name]?.running) return 'var(--text-dimmer)'
     return statusMap[name] === 'connecting' ? 'var(--warn)' : 'var(--danger)'
   }
   const dot = active ? dotOf(active) : 'var(--danger)'
@@ -349,7 +357,7 @@ export default function TerminalPane(props: {
     if (agent === 'pi') return agentKinds[name] === agent
     return chatProbes[agent][name]?.running ?? (isPhone && agentKinds[name] === agent)
   }
-  const chatAgentsFor = (name: string) => nativeSessionId(name) || preparingSession(name)
+  const chatAgentsFor = (name: string) => nativeIdOf(name) || preparingSession(name)
     ? [] : CHAT_AGENTS.filter(agent => canShowChat(name, agent))
   const selectedChat = (name: string, agents: ChatAgent[]) => {
     const view = sessionViews[name] ?? savedViews[name]
@@ -359,7 +367,7 @@ export default function TerminalPane(props: {
   }
   const activeChatAgents = active ? chatAgentsFor(active) : []
   const activeChat = active ? selectedChat(active, activeChatAgents) : undefined
-  const inChat = !!active && !!(nativeSessionId(active) || activeChat)
+  const inChat = !!active && !!(nativeIdOf(active) || activeChat)
   const activeChatViews = active ? activeChatAgents.map(agent => ({
     agent,
     chat: activeChat === agent,
@@ -579,7 +587,7 @@ export default function TerminalPane(props: {
     const src = readDrag(e.dataTransfer)
     const v = canDrop(src, {
       id: target, node: currentNodeId() || '',
-      hasAgent: !!(nativeSessionId(target) || agentKinds[target] || claudeMap[target]?.running || codexMap[target]?.running),
+      hasAgent: !!(nativeIdOf(target) || agentKinds[target] || claudeMap[target]?.running || codexMap[target]?.running),
     })
     if (!src) return
     if (!v.ok) {
@@ -688,7 +696,7 @@ export default function TerminalPane(props: {
     if (knownDirectory) { setCwd(knownDirectory); return }
     setCwd('')
     const controller = new AbortController()
-    const nativeId = nativeSessionId(visibleSession)
+    const nativeId = nativeIdOf(visibleSession)
     api('GET', nativeId ? `/agent/native-sessions/${encodeURIComponent(nativeId)}` : `/sessions/${encodeURIComponent(visibleSession)}/cwd`, undefined, { signal: controller.signal })
       .then(r => { if (!controller.signal.aborted) setCwd(r.data?.directory || r.data?.dir || '') }).catch(() => {})
     return () => controller.abort()
@@ -837,7 +845,7 @@ export default function TerminalPane(props: {
   )
   // 标签内的会话标记：官方品牌标，跟状态点同一行且同一光学尺寸（颜色由标自己带，见 AgentLogo）
   const agentMarks = (name: string, fallback = <TerminalIcon size={13} />) => {
-    const kind = nativeSessionId(name) ? 'native' : agentKinds[name] || (claudeMap[name]?.running ? 'claude' : codexMap[name]?.running ? 'codex' : undefined)
+    const kind = nativeIdOf(name) ? 'native' : agentKinds[name] || (claudeMap[name]?.running ? 'claude' : codexMap[name]?.running ? 'codex' : undefined)
     return kind ? <span title={agentName(kind)} style={{ display: 'inline-flex' }}><AgentLogo kind={kind} /></span> : fallback
   }
   const fileName = (path: string) => path.split('/').pop() || path
@@ -873,7 +881,7 @@ export default function TerminalPane(props: {
         <button type="button" className="tt-tab-page-open" aria-current={curFile ? undefined : 'page'}
           onClick={() => setActive(contentSession)}>
           {agentMarks(contentSession, <RoamiLogo />)}
-          {t(nativeSessionId(contentSession) || agentKinds[contentSession] || claudeMap[contentSession]?.running || codexMap[contentSession]?.running || openCodeMap[contentSession]?.running
+          {t(nativeIdOf(contentSession) || agentKinds[contentSession] || claudeMap[contentSession]?.running || codexMap[contentSession]?.running || openCodeMap[contentSession]?.running
             ? 'tabs.conversation' : 'tabs.session')}
         </button>
       </span>
@@ -1028,7 +1036,7 @@ export default function TerminalPane(props: {
             ...(tabs.length ? [{ type: 'group' as const, key: 'g-term', label: t('tabs.allSessions'),
               children: tabs.map((n) => ({
                 key: 'term:' + n,
-                icon: nativeSessionId(n) ? <AgentLogo kind="native" size={13} /> : agentKinds[n] ? <AgentLogo kind={agentKinds[n]} size={13} /> : claudeMap[n]?.running ? <AgentLogo kind="claude" size={13} /> : codexMap[n]?.running ? <AgentLogo kind="codex" size={13} /> : <TerminalIcon size={13} />,
+                icon: nativeIdOf(n) ? <AgentLogo kind="native" size={13} /> : agentKinds[n] ? <AgentLogo kind={agentKinds[n]} size={13} /> : claudeMap[n]?.running ? <AgentLogo kind="claude" size={13} /> : codexMap[n]?.running ? <AgentLogo kind="codex" size={13} /> : <TerminalIcon size={13} />,
                 label: <span className="tt-tabmenu-row"><span className="nm">{sessionDisplay(n) || n}</span>
                   <button type="button" className="tt-x" aria-label={t('common.close')} title={t('common.close')} onClick={(e) => { e.stopPropagation(); closeTerm(n) }}>{TI.close}</button></span>,
                 onClick: () => setActive(n),
@@ -1055,7 +1063,7 @@ export default function TerminalPane(props: {
               type: 'group' as const, label: onNew.taskLabel ? t('tabs.newInTask', { task: onNew.taskLabel }) : t('tabs.newHere'),
               children: [
                 { key: 'terminal', icon: <TerminalIcon size={14} />, label: t('tabs.newTerminal'), onClick: onNew.terminal },
-                ...withNativeAgent(registeredAgents).map(agent => ({ key: agent.kind, icon: <AgentLogo kind={agent.kind} size={14} />, label: agent.interactive ? agent.displayName : t('capabilities.agents.taskOnly', { name: agent.displayName }), disabled: !agent.interactive, onClick: () => onNew.agent(agent.kind) })),
+                ...registeredAgents.map(agent => ({ key: agent.kind, icon: <AgentLogo kind={agent.kind} size={14} />, label: agent.interactive ? agent.displayName : t('capabilities.agents.taskOnly', { name: agent.displayName }), disabled: !agent.interactive, onClick: () => onNew.agent(agent.kind) })),
               ],
             }] }}>
               <button type="button" className="tt-tbtn" title={t('tabs.new')}>
@@ -1108,7 +1116,7 @@ export default function TerminalPane(props: {
             desc={t(chat ? 'chat.switchToTerminal' : 'chat.switchToRendered', { name: agentName(agent) })}
             onClick={() => { setMoreSheet(false); toggle() }} />
         ))}
-        {active && !nativeSessionId(active) && <SheetRow icon={TI.terminal} title={t('session.process.title')} onClick={() => { setMoreSheet(false); setProcessSession(active) }} />}
+        {active && !nativeIdOf(active) && <SheetRow icon={TI.terminal} title={t('session.process.title')} onClick={() => { setMoreSheet(false); setProcessSession(active) }} />}
         <SheetRow icon={TI.rename} title={t('session.rename')} onClick={() => { setMoreSheet(false); active && setRenameSession(active) }} />
         <SheetRow icon={TI.newTab} title={t('terminal.newTab')}
           onClick={() => { setMoreSheet(false); active && window.open(`/#/term/${encodeURIComponent(active)}`, '_blank') }} />
@@ -1118,7 +1126,7 @@ export default function TerminalPane(props: {
         {/* 「中断」得在这儿常驻：带 ^C 的快捷键条只在打字时才升起来，而 agent 跑飞了要停它的
             那一刻，手根本不在输入框上。danger 是给这一下的分量做的记号。 */}
         <SheetRow icon={<StopIcon size={20} />} danger title={t('terminal.interrupt')} desc={t('terminal.interruptDesc')}
-          onClick={() => { setMoreSheet(false); void (active && nativeSessionId(active) ? stopSession(active).catch((error: Error) => message.error(sessionActionError(error, t))) : interruptActive()) }} />
+          onClick={() => { setMoreSheet(false); void (active && nativeIdOf(active) ? stopSession(active).catch((error: Error) => message.error(sessionActionError(error, t))) : interruptActive()) }} />
         <SheetSection>{t('mobile.groupPanels')}</SheetSection>
         <SheetRow icon={TI.folder} title={t('chat.files')} onClick={() => { setMoreSheet(false); toggleFiles() }} />
         <SheetRow icon={TI.git} title={t('git.title')} onClick={() => { setMoreSheet(false); toggleGit() }} />
@@ -1166,7 +1174,7 @@ export default function TerminalPane(props: {
   ) : null
 
   // 工具条分三段：左=会话身份与动作，中=面板开关，右（分段组）=只读的画面控制
-  const activeNative = !!(active && nativeSessionId(active))
+  const activeNative = !!(active && nativeIdOf(active))
   const connLabel = activeNative
     ? (activeNeedsInput ? t('session.waiting') : active && activityMap?.[active]?.running ? t('mobile.st.running') : t('terminal.status.connected'))
     : st === 'exited' ? t('terminal.status.exited') : activeNeedsInput ? t('session.waiting') : st === 'connected' ? t('terminal.status.connected') : st === 'connecting' ? t('terminal.status.connecting') : t('terminal.status.disconnected')
@@ -1296,7 +1304,8 @@ export default function TerminalPane(props: {
           const renderedChat = termName === active ? activeChat : selectedChat(termName, chatAgentsFor(termName))
           const hasLayoutEntry = termName in sessionLayouts
           const layoutEntry = sessionLayouts[termName]
-          const padding = nativeSessionId(termName) || !hasLayoutEntry || layoutEntry?.backend === 'native' ? 0 : 6
+          const termNativeId = nativeIdOf(termName)
+          const padding = termNativeId || !hasLayoutEntry || layoutEntry?.backend === 'native' ? 0 : 6
           const isVisibleTab = termName === active && !curFile
           // 非当前终端不能用 display:none：xterm 会暂停渲染且容器尺寸归零，切换或关闭当前标签时
           // 下一张 WebGL 画布要经过“重新量尺寸 → 清画布 → 重画”，中间会露出 1~2 帧黑屏。
@@ -1336,9 +1345,9 @@ export default function TerminalPane(props: {
                 <Button icon={<ChevronDown />} aria-label={t('prompt.down')} onClick={() => termRefs.current[termName]?.send('\x1b[B', true)} />
                 <Button onClick={() => termRefs.current[termName]?.send('\r', true)}>{t('mobile.dpadEnter')}</Button>
               </div>}
-            </div> : preparingSession(termName) ? <PendingSessionLifecycle name={termName} onOpen={onOpenSession} /> : nativeSessionId(termName) ? (
+            </div> : preparingSession(termName) ? <PendingSessionLifecycle name={termName} onOpen={onOpenSession} /> : termNativeId ? (
               <PageActivityProvider active={termName === visibleSession}>
-                <NativeSession embedded id={nativeSessionId(termName)!} node={node} projects={[]} onChanged={refreshSessionLists} onSession={onOpenSession} onOpenFile={openFileFromChat} onOpenGit={openGitFromChat} />
+                <NativeSession embedded id={termNativeId} sessionName={termName} node={node} projects={[]} onChanged={refreshSessionLists} onSession={onOpenSession} onOpenFile={openFileFromChat} onOpenGit={openGitFromChat} />
               </PageActivityProvider>
             ) : <NativeSplitWorkspace
               ref={(h) => { termRefs.current[termName] = h; splitRefs.current[termName] = h }}
@@ -1387,7 +1396,7 @@ export default function TerminalPane(props: {
               <AntigravityChat key={JSON.stringify([node, antigravityChat![termName]])} name={termName} identity={antigravityChat![termName]} sessionIdentity={activityMap?.[termName]?.identity} onOpenFile={openFileFromChat} onOpenGit={openGitFromChat} active={termName === visibleSession} />
             </div>}
             {/* 悬浮话筒只留给手机：桌面的在工具条上（重命名旁边） */}
-            {!prompt && !nativeSessionId(termName) && showVoice && isPhone && !renderedChat && (
+            {!prompt && !termNativeId && showVoice && isPhone && !renderedChat && (
               <VoiceInput accent="var(--accent)" onResult={(text) => { api('POST', `/sessions/${encodeURIComponent(termName)}/type`, { text }).catch((e: any) => message.error(e.message)) }} />
             )}
             </div>

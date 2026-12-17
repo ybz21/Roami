@@ -230,7 +230,8 @@ func (a *Handler) Keys(c *gin.Context) {
 
 // SessionCwd returns the active pane directory for the file sidebar.
 func (a *Handler) SessionCwd(c *gin.Context) {
-	st, _ := a.NativeSession(c.Request.Context(), a.SessionTarget(c))
+	name := a.SessionTarget(c)
+	st, _ := a.NativeSession(c.Request.Context(), name)
 	c.JSON(http.StatusOK, gin.H{"data": gin.H{"dir": st.Cwd}})
 }
 

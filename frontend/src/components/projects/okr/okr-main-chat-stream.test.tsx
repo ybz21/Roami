@@ -24,6 +24,7 @@ beforeEach(() => {
   state.phone = false; clearAgentDataCache(); localStorage.clear(); state.streams.clear(); state.snapshots.clear(); state.api.mockReset()
   for (const cid of ['home', 'project-main']) state.snapshots.set(cid, snapshot(cid))
   state.api.mockImplementation(async (method, path, body) => {
+    if (path === '/agent/registry') return { agents: [{ kind: 'native', displayName: 'Roami', driverMode: 'api', command: '', interactive: true, managed: true, models: true, canInstall: false }] }
     if (path === '/agent/status') return { data: { projectOkrMain: true, okrMessageContext: true } }
     if (path === '/agent/conversations') return { data: { id: 'project-main' } }
     if (method === 'POST' && path.endsWith('/messages') && body.text === '/tasks') return { data: { kind: 'ui_action', action: 'tasks' } }

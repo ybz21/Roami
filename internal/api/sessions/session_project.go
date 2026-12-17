@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/ybz21/Roami/internal/application"
+	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 )
 
 func (a *Handler) resolveSessionProjectID(explicitID, dir, repoRoot string) string {
@@ -91,6 +92,20 @@ func (a *Handler) enrichSessionLedgerJSON(raw []byte) []byte {
 			if curBy, _ := item["created_by"].(string); curBy == "" && row.CreatedBy != "" {
 				item["created_by"] = row.CreatedBy
 				changed = true
+			}
+			if curAgent, _ := item["agent"].(string); curAgent == "" && row.AgentKind != "" {
+				item["agent"] = row.AgentKind
+				changed = true
+			}
+			if row.Backend == string(sessionbackend.BackendAgentAPI) {
+				if curBackend, _ := item["backend"].(string); curBackend != row.Backend {
+					item["backend"] = row.Backend
+					changed = true
+				}
+				if curNative, _ := item["nativeSessionId"].(string); curNative == "" && row.AgentUUID != "" {
+					item["nativeSessionId"] = row.AgentUUID
+					changed = true
+				}
 			}
 			dir, _ := item["dir"].(string)
 			if dir == "" && row.Home != "" {

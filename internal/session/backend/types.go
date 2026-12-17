@@ -26,7 +26,8 @@ var (
 type BackendKind string
 
 const (
-	BackendNative BackendKind = "native"
+	BackendNative   BackendKind = "native"
+	BackendAgentAPI BackendKind = "agent-native"
 )
 
 type LifecycleStatus string
@@ -58,20 +59,24 @@ type CreateSpec struct {
 	Rows               uint16   `json:"rows,omitempty"`
 	LoginShell         bool     `json:"loginShell,omitempty"`
 	ExpectedGeneration int64    `json:"expectedGeneration,omitempty"`
+	Task               string   `json:"task,omitempty"`
+	StartupPrompt      string   `json:"startupPrompt,omitempty"`
 }
 
 // SessionRef identifies a newly created or resolved session.
 type SessionRef struct {
-	SessionID      string      `json:"sessionId"`
-	Label          string      `json:"label,omitempty"`
-	Backend        BackendKind `json:"backend"`
-	HostInstanceID string      `json:"hostInstanceId,omitempty"`
-	WindowID       string      `json:"windowId,omitempty"`
-	PaneID         string      `json:"paneId,omitempty"`
-	RunGeneration  int64       `json:"runGeneration,omitempty"`
-	PID            int         `json:"pid,omitempty"`
-	ProcessID      string      `json:"processIdentity,omitempty"`
-	Reused         bool        `json:"reused,omitempty"`
+	SessionID        string      `json:"sessionId"`
+	Label            string      `json:"label,omitempty"`
+	Backend          BackendKind `json:"backend"`
+	HostInstanceID   string      `json:"hostInstanceId,omitempty"`
+	WindowID         string      `json:"windowId,omitempty"`
+	PaneID           string      `json:"paneId,omitempty"`
+	RunGeneration    int64       `json:"runGeneration,omitempty"`
+	PID              int         `json:"pid,omitempty"`
+	ProcessID        string      `json:"processIdentity,omitempty"`
+	Reused           bool        `json:"reused,omitempty"`
+	AgentSessionUUID string      `json:"agentSessionUuid,omitempty"`
+	TaskID           string      `json:"taskId,omitempty"`
 }
 
 type PaneProcess struct {
@@ -82,41 +87,49 @@ type PaneProcess struct {
 
 // SessionState distinguishes confirmed liveness, confirmed exit, and uncertain observation.
 type SessionState struct {
-	SessionID      string          `json:"sessionId"`
-	Label          string          `json:"label,omitempty"`
-	Backend        BackendKind     `json:"backend"`
-	HostInstanceID string          `json:"hostInstanceId,omitempty"`
-	Status         LifecycleStatus `json:"status"`
-	ExitCode       *int            `json:"exitCode,omitempty"`
-	Signal         string          `json:"signal,omitempty"`
-	Reason         string          `json:"reason,omitempty"`
-	ActiveWindowID string          `json:"activeWindowId,omitempty"`
-	ActivePaneID   string          `json:"activePaneId,omitempty"`
-	PaneProcesses  []PaneProcess   `json:"paneProcesses,omitempty"`
-	Windows        []Window        `json:"windows,omitempty"`
-	PID            int             `json:"pid,omitempty"`
-	ProcessID      string          `json:"processIdentity,omitempty"`
-	Cwd            string          `json:"cwd,omitempty"`
-	HomeDir        string          `json:"homeDir,omitempty"`
-	CreatedAt      time.Time       `json:"createdAt,omitempty"`
-	LastActivityAt time.Time       `json:"lastActivityAt,omitempty"`
-	Attached       int             `json:"attached,omitempty"`
+	SessionID        string          `json:"sessionId"`
+	Label            string          `json:"label,omitempty"`
+	Backend          BackendKind     `json:"backend"`
+	HostInstanceID   string          `json:"hostInstanceId,omitempty"`
+	Status           LifecycleStatus `json:"status"`
+	ExitCode         *int            `json:"exitCode,omitempty"`
+	Signal           string          `json:"signal,omitempty"`
+	Reason           string          `json:"reason,omitempty"`
+	ActiveWindowID   string          `json:"activeWindowId,omitempty"`
+	ActivePaneID     string          `json:"activePaneId,omitempty"`
+	PaneProcesses    []PaneProcess   `json:"paneProcesses,omitempty"`
+	Windows          []Window        `json:"windows,omitempty"`
+	PID              int             `json:"pid,omitempty"`
+	ProcessID        string          `json:"processIdentity,omitempty"`
+	Cwd              string          `json:"cwd,omitempty"`
+	HomeDir          string          `json:"homeDir,omitempty"`
+	CreatedAt        time.Time       `json:"createdAt,omitempty"`
+	LastActivityAt   time.Time       `json:"lastActivityAt,omitempty"`
+	Attached         int             `json:"attached,omitempty"`
+	AgentKind        string          `json:"agentKind,omitempty"`
+	AgentSessionUUID string          `json:"agentSessionUuid,omitempty"`
+	Running          bool            `json:"running,omitempty"`
+	Waiting          bool            `json:"waiting,omitempty"`
 }
 
 // SessionSummary is the lightweight listing projection returned by List.
 type SessionSummary struct {
-	ID             string          `json:"id"`
-	Label          string          `json:"label,omitempty"`
-	Backend        BackendKind     `json:"backend"`
-	HostInstanceID string          `json:"hostInstanceId,omitempty"`
-	Status         LifecycleStatus `json:"status"`
-	Windows        int             `json:"windows"`
-	CreatedAt      time.Time       `json:"createdAt"`
-	LastActivityAt time.Time       `json:"lastActivityAt"`
-	Attached       int             `json:"attached"`
-	Dir            string          `json:"dir,omitempty"`
-	HomeDir        string          `json:"homeDir,omitempty"`
-	PID            int             `json:"pid,omitempty"`
+	ID               string          `json:"id"`
+	Label            string          `json:"label,omitempty"`
+	Backend          BackendKind     `json:"backend"`
+	HostInstanceID   string          `json:"hostInstanceId,omitempty"`
+	Status           LifecycleStatus `json:"status"`
+	Windows          int             `json:"windows"`
+	CreatedAt        time.Time       `json:"createdAt"`
+	LastActivityAt   time.Time       `json:"lastActivityAt"`
+	Attached         int             `json:"attached"`
+	Dir              string          `json:"dir,omitempty"`
+	HomeDir          string          `json:"homeDir,omitempty"`
+	PID              int             `json:"pid,omitempty"`
+	AgentKind        string          `json:"agentKind,omitempty"`
+	AgentSessionUUID string          `json:"agentSessionUuid,omitempty"`
+	Running          bool            `json:"running,omitempty"`
+	Waiting          bool            `json:"waiting,omitempty"`
 }
 
 // TerminalMode captures authoritative VT state maintained by the host.

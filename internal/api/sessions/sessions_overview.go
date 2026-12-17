@@ -11,12 +11,12 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/ybz21/Roami/internal/api/conversations"
 
 	// GET /sessions/overview：手机会话页的一条接口（24 稿 §5）。桌面树的原料要三条接口拼，手机上
 	// worktree 那条又被省了，结果全成散会话。这里把会话 + 归属（项目 / worktree / 分支）+ 探测循环
 	// 5s 一轮攒下的活状态（agent / 等你 / 最近一句）一次给全。
 
+	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 	sessionreview "github.com/ybz21/Roami/internal/session/review"
 )
 
@@ -75,26 +75,27 @@ func (l *LiveState) prune(alive map[string]string) {
 }
 
 type overviewItem struct {
-	Identity     string                `json:"identity,omitempty"`
-	Name         string                `json:"name"`
-	Label        string                `json:"label"`
-	Parent       string                `json:"parent,omitempty"`
-	CreatedBy    string                `json:"createdBy,omitempty"`
-	Cwd          string                `json:"cwd,omitempty"`
-	LastActivity int64                 `json:"lastActivity"`
-	Dormant      bool                  `json:"dormant"`
-	ProjectKey   string                `json:"projectKey,omitempty"`
-	Project      string                `json:"project,omitempty"`
-	ProjectDir   string                `json:"projectDir,omitempty"`
-	Worktree     string                `json:"worktree,omitempty"`
-	Branch       string                `json:"branch,omitempty"`
-	Agent        string                `json:"agent,omitempty"`
-	Running      bool                  `json:"running"`
-	Waiting      bool                  `json:"waiting"`
-	Tail         string                `json:"tail,omitempty"`
-	YesNo        bool                  `json:"yesNo,omitempty"`
-	Mem          *MemoryState          `json:"mem,omitempty"`
-	Review       *sessionreview.Status `json:"review,omitempty"`
+	Identity        string                `json:"identity,omitempty"`
+	Name            string                `json:"name"`
+	Label           string                `json:"label"`
+	Parent          string                `json:"parent,omitempty"`
+	CreatedBy       string                `json:"createdBy,omitempty"`
+	Cwd             string                `json:"cwd,omitempty"`
+	LastActivity    int64                 `json:"lastActivity"`
+	Dormant         bool                  `json:"dormant"`
+	ProjectKey      string                `json:"projectKey,omitempty"`
+	Project         string                `json:"project,omitempty"`
+	ProjectDir      string                `json:"projectDir,omitempty"`
+	Worktree        string                `json:"worktree,omitempty"`
+	Branch          string                `json:"branch,omitempty"`
+	Agent           string                `json:"agent,omitempty"`
+	NativeSessionID string                `json:"nativeSessionId,omitempty"`
+	Running         bool                  `json:"running"`
+	Waiting         bool                  `json:"waiting"`
+	Tail            string                `json:"tail,omitempty"`
+	YesNo           bool                  `json:"yesNo,omitempty"`
+	Mem             *MemoryState          `json:"mem,omitempty"`
+	Review          *sessionreview.Status `json:"review,omitempty"`
 }
 
 func (a *Handler) SessionsOverview(c *gin.Context) {
@@ -107,9 +108,9 @@ func (a *Handler) SessionsOverview(c *gin.Context) {
 	mergedRaw := a.enrichSessionLedgerJSON(MergeNativeSessionRows([]byte(out), nativeRows))
 	var list []RosterItem
 	_ = json.Unmarshal(mergedRaw, &list)
-	nativeByID := map[string]string{}
+	summaryByID := make(map[string]sessionbackend.SessionSummary, len(nativeRows))
 	for _, ns := range nativeRows {
-		nativeByID[ns.ID] = conversations.NativeIdentity(ns.HostInstanceID, ns.ID)
+		summaryByID[ns.ID] = ns
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 8*time.Second)
 	defer cancel()
@@ -140,10 +141,10 @@ func (a *Handler) SessionsOverview(c *gin.Context) {
 		if strings.HasPrefix(s.Name, "_ttmux-") {
 			continue
 		}
-		it := overviewItem{Name: s.Name, Label: s.Label, Parent: s.Parent, CreatedBy: s.CreatedBy, Cwd: s.Dir, LastActivity: a.Live.SessionActivity(s), Dormant: s.State == "dormant"}
+		it := overviewItem{Name: s.Name, Label: s.Label, Parent: s.Parent, CreatedBy: s.CreatedBy, Cwd: s.Dir, LastActivity: a.Live.SessionActivity(s), Dormant: s.State == "dormant", Agent: s.Agent, NativeSessionID: s.NativeSessionID}
 		it.Identity = s.identity()
-		if nid, ok := nativeByID[s.Name]; ok {
-			it.Identity = nid
+		if sum, ok := summaryByID[s.Name]; ok {
+			it.Identity = sessionSummaryIdentity(sum)
 		}
 		it.Mem = s.Mem
 		if review, ok := reviews[s.Name]; ok {
@@ -187,7 +188,9 @@ func (a *Handler) SessionsOverview(c *gin.Context) {
 				}
 			}
 		}
-		if snap, ok := a.Live.get(s.Name); ok {
+		if sum, ok := summaryByID[s.Name]; ok && sum.AgentKind != "" {
+			it.Agent, it.Running, it.Waiting = sum.AgentKind, sum.Running, sum.Waiting
+		} else if snap, ok := a.Live.get(s.Name); ok {
 			it.Agent, it.Waiting, it.Tail = snap.Agent, snap.Waiting, snap.Tail
 			it.YesNo = snap.Waiting && snap.YesNo
 			it.Running = snap.running()

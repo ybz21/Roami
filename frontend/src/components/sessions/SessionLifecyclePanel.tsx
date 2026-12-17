@@ -11,7 +11,8 @@ import { sendSessionPrompt } from './session-actions'
 import { blockingLifecycle, lifecycleAction, lifecycleEnded, lifecycleHandedOff, lifecycleInitialTask, lifecycleRequestError, lifecycleStartupPrompt, useSessionLifecycle, type LifecycleAction, type LifecycleOperation } from './session-lifecycle'
 import './session-lifecycle.css'
 import { useNativeSessionList } from './native-session-list'
-import { nativeSessionId, nativeSessionName } from './session-record'
+import { nativeSessionName } from './session-record'
+import { useSessionNativeId } from './session-label'
 import { taskNameFromPrompt } from './task-name'
 import { nodeApi } from '../cluster/node-url'
 
@@ -193,11 +194,12 @@ export function SessionLifecycleInbox({ onOpen, compact = false }: { onOpen: (na
   const { t, locale } = useI18n()
   const operations = useSessionLifecycle()
   const native = useNativeSessionList(true, true)
-  const nativeClosures = native.value.filter(record => record.lifecycle !== 'closed' && !!record.closureError)
   const [open, setOpen] = useState(false)
   const [selected, setSelected] = useState<string | null>(null)
   const op = operations.value.find(o => o.operationId === selected && (o.kind === 'create' || o.state === 'attention'))
   const active = operations.value.filter(o => !lifecycleEnded(o) && (o.kind === 'create' || o.state === 'attention'))
+  const activeResources = new Set(active.map(o => o.resourceId))
+  const nativeClosures = native.value.filter(record => record.lifecycle !== 'closed' && !!record.closureError && !activeResources.has(nativeSessionName(record.nativeSessionId)))
   const recent = operations.value.filter(o => o.kind === 'create' && o.state === 'succeeded' && lifecycleInitialTask(o))
   const pendingCount = active.length + nativeClosures.length
   const show = () => { if (!phone) revealInspector(); setOpen(true) }
@@ -255,7 +257,7 @@ function LifecycleDraftPanel({ op, open, onClose }: { op: LifecycleOperation; op
 }
 
 export function SessionInitialTaskBanner({ name }: { name: string }) {
-  const native = nativeSessionId(name)
+  const native = useSessionNativeId(name)
   const { value } = useSessionLifecycle(!native)
   const op = !native ? value.find(item => item.resourceId === name && lifecycleHandedOff(item)) : undefined
   const task = lifecycleInitialTask(op)

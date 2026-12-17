@@ -10,6 +10,7 @@ import { useSyncExternalStore } from 'react'
 import { agentName } from '../../agent-kind'
 import { currentLocale, subscribeLocale, translate } from '../../i18n/locale-store'
 import { useSessionProject } from './session-project'
+import { nativeSessionId } from './session-record'
 
 const SYSTEM_SESSION_TITLES = new Set([
   'swarm.session.restore',
@@ -28,6 +29,7 @@ export type SessionLabelMeta = {
   createdBy?: string
   agent?: string
   name?: string
+  nativeSessionId?: string
 }
 
 let labels: Record<string, string> = {}
@@ -96,14 +98,14 @@ export function setSessionLabels(next: Record<string, string>, nextMeta?: Record
   const labelsSame = keys.length === Object.keys(labels).length && keys.every((k) => labels[k] === next[k])
   const metaKeys = nextMeta ? Object.keys(nextMeta) : []
   const metaSame = !nextMeta
-    ? Object.keys(metaByName).length === 0
+    ? true
     : metaKeys.length === Object.keys(metaByName).length && metaKeys.every((k) => {
       const a = metaByName[k], b = nextMeta[k]
-      return a?.createdBy === b?.createdBy && a?.agent === b?.agent && a?.name === b?.name
+      return a?.createdBy === b?.createdBy && a?.agent === b?.agent && a?.name === b?.name && a?.nativeSessionId === b?.nativeSessionId
     })
   if (labelsSame && metaSame) return
   labels = next
-  metaByName = nextMeta || {}
+  if (nextMeta) metaByName = nextMeta
   emit()
 }
 
@@ -143,6 +145,16 @@ function subscribe(fn: () => void) {
     listeners.delete(fn)
     unsubscribeLocale()
   }
+}
+
+/** 解析外部会话绑定的内置智能体运行时 ID（仅用于视图装饰边界）。 */
+export function sessionNativeId(name?: string | null): string | null {
+  if (!name) return null
+  return nativeSessionId(name) || metaByName[name]?.nativeSessionId || null
+}
+
+export function useSessionNativeId(name?: string | null): string | null {
+  return useSyncExternalStore(subscribe, () => sessionNativeId(name), () => sessionNativeId(name))
 }
 
 export function useSessionLabel(name?: string | null): string {

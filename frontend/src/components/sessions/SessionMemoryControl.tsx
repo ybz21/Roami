@@ -4,15 +4,16 @@ import { api } from '../../api'
 import { useI18n } from '../../i18n'
 import { useSessionOverview } from '../../session-overview'
 import { useCurrentNodeId } from '../cluster/node-url'
-import { nativeSessionId } from './session-record'
+import { useSessionNativeId } from './session-label'
 import { refreshSessionLists } from './native-session-list'
 import { humanBytes, memNoteworthy, memPercent, type SessionMem } from './session-memory'
 import './session-memory-control.css'
 
 export function SessionPauseButton({ name, mem, onChanged }: { name: string; mem?: SessionMem; onChanged?: () => void }) {
   const { t } = useI18n(), { message } = AntApp.useApp()
+  const nativeId = useSessionNativeId(name)
   const [busy, setBusy] = useState(false)
-  if (nativeSessionId(name)) return null
+  if (nativeId) return null
   const act = async () => {
     setBusy(true)
     try {
@@ -29,7 +30,8 @@ export function SessionPauseButton({ name, mem, onChanged }: { name: string; mem
 
 export function SessionMemoryBanner({ name }: { name: string }) {
   const { t } = useI18n()
-  const overview = useSessionOverview(!nativeSessionId(name))
+  const nativeId = useSessionNativeId(name)
+  const overview = useSessionOverview(!nativeId)
   const session = overview.value.find(s => s.name === name)
   const mem = session?.mem
   if (!memNoteworthy(mem)) return null

@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react'
 import { App as AntApp } from 'antd'
 import { api } from '../../api'
 import { closeSession, sessionActionError } from './session-actions'
-import { nativeSessionId } from './session-record'
 import { useI18n } from '../../i18n'
 import { CloseWorktreeModal } from './CloseWorktreeModal'
 
@@ -27,21 +26,19 @@ export function useSessionCloser(closeTerm: (n: string) => void, afterClose?: ()
     if (checking.current) return
     setClosing(null)
     let st: any = null
-    if (!nativeSessionId(n)) {
-      const request = new AbortController()
-      checking.current = request
-      setCheckingName(n)
-      try {
-        st = (await api('GET', `/sessions/${encodeURIComponent(n)}/worktree-status`, undefined, { signal: request.signal }))?.data
-        if (checking.current !== request) return
-      } catch {
-        if (checking.current === request) message.error(t('session.closeCheckFailed'))
-        return
-      } finally {
-        if (checking.current === request) {
-          checking.current = null
-          setCheckingName(null)
-        }
+    const request = new AbortController()
+    checking.current = request
+    setCheckingName(n)
+    try {
+      st = (await api('GET', `/sessions/${encodeURIComponent(n)}/worktree-status`, undefined, { signal: request.signal }))?.data
+      if (checking.current !== request) return
+    } catch {
+      if (checking.current === request) message.error(t('session.closeCheckFailed'))
+      return
+    } finally {
+      if (checking.current === request) {
+        checking.current = null
+        setCheckingName(null)
       }
     }
     setClosing({ name: n, st })

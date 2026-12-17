@@ -18,6 +18,7 @@ import (
 	"github.com/ybz21/Roami/internal/api/respond"
 	"github.com/ybz21/Roami/internal/api/sessions"
 	"github.com/ybz21/Roami/internal/project"
+	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 	"github.com/ybz21/Roami/internal/worktree"
 )
 
@@ -238,6 +239,10 @@ func (a *Handler) readProjects(ctx context.Context, sessionProject string, gener
 	}
 
 	agentRunning, _ := conversations.AgentProcesses(a.Sessions.NativeAgentPanes(ctx, nativeRows), false, nil)
+	summaryByID := make(map[string]sessionbackend.SessionSummary, len(nativeRows))
+	for _, row := range nativeRows {
+		summaryByID[row.ID] = row
+	}
 
 	addSession := func(p *projectSummary, top *[]projectSession, name, label string, attached bool, last int64, branch string, linked, dormant bool) {
 		claimed[name] = true
@@ -255,6 +260,10 @@ func (a *Handler) readProjects(ctx context.Context, sessionProject string, gener
 			ps.Running = a.Sessions.SessionRunning(name, ps.Agent, screen, ps.Waiting)
 			if ps.Waiting {
 				ps.Tail = sessions.SessionTail(screen, 120) // 摘要只有待输入卡用得上，不待输入就不占返回体积
+			}
+		} else if !dormant {
+			if sum, ok := summaryByID[name]; ok && sum.AgentKind != "" {
+				ps.Agent, ps.Running, ps.Waiting = sum.AgentKind, sum.Running, sum.Waiting
 			}
 		}
 		if ps.Mem != nil && ps.Mem.Paused {

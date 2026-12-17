@@ -242,6 +242,29 @@ identity, bypass deduplication or serve as an execution receipt. A framework cha
 solve a cross-project contract or a guarantee that the host must enforce. See the
 [OKR responsibility boundary](docs/design/20261104-okr-studio-project-ownership/responsibility-boundary.md).
 
+## Agent Runtime Boundary and External Session Unification
+
+Treat the built-in Roami agent (`agent-runtime`) the same way as external agents such as Claude
+Code and Codex: **an agent is a pure execution runtime, never a session-management owner**.
+
+- **Agents stay pure runtimes**: An agent runtime accepts only execution inputs — working
+  directory, prompt/instructions, model selection, and optional host-supplied environment
+  variables. Never push Roami host metadata (`sessionId`, `projectId`, `branch`,
+  `parentSessionId`, worktree state, or review pairing) into `agent-runtime`, and never hardcode
+  Roami session prefixes or lookup tables inside agent loops or tools.
+- **External host owns all session state**: Roami's Go host (`sessmeta` / `sessions` ledger,
+  `internal/worktree`, `session-lifecycle`, `session-review`) is the single source of truth for
+  session ID, label, project attribution, parent-child lineage, live git branch/worktree status,
+  review pairing, and close/cleanup lifecycle across every agent kind. Tell agents about their
+  prepared directory, branch, or peer only through external instructions and environment, never
+  by storing host state inside the agent.
+- **Subtract special cases; isolate differences in one decoration layer**: Do not add
+  `agent === 'native'` or `roami:` branches across project lists, worktree checks, close modals,
+  review stores, or CLI subcommands. Keep the host session model, lifecycle, and UI uniform for
+  all agents; isolate runtime-driver differences (e.g. `roami-term` PTY vs `agent-runtime` HTTP
+  observe/steer/close/transcript, or rendering `<NativeSession>` instead of xterm) behind a
+  single thin adapter/decoration layer at the boundary.
+
 # Considerations
 
 ## The Phone Is a First-Class Client

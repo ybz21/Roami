@@ -275,7 +275,7 @@ func nativeCLISend(cli nativeTerminalBackend, args []string, out io.Writer, errO
 		source := strings.TrimSpace(os.Getenv("ROAMI_SESSION"))
 		sourcePane := strings.TrimSpace(os.Getenv("ROAMI_PANE"))
 		if source == "" {
-			fmt.Fprintln(errOut, "cannot verify the source review pane")
+			fmt.Fprintln(errOut, "cannot verify the source review session")
 			return true, 1
 		}
 		rt := roamirt.New()
@@ -284,15 +284,18 @@ func nativeCLISend(cli nativeTerminalBackend, args []string, out io.Writer, errO
 		state, err := cli.Observe(ctx, source)
 		endpoint, bindErr := store.Endpoint(rt, source)
 		root := endpoint.NativeRoot(state)
-		if err != nil || bindErr != nil || endpoint.Pane != sourcePane || root <= 1 {
+		if err != nil || bindErr != nil || (endpoint.RequiresPaneVerification() && (endpoint.Pane != sourcePane || root <= 1)) {
 			fmt.Fprintln(errOut, "cannot verify the source review pane")
 			return true, 1
 		}
 		target := strings.TrimSpace(args[0])
-		if nativeTarget, err := resolveNativeSessionID(ctx, cli, target); err == nil {
-			target = nativeTarget
+		if resolved, err := resolveNativeSessionID(ctx, cli, target); err == nil {
+			target = resolved
 		}
 		identity := "native:" + state.HostInstanceID + ":" + state.SessionID
+		if state.Backend == sessionbackend.BackendAgentAPI && state.ProcessID != "" {
+			identity = state.ProcessID
+		}
 		_, err = store.QueueCLINative(ctx, rt, source, sourcePane, identity, root, target, payload)
 		if err != nil {
 			ui.Err(errOut, "%s", err)

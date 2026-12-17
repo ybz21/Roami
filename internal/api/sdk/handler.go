@@ -116,7 +116,7 @@ func (h *Handler) Health(c *gin.Context) {
 		"sdkVersion":     "1.0.0",
 		"roamiVersion":   h.Version,
 		"nativeTerminal": h.NativeBackend != nil,
-		"agents":         len(agent.Descriptors()) + 1,
+		"agents":         len(agent.Descriptors()),
 		"serverTime":     time.Now().UTC().Format(time.RFC3339),
 	}})
 }
@@ -273,7 +273,7 @@ func (h *Handler) Agents(c *gin.Context) {
 	descriptors := agent.Descriptors()
 	list := make([]agentInfo, 0, len(descriptors)+1)
 	for _, d := range descriptors {
-		if !claims.AllowsAgent(d.Kind) {
+		if d.DriverMode == agent.DriverModeAPI || !claims.AllowsAgent(d.Kind) {
 			continue
 		}
 		defModel, availModels, switchMode := h.agentModelCatalog(d.Kind)

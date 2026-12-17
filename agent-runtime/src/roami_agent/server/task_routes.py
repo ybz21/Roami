@@ -41,6 +41,8 @@ def mount_task_routes(app, runtime, *, socket_auth=None):
         target = {"kind": "new_session"}
         if body.directory is not None:
             target["directory"] = body.directory
+        if body.env:
+            target["env"] = dict(body.env)
         task = await runtime.tasks.create(
             owner,
             None,
@@ -62,6 +64,7 @@ def mount_task_routes(app, runtime, *, socket_auth=None):
         return {
             "data": {
                 "session": "roami:" + native["id"],
+                "nativeSessionId": native["id"],
                 "taskId": task["id"],
                 "conversationId": native["conversationId"],
                 "label": body.title,

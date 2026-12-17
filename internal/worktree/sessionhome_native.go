@@ -40,7 +40,7 @@ func (s *Service) resolveNativeHomes(ctx context.Context, rows []sessionbackend.
 	recorded := s.homes.recordedNativeHomes(ctx)
 	homes := make([]sessionHome, 0, len(rows))
 	for _, row := range rows {
-		if row.Backend != sessionbackend.BackendNative || row.Status == sessionbackend.StatusExited {
+		if (row.Backend != sessionbackend.BackendNative && row.Backend != sessionbackend.BackendAgentAPI) || row.Status == sessionbackend.StatusExited {
 			continue
 		}
 		home := recorded[[2]string{row.ID, row.HostInstanceID}]

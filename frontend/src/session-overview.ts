@@ -11,6 +11,7 @@ export type SessionReview = {
 
 export type OverviewItem = {
   identity?: string
+  nativeSessionId?: string
   review?: SessionReview
   name: string; label: string; lastActivity: number; dormant: boolean; parent?: string; createdBy?: string; cwd?: string
   projectKey?: string; project?: string; projectDir?: string; worktree?: string; branch?: string
