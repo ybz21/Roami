@@ -386,9 +386,53 @@ func (s Session) reconcileClaudePastedCompletion(ctx context.Context, key, dir, 
 	hash := execrecord.Hash(execrecord.SessionPrompt(dir, spec))
 	turn := ownedClaudePastedTurn(state.Binding, hash, since)
 	if turn == "" {
+		if status, err := s.reconcileClaudeChangedContinuation(ctx, key, dir, path, receipt, state, since, hash); err == nil {
+			return status, nil
+		}
 		return s.reconcileDisplacedClaudeWriter(ctx, key, dir, path, spec, receipt, state, since, hash)
 	}
 	return s.settleClaudeRecordedCompletion(ctx, key, dir, path, receipt, state, turn, hash, since)
+}
+
+// A prepared continuation combined with leftover user draft text in the pane settles as changed-input failure once stopped.
+func (s Session) reconcileClaudeChangedContinuation(ctx context.Context, key, dir, path string, receipt execrecord.Receipt, state *execrecord.Lifecycle, since int64, expectedHash string) (execrecord.Status, error) {
+	empty := execrecord.Status{}
+	result, digest, changedTurn := claudeChangedContinuationEvidence(*state, expectedHash, since)
+	if result == nil || changedTurn == "" || !process.Stopped(state.Binding) {
+		return empty, fmt.Errorf("SESSION_RECONCILIATION_STOP_UNCONFIRMED")
+	}
+	root, release, err := s.Host.LockWorkspaceWriter(ctx, state.Binding.Directory)
+	if err != nil {
+		return empty, err
+	}
+	defer release()
+	var writer struct {
+		Key string `json:"key"`
+	}
+	if journal.Read(filepath.Join(root, "writer.json"), &writer) != nil || writer.Key != key {
+		return empty, fmt.Errorf("SESSION_RECONCILIATION_WORKSPACE_CHANGED")
+	}
+	checked, again, againTurn := claudeChangedContinuationEvidence(*state, expectedHash, since)
+	if checked == nil || again != digest || againTurn != changedTurn || !process.Stopped(state.Binding) {
+		return empty, fmt.Errorf("SESSION_RECONCILIATION_EVIDENCE_CHANGED")
+	}
+	if err := ctx.Err(); err != nil {
+		return empty, err
+	}
+	stopped := true
+	result.State, result.Summary, result.ExitCode = "failed", "SESSION_SCOPE_CHANGED_STOPPED", -1
+	result.InputStopped, result.OutcomeKnown, result.StopEvidence = &stopped, &stopped, digest
+	if err := journal.Write(filepath.Join(dir, "result.json"), result); err != nil {
+		return empty, err
+	}
+	state.State, state.UnknownReason, state.LaunchKey, state.CompletedKey, state.EndedIdle = "idle", "", "", key, false
+	state.TurnID, state.PromptHash, state.Tools, state.ClaudeStop = changedTurn, "", map[string]bool{}, nil
+	state.UpdatedMS = time.Now().UnixMilli()
+	if err := journal.Write(path, *state); err != nil {
+		return empty, err
+	}
+	receipt.State = result.State
+	return execrecord.Status{Receipt: receipt, Result: result}, nil
 }
 
 func (s Session) reconcileClaudeUntrackedStart(ctx context.Context, key, dir, path string, spec execrecord.Spec, receipt execrecord.Receipt, state *execrecord.Lifecycle) (execrecord.Status, error) {

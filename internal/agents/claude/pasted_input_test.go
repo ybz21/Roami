@@ -32,3 +32,24 @@ func TestClaudePastedInputRetainsOneTransportConsumedFinalNewline(t *testing.T) 
 		}
 	}
 }
+
+func TestClaudeContainsPastedInputIdentifiesPrependedUserDraft(t *testing.T) {
+	raw := "Roami delegated task [b067].\nCoordinate team."
+	expected := record.Hash(raw)
+	withDraft := "现在要让他们持续工作啊\n\n<pasted_content id=\"b244\">\n" + raw + "\n</pasted_content id=\"b244\">\n"
+	if !claudeContainsPastedInput(withDraft, expected) {
+		t.Fatal("prepended user draft with pasted delegated task was not detected")
+	}
+	exactWrapped := "\n\n<pasted_content id=\"b244\">\n" + raw + "\n</pasted_content id=\"b244\">\n"
+	if claudeContainsPastedInput(exactWrapped, expected) {
+		t.Fatal("exact unmodified paste must not be classified as changed continuation")
+	}
+	mismatchedTag := "draft\n<pasted_content id=\"a1\">\n" + raw + "\n</pasted_content id=\"b2\">\n"
+	if claudeContainsPastedInput(mismatchedTag, expected) {
+		t.Fatal("mismatched pasted tag id accepted")
+	}
+	unrelated := "draft\n<pasted_content id=\"b244\">\nother task\n</pasted_content id=\"b244\">\n"
+	if claudeContainsPastedInput(unrelated, expected) {
+		t.Fatal("unrelated pasted payload accepted")
+	}
+}
