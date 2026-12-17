@@ -26,9 +26,9 @@ export default memo(function ClaudeChat({ name, sessionIdentity, file, onOpenFil
   const liveOutput = !hasNativeFinal(view, mainTurn?.startedMs)
   // TaskUpdate 只给 {taskId,status}，标题在更早那次 TaskCreate 的结果里 —— 跨消息扫一遍才接得上
   const tasks = useMemo(() => buildTaskIndex(view, results), [view, results])
-  // 失败数与时长后端给不了（它只增量扫新行），前端手里是完整消息流，数一遍就有
+  // 时长后端给不了（它只增量扫新行），前端手里是完整消息流，扫一遍就有
   const derived = useMemo(() => deriveFromMessages(view), [view])
-  const status = useMemo(() => ({ ...toAgentStatus(raw, tasks), errors: derived.errors, elapsed: derived.elapsed }), [raw, tasks, derived])
+  const status = useMemo(() => ({ ...toAgentStatus(raw, tasks), elapsed: derived.elapsed }), [raw, tasks, derived])
   const emptyHint = resolvedFile !== undefined && view.length === 0 && !err ? <>
     <span role="status">{t('chat.noTranscriptYet')}</span>
     {onShowTerminal && <button type="button" className="tt-act" onClick={onShowTerminal}>{t('chat.switchToTerminal')}</button>}
@@ -37,7 +37,7 @@ export default memo(function ClaudeChat({ name, sessionIdentity, file, onOpenFil
   return (
     <ChatShell
       emptyHint={emptyHint}
-      name={name} sessionIdentity={sessionIdentity} accent="var(--accent)" error={err} onOpenFile={onOpenFile} tasks={tasks} status={status} onOpenGit={onOpenGit} lastErrorId={derived.lastErrorId}
+      name={name} sessionIdentity={sessionIdentity} accent="var(--accent)" error={err} onOpenFile={onOpenFile} tasks={tasks} status={status} onOpenGit={onOpenGit}
       placeholder={t('chat.sendTo', { name: label })} agent="claude"
       messages={view} results={results} hasEarlier={hasEarlier} onLoadEarlier={loadEarlier} onTranscriptRefresh={refresh}
       renderMessage={(m, i) => <ChatMessage key={m.id || i} m={m} results={results} side="claude" />}

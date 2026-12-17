@@ -179,11 +179,10 @@ function SessionConversation({ embedded, metadata, refreshMetadata, node, projec
 
   const sources = useMemo(() => new Map(messages.map(message => [message.id, message])), [messages])
   const tasks = useMemo(() => buildTaskIndex(view, results), [view, results])
-  const derived = useMemo(() => deriveFromMessages(view, results), [view, results])
+  const derived = useMemo(() => deriveFromMessages(view), [view])
   const status = useMemo(() => ({
     ...toAgentStatus({}, tasks),
     branch: metadata.branch || undefined,
-    errors: derived.errors,
     elapsed: derived.elapsed,
   }), [metadata.branch, derived, tasks])
 
@@ -231,7 +230,6 @@ function SessionConversation({ embedded, metadata, refreshMetadata, node, projec
         results={results}
         tasks={tasks}
         status={status}
-        lastErrorId={derived.lastErrorId}
         hasEarlier={Boolean(beforeCursor)}
         onLoadEarlier={loadOlder}
         onOpenFile={onOpenFile}

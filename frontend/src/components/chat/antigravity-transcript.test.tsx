@@ -548,9 +548,7 @@ it('renders interactive AntigravityChat with paired tool calls, model status, an
   await waitFor(() => expect(onSend).toHaveBeenCalledWith('Follow up'))
 })
 
-it('counts paired tool errors in status bar and jumps to the visible call message', async () => {
-  const scrollIntoView = vi.fn()
-  Element.prototype.scrollIntoView = scrollIntoView
+it('does not show a failure counter in the status bar when paired tool calls fail', async () => {
   api.mockReset().mockResolvedValue({
     data: {
       file: 'stream-err',
@@ -559,25 +557,22 @@ it('counts paired tool errors in status bar and jumps to the visible call messag
       pending: false,
       status: { model: 'gemini-4-neon-high', used: 12000, window: 1000000 },
       messages: [
-        { id: '0', role: 'user', blocks: [{ kind: 'text', text: 'Run failing check' }] },
+        { id: '0', role: 'user', ts: '2026-12-17T08:00:00Z', blocks: [{ kind: 'text', text: 'Run failing check' }] },
         {
           id: '100', role: 'assistant', blocks: [
             { kind: 'tool_use', id: 'agy-100-0', name: 'run_command', input: JSON.stringify({ command: 'false', description: 'Fail command' }) },
           ],
         },
         { id: '200', role: 'tool', blocks: [{ kind: 'tool_result', toolUseId: 'agy-100-0', text: 'Command exited with code 1.', isError: true }] },
-        { id: '300', role: 'assistant', blocks: [{ kind: 'text', text: 'The command failed.' }] },
+        { id: '300', role: 'assistant', ts: '2026-12-17T08:18:05Z', blocks: [{ kind: 'text', text: 'The command failed.' }] },
       ],
     },
   })
   const { container } = render(<AntigravityChat name="agy-err" identity="linux:42:99" active />, { wrapper: Wrapper })
   expect(await screen.findByText('The command failed.')).toBeTruthy()
-  const errBtn = await screen.findByRole('button', { name: '1' })
-  fireEvent.click(errBtn)
-  const callEl = container.querySelector('[data-msg-id="100"]')
-  expect(callEl).toBeTruthy()
-  expect(callEl?.classList.contains('cc-flash')).toBe(true)
-  expect(scrollIntoView).toHaveBeenCalledTimes(1)
+  expect(screen.getByText('18m 5s')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: '1' })).toBeNull()
+  expect(container.querySelector('.cc-statusbar [style*="danger"]')).toBeNull()
 })
 
 it('re-enables load-earlier after switching away mid-pagination', async () => {

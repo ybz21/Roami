@@ -19,11 +19,11 @@ export default memo(function OpenCodeChat({ name, sessionIdentity, file, onOpenF
   const pending = serverPending === true
   const tasks = useMemo(() => buildTaskIndex(view, results), [view, results])
   const derived = useMemo(() => deriveFromMessages(view), [view])
-  const status = useMemo(() => ({ ...toAgentStatus(raw, tasks), errors: derived.errors, elapsed: derived.elapsed }), [raw, tasks, derived])
+  const status = useMemo(() => ({ ...toAgentStatus(raw, tasks), elapsed: derived.elapsed }), [raw, tasks, derived])
 
   return <ChatShell
     emptyHint={resolvedFile !== undefined && msgs.length === 0 ? t('chat.noTranscriptYet') : undefined}
-    name={name} sessionIdentity={sessionIdentity} accent={CODEX_ACCENT} error={err} onOpenFile={onOpenFile} tasks={tasks} status={status} onOpenGit={onOpenGit} lastErrorId={derived.lastErrorId}
+    name={name} sessionIdentity={sessionIdentity} accent={CODEX_ACCENT} error={err} onOpenFile={onOpenFile} tasks={tasks} status={status} onOpenGit={onOpenGit}
     placeholder={t('chat.sendTo', { name: label })} agent={agent}
     messages={view} results={results} hasEarlier={hasEarlier} onLoadEarlier={loadEarlier} onTranscriptRefresh={refresh}
     renderMessage={(m, i) => <ChatMessage key={m.id || i} m={m} results={results} side={agent} />}
