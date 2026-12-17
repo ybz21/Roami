@@ -114,7 +114,7 @@ export default {
   'file.invalidUploadTarget': '上传目标无效',
   'file.folderUploadFailed': '文件夹上传失败',
   'file.open': '打开',
-  'file.pathPlaceholder': '输入 /绝对路径 或 ./../相对路径',
+  'file.pathPlaceholder': '输入 /绝对路径、~/家目录 或 ./../相对路径',
   'file.pathHint': '回车打开 · 当前目录内容会自动提示',
   'file.insertPath': '插入路径',
   'file.emptyDirectory': '空目录',

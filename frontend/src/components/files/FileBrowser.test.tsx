@@ -98,6 +98,63 @@ describe('FileBrowser folder context menu', () => {
     second.unmount()
   })
 
+  it('opens a tilde file path without prepending current dir and uses the resolved path', async () => {
+    const resolvedFile = '/home/ai/.gemini/antigravity-cli/brain/46337256-3ea0-4b9d-8bb5-9c2262e32212/scratch/plans-shots/plans-dark.png'
+    const tildeFile = '~/.gemini/antigravity-cli/brain/46337256-3ea0-4b9d-8bb5-9c2262e32212/scratch/plans-shots/plans-dark.png'
+    const opened: string[] = []
+    vi.mocked(fetch).mockImplementation(async input => {
+      const url = new URL(String(input), 'https://test.invalid')
+      if (url.pathname.endsWith('/file/stat')) {
+        expect(url.searchParams.get('path')).toBe(tildeFile)
+        return jsonResponse({ data: { path: resolvedFile, name: 'plans-dark.png', dir: false } })
+      }
+      if (url.pathname.endsWith('/files')) return jsonResponse({ data: { path: '/workspace', parent: '/', entries: [] } })
+      return jsonResponse({ data: {} })
+    })
+    render(
+      <I18nProvider>
+        <AntApp>
+          <div style={{ display: 'flex', flexDirection: 'column', width: 420, height: 600 }}>
+            <FileBrowser dir="/workspace" layout="dock" onOpenFile={(p) => opened.push(p)} />
+          </div>
+        </AntApp>
+      </I18nProvider>,
+    )
+    const pathInput = await screen.findByRole('combobox')
+    await waitFor(() => expect((pathInput as HTMLInputElement).value).toBe('/workspace'))
+    fireEvent.change(pathInput, { target: { value: tildeFile } })
+    fireEvent.keyDown(pathInput, { key: 'Enter', code: 'Enter' })
+
+    await waitFor(() => expect(opened).toEqual([resolvedFile]))
+    expect((pathInput as HTMLInputElement).value).toBe(resolvedFile)
+  })
+
+  it('navigates to a tilde directory using the canonical path returned by /file/stat', async () => {
+    const resolvedDir = '/home/ai/.gemini/plans-shots'
+    const seenFilesPaths: string[] = []
+    vi.mocked(fetch).mockImplementation(async input => {
+      const url = new URL(String(input), 'https://test.invalid')
+      if (url.pathname.endsWith('/file/stat')) {
+        expect(url.searchParams.get('path')).toBe('~/.gemini/plans-shots')
+        return jsonResponse({ data: { path: resolvedDir, name: 'plans-shots', dir: true } })
+      }
+      if (url.pathname.endsWith('/files')) {
+        const p = url.searchParams.get('path') || '/workspace'
+        seenFilesPaths.push(p)
+        return jsonResponse({ data: { path: p, parent: '/home/ai/.gemini', entries: [] } })
+      }
+      return jsonResponse({ data: {} })
+    })
+    renderBrowser()
+    const pathInput = await screen.findByRole('combobox')
+    await waitFor(() => expect((pathInput as HTMLInputElement).value).toBe('/workspace'))
+    fireEvent.change(pathInput, { target: { value: '~/.gemini/plans-shots' } })
+    fireEvent.keyDown(pathInput, { key: 'Enter', code: 'Enter' })
+
+    await waitFor(() => expect(seenFilesPaths).toContain(resolvedDir))
+    expect((pathInput as HTMLInputElement).value).toBe(resolvedDir)
+  })
+
   const openFolderMenu = async () => {
     const folder = await screen.findByText('folder')
     const row = folder.closest('.cc-filerow')

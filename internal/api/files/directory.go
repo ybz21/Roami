@@ -20,7 +20,7 @@ func FS(c *gin.Context) {
 			p = "/"
 		}
 	}
-	p = filepath.Clean(p)
+	p = resolveHomePath(p)
 	entries, err := os.ReadDir(p)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "FS_ERROR", "message": err.Error()}})

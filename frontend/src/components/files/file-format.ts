@@ -51,7 +51,24 @@ export function dirname(path: string): string {
   return i <= 0 ? '/' : path.slice(0, i)
 }
 
+export function isHomePath(path: string): boolean {
+  return path === '~' || path.startsWith('~/')
+}
+
 export function normalizePath(path: string): string {
+  if (isHomePath(path)) {
+    const parts: string[] = []
+    for (const part of path.slice(1).split('/')) {
+      if (!part || part === '.') continue
+      if (part === '..') {
+        if (parts.length > 0 && parts[parts.length - 1] !== '..') parts.pop()
+        else parts.push('..')
+      } else {
+        parts.push(part)
+      }
+    }
+    return parts.length ? `~/${parts.join('/')}` : '~'
+  }
   const abs = path.startsWith('/')
   const parts: string[] = []
   for (const part of path.split('/')) {
@@ -71,7 +88,7 @@ export function localPathFromRef(baseFile: string, ref: string): string | null {
   if (!raw || raw.startsWith('#') || raw.startsWith('//') || /^[a-z][a-z0-9+.-]*:/i.test(raw)) return null
   let clean = raw
   try { clean = decodeURIComponent(raw) } catch { /* keep raw */ }
-  return normalizePath(clean.startsWith('/') ? clean : joinPath(dirname(baseFile), clean))
+  return normalizePath(clean.startsWith('/') || isHomePath(clean) ? clean : joinPath(dirname(baseFile), clean))
 }
 
 export function codeLangOf(path: string): string {

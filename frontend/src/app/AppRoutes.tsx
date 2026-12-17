@@ -115,7 +115,7 @@ function AppRouteContent({ foreground, routing, isMobile, hasDock, active, proje
     sessions: definePage(isMobile
       ? mobileSessions
       : <Sessions openTerm={openTerm} closeTerm={closeTerm} activeTerm={active} />, { lifetime: 'retain' }),
-    files: definePage(<FilesPage key={curNodeId || 'local'} openTerm={openTerm} />, { scroll: 'content' }),
+    files: definePage(<FilesPage key={JSON.stringify(curNodeId)} openTerm={openTerm} />, { scroll: 'content' }),
     settings: definePage(<SettingsPage sub={settingsSub} onNav={(r) => go(r)} onLogout={logout} searchNonce={mobileSearchNonce}
       onInstall={() => go('install')} fullscreen={fullscreen} />, { lifetime: 'retain', scroll: 'content' }),
     hub: definePage(<HubPage />, { lifetime: 'retain' }),

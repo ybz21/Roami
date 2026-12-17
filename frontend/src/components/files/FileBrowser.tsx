@@ -14,7 +14,7 @@ import { P2PTransferStatus, type TransferView } from '../../p2p/P2PTransferStatu
 import { recentDirs } from '../sessions/DirPicker'
 import { usePreferences } from '../../preferences'
 import type { AgentKind } from '../../agent-kind'
-import { dirname, fileNameOf, fmtSize, joinPath, normalizePath } from './file-format'
+import { dirname, fileNameOf, fmtSize, isHomePath, joinPath, normalizePath } from './file-format'
 import { loadExpandedDirs, saveExpandedDirs } from './tree-expansion-memory'
 import { copyText } from '../chat/blocks'
 import {
@@ -862,10 +862,13 @@ export default function FileBrowser({
   const openPath = async (target: string) => {
     try {
       const res = await api('GET', `/file/stat?path=${encodeURIComponent(target)}`)
+      const resolved = res.data?.path || target
       if (res.data?.dir) {
-        navigate(target)
+        setPathDraft(displayPath(resolved))
+        navigate(resolved)
       } else {
-        openFile(target)
+        setPathDraft(displayPath(resolved))
+        openFile(resolved)
       }
     } catch (e: any) {
       message.error(t('file.openReferenceFailed', { message: e.message }))
@@ -893,7 +896,7 @@ export default function FileBrowser({
   const resolveTypedPath = (value: string): string => {
     const raw = value.trim()
     if (!raw) return cur || '/'
-    if (raw.startsWith('/')) return normalizePath(raw)
+    if (raw.startsWith('/') || isHomePath(raw)) return normalizePath(raw)
     return normalizePath(joinPath(cur || '/', raw))
   }
 
@@ -1025,7 +1028,8 @@ export default function FileBrowser({
             size="small"
             allowClear
             enterButton={t('file.open')}
-            onSearch={(v, e) => {
+            onSearch={(v, e, info) => {
+              if (info?.source === 'clear') return
               if (e && 'key' in e && composingEnter(e as React.KeyboardEvent)) return
               submitTypedPath(v)
             }}
