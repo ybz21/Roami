@@ -4,21 +4,26 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"sort"
 	"sync"
 )
 
-// Router dispatches new sessions to the default backend while routing existing sessions
-// across registered backend kinds (e.g. native terminal manager and built-in agent-api).
+// HostProvider supplies live native hosts dynamically so Router never freezes a stale host snapshot.
+type HostProvider interface {
+	ActiveHost(ctx context.Context) (key string, backend SessionBackend, err error)
+	LiveHosts(ctx context.Context) (backends map[string]SessionBackend, err error)
+}
+
+// Router dispatches new sessions to the active host while routing existing sessions
+// across live/draining native hosts and registered non-native backends (e.g. agent-api).
 type Router struct {
 	mu             sync.RWMutex
 	defaultBackend string
 	backends       map[string]SessionBackend
 	owners         map[string]string // sessionID -> backendKey
-}
-
-type strictLister interface {
-	ListStrict(context.Context) ([]SessionSummary, error)
+	provider       HostProvider
 }
 
 var (
@@ -36,6 +41,38 @@ func NewRouter(defaultKey string, backends map[string]SessionBackend) *Router {
 		backends:       cp,
 		owners:         make(map[string]string),
 	}
+}
+
+// NewDynamicRouter delegates native host discovery and active-host selection to provider.
+func NewDynamicRouter(provider HostProvider) *Router {
+	r := NewRouter("", nil)
+	r.provider = provider
+	return r
+}
+
+func (r *Router) syncNativeHosts(ctx context.Context) error {
+	if r.provider == nil {
+		return nil
+	}
+	live, err := r.provider.LiveHosts(ctx)
+	r.mu.Lock()
+	for k, v := range r.backends {
+		if v != nil && v.Kind() == BackendNative {
+			if _, ok := live[k]; !ok {
+				delete(r.backends, k)
+			}
+		}
+	}
+	for k, v := range live {
+		r.backends[k] = v
+	}
+	for sid, owner := range r.owners {
+		if _, ok := r.backends[owner]; !ok {
+			delete(r.owners, sid)
+		}
+	}
+	r.mu.Unlock()
+	return err
 }
 
 func (r *Router) Register(key string, backend SessionBackend) {
@@ -73,6 +110,14 @@ func (r *Router) Kind() BackendKind {
 func (r *Router) Capabilities() CapabilitySet {
 	r.mu.RLock()
 	b := r.backends[r.defaultBackend]
+	if b == nil {
+		for _, candidate := range r.backends {
+			if candidate != nil && candidate.Kind() == BackendNative {
+				b = candidate
+				break
+			}
+		}
+	}
 	r.mu.RUnlock()
 	if b != nil {
 		return b.Capabilities()
@@ -114,7 +159,11 @@ func (r *Router) resolve(ctx context.Context, sessionID string) (string, Session
 			return key, b, nil
 		}
 	}
-	// Fallback: probe registered backends when ownership isn't cached yet.
+	r.mu.RUnlock()
+
+	syncErr := r.syncNativeHosts(ctx)
+
+	r.mu.RLock()
 	keys := make([]string, 0, len(r.backends))
 	for k := range r.backends {
 		keys = append(keys, k)
@@ -148,10 +197,49 @@ func (r *Router) resolve(ctx context.Context, sessionID string) (string, Session
 		r.BindSession(sessionID, retainedKey)
 		return retainedKey, backends[retainedKey], nil
 	}
+	if syncErr != nil {
+		return "", nil, syncErr
+	}
 	return "", nil, ErrSessionNotFound
 }
 
+func shouldRetryCreate(err error, spec CreateSpec) bool {
+	if errors.Is(err, ErrStaleGeneration) {
+		return true
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	var opErr *net.OpError
+	if errors.As(err, &opErr) && opErr.Op == "dial" {
+		return true
+	}
+	return spec.OperationID != "" && (errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed) || errors.As(err, &opErr))
+}
+
 func (r *Router) Create(ctx context.Context, spec CreateSpec) (SessionRef, error) {
+	if r.provider != nil {
+		for attempt := 0; attempt < 2; attempt++ {
+			key, b, err := r.provider.ActiveHost(ctx)
+			if err != nil {
+				return SessionRef{}, err
+			}
+			r.mu.Lock()
+			r.defaultBackend = key
+			r.backends[key] = b
+			r.mu.Unlock()
+			ref, err := b.Create(ctx, spec)
+			if err == nil {
+				r.BindSession(ref.SessionID, key)
+				return ref, nil
+			}
+			if attempt == 0 && shouldRetryCreate(err, spec) {
+				continue
+			}
+			return SessionRef{}, err
+		}
+		return SessionRef{}, ErrStaleGeneration
+	}
 	r.mu.RLock()
 	key := r.defaultBackend
 	b := r.backends[key]
@@ -168,7 +256,7 @@ func (r *Router) Create(ctx context.Context, spec CreateSpec) (SessionRef, error
 }
 
 func (r *Router) Observe(ctx context.Context, sessionID string) (SessionState, error) {
-	_, b, err := r.resolve(ctx, sessionID)
+	key, b, err := r.resolve(ctx, sessionID)
 	if err != nil {
 		status := StatusUnknown
 		if errors.Is(err, ErrSessionNotFound) {
@@ -176,7 +264,18 @@ func (r *Router) Observe(ctx context.Context, sessionID string) (SessionState, e
 		}
 		return SessionState{SessionID: sessionID, Status: status}, err
 	}
-	return b.Observe(ctx, sessionID)
+	st, err := b.Observe(ctx, sessionID)
+	if err != nil && r.provider != nil {
+		r.mu.Lock()
+		if r.owners[sessionID] == key {
+			delete(r.owners, sessionID)
+		}
+		r.mu.Unlock()
+		if _, fresh, rerr := r.resolve(ctx, sessionID); rerr == nil && fresh != b {
+			return fresh.Observe(ctx, sessionID)
+		}
+	}
+	return st, err
 }
 
 // ListStrict requires a complete snapshot across every registered backend.
@@ -194,6 +293,10 @@ func (r *Router) ListByKind(ctx context.Context, kind BackendKind) ([]SessionSum
 }
 
 func (r *Router) list(ctx context.Context, kind BackendKind, strict bool) ([]SessionSummary, error) {
+	var firstErr error
+	if r.provider != nil && (kind == "" || kind == BackendNative) {
+		firstErr = r.syncNativeHosts(ctx)
+	}
 	r.mu.RLock()
 	entries := make(map[string]SessionBackend, len(r.backends))
 	for k, v := range r.backends {
@@ -202,25 +305,12 @@ func (r *Router) list(ctx context.Context, kind BackendKind, strict bool) ([]Ses
 	r.mu.RUnlock()
 
 	var all []SessionSummary
-	var firstErr error
 	succeeded := 0
 	for k, b := range entries {
 		if kind != "" && b.Kind() != kind {
 			continue
 		}
-		var (
-			rows []SessionSummary
-			err  error
-		)
-		if strict {
-			if sl, ok := b.(strictLister); ok {
-				rows, err = sl.ListStrict(ctx)
-			} else {
-				rows, err = b.List(ctx)
-			}
-		} else {
-			rows, err = b.List(ctx)
-		}
+		rows, err := b.List(ctx)
 		if err != nil {
 			if firstErr == nil {
 				firstErr = err

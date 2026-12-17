@@ -112,41 +112,77 @@ func TestRouterMultiHostAndPartialHostFailure(t *testing.T) {
 	}
 }
 
-type strictStubBackend struct {
+type stubProvider struct {
+	activeKey string
+	active    SessionBackend
+	live      map[string]SessionBackend
+	liveErr   error
+	onActive  func()
+}
+
+func (p *stubProvider) ActiveHost(context.Context) (string, SessionBackend, error) {
+	if p.onActive != nil {
+		p.onActive()
+	}
+	return p.activeKey, p.active, nil
+}
+
+func (p *stubProvider) LiveHosts(context.Context) (map[string]SessionBackend, error) {
+	return p.live, p.liveErr
+}
+
+type failOnceCreateBackend struct {
 	*stubBackend
-	failStrict bool
+	err error
 }
 
-func (s *strictStubBackend) ListStrict(ctx context.Context) ([]SessionSummary, error) {
-	if s.failStrict {
-		return nil, errors.New("partial native host snapshot")
+func (f *failOnceCreateBackend) Create(ctx context.Context, spec CreateSpec) (SessionRef, error) {
+	if f.err != nil {
+		err := f.err
+		f.err = nil
+		return SessionRef{}, err
 	}
-	return s.List(ctx)
+	return f.stubBackend.Create(ctx, spec)
 }
 
-func TestRouterForwardsListStrictToNestedBackend(t *testing.T) {
+func TestDynamicRouterRecoversFromStaleHostAndPreservesNonNative(t *testing.T) {
 	ctx := context.Background()
-	native := &strictStubBackend{
-		stubBackend: &stubBackend{kind: BackendNative, sessions: map[string]string{"nat-1": "demo"}},
-		failStrict:  true,
+	stale := &failOnceCreateBackend{
+		stubBackend: &stubBackend{kind: BackendNative, sessions: map[string]string{}},
+		err:         ErrStaleGeneration,
 	}
+	fresh := &stubBackend{kind: BackendNative, sessions: map[string]string{}}
 	api := &stubBackend{kind: BackendAgentAPI, sessions: map[string]string{"api-1": "agent"}}
-	router := NewRouter(string(BackendNative), map[string]SessionBackend{
-		string(BackendNative):   native,
-		string(BackendAgentAPI): api,
-	})
 
+	calls := 0
+	provider := &stubProvider{
+		activeKey: "host-old",
+		active:    stale,
+		live:      map[string]SessionBackend{"host-old": stale, "host-new": fresh},
+	}
+	provider.onActive = func() {
+		calls++
+		if calls > 1 {
+			provider.activeKey = "host-new"
+			provider.active = fresh
+		}
+	}
+
+	router := NewDynamicRouter(provider)
+	router.Register(string(BackendAgentAPI), api)
+
+	ref, err := router.Create(ctx, CreateSpec{SessionID: "nat-1", OperationID: "op-1", Label: "fresh"})
+	if err != nil || ref.SessionID != "nat-1" {
+		t.Fatalf("Create = %+v err=%v", ref, err)
+	}
+	if _, err := router.Observe(ctx, "api-1"); err != nil {
+		t.Fatalf("non-native backend lost: %v", err)
+	}
+	provider.liveErr = errors.New("draining host unreachable")
+	if _, err := router.ListStrict(ctx); err == nil {
+		t.Fatal("ListStrict ignored provider live host error")
+	}
 	if rows, err := router.List(ctx); err != nil || len(rows) != 2 {
 		t.Fatalf("List = %+v err=%v", rows, err)
-	}
-	if _, err := router.ListStrict(ctx); err == nil {
-		t.Fatal("ListStrict ignored nested backend strict failure")
-	}
-	if _, err := router.ListByKind(ctx, BackendNative); err == nil {
-		t.Fatal("ListByKind(native) ignored nested backend strict failure")
-	}
-	native.failStrict = false
-	if rows, err := router.ListByKind(ctx, BackendNative); err != nil || len(rows) != 1 || rows[0].ID != "nat-1" {
-		t.Fatalf("ListByKind(native) = %+v err=%v", rows, err)
 	}
 }

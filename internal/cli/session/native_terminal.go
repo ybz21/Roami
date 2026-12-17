@@ -31,9 +31,7 @@ func ConnectNativeTerminal(roamiBin, instanceRoot string) (sessionbackend.Sessio
 		meta.DataDir = paths.Data
 		reconcileRetiredNativeHosts(mgr, meta)
 	}
-	router := sessionbackend.NewRouter(string(sessionbackend.BackendNative), map[string]sessionbackend.SessionBackend{
-		string(sessionbackend.BackendNative):   mgr.Backend(),
-		string(sessionbackend.BackendAgentAPI): apiBackend,
-	})
+	router := sessionbackend.NewDynamicRouter(mgr)
+	router.Register(string(sessionbackend.BackendAgentAPI), apiBackend)
 	return router, mgr.Close
 }

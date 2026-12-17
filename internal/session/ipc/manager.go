@@ -58,7 +58,6 @@ type Manager struct {
 
 	mu      sync.Mutex
 	clients map[string]*Client
-	owners  map[string]string // sessionID -> hostID
 }
 
 func NewManager(instanceRoot, termBin, configPath string, omitHostEnv ...string) *Manager {
@@ -83,7 +82,6 @@ func NewManager(instanceRoot, termBin, configPath string, omitHostEnv ...string)
 		hostEnv:      hostEnv,
 		paneEnv:      paneEnv,
 		clients:      make(map[string]*Client),
-		owners:       make(map[string]string),
 	}
 }
 
@@ -430,17 +428,84 @@ func (m *Manager) startHost(ctx context.Context, coord *sessioncoord.DB, ptr ses
 	return current, nextPtr, err
 }
 
-// Router ensures an active host is running and returns a Router backed by this Manager.
+// ActiveHost implements sessionbackend.HostProvider by returning the live active host.
+func (m *Manager) ActiveHost(ctx context.Context) (string, sessionbackend.SessionBackend, error) {
+	cli, ptr, err := m.ConnectActive(ctx)
+	if err != nil {
+		return "", nil, err
+	}
+	return ptr.CurrentHost, cli, nil
+}
+
+// LiveHosts implements sessionbackend.HostProvider without ever spawning a new roami-term process.
+func (m *Manager) LiveHosts(ctx context.Context) (map[string]sessionbackend.SessionBackend, error) {
+	clients, err := m.liveClients(ctx)
+	if errors.Is(err, ErrNoActiveHost) && len(clients) == 0 {
+		return nil, nil
+	}
+	out := make(map[string]sessionbackend.SessionBackend, len(clients))
+	for k, cli := range clients {
+		out[k] = cli
+	}
+	return out, err
+}
+
+func (m *Manager) liveClients(ctx context.Context) (map[string]*Client, error) {
+	dbPath := filepath.Join(m.instanceRoot, "session-host.db")
+	if _, err := os.Stat(dbPath); errors.Is(err, os.ErrNotExist) {
+		return nil, ErrNoActiveHost
+	} else if err != nil {
+		return nil, err
+	}
+	coord, err := sessioncoord.OpenContext(ctx, dbPath)
+	if err != nil {
+		return nil, err
+	}
+	defer coord.Close()
+
+	ptr, err := coord.Pointer()
+	if err != nil {
+		return nil, err
+	}
+	hosts, err := coord.ListHosts()
+	if err != nil {
+		return nil, err
+	}
+	clients := make(map[string]*Client)
+	var firstErr error
+	for _, h := range hosts {
+		isCandidate := h.HostID == ptr.CurrentHost || h.State == sessioncoord.HostStateActive || h.State == sessioncoord.HostStateDraining || h.State == sessioncoord.HostStateRetiring
+		if !isCandidate || h.State == sessioncoord.HostStateRetired {
+			continue
+		}
+		cli, dialErr := m.clientForHost(ctx, coord, h.HostID)
+		if dialErr != nil {
+			if isHostProcessGone(h) {
+				_ = coord.RecordHostExit(h)
+				continue
+			}
+			if firstErr == nil {
+				firstErr = dialErr
+			}
+			continue
+		}
+		clients[h.HostID] = cli
+	}
+	if len(clients) == 0 && firstErr == nil {
+		return nil, ErrNoActiveHost
+	}
+	return clients, firstErr
+}
+
+// Router ensures an active host is running and returns a dynamic Router backed by this Manager.
 func (m *Manager) Router(ctx context.Context) (*sessionbackend.Router, error) {
 	if _, _, err := m.ConnectActive(ctx); err != nil {
 		return nil, err
 	}
-	return sessionbackend.NewRouter(string(sessionbackend.BackendNative), map[string]sessionbackend.SessionBackend{
-		string(sessionbackend.BackendNative): m.Backend(),
-	}), nil
+	return sessionbackend.NewDynamicRouter(m), nil
 }
 
-// ExistingRouter returns a Router backed by this Manager only when at least one host is already running.
+// ExistingRouter returns a dynamic Router backed by this Manager only when at least one host is running.
 func (m *Manager) ExistingRouter(ctx context.Context) (*sessionbackend.Router, error) {
 	clients, err := m.liveClients(ctx)
 	if len(clients) == 0 {
@@ -449,9 +514,7 @@ func (m *Manager) ExistingRouter(ctx context.Context) (*sessionbackend.Router, e
 		}
 		return nil, ErrNoActiveHost
 	}
-	return sessionbackend.NewRouter(string(sessionbackend.BackendNative), map[string]sessionbackend.SessionBackend{
-		string(sessionbackend.BackendNative): m.Backend(),
-	}), nil
+	return sessionbackend.NewDynamicRouter(m), nil
 }
 
 func (m *Manager) dialHost(ctx context.Context, coord *sessioncoord.DB, hostID string) (*Client, error) {
@@ -527,7 +590,6 @@ func (m *Manager) Close() {
 		_ = cli.CloseConn()
 		delete(m.clients, id)
 	}
-	clear(m.owners)
 }
 
 // ResolveTerminalBinary finds the bundled host or the configured installation.
