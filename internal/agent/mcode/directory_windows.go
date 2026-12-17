@@ -58,3 +58,11 @@ func storeDirectory(root *os.Root, name string) (*os.Root, error) {
 	}
 	return base, nil
 }
+
+func storeAssetDirectory(root *os.Root, name string) (*os.Root, error) {
+	parts := strings.Split(filepath.ToSlash(filepath.Clean(name)), "/")
+	if len(parts) < 2 || parts[0] != "v2" || parts[1] != "assets" {
+		return nil, os.ErrInvalid
+	}
+	return storeDirectory(root, filepath.FromSlash(strings.Join(parts, "/")))
+}

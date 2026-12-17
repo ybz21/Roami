@@ -2,8 +2,11 @@ package mcode
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -336,5 +339,107 @@ func TestTurnAdmissionRejectsLaterRepeatedInput(t *testing.T) {
 		!Follows(home, sampleSessionID, other, sampleTurnID) ||
 		Follows(home, sampleSessionID, sampleTurnID, other) {
 		t.Fatal("turn admission did not preserve the original input order")
+	}
+}
+
+func TestSubmittedPromptAndObserveTurnSupportPastedTextAttachment(t *testing.T) {
+	home, workspace, transcript := mcodeStore(t, "")
+	assetDir := filepath.Join(home, "v2", "assets", "2026", "12", "17")
+	if err := os.MkdirAll(assetDir, 0775); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(home, "v2", "assets"), 0775); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(assetDir, 0775); err != nil {
+		t.Fatal(err)
+	}
+	pastedPrompt := "long pasted swarm follow-up prompt\n\n[nonce1234]"
+	assetFile := filepath.Join(assetDir, "17-45-50-asset-pasted-text.txt")
+	if err := os.WriteFile(assetFile, []byte(pastedPrompt), 0600); err != nil {
+		t.Fatal(err)
+	}
+	turn2 := "turn_pasted_followup"
+	rowJSON, err := json.Marshal(map[string]any{
+		"msg_id":      "msg-user-pasted",
+		"role":        "user",
+		"msg_content": "",
+		"turnId":      turn2,
+		"attachments": []map[string]any{{
+			"meta":  map[string]any{"attachmentType": "file", "fileName": "pasted-text.txt"},
+			"local": map[string]any{"filePath": assetFile},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", filepath.Join(home, databasePath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO local_runtime_turn_ingress VALUES(?, ?, 4, 'completed', 200)`, sampleSessionID, turn2); err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO local_runtime_message_rows(id,session_id,msg_id,role,turn_id,created_at_ms,data_json) VALUES(99,?,?,?,?,?,?)`,
+		sampleSessionID, "msg-user-pasted", "user", turn2, 200, string(rowJSON)); err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(transcript, os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.WriteString(`{"turn_id":"` + turn2 + `","message":{"role":"user","content":[]}}` + "\n" +
+		`{"turn_id":"` + turn2 + `","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"Handled pasted follow-up."}]}}` + "\n")
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, ok := SubmittedPrompt(home, sampleSessionID, turn2)
+	if !ok || got != pastedPrompt {
+		t.Fatalf("SubmittedPrompt mismatch: ok=%t got=%q", ok, got)
+	}
+	sum := sha256.Sum256([]byte(pastedPrompt))
+	wantHash := hex.EncodeToString(sum[:])
+	foundTurn, ok := FindSubmittedTurnAfter(home, sampleSessionID, workspace, sampleTurnID, wantHash)
+	if !ok || foundTurn != turn2 {
+		t.Fatalf("FindSubmittedTurnAfter mismatch: ok=%t turn=%q", ok, foundTurn)
+	}
+	observed, err := ObserveTurn(home, sampleSessionID, workspace, turn2)
+	if err != nil || observed.Prompt != pastedPrompt || observed.Answer != "Handled pasted follow-up." {
+		t.Fatalf("ObserveTurn mismatch: %+v err=%v", observed, err)
+	}
+	hasPrompt, err := HasPromptInWorkspace(home, workspace, wantHash, 100)
+	if err != nil || !hasPrompt {
+		t.Fatalf("HasPromptInWorkspace mismatch: found=%t err=%v", hasPrompt, err)
+	}
+
+	// Attachment paths outside <home>/v2/assets must be rejected.
+	outsideFile := filepath.Join(t.TempDir(), "pasted-text.txt")
+	if err := os.WriteFile(outsideFile, []byte("outside"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	badJSON, _ := json.Marshal(map[string]any{
+		"msg_content": "",
+		"turnId":      turn2,
+		"attachments": []map[string]any{{
+			"meta":  map[string]any{"attachmentType": "file", "fileName": "pasted-text.txt"},
+			"local": map[string]any{"filePath": outsideFile},
+		}},
+	})
+	root, err := openHome(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if _, ok := extractUserPrompt(root, home, string(badJSON), turn2); ok {
+		t.Fatal("accepted attachment outside v2/assets")
 	}
 }

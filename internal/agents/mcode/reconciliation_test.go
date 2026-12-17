@@ -15,6 +15,7 @@ import (
 	"github.com/ybz21/Roami/internal/agent/execution/journal"
 	"github.com/ybz21/Roami/internal/agent/execution/record"
 	agentlifecycle "github.com/ybz21/Roami/internal/agent/lifecycle"
+	provider "github.com/ybz21/Roami/internal/agent/mcode"
 )
 
 func TestMCodeBindingRejectsAnyIdentityChange(t *testing.T) {
@@ -304,5 +305,94 @@ func TestMCodeReconciliationSettlesOrphanedPTCToolsFromCanonicalDB(t *testing.T)
 	}
 	if result.State != "succeeded" || len(state.Tools) != 0 || state.State != "idle" {
 		t.Fatalf("unexpected settled state: result=%+v state=%+v", result, state)
+	}
+}
+
+func TestMCodeReconciliationRecoversPastedPromptMismatchTurn(t *testing.T) {
+	s, spec, status, state, path := mcodeReconciliationFixture(t, "stop", true)
+	dir := filepath.Dir(path)
+	followupKey := "mcode-reconcile-pasted-followup"
+	followupSpec := record.Spec{Key: followupKey, Executor: "mcode", Persistent: true, Prompt: "Long follow-up pasted as attachment"}
+	if err := journal.Write(filepath.Join(dir, "spec.json"), followupSpec); err != nil {
+		t.Fatal(err)
+	}
+	expectedPrompt := record.SessionPrompt(dir, followupSpec)
+
+	assetDir := filepath.Join(state.Binding.ProviderHome, "v2", "assets", "2026", "12", "17")
+	if err := os.MkdirAll(assetDir, 0775); err != nil {
+		t.Fatal(err)
+	}
+	assetFile := filepath.Join(assetDir, "17-45-50-asset-pasted-text.txt")
+	if err := os.WriteFile(assetFile, []byte(expectedPrompt), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	followupTurn := "turn_pasted_reconcile"
+	rowJSON, err := json.Marshal(map[string]any{
+		"msg_id":      "msg-user-pasted",
+		"role":        "user",
+		"msg_content": "",
+		"turnId":      followupTurn,
+		"attachments": []map[string]any{{
+			"meta":  map[string]any{"attachmentType": "file", "fileName": "pasted-text.txt"},
+			"local": map[string]any{"filePath": assetFile},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dbPath := filepath.Join(state.Binding.ProviderHome, "v2", "sqlite", "runtime-state.sqlite")
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO local_runtime_turn_ingress VALUES(?, ?, 10, 'completed', 500)`, state.Binding.ProviderID, followupTurn); err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO local_runtime_message_rows(session_id,turn_id,role,data_json) VALUES(?,?,?,?)`,
+		state.Binding.ProviderID, followupTurn, "user", string(rowJSON)); err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	sess, err := provider.Lookup(state.Binding.ProviderHome, state.Binding.ProviderID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transcriptPath := filepath.Join(state.Binding.ProviderHome, "v2", "sessions", sess.History, "messages.jsonl")
+	f, err := os.OpenFile(transcriptPath, os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.WriteString(`{"turn_id":"` + followupTurn + `","message":{"role":"user","content":[]}}` + "\n" +
+		`{"turn_id":"` + followupTurn + `","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"Follow-up completed cleanly."}]}}` + "\n")
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Non-adjacent previous turn must not match due to admission-order check.
+	state.State = "unknown"
+	state.UnknownReason = "SESSION_PROMPT_MISMATCH"
+	state.LaunchKey = followupKey
+	_ = spec
+	if _, settled, err := s.ReconcileStatus(followupKey, status, &state, path); err != nil || settled {
+		t.Fatalf("non-adjacent turn must not reconcile: settled=%t err=%v", settled, err)
+	}
+
+	// Simulate UserPromptSubmit having marked SESSION_PROMPT_MISMATCH after the immediately preceding turn.
+	state.TurnID = repeatedTurn
+	result, settled, err := s.ReconcileStatus(followupKey, status, &state, path)
+	if err != nil || !settled {
+		t.Fatalf("expected pasted follow-up to reconcile from SESSION_PROMPT_MISMATCH: settled=%t err=%v", settled, err)
+	}
+	if result.State != "succeeded" || result.Result == nil || result.Result.Summary != "Follow-up completed cleanly." ||
+		state.State != "idle" || state.TurnID != followupTurn || state.PromptHash != record.Hash(expectedPrompt) {
+		t.Fatalf("unexpected reconciled pasted follow-up state: result=%+v state=%+v", result, state)
 	}
 }
