@@ -143,16 +143,18 @@ type Config struct {
 }
 
 type Observation struct {
-	ConnectorID string  `json:"connectorId,omitempty"`
-	BatchID     string  `json:"batchId,omitempty"`
-	ID          string  `json:"id"`
-	MetricID    string  `json:"metricId"`
-	Date        string  `json:"date"`
-	Value       float64 `json:"value"`
-	Source      string  `json:"source"`
-	SourceKey   string  `json:"sourceKey"`
-	CapturedAt  string  `json:"capturedAt"`
-	Note        string  `json:"note"`
+	ConnectorID    string  `json:"connectorId,omitempty"`
+	BatchID        string  `json:"batchId,omitempty"`
+	EvidencePath   string  `json:"evidencePath,omitempty"`
+	EvidenceSHA256 string  `json:"evidenceSha256,omitempty"`
+	ID             string  `json:"id"`
+	MetricID       string  `json:"metricId"`
+	Date           string  `json:"date"`
+	Value          float64 `json:"value"`
+	Source         string  `json:"source"`
+	SourceKey      string  `json:"sourceKey"`
+	CapturedAt     string  `json:"capturedAt"`
+	Note           string  `json:"note"`
 }
 
 type Review struct {

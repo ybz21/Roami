@@ -279,6 +279,7 @@ func New(cfg Config) *gin.Engine {
 		g.POST("/projects/:key/okr/sync", h.ProjectOKRSync)
 		g.PUT("/projects/:key/okr/memory", h.ProjectOKRMemory)
 		g.POST("/projects/:key/okr/observations", h.ProjectOKRObserve)
+		g.POST("/projects/:key/okr/metrics/record", h.ProjectOKRMetricRecord)
 		g.POST("/projects/:key/okr/collect", h.ProjectOKRCollect)
 		g.POST("/projects/:key/okr/reviews", h.ProjectOKRReview)
 		g.GET("/projects/:key/okr/reviews/:reviewID/evidence", h.ProjectOKREvidence)

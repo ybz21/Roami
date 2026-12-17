@@ -18,6 +18,7 @@ import (
 	clihelp "github.com/ybz21/Roami/internal/cli/help"
 	"github.com/ybz21/Roami/internal/cli/instance"
 	"github.com/ybz21/Roami/internal/cli/model"
+	okrcli "github.com/ybz21/Roami/internal/cli/okr"
 	plugincmd "github.com/ybz21/Roami/internal/cli/plugin"
 	"github.com/ybz21/Roami/internal/cli/session"
 	"github.com/ybz21/Roami/internal/cli/speech"
@@ -130,6 +131,8 @@ func (d Dispatcher) Run(args []string) (handled bool, code int) {
 				return true, d.runSession(append([]string{"help"}, rest[1:]...))
 			case "swarm":
 				return true, swarm.RunCLI(append([]string{"help"}, rest[1:]...))
+			case "okr":
+				return true, okrcli.Run(append([]string{"help"}, rest[1:]...))
 			case "chrome":
 				return true, d.runChrome([]string{"help"})
 			case "adb":
@@ -156,6 +159,8 @@ func (d Dispatcher) Run(args []string) (handled bool, code int) {
 		return true, d.runSession(rest)
 	case "swarm":
 		return true, swarm.RunCLI(rest)
+	case "okr":
+		return true, okrcli.Run(rest)
 	case "ttmux":
 		fmt.Fprintln(os.Stderr, "ttmux entry retired; use roami session <command>")
 		return true, 2
