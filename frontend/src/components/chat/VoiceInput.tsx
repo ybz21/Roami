@@ -36,7 +36,8 @@ export function VoiceInput({ accent, onResult, inline = false, toolbar = false, 
   const pageActive = usePageActive()
   disabled = disabled || !pageActive
   const { t } = useI18n()
-  const { message } = AntApp.useApp()
+  const appMessage = AntApp?.useApp?.()?.message
+  const message = appMessage ?? { info: () => {}, error: () => {}, success: () => {} }
   const kb = useKeybindings().voice
   // 鼠标：点一下开录、再点一下识别（GPT 那种）；触屏：按住说话、上滑取消（微信那种）
   const { coarse } = useLayout()
@@ -231,7 +232,7 @@ export function VoiceInput({ accent, onResult, inline = false, toolbar = false, 
   const active = phase === 'recording' || phase === 'requesting'
   // GPT 式提示：名字 + 键帽。只给鼠标（粗指针下 .ant-tooltip 全站隐藏，长按弹出来收不掉）
   const tipped = clickMode && (toolbar || inline) && micUsable && configured
-  const wrapTip = (btn: React.ReactElement) => (tipped
+  const wrapTip = (btn: React.ReactElement) => (tipped && Tooltip
     ? <Tooltip mouseEnterDelay={0.35} title={<span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>{t(active ? 'voice.stopDictation' : 'voice.dictation')}{hotkey && <kbd style={{ padding: '1px 6px', borderRadius: 'var(--r-xs)', background: 'rgba(255,255,255,.16)', font: '500 var(--fs-micro)/1.4 var(--mono)' }}>{HOTKEY_LABEL}</kbd>}</span>}>{btn}</Tooltip>
     : btn)
   const mm = String(Math.floor(secs / 60)).padStart(2, '0')

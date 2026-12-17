@@ -84,6 +84,38 @@ vi.mock('../chat/ExecutorSessionChat', () => ({
   ),
 }))
 
+vi.mock('../chat/VoiceInput', () => ({
+  default: ({ scope }: { scope?: string }) => (
+    <button type="button" data-testid="voice-input-btn" data-scope={scope}>
+      voice
+    </button>
+  ),
+}))
+
+vi.mock('../files/fileview/FileView', () => ({
+  FileView: ({
+    path,
+    inline,
+    tabbed,
+    forcePreview,
+  }: {
+    path: string
+    inline?: boolean
+    tabbed?: boolean
+    forcePreview?: boolean
+  }) => (
+    <div
+      data-testid="shared-file-view"
+      data-path={path}
+      data-inline={String(Boolean(inline))}
+      data-tabbed={String(Boolean(tabbed))}
+      data-force-preview={String(Boolean(forcePreview))}
+    >
+      {path}
+    </div>
+  ),
+}))
+
 vi.mock('antd', () => ({
   Button: ({
     loading,
@@ -315,6 +347,7 @@ function createPendingSseResponse(signal: AbortSignal): Response {
 }
 
 beforeEach(() => {
+  localStorage.clear()
   mocks.phone = false
   mocks.openEventStream.mockImplementation((_path: string, signal: AbortSignal) =>
     Promise.resolve(createPendingSseResponse(signal)),
@@ -448,7 +481,7 @@ describe('SwarmV2Workspace', () => {
     })
   })
 
-  it('renders artifacts list and invokes onOpenFile callback on click', async () => {
+  it('renders right-side artifact preview with shared FileView and invokes onOpenFile from Open in Files', async () => {
     const snapshot = createFixtureSnapshot()
     const onOpenFile = vi.fn()
     mocks.api.mockResolvedValue({ data: snapshot })
@@ -456,18 +489,15 @@ describe('SwarmV2Workspace', () => {
     render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" onOpenFile={onOpenFile} />)
     await waitFor(() => expect(screen.getByText('Roami Promo')).toBeTruthy())
 
-    // Open right drawer
-    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.openDrawer' }))
-    // Switch to Artifacts tab
-    fireEvent.click(screen.getByRole('tab', { name: /swarm\.v2\.drawer\.artifacts/ }))
+    // Right inspector is open by default on large desktop with Artifact Preview tab active
+    const preview = screen.getByTestId('shared-file-view')
+    expect(preview.getAttribute('data-path')).toBe('/workspace/roami-promo/materials/posts/launch-thread.md')
+    expect(preview.getAttribute('data-inline')).toBe('true')
+    expect(preview.getAttribute('data-tabbed')).toBe('true')
+    expect(preview.getAttribute('data-force-preview')).toBe('true')
+    expect(screen.getByText('Launch thread draft v1')).toBeTruthy()
 
-    const artifactBtn = screen.getByRole('button', {
-      name: 'swarm.v2.artifact.open path=materials/posts/launch-thread.md',
-    })
-    expect(within(artifactBtn).getByText('Launch thread draft v1')).toBeTruthy()
-    expect(within(artifactBtn).getByText('2.0 KB')).toBeTruthy()
-
-    fireEvent.click(artifactBtn)
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.artifact.openInFiles' }))
     expect(onOpenFile).toHaveBeenCalledWith('materials/posts/launch-thread.md', '/workspace/roami-promo')
   })
 
@@ -490,7 +520,7 @@ describe('SwarmV2Workspace', () => {
     render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
     await waitFor(() => expect(screen.getByText('Roami Promo')).toBeTruthy())
 
-    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.openDrawer' }))
+    fireEvent.click(screen.getByRole('tab', { name: /swarm\.v2\.drawer\.tasks/ }))
 
     const statusSelect = screen.getByLabelText<HTMLSelectElement>('swarm.v2.task.statusLabel: Write launch thread')
     expect(statusSelect.value).toBe('todo')
@@ -536,7 +566,6 @@ describe('SwarmV2Workspace', () => {
     render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
     await waitFor(() => expect(screen.getByText('Roami Promo')).toBeTruthy())
 
-    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.openDrawer' }))
     fireEvent.click(screen.getByRole('tab', { name: /swarm\.v2\.drawer\.crons/ }))
 
     expect(screen.getByText('Daily check-in')).toBeTruthy()
@@ -897,7 +926,7 @@ describe('SwarmV2Workspace', () => {
     })
 
     // 3. handleAddTask error
-    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.openDrawer' }))
+    fireEvent.click(screen.getByRole('tab', { name: /swarm\.v2\.drawer\.tasks/ }))
     fireEvent.change(screen.getByLabelText('swarm.v2.task.titlePlaceholder'), { target: { value: 'New task' } })
     fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.task.create' }))
     await waitFor(() => {
@@ -1054,5 +1083,144 @@ describe('SwarmV2Workspace', () => {
         ],
       }),
     )
+  })
+
+  it('supports DM relay filter, reply quote banner, inline artifact click, and right-side stage member filter', async () => {
+    const snapshot = createFixtureSnapshot()
+    snapshot.messages = [
+      ...(snapshot.messages as Record<string, unknown>[]),
+      {
+        id: 2,
+        kind: 'direct',
+        authorKind: 'member',
+        authorMemberId: 'mem-x',
+        authorName: 'XOps',
+        recipientMemberId: 'mem-main',
+        body: 'Drafted materials/posts/launch-thread.md for review',
+        mentions: [],
+        hopCount: 1,
+        createdMs: 1700000007000,
+      },
+      {
+        id: 3,
+        kind: 'tick',
+        authorKind: 'system',
+        authorMemberId: '',
+        authorName: 'system',
+        recipientMemberId: '',
+        body: 'Idle check: 1 task open',
+        mentions: [],
+        hopCount: 0,
+        createdMs: 1700000008000,
+      },
+    ]
+
+    mocks.api.mockImplementation(async (method: string, path: string, body?: Record<string, unknown>) => {
+      if (method === 'GET' && path === '/v2/swarms/sw-a7k9m2p4') return { data: snapshot }
+      if (method === 'POST' && path === '/v2/swarms/sw-a7k9m2p4/messages') {
+        return {
+          data: {
+            id: 4,
+            kind: 'group',
+            authorKind: 'human',
+            authorMemberId: '',
+            authorName: 'human',
+            recipientMemberId: '',
+            body: body?.body,
+            mentions: [],
+            hopCount: 0,
+            createdMs: 1700000009000,
+          },
+        }
+      }
+      return { data: {} }
+    })
+
+    render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
+    await waitFor(() => expect(screen.getByText('Roami Promo')).toBeTruthy())
+
+    // Unified composer renders voice input and upload without a model picker
+    expect(screen.getByTestId('voice-input-btn')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'agent.composer.addFiles' })).toBeTruthy()
+
+    // Filter to DM relay only (scoped to main chat area; stage ticker still shows live team tick)
+    const main = screen.getByRole('main')
+    fireEvent.click(screen.getByRole('tab', { name: /swarm\.v2\.chat\.filterDirect/ }))
+    expect(within(main).getByText('swarm.v2.chat.directRelayBadge')).toBeTruthy()
+    expect(within(main).queryByText('Idle check: 1 task open')).toBeNull()
+
+    // Click inline artifact card inside the DM relay -> selects artifact in right-side FileView
+    const inlineArtifactBtns = within(main).getAllByRole('button', {
+      name: 'swarm.v2.artifact.open path=materials/posts/launch-thread.md',
+    })
+    fireEvent.click(inlineArtifactBtns[0])
+    expect(screen.getByTestId('shared-file-view').getAttribute('data-path')).toBe(
+      '/workspace/roami-promo/materials/posts/launch-thread.md',
+    )
+
+    // Chat-first artifact feedback prefills composer draft
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.artifact.feedback' }))
+    const textbox = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'swarm.v2.groupPlaceholder' })
+    expect(textbox.value).toContain('@XOps ')
+    expect(textbox.value).toContain('materials/posts/launch-thread.md')
+
+    // Switch back to All and click Reply on message 1
+    fireEvent.click(screen.getByRole('tab', { name: 'swarm.v2.chat.filterAll' }))
+    const replyBtns = within(main).getAllByRole('button', { name: 'swarm.v2.chat.replyAction' })
+    fireEvent.click(replyBtns[0])
+    expect(screen.getByText('swarm.chat.replyingToAuthor name=Main')).toBeTruthy()
+
+    // Send reply and verify lightweight quote prefix is sent cleanly
+    fireEvent.change(textbox, { target: { value: 'Looks great, proceed.' } })
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.send' }))
+
+    await waitFor(() => {
+      expect(mocks.api).toHaveBeenCalledWith('POST', '/v2/swarms/sw-a7k9m2p4/messages', {
+        body: expect.stringContaining('> @Main (#1):'),
+      })
+    })
+
+    // Right-side Collaboration Stage: clicking a member chip filters group chat
+    const stageRegion = screen.getByRole('region', { name: 'swarm.v2.stage.title' })
+    fireEvent.click(within(stageRegion).getByRole('button', { name: 'XOps' }))
+    expect(screen.getByText('swarm.v2.chat.filteringMember name=XOps')).toBeTruthy()
+
+    // Collapsing stage removes it cleanly (0px)
+    fireEvent.click(within(stageRegion).getByRole('button', { name: 'swarm.v2.stage.collapse' }))
+    expect(screen.queryByRole('region', { name: 'swarm.v2.stage.title' })).toBeNull()
+  })
+
+  it('opens shared FileView and Collaboration Stage in MobileSubPage on phone', async () => {
+    mocks.phone = true
+    const snapshot = createFixtureSnapshot()
+    snapshot.messages = [
+      {
+        id: 1,
+        kind: 'group',
+        authorKind: 'member',
+        authorMemberId: 'mem-x',
+        authorName: 'XOps',
+        recipientMemberId: '',
+        body: 'Submitted materials/posts/launch-thread.md',
+        mentions: [],
+        hopCount: 0,
+        createdMs: 1700000006000,
+      },
+    ]
+    mocks.api.mockResolvedValue({ data: snapshot })
+
+    render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'swarm.v2.groupChat' })).toBeTruthy())
+
+    // Phone opens shared FileView when tapping inline artifact card
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.artifact.open path=materials/posts/launch-thread.md' }))
+    expect(screen.getByTestId('shared-file-view').getAttribute('data-path')).toBe(
+      '/workspace/roami-promo/materials/posts/launch-thread.md',
+    )
+
+    // Go back and open Collaboration Stage MobileSubPage
+    fireEvent.click(screen.getByRole('button', { name: 'common.back' }))
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.stage.title' }))
+    expect(screen.getByRole('region', { name: 'swarm.v2.stage.title' })).toBeTruthy()
   })
 })

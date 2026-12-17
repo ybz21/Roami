@@ -1,4 +1,4 @@
-/* Go 原生 Swarm v2 极简工作区样式：平面同底、1px 细线分隔、严格 Design Tokens。 */
+/* Go 原生 Swarm v2 工作区样式：平面同底、1px 细线分隔、严格 Design Tokens。 */
 
 .swarm-v2 {
   display: flex;
@@ -31,6 +31,7 @@
   min-height: 44px;
   padding: var(--sp-2) var(--sp-3);
   border-bottom: 1px solid var(--border-subtle);
+  flex: 0 0 auto;
 }
 
 .swarm-v2-team-meta {
@@ -198,17 +199,33 @@
   color: var(--accent);
 }
 
+.swarm-v2-badge.swarm {
+  background: var(--swarm-soft);
+  border-color: var(--swarm-border);
+  color: var(--swarm);
+}
+
 .swarm-v2-warn-ico {
   color: var(--danger);
   display: inline-flex;
   flex: 0 0 auto;
 }
 
-/* ── 中间主工作区（群聊 / 成员视图） ── */
+/* ── 中间主工作区（100% 完整高度群聊 / 成员视图） ── */
 .swarm-v2-main {
   display: flex;
   flex-direction: column;
-  flex: 1;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg-base);
+}
+
+.swarm-v2-chat-column {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
@@ -256,9 +273,74 @@
 .swarm-v2-header-actions {
   display: flex;
   align-items: center;
-  gap: var(--sp-2);
+  gap: var(--sp-1);
   flex: 0 0 auto;
   flex-wrap: wrap;
+}
+
+/* ── 筛选条 ── */
+.swarm-v2-filter-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-4);
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-base);
+  flex: 0 0 auto;
+}
+
+.swarm-v2-filter-tabs {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  flex-wrap: wrap;
+}
+
+.swarm-v2-filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  height: 26px;
+  padding: 0 var(--sp-2);
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: var(--fs-meta);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+:where(html[data-pointer="fine"]) .swarm-v2-filter-pill:hover {
+  background: var(--list-hover);
+  color: var(--text-bright);
+}
+
+.swarm-v2-filter-pill[aria-selected="true"] {
+  background: var(--sel-bg);
+  color: var(--text-bright);
+  font-weight: 600;
+}
+
+.swarm-v2-filter-count {
+  font-size: var(--fs-micro);
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.swarm-v2-member-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 2px var(--sp-2);
+  border: 1px solid var(--accent-border);
+  border-radius: var(--r-pill);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: var(--fs-meta);
 }
 
 /* ── 成员视图 ── */
@@ -380,6 +462,7 @@
   font: inherit;
   font-size: var(--fs-meta);
   cursor: pointer;
+  white-space: nowrap;
 }
 
 .swarm-v2-mode-btn[aria-pressed="true"] {
@@ -393,14 +476,15 @@
   background: var(--list-hover);
 }
 
-/* ── 消息流与输入区 ── */
+/* ── 消息流与富文本展示 ── */
 .swarm-v2-chat-scroll {
   display: flex;
   flex-direction: column;
   gap: var(--sp-3);
-  flex: 1;
+  flex: 1 1 0;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: var(--sp-4);
 }
 
@@ -415,7 +499,7 @@
 .swarm-v2-msg-list {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-3);
+  gap: var(--sp-4);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -426,19 +510,75 @@
   flex-direction: column;
   gap: var(--sp-1);
   min-width: 0;
+  border-radius: var(--r-sm);
+  transition: background-color 0.25s ease;
+}
+
+.swarm-v2-msg.is-flash,
+.swarm-v2-system-line.is-flash {
+  background: var(--accent-soft);
 }
 
 .swarm-v2-msg-head {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: var(--sp-2);
   font-size: var(--fs-meta);
   color: var(--text-dim);
 }
 
+.swarm-v2-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--bg-container);
+  color: var(--text-bright);
+  font-size: var(--fs-micro);
+  font-weight: 600;
+  flex: 0 0 auto;
+}
+
+.swarm-v2-avatar[data-role="human"] {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.swarm-v2-avatar[data-role="main"] {
+  border-color: var(--swarm-border);
+  background: var(--swarm-soft);
+  color: var(--swarm);
+}
+
 .swarm-v2-msg-author {
   font-weight: 600;
   color: var(--text-bright);
+}
+
+.swarm-v2-msg-runtime {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  font-size: var(--fs-meta);
+  color: var(--text-dim);
+}
+
+.swarm-v2-msg-content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+  padding-left: calc(22px + var(--sp-2));
+}
+
+.swarm-v2-prose {
+  max-width: 78ch;
+  min-width: 0;
 }
 
 .swarm-v2-msg-body {
@@ -450,11 +590,13 @@
   word-break: break-word;
 }
 
-.swarm-v2-msg[data-author="human"] .swarm-v2-msg-body {
+.swarm-v2-msg[data-author="human"] .swarm-v2-msg-content {
   padding: var(--sp-2) var(--sp-3);
   border-radius: var(--r-sm);
   background: var(--bg-container);
   border: 1px solid var(--border-subtle);
+  border-left: 2px solid var(--accent);
+  max-width: 78ch;
 }
 
 .swarm-v2-mention {
@@ -464,6 +606,246 @@
   background: var(--accent-soft);
   color: var(--accent);
   font-weight: 500;
+}
+
+.swarm-v2-mention-inline-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+  margin-bottom: var(--sp-1);
+}
+
+.swarm-v2-quote-strip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  max-width: 78ch;
+  padding: var(--sp-1) var(--sp-2);
+  border: 0;
+  border-left: 2px solid var(--border);
+  border-radius: 0 var(--r-xs) var(--r-xs) 0;
+  background: var(--bg-container);
+  color: var(--text-dim);
+  font: inherit;
+  font-size: var(--fs-meta);
+  text-align: left;
+  cursor: pointer;
+}
+
+:where(html[data-pointer="fine"]) .swarm-v2-quote-strip:hover {
+  border-left-color: var(--accent);
+  color: var(--text-bright);
+}
+
+.swarm-v2-quote-strip strong {
+  color: var(--text-bright);
+  flex: 0 0 auto;
+}
+
+.swarm-v2-quote-strip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── 私信中继折叠卡 ── */
+.swarm-v2-dm-card {
+  display: flex;
+  flex-direction: column;
+  max-width: 78ch;
+  border: 1px solid var(--border-subtle);
+  border-left: 2px solid var(--ok);
+  border-radius: var(--r-sm);
+  background: var(--bg-container);
+  overflow: hidden;
+}
+
+.swarm-v2-dm-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  width: 100%;
+  min-height: 36px;
+  padding: var(--sp-2) var(--sp-3);
+  border: 0;
+  background: transparent;
+  color: var(--text-bright);
+  font: inherit;
+  font-size: var(--fs-meta);
+  text-align: left;
+  cursor: pointer;
+}
+
+:where(html[data-pointer="fine"]) .swarm-v2-dm-head:hover {
+  background: var(--list-hover);
+}
+
+.swarm-v2-dm-route {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  font-weight: 600;
+  color: var(--text-bright);
+  min-width: 0;
+}
+
+.swarm-v2-dm-time {
+  margin-left: auto;
+  color: var(--text-dim);
+  flex: 0 0 auto;
+}
+
+.swarm-v2-dm-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: 0 var(--sp-3) var(--sp-3);
+  border-top: 1px solid var(--border-subtle);
+  padding-top: var(--sp-2);
+}
+
+/* ── 行内产物卡片 ── */
+.swarm-v2-inline-artifacts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  max-width: 78ch;
+}
+
+.swarm-v2-inline-artifact {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  width: 100%;
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--border-subtle);
+  border-left: 2px solid var(--swarm);
+  border-radius: var(--r-sm);
+  background: var(--bg-container);
+  color: var(--text-bright);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+:where(html[data-pointer="fine"]) .swarm-v2-inline-artifact:hover {
+  border-color: var(--border);
+  border-left-color: var(--swarm);
+  background: var(--bg-elevated);
+}
+
+.swarm-v2-inline-artifact-icon {
+  display: inline-flex;
+  color: var(--swarm);
+  flex: 0 0 auto;
+}
+
+.swarm-v2-inline-artifact-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.swarm-v2-inline-artifact-path {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--fs-meta);
+  color: var(--accent);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.swarm-v2-inline-artifact-summary {
+  font-size: var(--fs-sm);
+  color: var(--text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.swarm-v2-inline-artifact-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  font-size: var(--fs-micro);
+  color: var(--text-dim);
+  flex: 0 0 auto;
+}
+
+/* ── 消息操作条 ── */
+.swarm-v2-msg-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  opacity: 0;
+  transition: opacity 0.14s ease;
+}
+
+:where(html[data-pointer="fine"]) .swarm-v2-msg:hover .swarm-v2-msg-actions,
+.swarm-v2-msg:focus-within .swarm-v2-msg-actions,
+html[data-pointer="coarse"] .swarm-v2-msg-actions {
+  opacity: 1;
+}
+
+.swarm-v2-msg-act {
+  font-size: var(--fs-meta);
+}
+
+/* ── 紧凑系统 / 巡检 / 定时单行 ── */
+.swarm-v2-system-line {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  border-radius: var(--r-pill);
+}
+
+.swarm-v2-system-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  max-width: 100%;
+  padding: var(--sp-1) var(--sp-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-pill);
+  background: var(--bg-base);
+  color: var(--text-dim);
+  font: inherit;
+  font-size: var(--fs-meta);
+  text-align: left;
+  cursor: pointer;
+}
+
+:where(html[data-pointer="fine"]) .swarm-v2-system-pill:hover {
+  border-color: var(--border);
+  color: var(--text-bright);
+}
+
+.swarm-v2-system-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.swarm-v2-system-text.is-expanded {
+  white-space: pre-wrap;
+  overflow: visible;
+}
+
+/* ── 实时工作中状态条 & 输入区 ── */
+.swarm-v2-typing-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-4);
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-base);
+  color: var(--text-dim);
+  font-size: var(--fs-meta);
+  flex: 0 0 auto;
 }
 
 .swarm-v2-composer-wrap {
@@ -482,17 +864,62 @@
   flex-wrap: wrap;
 }
 
+.swarm-v2-composer-mode {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.swarm-v2-direct-select {
+  min-width: 112px;
+  max-width: 160px;
+}
+
+.swarm-v2-reply-banner {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-2);
+  margin-bottom: var(--sp-2);
+  border-left: 2px solid var(--accent);
+  border-radius: 0 var(--r-xs) var(--r-xs) 0;
+  background: var(--bg-base);
+  color: var(--text-dim);
+  font-size: var(--fs-meta);
+}
+
+.swarm-v2-reply-banner-text {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+}
+
+.swarm-v2-reply-banner-text strong {
+  color: var(--text-bright);
+  flex: 0 0 auto;
+}
+
+.swarm-v2-reply-banner-text span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .swarm-v2-composer-error {
   margin: 0;
   font-size: var(--fs-meta);
   color: var(--danger);
 }
 
-/* ── 右侧可折叠抽屉（任务板 / 产物 / 闹钟） ── */
+/* ── 右侧检查器（顶部 Tabs + 底部协作舞台） ── */
 .swarm-v2-drawer {
   display: flex;
   flex-direction: column;
-  flex: 0 0 340px;
+  flex: 0 0 clamp(360px, 33vw, 500px);
   min-width: 0;
   min-height: 0;
   background: var(--bg-base);
@@ -515,6 +942,14 @@
   align-items: center;
   gap: var(--sp-1);
   min-width: 0;
+  overflow-x: auto;
+}
+
+.swarm-v2-drawer-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  flex: 0 0 auto;
 }
 
 .swarm-v2-drawer-tab {
@@ -531,6 +966,7 @@
   font-size: var(--fs-meta);
   cursor: pointer;
   white-space: nowrap;
+  flex: 0 0 auto;
 }
 
 :where(html[data-pointer="fine"]) .swarm-v2-drawer-tab:hover {
@@ -544,16 +980,426 @@
   font-weight: 600;
 }
 
+.swarm-v2-inspector-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
 .swarm-v2-drawer-body {
   display: flex;
   flex-direction: column;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.swarm-v2-drawer-scroll {
+  display: flex;
+  flex-direction: column;
   gap: var(--sp-3);
-  flex: 1;
+  flex: 1 1 0;
   min-height: 0;
   overflow-y: auto;
   padding: var(--sp-3);
 }
 
+.swarm-v2-inspector-stage {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 276px;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-base);
+}
+
+.swarm-v2-inspector-stage.is-full {
+  flex: 1 1 0;
+  border-top: 0;
+}
+
+/* ── 实时协作舞台（右侧面板底部 / 全高 / 手机二级页） ── */
+.swarm-v2-stage {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg-base);
+}
+
+.swarm-v2-stage-hud {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  min-height: 36px;
+  padding: var(--sp-1) var(--sp-3);
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-base);
+  flex: 0 0 auto;
+}
+
+.swarm-v2-stage-hud-left {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  color: var(--text-bright);
+}
+
+.swarm-v2-stage-hud-meta {
+  font-size: var(--fs-micro);
+  font-weight: 400;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+.swarm-v2-stage-hud-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  flex: 0 0 auto;
+}
+
+.swarm-v2-stage-canvas-host {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg-base);
+}
+
+.swarm-v2-stage-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.swarm-v2-stage-legend {
+  position: absolute;
+  top: var(--sp-1);
+  left: var(--sp-3);
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-micro);
+  color: var(--text-dim);
+  pointer-events: none;
+}
+
+.swarm-v2-stage-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  white-space: nowrap;
+}
+
+.swarm-v2-stage-swatch {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  display: inline-block;
+  background: var(--accent);
+}
+
+.swarm-v2-stage-swatch[data-kind="dm"] { background: var(--ok); }
+.swarm-v2-stage-swatch[data-kind="artifact"] { background: var(--swarm); }
+.swarm-v2-stage-swatch[data-kind="tick"] { background: var(--warn); }
+
+.swarm-v2-stage-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.swarm-v2-stage-anchor {
+  position: absolute;
+  transform: translate(-50%, 0);
+  pointer-events: auto;
+  z-index: 2;
+}
+
+.swarm-v2-stage-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  height: 22px;
+  padding: 0 var(--sp-2);
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border);
+  background: var(--bg-container);
+  color: var(--text-bright);
+  font: inherit;
+  font-size: var(--fs-micro);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+:where(html[data-pointer="fine"]) .swarm-v2-stage-chip:hover {
+  border-color: var(--accent-border);
+}
+
+.swarm-v2-stage-chip[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.swarm-v2-stage-chip[data-state="working"] {
+  border-color: var(--accent-border);
+}
+
+.swarm-v2-stage-bubble {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  pointer-events: auto;
+  z-index: 3;
+  max-width: 196px;
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  box-shadow: var(--elevated-shadow);
+  font: inherit;
+  font-size: var(--fs-micro);
+  line-height: 1.35;
+  color: var(--text-bright);
+  text-align: left;
+  cursor: pointer;
+}
+
+.swarm-v2-stage-bubble[data-kind="group"] { border-color: var(--accent-border); }
+.swarm-v2-stage-bubble[data-kind="dm"] { border-color: var(--ok-border); }
+.swarm-v2-stage-bubble[data-kind="artifact"] { border-color: var(--swarm-border); }
+.swarm-v2-stage-bubble[data-kind="tick"] { border-color: var(--warn-border); }
+
+.swarm-v2-stage-bubble-route {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  font-weight: 600;
+  color: var(--accent);
+  margin-bottom: 2px;
+}
+
+.swarm-v2-stage-bubble[data-kind="dm"] .swarm-v2-stage-bubble-route { color: var(--ok); }
+.swarm-v2-stage-bubble[data-kind="artifact"] .swarm-v2-stage-bubble-route { color: var(--swarm); }
+.swarm-v2-stage-bubble[data-kind="tick"] .swarm-v2-stage-bubble-route { color: var(--warn); }
+
+.swarm-v2-stage-bubble-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  color: var(--text-bright);
+}
+
+.swarm-v2-stage-ticker {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  width: 100%;
+  min-height: 34px;
+  padding: var(--sp-1) var(--sp-3);
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-base);
+  color: var(--text-dim);
+  font: inherit;
+  font-size: var(--fs-meta);
+  text-align: left;
+  cursor: pointer;
+  flex: 0 0 auto;
+  flex-shrink: 0;
+}
+
+.swarm-v2-stage-ticker:disabled {
+  cursor: default;
+}
+
+:where(html[data-pointer="fine"]) .swarm-v2-stage-ticker:not(:disabled):hover {
+  background: var(--list-hover);
+  color: var(--text-bright);
+}
+
+.swarm-v2-stage-ticker-route {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  font-weight: 600;
+  color: var(--text-bright);
+  flex: 0 0 auto;
+}
+
+.swarm-v2-stage-ticker-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── 产物预览区（共享 FileView 容器） ── */
+.swarm-v2-artifact-empty {
+  padding: var(--sp-4);
+}
+
+.swarm-v2-artifact-preview {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.swarm-v2-artifact-strip {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: var(--sp-2) var(--sp-3);
+  border-bottom: 1px solid var(--border-subtle);
+  overflow-x: auto;
+  flex: 0 0 auto;
+}
+
+.swarm-v2-artifact-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  height: 28px;
+  padding: 0 var(--sp-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--fs-micro);
+  white-space: nowrap;
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+
+:where(html[data-pointer="fine"]) .swarm-v2-artifact-tab:hover {
+  background: var(--list-hover);
+  color: var(--text-bright);
+}
+
+.swarm-v2-artifact-tab[aria-selected="true"] {
+  background: var(--sel-bg);
+  border-color: var(--border);
+  color: var(--text-bright);
+  font-weight: 600;
+}
+
+.swarm-v2-artifact-tab-name {
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.swarm-v2-artifact-tab-size {
+  color: var(--text-dimmer);
+}
+
+.swarm-v2-artifact-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border-bottom: 1px solid var(--border-subtle);
+  flex: 0 0 auto;
+}
+
+.swarm-v2-artifact-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.swarm-v2-artifact-summary {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--text-bright);
+  line-height: 1.45;
+}
+
+.swarm-v2-artifact-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+}
+
+.swarm-v2-meta-disclosure {
+  font-size: var(--fs-meta);
+  color: var(--text-dim);
+}
+
+.swarm-v2-meta-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  cursor: pointer;
+  list-style: none;
+  color: var(--text-dim);
+  font-size: var(--fs-meta);
+}
+
+.swarm-v2-meta-summary::-webkit-details-marker {
+  display: none;
+}
+
+.swarm-v2-meta-grid {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--sp-1) var(--sp-3);
+  margin: var(--sp-2) 0 0;
+  font-size: var(--fs-meta);
+}
+
+.swarm-v2-meta-grid dt {
+  color: var(--text-dim);
+}
+
+.swarm-v2-meta-grid dd {
+  margin: 0;
+  color: var(--text-bright);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.swarm-v2-artifact-viewer {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* ── 任务 / 成员 / 定时列表 ── */
 .swarm-v2-inline-form {
   display: flex;
   flex-direction: column;
@@ -606,6 +1452,13 @@
   word-break: break-word;
 }
 
+.swarm-v2-member-inline-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
 .swarm-v2-row-meta {
   display: flex;
   align-items: center;
@@ -613,6 +1466,21 @@
   flex-wrap: wrap;
   font-size: var(--fs-meta);
   color: var(--text-dim);
+}
+
+.swarm-v2-members-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding-top: var(--sp-3);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.swarm-v2-section-title {
+  margin: 0;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--text-bright);
 }
 
 .swarm-v2-artifact-btn {
@@ -642,13 +1510,26 @@
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: var(--fs-meta);
   color: var(--accent);
-  word-break: break-all;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .swarm-v2-hint {
   margin: 0;
   font-size: var(--fs-meta);
   color: var(--text-dim);
+}
+
+.swarm-v2-task-desc-btn {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
 }
 
 .swarm-v2-task-desc {
@@ -659,6 +1540,23 @@
   line-height: 1.45;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+.swarm-v2-task-desc-btn.is-expanded .swarm-v2-task-desc {
+  display: block;
+  -webkit-line-clamp: unset;
+  overflow: visible;
+}
+
+/* ── 手机二级页内容容器 ── */
+.swarm-v2-mobile-sub {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg-base);
 }
 
 /* ── 配置弹窗内部布局 ── */
@@ -708,24 +1606,15 @@
   margin-left: auto;
 }
 
-/* ── 响应式：compact / medium 单栏 ── */
-html[data-size="compact"] .swarm-v2-sidebar,
-html[data-size="medium"] .swarm-v2-sidebar {
-  flex: 1 1 auto;
-  width: 100%;
-  border-right: 0;
-}
-
-html[data-size="compact"] .swarm-v2-drawer,
-html[data-size="medium"] .swarm-v2-drawer {
-  flex: 1 1 auto;
-  width: 100%;
-  border-left: 0;
-}
-
+/* ── 响应式：compact / medium 手机单栏 ── */
 html[data-size="compact"] .swarm-v2-header,
 html[data-size="medium"] .swarm-v2-header {
   padding: var(--sp-2) var(--pad-page);
+}
+
+html[data-size="compact"] .swarm-v2-filter-strip,
+html[data-size="medium"] .swarm-v2-filter-strip {
+  padding: var(--sp-1) var(--pad-page);
 }
 
 html[data-size="compact"] .swarm-v2-chat-scroll,
@@ -738,10 +1627,32 @@ html[data-size="medium"] .swarm-v2-composer-wrap {
   padding: var(--sp-2) var(--pad-page) max(var(--sp-3), var(--safe-b));
 }
 
+html[data-size="compact"] .swarm-v2-msg-content,
+html[data-size="medium"] .swarm-v2-msg-content {
+  padding-left: 0;
+}
+
 /* ── 粗指针触控命中区 >= 44px ── */
 html[data-pointer="coarse"] .swarm-v2-nav-item,
 html[data-pointer="coarse"] .swarm-v2-drawer-tab,
 html[data-pointer="coarse"] .swarm-v2-mode-btn,
-html[data-pointer="coarse"] .swarm-v2-artifact-btn {
+html[data-pointer="coarse"] .swarm-v2-filter-pill,
+html[data-pointer="coarse"] .swarm-v2-artifact-tab,
+html[data-pointer="coarse"] .swarm-v2-artifact-btn,
+html[data-pointer="coarse"] .swarm-v2-stage-ticker {
   min-height: var(--tap);
+}
+
+html[data-pointer="coarse"] .swarm-v2-stage-chip {
+  position: relative;
+}
+
+html[data-pointer="coarse"] .swarm-v2-stage-chip::after {
+  content: '';
+  position: absolute;
+  left: -6px;
+  right: -6px;
+  top: 50%;
+  height: var(--tap);
+  transform: translateY(-50%);
 }

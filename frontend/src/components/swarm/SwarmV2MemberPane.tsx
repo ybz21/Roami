@@ -9,11 +9,13 @@ import {
   WarnIcon,
 } from '../../icons'
 import { agentName, isAgentKind } from '../../agent-kind'
+import { atPaths } from '../../agent-paths'
 import { useI18n } from '../../i18n'
-import { nodeApi } from '../cluster/node-url'
+import { nodeApi, useCurrentNodeId } from '../cluster/node-url'
 import BackButton from '../BackButton'
 import ExecutorSessionChat from '../chat/ExecutorSessionChat'
-import ConversationComposer from '../chat/ConversationComposer'
+import ConversationComposer, { type ComposerAttachmentItem } from '../chat/ConversationComposer'
+import Markdown from '../markdown/Markdown'
 import Timestamp from '../Timestamp'
 import { shortModelName } from './swarm-chat-model'
 import type {
@@ -21,9 +23,11 @@ import type {
   SwarmV2Message,
   SwarmV2SessionAction,
 } from './swarm-v2-api'
+import { hasRichMarkdown } from './swarm-v2-message-format'
 
 type Props = {
   swarmId: string
+  projectDir?: string
   member: SwarmV2Member
   messages: SwarmV2Message[]
   onControlSession: (memberId: string, action: SwarmV2SessionAction) => Promise<SwarmV2Member>
@@ -36,6 +40,7 @@ type Props = {
 
 export default function SwarmV2MemberPane({
   swarmId,
+  projectDir,
   member,
   messages,
   onControlSession,
@@ -46,16 +51,19 @@ export default function SwarmV2MemberPane({
   headerExtra,
 }: Props) {
   const { t } = useI18n()
+  const nodeId = useCurrentNodeId()
   const isOnline = member.state !== 'offline' && Boolean(member.sessionId)
   const [viewMode, setViewMode] = useState<'terminal' | 'direct'>(isOnline ? 'terminal' : 'direct')
   const [busyAction, setBusyAction] = useState<SwarmV2SessionAction | null>(null)
   const [actionError, setActionError] = useState('')
   const [draft, setDraft] = useState('')
+  const [attachments, setAttachments] = useState<ComposerAttachmentItem[]>([])
   const [sending, setSending] = useState(false)
 
   useEffect(() => {
     setViewMode(Boolean(member.sessionId) && member.state !== 'offline' ? 'terminal' : 'direct')
     setActionError('')
+    setAttachments([])
     // 仅在切换成员或底层会话变更时重置模式，避免 idle/working 状态翻转打断私聊阅读
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [member.id, member.sessionId])
@@ -85,14 +93,19 @@ export default function SwarmV2MemberPane({
     }
   }
 
-  const sendDirectText = async (text: string) => {
-    const body = text.trim()
+  const sendDirectText = async (text: string, extraPaths: string[] = []) => {
+    const trimmed = text.trim()
+    const parts: string[] = []
+    if (trimmed) parts.push(trimmed)
+    if (extraPaths.length > 0) parts.push(atPaths(extraPaths).trim())
+    const body = parts.join('\n\n')
     if (!body) return
     setSending(true)
     setActionError('')
     try {
       await onSendDirect(member.id, body)
       setDraft('')
+      setAttachments([])
     } catch (cause) {
       const reason = cause instanceof Error ? cause.message : String(cause)
       setActionError(t('swarm.v2.sendFailed', { reason }))
@@ -259,7 +272,13 @@ export default function SwarmV2MemberPane({
                         </span>
                         <Timestamp value={msg.createdMs} />
                       </div>
-                      <p className="swarm-v2-msg-body">{msg.body}</p>
+                      <div className="swarm-v2-prose">
+                        {hasRichMarkdown(msg.body) ? (
+                          <Markdown>{msg.body}</Markdown>
+                        ) : (
+                          <p className="swarm-v2-msg-body">{msg.body}</p>
+                        )}
+                      </div>
                     </li>
                   ))}
                 </ol>
@@ -272,10 +291,28 @@ export default function SwarmV2MemberPane({
                 onChange={setDraft}
                 label={t('swarm.v2.member.directPlaceholder', { name: member.name })}
                 placeholder={t('swarm.v2.member.directPlaceholder', { name: member.name })}
+                showModelPicker={false}
+                fileUpload={{
+                  directory: projectDir || '/tmp',
+                  imageDirectory: projectDir || '/tmp',
+                  items: attachments,
+                  onItemsChange: setAttachments,
+                  onError: setActionError,
+                }}
+                voiceConfig={{
+                  scope: `swarm-v2:${swarmId}:dm:${member.id}:${nodeId || 'local'}`,
+                  hotkey: true,
+                  accent: 'var(--accent)',
+                }}
                 send={{
                   label: t('swarm.v2.send'),
                   pending: sending,
-                  onClick: () => { void sendDirectText(draft).catch(() => {}) },
+                  onClick: () => {
+                    const readyPaths = attachments
+                      .filter(item => !item.uploading && Boolean(item.path))
+                      .map(item => item.path)
+                    void sendDirectText(draft, readyPaths).catch(() => {})
+                  },
                 }}
               />
             </div>
