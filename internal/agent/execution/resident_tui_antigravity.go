@@ -165,7 +165,7 @@ func buildAntigravityCommand(ac spawn.AgentConfig, conversation, promptFile stri
 	}
 	invocation += " --prompt-interactive" + promptSuffix
 
-	if meta, ok := antigravityLaunchMetaFromArgs(after); ok &&
+	if meta, ok := antigravityLaunchMetaFromArgs(before + after); ok &&
 		filepath.Base(meta.Executable) == "roami" &&
 		firstShellTokenBase(before) == "agy" {
 		if outcomePath, ok := prepareAntigravityOutcomePath(meta.LockDir); ok {

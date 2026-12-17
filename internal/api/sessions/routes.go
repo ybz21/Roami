@@ -13,6 +13,7 @@ import (
 	"github.com/ybz21/Roami/internal/api/respond"
 	"github.com/ybz21/Roami/internal/id"
 	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
+	sessmeta "github.com/ybz21/Roami/internal/session/store"
 )
 
 // SanitizeSessionName 把不允许出现在会话名中的分隔符替换掉（'.' 和 ':' 替换为 '_'）。
@@ -151,6 +152,10 @@ func (a *Handler) RenameSession(c *gin.Context) {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "NATIVE_ERROR", "message": err.Error()}})
 			return
 		}
+		rt := lifecycleRuntime(c.Request.Context())
+		meta := sessmeta.New(rt.HomeDir)
+		meta.DataDir = rt.DataDir
+		_ = meta.SetLabel(sess, label)
 		c.JSON(http.StatusOK, gin.H{"data": gin.H{"name": sess, "label": label}})
 		return
 	}

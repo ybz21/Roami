@@ -152,7 +152,7 @@ func dispatchNativeSessionCLI(cmd string, args []string, in io.Reader, out, errO
 			fmt.Fprintf(errOut, "native terminal host unavailable: %v\n", err)
 			return true, 1
 		}
-		return true, nativeCLIList(cli, paths, rest, backendFlag == "native", out, errOut)
+		return true, nativeCLIList(mgr, cli, paths, rest, backendFlag == "native", out, errOut)
 	}
 	if err != nil {
 		if errors.Is(err, sessionipc.ErrNoActiveHost) && !creates && !explicitNative && !dormant {
@@ -207,7 +207,7 @@ func dispatchNativeSessionCLI(cmd string, args []string, in io.Reader, out, errO
 	case "keys":
 		return nativeCLIKeys(cli, rest, errOut)
 	case "rename":
-		return nativeCLIRename(cli, rest, out, errOut)
+		return nativeCLIRename(cli, paths, rest, out, errOut)
 	case "kill":
 		return nativeCLIKill(cli, paths, rest, out, errOut)
 	default:

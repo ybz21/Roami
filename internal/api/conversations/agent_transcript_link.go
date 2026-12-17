@@ -60,35 +60,62 @@ func (l *Linker) Reconcile(procs map[string]AgentProcess, observe func(string) (
 		}
 	}
 	for sess, p := range procs {
-		if p.Kind != "claude" || p.Dir == "" {
-			continue
-		}
-		var provider string
-		var managed bool
-		if observe != nil {
-			if state, ok := observe(sess); ok {
-				provider, managed = terminalTranscriptProvider(state, "claude")
+		var uuid string
+		switch p.Kind {
+		case "claude":
+			if p.Dir == "" {
+				continue
 			}
-		}
-		uuid := provider
-		if uuid == "" {
-			argv := procArgvOf(p.Pid)
-			uuid = claudeProcessID(p.Pid, argv)
-			if uuid == "" && !managed && perDir[p.Dir] == 1 && (observe == nil || uniqueTranscriptProcess(p, procChildren())) {
-				if file := pickTranscript(projectDirFor(p.Dir), argv, procStartOf(p.Pid)); file != "" {
-					uuid = strings.TrimSuffix(filepath.Base(file), ".jsonl")
+			var provider string
+			var managed bool
+			if observe != nil {
+				if state, ok := observe(sess); ok {
+					provider, managed = terminalTranscriptProvider(state, "claude")
 				}
 			}
-		}
-		if uuid == "" || l.linked[sess] == uuid {
+			uuid = provider
+			if uuid == "" {
+				argv := procArgvOf(p.Pid)
+				uuid = claudeProcessID(p.Pid, argv)
+				if uuid == "" && !managed && perDir[p.Dir] == 1 && (observe == nil || uniqueTranscriptProcess(p, procChildren())) {
+					if file := pickTranscript(projectDirFor(p.Dir), argv, procStartOf(p.Pid)); file != "" {
+						uuid = strings.TrimSuffix(filepath.Base(file), ".jsonl")
+					}
+				}
+			}
+		case "antigravity":
+			if observe != nil {
+				if state, ok := observe(sess); ok && state.Status == sessionbackend.StatusAlive && state.PID > 0 {
+					if binding, ok := ResolvePaneAntigravityConversation("", state.PID, state, true); ok {
+						uuid = binding.ID
+					}
+				}
+			}
+		case "mcode":
+			if observe != nil {
+				if state, ok := observe(sess); ok {
+					if binding, ok := mcodeConversation(state, p.Pid); ok {
+						uuid = binding.Session.ID
+					}
+				}
+			}
+		case "codex":
+			uuid = codexResumeID(procArgvOf(p.Pid))
+		default:
 			continue
 		}
-		l.linked[sess] = uuid
-		link(sess, uuid, "claude")
+		key := p.Kind + ":" + uuid
+		if uuid == "" || l.linked[sess] == key {
+			continue
+		}
+		l.linked[sess] = key
+		link(sess, uuid, p.Kind)
 	}
-	// 不跑 claude 了（关了 / 退出了 / 会话没了）：忘掉，下次再起从头认
+	// 不跑受支持 agent 了（关了 / 退出了 / 会话没了）：忘掉，下次再起从头认
 	for sess := range l.linked {
-		if procs[sess].Kind != "claude" {
+		switch procs[sess].Kind {
+		case "claude", "antigravity", "mcode", "codex":
+		default:
 			delete(l.linked, sess)
 		}
 	}

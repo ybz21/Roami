@@ -230,17 +230,68 @@ func (m *Manager) startupLease() (func(), error) {
 
 func (m *Manager) startHost(ctx context.Context, coord *sessioncoord.DB, ptr sessioncoord.HostPointer) (*Client, sessioncoord.HostPointer, error) {
 	hostID := fmt.Sprintf("host-%d-%d", os.Getpid(), time.Now().UnixNano())
-	cmd := exec.Command(m.termBin, "--instance-root", m.instanceRoot, "--host-id", hostID, "--activate=false")
-	cmd.Env = m.hostEnv
-	cmd.Env = terminal.HostEnvironment(cmd.Environ())
+	hostArgs := []string{"--instance-root", m.instanceRoot, "--host-id", hostID, "--activate=false"}
+	baseEnv := m.hostEnv
+	if baseEnv == nil {
+		baseEnv = os.Environ()
+	}
+	baseEnv = terminal.HostEnvironment(baseEnv)
 	if m.configPath != "" {
-		cmd.Env = append(cmd.Env, "ROAMI_CONFIG="+m.configPath)
+		baseEnv = append(baseEnv, "ROAMI_CONFIG="+m.configPath)
 	}
-	if err := startDetached(cmd); err != nil {
-		return nil, ptr, err
+
+	ready, cancel := context.WithTimeout(ctx, hostStartupTimeout)
+	defer cancel()
+
+	var cmd *exec.Cmd
+	specs := hostLaunchSpecs(hostID, m.termBin, hostArgs)
+	var startErr error
+	for idx, spec := range specs {
+		candidate := exec.Command(spec[0], spec[1:]...)
+		candidate.Env = slices.Clone(baseEnv)
+		if err := startDetached(candidate); err != nil {
+			startErr = err
+			if idx+1 < len(specs) {
+				continue
+			}
+			return nil, ptr, err
+		}
+		exited := make(chan error, 1)
+		go func(c *exec.Cmd) { exited <- c.Wait() }(candidate)
+
+		registered := false
+		tick := time.NewTicker(startupPollInterval)
+		for !registered {
+			record, err := coord.Host(hostID)
+			if err == nil && record.PID == candidate.Process.Pid {
+				registered = true
+				break
+			}
+			select {
+			case err := <-exited:
+				startErr = fmt.Errorf("sessionipc: terminal host exited before registration: %v", err)
+				goto nextCandidate
+			case <-ready.Done():
+				tick.Stop()
+				_ = candidate.Process.Kill()
+				return nil, ptr, fmt.Errorf("sessionipc: terminal host startup: %w", ready.Err())
+			case <-tick.C:
+			}
+		}
+	nextCandidate:
+		tick.Stop()
+		if registered {
+			cmd = candidate
+			break
+		}
+		if idx+1 == len(specs) {
+			return nil, ptr, startErr
+		}
 	}
-	exited := make(chan error, 1)
-	go func() { exited <- cmd.Wait() }()
+	if cmd == nil {
+		return nil, ptr, startErr
+	}
+
 	activated := false
 	defer func() {
 		if !activated {
@@ -253,23 +304,6 @@ func (m *Manager) startHost(ctx context.Context, coord *sessioncoord.DB, ptr ses
 			m.mu.Unlock()
 		}
 	}()
-	ready, cancel := context.WithTimeout(ctx, hostStartupTimeout)
-	defer cancel()
-	tick := time.NewTicker(startupPollInterval)
-	defer tick.Stop()
-	for {
-		record, err := coord.Host(hostID)
-		if err == nil && record.PID == cmd.Process.Pid {
-			break
-		}
-		select {
-		case err := <-exited:
-			return nil, ptr, fmt.Errorf("sessionipc: terminal host exited before registration: %v", err)
-		case <-ready.Done():
-			return nil, ptr, fmt.Errorf("sessionipc: terminal host startup: %w", ready.Err())
-		case <-tick.C:
-		}
-	}
 	cli, err := m.dialHost(ready, coord, hostID)
 	if err != nil {
 		return nil, ptr, err
@@ -310,10 +344,43 @@ func (m *Manager) Router(ctx context.Context) (*sessionbackend.Router, error) {
 
 func (m *Manager) ExistingRouter(ctx context.Context) (*sessionbackend.Router, error) {
 	active, ptr, err := m.ConnectExisting(ctx)
-	if err != nil {
+	if err == nil {
+		return m.router(ctx, active, ptr), nil
+	}
+	if errors.Is(err, ErrNoActiveHost) || ptr.CurrentHost == "" {
 		return nil, err
 	}
-	return m.router(ctx, active, ptr), nil
+	coord, openErr := sessioncoord.Open(filepath.Join(m.instanceRoot, "session-host.db"))
+	if openErr != nil {
+		return nil, err
+	}
+	defer coord.Close()
+	rec, hostErr := coord.Host(ptr.CurrentHost)
+	if hostErr != nil || (rec.State != sessioncoord.HostStateRetired && !isHostProcessGone(rec)) {
+		return nil, err
+	}
+	if rec.State != sessioncoord.HostStateRetired {
+		_ = coord.RecordHostExit(rec)
+	}
+	backends := make(map[string]sessionbackend.SessionBackend)
+	defaultHost := ""
+	if hosts, listErr := coord.ListHosts(); listErr == nil {
+		for _, h := range hosts {
+			if h.HostID == ptr.CurrentHost || (h.State != sessioncoord.HostStateDraining && h.State != sessioncoord.HostStateRetiring) {
+				continue
+			}
+			if cli, dialErr := m.dialHost(ctx, coord, h.HostID); dialErr == nil {
+				backends[h.HostID] = cli
+				if defaultHost == "" {
+					defaultHost = h.HostID
+				}
+			}
+		}
+	}
+	if len(backends) == 0 {
+		return nil, ErrNoActiveHost
+	}
+	return sessionbackend.NewRouter(defaultHost, backends), nil
 }
 
 func (m *Manager) router(ctx context.Context, active *Client, ptr sessioncoord.HostPointer) *sessionbackend.Router {

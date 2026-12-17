@@ -61,6 +61,31 @@ func TestOpenCodeAutoModePrecedesPrompt(t *testing.T) {
 	}
 }
 
+func TestAntigravityResumeInteractiveOmitsPromptFlag(t *testing.T) {
+	ac := AgentConfig{
+		Kind:          "antigravity",
+		Interactive:   true,
+		Permission:    "auto",
+		Workdir:       "/w",
+		lifecycleArgs: []string{"--settings", `{"trustedWorkspaces":["/w"]}`, "--add-dir", "/w"},
+	}
+	resume := ac.ResumeInteractive("11111111-2222-3333-4444-555555555555")
+	if strings.Contains(resume, "--prompt-interactive") {
+		t.Fatalf("ResumeInteractive must omit --prompt-interactive: %s", resume)
+	}
+	if !strings.Contains(resume, "--settings") || !strings.HasSuffix(resume, "--conversation '11111111-2222-3333-4444-555555555555'") {
+		t.Fatalf("unexpected antigravity resume command: %s", resume)
+	}
+	resumePrompt := ac.ResumeInteractiveFromPromptFile("11111111-2222-3333-4444-555555555555", "/p.txt")
+	if !strings.Contains(resumePrompt, "--conversation '11111111-2222-3333-4444-555555555555' --prompt-interactive \"$(cat '/p.txt')\"") {
+		t.Fatalf("unexpected antigravity resume-with-prompt command: %s", resumePrompt)
+	}
+	start := ac.Command("fix it")
+	if !strings.HasSuffix(start, "'--add-dir' '/w' --prompt-interactive 'fix it'") {
+		t.Fatalf("antigravity prompt flag must follow lifecycle args: %s", start)
+	}
+}
+
 func TestShellQuoteEscapesSingleQuote(t *testing.T) {
 	if got := shellQuote("a'b"); got != `'a'\''b'` {
 		t.Fatalf("shellQuote mismatch: %q", got)
