@@ -461,6 +461,7 @@ export default {
   'swarm.member.sessionUnavailable': '会话暂不可用，请查看任务',
   'swarm.member.dormantWake': '会话待唤醒，发送消息将自动唤醒并继续',
   'swarm.member.prelaunchFailed': '上次启动未成功，发送消息将重新唤醒并继续',
+  'swarm.member.queuedStarting': '排队启动中，等待工作区释放或会话就绪',
   'swarm.member.wakePlaceholder': '发消息唤醒该成员并继续当前任务',
   'swarm.member.wakeSent': '已发送，正在唤醒会话…',
   'swarm.member.unassignedStart': '尚未派工，发送消息将直接启动任务',

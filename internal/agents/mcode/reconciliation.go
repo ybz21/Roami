@@ -12,11 +12,12 @@ import (
 	"github.com/ybz21/Roami/internal/agent/execution/journal"
 	"github.com/ybz21/Roami/internal/agent/execution/output"
 	"github.com/ybz21/Roami/internal/agent/execution/record"
+	provider "github.com/ybz21/Roami/internal/agent/mcode"
 )
 
 func eligible(key string, state *record.Lifecycle, binding *record.SessionBinding) bool {
 	return state.Executor == "mcode" && state.LaunchKey == key && !state.Structured &&
-		state.ProviderConflict == nil && len(state.Tools) == 0 && binding != nil && bindingsMatch(state.Binding, *binding)
+		state.ProviderConflict == nil && binding != nil && bindingsMatch(state.Binding, *binding)
 }
 
 func (s Session) ReconcileStatus(key string, status record.Status, state *record.Lifecycle, path string) (record.Status, bool, error) {
@@ -71,7 +72,8 @@ func (s Session) Reconcile(ctx context.Context, key, dir, path string, spec reco
 
 func (s Session) settle(key, dir string, status record.Status, state *record.Lifecycle, path string) (record.Status, bool, error) {
 	outcome, ok := Observe(state.Binding, state.TurnID, state.PromptHash)
-	if !ok || !s.stopConfirmed(state.Binding) {
+	if !ok || !s.stopConfirmed(state.Binding) ||
+		!provider.AllToolsSettled(state.Binding.ProviderHome, state.Binding.ProviderID, state.Binding.Directory, state.TurnID, state.Tools) {
 		return status, false, nil
 	}
 	release, err := journal.Lock(filepath.Join(dir, "cancel.lock"))
@@ -86,7 +88,8 @@ func (s Session) settle(key, dir string, status record.Status, state *record.Lif
 	}
 	// Revalidate after acquiring the same lock used to publish a cancellation.
 	checked, ok := Observe(state.Binding, state.TurnID, state.PromptHash)
-	if !ok || checked != outcome || !s.stopConfirmed(state.Binding) {
+	if !ok || checked != outcome || !s.stopConfirmed(state.Binding) ||
+		!provider.AllToolsSettled(state.Binding.ProviderHome, state.Binding.ProviderID, state.Binding.Directory, state.TurnID, state.Tools) {
 		return status, false, nil
 	}
 	proof, err := json.Marshal(outcome)
@@ -123,7 +126,7 @@ func (s Session) settle(key, dir string, status record.Status, state *record.Lif
 	if err := journal.Write(filepath.Join(dir, "result.json"), result); err != nil {
 		return status, false, err
 	}
-	state.State, state.UnknownReason, state.LaunchKey = "idle", "", ""
+	state.State, state.UnknownReason, state.LaunchKey, state.Tools = "idle", "", "", nil
 	state.CompletedKey, state.EndedIdle, state.UpdatedMS = key, false, time.Now().UnixMilli()
 	if err := journal.Write(path, *state); err != nil {
 		return status, false, err

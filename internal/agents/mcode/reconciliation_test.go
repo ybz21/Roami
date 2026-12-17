@@ -259,3 +259,50 @@ func TestMCodeCancellationWinsAtPublicationLock(t *testing.T) {
 		t.Fatal("reconciliation blocked after cancellation completed")
 	}
 }
+
+func TestMCodeReconciliationSettlesOrphanedPTCToolsFromCanonicalDB(t *testing.T) {
+	s, spec, status, state, path := mcodeReconciliationFixture(t, "stop", true)
+	const orphanTool = "b59b9350-26b9-4a4d-a755-7d02dede6715"
+	state.Tools = map[string]bool{orphanTool: true}
+
+	// Without a settled record in MCode's SQLite DB, pending tools must still block settlement.
+	if _, settled, err := s.ReconcileStatus(spec.Key, status, &state, path); err != nil || settled {
+		t.Fatalf("unobserved pending tool settled prematurely: settled=%t err=%v", settled, err)
+	}
+
+	// Record the aborted PTC child bash tool in local_runtime_message_rows (status "3" + result data).
+	dbPath := filepath.Join(state.Binding.ProviderHome, "v2", "sqlite", "runtime-state.sqlite")
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rowJSON, err := json.Marshal(map[string]any{
+		"role":    "assistant",
+		"turn_id": state.TurnID,
+		"tool_calls": []map[string]any{{
+			"tool_name":             "bash",
+			"tool_call_id":          orphanTool,
+			"tool_call_status":      "3",
+			"tool_call_result_data": `{"content":[{"type":"text","text":"Command aborted"}]}`,
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO local_runtime_message_rows(session_id,turn_id,role,data_json) VALUES(?,?,?,?)`,
+		state.Binding.ProviderID, state.TurnID, "assistant", string(rowJSON)); err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	result, settled, err := s.ReconcileStatus(spec.Key, status, &state, path)
+	if err != nil || !settled {
+		t.Fatalf("expected settled PTC orphan tool to reconcile: settled=%t err=%v", settled, err)
+	}
+	if result.State != "succeeded" || len(state.Tools) != 0 || state.State != "idle" {
+		t.Fatalf("unexpected settled state: result=%+v state=%+v", result, state)
+	}
+}

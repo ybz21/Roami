@@ -461,6 +461,7 @@ export default {
   'swarm.member.sessionUnavailable': 'Conversation unavailable. Open the task',
   'swarm.member.dormantWake': 'Session is asleep. Send a message to wake and continue.',
   'swarm.member.prelaunchFailed': 'The previous launch failed. Send a message to retry and continue.',
+  'swarm.member.queuedStarting': 'Queued to start. Waiting for the workspace or session to become ready.',
   'swarm.member.wakePlaceholder': 'Message this member to wake and continue',
   'swarm.member.wakeSent': 'Sent. Waking session…',
   'swarm.member.unassignedStart': 'No work assigned yet. Send a message to start directly.',
