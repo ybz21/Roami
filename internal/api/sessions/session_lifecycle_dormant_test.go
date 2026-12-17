@@ -26,6 +26,7 @@ import (
 	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 
 	sessionhost "github.com/ybz21/Roami/internal/session/host"
+	sessionipc "github.com/ybz21/Roami/internal/session/ipc"
 
 	sessmeta "github.com/ybz21/Roami/internal/session/store"
 	"github.com/ybz21/Roami/internal/worktree"
@@ -238,6 +239,69 @@ func TestDormantSessionClose(t *testing.T) {
 		t.Log("Transcript fallback remains recoverable and cannot authorize worktree discard")
 	})
 
+	t.Run("ipc-router-cached-owner", func(t *testing.T) {
+		ipcRoot := t.TempDir()
+		srv, err := sessionipc.NewServer(host, ipcRoot)
+		if err != nil {
+			t.Fatalf("NewServer: %v", err)
+		}
+		defer srv.Close()
+		serveCtx, cancelServe := context.WithCancel(ctx)
+		defer cancelServe()
+		go func() { _ = srv.Serve(serveCtx) }()
+
+		client, err := sessionipc.Dial(ctx, srv.Descriptor())
+		if err != nil {
+			t.Fatalf("Dial: %v", err)
+		}
+		defer client.CloseConn()
+
+		ipcRouter := sessionbackend.NewRouter("native", map[string]sessionbackend.SessionBackend{"native": client})
+		prevBackend := h.NativeBackend
+		h.NativeBackend = ipcRouter
+		defer func() { h.NativeBackend = prevBackend }()
+
+		name := id.New()
+		workspace, err := h.WT.Create(ctx, worktree.CreateReq{Dir: repo, Branch: "close-ipc-cached", Base: "main"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := meta.Put(sessmeta.Row{Session: name, InitialCwd: workspace.Path, Backend: string(sessionbackend.BackendNative), HostInstanceID: "previous-host"}); err != nil {
+			t.Fatal(err)
+		}
+		meta.ReconcileHostGone("native", "previous-host", "close-test-boot")
+		// Simulate a stale owner cached in Router from when the session was previously live.
+		ipcRouter.BindSession(name, "native")
+
+		preflight := call("GET", "/sessions/"+name+"/worktree-status", nil)
+		var status struct {
+			Data struct {
+				Path            string `json:"path"`
+				Snapshot        string `json:"snapshot"`
+				SessionIdentity string `json:"sessionIdentity"`
+			}
+		}
+		if err := json.Unmarshal(preflight.Body.Bytes(), &status); err != nil || preflight.Code != http.StatusOK ||
+			status.Data.Path != workspace.Path || status.Data.SessionIdentity == "" {
+			t.Fatalf("dormant preflight via IPC router failed: HTTP %d %s", preflight.Code, preflight.Body.String())
+		}
+		accepted := call("POST", "/operations", map[string]any{"kind": "close", "resourceId": name, "requestKey": "close-" + name,
+			"intent": life.Intent{Mode: "keep", Path: status.Data.Path, Snapshot: status.Data.Snapshot, SessionIdentity: status.Data.SessionIdentity}})
+		if accepted.Code != http.StatusAccepted {
+			t.Fatalf("close via IPC router: HTTP %d %s", accepted.Code, accepted.Body.String())
+		}
+		var response struct{ Data life.Operation }
+		if err := json.Unmarshal(accepted.Body.Bytes(), &response); err != nil {
+			t.Fatal(err)
+		}
+		if err := worker.RunOne(ctx, response.Data.ID); err != nil {
+			t.Fatal(err)
+		}
+		closed, err := h.Lifecycle.Get(response.Data.ID)
+		if err != nil || closed.State != "succeeded" || !closed.Has("stop") {
+			t.Fatalf("dormant close via IPC router did not succeed: %+v %v", closed, err)
+		}
+	})
 }
 
 type dormantTranscriptAgent struct {

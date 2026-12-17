@@ -97,6 +97,14 @@ func (r *Router) BindSession(sessionID, backendKey string) {
 	r.mu.Unlock()
 }
 
+func (r *Router) unbindSession(sessionID, backendKey string) {
+	r.mu.Lock()
+	if r.owners[sessionID] == backendKey {
+		delete(r.owners, sessionID)
+	}
+	r.mu.Unlock()
+}
+
 func (r *Router) Kind() BackendKind {
 	r.mu.RLock()
 	b := r.backends[r.defaultBackend]
@@ -256,6 +264,9 @@ func (r *Router) Create(ctx context.Context, spec CreateSpec) (SessionRef, error
 }
 
 func (r *Router) Observe(ctx context.Context, sessionID string) (SessionState, error) {
+	r.mu.RLock()
+	_, cached := r.owners[sessionID]
+	r.mu.RUnlock()
 	key, b, err := r.resolve(ctx, sessionID)
 	if err != nil {
 		status := StatusUnknown
@@ -265,12 +276,22 @@ func (r *Router) Observe(ctx context.Context, sessionID string) (SessionState, e
 		return SessionState{SessionID: sessionID, Status: status}, err
 	}
 	st, err := b.Observe(ctx, sessionID)
-	if err != nil && r.provider != nil {
-		r.mu.Lock()
-		if r.owners[sessionID] == key {
-			delete(r.owners, sessionID)
+	if errors.Is(err, ErrSessionNotFound) {
+		r.unbindSession(sessionID, key)
+		if cached {
+			if _, other, resolveErr := r.resolve(ctx, sessionID); resolveErr == nil {
+				return other.Observe(ctx, sessionID)
+			} else if !errors.Is(resolveErr, ErrSessionNotFound) {
+				return SessionState{SessionID: sessionID, Status: StatusUnknown}, resolveErr
+			}
 		}
-		r.mu.Unlock()
+		if st.Status == "" || st.Status == StatusUnknown {
+			st.Status = StatusExited
+		}
+		return st, err
+	}
+	if err != nil && r.provider != nil {
+		r.unbindSession(sessionID, key)
 		if _, fresh, rerr := r.resolve(ctx, sessionID); rerr == nil && fresh != b {
 			return fresh.Observe(ctx, sessionID)
 		}
@@ -331,11 +352,15 @@ func (r *Router) list(ctx context.Context, kind BackendKind, strict bool) ([]Ses
 }
 
 func (r *Router) Close(ctx context.Context, sessionID string) error {
-	_, b, err := r.resolve(ctx, sessionID)
+	key, b, err := r.resolve(ctx, sessionID)
 	if err != nil {
 		return err
 	}
-	return b.Close(ctx, sessionID)
+	err = b.Close(ctx, sessionID)
+	if err == nil || errors.Is(err, ErrSessionNotFound) {
+		r.unbindSession(sessionID, key)
+	}
+	return err
 }
 
 func (r *Router) Rename(ctx context.Context, sessionID, label string) error {

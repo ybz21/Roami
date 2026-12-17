@@ -131,6 +131,11 @@ describe('已经关掉的会话不留在树上', () => {
     expect(t.projects[0].tasks[0].sessions.map((s) => s.name)).toEqual(['napping'])
     expect(t.projects[0].tasks[0].sessions[0].dormant).toBe(true)
   })
+  it('已提交关闭的休眠会话不再从旧 worktree 快照复活成幽灵行', () => {
+    const dw = { roam: [{ path: '/w/Roam/.worktrees/d', branch: 'fix/d', isMain: false, sessions: [{ session: 'closing-nap', dormant: true }, { session: 'napping', dormant: true }] }] }
+    const t = buildTaskTree({ projects: [roam], worktrees: dw, sessions: [], sessionsLoaded: true, closingNames: new Set(['closing-nap']) })
+    expect(t.projects[0].tasks[0].sessions.map((s) => s.name)).toEqual(['napping'])
+  })
   it('会话全没了的 worktree 变回待收尾', () => {
     const t = buildTaskTree({ projects: [roam], worktrees: wt, sessions: [], sessionsLoaded: true })
     expect(t.projects[0].tasks[0].sessions).toEqual([])
