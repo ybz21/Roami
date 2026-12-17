@@ -82,11 +82,17 @@ func (a *Handler) LifecycleAccept(c *gin.Context) {
 			launch := b.Intent.Launch
 			launchValid := launch != nil && strings.TrimSpace(launch.Task) != "" && agent.Get(launch.Agent) != nil &&
 				(agent.IsAPI(launch.Agent) || strings.TrimSpace(launch.Command) != "")
-			reviewValid := agent.Get(review.Agent) != nil && review.Agent != "mcode" && !agent.IsMCodeCommand(review.Command) &&
+			reviewValid := agent.Get(review.Agent) != nil &&
 				(agent.IsAPI(review.Agent) || (strings.TrimSpace(review.Command) != "" && len(review.Command) <= 8192))
 			if !launchValid || !reviewValid || (review.Trigger != "submit" && review.Trigger != "idle") || launch.AutoReview {
 				respond.LifecycleError(c, fmt.Errorf("LIFECYCLE_REVIEW_INVALID"))
 				return
+			}
+			if !agent.IsAPI(review.Agent) {
+				if err := validateScopedCommand(review.Agent, review.Command); err != nil {
+					respond.LifecycleError(c, err)
+					return
+				}
 			}
 		}
 		b.ResourceID = id.NewAt(time.Now())
@@ -115,11 +121,15 @@ func (a *Handler) LifecycleAccept(c *gin.Context) {
 }
 
 func validateScopedLaunch(launch *life.Launch) error {
-	if launch.Agent == "mcode" {
-		_, _, err := agent.MCodeInvocation(launch.Command)
+	return validateScopedCommand(launch.Agent, launch.Command)
+}
+
+func validateScopedCommand(kind, command string) error {
+	if kind == "mcode" {
+		_, _, err := agent.MCodeInvocation(command)
 		return err
 	}
-	if agent.IsMCodeCommand(launch.Command) {
+	if agent.IsMCodeCommand(command) {
 		return fmt.Errorf("LIFECYCLE_MCODE_SCOPED_LAUNCH_REQUIRED")
 	}
 	return nil

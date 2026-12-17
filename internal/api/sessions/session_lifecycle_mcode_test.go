@@ -77,20 +77,33 @@ test -f "$MINIMAX_DATA_DIR/hooks.json" || touch "$HOME/.minimax-code/unsafe-laun
 	if !strings.Contains(invalid.Body.String(), "LIFECYCLE_MCODE_INVALID_COMMAND") {
 		t.Fatal(invalid.Body.String())
 	}
-	review := life.Intent{Name: "review", Dir: work,
+	badReview := life.Intent{Name: "review-bad", Dir: work,
 		Launch: &life.Launch{Agent: "codex", Command: "codex", Task: "review fixture"},
-		Review: &life.Review{Agent: "mcode", Command: shellQuote(executable), Trigger: "submit"},
+		Review: &life.Review{Agent: "mcode", Command: shellQuote(executable) + " --profile global", Trigger: "submit"},
 	}
-	rejected, _ := post("mcode-r1-review", review, http.StatusConflict)
-	if !strings.Contains(rejected.Body.String(), "LIFECYCLE_REVIEW_INVALID") {
+	rejected, _ := post("mcode-r1-review-invalid", badReview, http.StatusConflict)
+	if !strings.Contains(rejected.Body.String(), "LIFECYCLE_MCODE_INVALID_COMMAND") {
 		t.Fatal(rejected.Body.String())
 	}
-	if _, err := a.lifecycleReview(ctx, life.Operation{Intent: review}); err == nil {
-		t.Fatal("stored reviewer operation bypassed the new admission check")
+	if _, err := a.lifecycleReview(ctx, life.Operation{Intent: badReview}); err == nil {
+		t.Fatal("stored invalid mcode reviewer operation bypassed scoped command validation")
+	}
+	spoofedReview := life.Intent{Name: "review-spoof", Dir: work,
+		Launch: &life.Launch{Agent: "codex", Command: "codex", Task: "review fixture"},
+		Review: &life.Review{Agent: "claude", Command: "mcode", Trigger: "submit"},
+	}
+	spoofRejected, _ := post("mcode-r1-review-spoof", spoofedReview, http.StatusConflict)
+	if !strings.Contains(spoofRejected.Body.String(), "LIFECYCLE_MCODE_SCOPED_LAUNCH_REQUIRED") {
+		t.Fatal(spoofRejected.Body.String())
 	}
 	if _, err := os.Stat(copyArgs); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("rejected launch executed the CLI: %v", err)
 	}
+	validReview := life.Intent{Name: "review-valid", Dir: work,
+		Launch: &life.Launch{Agent: "codex", Command: "codex", Task: "review fixture"},
+		Review: &life.Review{Agent: "mcode", Command: shellQuote(executable) + " --model=custom_provider:fixture/fixture", Trigger: "submit"},
+	}
+	post("mcode-r1-review-valid", validReview, http.StatusAccepted)
 
 	_, op := post("mcode-r1-project-worktree", life.Intent{
 		Name: "feature-mcode", Dir: work,

@@ -489,28 +489,9 @@ func (a *Handler) lifecycleLaunch(ctx context.Context, o life.Operation) (any, e
 		}
 	}
 	if launch.Agent == "mcode" {
-		binary, model, err := agent.MCodeInvocation(launch.Command)
+		command, err = buildMCodeInteractiveCommand(ctx, rt, prepared.Path, launch.Command, mcodePrompt)
 		if err != nil {
 			return nil, lifecycleFailure(err)
-		}
-		cfg := spawn.DefaultAgentConfig(prepared.Path)
-		cfg.Kind, cfg.Interactive = "mcode", true
-		if binary != "mcode" {
-			cfg.MCodeBin = binary
-		}
-		cfg.Model = model
-		cfg, err = cfg.PrepareInteractive(rt)
-		if err != nil {
-			return nil, lifecycleFailure(err)
-		}
-		if rt.DataDir != "" {
-			if resolved, syncErr := agentproviders.NewStore(rt.DataDir).EnsureMCodeGatewayLaunchConfig(ctx, cfg.Model); syncErr == nil && resolved != "" {
-				cfg.Model = resolved
-			}
-		}
-		command = cfg.Command(mcodePrompt)
-		if command == "" {
-			return nil, lifecycleFailure(fmt.Errorf("MCODE_LIFECYCLE_CONFIG_MISSING"))
 		}
 	}
 	if launch.Agent == "claude" && o.Intent.Worktree && prepared.Owned && prepared.Path != "" {
@@ -535,6 +516,33 @@ func (a *Handler) lifecycleLaunch(ctx context.Context, o life.Operation) (any, e
 		return lifecycleLaunchResult{HandedOff: true}, nil
 	}
 	return true, nil
+}
+
+func buildMCodeInteractiveCommand(ctx context.Context, rt runtime.Runtime, workdir, rawCommand, prompt string) (string, error) {
+	binary, model, err := agent.MCodeInvocation(rawCommand)
+	if err != nil {
+		return "", err
+	}
+	cfg := spawn.DefaultAgentConfig(workdir)
+	cfg.Kind, cfg.Interactive = "mcode", true
+	if binary != "mcode" {
+		cfg.MCodeBin = binary
+	}
+	cfg.Model = model
+	cfg, err = cfg.PrepareInteractive(rt)
+	if err != nil {
+		return "", err
+	}
+	if rt.DataDir != "" {
+		if resolved, syncErr := agentproviders.NewStore(rt.DataDir).EnsureMCodeGatewayLaunchConfig(ctx, cfg.Model); syncErr == nil && resolved != "" {
+			cfg.Model = resolved
+		}
+	}
+	command := cfg.Command(prompt)
+	if command == "" {
+		return "", fmt.Errorf("MCODE_LIFECYCLE_CONFIG_MISSING")
+	}
+	return command, nil
 }
 
 func (a *Handler) inheritClaudeWorktreeTrust(ctx context.Context, o life.Operation, path string) {

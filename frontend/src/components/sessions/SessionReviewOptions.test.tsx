@@ -25,15 +25,23 @@ const agents: AgentDefinition[] = [
   { kind: 'mcode', displayName: 'MCode', command: 'mcode', interactive: true, models: false, canInstall: false },
 ]
 
-it('allows native Roami agent as both review author and reviewer', () => {
+it('keeps reviewer list equal to the full agent list including Roami native and MCode', () => {
   const { result } = renderHook(() => useReviewDraft('native', agents, true))
   expect(result.current.available).toBe(true)
-  expect(result.current.agents.map(a => a.kind)).toEqual(['claude', 'codex', 'native'])
+  expect(result.current.agents.map(a => a.kind)).toEqual(['claude', 'codex', 'native', 'mcode'])
   act(() => {
     result.current.toggle()
     result.current.setChoice('native')
   })
   expect(result.current.intent({} as any)).toEqual({ agent: 'native', command: '', trigger: 'submit' })
+  act(() => {
+    result.current.setChoice('mcode')
+  })
+  expect(result.current.intent({ mcodeCommand: '/opt/bin/mcode --model custom/demo' } as any)).toEqual({
+    agent: 'mcode',
+    command: '/opt/bin/mcode --model custom/demo',
+    trigger: 'submit',
+  })
 })
 
 it('renders SessionReviewStatus for host-managed Roami sessions via unified overview item and opens peer', () => {
