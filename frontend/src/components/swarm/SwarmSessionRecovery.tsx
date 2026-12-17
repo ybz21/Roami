@@ -3,6 +3,7 @@ import { api } from '../../api'
 import { useI18n } from '../../i18n'
 import { currentNodeId, useCurrentNodeId } from '../cluster/node-url'
 import { refreshSessionLists } from '../sessions/native-session-list'
+import { swarmActionErrorKey } from './swarm-action-error'
 
 export default function SwarmSessionRecovery({ swarmId, status, refresh, children, inline = false, compact = false }: {
   swarmId?: string; status: string; refresh?: () => void | Promise<void>; children?: ReactNode; inline?: boolean; compact?: boolean
@@ -36,9 +37,11 @@ export default function SwarmSessionRecovery({ swarmId, status, refresh, childre
         refreshSessionLists()
         await refresh?.()
       }
-    } catch {
+    } catch (cause) {
       refreshFailed = true
-      result ||= recovered ? 'swarm.sessionRecovery.refreshAfterRecovery' : 'swarm.sessionRecovery.refreshFailed'
+      const code = (cause as { apiError?: { code?: string } } | null)?.apiError?.code
+      const mapped = swarmActionErrorKey(code)
+      result ||= mapped || (recovered ? 'swarm.sessionRecovery.refreshAfterRecovery' : 'swarm.sessionRecovery.refreshFailed')
     } finally {
       setRefreshPending(recovered && refreshFailed)
       setFeedback(result || (recovered ? 'swarm.pulse.recoveryOk' : ''))

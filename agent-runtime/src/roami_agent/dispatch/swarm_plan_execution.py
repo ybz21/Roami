@@ -4,6 +4,7 @@ import hashlib
 import json
 
 from roami_agent.conversation.service import is_slash_command
+from roami_agent.dispatch.swarm_plan_delivery import is_dead_or_unstarted_failure
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity
 from roami_agent.protocol.serialization import encoded
@@ -235,12 +236,29 @@ class SwarmPlanExecutionMixin:
                     (sid,),
                 )
             }
+            dead_tasks = set()
+            for entry in work:
+                if entry["task_id"] and entry["task_state"] == "failed":
+                    latest = row(
+                        db,
+                        "SELECT executor_kind,session_id,result_json FROM task_attempts "
+                        "WHERE task_id=? AND task_revision=? ORDER BY attempt_no DESC LIMIT 1",
+                        (entry["task_id"], entry["task_revision"]),
+                    )
+                    parsed = (
+                        json.loads(latest["result_json"])
+                        if latest and latest["result_json"]
+                        else {}
+                    )
+                    if is_dead_or_unstarted_failure(entry["task_state"], latest, parsed):
+                        dead_tasks.add(entry["task_id"])
             return {
                 "archived": bool(team["archived"]),
                 "mainConversationId": team["conversation_id"],
                 "work": work,
                 "members": members,
                 "closedTasks": closed_tasks,
+                "deadTasks": dead_tasks,
             }
 
         broadcast = []
@@ -338,7 +356,11 @@ class SwarmPlanExecutionMixin:
                 explicit_work_id = target["explicitWorkId"]
                 work_task_id = work["task_id"] if work else None
                 session_closed = bool(work_task_id and work_task_id in info["closedTasks"])
-                if work_task_id and session_closed and not explicit_work_id and member:
+                dead_task = bool(work_task_id and work_task_id in info["deadTasks"])
+                detach_dead = session_closed or (
+                    dead_task and not explicit_work_id and target["explicitTaskRevision"] is None
+                )
+                if work_task_id and detach_dead and not explicit_work_id and member:
                     work_task_id = None
                 if work and work_task_id:
                     resolved_spec = dict(spec)
@@ -391,7 +413,7 @@ class SwarmPlanExecutionMixin:
                             [target],
                             include_main=False,
                             private=private,
-                            detach_closed_task=session_closed,
+                            detach_closed_task=detach_dead,
                             broadcast_out=broadcast,
                         )
 

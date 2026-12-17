@@ -109,6 +109,11 @@ class UpdateSwarmMember(Payload):
     model: str | None = Field(default=None, max_length=300)
 
 
+class RetrySwarmMember(Payload):
+    commandKey: str = Field(min_length=1, max_length=200)
+    expectedRevision: int = Field(ge=1)
+
+
 class ChangeMembers(Payload):
     commandKey: str = Field(min_length=1, max_length=200)
     expectedRevision: int = Field(ge=1)
@@ -400,6 +405,10 @@ def mount_swarm_routes(app, runtime, *, socket_auth=None):
                 owner, sid, member_id, body.model_dump(exclude_unset=True)
             )
         }
+
+    @app.post("/v1/swarms/{sid}/members/{member_id}/retry")
+    async def retry_member(sid: str, member_id: str, body: RetrySwarmMember, owner: HostOwner):
+        return {"data": await runtime.swarms.retry_member(owner, sid, member_id, body.model_dump())}
 
     @app.post("/v1/swarms/{sid}/members/lifecycle")
     async def change_members(sid: str, body: ChangeMembers, owner: HostOwner):

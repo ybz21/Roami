@@ -194,6 +194,30 @@ export default function SwarmMemberChat({ data, member, onMain, onGroup, onSessi
   const isPrelaunchFailed = !canRecover && Boolean(taskId) && latestAttempt?.state === 'failed'
     && (!latestAttempt?.sessionId || latestAttempt?.result?.executionStarted === false)
     && !member.registered?.provider?.sessionId
+  const canRetryMember = !target && !canRecover && memberWritable && Boolean(member.work)
+    && !data.paused && !data.workPause
+    && (
+      (!taskId && Boolean(member.work?.dispatch_error))
+      || (Boolean(taskId)
+        && ['failed', 'cancelled', 'interrupted'].includes(member.work?.state || '')
+        && latestAttempt?.state !== 'unknown'
+        && latestAttempt?.result?.outcomeKnown !== false
+        && latestAttempt?.result?.inputStopped !== false)
+    )
+  const retryMember = async () => {
+    setWakeError('')
+    try {
+      await api('POST', '/agent/swarms/' + encodeURIComponent(data.id) + '/members/' + encodeURIComponent(member.id) + '/retry', {
+        expectedRevision: data.revision,
+        commandKey: crypto.randomUUID(),
+      })
+    } catch (cause) {
+      await onChanged()
+      throw cause
+    }
+    setRetry(value => value + 1)
+    await onChanged()
+  }
   const canComposeOffline = !target && memberWritable
   const offlineStatus = wakeSent
     ? (!taskId ? 'swarm.member.startSent' : 'swarm.member.wakeSent')
@@ -261,7 +285,7 @@ export default function SwarmMemberChat({ data, member, onMain, onGroup, onSessi
             key={identity}
             status={offlineStatus}
             swarmId={canRecover ? data.id : undefined}
-            refresh={canRecover || taskId ? async () => { setRetry(value => value + 1); await onChanged() } : undefined}
+            refresh={canRetryMember ? retryMember : canRecover || taskId ? async () => { setRetry(value => value + 1); await onChanged() } : undefined}
           >
             {taskId && <button type="button" className="tt-act" onClick={() => openAgentPage('tasks', taskId)}>{t('swarm.managed.openTask')}</button>}
             <button type="button" className="tt-act" onClick={onMain}>{t('swarm.relations.adjustMain')}</button>

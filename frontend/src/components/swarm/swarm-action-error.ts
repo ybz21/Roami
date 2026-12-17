@@ -15,7 +15,9 @@ export function swarmActionErrorKey(code: string | undefined): string | undefine
     case 'SWARM_REVISION_CONFLICT': return 'swarm.error.revisionConflict'
     case 'TASK_REVISION_CHANGED': return 'agent.task.changed'
     case 'SWARM_ARCHIVED': return 'swarm.managed.archived'
+    case 'SWARM_PAUSED':
     case 'SWARM_WORK_PAUSED': return 'swarm.work.paused'
+    case 'SWARM_MEMBER_RETRY_UNAVAILABLE': return 'swarm.member.sessionUnavailable'
     case 'SWARM_WORK_ALREADY_PAUSED': return 'swarm.error.workAlreadyPaused'
     case 'SWARM_WORK_NOT_PAUSED': return 'swarm.error.workNotPaused'
     case 'TASK_CHILDREN_NOT_STOPPED':

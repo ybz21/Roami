@@ -26,12 +26,21 @@ def ensure_native_instance(db, member):
             raise DomainError("MEMBER_INSTANCE_BINDING_CONFLICT", 409)
         cid, bid = native["conversation_id"], native["branch_id"]
     else:
-        if work and row(
-            db,
-            "SELECT id FROM task_attempts WHERE launch_id=?",
-            ("task:" + group["owner_id"] + ":swarm.work:" + work["id"],),
-        ):
-            raise DomainError("MEMBER_INSTANCE_RECONCILIATION_REQUIRED", 409)
+        if work:
+            generation = work["execution_generation"] or 1
+            launch_key = (
+                "task:"
+                + group["owner_id"]
+                + ":swarm.work:"
+                + work["id"]
+                + (":generation:" + str(generation) if generation > 1 else "")
+            )
+            if row(
+                db,
+                "SELECT id FROM task_attempts WHERE launch_id=?",
+                (launch_key,),
+            ):
+                raise DomainError("MEMBER_INSTANCE_RECONCILIATION_REQUIRED", 409)
         conversation = create_conversation(db, group["owner_id"], member["name"])
         cid, bid = conversation["id"], conversation["active_branch_id"]
         message(
