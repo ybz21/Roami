@@ -43,6 +43,11 @@ func run(args []string, stdin io.Reader, out, stderr io.Writer, now func() time.
 		fmt.Fprintf(stderr, "未知 okr 帮助主题 %q；使用 roami okr --help 查看命令\n", topic)
 		return 2
 	}
+	if len(args) > 1 && args[len(args)-1] == "help" {
+		if RenderHelp(strings.Join(args[:len(args)-1], " "), out) {
+			return 0
+		}
+	}
 
 	switch args[0] {
 	case "show":
