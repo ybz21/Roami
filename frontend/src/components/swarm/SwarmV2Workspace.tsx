@@ -70,17 +70,18 @@ export default function SwarmV2Workspace({
   onBack,
 }: SwarmV2WorkspaceProps) {
   const { t } = useI18n()
-  const { phone, size } = useLayout()
+  const { phone } = useLayout()
   const swarm = useSwarmV2(swarmId)
   const gateway = useSwarmV2GatewayCatalog(true)
   const handleOpenSession = onOpenSession ?? openTerm
 
   const [selected, setSelected] = useState<'group' | string>('group')
   const [groupFilter, setGroupFilter] = useState<SwarmV2ChatFilter>('all')
+  // Default expanded on every desktop size (expanded + large); bump key to drop stale '0' from size==='large'
   const [rightOpen, setRightOpen] = usePersistedViewState(
-    'swarm.v2.inspector.open',
-    'roami.swarm.v2.inspector.open',
-    size === 'large',
+    'swarm.v2.right.open',
+    'roami.swarm.v2.right.open',
+    true,
     {
       policy: 'view',
       parse: raw => raw === '1' || raw === 'true',

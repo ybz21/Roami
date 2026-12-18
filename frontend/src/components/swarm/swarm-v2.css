@@ -999,6 +999,16 @@ html[data-pointer="coarse"] .swarm-v2-msg-hover-acts {
   border-left: 1px solid var(--border-subtle);
 }
 
+html[data-size="expanded"] .swarm-v2-sidebar {
+  flex-basis: 212px;
+  width: 212px;
+}
+
+html[data-size="expanded"] .swarm-v2-right-panel {
+  flex-basis: clamp(320px, 34vw, 420px);
+  width: clamp(320px, 34vw, 420px);
+}
+
 .swarm-v2-right-tabs-bar {
   display: flex;
   align-items: center;
