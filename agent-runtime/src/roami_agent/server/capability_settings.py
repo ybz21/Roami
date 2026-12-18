@@ -10,6 +10,10 @@ from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.local_ipc import chmod_private_fd, is_private_dir, is_private_file
 from roami_agent.protocol.skill_names import skill_location
 from roami_agent.server.model_settings import ModelSettings
+from roami_agent.server.skill_agent_installation import (
+    detect_skill_targets,
+    inspect_catalog_skill_targets,
+)
 from roami_agent.tools.command_families import operation_kind
 from roami_agent.tools.foundations import FOUNDATIONS, WORKER_FOUNDATIONS
 
@@ -97,12 +101,14 @@ class CapabilitySettings:
                 for tool in tools.registry.values()
                 if tool.name.startswith("mcp_")
             ],
+            "skillTargets": detect_skill_targets(),
             "skills": [
                 {
                     "name": name,
                     **value,
                     "enabled": name not in tools.disabled_skills,
                     "mutable": value["source"] != "builtin",
+                    "installedTargets": inspect_catalog_skill_targets(self.runtime, name),
                 }
                 for name, value in sorted(tools.skills.items())
             ],

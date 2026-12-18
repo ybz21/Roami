@@ -639,7 +639,7 @@ export default {
   'agent.capabilities.tab.mcp': "MCP",
   'agent.capabilities.tab.skills': "Skill",
   'agent.capabilities.tab.cli': "CLI",
-  'agent.capabilities.skillDescription.roami': '通过 Roami CLI 管理项目、会话、后台任务、提醒与记忆。',
+  'agent.capabilities.skillDescription.roami': '通过 Roami CLI 管理会话（子会话 fork）、团队协作、项目、后台任务、提醒与节点操作。',
   'agent.capabilities.cliDescription.roami': '管理项目、会话、任务、执行器、提醒与记忆。',
   'agent.capabilities.cliDescription.roami chrome': '浏览网页、检索信息、操作页面、截图与录屏。',
   'agent.capabilities.toolDescription.computer_open': '观察桌面并取得当前任务的控制权。',

@@ -21,4 +21,7 @@ retire_roami_session_entries() {
 retire_roami_session_skill() {
     retire_roami_path "$1/ttmux"
     retire_roami_path "$1/ttmux.md"
+    retire_roami_path "$1/roami-session"
+    retire_roami_path "$1/cc-swarm"
+    retire_roami_path "$1/cc-swarm.md"
 }

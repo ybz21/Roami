@@ -2,7 +2,7 @@
 
 帮助统一逐级查：`roami --help` 看总览，命令组和子命令加 `--help`，如 `roami session --help`、`roami session fork --help`。大写占位符换成实际值；当前会话用本提示词注明的稳定 ID。
 
-会话操作先读 `roami-session` Skill；复杂协作按需查 `cc-swarm`、`dev-roles`。
+使用 `roami` CLI、会话派活或团队协作前先读 `roami` Skill（完整命令、团队编排与场景决策；从当前会话拆子任务默认用 `roami session fork` 建子会话，不用 `new` 建平级会话）；拆分研发角色按需查 `dev-roles`。
 
 ## 会话管理：`roami session`
 

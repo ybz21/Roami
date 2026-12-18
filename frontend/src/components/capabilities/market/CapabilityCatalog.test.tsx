@@ -163,3 +163,42 @@ it('creates an MCP with a Chinese name without asking for an internal identifier
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'capabilities.createAction.mcp' }))
   await waitFor(() => expect(api).toHaveBeenLastCalledWith('POST', '/agent/capability-imports/mcp', { displayName: '知识库检索', description: '查找团队文档', config: { transport: 'streamable_http', url: 'https://example.com/mcp' } }))
 })
+
+it('one-click installs the built-in roami skill from the card and supports installing to all agents in details', async () => {
+  const roami = {
+    name: 'roami',
+    text: '# Roami\nUse roami session fork.',
+    version: 'v2',
+    source: 'builtin',
+    enabled: true,
+    mutable: false,
+    references: { 'references/swarm.md': { text: '# Swarm', version: 's1' } },
+    installedTargets: { local: 'missing', claude: 'missing', antigravity: 'missing' },
+  }
+  const skillTargets = [
+    { id: 'local', path: '/home/u/.agents/skills', detected: true },
+    { id: 'claude', path: '/home/u/.claude/skills', detected: true },
+    { id: 'antigravity', path: '/home/u/.gemini/config/skills', detected: false },
+  ]
+  const initial = { ...catalog, skills: [roami], skillTargets }
+  const afterDetected = {
+    ...initial,
+    skills: [{ ...roami, installedTargets: { local: 'installed', claude: 'installed', antigravity: 'missing' } }],
+  }
+  const afterAll = {
+    ...initial,
+    skills: [{ ...roami, installedTargets: { local: 'installed', claude: 'installed', antigravity: 'installed' } }],
+  }
+  vi.mocked(api)
+    .mockResolvedValueOnce({ data: initial })
+    .mockResolvedValueOnce({ data: { targets: ['local', 'claude'] }, catalog: afterDetected })
+    .mockResolvedValueOnce({ data: { targets: ['local', 'claude', 'antigravity'] }, catalog: afterAll })
+  render(<CapabilityCatalog kind="skills" />)
+  fireEvent.click(await screen.findByRole('button', { name: 'capabilities.skills.oneClickInstall' }))
+  await waitFor(() => expect(api).toHaveBeenCalledWith('POST', '/agent/capability-skills/roami/install', { targets: ['local', 'claude'] }))
+  expect(await screen.findByText('capabilities.skills.installedCount')).toBeTruthy()
+  fireEvent.click(await screen.findByRole('button', { name: 'capabilities.skills.installedToAgents' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'capabilities.skills.installAllAgents' }))
+  await waitFor(() => expect(api).toHaveBeenLastCalledWith('POST', '/agent/capability-skills/roami/install', { targets: ['local', 'claude', 'antigravity'] }))
+  expect(await screen.findAllByText('capabilities.skills.targetInstalled')).toHaveLength(3)
+})

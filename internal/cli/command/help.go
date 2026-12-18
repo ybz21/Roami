@@ -8,6 +8,7 @@ import (
 
 	"github.com/ybz21/Roami/internal/cli/command/paths"
 	clihelp "github.com/ybz21/Roami/internal/cli/help"
+	skillcli "github.com/ybz21/Roami/internal/cli/skill"
 	"github.com/ybz21/Roami/internal/cli/speech"
 	"github.com/ybz21/Roami/internal/cli/webapi"
 )
@@ -52,6 +53,10 @@ func (d Dispatcher) ShowHelp(args []string) (bool, int) {
 		name = "plugin ls"
 		path = []string{"plugin", "ls"}
 	}
+	if name == "skill list" {
+		name = "skill ls"
+		path = []string{"skill", "ls"}
+	}
 	if name == "session" || strings.HasPrefix(name, "session ") || name == "swarm" || strings.HasPrefix(name, "swarm ") || name == "okr" || strings.HasPrefix(name, "okr ") || name == "adb" || strings.HasPrefix(name, "adb ") {
 		return false, 0
 	}
@@ -92,6 +97,8 @@ func (d Dispatcher) ShowHelp(args []string) (bool, int) {
 		code = d.runDatabase(append(path[1:], "--help"))
 	case "speech":
 		code = speech.Run(append(path[1:], "--help"))
+	case "skill":
+		code = skillcli.Run(append(path[1:], "--help"))
 	default:
 		_ = clihelp.TerminalCommandPage(name).Render(os.Stdout)
 	}

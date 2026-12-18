@@ -171,3 +171,68 @@ async def test_import_contract_accepts_only_valid_authenticated_payloads(store):
             await client.post("/v1/capability-imports/skills", headers={"X-Roami-Owner": "other"})
         ).status_code == 403
         assert not runtime.capability_imports.path.exists()
+
+
+async def test_catalog_skill_install_writes_builtin_roami_bundle_to_selected_agents(
+    store, tmp_path, monkeypatch
+):
+    from roami_agent.server import skill_agent_installation
+
+    roots = {
+        key: tmp_path / key / "skills"
+        for key in ("local", "claude", "codex", "antigravity", "opencode", "pi", "mcode")
+    }
+    monkeypatch.setattr(skill_agent_installation, "skill_directories", lambda: roots)
+    runtime = Runtime(store, ConversationModel())
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app(runtime, manage_lifecycle=False)),
+        base_url="http://agent",
+        headers={"X-Roami-Owner": "local"},
+    ) as client:
+        before = (await client.get("/v1/capability-settings")).json()["data"]
+        roami_before = next(s for s in before["skills"] if s["name"] == "roami")
+        assert roami_before["installedTargets"]["local"] == "missing"
+        assert "references/swarm.md" in roami_before["references"]
+
+        response = await client.post(
+            "/v1/capability-skills/roami/install",
+            json={"targets": ["local", "claude", "antigravity"]},
+        )
+        assert response.status_code == 200
+        body = response.json()
+        assert body["data"]["results"] == {
+            "local": "installed",
+            "claude": "installed",
+            "antigravity": "installed",
+        }
+        for key in ("local", "claude", "antigravity"):
+            assert (roots[key] / "roami" / "SKILL.md").read_text() == roami_before["text"]
+            assert (roots[key] / "roami" / "references" / "swarm.md").is_file()
+            assert (roots[key] / "roami" / "references" / "projects-sessions.md").is_file()
+        assert not (roots["codex"] / "roami").exists()
+
+        roami_after = next(s for s in body["catalog"]["skills"] if s["name"] == "roami")
+        assert roami_after["installedTargets"]["local"] == "installed"
+        assert roami_after["installedTargets"]["claude"] == "installed"
+        assert roami_after["installedTargets"]["antigravity"] == "installed"
+        assert roami_after["installedTargets"]["codex"] == "missing"
+
+        # Repeating install is idempotent.
+        repeat = await client.post(
+            "/v1/capability-skills/roami/install",
+            json={"targets": ["local"]},
+        )
+        assert repeat.status_code == 200
+        assert repeat.json()["data"]["results"] == {"local": "unchanged"}
+
+        # Invalid target & foreign owner rejected.
+        assert (
+            await client.post("/v1/capability-skills/roami/install", json={"targets": ["invalid"]})
+        ).status_code == 400
+        assert (
+            await client.post(
+                "/v1/capability-skills/roami/install",
+                json={"targets": ["local"]},
+                headers={"X-Roami-Owner": "other"},
+            )
+        ).status_code == 403

@@ -21,6 +21,7 @@ import (
 	okrcli "github.com/ybz21/Roami/internal/cli/okr"
 	plugincmd "github.com/ybz21/Roami/internal/cli/plugin"
 	"github.com/ybz21/Roami/internal/cli/session"
+	skillcli "github.com/ybz21/Roami/internal/cli/skill"
 	"github.com/ybz21/Roami/internal/cli/speech"
 	"github.com/ybz21/Roami/internal/cli/swarm"
 	"github.com/ybz21/Roami/internal/cli/webapi"
@@ -139,6 +140,8 @@ func (d Dispatcher) Run(args []string) (handled bool, code int) {
 				return true, device.Run([]string{"help"})
 			case "speech":
 				return true, speech.Run([]string{"help"})
+			case "skill":
+				return true, skillcli.Run([]string{"help"})
 			case "agent":
 				return true, d.Build.Run([]string{"help"})
 			case "project", "auth":
@@ -186,6 +189,8 @@ func (d Dispatcher) Run(args []string) (handled bool, code int) {
 		return true, device.Run(rest)
 	case "speech":
 		return true, speech.Run(rest)
+	case "skill":
+		return true, skillcli.Run(rest)
 	case "completion":
 		fmt.Print(completion.Script)
 		return true, 0

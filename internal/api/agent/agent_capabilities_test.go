@@ -73,7 +73,7 @@ func TestAgentCapabilitiesUpgradesShippedGuides(t *testing.T) {
 		t.Fatal(err)
 	}
 	files, err := filepath.Glob("testdata/agent-capabilities/*.txt")
-	if err != nil || len(files) != 8 {
+	if err != nil || len(files) != 10 {
 		t.Fatalf("historical guides: %v %v", files, err)
 	}
 	for _, file := range files {

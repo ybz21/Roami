@@ -7,9 +7,15 @@
 | 命令族 | 用途 | 帮助 |
 | --- | --- | --- |
 | project | 项目与完整会话归属 | `roami project help` |
-| session | 终端会话 / 窗格 / 团队 | `roami session help` |
+| session | 原生终端会话、子会话 fork、窗口分屏与环境 | `roami session help` |
+| swarm | 团队编排、看板、群聊与节拍 | `roami swarm help` |
 | chrome | 浏览器、截图、录屏 | `roami chrome help` |
-| agent | Main、任务、提醒、回报、资源 | `roami agent help`，子命令 help |
+| adb | Android 真机操作（透传系统 ADB） | `roami adb help` |
+| agent | Main、任务、执行器、提醒、回报、资源 | `roami agent help`，子命令 help |
+| model | 查询本机网关模型、免费路由与能力 | `roami model help` |
+| cron | 全局定时任务调度 | `roami cron help` |
+| skill | 查看并安装内置 `roami` Skill 到各家 Agent | `roami skill help` |
+| speech | 节点音频识别 | `roami speech help` |
 | auth | 当前节点 Web 登录 | `roami auth help` |
 | plugin | 节点插件、命令、审计 | `roami plugin help` |
 | db | 状态、迁移、备份和恢复 | `roami db help` |
@@ -53,6 +59,30 @@ roami plugin run PLUGIN_ID.COMMAND --key value
 也支持 `roami PLUGIN_ID COMMAND` 路由。实际插件命令与权限以 info / manifest 为准，不猜命令。读取审计、findings 不等于向外发送消息；可能发送 IM、写远端或启动执行器的插件按实际任务授权使用。
 
 plugin install PATH_OR_TGZ 安装外部插件（默认未启用）；enable/disable、config set/unset、uninstall/restore/purge 是节点管理操作。Agent 的内置工具 / Skill / CLI 不允许启停；不要把另一套插件生命周期当成绕过内置只读限制的方式。plugin track 登记会话退出事件，daemon 为异步收尾进程，不为普通聊天反复启动新守护进程。
+
+## 模型、定时任务、真机、语音与 Skill 安装
+
+```bash
+# 模型网关目录与免费路由
+roami model list --enabled --json
+roami model list --free --json
+
+# 全局定时任务
+roami cron status --json
+roami cron ls --json
+roami cron add --name daily-check --cron '0 9 * * 1-5' --tz Asia/Shanghai --action exec --command 'git status' --json
+
+# Android 真机（透传系统 ADB）
+roami adb devices -l
+roami adb -s <SERIAL> exec-out screencap -p > /tmp/phone.png
+
+# 节点音频识别
+roami speech transcribe --file /tmp/audio.wav --file-root /tmp --expected-file-sha256 <SHA256> --json
+
+# 将内置 roami Skill 安装到本机各家 Agent（~/.agents/skills、Claude、Codex、Antigravity、OpenCode、Pi、mcode）
+roami skill ls [--json]
+roami skill install [--target detected|all|local,claude,codex,antigravity,opencode,pi,mcode] [--dir PATH] [--json]
+```
 
 ## 数据库与服务维护
 

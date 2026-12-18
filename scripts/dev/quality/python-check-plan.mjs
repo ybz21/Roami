@@ -51,7 +51,7 @@ function select(path) {
     return
   }
   if (path === 'scripts/build/daily-release-tag.sh' || path === 'scripts/dev/selftest/daily-release-tag.sh') return
-  if (/^skills\/(?:roami-session|cc-swarm|dev)\/.*\.(?:md|sh)$/.test(path)
+  if (/^skills\/(?:roami|dev)\/.*\.(?:md|sh)$/.test(path)
     || ['skills/README.md', 'skills/sync-skills.sh', 'scripts/dev/selftest/retired-session-entries.sh', 'scripts/dev/design-index.mjs', 'scripts/dev/selftest/design-index.test.mjs', '.gitattributes'].includes(path)) return
   if (path.startsWith('internal/okr/skills/okr-development/')) {
     if (/\.(?:pyc|pyo)$/.test(path)) all()

@@ -10,6 +10,7 @@ from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.http import Owner
 from roami_agent.server.market_preview_stream import preview_stream
 from roami_agent.server.model_settings import ModelSettings
+from roami_agent.server.skill_agent_installation import install_catalog_skill
 from roami_agent.server.skill_package import MAX_PACKAGE_PAYLOAD_BYTES
 
 
@@ -137,6 +138,15 @@ def mount_capability_routes(app, runtime):
                 owner, await _capability_payload(request)
             )
         }
+
+    @app.post("/v1/capability-skills/{name}/install")
+    async def install_catalog_skill_to_agents(name: str, owner: Owner, request: Request):
+        ModelSettings.owner(owner)
+        payload = await _capability_payload(request)
+        if not isinstance(payload, dict) or set(payload) - {"targets"}:
+            raise DomainError("INVALID_SKILL_TARGET")
+        result = await install_catalog_skill(runtime, owner, name, payload.get("targets"))
+        return {"data": result, "catalog": runtime.capability_settings.view(owner)}
 
     @app.get("/v1/tool-directory/{name}")
     async def tool_operation(name: str, owner: Owner):
