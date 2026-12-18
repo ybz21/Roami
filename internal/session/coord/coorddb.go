@@ -448,6 +448,25 @@ func (c *DB) RecordHostExit(host HostRecord) error {
 	return err
 }
 
+// RestoreHostState heals a falsely-retired host back to active or draining
+// after confirming the exact same host process is still reachable over IPC.
+func (c *DB) RestoreHostState(host HostRecord, state string) error {
+	if state != HostStateActive && state != HostStateDraining {
+		return fmt.Errorf("sessioncoord: invalid restore state %q", state)
+	}
+	now := c.now().UnixMilli()
+	if state == HostStateActive {
+		_, err := c.db.Exec(`UPDATE host_registry SET state=?, draining_since=0, updated_at=?
+			WHERE host_id=? AND pid=? AND process_id=? AND state=?`,
+			HostStateActive, now, host.HostID, host.PID, host.ProcessID, HostStateRetired)
+		return err
+	}
+	_, err := c.db.Exec(`UPDATE host_registry SET state=?, draining_since=CASE WHEN draining_since=0 THEN ? ELSE draining_since END, updated_at=?
+		WHERE host_id=? AND pid=? AND process_id=? AND state=?`,
+		HostStateDraining, now, now, host.HostID, host.PID, host.ProcessID, HostStateRetired)
+	return err
+}
+
 func (c *DB) MarkRetiring(hostID string) error {
 	now := c.now().UnixMilli()
 	return c.tx(func(tx *sql.Tx) error {

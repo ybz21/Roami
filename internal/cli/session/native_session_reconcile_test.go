@@ -123,3 +123,59 @@ func TestNativeSessionRenamePersistsLabelToMetaDB(t *testing.T) {
 		t.Fatalf("meta label = %q (ok=%v), want %q", row.Label, ok, "持久化新标题")
 	}
 }
+
+func TestNativeCLIListHealsStaleHostRestartRowsForLiveSessions(t *testing.T) {
+	home := t.TempDir()
+	dataDir := filepath.Join(home, ".roami")
+	workDir := t.TempDir()
+	paths := storage.Paths{Home: dataDir, Data: dataDir, Database: filepath.Join(dataDir, "database")}
+	t.Setenv("HOME", home)
+	t.Setenv("ROAMI_HOME", dataDir)
+	t.Setenv("ROAMI_DATA", dataDir)
+	t.Setenv("ROAMI_DATABASE_DIR", paths.Database)
+
+	host := sessionhost.NewHost(sessionhost.Config{HostID: "host-heal-test"})
+	defer host.Shutdown(context.Background())
+
+	ref, err := host.Create(context.Background(), sessionbackend.CreateSpec{
+		SessionID: "2026-1218-0058-heal",
+		Label:     "活会话自愈",
+		Dir:       workDir,
+		Exe:       "/bin/sh",
+		Args:      []string{"-c", "sleep 30"},
+	})
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+
+	meta := sessmeta.New(paths.Home)
+	meta.DataDir = paths.Data
+	if err := meta.Put(sessmeta.Row{
+		Session:        ref.SessionID,
+		Label:          "活会话自愈",
+		InitialCwd:     workDir,
+		Home:           workDir,
+		Backend:        string(sessionbackend.BackendNative),
+		HostInstanceID: ref.HostInstanceID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	meta.ReconcileHostGone(string(sessionbackend.BackendNative), ref.HostInstanceID, "stale-boot")
+
+	router := sessionbackend.NewRouter(ref.HostInstanceID, map[string]sessionbackend.SessionBackend{
+		ref.HostInstanceID: host,
+	})
+	var out, errOut bytes.Buffer
+	code := nativeCLIList(nil, router, paths, []string{"--json"}, false, &out, &errOut)
+	if code != 0 {
+		t.Fatalf("nativeCLIList failed: code=%d stderr=%q", code, errOut.String())
+	}
+
+	row, err := meta.Lookup(ref.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.Status != "live" || row.DiedReason != "" {
+		t.Fatalf("expected stale host-restart row to heal to live, got (%q, %q)", row.Status, row.DiedReason)
+	}
+}

@@ -97,6 +97,14 @@ func reviveWithBackend(rt runtime.Runtime, meta *sessmeta.Store, name string, au
 	if row.Status != "dead" {
 		return Result{}, fmt.Errorf("会话 %s 还活着，不需要重开", name)
 	}
+	if backend != nil {
+		if live, obsErr := backend.Observe(ctx, name); obsErr == nil && live.Status == sessionbackend.StatusAlive {
+			if live.Backend == sessionbackend.BackendNative && live.HostInstanceID != "" {
+				meta.ReconcileHostRestartAlive(string(sessionbackend.BackendNative), live.HostInstanceID, []string{name})
+			}
+			return Result{}, fmt.Errorf("会话 %s 还活着，不需要重开", name)
+		}
+	}
 	if automatic && row.DiedReason != "host-restart" {
 		return Result{}, fmt.Errorf("会话 %s 不是可自动恢复的休眠会话", name)
 	}

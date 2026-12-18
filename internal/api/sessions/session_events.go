@@ -198,10 +198,23 @@ func (a *Handler) SessionEventLoop() {
 	rt := lifecycleRuntime(context.Background())
 	meta := sessmeta.New(rt.HomeDir)
 	meta.DataDir = rt.DataDir
+	healedHosts := map[string]string{}
 	for range t.C {
 		nativeRows, err := a.ObserveNativeSummaries(context.Background())
 		if err != nil {
 			continue
+		}
+		healByHost := map[string][]string{}
+		for _, row := range nativeRows {
+			if row.Status == sessionbackend.StatusAlive && row.Backend == sessionbackend.BackendNative && row.HostInstanceID != "" {
+				if healedHosts[row.ID] != row.HostInstanceID {
+					healByHost[row.HostInstanceID] = append(healByHost[row.HostInstanceID], row.ID)
+					healedHosts[row.ID] = row.HostInstanceID
+				}
+			}
+		}
+		for hostID, ids := range healByHost {
+			meta.ReconcileHostRestartAlive(string(sessionbackend.BackendNative), hostID, ids)
 		}
 		sessions := make(map[string]string, len(nativeRows))
 		allSessions := make(map[string]string, len(nativeRows))
@@ -349,6 +362,11 @@ func (a *Handler) SessionEventLoop() {
 			}
 		}
 		a.Live.prune(allSessions)
+		for id := range healedHosts {
+			if _, ok := allSessions[id]; !ok {
+				delete(healedHosts, id)
+			}
+		}
 		a.driveSessionReviews(allSessions, reviewAuthors, nil, reviewProbes, now)
 		for k := range files { // 进程换了就丢缓存
 			if p, ok := procs[k.name]; !ok || p.Pid != k.pid {

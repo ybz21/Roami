@@ -189,6 +189,40 @@ func TestHostGoneMarksLiveRowsDormant(t *testing.T) {
 	}
 }
 
+func TestReconcileHostRestartAliveHealsOnlyMatchingHostRestartRows(t *testing.T) {
+	s := newTestStore(t)
+	dir := t.TempDir()
+	for _, r := range []Row{
+		{Session: "alive-healed", Backend: "native", HostInstanceID: "host-1", InitialCwd: dir},
+		{Session: "killed-stays-dead", Backend: "native", HostInstanceID: "host-1", InitialCwd: dir},
+		{Session: "other-host", Backend: "native", HostInstanceID: "host-2", InitialCwd: dir},
+	} {
+		if err := s.Put(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.OnKill("killed-stays-dead"); err != nil {
+		t.Fatal(err)
+	}
+	s.ReconcileHostGone("native", "host-1", "boot-1")
+	s.ReconcileHostGone("native", "host-2", "boot-1")
+
+	s.ReconcileHostRestartAlive("native", "host-1", []string{"alive-healed", "killed-stays-dead", "other-host"})
+
+	healed, err := s.Lookup("alive-healed")
+	if err != nil || healed.Status != "live" || healed.DiedReason != "" || healed.DiedAt != "" {
+		t.Fatalf("alive-healed = %+v (err=%v), want live", healed, err)
+	}
+	killed, err := s.Lookup("killed-stays-dead")
+	if err != nil || killed.Status != "dead" || killed.DiedReason != "killed" {
+		t.Fatalf("killed-stays-dead = %+v (err=%v), want dead/killed", killed, err)
+	}
+	other, err := s.Lookup("other-host")
+	if err != nil || other.Status != "dead" || other.DiedReason != "host-restart" {
+		t.Fatalf("other-host = %+v (err=%v), want dead/host-restart", other, err)
+	}
+}
+
 func TestSessionProjectPersistence(t *testing.T) {
 	s := newTestStore(t)
 	db, err := s.db()

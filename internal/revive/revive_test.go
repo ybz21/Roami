@@ -45,6 +45,8 @@ func (p stubRevivePreparer) ResumeArgs(conversation string) ([]string, bool) {
 
 type stubReviveBackend struct {
 	submitted string
+	created   int
+	live      map[string]sessionbackend.SessionState
 }
 
 func (b *stubReviveBackend) Kind() sessionbackend.BackendKind { return sessionbackend.BackendNative }
@@ -53,6 +55,7 @@ func (b *stubReviveBackend) Capabilities() sessionbackend.CapabilitySet {
 }
 
 func (b *stubReviveBackend) Create(_ context.Context, spec sessionbackend.CreateSpec) (sessionbackend.SessionRef, error) {
+	b.created++
 	return sessionbackend.SessionRef{
 		SessionID: spec.SessionID, PaneID: "p-1", Label: spec.Label,
 		Backend: sessionbackend.BackendNative, HostInstanceID: "host-1",
@@ -65,7 +68,10 @@ func (b *stubReviveBackend) Submit(_ context.Context, _ sessionbackend.Target, r
 }
 
 func (b *stubReviveBackend) Close(context.Context, string) error { return nil }
-func (b *stubReviveBackend) Observe(context.Context, string) (sessionbackend.SessionState, error) {
+func (b *stubReviveBackend) Observe(_ context.Context, id string) (sessionbackend.SessionState, error) {
+	if st, ok := b.live[id]; ok {
+		return st, nil
+	}
 	return sessionbackend.SessionState{}, sessionbackend.ErrSessionNotFound
 }
 func (b *stubReviveBackend) List(context.Context) ([]sessionbackend.SessionSummary, error) {
@@ -130,5 +136,44 @@ func TestReviveUsesRegisteredInteractivePreparerForCustomAgent(t *testing.T) {
 	}
 	if !strings.Contains(backend.submitted, "'--revive-hook' 'scoped'") || !strings.Contains(backend.submitted, "--conversation 'conv-custom-1'") {
 		t.Fatalf("revive did not use registered interactive preparer: %s", backend.submitted)
+	}
+}
+
+func TestReviveRefusesDuplicateWhenSessionIsStillAliveAndHealsLedger(t *testing.T) {
+	root := t.TempDir()
+	workdir := t.TempDir()
+	meta := sessmeta.New(root)
+	meta.DataDir = root
+	if err := meta.Put(sessmeta.Row{
+		Session: "2026-1218-0058-live", Label: "still-running", InitialCwd: workdir,
+		Home: workdir, Backend: string(sessionbackend.BackendNative), HostInstanceID: "host-live",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	meta.ReconcileHostGone(string(sessionbackend.BackendNative), "host-live", "stale-boot")
+
+	backend := &stubReviveBackend{
+		live: map[string]sessionbackend.SessionState{
+			"2026-1218-0058-live": {
+				SessionID:      "2026-1218-0058-live",
+				Backend:        sessionbackend.BackendNative,
+				HostInstanceID: "host-live",
+				Status:         sessionbackend.StatusAlive,
+			},
+		},
+	}
+	rt := runtime.Runtime{HomeDir: root, DataDir: root, Now: time.Now}
+	if _, err := ReviveDormantWithBackend(rt, meta, "2026-1218-0058-live", backend); err == nil {
+		t.Fatal("ReviveDormantWithBackend must refuse to create a duplicate shell for a live session")
+	}
+	if backend.created != 0 {
+		t.Fatalf("expected 0 sessions created, got %d", backend.created)
+	}
+	row, err := meta.Lookup("2026-1218-0058-live")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.Status != "live" || row.DiedReason != "" {
+		t.Fatalf("expected stale host-restart row to be healed to live, got (%q, %q)", row.Status, row.DiedReason)
 	}
 }

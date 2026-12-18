@@ -250,6 +250,34 @@ func (a *Handler) mergeNativeSessionsJSON(ctx context.Context, raw []byte) []byt
 	return MergeNativeSessionRows(raw, a.ListNativeSummaries(ctx))
 }
 
+func nativeSummaryMap(s sessionbackend.SessionSummary) map[string]any {
+	label := s.Label
+	if label == "" {
+		label = s.ID
+	}
+	state := "live"
+	if s.Status == sessionbackend.StatusExited {
+		state = "exited"
+	}
+	row := map[string]any{
+		"name":           s.ID,
+		"id":             s.ID,
+		"label":          label,
+		"backend":        string(s.Backend),
+		"hostInstanceId": s.HostInstanceID,
+		"windows":        s.Windows,
+		"created":        strconv.FormatInt(s.CreatedAt.Unix(), 10),
+		"last_activity":  strconv.FormatInt(s.LastActivityAt.Unix(), 10),
+		"attached":       s.Attached,
+		"state":          state,
+		"dir":            s.Dir,
+	}
+	if s.AgentKind != "" {
+		row["agent"] = s.AgentKind
+	}
+	return row
+}
+
 func MergeNativeSessionRows(raw []byte, nativeRows []sessionbackend.SessionSummary) []byte {
 	if len(nativeRows) == 0 {
 		return raw
@@ -258,37 +286,53 @@ func MergeNativeSessionRows(raw []byte, nativeRows []sessionbackend.SessionSumma
 	if err := json.Unmarshal(raw, &items); err != nil {
 		return raw
 	}
-	seen := make(map[string]bool, len(items))
-	for _, it := range items {
-		if n, ok := it["name"].(string); ok {
-			seen[n] = true
+	nativeByID := make(map[string]sessionbackend.SessionSummary, len(nativeRows))
+	for _, s := range nativeRows {
+		if prev, ok := nativeByID[s.ID]; !ok || (prev.Status != sessionbackend.StatusAlive && s.Status == sessionbackend.StatusAlive) {
+			nativeByID[s.ID] = s
 		}
 	}
+	seen := make(map[string]bool, len(items))
+	var visit func([]map[string]any)
+	visit = func(list []map[string]any) {
+		for _, it := range list {
+			if name, ok := it["name"].(string); ok && name != "" {
+				seen[name] = true
+				if state, _ := it["state"].(string); state == "dormant" {
+					if live, ok := nativeByID[name]; ok {
+						prevLabel, _ := it["label"].(string)
+						prevDir, _ := it["dir"].(string)
+						for k, v := range nativeSummaryMap(live) {
+							it[k] = v
+						}
+						if live.Label == "" && prevLabel != "" && prevLabel != name {
+							it["label"] = prevLabel
+						}
+						if live.Dir == "" && prevDir != "" {
+							it["dir"] = prevDir
+						}
+						delete(it, "resumable")
+					}
+				}
+			}
+			if rawChildren, ok := it["children"].([]any); ok && len(rawChildren) > 0 {
+				children := make([]map[string]any, 0, len(rawChildren))
+				for _, ch := range rawChildren {
+					if m, ok := ch.(map[string]any); ok {
+						children = append(children, m)
+					}
+				}
+				visit(children)
+			}
+		}
+	}
+	visit(items)
 	for _, s := range nativeRows {
 		if seen[s.ID] {
 			continue
 		}
-		label := s.Label
-		if label == "" {
-			label = s.ID
-		}
-		state := "live"
-		if s.Status == sessionbackend.StatusExited {
-			state = "exited"
-		}
-		items = append(items, map[string]any{
-			"name":           s.ID,
-			"id":             s.ID,
-			"label":          label,
-			"backend":        string(s.Backend),
-			"hostInstanceId": s.HostInstanceID,
-			"windows":        s.Windows,
-			"created":        strconv.FormatInt(s.CreatedAt.Unix(), 10),
-			"last_activity":  strconv.FormatInt(s.LastActivityAt.Unix(), 10),
-			"attached":       s.Attached,
-			"state":          state,
-			"dir":            s.Dir,
-		})
+		seen[s.ID] = true
+		items = append(items, nativeSummaryMap(s))
 	}
 	out, err := json.Marshal(items)
 	if err != nil {
