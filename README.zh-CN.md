@@ -21,7 +21,7 @@ Agent、仓库与进程始终在你自己的 Linux 或 macOS 开发机上运行�
 
 **Agent 在开发机上干活，你在手机上掌控全局。**
 
-[快速开始](#快速开始) · [Android App](#android-app) · [产品导览](#产品导览) · [完整功能](docs/features.zh-CN.md) · [Roadmap](ROADMAP.zh-CN.md) · [下载安装](https://github.com/ybz21/Roami/releases)
+[官网](https://ybz21.github.io/Roami/?lang=zh) · [快速开始](#快速开始) · [Android App](#android-app) · [产品导览](#产品导览) · [完整功能](docs/features.zh-CN.md) · [Roadmap](ROADMAP.zh-CN.md) · [下载安装](https://github.com/ybz21/Roami/releases)
 
 ![Roami 首页：桌面工作台与 Android App](docs/screenshots/current/hero.zh.webp)
 
