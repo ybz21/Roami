@@ -392,7 +392,6 @@ export default function SwarmV2Workspace({
         <div className="swarm-v2-team-meta">
           {!inMobileDrawer && !phone && onBack && <BackButton label={t('common.back')} onClick={onBack} />}
           <h2 className="swarm-v2-team-name">{summary.name}</h2>
-          {summary.paused && <span className="swarm-v2-st-pill warn">{t('swarm.v2.pausedBadge')}</span>}
         </div>
         <div className="swarm-v2-sidebar-actions">
           <button
@@ -601,48 +600,37 @@ export default function SwarmV2Workspace({
     { id: 'schedule', label: t('swarm.v2.tab.schedule') },
   ]
 
-  const mobileTopTitle = selectedMember ? selectedMember.name : t('swarm.v2.groupChat')
-  const mobileTopSub = selectedMember
-    ? `${t(`swarm.v2.state.${selectedMember.state}`)} · ${formatMemberRuntimeLabel(selectedMember.executor, selectedMember.model, gateway.titleLookup)}`
-    : t('swarm.v2.mobileTeamSub', { name: summary.name, working: workingCount })
-
-  const handleMobileBack = () => {
-    if (selectedMember) {
-      setSelected('group')
-      setMobileTab('chat')
-    } else if (onBack) {
-      onBack()
-    }
-  }
-
   return (
     <div className="swarm-v2" aria-label={t('swarm.v2.workspaceLabel')}>
       {phone && (
         <>
-          <header className="swarm-v2-mobile-head">
-            <div className="swarm-v2-mobile-head-left">
-              {(selectedMember || onBack) && (
+          {selectedMember && (
+            <header className="swarm-v2-mobile-head">
+              <div className="swarm-v2-mobile-head-left">
                 <BackButton
-                  label={selectedMember ? t('swarm.v2.groupChat') : t('common.back')}
-                  onClick={handleMobileBack}
+                  label={t('swarm.v2.groupChat')}
+                  onClick={() => {
+                    setSelected('group')
+                    setMobileTab('chat')
+                  }}
                 />
-              )}
-              <div className="swarm-v2-mobile-titles">
-                <span className="swarm-v2-mobile-title">{mobileTopTitle}</span>
-                <span className="swarm-v2-mobile-sub">{mobileTopSub}</span>
+                <div className="swarm-v2-mobile-titles">
+                  <span className="swarm-v2-mobile-title">{selectedMember.name}</span>
+                  <span className="swarm-v2-mobile-sub">
+                    {`${t(`swarm.v2.state.${selectedMember.state}`)} · ${formatMemberRuntimeLabel(selectedMember.executor, selectedMember.model, gateway.titleLookup)}`}
+                  </span>
+                </div>
               </div>
-            </div>
-            <div className="swarm-v2-mobile-head-right">
-              {reconnectingBadge}
-              <button
-                type="button"
-                className="tt-act ico ghost"
-                aria-label={t('swarm.v2.membersNav')}
-                onClick={() => setMobileMembersOpen(true)}
-              >
-                <UserIcon size={18} />
-              </button>
-              {selectedMember && (
+              <div className="swarm-v2-mobile-head-right">
+                {reconnectingBadge}
+                <button
+                  type="button"
+                  className="tt-act ico ghost"
+                  aria-label={t('swarm.v2.membersNav')}
+                  onClick={() => setMobileMembersOpen(true)}
+                >
+                  <UserIcon size={18} />
+                </button>
                 <button
                   type="button"
                   className="tt-act ico ghost"
@@ -651,33 +639,48 @@ export default function SwarmV2Workspace({
                 >
                   <GearIcon size={18} />
                 </button>
-              )}
-            </div>
-          </header>
+              </div>
+            </header>
+          )}
 
-          <nav className="swarm-v2-mobile-subtabs" role="tablist" aria-label={t('swarm.v2.drawer.title')}>
-            {mobileTabs.map(tab => (
+          <div className="swarm-v2-mobile-bar">
+            {!selectedMember && (
               <button
-                key={tab.id}
                 type="button"
-                role="tab"
-                className="swarm-v2-mobile-subtab"
-                aria-selected={mobileTab === tab.id}
-                onClick={() => {
-                  if (tab.id === 'artifact' && mobileTab === 'artifact') {
-                    setSelectedArtifactId(null)
-                  }
-                  setMobileTab(tab.id)
-                  if (tab.id !== 'chat') setRightTab(tab.id)
-                }}
+                className="swarm-v2-mobile-members-btn"
+                aria-label={t('swarm.v2.membersNav')}
+                onClick={() => setMobileMembersOpen(true)}
               >
-                <span>{tab.label}</span>
-                {Boolean(tab.count && tab.count > 0) && (
-                  <span className="swarm-v2-tab-cnt">{tab.count}</span>
-                )}
+                <UserIcon size={16} />
               </button>
-            ))}
-          </nav>
+            )}
+            <nav className="swarm-v2-mobile-subtabs" role="tablist" aria-label={t('swarm.v2.drawer.title')}>
+              {mobileTabs.map(tab => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  className="swarm-v2-mobile-subtab"
+                  aria-selected={mobileTab === tab.id}
+                  onClick={() => {
+                    if (tab.id === 'artifact' && mobileTab === 'artifact') {
+                      setSelectedArtifactId(null)
+                    }
+                    setMobileTab(tab.id)
+                    if (tab.id !== 'chat') setRightTab(tab.id)
+                  }}
+                >
+                  <span>{tab.label}</span>
+                  {Boolean(tab.count && tab.count > 0) && (
+                    <span className="swarm-v2-tab-cnt">{tab.count}</span>
+                  )}
+                </button>
+              ))}
+            </nav>
+            {!selectedMember && reconnectingBadge && (
+              <div className="swarm-v2-mobile-bar-status">{reconnectingBadge}</div>
+            )}
+          </div>
         </>
       )}
 

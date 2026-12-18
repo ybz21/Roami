@@ -8,7 +8,7 @@ import type {
   SwarmV2WaitingReplyItem,
 } from './swarm-v2-acceptance'
 import type { SwarmV2Artifact, SwarmV2Member } from './swarm-v2-api'
-import { artifactBaseName } from './swarm-v2-message-format'
+import { artifactBaseName, stripInlineMarkdown } from './swarm-v2-message-format'
 
 type Props = {
   artifacts: SwarmV2Artifact[]
@@ -79,7 +79,7 @@ export default function SwarmV2InboxTab({
                     {artifact.summary && (
                       <>
                         <span> · </span>
-                        <span>{artifact.summary}</span>
+                        <span>{stripInlineMarkdown(artifact.summary)}</span>
                       </>
                     )}
                   </span>
@@ -138,7 +138,7 @@ export default function SwarmV2InboxTab({
                         </span>
                       )}
                     </span>
-                    <span className="swarm-v2-inbox-sub">{item.text}</span>
+                    <span className="swarm-v2-inbox-sub">{stripInlineMarkdown(item.text)}</span>
                   </div>
                   <div className="swarm-v2-inbox-acts">
                     <button

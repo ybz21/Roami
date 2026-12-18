@@ -1,5 +1,5 @@
 import type { SwarmV2Artifact, SwarmV2Member, SwarmV2Message, SwarmV2Task } from './swarm-v2-api'
-import { artifactBaseName, parseSwarmV2Reply } from './swarm-v2-message-format'
+import { artifactBaseName, parseSwarmV2Reply, stripInlineMarkdown } from './swarm-v2-message-format'
 
 export type ArtifactAcceptanceRecord = {
   verified: boolean
@@ -106,7 +106,7 @@ export function deriveWaitingReplies(
       kind: 'task',
       memberId: assignee?.id || task.assigneeMemberId || '',
       memberName: assignee?.name || systemLabel,
-      text: task.title + (task.description ? ` — ${task.description}` : ''),
+      text: stripInlineMarkdown(task.title + (task.description ? ` — ${task.description}` : '')),
       createdMs: task.updatedMs || task.createdMs,
       taskId: task.id,
     })
@@ -135,7 +135,7 @@ export function deriveWaitingReplies(
       kind: 'message',
       memberId: author?.id || msg.authorMemberId || '',
       memberName: author?.name || msg.authorName || systemLabel,
-      text: (content || msg.body).replace(/\s+/g, ' ').trim(),
+      text: stripInlineMarkdown(content || msg.body),
       createdMs: msg.createdMs,
       messageId: msg.id,
     })
@@ -154,10 +154,7 @@ export function formatLatestGroupPreview(
     const msg = messages[i]
     if (msg.recipientMemberId || msg.kind === 'direct' || msg.kind === 'tick' || msg.kind === 'cron') continue
     const { content } = parseSwarmV2Reply(msg.body)
-    const clean = (content || msg.body)
-      .replace(/[#*_`>~]/g, '')
-      .replace(/\s+/g, ' ')
-      .trim()
+    const clean = stripInlineMarkdown(content || msg.body)
     if (!clean) continue
     if (msg.authorKind === 'system' || msg.kind === 'system') {
       return { text: clean, createdMs: msg.createdMs }

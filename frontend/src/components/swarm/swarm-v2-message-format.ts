@@ -41,6 +41,26 @@ export function hasRichMarkdown(text: string): boolean {
   return /(?:^|\n)(?:#{1,6}\s|```|>\s|[-*+]\s|\d+\.\s|\|.+\|)|\*\*[^*]+\*\*|`[^`\n]+`|!\[[^\]]*\]\([^)]+\)|\[[^\]]+\]\([^)]+\)/.test(text)
 }
 
+/**
+ * Strips lightweight inline Markdown formatting for single-line plain-text previews
+ * (system lines, sidebar latest message, inbox summaries, stage handoffs).
+ */
+export function stripInlineMarkdown(text: string): string {
+  if (!text) return ''
+  return text
+    .replace(/(^|\r?\n)\s*(?:#{1,6}\s+|>\s*)+/g, '$1')
+    .replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/```[^\n`]*\n?([\s\S]*?)```/g, '$1')
+    .replace(/`([^`\n]+)`/g, '$1')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/(^|[^\w])__([^_]+)__(?=[^\w]|$)/g, '$1$2')
+    .replace(/~~([^~]+)~~/g, '$1')
+    .replace(/(^|[^\w*])\*([^*\n]+)\*(?=[^\w*]|$)/g, '$1$2')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
 export function extractMentionTokens(body: string, knownHandles: Set<string>): string[] {
   const regex = /(^|[\s，。！？、；：,.!?;:([（【])(@[^\s@，。！？、；：,.!?;:)\]）】]+)/g
   const found: string[] = []

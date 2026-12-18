@@ -4,6 +4,7 @@ import {
   deriveWaitingReplies,
   formatLatestGroupPreview,
 } from './swarm-v2-acceptance'
+import { stripInlineMarkdown } from './swarm-v2-message-format'
 import type { SwarmV2Artifact, SwarmV2Member, SwarmV2Message, SwarmV2Task } from './swarm-v2-api'
 import {
   buildModelTitleLookup,
@@ -262,5 +263,11 @@ describe('swarm-v2-models', () => {
     expect(resolveFriendlyModelName('aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', lookup)).toBe('')
     expect(formatMemberRuntimeLabel('claude', 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', lookup)).toBe('Claude')
     expect(formatMemberRuntimeLabel('claude', '8262b57d-14d7-4f8c-9e01-123456789abc', lookup)).toBe('Claude · Claude Opus 4.6')
+  })
+
+  it('strips inline markdown cleanly while preserving readable text and identifiers', () => {
+    expect(stripInlineMarkdown('# Title\n> Check **launch-post.md** and __copy__ in `materials/a_b.md` via [Docs](https://roami.dev)'))
+      .toBe('Title Check launch-post.md and copy in materials/a_b.md via Docs')
+    expect(stripInlineMarkdown('snake_case_id and 2 * 3 = 6')).toBe('snake_case_id and 2 * 3 = 6')
   })
 })

@@ -53,6 +53,7 @@ import {
   matchArtifactsForMessage,
   parseSwarmV2Reply,
   resolveSwarmArtifactPath,
+  stripInlineMarkdown,
   toProjectRelativePath,
   type SwarmV2ReplyTarget,
 } from './swarm-v2-message-format'
@@ -425,7 +426,7 @@ export default function SwarmV2GroupChat({
         <span className="swarm-v2-inline-artifact-body">
           <span className="swarm-v2-inline-artifact-path">{artifactBaseName(artifact.path)}</span>
           {artifact.summary && (
-            <span className="swarm-v2-inline-artifact-summary">{artifact.summary}</span>
+            <span className="swarm-v2-inline-artifact-summary">{stripInlineMarkdown(artifact.summary)}</span>
           )}
         </span>
         <span className={`swarm-v2-st-pill ${verified ? 'idle' : 'warn'}`}>
@@ -589,7 +590,7 @@ export default function SwarmV2GroupChat({
                       className={`swarm-v2-msg-system${isFlash ? ' is-flash' : ''}`}
                       role="status"
                     >
-                      <span>{msg.body}</span>
+                      <span>{stripInlineMarkdown(msg.body)}</span>
                       <Timestamp value={msg.createdMs} />
                     </li>
                   )
@@ -617,15 +618,17 @@ export default function SwarmV2GroupChat({
                       </span>
                       <div className="swarm-v2-msg-main">
                         <div className="swarm-v2-msg-head">
-                          <span className="swarm-v2-msg-author">{authorLabel}</span>
-                          {recipientMember && (
-                            <span className="swarm-v2-dm-route-tag">
-                              <span>{t('swarm.v2.chat.dmTag')}</span>
-                              <ArrowRight size={10} />
-                              <span>{recipientMember.name}</span>
-                            </span>
-                          )}
-                          <span className="swarm-v2-msg-time"><Timestamp value={msg.createdMs} /></span>
+                          <div className="swarm-v2-msg-meta">
+                            <span className="swarm-v2-msg-author">{authorLabel}</span>
+                            {recipientMember && (
+                              <span className="swarm-v2-dm-route-tag">
+                                <span>{t('swarm.v2.chat.dmTag')}</span>
+                                <ArrowRight size={10} />
+                                <span>{recipientMember.name}</span>
+                              </span>
+                            )}
+                            <span className="swarm-v2-msg-time"><Timestamp value={msg.createdMs} /></span>
+                          </div>
                           <span className="swarm-v2-msg-hover-acts">
                             {filter !== 'dm' && (
                               <button
@@ -636,7 +639,7 @@ export default function SwarmV2GroupChat({
                                   onReplyTargetChange({
                                     messageId: msg.id,
                                     authorName: authorLabel,
-                                    excerpt: parsed.content.slice(0, 120),
+                                    excerpt: stripInlineMarkdown(parsed.content).slice(0, 120),
                                   })
                                   sectionRef.current?.querySelector<HTMLTextAreaElement>('textarea')?.focus()
                                 }}
@@ -662,7 +665,7 @@ export default function SwarmV2GroupChat({
                           >
                             <ReplyIcon size={12} />
                             <strong>{parsed.quote.authorName}</strong>
-                            <span>{parsed.quote.excerpt}</span>
+                            <span>{stripInlineMarkdown(parsed.quote.excerpt)}</span>
                           </button>
                         )}
                         <div className="swarm-v2-human-bubble">
@@ -704,31 +707,33 @@ export default function SwarmV2GroupChat({
                     </span>
                     <div className="swarm-v2-msg-main">
                       <div className="swarm-v2-msg-head">
-                        <span className="swarm-v2-msg-author">{authorLabel}</span>
-                        {authorMember?.role === 'main' && (
-                          <span className="swarm-v2-role-tag">{t('swarm.v2.role.main')}</span>
-                        )}
-                        {isAuditRoute ? (
-                          <span className={`swarm-v2-dm-route-tag${msg.kind === 'tick' || msg.kind === 'cron' ? ' is-warn' : ''}`}>
-                            <span>
-                              {msg.kind === 'tick'
-                                ? t('swarm.v2.stage.kind.tick')
-                                : msg.kind === 'cron'
-                                  ? t('swarm.v2.kind.cron')
-                                  : t('swarm.v2.chat.dmTag')}
+                        <div className="swarm-v2-msg-meta">
+                          <span className="swarm-v2-msg-author">{authorLabel}</span>
+                          {authorMember?.role === 'main' && (
+                            <span className="swarm-v2-role-tag">{t('swarm.v2.role.main')}</span>
+                          )}
+                          {isAuditRoute ? (
+                            <span className={`swarm-v2-dm-route-tag${msg.kind === 'tick' || msg.kind === 'cron' ? ' is-warn' : ''}`}>
+                              <span>
+                                {msg.kind === 'tick'
+                                  ? t('swarm.v2.stage.kind.tick')
+                                  : msg.kind === 'cron'
+                                    ? t('swarm.v2.kind.cron')
+                                    : t('swarm.v2.chat.dmTag')}
+                              </span>
+                              {recipientMember && (
+                                <>
+                                  <ArrowRight size={10} />
+                                  <span>{recipientMember.name}</span>
+                                </>
+                              )}
                             </span>
-                            {recipientMember && (
-                              <>
-                                <ArrowRight size={10} />
-                                <span>{recipientMember.name}</span>
-                              </>
-                            )}
-                          </span>
-                        ) : null}
-                        {runtimeLabel && (
-                          <span className="swarm-v2-msg-runtime">{runtimeLabel}</span>
-                        )}
-                        <span className="swarm-v2-msg-time"><Timestamp value={msg.createdMs} /></span>
+                          ) : null}
+                          {runtimeLabel && (
+                            <span className="swarm-v2-msg-runtime" title={runtimeLabel}>{runtimeLabel}</span>
+                          )}
+                          <span className="swarm-v2-msg-time"><Timestamp value={msg.createdMs} /></span>
+                        </div>
                         <span className="swarm-v2-msg-hover-acts">
                           {filter !== 'dm' && (
                             <button
@@ -739,7 +744,7 @@ export default function SwarmV2GroupChat({
                                 onReplyTargetChange({
                                   messageId: msg.id,
                                   authorName: authorLabel,
-                                  excerpt: parsed.content.slice(0, 120),
+                                  excerpt: stripInlineMarkdown(parsed.content).slice(0, 120),
                                 })
                                 sectionRef.current?.querySelector<HTMLTextAreaElement>('textarea')?.focus()
                               }}
@@ -766,7 +771,7 @@ export default function SwarmV2GroupChat({
                         >
                           <ReplyIcon size={12} />
                           <strong>{parsed.quote.authorName}</strong>
-                          <span>{parsed.quote.excerpt}</span>
+                          <span>{stripInlineMarkdown(parsed.quote.excerpt)}</span>
                         </button>
                       )}
 
