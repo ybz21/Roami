@@ -35,6 +35,7 @@ import {
   artifactBaseName,
   hasRichMarkdown,
   matchArtifactsForMessage,
+  stripInlineMarkdown,
 } from './swarm-v2-message-format'
 import { formatMemberRuntimeLabel, formatPendingSwitchTarget } from './swarm-v2-models'
 
@@ -200,7 +201,7 @@ export default function SwarmV2MemberPane({
         <span className="swarm-v2-inline-artifact-body">
           <span className="swarm-v2-inline-artifact-path">{artifactBaseName(artifact.path)}</span>
           {artifact.summary && (
-            <span className="swarm-v2-inline-artifact-summary">{artifact.summary}</span>
+            <span className="swarm-v2-inline-artifact-summary">{stripInlineMarkdown(artifact.summary)}</span>
           )}
         </span>
         <span className={`swarm-v2-st-pill ${verified ? 'idle' : 'warn'}`}>
@@ -391,14 +392,16 @@ export default function SwarmV2MemberPane({
                         </span>
                         <div className="swarm-v2-msg-main">
                           <div className="swarm-v2-msg-head">
-                            <span className="swarm-v2-msg-author">
-                              {isHuman ? t('swarm.v2.you') : (msg.authorName || member.name)}
-                            </span>
-                            {!isHuman && member.role === 'main' && (
-                              <span className="swarm-v2-role-tag">{t('swarm.v2.role.main')}</span>
-                            )}
-                            {msgRuntime && <span className="swarm-v2-msg-runtime">{msgRuntime}</span>}
-                            <span className="swarm-v2-msg-time"><Timestamp value={msg.createdMs} /></span>
+                            <div className="swarm-v2-msg-meta">
+                              <span className="swarm-v2-msg-author">
+                                {isHuman ? t('swarm.v2.you') : (msg.authorName || member.name)}
+                              </span>
+                              {!isHuman && member.role === 'main' && (
+                                <span className="swarm-v2-role-tag">{t('swarm.v2.role.main')}</span>
+                              )}
+                              {msgRuntime && <span className="swarm-v2-msg-runtime" title={msgRuntime}>{msgRuntime}</span>}
+                              <span className="swarm-v2-msg-time"><Timestamp value={msg.createdMs} /></span>
+                            </div>
                           </div>
                           {isHuman ? (
                             <div className="swarm-v2-human-bubble">

@@ -6,7 +6,7 @@ import type {
   SwarmV2Snapshot,
 } from './swarm-v2-api'
 import type { StudioNode, StudioTraffic } from './swarm-protocol'
-import { artifactBaseName, parseSwarmV2Reply } from './swarm-v2-message-format'
+import { artifactBaseName, parseSwarmV2Reply, stripInlineMarkdown } from './swarm-v2-message-format'
 
 export type SwarmV2StageTrafficKind = 'group' | 'dm' | 'artifact' | 'tick'
 
@@ -77,7 +77,7 @@ export type SwarmV2StageLabels = {
 const ALL_ALIASES = new Set(['all', 'everyone', '所有人', '大家', '全体', '全体成员'])
 
 function truncate(text: string, max = 80): string {
-  const single = text.replace(/\s+/g, ' ').trim()
+  const single = stripInlineMarkdown(text)
   if (single.length <= max) return single
   return single.slice(0, max - 1).trimEnd() + '…'
 }

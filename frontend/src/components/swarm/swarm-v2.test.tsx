@@ -847,8 +847,9 @@ describe('SwarmV2Workspace regression & finalized UI suite', () => {
 
     await waitFor(() => {
       expect(mocks.api).toHaveBeenCalledWith('PATCH', '/v2/swarms/sw-a7k9m2p4', { paused: true })
-      expect(screen.getByText('swarm.v2.pausedBadge')).toBeTruthy()
+      expect(screen.queryByText('swarm.v2.pausedBadge')).toBeNull()
       expect(screen.getByText('swarm.v2.pausedBannerTitle')).toBeTruthy()
+      expect(screen.getAllByRole('button', { name: 'swarm.v2.resumeTeam' }).length).toBeGreaterThanOrEqual(2)
     })
   })
 
@@ -1269,7 +1270,7 @@ describe('SwarmV2Workspace regression & finalized UI suite', () => {
     setupDefaultApi(snapshot)
 
     render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
-    await screen.findByText('swarm.v2.groupChat')
+    await screen.findByRole('tab', { name: /swarm\.v2\.tab\.chat/ })
 
     // Tapping inline artifact card opens shared FileView on phone
     fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.artifact.open path=materials/posts/launch-thread.md' }))
@@ -1305,21 +1306,33 @@ describe('SwarmV2Workspace regression & finalized UI suite', () => {
     expect(analystInput.value).toBe('')
   })
 
-  it('18. omits Back button on phone GroupChat when host omits onBack and wires it when provided (P1-4)', async () => {
+  it('18. renders zero duplicate inner Back bar on phone GroupChat while keeping Members trigger on sub-tab bar and single Back bar inside member view', async () => {
     mocks.phone = true
     const snapshot = createFixtureSnapshot()
     setupDefaultApi(snapshot)
 
-    const { rerender } = render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
-    await screen.findByText('swarm.v2.groupChat')
+    const hostBack = vi.fn()
+    render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" onBack={hostBack} />)
+    await screen.findByRole('tab', { name: /swarm\.v2\.tab\.chat/ })
 
+    // Outer app shell owns < 团队; GroupChat must NOT render a second inner Back bar
+    expect(document.querySelector('.swarm-v2-mobile-head')).toBeNull()
     expect(screen.queryByRole('button', { name: 'common.back' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'swarm.v2.backToMembers' })).toBeNull()
 
-    const hostBack = vi.fn()
-    rerender(<SwarmV2Workspace swarmId="sw-a7k9m2p4" onBack={hostBack} />)
-    fireEvent.click(screen.getByRole('button', { name: 'common.back' }))
-    expect(hostBack).toHaveBeenCalledTimes(1)
+    // Members drawer trigger sits directly on the single mobile sub-tab bar
+    const membersTrigger = screen.getByRole('button', { name: 'swarm.v2.membersNav' })
+    expect(membersTrigger.closest('.swarm-v2-mobile-bar')).not.toBeNull()
+
+    // Opening a specific member renders the single member bar with < returning to GroupChat
+    fireEvent.click(membersTrigger)
+    const nav = screen.getByRole('navigation', { name: 'swarm.v2.membersNav' })
+    fireEvent.click(within(nav).getByRole('button', { name: /^XOps/ }))
+    expect(document.querySelector('.swarm-v2-mobile-head')).not.toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.groupChat' }))
+    expect(document.querySelector('.swarm-v2-mobile-head')).toBeNull()
+    expect(hostBack).not.toHaveBeenCalled()
   })
 
   it('19. normalizes absolute FileView onOpenPath and Markdown links to project-relative paths before onOpenFile (P1-5)', async () => {
@@ -1822,5 +1835,65 @@ describe('SwarmV2Workspace regression & finalized UI suite', () => {
       expect(auditRequests).toBe(2)
       expect(screen.getAllByText(/Private handoff: replace screenshot/).length).toBeGreaterThanOrEqual(1)
     })
+  })
+
+  it('34. strips raw inline markdown across system lines, sidebar preview, inbox waiting replies, and stage handoffs', async () => {
+    const snapshot = createFixtureSnapshot()
+    snapshot.messages = [
+      {
+        id: 1,
+        kind: 'system',
+        authorKind: 'system',
+        authorMemberId: '',
+        authorName: 'system',
+        recipientMemberId: '',
+        body: 'XOps submitted **launch-thread.md** at `materials/posts/launch-thread.md`',
+        mentions: [],
+        hopCount: 0,
+        createdMs: 1700000001000,
+      },
+      {
+        id: 2,
+        kind: 'group',
+        authorKind: 'member',
+        authorMemberId: 'mem-main',
+        authorName: 'Main',
+        recipientMemberId: '',
+        body: '# Update\n@human please confirm **hero copy** in `materials/posts/launch-thread.md` via [Brief](https://roami.dev)',
+        mentions: ['human'],
+        hopCount: 0,
+        createdMs: 1700000006000,
+      },
+    ]
+    setupDefaultApi(snapshot)
+
+    render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
+    await screen.findByText('Roami Promo')
+
+    // 1. System line in group chat has zero raw ** or backticks
+    const sysRow = document.querySelector('[data-msg-id="1"]') as HTMLElement
+    expect(sysRow.textContent).toContain('XOps submitted launch-thread.md at materials/posts/launch-thread.md')
+    expect(sysRow.textContent).not.toContain('**')
+    expect(sysRow.textContent).not.toContain('`')
+
+    // 2. Sidebar # 群聊 preview strips **, `, #, and [label](url)
+    const nav = screen.getByRole('navigation', { name: 'swarm.v2.membersNav' })
+    const groupRow = within(nav).getByRole('button', { name: /swarm\.v2\.groupChat/ })
+    expect(groupRow.textContent).toContain('Main: Update @human please confirm hero copy in materials/posts/launch-thread.md via Brief')
+    expect(groupRow.textContent).not.toContain('**')
+    expect(groupRow.textContent).not.toContain('`')
+
+    // 3. 待处理 -> 等你回复 excerpt strips inline markdown
+    const rightPanel = screen.getByRole('complementary', { name: 'swarm.v2.drawer.title' })
+    expect(rightPanel.textContent).toContain('Update @human please confirm hero copy in materials/posts/launch-thread.md via Brief')
+    expect(rightPanel.textContent).not.toContain('**')
+    expect(rightPanel.textContent).not.toContain('`')
+
+    // 4. 舞台 -> 协作交接 and live ticker strip inline markdown
+    fireEvent.click(screen.getByRole('tab', { name: /swarm\.v2\.tab\.stage/ }))
+    const stage = screen.getByRole('region', { name: 'swarm.v2.stage.title' })
+    expect(stage.textContent).toContain('Update @human please confirm hero copy in materials/posts/launch-thread.md via Brief')
+    expect(stage.textContent).not.toContain('**')
+    expect(stage.textContent).not.toContain('`')
   })
 })
