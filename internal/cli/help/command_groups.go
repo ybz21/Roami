@@ -20,6 +20,7 @@ var helpGroups = map[string]string{
 	"agent mcp": "管理独立 MCP 服务", "speech": "使用节点语音服务",
 	"chrome": "操作浏览器标签页与页面", "chrome record": "录制浏览器画面",
 	"plugin": "管理插件", "cron": "管理全局定时任务",
+	"okr": "读写项目 OKR 目标与数据看板指标", "okr metric": "读取与记录 OKR 数据看板指标",
 }
 
 func GroupPage(name string) Page {

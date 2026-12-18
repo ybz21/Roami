@@ -193,6 +193,8 @@ func TestShowHelpRouting(t *testing.T) {
 		{"session", "ls", "--help"},
 		{"swarm"},
 		{"swarm", "ls", "-h"},
+		{"okr"},
+		{"okr", "show", "-h"},
 		{"adb"},
 		{"adb", "devices", "-h"},
 	} {
@@ -338,7 +340,7 @@ func TestDispatcherRunEntrypoints(t *testing.T) {
 		}
 		t.Setenv("PATH", stubBin+string(os.PathListSeparator)+os.Getenv("PATH"))
 		// Using "-h <topic>" bypasses ShowHelp and exercises Run's switch word/rest[0] directly.
-		topics := []string{"session", "swarm", "chrome", "adb", "speech", "agent", "project", "auth", "db", "server", "other"}
+		topics := []string{"session", "swarm", "okr", "chrome", "adb", "speech", "agent", "project", "auth", "db", "server", "other"}
 		for _, topic := range topics {
 			var handled bool
 			var code int
@@ -380,8 +382,8 @@ func TestDispatcherRunEntrypoints(t *testing.T) {
 			t.Fatalf("Run(session db prune dormant --help) = (%v, %d, stdout=%q)", handled, code, stdout)
 		}
 
-		// swarm --help & session swarm --help.
-		for _, args := range [][]string{{"swarm", "--help"}, {"session", "swarm", "--help"}, {"plugin", "--help"}} {
+		// swarm --help, session swarm --help, okr --help, help okr, and plugin --help.
+		for _, args := range [][]string{{"swarm", "--help"}, {"session", "swarm", "--help"}, {"okr", "--help"}, {"help", "okr"}, {"okr", "metric", "record", "--help"}, {"plugin", "--help"}} {
 			stdout, _ = captureStdIO(t, func() {
 				handled, code = d.Run(args)
 			})

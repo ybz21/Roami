@@ -9,9 +9,10 @@ import { type Workspace } from './okr-workspace'
 
 vi.mock('./OkrMainChat', () => ({ default: ({ onUpdated }: { onUpdated: () => void }) => <button onClick={onUpdated}>Complete discussion</button> }))
 vi.mock('./OkrTrend', () => ({ default: () => <div data-testid="trend" /> }))
-vi.mock('./OkrProjectFiles', () => ({ default: ({ dir, bundleRoot }: { dir: string; bundleRoot?: string }) => <div data-testid="project-files" data-bundle-root={bundleRoot}>{dir}</div> }))
+vi.mock('./OkrProjectFiles', () => ({ default: ({ dir, bundleRoot, openRequest }: { dir: string; bundleRoot?: string; openRequest?: { path: string; nonce: number } }) => <div data-testid="project-files" data-bundle-root={bundleRoot} data-open-path={openRequest?.path || ''}>{dir}</div> }))
 vi.mock('../../swarm/useSwarmSnapshot', () => ({ useSwarmSnapshot: () => ({ data: null, error: false, refresh: vi.fn() }) }))
 vi.mock('../../swarm/Swarm', () => ({ default: ({ initialSwarm }: { initialSwarm: string }) => <div data-testid="activities">{initialSwarm}</div> }))
+vi.mock('../../swarm/SwarmV2Workspace', () => ({ default: ({ swarmId, onOpenFile }: { swarmId: string; onOpenFile?: (path: string, projectDir: string) => void }) => <div data-testid="swarm-v2-workspace" data-swarm-id={swarmId}><button type="button" onClick={() => onOpenFile?.('materials/post.md', '/project')}>Open artifact</button></div> }))
 
 function panel(key: string) {
   fireEvent.click(screen.getByRole('tab', { name: 'okr.tab.' + ({ overview: 'okr', data: 'dashboard' }[key] || key) }))
@@ -403,4 +404,35 @@ it.each([false, true])('uses the team Main entry without a duplicate top button 
   panel('activities')
   expect(await screen.findByTestId('activities')).toHaveProperty('textContent', initial.swarm)
   expect(screen.queryByRole('button', { name: 'okr.chatOpen' })).toBeNull()
+})
+
+it('renders SwarmV2Workspace for a v2 swarm and opens clicked artifacts in Project Files', async () => {
+  state.api.mockImplementation(async (_method, path) => {
+    if (path === '/agent/swarms') return { data: [] }
+    if (path === '/v2/swarms?projectId=stable-project') {
+      return {
+        data: [{
+          id: initial.swarm,
+          name: 'Migrated v2 team',
+          projectId: initial.projectId,
+          projectDir: '/project',
+          paused: false,
+          archived: false,
+          createdMs: 1,
+          updatedMs: 1,
+        }],
+      }
+    }
+    return { data: initial }
+  })
+  mount(<ProjectOkr projectId="stable-project" projectDir="/project" />)
+  await screen.findByRole('button', { name: 'okr.edit' })
+  panel('activities')
+  const v2 = await screen.findByTestId('swarm-v2-workspace')
+  expect(v2.getAttribute('data-swarm-id')).toBe(initial.swarm)
+  expect(screen.queryByTestId('activities')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Open artifact' }))
+  const files = await screen.findByTestId('project-files')
+  expect(files.getAttribute('data-open-path')).toBe('/project/materials/post.md')
+  expect(screen.getByRole('tab', { name: 'okr.tab.files' }).getAttribute('aria-selected')).toBe('true')
 })

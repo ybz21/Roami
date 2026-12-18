@@ -6,6 +6,7 @@ import SessionHierarchy from '../sessions/SessionHierarchy'
 import { nodeApi, useCurrentNodeId } from '../cluster/node-url'
 import '../swarm/swarm.css'
 import { loadSwarmDirectory } from '../swarm/swarm-directory'
+import { isManagedSwarmSession, isSwarmV2SessionId } from '../swarm/swarm-session-membership'
 import { swarmStateToken, type SwarmSnapshot } from '../swarm/swarm-protocol'
 import { pollWhileVisible } from '../../visible-poll'
 import { useSettingsDraft } from '../settings/settings-draft'
@@ -480,16 +481,28 @@ function ProjectList({ data: source, loaded, openTerm, refresh, projectSwarms, m
 
   const projectTeams = useMemo(() => new Map(projectSwarms?.map(team => [team.projectId, team])), [projectSwarms])
   const data = useMemo(() => {
-    if (!managedSwarmSessions?.size) return source
-    const managedProjects = new Set(source.overview?.filter(item => managedSwarmSessions.has(item.name)).map(item => item.projectKey))
+    const v2Managed = new Set<string>(managedSwarmSessions ?? [])
+    for (const item of source.overview ?? []) {
+      if (isSwarmV2SessionId(item.name)) v2Managed.add(item.name)
+    }
+    for (const project of source.projects) {
+      for (const item of project.top ?? []) {
+        if (isSwarmV2SessionId(item.name)) v2Managed.add(item.name)
+      }
+      for (const item of project.needs ?? []) {
+        if (isSwarmV2SessionId(item.name)) v2Managed.add(item.name)
+      }
+    }
+    if (!v2Managed.size) return source
+    const managedProjects = new Set(source.overview?.filter(item => v2Managed.has(item.name)).map(item => item.projectKey))
     return {
       ...source,
       projects: source.projects.map(project => managedProjects.has(project.key)
-        || project.top?.some(item => managedSwarmSessions.has(item.name))
-        || project.needs?.some(item => managedSwarmSessions.has(item.name))
-        ? independentProjectSessions(project, managedSwarmSessions, source.overview)
+        || project.top?.some(item => v2Managed.has(item.name))
+        || project.needs?.some(item => v2Managed.has(item.name))
+        ? independentProjectSessions(project, v2Managed, source.overview)
         : project),
-      overview: source.overview?.filter(item => !managedSwarmSessions.has(item.name)) ?? null,
+      overview: source.overview?.filter(item => !v2Managed.has(item.name)) ?? null,
     }
   }, [source, managedSwarmSessions])
   const acts = useRecentActivity(data.projects)
@@ -873,8 +886,8 @@ function ProjectHome({ proj, allProjects, loaded, openTerm, closeTerm, refresh, 
   const mine = useMemo(() => [...cliMine, ...native.value.filter(session => session.projectId === proj?.key).map(session => {
     const record = nativeSessionRecord(session)
     return { ...record, last_activity: record.lastActivity }
-  })].filter(session => !managedSwarmSessions?.has(session.name))
-    .sort((a, b) => (b.last_activity || 0) - (a.last_activity || 0) || a.name.localeCompare(b.name)), [cliMine, native.value, proj?.key, swarm])
+  })].filter(session => !isManagedSwarmSession(session.name, managedSwarmSessions))
+    .sort((a, b) => (b.last_activity || 0) - (a.last_activity || 0) || a.name.localeCompare(b.name)), [cliMine, native.value, proj?.key, swarm, managedSwarmSessions])
   usePageEffect(() => {
     if (!isGit || swarm || !proj?.key) return
     return pollWhileVisible(async signal => {

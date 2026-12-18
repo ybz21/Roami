@@ -15,7 +15,7 @@ import (
 // Script completes only the public Roami command vocabulary.
 const Script = `_roami_complete() {
     local cur="${COMP_WORDS[COMP_CWORD]}" prev="${COMP_WORDS[COMP_CWORD-1]}"
-    local words="session swarm chrome adb speech project model agent db server auth plugin cron help version completion"
+    local words="session swarm okr chrome adb speech project model agent db server auth plugin cron help version completion"
     case "${COMP_WORDS[1]}" in
         session)
             words="ls new attach detach kill rename processes process-stop pause resume reclaim compact memory-status memory-setup-script send keys capture fork children parent swarm env info nw lw kw sp split kp db help"
@@ -28,10 +28,36 @@ const Script = `_roami_complete() {
             esac
             case "${COMP_WORDS[2]}" in
                 swarm) words="new ls status show members member board work collect chat feed say post plan dependencies control pause resume stop archive daily help" ;;
+        okr)
+            words="show metric update help"
+            if (( COMP_CWORD > 2 )); then
+                case "${COMP_WORDS[2]}" in
+                    show) words="--project --server --json --help" ;;
+                    update) words="--project --file --server --json --help" ;;
+                    metric)
+                        if (( COMP_CWORD == 3 )); then words="read record help"
+                        elif [[ "${COMP_WORDS[3]}" == read ]]; then words="--project --metric --days --server --json --help"
+                        elif [[ "${COMP_WORDS[3]}" == record ]]; then words="--project --metric --value --date --evidence --note --server --json --help"
+                        else words="--help"; fi ;;
+                esac
+            fi ;;
                 db) words="status migrate backup history restore revive set-home link-agent" ;;
                 env) words="set rm clear push" ;;
             esac ;;
         swarm) words="new ls status show members member board work collect chat feed say post plan dependencies control pause resume stop archive daily help" ;;
+        okr)
+            words="show metric update help"
+            if (( COMP_CWORD > 2 )); then
+                case "${COMP_WORDS[2]}" in
+                    show) words="--project --server --json --help" ;;
+                    update) words="--project --file --server --json --help" ;;
+                    metric)
+                        if (( COMP_CWORD == 3 )); then words="read record help"
+                        elif [[ "${COMP_WORDS[3]}" == read ]]; then words="--project --metric --days --server --json --help"
+                        elif [[ "${COMP_WORDS[3]}" == record ]]; then words="--project --metric --value --date --evidence --note --server --json --help"
+                        else words="--help"; fi ;;
+                esac
+            fi ;;
         cron) words="status ls add rm enable disable run runs preview tick" ;;
         chrome) words="tabs goto click fill text eval screenshot record setup help" ;;
         adb) words="devices shell exec-out push pull install uninstall logcat forward reverse connect disconnect pair version help" ;;

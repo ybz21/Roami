@@ -1,0 +1,747 @@
+/* Go 原生 Swarm v2 极简工作区样式：平面同底、1px 细线分隔、严格 Design Tokens。 */
+
+.swarm-v2 {
+  display: flex;
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg-base);
+  color: var(--text-bright);
+}
+
+/* ── 左侧成员列表 ── */
+.swarm-v2-sidebar {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 248px;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg-base);
+  border-right: 1px solid var(--border-subtle);
+}
+
+.swarm-v2-sidebar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  min-height: 44px;
+  padding: var(--sp-2) var(--sp-3);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.swarm-v2-team-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  flex: 1;
+}
+
+.swarm-v2-team-name {
+  margin: 0;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-bright);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.swarm-v2-sidebar-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  flex: 0 0 auto;
+}
+
+.swarm-v2-member-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--sp-2);
+}
+
+.swarm-v2-nav-item {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  width: 100%;
+  min-height: var(--row-cozy);
+  padding: var(--sp-2) var(--sp-3);
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: var(--fs-sm);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+:where(html[data-pointer="fine"]) .swarm-v2-nav-item:hover {
+  background: var(--list-hover);
+  color: var(--text-bright);
+}
+
+.swarm-v2-nav-item[aria-current="true"] {
+  background: var(--sel-bg);
+  color: var(--text-bright);
+  font-weight: 600;
+}
+
+.swarm-v2-nav-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.swarm-v2-nav-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.swarm-v2-nav-title-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.swarm-v2-nav-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.swarm-v2-nav-sub {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  font-size: var(--fs-meta);
+  font-weight: 400;
+  color: var(--text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── 3 态圆点：offline / idle / working ── */
+.swarm-v2-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  background: var(--text-dimmer);
+}
+
+.swarm-v2-dot[data-state="idle"] {
+  background: var(--ok);
+}
+
+.swarm-v2-dot[data-state="working"] {
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.swarm-v2-dot[data-state="offline"] {
+  background: var(--text-dimmer);
+}
+
+.swarm-v2-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: 2px var(--sp-2);
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-container);
+  color: var(--text-dim);
+  font-size: var(--fs-micro);
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.swarm-v2-badge.warn {
+  background: var(--warn-soft);
+  border-color: var(--warn-border);
+  color: var(--warn);
+}
+
+.swarm-v2-badge.danger {
+  background: var(--danger-soft);
+  border-color: var(--danger-border);
+  color: var(--danger);
+}
+
+.swarm-v2-badge.ok {
+  background: var(--ok-soft);
+  border-color: var(--ok-border);
+  color: var(--ok);
+}
+
+.swarm-v2-badge.accent {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+
+.swarm-v2-warn-ico {
+  color: var(--danger);
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+
+/* ── 中间主工作区（群聊 / 成员视图） ── */
+.swarm-v2-main {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg-base);
+}
+
+.swarm-v2-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  min-height: 44px;
+  padding: var(--sp-2) var(--sp-4);
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-base);
+  flex: 0 0 auto;
+}
+
+.swarm-v2-header-left {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  flex: 1;
+}
+
+.swarm-v2-header-title {
+  margin: 0;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-bright);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.swarm-v2-header-sub {
+  font-size: var(--fs-meta);
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.swarm-v2-header-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+}
+
+/* ── 成员视图 ── */
+.swarm-v2-member-pane {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.swarm-v2-member-runtime {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  font-size: var(--fs-meta);
+  color: var(--text-dim);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.swarm-v2-mission-strip {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-4);
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: var(--fs-meta);
+  color: var(--text-dim);
+  flex: 0 0 auto;
+}
+
+.swarm-v2-mission-label {
+  color: var(--text-bright);
+  font-weight: 500;
+  flex: 0 0 auto;
+}
+
+.swarm-v2-mission-text {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.swarm-v2-error-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-4);
+  border-bottom: 1px solid var(--danger-border);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: var(--fs-meta);
+  flex: 0 0 auto;
+}
+
+.swarm-v2-error-banner-text {
+  min-width: 0;
+  flex: 1;
+  word-break: break-word;
+}
+
+.swarm-v2-member-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.swarm-v2-offline-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: var(--fs-sm);
+  color: var(--text-dim);
+  flex: 0 0 auto;
+}
+
+.swarm-v2-offline-notice p {
+  margin: 0;
+}
+
+.swarm-v2-terminal-host {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.swarm-v2-mode-group {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-xs);
+  overflow: hidden;
+}
+
+.swarm-v2-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  height: 26px;
+  padding: 0 var(--sp-2);
+  border: 0;
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: var(--fs-meta);
+  cursor: pointer;
+}
+
+.swarm-v2-mode-btn[aria-pressed="true"] {
+  background: var(--sel-bg);
+  color: var(--text-bright);
+  font-weight: 600;
+}
+
+:where(html[data-pointer="fine"]) .swarm-v2-mode-btn:hover {
+  color: var(--text-bright);
+  background: var(--list-hover);
+}
+
+/* ── 消息流与输入区 ── */
+.swarm-v2-chat-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--sp-4);
+}
+
+.swarm-v2-empty {
+  margin: auto 0;
+  text-align: center;
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+  padding: var(--sp-5) var(--sp-4);
+}
+
+.swarm-v2-msg-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.swarm-v2-msg {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.swarm-v2-msg-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-meta);
+  color: var(--text-dim);
+}
+
+.swarm-v2-msg-author {
+  font-weight: 600;
+  color: var(--text-bright);
+}
+
+.swarm-v2-msg-body {
+  margin: 0;
+  font-size: var(--fs-body);
+  line-height: 1.6;
+  color: var(--text-bright);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.swarm-v2-msg[data-author="human"] .swarm-v2-msg-body {
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-sm);
+  background: var(--bg-container);
+  border: 1px solid var(--border-subtle);
+}
+
+.swarm-v2-mention {
+  display: inline-block;
+  padding: 0 var(--sp-1);
+  border-radius: var(--r-xs);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.swarm-v2-composer-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-4) var(--sp-3);
+  border-top: 1px solid var(--border-subtle);
+  flex: 0 0 auto;
+}
+
+.swarm-v2-quick-mentions {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  flex-wrap: wrap;
+}
+
+.swarm-v2-composer-error {
+  margin: 0;
+  font-size: var(--fs-meta);
+  color: var(--danger);
+}
+
+/* ── 右侧可折叠抽屉（任务板 / 产物 / 闹钟） ── */
+.swarm-v2-drawer {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 340px;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg-base);
+  border-left: 1px solid var(--border-subtle);
+}
+
+.swarm-v2-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  min-height: 44px;
+  padding: var(--sp-2) var(--sp-3);
+  border-bottom: 1px solid var(--border-subtle);
+  flex: 0 0 auto;
+}
+
+.swarm-v2-drawer-tabs {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.swarm-v2-drawer-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  height: 28px;
+  padding: 0 var(--sp-2);
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: var(--fs-meta);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+:where(html[data-pointer="fine"]) .swarm-v2-drawer-tab:hover {
+  background: var(--list-hover);
+  color: var(--text-bright);
+}
+
+.swarm-v2-drawer-tab[aria-selected="true"] {
+  background: var(--sel-bg);
+  color: var(--text-bright);
+  font-weight: 600;
+}
+
+.swarm-v2-drawer-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--sp-3);
+}
+
+.swarm-v2-inline-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding-bottom: var(--sp-3);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.swarm-v2-inline-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.swarm-v2-inline-row > * {
+  min-width: 0;
+}
+
+.swarm-v2-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.swarm-v2-list-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding: var(--sp-2) 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.swarm-v2-list-row:last-child {
+  border-bottom: 0;
+}
+
+.swarm-v2-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.swarm-v2-row-title {
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--text-bright);
+  word-break: break-word;
+}
+
+.swarm-v2-row-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  font-size: var(--fs-meta);
+  color: var(--text-dim);
+}
+
+.swarm-v2-artifact-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-1);
+  width: 100%;
+  padding: var(--sp-2);
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-bright);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+:where(html[data-pointer="fine"]) .swarm-v2-artifact-btn:hover {
+  background: var(--list-hover);
+}
+
+.swarm-v2-artifact-path {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--fs-meta);
+  color: var(--accent);
+  word-break: break-all;
+}
+
+.swarm-v2-hint {
+  margin: 0;
+  font-size: var(--fs-meta);
+  color: var(--text-dim);
+}
+
+.swarm-v2-task-desc {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* ── 配置弹窗内部布局 ── */
+.swarm-v2-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.swarm-v2-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+
+.swarm-v2-field-label {
+  font-size: var(--fs-meta);
+  font-weight: 500;
+  color: var(--text-dim);
+}
+
+.swarm-v2-field-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+}
+
+.swarm-v2-executor-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.swarm-v2-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  margin-top: var(--sp-2);
+}
+
+.swarm-v2-modal-footer-end {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-left: auto;
+}
+
+/* ── 响应式：compact / medium 单栏 ── */
+html[data-size="compact"] .swarm-v2-sidebar,
+html[data-size="medium"] .swarm-v2-sidebar {
+  flex: 1 1 auto;
+  width: 100%;
+  border-right: 0;
+}
+
+html[data-size="compact"] .swarm-v2-drawer,
+html[data-size="medium"] .swarm-v2-drawer {
+  flex: 1 1 auto;
+  width: 100%;
+  border-left: 0;
+}
+
+html[data-size="compact"] .swarm-v2-header,
+html[data-size="medium"] .swarm-v2-header {
+  padding: var(--sp-2) var(--pad-page);
+}
+
+html[data-size="compact"] .swarm-v2-chat-scroll,
+html[data-size="medium"] .swarm-v2-chat-scroll {
+  padding: var(--sp-3) var(--pad-page);
+}
+
+html[data-size="compact"] .swarm-v2-composer-wrap,
+html[data-size="medium"] .swarm-v2-composer-wrap {
+  padding: var(--sp-2) var(--pad-page) max(var(--sp-3), var(--safe-b));
+}
+
+/* ── 粗指针触控命中区 >= 44px ── */
+html[data-pointer="coarse"] .swarm-v2-nav-item,
+html[data-pointer="coarse"] .swarm-v2-drawer-tab,
+html[data-pointer="coarse"] .swarm-v2-mode-btn,
+html[data-pointer="coarse"] .swarm-v2-artifact-btn {
+  min-height: var(--tap);
+}

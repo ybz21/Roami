@@ -1,0 +1,492 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Go 原生极简 Swarm 内核 · 技术设计文档</title>
+<style>
+  :root {
+    --bg: #0f1115; --panel: #171a21; --panel-2: #1c2029; --line: #2a2f3a;
+    --text: #e6e9ef; --muted: #9aa3b2;
+    --c-ui: #4f8ef7; --c-ok: #58c48a; --c-cli: #f7a04f;
+    --c-exec: #c47af7; --c-store: #4fc3c9; --c-bad: #f06565;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.65 "PingFang SC","Microsoft YaHei","Noto Sans CJK SC",system-ui,sans-serif; }
+  main { max-width: 1260px; margin: 0 auto; padding: 28px 20px 80px; }
+  header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 12px; margin-bottom: 18px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .sub { color: var(--muted); font-size: 13px; }
+  .sub a { color: var(--c-ui); text-decoration: none; }
+  nav { display: flex; flex-wrap: wrap; gap: 7px; }
+  nav a { color: var(--text); text-decoration: none; font-size: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; }
+  nav a:hover { border-color: var(--c-ui); color: var(--c-ui); }
+  h2 { font-size: 17px; margin: 36px 0 12px; border-left: 3px solid var(--c-ui); padding-left: 10px; }
+  h3 { font-size: 14.5px; margin: 20px 0 8px; color: #d6deeb; }
+  p { margin: 6px 0 10px; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .diagram-wrap { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px; overflow-x: auto; margin: 12px 0; }
+  svg { display: block; width: 100%; height: auto; min-width: 920px; }
+  svg text { font-family: "PingFang SC","Microsoft YaHei","Noto Sans CJK SC",system-ui,sans-serif; }
+  pre {
+    margin: 8px 0 14px; padding: 12px 14px; background: #12151c;
+    border: 1px solid var(--line); border-radius: 8px; overflow-x: auto;
+    font: 12px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: #cfd9e8;
+  }
+  code {
+    background: #21252e; border: 1px solid var(--line); border-radius: 4px;
+    padding: 1px 5px; font-size: 12px; color: #cfd9e8;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  pre code { background: none; border: none; padding: 0; font-size: inherit; }
+  table { border-collapse: collapse; width: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; margin: 10px 0 16px; }
+  th, td { border-bottom: 1px solid var(--line); padding: 8px 11px; text-align: left; vertical-align: top; font-size: 13px; }
+  th { background: var(--panel-2); color: var(--muted); font-weight: 600; }
+  tr:last-child td { border-bottom: none; }
+  .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 12px; margin: 10px 0; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; }
+  .card.ok { border-left: 3px solid var(--c-ok); }
+  .card.warn { border-left: 3px solid var(--c-cli); }
+  .card.bad { border-left: 3px solid var(--c-bad); }
+  .tag { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px; margin-right: 6px; }
+  .tag.ok { background: rgba(88,196,138,.15); color: #7cd8a5; border: 1px solid rgba(88,196,138,.35); }
+  .tag.blue { background: rgba(79,142,247,.16); color: #8cb7fa; border: 1px solid rgba(79,142,247,.35); }
+  .tag.warn { background: rgba(247,160,79,.15); color: #f7b96b; border: 1px solid rgba(247,160,79,.35); }
+  .tag.bad { background: rgba(240,101,101,.16); color: #f79090; border: 1px solid rgba(240,101,101,.35); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>Go 原生极简 Swarm 内核 · 技术设计文档</h1>
+      <div class="sub">
+        <a href="index.html">← 返回总览</a> ·
+        <a href="tasks.html">任务拆分（tasks.html）</a> ·
+        <a href="../../architecture/swarm-architecture.html">现状/目标架构图</a> ·
+        基线 <code>origin/main @ 84114e6ce</code>
+      </div>
+    </div>
+    <nav>
+      <a href="#s1">1. 包架构与边界</a>
+      <a href="#s2">2. 存储与 Schema</a>
+      <a href="#s3">3. Driver 与热切换</a>
+      <a href="#s4">4. 协作语义与护栏</a>
+      <a href="#s5">5. HTTP / SSE 契约</a>
+      <a href="#s6">6. CLI 与 Skill</a>
+      <a href="#s7">7. OKR 接入与迁移</a>
+    </nav>
+  </header>
+
+  <!-- ==================== 1. 包架构与边界 ==================== -->
+  <h2 id="s1">1. 总体包架构与依赖边界</h2>
+  <p class="muted">遵循 <code>scripts/dev/quality/arch-boundary-audit.py</code> 全部包级约束：<code>internal/swarm</code> 保持路径中立（只读 <code>storage.ResolvePaths</code>，绝不 import <code>internal/runtime</code> / <code>internal/server</code> / <code>internal/api</code>），HTTP 层与 CLI 层均作为薄适配层调用 <code>internal/swarm.Service</code>。</p>
+
+  <div class="diagram-wrap">
+  <svg viewBox="0 0 1200 430" role="img" aria-label="Go 原生 Swarm 包依赖架构图">
+    <defs>
+      <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="#8b94a3"/>
+      </marker>
+    </defs>
+
+    <!-- 接入层 -->
+    <rect x="20" y="16" width="1160" height="84" rx="9" fill="none" stroke="var(--c-ui)" stroke-dasharray="5 4" stroke-opacity="0.6"/>
+    <text x="36" y="38" fill="var(--c-ui)" font-size="12.5" font-weight="700">接入层（薄路由 / 命令解析 / SSE 推送）</text>
+
+    <rect x="40" y="48" width="330" height="40" rx="6" fill="#182230" stroke="var(--c-ui)"/>
+    <text x="205" y="73" fill="var(--text)" font-size="12" font-weight="600" text-anchor="middle">internal/api/swarm（HTTP /api/v2/swarms/* + SSE）</text>
+
+    <rect x="400" y="48" width="360" height="40" rx="6" fill="#251f17" stroke="var(--c-cli)"/>
+    <text x="580" y="73" fill="var(--text)" font-size="12" font-weight="600" text-anchor="middle">internal/cli/swarm &amp; internal/cli/okr（极简薄 CLI）</text>
+
+    <rect x="790" y="48" width="370" height="40" rx="6" fill="#1c2029" stroke="var(--line)"/>
+    <text x="975" y="73" fill="var(--text)" font-size="12" font-weight="600" text-anchor="middle">internal/server/swarm_v2.go（装配 Service + 后台调度）</text>
+
+    <line x1="205" y1="88" x2="205" y2="132" stroke="#8b94a3" stroke-width="1.5" marker-end="url(#a)"/>
+    <line x1="580" y1="88" x2="580" y2="132" stroke="#8b94a3" stroke-width="1.5" marker-end="url(#a)"/>
+    <line x1="975" y1="88" x2="975" y2="132" stroke="#8b94a3" stroke-width="1.5" marker-end="url(#a)"/>
+
+    <!-- 领域核心层 -->
+    <rect x="20" y="136" width="1160" height="148" rx="9" fill="none" stroke="var(--c-ok)" stroke-dasharray="5 4" stroke-opacity="0.7"/>
+    <text x="36" y="158" fill="var(--c-ok)" font-size="12.5" font-weight="700">核心域：internal/swarm（纯 Go 单体，无 Python 依赖、无目录写锁）</text>
+
+    <rect x="40" y="170" width="255" height="98" rx="7" fill="#162620" stroke="var(--c-ok)"/>
+    <text x="167" y="192" fill="#7cd8a5" font-size="12.5" font-weight="700" text-anchor="middle">存储与隔离</text>
+    <text x="167" y="212" fill="var(--muted)" font-size="11" text-anchor="middle">types.go · schema.go</text>
+    <text x="167" y="230" fill="var(--muted)" font-size="11" text-anchor="middle">catalog.go（全局薄名录）</text>
+    <text x="167" y="248" fill="var(--muted)" font-size="11" text-anchor="middle">instance_store.go（每 Swarm 1 DB）</text>
+
+    <rect x="315" y="170" width="275" height="98" rx="7" fill="#162620" stroke="var(--c-ok)"/>
+    <text x="452" y="192" fill="#7cd8a5" font-size="12.5" font-weight="700" text-anchor="middle">协作编排与事件</text>
+    <text x="452" y="212" fill="var(--muted)" font-size="11" text-anchor="middle">service.go（CRUD / 消息 / 产物）</text>
+    <text x="452" y="230" fill="var(--muted)" font-size="11" text-anchor="middle">mentions.go（@解析 / 弹跳上限）</text>
+    <text x="452" y="248" fill="var(--muted)" font-size="11" text-anchor="middle">event_hub.go（按 swarm_id 广播）</text>
+
+    <rect x="610" y="170" width="265" height="98" rx="7" fill="#162620" stroke="var(--c-ok)"/>
+    <text x="742" y="192" fill="#7cd8a5" font-size="12.5" font-weight="700" text-anchor="middle">框架 Driver 与热切换</text>
+    <text x="742" y="212" fill="var(--muted)" font-size="11" text-anchor="middle">driver.go（4 方法极简接口）</text>
+    <text x="742" y="230" fill="var(--muted)" font-size="11" text-anchor="middle">runtime_backend.go（roami-term）</text>
+    <text x="742" y="248" fill="var(--muted)" font-size="11" text-anchor="middle">prompt_bootstrap.go（极简开场白）</text>
+
+    <rect x="895" y="170" width="265" height="98" rx="7" fill="#262015" stroke="var(--c-cli)"/>
+    <text x="1027" y="192" fill="#f7b96b" font-size="12.5" font-weight="700" text-anchor="middle">后台调度与迁移</text>
+    <text x="1027" y="212" fill="var(--muted)" font-size="11" text-anchor="middle">scheduler.go（Idle Tick + 队列冲刷）</text>
+    <text x="1027" y="230" fill="var(--muted)" font-size="11" text-anchor="middle">cron_eval.go（周期 + 一次性闹钟）</text>
+    <text x="1027" y="248" fill="var(--muted)" font-size="11" text-anchor="middle">migrate_legacy.go（旧库迁移工具）</text>
+
+    <line x1="167" y1="284" x2="167" y2="324" stroke="#8b94a3" stroke-width="1.5" marker-end="url(#a)"/>
+    <line x1="742" y1="284" x2="742" y2="324" stroke="#8b94a3" stroke-width="1.5" marker-end="url(#a)"/>
+    <line x1="1027" y1="284" x2="1027" y2="324" stroke="#8b94a3" stroke-width="1.5" marker-end="url(#a)"/>
+
+    <!-- 复用底座层 -->
+    <rect x="20" y="328" width="1160" height="86" rx="9" fill="none" stroke="var(--c-store)" stroke-dasharray="5 4" stroke-opacity="0.6"/>
+    <text x="36" y="350" fill="var(--c-store)" font-size="12.5" font-weight="700">直接复用的现有 Go 底座（零重复造轮子）</text>
+
+    <rect x="40" y="360" width="240" height="40" rx="6" fill="#152428" stroke="var(--c-store)"/>
+    <text x="160" y="385" fill="var(--text)" font-size="11.5" text-anchor="middle">internal/storage（SQLite / ResolvePaths）</text>
+
+    <rect x="300" y="360" width="270" height="40" rx="6" fill="#231a2c" stroke="var(--c-exec)"/>
+    <text x="435" y="385" fill="var(--text)" font-size="11.5" text-anchor="middle">internal/session/backend（roami-term）</text>
+
+    <rect x="590" y="360" width="320" height="40" rx="6" fill="#231a2c" stroke="var(--c-exec)"/>
+    <text x="750" y="385" fill="var(--text)" font-size="11.5" text-anchor="middle">internal/agent · cli/spawn · agent/providers</text>
+
+    <rect x="930" y="360" width="230" height="40" rx="6" fill="#251f17" stroke="var(--c-cli)"/>
+    <text x="1045" y="385" fill="var(--text)" font-size="11.5" text-anchor="middle">internal/cron · internal/okr</text>
+  </svg>
+  </div>
+
+  <!-- ==================== 2. 存储与 SQL Schema ==================== -->
+  <h2 id="s2">2. 存储架构与精确 SQL Schema（每 Swarm 独立实例）</h2>
+  <p>采用「<strong>全局薄名录 + 每 Swarm 独立 DB 实例</strong>」两级布局，兼顾物理防串与单点运维：</p>
+  <ul>
+    <li><strong>全局薄名录</strong>：<code>~/.roami/database/swarm-catalog.db</code>（使用 <code>storage.OpenManaged</code>，不修改既有 <code>meta.db</code> 版本序列，零迁移风险）。只存 Swarm 元信息，<strong>不存任何消息/任务/产物副本</strong>。</li>
+    <li><strong>每 Swarm 独立实例</strong>：<code>~/.roami/swarms/&lt;swarm_id&gt;/swarm.db</code>（权限目录 <code>0700</code>，文件 <code>0600</code>，<code>PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;</code>）。</li>
+    <li><strong>连接池策略</strong>：<code>InstanceStore</code> 维护 <code>map[string]*storage.DB</code>，按 <code>swarm_id</code> 懒加载；首次打开时幂等执行 <code>EnsureSchema</code>；Swarm 归档或删除时立刻 <code>Close()</code> 释放句柄（删除时级联 <code>os.RemoveAll("~/.roami/swarms/&lt;id&gt;")</code>）。</li>
+    <li><strong>物理防串保障</strong>：每个 Swarm 拥有独立的 8 位随机短 ID（如 <code>sw-a7k9m2p4</code>），并在成员开场白与环境变量中写入自身的 <code>ROAMI_SWARM_ID</code> 与 <code>ROAMI_MEMBER_ID</code>；成员侧 CLI 不提供列出其他 Swarm 的接口，按 <code>swarm_id</code> 直达唯一对应的 <code>swarm.db</code>，零复杂 Token 机制、零串库风险。</li>
+  </ul>
+
+  <h3>2.1 全局薄名录 DDL（<code>swarm-catalog.db</code>）</h3>
+<pre><code>CREATE TABLE IF NOT EXISTS swarm_catalog (
+  id          TEXT PRIMARY KEY,              -- 例如 sw-a1b2c3d4...
+  name        TEXT NOT NULL,                 -- 团队显示名，如 "Roami 宣传"
+  project_id  TEXT NOT NULL DEFAULT '',      -- 关联的 Roami Project ID（可选）
+  project_dir TEXT NOT NULL,                 -- 共享项目工作目录（绝对路径）
+  paused      INTEGER NOT NULL DEFAULT 0,    -- 1=全队暂停（Tick/Cron/自动拉起全部静默）
+  archived    INTEGER NOT NULL DEFAULT 0,    -- 1=已归档
+  created_ms  INTEGER NOT NULL,
+  updated_ms  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_swarm_catalog_project ON swarm_catalog(project_id) WHERE archived = 0;</code></pre>
+
+  <h3>2.2 每 Swarm 独立实例 DDL（<code>~/.roami/swarms/&lt;swarm_id&gt;/swarm.db</code>，共 7 张极简表）</h3>
+<pre><code>-- 1. 成员与「长久主线任务」（身份与底层会话彻底解耦）
+CREATE TABLE IF NOT EXISTS members (
+  id              TEXT PRIMARY KEY,
+  name            TEXT NOT NULL UNIQUE,      -- 如 "Main"、"X维护"、"数据分析"（@ 提及匹配名）
+  role            TEXT NOT NULL DEFAULT 'member' CHECK(role IN ('main','member')),
+  mission         TEXT NOT NULL DEFAULT '',  -- 长久主线任务（成员 Prompt，可随时编辑）
+  mission_version INTEGER NOT NULL DEFAULT 1,-- 每次改主线 +1，供 Idle Tick 感知变更
+  executor        TEXT NOT NULL,             -- claude | codex | mcode | opencode | pi | antigravity | native
+  model           TEXT NOT NULL DEFAULT '',  -- 网关模型 ID 或框架模型名
+  session_id      TEXT NOT NULL DEFAULT '',  -- 当前绑定的 roami-term 会话 ID（热切换时替换）
+  paused          INTEGER NOT NULL DEFAULT 0,-- 1=该成员单独暂停
+  retired         INTEGER NOT NULL DEFAULT 0,-- 1=已踢出/停用（保留历史消息归属）
+  last_error      TEXT NOT NULL DEFAULT '',  -- 最近一次启动/切换错误（单点展示，不堵队友）
+  created_ms      INTEGER NOT NULL,
+  updated_ms      INTEGER NOT NULL
+);
+
+-- 2. 阶段性任务板（支持建/改/指派/状态更新；不做复杂 DAG）
+CREATE TABLE IF NOT EXISTS tasks (
+  id                 TEXT PRIMARY KEY,
+  title              TEXT NOT NULL,
+  description        TEXT NOT NULL DEFAULT '',
+  assignee_member_id TEXT NOT NULL DEFAULT '' REFERENCES members(id),
+  status             TEXT NOT NULL DEFAULT 'todo' CHECK(status IN ('todo','doing','done','blocked')),
+  need_human         INTEGER NOT NULL DEFAULT 0, -- 1=阻塞需人工拍板（推通知）
+  version            INTEGER NOT NULL DEFAULT 1, -- 每次修改 +1，供 Idle Tick 判断“任务改没改”
+  created_by         TEXT NOT NULL DEFAULT 'human',
+  created_ms         INTEGER NOT NULL,
+  updated_ms         INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_tasks_assignee_status ON tasks(assignee_member_id, status);
+
+-- 3. 群聊与私信消息流（统一存储，recipient_member_id='' 为群聊）
+CREATE TABLE IF NOT EXISTS messages (
+  id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind                TEXT NOT NULL CHECK(kind IN ('group','direct','system','tick','cron')),
+  author_kind         TEXT NOT NULL CHECK(author_kind IN ('human','member','system')),
+  author_member_id    TEXT NOT NULL DEFAULT '',
+  author_name         TEXT NOT NULL,
+  recipient_member_id TEXT NOT NULL DEFAULT '', -- '' = 群聊；非空 = 一对一私信或定向 Tick/Cron
+  body                TEXT NOT NULL,
+  mentions_json       TEXT NOT NULL DEFAULT '[]', -- 解析后的目标 member_id / 'all' / 'human'
+  hop_count           INTEGER NOT NULL DEFAULT 0, -- 互 @ 弹跳计数（防死循环）
+  created_ms          INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_messages_recipient ON messages(recipient_member_id, id);
+
+-- 4. 成员收件箱投递与已读游标（支撑 working 时排队、idle 时自动冲刷）
+CREATE TABLE IF NOT EXISTS member_reads (
+  member_id             TEXT PRIMARY KEY REFERENCES members(id),
+  last_delivered_msg_id INTEGER NOT NULL DEFAULT 0, -- 已投递到终端的最大消息 ID
+  last_read_msg_id      INTEGER NOT NULL DEFAULT 0, -- 成员调用 inbox 读取的最大消息 ID
+  updated_ms            INTEGER NOT NULL
+);
+
+-- 5. 产物存储列表（纯交付清单；验收与修改意见全走对话，不建审批状态机）
+CREATE TABLE IF NOT EXISTS artifacts (
+  id          TEXT PRIMARY KEY,
+  task_id     TEXT NOT NULL DEFAULT '',          -- 可关联具体任务 ID，也可为空
+  member_id   TEXT NOT NULL DEFAULT '',
+  member_name TEXT NOT NULL,
+  path        TEXT NOT NULL,                     -- 相对 project_dir 的安全路径
+  summary     TEXT NOT NULL DEFAULT '',
+  sha256      TEXT NOT NULL DEFAULT '',          -- 提交时对真实文件计算的校验和
+  bytes       INTEGER NOT NULL DEFAULT 0,
+  created_ms  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_artifacts_task ON artifacts(task_id, created_ms DESC);
+
+-- 6. 自定义 Cron / 一次性闹钟
+CREATE TABLE IF NOT EXISTS crons (
+  id               TEXT PRIMARY KEY,
+  name             TEXT NOT NULL DEFAULT '',
+  target_member_id TEXT NOT NULL REFERENCES members(id),
+  schedule         TEXT NOT NULL DEFAULT '',     -- 5 段 cron（如 "0 9 * * *"），一次性闹钟为空
+  timezone         TEXT NOT NULL DEFAULT '',     -- IANA 时区，空则本机时区
+  run_at_ms        INTEGER NOT NULL DEFAULT 0,   -- 一次性闹钟触发时间戳（非 0 表示一次性）
+  prompt           TEXT NOT NULL,                -- 到点发送的提醒内容
+  enabled          INTEGER NOT NULL DEFAULT 1,
+  last_run_ms      INTEGER NOT NULL DEFAULT 0,
+  next_run_ms      INTEGER NOT NULL DEFAULT 0,
+  created_by       TEXT NOT NULL DEFAULT 'human',
+  created_ms       INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_crons_due ON crons(enabled, next_run_ms);
+
+-- 7. Idle Tick 状态与退避（游标去重防刷屏 + 异常退出自拉起退避）
+CREATE TABLE IF NOT EXISTS tick_state (
+  member_id      TEXT PRIMARY KEY REFERENCES members(id),
+  last_cursor    TEXT NOT NULL DEFAULT '',       -- "m:<mission_ver>|t:<task_digest>|msg:<max_id>"
+  repeated_count INTEGER NOT NULL DEFAULT 0,     -- 同游标连续追问次数（>=1 后静默）
+  last_tick_ms   INTEGER NOT NULL DEFAULT 0,
+  revive_count   INTEGER NOT NULL DEFAULT 0,     -- 连续崩溃自动拉起次数（>=3 后停止并 @human）
+  next_revive_ms INTEGER NOT NULL DEFAULT 0
+);</code></pre>
+
+  <!-- ==================== 3. 统一框架 Driver 与热切换 ==================== -->
+  <h2 id="s3">3. 统一框架 Driver、换框架/换模型热切换与空闲判定</h2>
+
+  <h3>3.1 极简 4 方法 <code>RuntimeDriver</code> Go 接口</h3>
+<pre><code>type RuntimeState string
+
+const (
+    StateOffline RuntimeState = "offline"
+    StateIdle    RuntimeState = "idle"
+    StateWorking RuntimeState = "working"
+)
+
+type LaunchRequest struct {
+    SwarmID       string
+    SwarmName     string
+    ProjectID     string
+    ProjectDir    string
+    Member        Member
+    Teammates     []string // 队友名称列表，写入极简开场白
+    BootstrapText string   // &lt; 600 字的极简开场白
+}
+
+type RuntimeObservation struct {
+    State          RuntimeState
+    LastActivityAt time.Time
+    ExitCode       *int
+}
+
+// RuntimeDriver 是 Swarm 与底层终端/Agent 框架之间的唯一抽象边界。
+type RuntimeDriver interface {
+    Launch(ctx context.Context, req LaunchRequest) (sessionID string, err error)
+    SendText(ctx context.Context, sessionID, requestID, text string) error
+    Observe(ctx context.Context, sessionID string) (RuntimeObservation, error)
+    Stop(ctx context.Context, sessionID string) error
+}</code></pre>
+
+  <h3>3.2 全框架兼容矩阵（复用现有 <code>internal/agent</code> + <code>internal/cli/spawn</code> + <code>internal/agent/providers</code>）</h3>
+  <table>
+    <thead>
+      <tr><th style="width:14%">框架</th><th style="width:28%">启动前网关/配置同步</th><th style="width:30%">启动命令构造（在共享 <code>project_dir</code>）</th><th style="width:28%">输入投递 &amp; 空闲判定</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>claude</code></td><td>调 <code>providers.Apply</code> / 预启动网关注入，同步模型与网关 URL</td><td><code>spawn.AgentConfig{Kind:"claude", Interactive:true, Model:m}</code> → <code>roami-term</code></td><td><code>backend.Submit</code>（bracketed paste）；Hook + PTY 静默 ≥ 12s</td></tr>
+      <tr><td><code>codex</code></td><td>同上，同步 Codex provider 配置与目标模型</td><td><code>spawn.AgentConfig{Kind:"codex", Interactive:true, Model:m}</code> → <code>roami-term</code></td><td><code>backend.Submit</code>；PTY 静默 ≥ 12s</td></tr>
+      <tr><td><code>mcode</code></td><td>调 <code>providers.EnsureMCodeGatewayLaunchConfig(ctx, model)</code>，自动同步 <code>custom_provider</code> 默认模型，<strong>零登录拦截</strong></td><td><code>spawn.AgentConfig{Kind:"mcode", Interactive:true, Model:m}</code> → <code>roami-term</code></td><td><code>backend.Submit</code>；PTY 静默 ≥ 12s（不再解析 <code>runtime-state.sqlite</code> / <code>messages.jsonl</code>）</td></tr>
+      <tr><td><code>opencode</code> / <code>pi</code> / <code>antigravity</code></td><td>复用各自在 <code>internal/agent/providers</code> 已登记的网关配置同步</td><td><code>spawn.AgentConfig{Kind:kind, Interactive:true, Model:m}</code> → <code>roami-term</code></td><td><code>backend.Submit</code>；PTY 静默 ≥ 12s</td></tr>
+      <tr><td><code>native</code></td><td>直接使用 Roami 内置模型网关路由配置</td><td>可选走原生助手会话桥接（不强绑 Main；Main 也可切换任意 CLI 框架）</td><td>原生状态回传 <code>idle / working</code></td></tr>
+    </tbody>
+  </table>
+
+  <h3>3.3 「换框架 / 换模型 / 新开会话」4 步原子热切换（<code>SwitchMemberRuntime</code>）</h3>
+<pre><code>func (s *Service) SwitchMemberRuntime(ctx context.Context, swarmID, memberID string, req SwitchRuntimeRequest) (MemberView, error)</code></pre>
+  <ol>
+    <li><strong>校验并落库配置</strong>：校验 <code>executor</code> 合法且非 <code>retired</code>；更新 <code>members</code> 表的 <code>executor / model / last_error=''</code>（如同时修改 <code>mission</code> 则 <code>mission_version++</code>）。</li>
+    <li><strong>优雅关闭旧会话</strong>：若 <code>oldSessionID != ""</code>，调用 <code>driver.Stop(ctx, oldSessionID)</code>（不要求旧进程产出停机证明；关闭失败只打日志，继续切新会话，避免旧僵尸进程锁死成员）。</li>
+    <li><strong>同步网关并拉起新会话</strong>（<code>req.StartNow == true</code>，默认 <code>true</code>）：
+      <ul>
+        <li>按新 <code>executor + model</code> 执行网关预同步（如 <code>mcode</code> 默认模型同步）；</li>
+        <li>在共享 <code>project_dir</code> 起新 <code>roami-term</code> 会话，注入 <code>ROAMI_SWARM_ID</code>、<code>ROAMI_MEMBER_ID</code>、<code>ROAMI_PROJECT_ID</code>、<code>ROAMI_SWARM_API</code>；</li>
+        <li>送入极简开场白（见 §6.3）；将新 <code>session_id</code> 写回 <code>members</code> 表，并广播 <code>member.updated</code> SSE。</li>
+      </ul>
+    </li>
+    <li><strong>单点容错</strong>：若新框架启动报错（如本机未安装 <code>codex</code>），将 <code>session_id=""</code>、<code>last_error=err.Error()</code> 写回该成员并返回明确错误——<strong>成员不会从列表消失，历史任务/群聊/记忆 100% 完好，用户随时可切回另一框架</strong>。</li>
+  </ol>
+
+  <h3>3.4 轻量 <code>idle / working</code> 判定与收件箱排队冲刷</h3>
+  <ul>
+    <li><strong>判定规则</strong>：调用 <code>backend.Observe(ctx, sessionID)</code>：
+      <ul>
+        <li>会话不存在或 <code>Status == StatusExited</code> → <code>StateOffline</code>；</li>
+        <li><code>Status == StatusAlive</code> 且 <code>(Waiting == true || now.Sub(LastActivityAt) &gt;= idleSilenceThreshold)</code>（默认 <code>12s</code>，且刚 <code>SendText</code> 后的 <code>5s</code> 内强制视为 <code>working</code> 防竞态）→ <code>StateIdle</code>；</li>
+        <li>其余存活态 → <code>StateWorking</code>。</li>
+      </ul>
+    </li>
+    <li><strong>投递策略</strong>：
+      <ul>
+        <li>成员 <code>StateIdle</code>：立刻将待投递消息打包成 1 条紧凑提示调 <code>driver.SendText</code>，成功后推进 <code>member_reads.last_delivered_msg_id</code>；</li>
+        <li>成员 <code>StateWorking</code>：<strong>绝不强行写入终端打断命令</strong>，消息留在 <code>messages</code> 表中；后台调度器每 3s 扫描一次，一旦成员回到 <code>StateIdle</code> 立刻自动冲刷投递；</li>
+        <li>成员 <code>StateOffline</code>（且未暂停）：由 <code>@提及 / 私信 / Cron 闹钟 / 新分配任务</code> 触发 <code>EnsureRunning</code> 按需自动拉起会话。</li>
+      </ul>
+    </li>
+  </ul>
+
+  <!-- ==================== 4. 协作语义与实战护栏 ==================== -->
+  <h2 id="s4">4. 协作语义、防死循环与 7×24 实战护栏</h2>
+  <div class="grid-2">
+    <div class="card ok">
+      <h3><span class="tag ok">游标去重</span>Idle Tick 算法（防刷屏）</h3>
+      <p>默认每 <code>60s</code> 检查一次活跃未暂停 Swarm；只对当前 <code>StateIdle</code> 且距离上次活动超过 <code>idleTickInterval</code>（默认 <code>3m</code>，可配）的成员计算游标：</p>
+      <p><code>cursor = sha1(mission_version + 未完成任务(id,status,version) + max_unread_msg_id)</code></p>
+      <ul>
+        <li>若成员没有任何未完成任务且无未读消息，且主线未变 → <strong>完全静默跳过</strong>；</li>
+        <li>若 <code>cursor != last_cursor</code> → 投递 1 条精简 Tick 提示，重置 <code>repeated_count = 1</code>；</li>
+        <li>若 <code>cursor == last_cursor</code> 且 <code>repeated_count &gt;= 1</code> → <strong>静默不重复刷屏</strong>（直到有新变更或定时 Cron 触发）。</li>
+      </ul>
+    </div>
+
+    <div class="card warn">
+      <h3><span class="tag warn">防环 &amp; 崩溃自愈</span>互 @ 上限 + 退避拉起 + 暂停</h3>
+      <ul>
+        <li><strong>互 @ 弹跳上限</strong>：成员回复触发的自动唤醒沿用并递增 <code>hop_count</code>；当 <code>hop_count &gt;= 5</code> 时消息仍写入群聊，但<strong>不再自动唤醒对方</strong>，同时提示人介入；人类发言或定时 Cron 重置 <code>hop_count = 0</code>。</li>
+        <li><strong>异常退出自拉起</strong>：成员 <code>StateOffline</code> 但仍有 <code>todo / doing</code> 任务且未暂停时，按 <code>15s → 60s → 180s</code> 退避自动拉起最多 3 次；连续 3 次失败后停止自拉起，并在群聊发 <code>@human</code> 告警。</li>
+        <li><strong>暂停开关</strong>：<code>swarm.paused == 1</code> 或 <code>member.paused == 1</code> 时，Tick、Cron、自动拉起、互 `@` 唤醒全部静默；只有人类手动发消息或点「启动」才生效。</li>
+      </ul>
+    </div>
+
+    <div class="card ok">
+      <h3><span class="tag blue">产物清单</span>路径安全校验 + 纯对话验收</h3>
+      <ul>
+        <li><code>SubmitArtifact</code> 校验 <code>path</code> 必须位于 <code>project_dir</code> 内（解析 symlink 后做前缀校验，禁止 <code>..</code> 逃逸）；</li>
+        <li>自动计算真实文件大小与 <code>SHA256</code> 写入 <code>artifacts</code> 表，同时发一条简短系统通知到群聊（附路径与摘要）；</li>
+        <li><strong>不建审批状态机</strong>：Main 或人看完文件，直接在群聊/私信说“通过，发吧”或“@X维护 改一下封面重交”。</li>
+      </ul>
+    </div>
+
+    <div class="card ok">
+      <h3><span class="tag blue">找人拍板</span><code>@human</code> 通知桥接</h3>
+      <ul>
+        <li>消息包含 <code>@human</code> / <code>@人类</code> 或任务标记 <code>need_human = true</code> 时，调用注入的 <code>OnHumanAlert(alert)</code> 回调；</li>
+        <li>在 <code>internal/server/swarm_v2.go</code> 中直连现有 <code>api.Inbox + api.Push + api.Events</code>（红点、Web Push、Android 推送与 IM 插件），手机端一键直达对应群聊。</li>
+      </ul>
+    </div>
+  </div>
+
+  <!-- ==================== 5. HTTP REST API 与 SSE 契约 ==================== -->
+  <h2 id="s5">5. HTTP REST API 与 SSE 契约（<code>/api/v2/swarms</code>）</h2>
+  <p class="muted">挂载在现有受保护路由组 <code>/api</code> 下（复用唯一认证边界），与旧 <code>/api/agent/swarms/*</code> 并行共存直到前端完全切换。</p>
+
+  <table>
+    <thead>
+      <tr><th style="width:28%">Endpoint</th><th style="width:30%">请求体 / 参数</th><th style="width:42%">行为与响应 <code>{"data": ...}</code></th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>GET /api/v2/swarms</code></td><td><code>?projectId=&amp;includeArchived=</code></td><td>读全局薄名录，返回团队列表 + 成员在线数摘要</td></tr>
+      <tr><td><code>POST /api/v2/swarms</code></td><td><code>{name, projectId, projectDir, members:[...]}</code></td><td>建独立 <code>swarm.db</code> + 登记薄名录，返回完整快照</td></tr>
+      <tr><td><code>GET /api/v2/swarms/:id</code></td><td>—</td><td>返回 Swarm 快照：元信息 + 成员（含实时 <code>offline/idle/working</code>）+ 任务 + 最近产物 + Cron</td></tr>
+      <tr><td><code>PATCH /api/v2/swarms/:id</code></td><td><code>{name?, paused?, archived?}</code></td><td>改名 / 一键暂停恢复 / 归档（归档释放 DB 连接）</td></tr>
+      <tr><td><code>DELETE /api/v2/swarms/:id</code></td><td>—</td><td>停所有成员会话、删独立目录 <code>~/.roami/swarms/:id</code> 与名录</td></tr>
+      <tr><td><code>POST /api/v2/swarms/:id/members</code></td><td><code>{name, role?, mission, executor, model, startNow?}</code></td><td>拉新成员入群（可选立刻拉起会话）</td></tr>
+      <tr><td><code>PATCH /api/v2/swarms/:id/members/:mid</code></td><td><code>{name?, mission?, executor?, model?, paused?, restart?}</code></td><td><strong>改长久主线 / 热换框架与模型 / 单独暂停</strong></td></tr>
+      <tr><td><code>POST /api/v2/swarms/:id/members/:mid/session</code></td><td><code>{action: "start"|"restart"|"stop"}</code></td><td>启动、上下文满一键新开会话、或停止会话</td></tr>
+      <tr><td><code>DELETE /api/v2/swarms/:id/members/:mid</code></td><td>—</td><td>停会话并标记 <code>retired=1</code>（保留历史消息归属）</td></tr>
+      <tr><td><code>GET /api/v2/swarms/:id/tasks</code></td><td><code>?assignee=&amp;status=</code></td><td>查询任务板列表</td></tr>
+      <tr><td><code>POST /api/v2/swarms/:id/tasks</code></td><td><code>{title, description?, assigneeMemberId?, status?}</code></td><td>新建任务并按需唤醒负责人</td></tr>
+      <tr><td><code>PATCH /api/v2/swarms/:id/tasks/:tid</code></td><td><code>{title?, description?, assigneeMemberId?, status?, needHuman?}</code></td><td>更新任务（<code>version++</code>），触发 <code>task.updated</code></td></tr>
+      <tr><td><code>GET /api/v2/swarms/:id/messages</code></td><td><code>?recipient=&amp;after=&amp;before=&amp;limit=50</code></td><td>拉群聊或某成员私信历史（附 <code>member_reads</code> 未读计数）</td></tr>
+      <tr><td><code>POST /api/v2/swarms/:id/messages</code></td><td><code>{body, recipientMemberId?, authorMemberId?}</code></td><td>群聊发言（自动解析 <code>@</code> 唤醒）或私信队友</td></tr>
+      <tr><td><code>GET /api/v2/swarms/:id/members/:mid/inbox</code></td><td><code>?unreadOnly=true&amp;markRead=true</code></td><td>成员拉取待处理消息并推进 <code>last_read_msg_id</code></td></tr>
+      <tr><td><code>GET /api/v2/swarms/:id/artifacts</code></td><td><code>?taskId=&amp;limit=50</code></td><td>获取产物存储列表（按时间倒序）</td></tr>
+      <tr><td><code>POST /api/v2/swarms/:id/artifacts</code></td><td><code>{taskId?, memberId?, path, summary}</code></td><td>登记产物（算 SHA256/字节数）并在群聊播报一条简讯</td></tr>
+      <tr><td><code>GET / POST / DELETE /api/v2/swarms/:id/crons[/:cid]</code></td><td><code>{name?, targetMemberId, schedule?, afterSeconds?, timezone?, prompt}</code></td><td>管理周期 Cron 与一次性延迟闹钟</td></tr>
+      <tr><td><code>GET /api/v2/swarms/:id/events</code></td><td>SSE <code>text/event-stream</code></td><td>实时推送 <code>message.created / member.updated / task.updated / artifact.created / cron.fired</code></td></tr>
+    </tbody>
+  </table>
+
+  <h3>5.1 统一错误码约定</h3>
+  <p><code>400 SWARM_INVALID_INPUT</code> · <code>403 SWARM_SCOPE_MISMATCH</code> · <code>404 SWARM_NOT_FOUND / MEMBER_NOT_FOUND / TASK_NOT_FOUND</code> · <code>409 MEMBER_NAME_TAKEN</code> · <code>500 RUNTIME_LAUNCH_FAILED</code>（返回结构统一 <code>{"error":{"code":"...","message":"..."}}</code>）。</p>
+
+  <!-- ==================== 6. CLI 与 Skill 契约 ==================== -->
+  <h2 id="s6">6. 极简 CLI（<code>roami swarm</code> + <code>roami okr</code>）与标准开场白</h2>
+
+  <h3>6.1 <code>roami swarm</code> 成员高频命令（自动读取 <code>ROAMI_SWARM_ID</code> / <code>ROAMI_MEMBER_ID</code>）</h3>
+<pre><code>roami swarm whoami                                    # 查看自己角色、框架/模型、长久主线任务与队友列表
+roami swarm tasks [--mine] [--status todo,doing]      # 查任务板
+roami swarm task add "标题" [--to 成员] [--desc ...]  # 建任务
+roami swarm task update &lt;ID&gt; [--status doing|done|blocked] [--to 成员] [--need-human]
+roami swarm say "群聊发言，支持 @队友 @Main @human"
+roami swarm say --to 队友 "一对一私信"
+roami swarm inbox [--unread]                          # 查未读消息并标记已读
+roami swarm chat [--limit 20]                         # 查最近群聊上下文
+roami swarm submit --file &lt;相对路径&gt; --summary "摘要" [--task &lt;ID&gt;]
+roami swarm artifacts [--task &lt;ID&gt;]                   # 查产物存储列表
+roami swarm cron add "0 9 * * *" --to Main "每日开班"
+roami swarm cron after 30m "回头巡检评论" [--to 成员]
+roami swarm cron ls | rm &lt;ID&gt;
+roami swarm member add|remove|mission|switch ...      # 供 Main/人管理成员与热换框架/模型</code></pre>
+
+  <h3>6.2 <code>roami okr</code> 独立扩展薄 CLI（直连现有 Go <code>internal/okr</code>）</h3>
+<pre><code>roami okr show [--project &lt;ID&gt;]                       # 读 O / KR / 指标口径与当前值
+roami okr metric read [--days 14] [--metric &lt;ID&gt;]     # 读看板确认指标序列
+roami okr metric record --metric &lt;ID&gt; --value &lt;NUM&gt; --date YYYY-MM-DD --evidence &lt;相对路径&gt;
+roami okr update --file .roami/okr/okr.json           # 同步更新后的 OKR 定义</code></pre>
+
+  <h3>6.3 成员极简开场白模板（~350 字，彻底告别 60KB <code>prompt.txt</code>）</h3>
+<pre><code>你是团队「{{.SwarmName}}」（ID: {{.SwarmID}}）的成员「{{.Member.Name}}」（身份标识: {{.Member.ID}}，角色：{{.Member.Role}}）。
+队友：{{.TeammatesCSV}}。当前项目共享目录：{{.ProjectDir}}。
+
+【你的长久主线任务】
+{{.Member.Mission}}
+
+【协作方式（先读再干活）】
+1. 先查看项目根目录 AGENTS.md 与你的记忆文件（如有）。
+2. 运行 `roami swarm tasks --mine` 和 `roami swarm inbox --unread` 确认当前待办与消息（环境已默认带入你的 Swarm ID 与成员标识）。
+3. 群聊/私信用 `roami swarm say`，产出文件登记用 `roami swarm submit`，定时提醒用 `roami swarm cron`；如为 OKR 项目，用 `roami okr` 读写目标与看板指标。
+4. 验收与修改意见直接在群聊/私信对话沟通；需要人拍板时在群聊 @human。</code></pre>
+
+  <!-- ==================== 7. OKR 接入与存量迁移 ==================== -->
+  <h2 id="s7">7. OKR 5-Tab 复用与《Roami 宣传》平滑迁移</h2>
+  <ul>
+    <li><strong>OKR 4 个非团队 Tab 零重构</strong>：<code>ProjectOkr.tsx</code> 的 <code>okr</code>、<code>data</code>（看板）、<code>memory</code>、<code>files</code> 直接继续使用现有 Go <code>internal/okr</code> 与文件浏览组件；仅 <code>activities</code>（团队）Tab 将嵌入的 <code>&lt;Swarm&gt;</code> 切换为调用 <code>/api/v2/swarms/*</code>。</li>
+    <li><strong>Main 真正自由切换</strong>：<code>Main</code> 成为 <code>members</code> 表里 <code>role='main'</code> 的标准成员，既可用内置 Native，也可一键切换 Claude Code / Codex / mcode，不再强绑特殊 <code>OkrMainChat</code>。</li>
+    <li><strong>一次性平滑迁移工具（<code>roami swarm migrate-legacy</code>）</strong>：
+      <ol>
+        <li>只读打开旧 <code>~/.roami/database/agents/runtime.db</code>，读取指定 <code>swarm_id</code>（如 <code>sw-63020cb635af47eeb76d1025a865aa56</code>）的非 legacy 活跃成员（Main、X维护、B站维护、评论运营、数据分析）；</li>
+        <li>将每个成员的 <code>duty</code> 导入为新 <code>members.mission</code>（长久主线任务），保留原 <code>member_id</code>（确保 <code>.roami/okr/memory/members/&lt;id&gt;/memory.md</code> 路径 100% 续接！）；</li>
+        <li>将最近 200 条群聊/私信导入新 <code>swarm.db</code> 的 <code>messages</code> 表，将当前活跃 <code>swarm_work_items</code> 转为初始 <code>tasks</code>；</li>
+        <li>整个迁移幂等、只读旧库、不删旧数据，迁移失败零影响，验证通过后再下线旧 Python Swarm 路径。</li>
+      </ol>
+    </li>
+  </ul>
+</main>
+</body>
+</html>

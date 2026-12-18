@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNativeSessionList } from '../components/sessions/native-session-list'
 import { api } from '../api'
 import { useCurrentNodeId } from '../components/cluster/node-url'
 import { loadOkrDirectory, projectSwarmDirectory, type ProjectSwarm } from '../components/projects/okr/okr-directory'
 import { type OkrOverview } from '../components/projects/okr/okr-workspace'
 import { loadSwarmDirectory, standaloneSwarms, SWARM_PROFILE_CHANGED } from '../components/swarm/swarm-directory'
-import { managedSessionLabelMap, navigationSessionIds } from '../components/swarm/swarm-session-membership'
+import { isSwarmV2SessionId, managedSessionLabelMap, navigationSessionIds } from '../components/swarm/swarm-session-membership'
 import { setManagedSessionLabels } from '../components/sessions/session-label'
 import { matchesSwarmProject, type SwarmSnapshot } from '../components/swarm/swarm-protocol'
 import { buildSessionProjects, setSessionProjects, type SessionProject } from '../components/sessions/session-project'
@@ -99,7 +99,17 @@ export function useProjectDirectory(hasSider: boolean, gitDir: string, sessions:
   const [sessionIndex, setSessionIndex] = useState<{ node: string | null; ids: ReadonlySet<string> } | undefined>(() =>
     treeSrc.managedSwarmSessions ? { node, ids: new Set(treeSrc.managedSwarmSessions) } : undefined,
   )
-  const managedSwarmSessions = sessionIndex?.node === node ? sessionIndex.ids : undefined
+  const baseManagedSwarmSessions = sessionIndex?.node === node ? sessionIndex.ids : undefined
+  const managedSwarmSessions = useMemo<ReadonlySet<string> | undefined>(() => {
+    const v2Ids: string[] = []
+    for (const s of sessions) {
+      if (isSwarmV2SessionId(s.name)) v2Ids.push(s.name)
+    }
+    if (v2Ids.length === 0) return baseManagedSwarmSessions
+    const merged = new Set(baseManagedSwarmSessions ?? [])
+    for (const id of v2Ids) merged.add(id)
+    return merged
+  }, [baseManagedSwarmSessions, sessions])
   const teams = swarmIndex?.node === node ? swarmIndex.teams : undefined
   const projectSwarms = Array.isArray(teams) ? teams : null
   const projectSwarmsError = teams === 'failed'

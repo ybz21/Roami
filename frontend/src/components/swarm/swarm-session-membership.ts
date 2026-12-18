@@ -20,6 +20,16 @@ export function swarmSessionMembership(groups: SwarmSnapshot[]): Membership {
   return { sessions, pending }
 }
 
+const SWARM_V2_SESSION_RE = /^swarm-sw-[a-z0-9-]+$/i
+
+export function isSwarmV2SessionId(sessionId: string | null | undefined): boolean {
+  return !!sessionId && SWARM_V2_SESSION_RE.test(sessionId.trim())
+}
+
+export function isManagedSwarmSession(sessionId: string | null | undefined, managed?: ReadonlySet<string>): boolean {
+  return !!sessionId && (isSwarmV2SessionId(sessionId) || !!managed?.has(sessionId))
+}
+
 export function navigationSessionIds(group: SwarmSnapshot): string[] {
   return group.sessionIds ?? (group.work ?? []).flatMap(work => work.attempt?.sessionId ? [work.attempt.sessionId] : [])
 }

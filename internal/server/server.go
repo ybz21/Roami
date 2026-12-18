@@ -112,7 +112,7 @@ func New(cfg Config) *gin.Engine {
 	modules := newModuleSet(cfg.Modules)
 	modules.Prepare(mountCtx)
 	modules.ApplyMiddleware(r, mountCtx)
-	cronService := startBackgroundWorkers(r, h, cfg)
+	cronService, swarmV2 := startBackgroundWorkers(r, h, cfg)
 	go h.SyncLoop()                 // 后台兜底远端同步（10 §3 第三档），失败静默
 	go h.AgentLinkLoop()            // 会话 ↔ claude 对话 id 对账、归属跟着 worktree 走（api/session-home-sync.go）
 	go h.SessionEventLoop()         // 「会话在等你」→ 收件箱 + Web Push（api/session-events.go）
@@ -137,6 +137,7 @@ func New(cfg Config) *gin.Engine {
 	g.Use(func(c *gin.Context) { c.Header("Cache-Control", "no-store") })
 	mountAgentRuntime(g, cfg)
 	cronapi.Mount(g, cronService)
+	swarmV2.mount(g)
 	modules.MountProtected(g, mountCtx)
 	go agentDeliveryLoop(context.Background(), cfg, h)
 	{
@@ -279,6 +280,7 @@ func New(cfg Config) *gin.Engine {
 		g.POST("/projects/:key/okr/sync", h.ProjectOKRSync)
 		g.PUT("/projects/:key/okr/memory", h.ProjectOKRMemory)
 		g.POST("/projects/:key/okr/observations", h.ProjectOKRObserve)
+		g.POST("/projects/:key/okr/metrics/record", h.ProjectOKRMetricRecord)
 		g.POST("/projects/:key/okr/collect", h.ProjectOKRCollect)
 		g.POST("/projects/:key/okr/reviews", h.ProjectOKRReview)
 		g.GET("/projects/:key/okr/reviews/:reviewID/evidence", h.ProjectOKREvidence)
