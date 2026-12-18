@@ -513,7 +513,7 @@ func (a *Handler) SessionCloseWithWorktree(c *gin.Context) {
 	intent := sessionlifecycle.Intent{Mode: b.Mode, Path: b.Path, Strategy: b.Strategy, SessionIdentity: identity}
 	if b.Mode != "keep" {
 		intent.Snapshot, err = a.WT.Snapshot(ctx, b.Path)
-		if err != nil {
+		if err != nil && b.Mode != "discard" {
 			respond.WorktreeError(c, err)
 			return
 		}

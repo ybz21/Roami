@@ -2,6 +2,7 @@ package worktree
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -516,21 +517,26 @@ func (s *Service) remove(ctx context.Context, req RemoveReq, merged *Worktree) e
 			return errf("WORKTREE_CHANGED", "worktree changed after confirmation")
 		}
 	}
+	wasRegistered := req.ForceWorktree && s.isRegisteredWorktree(ctx, repo, path)
 	args := []string{"worktree", "remove"}
 	if req.ForceWorktree {
 		args = append(args, "--force")
 	}
 	args = append(args, "--", path)
 	if out, e := git(ctx, repo.Root, args...); e != nil {
-		// 兜底（10 §7 实测）：git 删工作树半路失败（如删除中有并发写入 →
-		// Directory not empty）会留下「gitfile 已删、注册表还在」的卡死残缺态，
-		// 重试连 status 都跑不了。仅当调用方明示 force（破坏性意图明确）且 path
-		// 确为本仓库注册的 linked worktree 时，直接 RemoveAll + prune 收干净。
-		if !req.ForceWorktree || !s.isRegisteredWorktree(ctx, repo, path) {
+		// git worktree remove may delete the admin registration before failing to unlink
+		// read-only or concurrently written entries, so check registration before invoking it.
+		if !wasRegistered {
 			return errf("WORKTREE_REMOVE_FAILED", "%s", out)
 		}
 		if rmErr := os.RemoveAll(path); rmErr != nil {
-			return errf("WORKTREE_REMOVE_FAILED", "%s; fallback rm: %v", out, rmErr)
+			if errors.Is(rmErr, os.ErrPermission) {
+				makeOwnedDirsWritable(path)
+				rmErr = os.RemoveAll(path)
+			}
+			if rmErr != nil {
+				return errf("WORKTREE_REMOVE_FAILED", "%s; fallback rm: %v", out, rmErr)
+			}
 		}
 		if pruneOut, pruneErr := git(ctx, repo.Root, "worktree", "prune", "--expire", "now"); pruneErr != nil {
 			return errf("WORKTREE_REMOVE_FAILED", "%s; fallback prune: %s", out, pruneOut)
@@ -600,6 +606,14 @@ func (s *Service) registeredWorktree(ctx context.Context, repo Repo, path string
 }
 
 func (s *Service) Prune(ctx context.Context, dir string) error {
+	return s.prune(ctx, dir, false)
+}
+
+func (s *Service) PruneNow(ctx context.Context, dir string) error {
+	return s.prune(ctx, dir, true)
+}
+
+func (s *Service) prune(ctx context.Context, dir string, now bool) error {
 	repo, err := s.ResolveRepo(ctx, dir)
 	if err != nil {
 		return err
@@ -610,10 +624,33 @@ func (s *Service) Prune(ctx context.Context, dir string) error {
 	}
 	defer unlock()
 	defer s.invalidate(repo)
-	if out, e := git(ctx, repo.Root, "worktree", "prune"); e != nil {
+	args := []string{"worktree", "prune"}
+	if now {
+		args = append(args, "--expire", "now")
+	}
+	if out, e := git(ctx, repo.Root, args...); e != nil {
 		return errf("PRUNE_FAILED", "%s", out)
 	}
 	return nil
+}
+
+// makeOwnedDirsWritable restores owner rwx on read-only directories (e.g. Go module caches)
+// without following symlinks; directories owned by another user simply stay unchanged.
+func makeOwnedDirsWritable(root string) {
+	_ = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			if errors.Is(err, os.ErrPermission) {
+				_ = os.Chmod(p, 0700)
+			}
+			return nil
+		}
+		if d.IsDir() {
+			if info, e := d.Info(); e == nil && info.Mode().Perm()&0700 != 0700 {
+				_ = os.Chmod(p, info.Mode().Perm()|0700)
+			}
+		}
+		return nil
+	})
 }
 
 func dedup(in []string) []string {

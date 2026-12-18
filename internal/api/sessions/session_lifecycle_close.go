@@ -205,6 +205,13 @@ func (a *Handler) lifecycleSeal(ctx context.Context, o life.Operation) (any, err
 	if o.Intent.Mode == "keep" {
 		return lifecycleSeal{}, nil
 	}
+	if o.Intent.Mode == "discard" && o.Intent.Snapshot == "" {
+		plan, err := life.Result[lifecycleClosePlan](o, "inspect")
+		if err != nil {
+			return nil, err
+		}
+		return lifecycleSeal{Head: plan.Workspace.Head, Branch: plan.Workspace.Branch}, nil
+	}
 	state, err := a.WT.SnapshotState(ctx, o.Intent.Path)
 	if err != nil {
 		return nil, err
@@ -348,17 +355,24 @@ func (a *Handler) lifecycleRemove(ctx context.Context, o life.Operation) (any, e
 		if !o.Has("remove-intent") {
 			return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_IDENTITY_CHANGED"))
 		}
+		if complete, e := a.WT.RemovalComplete(ctx, plan.Repo, o.Intent.Path); e == nil && !complete {
+			_ = a.WT.PruneNow(ctx, plan.Repo)
+		}
 		return verify()
 	} else if err != nil {
 		return nil, err
 	}
-	if !o.Has("remove-intent") {
+	expectedSnapshot := seal.Snapshot
+	if o.Has("remove-intent") {
+		// A prior attempt may have already removed files or .git; skip re-checking the pre-removal snapshot.
+		expectedSnapshot = ""
+	} else {
 		_, err = a.Lifecycle.Mutate(o.ID, o.Revision, func(o *life.Operation) error { o.Receipts["remove-intent"] = json.RawMessage(`true`); return nil })
 		if err != nil {
 			return nil, err
 		}
 	}
-	if err = a.WT.Remove(ctx, worktree.RemoveReq{Path: o.Intent.Path, ExpectedSnapshot: seal.Snapshot, ForceWorktree: o.Intent.Mode == "discard"}); err != nil {
+	if err = a.WT.Remove(ctx, worktree.RemoveReq{Path: o.Intent.Path, ExpectedSnapshot: expectedSnapshot, ForceWorktree: o.Intent.Mode == "discard"}); err != nil {
 		return nil, lifecycleFailure(err)
 	}
 	return verify()

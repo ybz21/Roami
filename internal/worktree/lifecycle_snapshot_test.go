@@ -186,3 +186,73 @@ func TestLifecycleSnapshotAndDetailsSupportDetachedHead(t *testing.T) {
 		t.Fatalf("detached write was missed: %v", err)
 	}
 }
+
+func TestLifecycleSnapshotAndForceRemoveHandleUnreadableEntries(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses file permission checks")
+	}
+	service := New("", nil)
+	ctx := context.Background()
+	repo := mkRepo(t)
+	wt, err := service.Create(ctx, CreateReq{Dir: repo, Branch: "unreadable-cleanup"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dataDir := filepath.Join(wt.Path, "data")
+	lockedDir := filepath.Join(dataDir, "locked")
+	roDir := filepath.Join(dataDir, "ro")
+	if err := os.MkdirAll(lockedDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(roDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lockedDir, "inner"), []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(roDir, "mod"), []byte("y"), 0400); err != nil {
+		t.Fatal(err)
+	}
+	secret := filepath.Join(dataDir, ".secret")
+	if err := os.WriteFile(secret, []byte("s"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wt.Path, ".gitignore"), []byte("data/\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(secret, 0000); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(lockedDir, 0000); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(roDir, 0500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = os.Chmod(lockedDir, 0700)
+		_ = os.Chmod(roDir, 0700)
+		_ = os.Chmod(secret, 0600)
+	})
+	first, err := service.Snapshot(ctx, wt.Path)
+	if err != nil || first == "" {
+		t.Fatalf("snapshot failed on unreadable entries: %q %v", first, err)
+	}
+	again, err := service.Snapshot(ctx, wt.Path)
+	if err != nil || again != first {
+		t.Fatalf("snapshot not deterministic: %q vs %q (%v)", first, again, err)
+	}
+	if err := os.WriteFile(filepath.Join(wt.Path, "note.txt"), []byte("hi"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := service.Snapshot(ctx, wt.Path)
+	if err != nil || changed == first {
+		t.Fatalf("readable write was missed: %v", err)
+	}
+	if err := service.Remove(ctx, RemoveReq{Path: wt.Path, ExpectedSnapshot: changed, ForceWorktree: true}); err != nil {
+		t.Fatalf("force remove failed: %v", err)
+	}
+	if _, err := os.Lstat(wt.Path); !os.IsNotExist(err) {
+		t.Fatalf("worktree survived force remove: %v", err)
+	}
+}
