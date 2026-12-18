@@ -2,7 +2,7 @@
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../../api'
-import { lifecycleLaunchIntent, submitLifecycle, useSessionLifecycle, type LifecycleOperation } from './session-lifecycle'
+import { blockingLifecycle, lifecycleLaunchIntent, submitLifecycle, useSessionLifecycle, type LifecycleOperation } from './session-lifecycle'
 import type { Preferences } from '../../preferences'
 import { setSessionLabels } from './session-label'
 
@@ -90,4 +90,18 @@ it('keeps the display name in the durable close record after the live session di
   await submitLifecycle('close', { mode: 'keep', sessionIdentity: 'original' }, 'resource-close')
   expect(vi.mocked(api).mock.calls[0][2].intent.name).toBe('Cleanup topic')
   setSessionLabels({})
+})
+
+it('does not treat a cancelled close operation as blocking a live session', () => {
+  const cancelledClose: LifecycleOperation = { ...operation('c1'), resourceId: 'review-1', kind: 'close', state: 'cancelled', stage: 'inspect' }
+  const succeededCreate: LifecycleOperation = { ...operation('c0'), resourceId: 'review-1', kind: 'create', state: 'succeeded', stage: 'done' }
+  const attentionCreate: LifecycleOperation = { ...operation('c2'), resourceId: 'broken-1', kind: 'create', state: 'attention', stage: 'launch' }
+  const activeClose: LifecycleOperation = { ...operation('c3'), resourceId: 'closing-1', kind: 'close', state: 'running', stage: 'stop' }
+  const attentionClose: LifecycleOperation = { ...operation('c4'), resourceId: 'stuck-1', kind: 'close', state: 'attention', stage: 'inspect' }
+
+  expect(blockingLifecycle([cancelledClose], 'review-1')).toBeUndefined()
+  expect(blockingLifecycle([cancelledClose, succeededCreate], 'review-1')).toBeUndefined()
+  expect(blockingLifecycle([{ ...cancelledClose, resourceId: 'broken-1' }, attentionCreate], 'broken-1')).toBe(attentionCreate)
+  expect(blockingLifecycle([activeClose], 'closing-1')).toBe(activeClose)
+  expect(blockingLifecycle([attentionClose], 'stuck-1')).toBe(attentionClose)
 })

@@ -174,30 +174,41 @@ describe('NativeSplitWorkspace', () => {
     expect(queryByTestId('mock-term-p-1')).toBeTruthy()
   })
 
-  it('keeps inactive native windows mounted with visibility hidden so window switches do not reload', () => {
-    const { getByTestId, container } = render(
+  it('keeps inactive native windows hidden and inherits visibility on the active window so hidden tabs cannot bleed through', () => {
+    const layoutState = {
+      backend: 'native' as const,
+      activeWindowId: 'w-1',
+      activePaneId: 'p-1',
+      panesInWindow: 1,
+      windows: [
+        { id: 'w-1', index: 1, name: 'main', active: true, panes: 1, activePaneId: 'p-1', version: 1, layout: { id: 'n-1', kind: 'pane' as const, paneId: 'p-1' } },
+        { id: 'w-2', index: 2, name: 'logs', active: false, panes: 1, activePaneId: 'p-2', version: 1, layout: { id: 'n-2', kind: 'pane' as const, paneId: 'p-2' } },
+      ],
+    }
+    const { getByTestId, container, rerender } = render(
       <I18nProvider>
-        <NativeSplitWorkspace
-          name="dev"
-          fontSize={13}
-          active
-          layoutState={{
-            backend: 'native',
-            activeWindowId: 'w-1',
-            activePaneId: 'p-1',
-            panesInWindow: 1,
-            windows: [
-              { id: 'w-1', index: 1, name: 'main', active: true, panes: 1, activePaneId: 'p-1', version: 1, layout: { id: 'n-1', kind: 'pane', paneId: 'p-1' } },
-              { id: 'w-2', index: 2, name: 'logs', active: false, panes: 1, activePaneId: 'p-2', version: 1, layout: { id: 'n-2', kind: 'pane', paneId: 'p-2' } },
-            ],
-          }}
-        />
+        <NativeSplitWorkspace name="dev" fontSize={13} active layoutState={layoutState} />
       </I18nProvider>,
     )
 
     expect(getByTestId('mock-term-p-1').getAttribute('data-focused')).toBe('true')
     expect(getByTestId('mock-term-p-2').getAttribute('data-focused')).toBe('false')
-    expect((container.querySelector('[data-window-id="w-1"]') as HTMLElement).style.visibility).toBe('visible')
-    expect((container.querySelector('[data-window-id="w-2"]') as HTMLElement).style.visibility).toBe('hidden')
+    const w1 = container.querySelector('[data-window-id="w-1"]') as HTMLElement
+    const w2 = container.querySelector('[data-window-id="w-2"]') as HTMLElement
+    expect(w1.style.visibility).toBe('inherit')
+    expect(w1.style.pointerEvents).toBe('inherit')
+    expect(w2.style.visibility).toBe('hidden')
+    expect(w2.style.pointerEvents).toBe('none')
+
+    rerender(
+      <I18nProvider>
+        <NativeSplitWorkspace name="dev" fontSize={13} active={false} layoutState={layoutState} />
+      </I18nProvider>,
+    )
+
+    expect(w1.style.visibility).toBe('hidden')
+    expect(w1.style.pointerEvents).toBe('none')
+    expect(w2.style.visibility).toBe('hidden')
+    expect(w2.style.pointerEvents).toBe('none')
   })
 })
