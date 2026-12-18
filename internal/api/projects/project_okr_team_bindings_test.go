@@ -267,3 +267,59 @@ func TestProjectOKRSyncValidatesPreservedBindingAndRollsBack(t *testing.T) {
 	config.Team.Roles[0].Executor = "native"
 	projectOKRRequest(t, router, "PUT", endpoint, bindingConfigBody(t, config), 400)
 }
+
+func TestProjectOKRRoleBindingSupportsSwarmV2Status(t *testing.T) {
+	t.Parallel()
+	const shortV2Swarm = "sw-a7k9m2p4"
+	cases := []struct {
+		name       string
+		configID   string
+		swarmID    string
+		projectID  string // empty means use fixture projectID
+		archived   bool
+		wantStatus int
+	}{
+		{name: "valid migrated v2", configID: bindingSwarm, swarmID: bindingSwarm, wantStatus: 200},
+		{name: "valid short v2", configID: shortV2Swarm, swarmID: shortV2Swarm, wantStatus: 200},
+		{name: "archived v2", configID: bindingSwarm, swarmID: bindingSwarm, archived: true, wantStatus: 400},
+		{name: "foreign project v2", configID: bindingSwarm, swarmID: bindingSwarm, projectID: "other-project", wantStatus: 400},
+		{name: "mismatched swarm id v2", configID: bindingSwarm, swarmID: shortV2Swarm, wantStatus: 400},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			a, router, id, config, _, _ := roleBindingFixture(t)
+			config.Swarm = tc.configID
+			targetProject := id
+			if tc.projectID != "" {
+				targetProject = tc.projectID
+			}
+			// Executor and member differ from config.Team to verify Swarm v2 does not enforce v1 fixed bindings.
+			payload, err := json.Marshal(map[string]any{
+				"data": map[string]any{
+					"swarm": map[string]any{
+						"id":        tc.swarmID,
+						"projectId": targetProject,
+						"archived":  tc.archived,
+					},
+					"members": []any{
+						map[string]any{"id": "mem-replaced", "executor": "claude", "retired": false},
+					},
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			a.CLI = okrCommand(func(_ context.Context, args ...string) (string, error) {
+				if !slices.Equal(args, []string{"swarm", "status", tc.configID, "--json"}) {
+					t.Fatalf("unexpected team query: %v", args)
+				}
+				return string(payload), nil
+			})
+			endpoint := "/projects/" + id + "/okr"
+			projectOKRRequest(t, router, "PUT", endpoint, bindingConfigBody(t, config), tc.wantStatus)
+			if tc.wantStatus == 200 {
+				projectOKRRequest(t, router, "POST", endpoint+"/sync", `{"revision":1}`, 200)
+			}
+		})
+	}
+}

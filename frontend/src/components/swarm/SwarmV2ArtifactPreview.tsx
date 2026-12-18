@@ -3,7 +3,6 @@ import { isAgentKind } from '../../agent-kind'
 import { useI18n } from '../../i18n'
 import {
   AgentLogo,
-  CheckIcon,
   ChevronRight,
   FileTextIcon,
   ImageIcon,
@@ -15,7 +14,9 @@ import BackButton from '../BackButton'
 import { FileView } from '../files/fileview/FileView'
 import Timestamp from '../Timestamp'
 import {
+  dedupeArtifactsByPath,
   isImageArtifactPath,
+  partitionArtifactsByRecency,
   type ArtifactAcceptanceRecord,
 } from './swarm-v2-acceptance'
 import type { SwarmV2Artifact, SwarmV2Member } from './swarm-v2-api'
@@ -26,8 +27,6 @@ import {
   toProjectRelativePath,
 } from './swarm-v2-message-format'
 
-type ArtifactFilter = 'all' | 'pending' | 'verified'
-
 type Props = {
   artifacts: SwarmV2Artifact[]
   selectedArtifactId: string | null
@@ -35,7 +34,6 @@ type Props = {
   acceptanceById: Map<string, ArtifactAcceptanceRecord>
   memberById: Map<string, SwarmV2Member>
   projectDir: string
-  onApproveArtifact: (artifact: SwarmV2Artifact) => Promise<void> | void
   onRequestChanges: (artifact: SwarmV2Artifact) => void
   onOpenFile?: (path: string, projectDir: string) => void
 }
@@ -47,14 +45,10 @@ export default function SwarmV2ArtifactPreview({
   acceptanceById,
   memberById,
   projectDir,
-  onApproveArtifact,
   onRequestChanges,
   onOpenFile,
 }: Props) {
   const { t } = useI18n()
-  const [filter, setFilter] = useState<ArtifactFilter>('all')
-  const [approving, setApproving] = useState(false)
-  const [approveError, setApproveError] = useState('')
   const [metaOpen, setMetaOpen] = useState(false)
 
   const activeArtifact = useMemo(() => {
@@ -63,120 +57,98 @@ export default function SwarmV2ArtifactPreview({
   }, [artifacts, selectedArtifactId])
 
   useEffect(() => {
-    setApproveError('')
     setMetaOpen(false)
   }, [activeArtifact?.id])
 
-  const pendingCount = useMemo(
-    () => artifacts.filter(item => !acceptanceById.get(item.id)?.verified).length,
-    [artifacts, acceptanceById],
+  const dedupedList = useMemo(
+    () => dedupeArtifactsByPath(artifacts, projectDir),
+    [artifacts, projectDir],
   )
-  const verifiedCount = artifacts.length - pendingCount
 
-  const visibleList = useMemo(() => {
-    return artifacts
-      .filter(item => {
-        const verified = Boolean(acceptanceById.get(item.id)?.verified)
-        if (filter === 'pending') return !verified
-        if (filter === 'verified') return verified
-        return true
-      })
-      .slice()
-      .sort((a, b) => {
-        const va = Number(Boolean(acceptanceById.get(a.id)?.verified))
-        const vb = Number(Boolean(acceptanceById.get(b.id)?.verified))
-        if (va !== vb) return va - vb
-        return b.createdMs - a.createdMs
-      })
-  }, [artifacts, acceptanceById, filter])
+  const { today, earlier } = useMemo(
+    () => partitionArtifactsByRecency(dedupedList),
+    [dedupedList],
+  )
+
+  const renderArtifactRow = (artifact: SwarmV2Artifact) => {
+    const verified = Boolean(acceptanceById.get(artifact.id)?.verified)
+    const authorMember = artifact.memberId ? memberById.get(artifact.memberId) : null
+    const logoKind = authorMember && isAgentKind(authorMember.executor) ? authorMember.executor : 'native'
+    const isImg = isImageArtifactPath(artifact.path)
+    return (
+      <button
+        key={artifact.id}
+        type="button"
+        className="swarm-v2-art-row"
+        aria-label={t('swarm.v2.artifact.open', { path: artifact.path })}
+        onClick={() => onSelectArtifact(artifact)}
+      >
+        <span className={`swarm-v2-art-row-ic${isImg ? ' is-img' : ''}`} aria-hidden="true">
+          {isImg ? <ImageIcon size={15} /> : <FileTextIcon size={15} />}
+        </span>
+        <span className="swarm-v2-art-row-body">
+          <span className="swarm-v2-art-row-top">
+            <span className="swarm-v2-art-row-name">{artifactBaseName(artifact.path)}</span>
+            {verified && (
+              <span className="swarm-v2-st-pill idle">
+                {t('swarm.v2.artifact.verified')}
+              </span>
+            )}
+          </span>
+          {artifact.summary && (
+            <span className="swarm-v2-art-row-summary">{artifact.summary}</span>
+          )}
+          <span className="swarm-v2-art-row-meta">
+            <span className="swarm-v2-art-row-author">
+              {authorMember && (
+                <span className="tt-agentmark" aria-hidden="true">
+                  <AgentLogo kind={logoKind} size={12} />
+                </span>
+              )}
+              <span>{artifact.memberName || t('swarm.v2.system')}</span>
+            </span>
+            <span>·</span>
+            <span>{formatArtifactBytes(artifact.bytes)}</span>
+            <span>·</span>
+            <Timestamp value={artifact.createdMs} />
+          </span>
+        </span>
+        <span className="swarm-v2-art-row-chev" aria-hidden="true">
+          <ChevronRight size={14} />
+        </span>
+      </button>
+    )
+  }
 
   // Default: List-first view (click any item to open detail preview!)
   if (!activeArtifact) {
     return (
       <div className="swarm-v2-artifact-tab">
-        <div className="swarm-v2-panel-bar">
-          <div className="swarm-v2-filter-pills" role="tablist" aria-label={t('swarm.v2.artifact.filterLabel')}>
-            <button
-              type="button"
-              role="tab"
-              className="swarm-v2-t-filter"
-              aria-selected={filter === 'all'}
-              onClick={() => setFilter('all')}
-            >
-              {t('swarm.v2.artifact.filterAll', { count: artifacts.length })}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              className="swarm-v2-t-filter"
-              aria-selected={filter === 'pending'}
-              onClick={() => setFilter('pending')}
-            >
-              {t('swarm.v2.artifact.filterPending', { count: pendingCount })}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              className="swarm-v2-t-filter"
-              aria-selected={filter === 'verified'}
-              onClick={() => setFilter('verified')}
-            >
-              {t('swarm.v2.artifact.filterVerified', { count: verifiedCount })}
-            </button>
-          </div>
-        </div>
-
         <div className="swarm-v2-art-list">
-          {visibleList.length === 0 ? (
+          {dedupedList.length === 0 ? (
             <p className="swarm-v2-empty">{t('swarm.v2.artifact.empty')}</p>
           ) : (
-            visibleList.map(artifact => {
-              const verified = Boolean(acceptanceById.get(artifact.id)?.verified)
-              const authorMember = artifact.memberId ? memberById.get(artifact.memberId) : null
-              const logoKind = authorMember && isAgentKind(authorMember.executor) ? authorMember.executor : 'native'
-              const isImg = isImageArtifactPath(artifact.path)
-              return (
-                <button
-                  key={artifact.id}
-                  type="button"
-                  className="swarm-v2-art-row"
-                  aria-label={t('swarm.v2.artifact.open', { path: artifact.path })}
-                  onClick={() => onSelectArtifact(artifact)}
-                >
-                  <span className={`swarm-v2-art-row-ic${isImg ? ' is-img' : ''}`} aria-hidden="true">
-                    {isImg ? <ImageIcon size={15} /> : <FileTextIcon size={15} />}
-                  </span>
-                  <span className="swarm-v2-art-row-body">
-                    <span className="swarm-v2-art-row-top">
-                      <span className="swarm-v2-art-row-name">{artifactBaseName(artifact.path)}</span>
-                      <span className={`swarm-v2-st-pill ${verified ? 'idle' : 'warn'}`}>
-                        {t(verified ? 'swarm.v2.artifact.verified' : 'swarm.v2.artifact.pending')}
-                      </span>
+            <>
+              {today.length > 0 && (
+                <>
+                  {earlier.length > 0 && (
+                    <div className="swarm-v2-art-group-label">{t('swarm.v2.artifact.todayGroup')}</div>
+                  )}
+                  {today.map(renderArtifactRow)}
+                </>
+              )}
+              {earlier.length > 0 && (
+                <details className="swarm-v2-art-earlier">
+                  <summary className="swarm-v2-art-earlier-summary">
+                    <span className="swarm-v2-art-earlier-chev" aria-hidden="true">
+                      <ChevronRight size={14} />
                     </span>
-                    {artifact.summary && (
-                      <span className="swarm-v2-art-row-summary">{artifact.summary}</span>
-                    )}
-                    <span className="swarm-v2-art-row-meta">
-                      <span className="swarm-v2-art-row-author">
-                        {authorMember && (
-                          <span className="tt-agentmark" aria-hidden="true">
-                            <AgentLogo kind={logoKind} size={12} />
-                          </span>
-                        )}
-                        <span>{artifact.memberName || t('swarm.v2.system')}</span>
-                      </span>
-                      <span>·</span>
-                      <span>{formatArtifactBytes(artifact.bytes)}</span>
-                      <span>·</span>
-                      <Timestamp value={artifact.createdMs} />
-                    </span>
-                  </span>
-                  <span className="swarm-v2-art-row-chev" aria-hidden="true">
-                    <ChevronRight size={14} />
-                  </span>
-                </button>
-              )
-            })
+                    <span>{t('swarm.v2.artifact.earlierGroup', { count: earlier.length })}</span>
+                  </summary>
+                  {earlier.map(renderArtifactRow)}
+                </details>
+              )}
+            </>
           )}
         </div>
       </div>
@@ -188,20 +160,6 @@ export default function SwarmV2ArtifactPreview({
   const acceptance = acceptanceById.get(activeArtifact.id)
   const verified = Boolean(acceptance?.verified)
   const isImg = isImageArtifactPath(activeArtifact.path)
-
-  const handleApprove = async () => {
-    if (approving) return
-    setApproving(true)
-    setApproveError('')
-    try {
-      await onApproveArtifact(activeArtifact)
-    } catch (cause) {
-      const reason = cause instanceof Error ? cause.message : String(cause)
-      setApproveError(t('swarm.v2.actionFailed', { reason }))
-    } finally {
-      setApproving(false)
-    }
-  }
 
   const openNormalizedFile = (target: string) => {
     if (!onOpenFile) return
@@ -224,18 +182,8 @@ export default function SwarmV2ArtifactPreview({
         </div>
 
         <div className="swarm-v2-artifact-acts">
-          {verified ? (
+          {verified && (
             <span className="swarm-v2-st-pill idle">{t('swarm.v2.artifact.verified')}</span>
-          ) : (
-            <button
-              type="button"
-              className="tt-act ok"
-              disabled={approving}
-              onClick={() => void handleApprove()}
-            >
-              <CheckIcon size={13} />
-              <span>{t('swarm.v2.artifact.approveShort')}</span>
-            </button>
           )}
           <button
             type="button"
@@ -266,10 +214,6 @@ export default function SwarmV2ArtifactPreview({
           </button>
         </div>
       </div>
-
-      {approveError && (
-        <p className="swarm-v2-composer-error swarm-v2-inline-alert" role="alert">{approveError}</p>
-      )}
 
       {metaOpen && (
         <dl className="swarm-v2-artifact-meta-drawer">

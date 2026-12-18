@@ -21,6 +21,7 @@ import type { ComposerAttachmentItem } from '../chat/ConversationComposer'
 import MobileSubPage from '../MobileSubPage'
 import Timestamp from '../Timestamp'
 import {
+  dedupeArtifactsByPath,
   deriveAllArtifactAcceptance,
   deriveWaitingReplies,
   formatLatestGroupPreview,
@@ -65,15 +66,12 @@ type MobileSubTab = 'chat' | SwarmV2RightTab
 export default function SwarmV2Workspace({
   swarmId,
   onOpenFile,
-  onOpenSession,
-  openTerm,
   onBack,
 }: SwarmV2WorkspaceProps) {
   const { t } = useI18n()
   const { phone } = useLayout()
   const swarm = useSwarmV2(swarmId)
   const gateway = useSwarmV2GatewayCatalog(true)
-  const handleOpenSession = onOpenSession ?? openTerm
 
   const [selected, setSelected] = useState<'group' | string>('group')
   const [groupFilter, setGroupFilter] = useState<SwarmV2ChatFilter>('all')
@@ -106,7 +104,6 @@ export default function SwarmV2Workspace({
   const [groupAttachments, setGroupAttachments] = useState<ComposerAttachmentItem[]>([])
   const [groupReplyTarget, setGroupReplyTarget] = useState<SwarmV2ReplyTarget | null>(null)
   const [draftFocusNonce, setDraftFocusNonce] = useState(0)
-  const [memberDraftSeed, setMemberDraftSeed] = useState<{ text: string; nonce: number }>({ text: '', nonce: 0 })
   const [pauseBusy, setPauseBusy] = useState(false)
   const [workspaceError, setWorkspaceError] = useState('')
 
@@ -174,12 +171,20 @@ export default function SwarmV2Workspace({
     [swarm.data?.tasks, swarm.data?.messages, memberById, t],
   )
 
-  const pendingArtifactCount = useMemo(
-    () => (swarm.data?.artifacts || []).filter(a => !acceptanceById.get(a.id)?.verified).length,
-    [swarm.data?.artifacts, acceptanceById],
+  const waitingReplyMemberIds = useMemo(
+    () => new Set(waitingReplies.map(item => item.memberId).filter(Boolean)),
+    [waitingReplies],
   )
 
-  const inboxCount = pendingArtifactCount + waitingReplies.length
+  const dedupedArtifacts = useMemo(
+    () => dedupeArtifactsByPath(
+      swarm.data?.artifacts || [],
+      swarm.data?.swarm.projectDir || '',
+    ),
+    [swarm.data?.artifacts, swarm.data?.swarm.projectDir],
+  )
+
+  const inboxCount = waitingReplies.length
 
   const doingTaskCount = useMemo(
     () => (swarm.data?.tasks || []).filter(task => task.status === 'doing').length,
@@ -206,12 +211,7 @@ export default function SwarmV2Workspace({
     }
   }, [onOpenFile, swarm.data?.swarm.projectDir])
 
-  const clearMemberDraftSeed = useCallback(() => {
-    setMemberDraftSeed(prev => (prev.text ? { text: '', nonce: prev.nonce } : prev))
-  }, [])
-
   const selectChannel = useCallback((next: 'group' | string) => {
-    clearMemberDraftSeed()
     setSelected(next)
     if (next === 'group') {
       setGroupFilter('all')
@@ -222,7 +222,7 @@ export default function SwarmV2Workspace({
       setMobileMembersOpen(false)
       setMobileTab('chat')
     }
-  }, [phone, clearMemberDraftSeed])
+  }, [phone])
 
   const handleOpenArtifact = useCallback((artifact: SwarmV2Artifact) => {
     setSelectedArtifactId(artifact.id)
@@ -270,29 +270,15 @@ export default function SwarmV2Workspace({
     }
   }, [handleOpenDMAudit, swarm.data?.artifacts, handleOpenArtifact, phone])
 
-  // Conversational acceptance: clicking 通过 sends a structured confirmation message into group chat.
-  const handleApproveArtifact = useCallback(async (artifact: SwarmV2Artifact) => {
-    const prefix = artifact.memberName ? `@${artifact.memberName} ` : ''
-    const body = `${prefix}${t('swarm.v2.artifact.approveMessage', { path: artifactBaseName(artifact.path) })} (${artifact.path})`
-    await swarm.sendMessage({ body })
-    setSelected('group')
-    setGroupFilter('all')
-    if (phone) setMobileTab('chat')
-  }, [swarm, t, phone])
-
   const handleRequestArtifactChanges = useCallback((artifact: SwarmV2Artifact) => {
     const draftText = t('swarm.v2.artifact.feedbackDraft', { path: artifactBaseName(artifact.path) })
     const author = artifact.memberId ? memberById.get(artifact.memberId) : null
-    if (author && !author.retired) {
-      setSelected(author.id)
-      setMemberDraftSeed(prev => ({ text: draftText, nonce: prev.nonce + 1 }))
-    } else {
-      const prefix = artifact.memberName ? `@${artifact.memberName} ` : ''
-      setGroupDraft(`${prefix}${draftText}`)
-      setSelected('group')
-      setGroupFilter('all')
-      setDraftFocusNonce(n => n + 1)
-    }
+    const mentionName = author && !author.retired ? author.name : artifact.memberName
+    const prefix = mentionName ? `@${mentionName} ` : ''
+    setGroupDraft(`${prefix}${draftText}`)
+    setSelected('group')
+    setGroupFilter('all')
+    setDraftFocusNonce(n => n + 1)
     if (phone) setMobileTab('chat')
   }, [memberById, t, phone])
 
@@ -310,7 +296,6 @@ export default function SwarmV2Workspace({
     }
     if (item.memberId && memberById.has(item.memberId)) {
       setSelected(item.memberId)
-      setMemberDraftSeed(prev => ({ text: '', nonce: prev.nonce + 1 }))
       if (phone) setMobileTab('chat')
       return
     }
@@ -499,8 +484,10 @@ export default function SwarmV2Workspace({
                 </span>
                 <span className="swarm-v2-side-sub-wrap">
                   <span className="swarm-v2-side-sub">{runtimeLabel}</span>
-                  {Boolean(member.unreadCount && member.unreadCount > 0) && (
-                    <span className="swarm-v2-unread-badge">{member.unreadCount}</span>
+                  {waitingReplyMemberIds.has(member.id) && (
+                    <span className="swarm-v2-st-pill warn">
+                      {t('swarm.v2.sidebar.waitingReply')}
+                    </span>
                   )}
                   {member.lastError && (
                     <span className="swarm-v2-warn-ico" aria-label={t('swarm.v2.member.lastError')}>
@@ -520,13 +507,8 @@ export default function SwarmV2Workspace({
     if (tab === 'inbox') {
       return (
         <SwarmV2InboxTab
-          artifacts={artifacts}
-          acceptanceById={acceptanceById}
           waitingReplies={waitingReplies}
           memberById={memberById}
-          onOpenArtifact={handleOpenArtifact}
-          onApproveArtifact={handleApproveArtifact}
-          onRequestChanges={handleRequestArtifactChanges}
           onReplyWaitingItem={handleReplyWaitingItem}
         />
       )
@@ -551,7 +533,6 @@ export default function SwarmV2Workspace({
           acceptanceById={acceptanceById}
           memberById={memberById}
           projectDir={summary.projectDir}
-          onApproveArtifact={handleApproveArtifact}
           onRequestChanges={handleRequestArtifactChanges}
           onOpenFile={handleOpenFile}
         />
@@ -587,7 +568,7 @@ export default function SwarmV2Workspace({
   const rightTabs: { id: SwarmV2RightTab; label: string; count?: number }[] = [
     { id: 'inbox', label: t('swarm.v2.tab.inbox'), count: inboxCount },
     { id: 'stage', label: t('swarm.v2.tab.stage') },
-    { id: 'artifact', label: t('swarm.v2.tab.artifact'), count: artifacts.length },
+    { id: 'artifact', label: t('swarm.v2.tab.artifact'), count: dedupedArtifacts.length },
     { id: 'tasks', label: t('swarm.v2.tab.tasks'), count: doingTaskCount },
     { id: 'schedule', label: t('swarm.v2.tab.schedule') },
   ]
@@ -698,24 +679,14 @@ export default function SwarmV2Workspace({
               <SwarmV2MemberPane
                 key={selectedMember.id}
                 swarmId={swarmId}
-                projectDir={summary.projectDir}
                 teamPaused={summary.paused}
                 pauseBusy={pauseBusy}
                 onResumeTeam={handleTogglePause}
                 member={selectedMember}
-                messages={swarm.data.messages}
-                artifacts={artifacts}
-                acceptanceById={acceptanceById}
                 modelTitleLookup={gateway.titleLookup}
-                initialDraft={memberDraftSeed.text}
-                draftFocusNonce={memberDraftSeed.nonce}
-                onDraftSeedConsumed={clearMemberDraftSeed}
-                onLoadDirectMessages={swarm.loadDirectMessages}
                 onControlSession={swarm.controlMemberSession}
                 onSendDirect={(memberId, body) => swarm.sendMessage({ body, recipientMemberId: memberId })}
-                onSelectArtifact={handleOpenArtifact}
                 onOpenConfig={member => setConfigTarget({ open: true, member })}
-                onOpenSession={handleOpenSession}
                 headerExtra={<>{reconnectingBadge}{reopenRightBtn}</>}
               />
             ) : (

@@ -422,6 +422,9 @@ export default function SwarmV2ConfigModal({
             ) : (
               <div className="swarm-v2-drawer-lifecycle">
                 <span className="swarm-v2-field-label">{t('swarm.v2.config.sessionControl')}</span>
+                <span className="swarm-v2-field-hint">
+                  {t('swarm.v2.config.unreadQueue', { count: member?.unreadCount ?? 0 })}
+                </span>
                 <div className="swarm-v2-lifecycle-btns">
                   {onControlSession && !isOnline && (
                     <button

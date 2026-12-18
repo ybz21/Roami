@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
+  dedupeArtifactsByPath,
   deriveArtifactAcceptance,
   deriveWaitingReplies,
   formatLatestGroupPreview,
+  partitionArtifactsByRecency,
 } from './swarm-v2-acceptance'
 import { stripInlineMarkdown } from './swarm-v2-message-format'
 import type { SwarmV2Artifact, SwarmV2Member, SwarmV2Message, SwarmV2Task } from './swarm-v2-api'
@@ -176,6 +178,82 @@ describe('swarm-v2-acceptance', () => {
     ], memberById, 'System')
     expect(afterReply).toHaveLength(1)
     expect(afterReply[0].kind).toBe('task')
+  })
+
+  it('deduplicates unanswered @human/@你 messages per member and includes blocked tasks', () => {
+    const tasks: SwarmV2Task[] = [
+      {
+        id: 't-blocked',
+        title: 'Waiting on API key',
+        description: 'Need prod token',
+        assigneeMemberId: 'mem-x',
+        status: 'blocked',
+        needHuman: false,
+        version: 1,
+        createdBy: 'mem-x',
+        createdMs: 1000,
+        updatedMs: 1200,
+      },
+    ]
+    const msgs: SwarmV2Message[] = [
+      {
+        id: 10,
+        kind: 'group',
+        authorKind: 'member',
+        authorMemberId: 'mem-main',
+        authorName: 'Main',
+        recipientMemberId: '',
+        body: '@human first question',
+        mentions: ['human'],
+        hopCount: 0,
+        createdMs: 2000,
+      },
+      {
+        id: 12,
+        kind: 'group',
+        authorKind: 'member',
+        authorMemberId: 'mem-main',
+        authorName: 'Main',
+        recipientMemberId: '',
+        body: '@你 latest question',
+        mentions: ['你'],
+        hopCount: 0,
+        createdMs: 3000,
+      },
+      {
+        id: 13,
+        kind: 'group',
+        authorKind: 'member',
+        authorMemberId: 'mem-x',
+        authorName: 'XOps',
+        recipientMemberId: '',
+        body: '@human need copy signoff',
+        mentions: ['human'],
+        hopCount: 0,
+        createdMs: 2500,
+      },
+    ]
+    const waiting = deriveWaitingReplies(tasks, msgs, memberById, 'System')
+    expect(waiting.map(item => item.id)).toEqual(['msg:12', 'msg:13', 'task:t-blocked'])
+    expect(waiting[0].text).toBe('@你 latest question')
+  })
+
+  it('deduplicates artifacts by normalized path keeping newest and partitions today vs earlier', () => {
+    const now = new Date(2026, 11, 18, 15, 0, 0).getTime()
+    const todayMorning = new Date(2026, 11, 18, 9, 30, 0).getTime()
+    const yesterday = new Date(2026, 11, 17, 22, 0, 0).getTime()
+    const list: SwarmV2Artifact[] = [
+      { ...artifact, id: 'a-old', path: '/workspace/proj/materials/launch-post.md', createdMs: yesterday },
+      { ...artifact, id: 'a-new', path: 'materials/launch-post.md', createdMs: todayMorning },
+      { ...artifact, id: 'a-slash', path: '/docs/report.md/', createdMs: yesterday },
+      { ...artifact, id: 'a-slash-dup', path: 'docs/report.md', createdMs: yesterday - 1000 },
+    ]
+    const deduped = dedupeArtifactsByPath(list, '/workspace/proj')
+    expect(deduped.map(a => a.id)).toEqual(['a-new', 'a-slash'])
+
+    const { today, earlier } = partitionArtifactsByRecency(deduped, now)
+    expect(today.map(a => a.id)).toEqual(['a-new'])
+    expect(earlier.map(a => a.id)).toEqual(['a-slash'])
   })
 
   it('formats latest group chat preview ignoring direct and tick messages', () => {

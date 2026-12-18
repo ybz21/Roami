@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, TextareaHTMLAttributes } from 'react'
+import { createPortal } from 'react-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import SwarmV2Workspace from './SwarmV2Workspace'
 import { NewSwarmV2Modal } from './NewSwarmV2Modal'
@@ -125,21 +126,40 @@ vi.mock('../chat/ExecutorSessionChat', () => ({
   default: ({
     sessionId,
     executor,
+    storageKey,
     terminalOnly,
     actionsContainer,
+    onSend,
   }: {
     sessionId: string
     executor: string
+    storageKey?: string
     terminalOnly?: boolean
     actionsContainer?: HTMLElement | null
+    onSend?: (text: string) => Promise<void>
   }) => (
     <div
       data-testid="executor-session-chat"
       data-session-id={sessionId}
       data-executor={executor}
+      data-storage-key={storageKey || ''}
       data-terminal-only={String(Boolean(terminalOnly))}
       data-actions-suppressed={String(actionsContainer === null)}
+      data-has-actions-container={String(Boolean(actionsContainer))}
     >
+      {actionsContainer && createPortal(
+        <button type="button" data-testid="mock-view-toggle">toggle</button>,
+        actionsContainer,
+      )}
+      {onSend && (
+        <button
+          type="button"
+          data-testid="mock-executor-send"
+          onClick={() => void onSend('Direct ping to member').catch(() => {})}
+        >
+          send
+        </button>
+      )}
       {`${executor}:${sessionId}`}
     </div>
   ),
@@ -617,10 +637,10 @@ describe('SwarmV2Workspace regression & finalized UI suite', () => {
     const nav = screen.getByRole('navigation', { name: 'swarm.v2.membersNav' })
     fireEvent.click(within(nav).getByRole('button', { name: /^XOps/ }))
 
-    // Toggle terminal open and verify initial claude session
-    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.member.terminalToggle' }))
+    // Online member immediately mounts full ExecutorSessionChat (initial claude session)
     expect(screen.getByTestId('executor-session-chat').getAttribute('data-executor')).toBe('claude')
     expect(screen.getByTestId('executor-session-chat').getAttribute('data-session-id')).toBe('sess-x-1')
+    expect(screen.getByTestId('executor-session-chat').getAttribute('data-terminal-only')).toBe('false')
 
     // Open Settings drawer
     fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.member.settings' }))
@@ -817,10 +837,10 @@ describe('SwarmV2Workspace regression & finalized UI suite', () => {
     const alert = screen.getByRole('alert')
     expect(alert.textContent).toContain('codex binary not found in PATH')
 
-    // Toggle terminal -> shows offline hint with Start session button (composer still visible below!)
-    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.member.terminalToggle' }))
+    // Offline member directly shows offline hint with Start session button (no ExecutorSessionChat or duplicate composer)
     expect(screen.getByText('swarm.v2.member.offlineHint')).toBeTruthy()
     expect(screen.queryByTestId('executor-session-chat')).toBeNull()
+    expect(screen.queryByRole('textbox')).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.member.start' }))
     await waitFor(() => {
@@ -983,8 +1003,9 @@ describe('SwarmV2Workspace regression & finalized UI suite', () => {
 
     const nav = screen.getByRole('navigation', { name: 'swarm.v2.membersNav' })
     fireEvent.click(within(nav).getByRole('button', { name: /^Main/ }))
-    expect(screen.queryByTestId('executor-session-chat')).toBeNull()
-    expect(screen.getByRole('button', { name: 'swarm.v2.member.terminalToggle' }).getAttribute('aria-pressed')).toBe('false')
+    const initialHost = screen.getByTestId('executor-session-chat')
+    expect(initialHost.getAttribute('data-session-id')).toBe('sess-main-1')
+    expect(initialHost.getAttribute('data-terminal-only')).toBe('false')
 
     const updatedMain = {
       ...(snapshot.members as Record<string, unknown>[])[0],
@@ -996,8 +1017,9 @@ describe('SwarmV2Workspace regression & finalized UI suite', () => {
     })
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'swarm.v2.member.terminalToggle' }).getAttribute('aria-pressed')).toBe('false')
-      expect(screen.queryByTestId('executor-session-chat')).toBeNull()
+      const nextHost = screen.getByTestId('executor-session-chat')
+      expect(nextHost).toBe(initialHost)
+      expect(nextHost.getAttribute('data-session-id')).toBe('sess-main-1')
     })
   })
 
@@ -1235,12 +1257,11 @@ describe('SwarmV2Workspace regression & finalized UI suite', () => {
       '/workspace/roami-promo/materials/posts/launch-thread.md',
     )
 
-    // Chat-first artifact feedback opens author DM with prefilled draft
+    // Chat-first artifact feedback prefills group chat composer mentioning the author
     fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.artifact.feedback' }))
-    const dmBox = screen.getByRole<HTMLTextAreaElement>('textbox', {
-      name: 'swarm.v2.member.directPlaceholder name=XOps',
-    })
-    expect(dmBox.value).toContain('launch-thread.md')
+    const groupBoxAfterFeedback = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'swarm.v2.groupPlaceholder' })
+    expect(groupBoxAfterFeedback.value).toContain('@XOps ')
+    expect(groupBoxAfterFeedback.value).toContain('launch-thread.md')
 
     // Return to group chat, click Reply on message 1, send quoted reply
     const nav = screen.getByRole('navigation', { name: 'swarm.v2.membersNav' })
@@ -1285,7 +1306,7 @@ describe('SwarmV2Workspace regression & finalized UI suite', () => {
     expect(screen.getByRole('region', { name: 'swarm.v2.stage.title' })).toBeTruthy()
   })
 
-  it('17. does not leak direct-chat draft across members when switching between members (P1-1)', async () => {
+  it('17. switches cleanly between online member ExecutorSessionChat and offline member empty state without duplicate composer', async () => {
     const snapshot = createFixtureSnapshot()
     setupDefaultApi(snapshot)
 
@@ -1294,18 +1315,14 @@ describe('SwarmV2Workspace regression & finalized UI suite', () => {
 
     const nav = screen.getByRole('navigation', { name: 'swarm.v2.membersNav' })
     fireEvent.click(within(nav).getByRole('button', { name: /^XOps/ }))
-
-    const xopsInput = screen.getByRole<HTMLTextAreaElement>('textbox', {
-      name: 'swarm.v2.member.directPlaceholder name=XOps',
-    })
-    fireEvent.change(xopsInput, { target: { value: 'Secret DM only for XOps' } })
-    expect(xopsInput.value).toBe('Secret DM only for XOps')
+    const xopsHost = screen.getByTestId('executor-session-chat')
+    expect(xopsHost.getAttribute('data-session-id')).toBe('sess-x-1')
+    expect(xopsHost.getAttribute('data-storage-key')).toBe('roami.swarm.v2.member.view:/api/v2/swarms/sw-a7k9m2p4/members/mem-x')
+    expect(screen.queryByPlaceholderText('swarm.v2.member.directPlaceholder name=XOps')).toBeNull()
 
     fireEvent.click(within(nav).getByRole('button', { name: /^Analyst/ }))
-    const analystInput = screen.getByRole<HTMLTextAreaElement>('textbox', {
-      name: 'swarm.v2.member.directPlaceholder name=Analyst',
-    })
-    expect(analystInput.value).toBe('')
+    expect(screen.queryByTestId('executor-session-chat')).toBeNull()
+    expect(screen.getByText('swarm.v2.member.offlineHint')).toBeTruthy()
   })
 
   it('18. renders zero duplicate inner Back bar on phone GroupChat while keeping Members trigger on sub-tab bar and single Back bar inside member view', async () => {
@@ -1380,12 +1397,12 @@ describe('SwarmV2Workspace regression & finalized UI suite', () => {
     expect(onOpenFile).not.toHaveBeenCalled()
   })
 
-  it('20. shows concise alert feedback when artifact approval fails in Inbox and Artifact Detail without unhandled rejection (P2-4)', async () => {
+  it('20. removes forced human approval buttons from Inbox and Artifact Detail while surfacing direct send errors', async () => {
     const snapshot = createFixtureSnapshot()
     mocks.api.mockImplementation(async (method: string, path: string) => {
       if (method === 'GET' && path === '/v2/swarms/sw-a7k9m2p4') return { data: snapshot }
       if (method === 'POST' && path === '/v2/swarms/sw-a7k9m2p4/messages') {
-        throw new Error('APPROVE_SEND_FAILED')
+        throw new Error('DIRECT_SEND_FAILED')
       }
       return { data: {} }
     })
@@ -1393,19 +1410,24 @@ describe('SwarmV2Workspace regression & finalized UI suite', () => {
     render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
     await waitFor(() => expect(screen.getByText('Roami Promo')).toBeTruthy())
 
-    // Failure in default 待处理 (Inbox) tab
-    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.artifact.approveShort' }))
-    await waitFor(() => {
-      expect(screen.getByRole('alert').textContent).toContain('APPROVE_SEND_FAILED')
-    })
+    // No 待你验收 section or 通过 button in Inbox
+    expect(screen.queryByText(/swarm\.v2\.inbox\.pendingReview/)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'swarm.v2.artifact.approveShort' })).toBeNull()
 
-    // Failure in 产物 Detail tab
+    // No pending-review pill or 通过 button in 产物 list/detail; feedback remains available
     fireEvent.click(screen.getByRole('tab', { name: /swarm\.v2\.tab\.artifact/ }))
     const rightPanel = screen.getByRole('complementary', { name: 'swarm.v2.drawer.title' })
+    expect(within(rightPanel).queryByText('swarm.v2.artifact.pending')).toBeNull()
     fireEvent.click(within(rightPanel).getByRole('button', { name: /materials\/posts\/launch-thread\.md/ }))
-    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.artifact.approveShort' }))
+    expect(within(rightPanel).queryByRole('button', { name: 'swarm.v2.artifact.approveShort' })).toBeNull()
+    expect(within(rightPanel).getByRole('button', { name: 'swarm.v2.artifact.feedback' })).toBeTruthy()
+
+    // Direct send failure inside ExecutorSessionChat surfaces alert without unhandled rejection
+    const nav = screen.getByRole('navigation', { name: 'swarm.v2.membersNav' })
+    fireEvent.click(within(nav).getByRole('button', { name: /^XOps/ }))
+    fireEvent.click(screen.getByTestId('mock-executor-send'))
     await waitFor(() => {
-      expect(screen.getByRole('alert').textContent).toContain('APPROVE_SEND_FAILED')
+      expect(screen.getByRole('alert').textContent).toContain('DIRECT_SEND_FAILED')
     })
   })
 
@@ -1432,7 +1454,7 @@ describe('SwarmV2Workspace regression & finalized UI suite', () => {
     // Switch to member XOps and back to Group Chat
     const nav = screen.getByRole('navigation', { name: 'swarm.v2.membersNav' })
     fireEvent.click(within(nav).getByRole('button', { name: /^XOps/ }))
-    expect(screen.getByPlaceholderText('swarm.v2.member.directPlaceholder name=XOps')).toBeTruthy()
+    expect(screen.getByTestId('executor-session-chat').getAttribute('data-session-id')).toBe('sess-x-1')
 
     fireEvent.click(within(nav).getByRole('button', { name: /swarm\.v2\.groupChat/ }))
 
@@ -1442,7 +1464,7 @@ describe('SwarmV2Workspace regression & finalized UI suite', () => {
     })
   })
 
-  it('22. sends 1-on-1 direct messages from member pane using unified .tt-pill composer controls', async () => {
+  it('22. sends 1-on-1 direct messages from ExecutorSessionChat onSend without a duplicate external composer', async () => {
     const snapshot = createFixtureSnapshot()
     setupDefaultApi(snapshot)
 
@@ -1452,18 +1474,12 @@ describe('SwarmV2Workspace regression & finalized UI suite', () => {
     const nav = screen.getByRole('navigation', { name: 'swarm.v2.membersNav' })
     fireEvent.click(within(nav).getByRole('button', { name: /^XOps/ }))
 
-    const uploadBtn = screen.getByRole('button', { name: 'agent.composer.addFiles' })
-    expect(uploadBtn.className).toContain('tt-pill')
-
-    const textbox = screen.getByRole<HTMLTextAreaElement>('textbox', {
-      name: 'swarm.v2.member.directPlaceholder name=XOps',
-    })
-    fireEvent.change(textbox, { target: { value: 'Direct ping to XOps' } })
-    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.send' }))
+    expect(screen.queryByRole('textbox')).toBeNull()
+    fireEvent.click(screen.getByTestId('mock-executor-send'))
 
     await waitFor(() => {
       expect(mocks.api).toHaveBeenCalledWith('POST', '/v2/swarms/sw-a7k9m2p4/messages', {
-        body: 'Direct ping to XOps',
+        body: 'Direct ping to member',
         recipientMemberId: 'mem-x',
       })
     })
@@ -1471,7 +1487,7 @@ describe('SwarmV2Workspace regression & finalized UI suite', () => {
 
   // ── New Finalized Prototype Feature Component Tests ──
 
-  it('23. defaults to 待处理 tab with 待你验收 + 等你回复 counts, jumps to 产物 detail on artifact click and to chat on reply click', async () => {
+  it('23. defaults to 待处理 tab with only 等你回复 count (no 待你验收) and jumps to chat on reply click', async () => {
     const snapshot = createFixtureSnapshot()
     setupDefaultApi(snapshot)
 
@@ -1479,17 +1495,12 @@ describe('SwarmV2Workspace regression & finalized UI suite', () => {
 
     const inboxTab = await screen.findByRole('tab', { name: /swarm\.v2\.tab\.inbox/ })
     expect(inboxTab.getAttribute('aria-selected')).toBe('true')
-    expect(inboxTab.textContent).toContain('3') // 1 pending artifact + 2 waiting replies
-    expect(screen.getByText('swarm.v2.inbox.pendingReview count=1')).toBeTruthy()
+    expect(inboxTab.textContent).toContain('2') // only 2 waiting replies, excluding pending artifacts
+    expect(screen.queryByText(/swarm\.v2\.inbox\.pendingReview/)).toBeNull()
     expect(screen.getByText('swarm.v2.inbox.waitingReply count=2')).toBeTruthy()
 
-    // Clicking artifact title in 待你验收 jumps straight to 产物 detail FileView
+    // Click 回复 on a waiting question -> focuses chat with @mention
     const rightPanel = screen.getByRole('complementary', { name: 'swarm.v2.drawer.title' })
-    fireEvent.click(within(rightPanel).getByRole('button', { name: /launch-thread\.md/ }))
-    expect(screen.getByTestId('shared-file-view')).toBeTruthy()
-
-    // Return to 待处理 and click 回复 on a waiting question -> focuses chat with @mention
-    fireEvent.click(screen.getByRole('tab', { name: /swarm\.v2\.tab\.inbox/ }))
     const replyButtons = within(rightPanel).getAllByRole('button', { name: 'swarm.v2.chat.replyAction' })
     fireEvent.click(replyButtons[0])
     const groupBox = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'swarm.v2.groupPlaceholder' })
@@ -1517,8 +1528,7 @@ describe('SwarmV2Workspace regression & finalized UI suite', () => {
 
     render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
 
-    await screen.findByText('swarm.v2.inbox.pendingReview count=0')
-    expect(screen.getByText('swarm.v2.inbox.pendingReviewEmpty')).toBeTruthy()
+    await screen.findByText('Roami Promo')
 
     fireEvent.click(screen.getByRole('tab', { name: /swarm\.v2\.tab\.artifact/ }))
     const rightPanel = screen.getByRole('complementary', { name: 'swarm.v2.drawer.title' })
@@ -1663,7 +1673,7 @@ describe('SwarmV2Workspace regression & finalized UI suite', () => {
     })
   })
 
-  it('28. keeps unified composer visible and functional below xterm ExecutorSessionChat when member 终端 is toggled open', async () => {
+  it('28. renders full dual-mode ExecutorSessionChat with actionsContainer toggle in header and zero duplicate composer', async () => {
     const snapshot = createFixtureSnapshot()
     setupDefaultApi(snapshot)
 
@@ -1671,27 +1681,21 @@ describe('SwarmV2Workspace regression & finalized UI suite', () => {
     const nav = await screen.findByRole('navigation', { name: 'swarm.v2.membersNav' })
     fireEvent.click(within(nav).getByRole('button', { name: /^XOps/ }))
 
-    // Default 1-on-1 direct chat has no top mission banner and no terminal yet
-    expect(screen.queryByText('swarm.v2.member.missionLabel')).toBeNull()
-    expect(screen.queryByTestId('executor-session-chat')).toBeNull()
+    // Directly renders full ExecutorSessionChat (not terminalOnly) with no legacy terminal toggle
+    expect(screen.queryByRole('button', { name: 'swarm.v2.member.terminalToggle' })).toBeNull()
+    const host = screen.getByTestId('executor-session-chat')
+    expect(host.getAttribute('data-session-id')).toBe('sess-x-1')
+    expect(host.getAttribute('data-terminal-only')).toBe('false')
+    expect(host.getAttribute('data-storage-key')).toBe('roami.swarm.v2.member.view:/api/v2/swarms/sw-a7k9m2p4/members/mem-x')
+    expect(host.getAttribute('data-has-actions-container')).toBe('true')
+    expect(host.getAttribute('data-actions-suppressed')).toBe('false')
 
-    // Toggle Terminal open -> mounts real xterm ExecutorSessionChat in terminalOnly mode AND keeps exactly ONE composer visible below
-    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.member.terminalToggle' }))
-    const termHost = screen.getByTestId('executor-session-chat')
-    expect(termHost.getAttribute('data-session-id')).toBe('sess-x-1')
-    expect(termHost.getAttribute('data-terminal-only')).toBe('true')
-    expect(termHost.getAttribute('data-actions-suppressed')).toBe('true')
-    expect(screen.getAllByRole('textbox')).toHaveLength(1)
-    const composer = screen.getByPlaceholderText('swarm.v2.member.directPlaceholder name=XOps')
-    fireEvent.change(composer, { target: { value: 'Message while watching terminal' } })
-    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.send' }))
-
-    await waitFor(() => {
-      expect(mocks.api).toHaveBeenCalledWith('POST', '/v2/swarms/sw-a7k9m2p4/messages', {
-        body: 'Message while watching terminal',
-        recipientMemberId: 'mem-x',
-      })
-    })
+    // Native view toggle is portaled into the member header slot beside Settings
+    const header = document.querySelector('.swarm-v2-member-pane .swarm-v2-header-actions') as HTMLElement
+    expect(within(header).getByTestId('mock-view-toggle')).toBeTruthy()
+    expect(within(header).getByRole('button', { name: 'swarm.v2.member.settings' })).toBeTruthy()
+    // Zero duplicate external composer below ExecutorSessionChat
+    expect(screen.queryByRole('textbox')).toBeNull()
   })
 
   it('29. shows paused banner with 1-click resume, paused composer placeholder, and cron 已随团队暂停 when team is paused', async () => {
@@ -1737,7 +1741,7 @@ describe('SwarmV2Workspace regression & finalized UI suite', () => {
 
     render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" onBack={vi.fn()} />)
     const inboxSubTab = await screen.findByRole('tab', { name: /swarm\.v2\.tab\.inbox/ })
-    expect(inboxSubTab.textContent).toContain('3')
+    expect(inboxSubTab.textContent).toContain('2')
 
     // Open mobile members drawer -> Pause Team & Add Member actions are present
     fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.membersNav' }))
@@ -1766,32 +1770,94 @@ describe('SwarmV2Workspace regression & finalized UI suite', () => {
     expect(dialog.textContent).not.toContain(unresolvedUuid)
   })
 
-  it('32. clears consumed memberDraftSeed after feedback so revisiting member starts clean (P2-2)', async () => {
+  it('32. hides member unreadCount blue badge from sidebar, shows waiting-reply pill and moves unread queue to ConfigModal', async () => {
     const snapshot = createFixtureSnapshot()
+    ;(snapshot.members as Record<string, unknown>[])[0].unreadCount = 27
+    ;(snapshot.members as Record<string, unknown>[])[1].unreadCount = 22
     setupDefaultApi(snapshot)
 
     render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
     await screen.findByText('Roami Promo')
 
-    // Click 提意见 in Inbox -> switches to XOps DM with seeded draft
-    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.artifact.feedback' }))
-    const dmBox = screen.getByRole<HTMLTextAreaElement>('textbox', {
-      name: 'swarm.v2.member.directPlaceholder name=XOps',
-    })
-    expect(dmBox.value).toContain('launch-thread.md')
-
-    // Send the message, switch to Main, then return to XOps -> draft must be clean, not re-seeded!
-    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.send' }))
-    await waitFor(() => expect(dmBox.value).toBe(''))
-
     const nav = screen.getByRole('navigation', { name: 'swarm.v2.membersNav' })
-    fireEvent.click(within(nav).getByRole('button', { name: /^Main/ }))
-    fireEvent.click(within(nav).getByRole('button', { name: /^XOps/ }))
+    const mainRow = within(nav).getByRole('button', { name: /^Main/ })
+    const xopsRow = within(nav).getByRole('button', { name: /^XOps/ })
+    const analystRow = within(nav).getByRole('button', { name: /^Analyst/ })
+    expect(nav.querySelector('.swarm-v2-unread-badge')).toBeNull()
+    expect(mainRow.textContent).not.toContain('27')
+    expect(xopsRow.textContent).not.toContain('22')
 
-    const revisitedBox = screen.getByRole<HTMLTextAreaElement>('textbox', {
-      name: 'swarm.v2.member.directPlaceholder name=XOps',
-    })
-    expect(revisitedBox.value).toBe('')
+    // Main has an unanswered @human question and XOps has a needHuman task -> both show sidebar waitingReply pill; Analyst does not
+    expect(mainRow.textContent).toContain('swarm.v2.sidebar.waitingReply')
+    expect(xopsRow.textContent).toContain('swarm.v2.sidebar.waitingReply')
+    expect(analystRow.textContent).not.toContain('swarm.v2.sidebar.waitingReply')
+
+    // Opening ConfigModal for XOps displays the read-only unread queue count
+    fireEvent.click(within(nav).getByRole('button', { name: /^XOps/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.member.settings' }))
+    const dialog = screen.getByRole('dialog')
+    expect(dialog.textContent).toContain('swarm.v2.config.unreadQueue count=22')
+  })
+
+  it('32b. deduplicates artifacts by path in tab badge & list, keeping today expanded and earlier collapsed', async () => {
+    const snapshot = createFixtureSnapshot()
+    const now = Date.now()
+    const yesterday = now - 36 * 60 * 60 * 1000
+    snapshot.artifacts = [
+      {
+        id: 'art-old',
+        taskId: 'task-1',
+        memberId: 'mem-x',
+        memberName: 'XOps',
+        path: 'materials/posts/launch-thread.md',
+        summary: 'Old draft',
+        sha256: '111',
+        bytes: 100,
+        createdMs: yesterday,
+      },
+      {
+        id: 'art-today',
+        taskId: 'task-1',
+        memberId: 'mem-x',
+        memberName: 'XOps',
+        path: '/workspace/roami-promo/materials/posts/launch-thread.md',
+        summary: 'Latest draft',
+        sha256: '222',
+        bytes: 200,
+        createdMs: now,
+      },
+      {
+        id: 'art-earlier',
+        taskId: 'task-2',
+        memberId: 'mem-main',
+        memberName: 'Main',
+        path: 'docs/plan.md',
+        summary: 'Old plan',
+        sha256: '333',
+        bytes: 300,
+        createdMs: yesterday,
+      },
+    ]
+    setupDefaultApi(snapshot)
+
+    render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
+    await screen.findByText('Roami Promo')
+
+    // Badge shows deduped count 2 (not raw 3)
+    const artifactTab = screen.getByRole('tab', { name: /swarm\.v2\.tab\.artifact/ })
+    expect(artifactTab.textContent).toContain('2')
+    fireEvent.click(artifactTab)
+
+    const rightPanel = screen.getByRole('complementary', { name: 'swarm.v2.drawer.title' })
+    expect(within(rightPanel).getByText('Latest draft')).toBeTruthy()
+    expect(within(rightPanel).queryByText('Old draft')).toBeNull()
+
+    // Earlier artifact is inside a collapsed <details>
+    const details = rightPanel.querySelector('details.swarm-v2-art-earlier') as HTMLDetailsElement
+    expect(details).toBeTruthy()
+    expect(details.open).toBe(false)
+    expect(details.textContent).toContain('swarm.v2.artifact.earlierGroup count=1')
+    expect(details.textContent).toContain('plan.md')
   })
 
   it('33. dedupes in-flight loadAuditMessages requests, retries after transient failure, and renders switchStep & pendingModel (P2-4/P2-6)', async () => {
