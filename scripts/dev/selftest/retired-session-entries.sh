@@ -5,6 +5,7 @@ FIXTURE="$(mktemp -d /tmp/roami-entry-migration.XXXXXX)"
 trap 'rm -rf "$FIXTURE"' EXIT
 export HOME="$FIXTURE/home"
 export ROAMI_CLI_RETIRE_DIR="$FIXTURE/archive"
+unset CLAUDE_CONFIG_DIR CODEX_HOME XDG_CONFIG_HOME PI_CODING_AGENT_DIR MINIMAX_DATA_DIR
 mkdir -p "$HOME/.local/bin" "$HOME/.claude/skills/ttmux" "$HOME/.claude/skills/roami-session" "$HOME/.claude/skills/cc-swarm" "$HOME/.bash_completion.d" "$HOME/.codex/skills" "$HOME/.gemini" "$HOME/.config/opencode" "$HOME/.pi/agent" "$HOME/.minimax"
 printf 'legacy skill\n' > "$HOME/.claude/skills/ttmux/SKILL.md"
 printf 'legacy roami-session\n' > "$HOME/.claude/skills/roami-session/SKILL.md"
