@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   upload: vi.fn(),
   openEventStream: vi.fn(),
   phone: false,
+  sizeOverride: null as 'compact' | 'medium' | 'expanded' | 'large' | null,
   reducedMotion: false,
   studioCreate: vi.fn(),
   studioUpdate: vi.fn(),
@@ -72,7 +73,7 @@ vi.mock('../../i18n', () => ({
 
 vi.mock('../../layout', () => ({
   useLayout: () => ({
-    size: mocks.phone ? 'compact' : 'large',
+    size: mocks.sizeOverride ?? (mocks.phone ? 'compact' : 'large'),
     phone: mocks.phone,
     desktop: !mocks.phone,
     landscape: false,
@@ -518,6 +519,7 @@ describe('SwarmV2Workspace regression & finalized UI suite', () => {
   beforeEach(() => {
     localStorage.clear()
     mocks.phone = false
+    mocks.sizeOverride = null
     mocks.reducedMotion = false
     mocks.api.mockReset()
     mocks.upload.mockReset()
@@ -1895,5 +1897,20 @@ describe('SwarmV2Workspace regression & finalized UI suite', () => {
     expect(stage.textContent).toContain('Update @human please confirm hero copy in materials/posts/launch-thread.md via Brief')
     expect(stage.textContent).not.toContain('**')
     expect(stage.textContent).not.toContain('`')
+  })
+
+  it('35. opens right panel by default on expanded desktop and ignores stale legacy collapsed key', async () => {
+    mocks.phone = false
+    mocks.sizeOverride = 'expanded'
+    localStorage.setItem('roami.swarm.v2.inspector.open', '0')
+    localStorage.removeItem('roami.swarm.v2.right.open')
+    const snapshot = createFixtureSnapshot()
+    setupDefaultApi(snapshot)
+
+    render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
+    await screen.findByText('Roami Promo')
+
+    expect(screen.getByRole('complementary', { name: 'swarm.v2.drawer.title' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'swarm.v2.openRightPanel' })).toBeNull()
   })
 })
