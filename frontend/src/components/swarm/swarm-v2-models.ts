@@ -150,6 +150,20 @@ export function formatMemberRuntimeLabel(
   return model ? `${exec} · ${model}` : exec
 }
 
+export function formatPendingSwitchTarget(
+  pendingExecutor: string | undefined,
+  pendingModel: string | undefined,
+  fallbackExecutor: string,
+  lookup: Map<string, string>,
+): string {
+  const execLabel = pendingExecutor ? executorFullLabel(pendingExecutor) : executorFullLabel(fallbackExecutor)
+  const modelLabel = resolveFriendlyModelName(pendingModel, lookup)
+  if (pendingExecutor && modelLabel) return `${execLabel} · ${modelLabel}`
+  if (pendingExecutor) return execLabel
+  if (modelLabel) return modelLabel
+  return execLabel
+}
+
 export type SwarmV2GatewayCatalogState = {
   models: ModelDirectoryEntry[]
   loading: boolean

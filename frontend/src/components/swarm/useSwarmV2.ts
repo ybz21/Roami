@@ -260,6 +260,7 @@ export function useSwarmV2(swarmId: string, options?: { enabled?: boolean }): Us
   missingRef.current = current.missing
   const scopeRef = useRef(scope)
   scopeRef.current = scope
+  const auditInflightRef = useRef<Promise<SwarmV2Message[]> | null>(null)
   const mountedRef = useRef(true)
 
   useEffect(() => {
@@ -271,6 +272,7 @@ export function useSwarmV2(swarmId: string, options?: { enabled?: boolean }): Us
     setState(emptyState(scope))
     dataRef.current = null
     missingRef.current = false
+    auditInflightRef.current = null
   }, [scope])
 
   const patchState = useCallback((updater: (prev: SwarmV2StoreState) => SwarmV2StoreState) => {
@@ -471,27 +473,34 @@ export function useSwarmV2(swarmId: string, options?: { enabled?: boolean }): Us
 
   const loadAuditMessages = useCallback(async (): Promise<SwarmV2Message[]> => {
     if (!swarmId) return []
+    if (auditInflightRef.current) return auditInflightRef.current
+    const activeScope = scope
     patchState(prev => (prev.auditLoading ? prev : { ...prev, auditLoading: true }))
-    try {
-      const page = await listSwarmV2Messages(swarmId, {
-        kind: 'direct,tick,cron',
-        limit: 100,
-      })
-      patchState(prev => {
-        const merged = mergeMessages(prev.auditMessages, page.messages)
-        return {
+    const req = listSwarmV2Messages(swarmId, {
+      kind: 'direct,tick,cron',
+      limit: 100,
+    }).then(page => {
+      if (mountedRef.current && scopeRef.current === activeScope) {
+        patchState(prev => ({
           ...prev,
-          auditMessages: merged,
+          auditMessages: mergeMessages(prev.auditMessages, page.messages),
           auditLoaded: true,
           auditLoading: false,
-        }
-      })
+        }))
+      }
       return page.messages
-    } catch {
-      patchState(prev => ({ ...prev, auditLoaded: true, auditLoading: false }))
+    }).catch(() => {
+      if (mountedRef.current && scopeRef.current === activeScope) {
+        // Leave auditLoaded untouched on transient failure so later attempts can retry.
+        patchState(prev => ({ ...prev, auditLoading: false }))
+      }
       return []
-    }
-  }, [swarmId, patchState])
+    }).finally(() => {
+      if (auditInflightRef.current === req) auditInflightRef.current = null
+    })
+    auditInflightRef.current = req
+    return req
+  }, [swarmId, scope, patchState])
 
   const updateSwarmAction = useCallback(async (patch: UpdateSwarmV2Request) => {
     const updated = await updateSwarmV2(swarmId, patch)

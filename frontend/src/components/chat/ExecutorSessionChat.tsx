@@ -14,20 +14,20 @@ import PiChat from './PiChat'
 import type { NativeMainTurn } from './types'
 import './executor-session-chat.css'
 
-export default function ExecutorSessionChat({ sessionId, sessionIdentity, executor, storageKey, mainTurn, onSend, onCommand, onSession, blockedReason, actionsContainer, extraActions }: {
+export default function ExecutorSessionChat({ sessionId, sessionIdentity, executor, storageKey, mainTurn, onSend, onCommand, onSession, blockedReason, actionsContainer, extraActions, terminalOnly = false }: {
   sessionId: string; sessionIdentity?: string; executor: string; storageKey?: string; mainTurn?: NativeMainTurn | null
-  blockedReason?: string; actionsContainer?: HTMLElement | null; extraActions?: ReactNode
+  blockedReason?: string; actionsContainer?: HTMLElement | null; extraActions?: ReactNode; terminalOnly?: boolean
   onSend: (text: string) => Promise<void>; onCommand?: (text: string) => Promise<void>; onSession?: (id: string) => void
 }) {
   const { t } = useI18n()
-  const inventory = useAgentKindInventory(executor === 'antigravity' || executor === 'mcode')
-  const antigravityIdentity = executor === 'antigravity' ? inventory.value.antigravityChat?.[sessionId] : undefined
-  const mcodeIdentity = executor === 'mcode' ? inventory.value.mcodeChat?.[sessionId] : undefined
-  const canRenderChat = hasRenderedChat(executor) || !!antigravityIdentity || !!mcodeIdentity
+  const inventory = useAgentKindInventory(!terminalOnly && (executor === 'antigravity' || executor === 'mcode'))
+  const antigravityIdentity = !terminalOnly && executor === 'antigravity' ? inventory.value.antigravityChat?.[sessionId] : undefined
+  const mcodeIdentity = !terminalOnly && executor === 'mcode' ? inventory.value.mcodeChat?.[sessionId] : undefined
+  const canRenderChat = !terminalOnly && (hasRenderedChat(executor) || !!antigravityIdentity || !!mcodeIdentity)
   const viewKey = storageKey || 'roami.executor.view:' + nodeApi('/sessions/' + encodeURIComponent(sessionId))
   const wantsChat = () => { try { return localStorage.getItem(viewKey) !== 'terminal' } catch { return true } }
   const [chat, setChat] = useState(() => canRenderChat && wantsChat())
-  const [terminalOpened, setTerminalOpened] = useState(!chat)
+  const [terminalOpened, setTerminalOpened] = useState(() => terminalOnly || !chat)
   const showChat = canRenderChat && chat
   useEffect(() => {
     if (!canRenderChat) { setChat(false); setTerminalOpened(true) }

@@ -5,6 +5,7 @@ import {
   FileTextIcon,
   GearIcon,
   ImageIcon,
+  OpenInIcon,
   PlayIcon,
   TerminalIcon,
   UserIcon,
@@ -35,7 +36,7 @@ import {
   hasRichMarkdown,
   matchArtifactsForMessage,
 } from './swarm-v2-message-format'
-import { executorFullLabel, formatMemberRuntimeLabel } from './swarm-v2-models'
+import { formatMemberRuntimeLabel, formatPendingSwitchTarget } from './swarm-v2-models'
 
 type Props = {
   swarmId: string
@@ -50,6 +51,7 @@ type Props = {
   modelTitleLookup: Map<string, string>
   initialDraft?: string
   draftFocusNonce?: number
+  onDraftSeedConsumed?: () => void
   onLoadDirectMessages: (memberId: string) => Promise<void>
   onControlSession: (memberId: string, action: SwarmV2SessionAction) => Promise<SwarmV2Member>
   onSendDirect: (memberId: string, body: string) => Promise<SwarmV2Message>
@@ -73,6 +75,7 @@ export default function SwarmV2MemberPane({
   modelTitleLookup,
   initialDraft = '',
   draftFocusNonce = 0,
+  onDraftSeedConsumed,
   onLoadDirectMessages,
   onControlSession,
   onSendDirect,
@@ -99,6 +102,7 @@ export default function SwarmV2MemberPane({
   useEffect(() => {
     setTerminalOpen(false)
     setDraft(initialDraft)
+    if (initialDraft) onDraftSeedConsumed?.()
     setAttachments([])
     setActionError('')
     void onLoadDirectMessages(member.id)
@@ -107,14 +111,17 @@ export default function SwarmV2MemberPane({
 
   useEffect(() => {
     if (!draftFocusNonce) return
-    if (initialDraft) setDraft(initialDraft)
+    if (initialDraft) {
+      setDraft(initialDraft)
+      onDraftSeedConsumed?.()
+    }
     const textarea = paneRef.current?.querySelector<HTMLTextAreaElement>('textarea')
     if (textarea) {
       textarea.focus()
       const end = textarea.value.length
       textarea.setSelectionRange(end, end)
     }
-  }, [draftFocusNonce, initialDraft])
+  }, [draftFocusNonce, initialDraft, onDraftSeedConsumed])
 
   const directMessages = useMemo(
     () => messages.filter(
@@ -162,7 +169,16 @@ export default function SwarmV2MemberPane({
 
   const logoKind = isAgentKind(member.executor) ? member.executor : 'native'
   const runtimeLabel = formatMemberRuntimeLabel(member.executor, member.model, modelTitleLookup)
-  const stateLabel = t(`swarm.v2.state.${member.state}`)
+  const stepKey = member.switchStep && member.switchStep >= 1 && member.switchStep <= 4
+    ? `swarm.v2.switchStep.${member.switchStep}`
+    : ''
+  const stateLabel = member.state === 'switching' && stepKey
+    ? t('swarm.v2.state.switchingStep', { step: member.switchStep!, label: t(stepKey) })
+    : t(`swarm.v2.state.${member.state}`)
+  const hasPendingSwitch = Boolean(member.pendingExecutor || member.pendingModel)
+  const pendingSwitchTarget = hasPendingSwitch
+    ? formatPendingSwitchTarget(member.pendingExecutor, member.pendingModel, member.executor, modelTitleLookup)
+    : ''
   const composerPlaceholder = teamPaused
     ? t('swarm.v2.pausedComposerPlaceholder')
     : t('swarm.v2.member.directPlaceholder', { name: member.name })
@@ -211,9 +227,9 @@ export default function SwarmV2MemberPane({
             <span className={`swarm-v2-st-pill ${member.state}`}>
               {stateLabel}
             </span>
-            {member.pendingExecutor && (
+            {hasPendingSwitch && (
               <span className="swarm-v2-st-pill switching">
-                {t('swarm.v2.state.pendingSwitch', { target: executorFullLabel(member.pendingExecutor) })}
+                {t('swarm.v2.state.pendingSwitch', { target: pendingSwitchTarget })}
               </span>
             )}
             <span className="swarm-v2-header-sub">{runtimeLabel}</span>
@@ -295,13 +311,25 @@ export default function SwarmV2MemberPane({
           <div className="swarm-v2-terminal-panel">
             <div className="swarm-v2-terminal-banner">
               <span>{t('swarm.v2.member.terminalHeader', { runtime: runtimeLabel })}</span>
-              <button
-                type="button"
-                className="tt-act ghost"
-                onClick={() => setTerminalOpen(false)}
-              >
-                {t('swarm.v2.member.backToChat')}
-              </button>
+              <div className="swarm-v2-terminal-banner-acts">
+                {isOnline && onOpenSession && (
+                  <button
+                    type="button"
+                    className="tt-act ico ghost"
+                    aria-label={t('agent.openSession')}
+                    onClick={() => onOpenSession(member.sessionId)}
+                  >
+                    <OpenInIcon size={13} />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="tt-act ghost"
+                  onClick={() => setTerminalOpen(false)}
+                >
+                  {t('swarm.v2.member.backToChat')}
+                </button>
+              </div>
             </div>
             {isOnline ? (
               <div className="swarm-v2-terminal-host">
@@ -309,9 +337,10 @@ export default function SwarmV2MemberPane({
                   key={`${member.id}:${member.sessionId}:${member.executor}`}
                   sessionId={member.sessionId}
                   executor={member.executor}
+                  terminalOnly
+                  actionsContainer={null}
                   storageKey={'roami.swarm-v2.member.view:' + nodeApi('/v2/swarms/' + encodeURIComponent(swarmId) + '/' + encodeURIComponent(member.id))}
                   onSend={async text => { await sendDirectText(text) }}
-                  onSession={onOpenSession}
                 />
               </div>
             ) : (

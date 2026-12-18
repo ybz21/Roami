@@ -121,8 +121,24 @@ vi.mock('../agent/workspace/useAgentData', () => ({
 }))
 
 vi.mock('../chat/ExecutorSessionChat', () => ({
-  default: ({ sessionId, executor }: { sessionId: string; executor: string }) => (
-    <div data-testid="executor-session-chat" data-session-id={sessionId} data-executor={executor}>
+  default: ({
+    sessionId,
+    executor,
+    terminalOnly,
+    actionsContainer,
+  }: {
+    sessionId: string
+    executor: string
+    terminalOnly?: boolean
+    actionsContainer?: HTMLElement | null
+  }) => (
+    <div
+      data-testid="executor-session-chat"
+      data-session-id={sessionId}
+      data-executor={executor}
+      data-terminal-only={String(Boolean(terminalOnly))}
+      data-actions-suppressed={String(actionsContainer === null)}
+    >
       {`${executor}:${sessionId}`}
     </div>
   ),
@@ -1644,9 +1660,13 @@ describe('SwarmV2Workspace regression & finalized UI suite', () => {
     expect(screen.queryByText('swarm.v2.member.missionLabel')).toBeNull()
     expect(screen.queryByTestId('executor-session-chat')).toBeNull()
 
-    // Toggle Terminal open -> mounts real xterm ExecutorSessionChat AND keeps composer visible below
+    // Toggle Terminal open -> mounts real xterm ExecutorSessionChat in terminalOnly mode AND keeps exactly ONE composer visible below
     fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.member.terminalToggle' }))
-    expect(screen.getByTestId('executor-session-chat').getAttribute('data-session-id')).toBe('sess-x-1')
+    const termHost = screen.getByTestId('executor-session-chat')
+    expect(termHost.getAttribute('data-session-id')).toBe('sess-x-1')
+    expect(termHost.getAttribute('data-terminal-only')).toBe('true')
+    expect(termHost.getAttribute('data-actions-suppressed')).toBe('true')
+    expect(screen.getAllByRole('textbox')).toHaveLength(1)
     const composer = screen.getByPlaceholderText('swarm.v2.member.directPlaceholder name=XOps')
     fireEvent.change(composer, { target: { value: 'Message while watching terminal' } })
     fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.send' }))
@@ -1708,5 +1728,99 @@ describe('SwarmV2Workspace regression & finalized UI suite', () => {
     fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.membersNav' }))
     expect(screen.getByRole('button', { name: 'swarm.v2.pauseTeam' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'swarm.v2.addMember' })).toBeTruthy()
+  })
+
+  it('31. renders human-readable fallback instead of raw 36-char UUID in ConfigModal when model is unresolved (P1-2)', async () => {
+    const unresolvedUuid = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+    const snapshot = createFixtureSnapshot()
+    ;(snapshot.members as Record<string, unknown>[])[1].model = unresolvedUuid
+    setupDefaultApi(snapshot)
+
+    render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
+    await screen.findByText('Roami Promo')
+
+    const nav = screen.getByRole('navigation', { name: 'swarm.v2.membersNav' })
+    fireEvent.click(within(nav).getByRole('button', { name: /^XOps/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.member.settings' }))
+
+    const dialog = screen.getByRole('dialog')
+    const modelSelect = within(dialog).getByLabelText<HTMLSelectElement>('swarm.v2.config.model')
+    expect(modelSelect.value).toBe(unresolvedUuid)
+    const selectedOpt = Array.from(modelSelect.options).find(o => o.value === unresolvedUuid)
+    expect(selectedOpt?.textContent).toBe('swarm.v2.config.modelConfiguredFallback')
+    expect(dialog.textContent).not.toContain(unresolvedUuid)
+  })
+
+  it('32. clears consumed memberDraftSeed after feedback so revisiting member starts clean (P2-2)', async () => {
+    const snapshot = createFixtureSnapshot()
+    setupDefaultApi(snapshot)
+
+    render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
+    await screen.findByText('Roami Promo')
+
+    // Click 提意见 in Inbox -> switches to XOps DM with seeded draft
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.artifact.feedback' }))
+    const dmBox = screen.getByRole<HTMLTextAreaElement>('textbox', {
+      name: 'swarm.v2.member.directPlaceholder name=XOps',
+    })
+    expect(dmBox.value).toContain('launch-thread.md')
+
+    // Send the message, switch to Main, then return to XOps -> draft must be clean, not re-seeded!
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.send' }))
+    await waitFor(() => expect(dmBox.value).toBe(''))
+
+    const nav = screen.getByRole('navigation', { name: 'swarm.v2.membersNav' })
+    fireEvent.click(within(nav).getByRole('button', { name: /^Main/ }))
+    fireEvent.click(within(nav).getByRole('button', { name: /^XOps/ }))
+
+    const revisitedBox = screen.getByRole<HTMLTextAreaElement>('textbox', {
+      name: 'swarm.v2.member.directPlaceholder name=XOps',
+    })
+    expect(revisitedBox.value).toBe('')
+  })
+
+  it('33. dedupes in-flight loadAuditMessages requests, retries after transient failure, and renders switchStep & pendingModel (P2-4/P2-6)', async () => {
+    const snapshot = createFixtureSnapshot()
+    ;(snapshot.members as Record<string, unknown>[])[1].runtimeState = 'switching'
+    ;(snapshot.members as Record<string, unknown>[])[1].switchStep = 2
+    ;(snapshot.members as Record<string, unknown>[])[0].pendingModel = 'roami/gpt-5.4'
+
+    let auditRequests = 0
+    let resolveFirstAudit!: (val: unknown) => void
+    mocks.api.mockImplementation((method: string, path: string) => {
+      if (method === 'GET' && path === '/v2/swarms/sw-a7k9m2p4') return Promise.resolve({ data: snapshot })
+      if (method === 'GET' && path.startsWith('/v2/swarms/sw-a7k9m2p4/messages') && path.includes('kind=')) {
+        auditRequests++
+        if (auditRequests === 1) {
+          return new Promise(resolve => { resolveFirstAudit = resolve })
+        }
+        return Promise.resolve({ data: { messages: createAuditFixture(), hasMore: false } })
+      }
+      return Promise.resolve({ data: { messages: [], hasMore: false } })
+    })
+
+    render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
+    await screen.findByText('Roami Promo')
+
+    // P2-6: switchStep (2/4) & pendingModel render cleanly in sidebar
+    expect(screen.getByText('swarm.v2.state.switchingStep step=2 label=swarm.v2.switchStep.2')).toBeTruthy()
+    expect(screen.getByText('swarm.v2.state.pendingSwitch target=GPT-5.4')).toBeTruthy()
+
+    // P2-4: Trigger Stage tab + Member DMs tab concurrently -> deduped into 1 in-flight request!
+    fireEvent.click(screen.getByRole('tab', { name: /swarm\.v2\.tab\.stage/ }))
+    fireEvent.click(screen.getByRole('tab', { name: /swarm\.v2\.chat\.filterMemberDM/ }))
+    expect(auditRequests).toBe(1)
+
+    // Complete first request with a transient failure -> auditLoaded remains false so re-clicking retries
+    await act(async () => {
+      resolveFirstAudit(Promise.reject(new Error('TEMP_AUDIT_FAIL')))
+    })
+
+    fireEvent.click(screen.getByRole('tab', { name: /swarm\.v2\.chat\.filterAll/ }))
+    fireEvent.click(screen.getByRole('tab', { name: /swarm\.v2\.chat\.filterMemberDM/ }))
+    await waitFor(() => {
+      expect(auditRequests).toBe(2)
+      expect(screen.getAllByText(/Private handoff: replace screenshot/).length).toBeGreaterThanOrEqual(1)
+    })
   })
 })

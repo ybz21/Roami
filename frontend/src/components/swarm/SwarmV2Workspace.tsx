@@ -36,8 +36,8 @@ import {
   type SwarmV2ReplyTarget,
 } from './swarm-v2-message-format'
 import {
-  executorFullLabel,
   formatMemberRuntimeLabel,
+  formatPendingSwitchTarget,
   useSwarmV2GatewayCatalog,
 } from './swarm-v2-models'
 import { useSwarmV2 } from './useSwarmV2'
@@ -120,13 +120,15 @@ export default function SwarmV2Workspace({
     setMobileMembersOpen(false)
   }, [swarmId])
 
-  // Preload audit stream when Stage tab opens so DM/tick handoffs appear on stage
+  // Preload audit stream when entering Stage tab so DM/tick handoffs appear on stage;
+  // intentionally keyed on stageVisible/swarmId so transient failures do not trigger a retry loop.
   const stageVisible = (phone && mobileTab === 'stage') || (!phone && rightOpen && rightTab === 'stage')
   useEffect(() => {
-    if (stageVisible && !swarm.auditLoaded && !swarm.auditLoading) {
+    if (stageVisible && !swarm.auditLoaded) {
       void swarm.loadAuditMessages()
     }
-  }, [stageVisible, swarm.auditLoaded, swarm.auditLoading, swarm.loadAuditMessages])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stageVisible, swarmId])
 
   const activeMembers = useMemo(() => {
     const list = (swarm.data?.members || []).filter(item => !item.retired)
@@ -203,7 +205,12 @@ export default function SwarmV2Workspace({
     }
   }, [onOpenFile, swarm.data?.swarm.projectDir])
 
+  const clearMemberDraftSeed = useCallback(() => {
+    setMemberDraftSeed(prev => (prev.text ? { text: '', nonce: prev.nonce } : prev))
+  }, [])
+
   const selectChannel = useCallback((next: 'group' | string) => {
+    clearMemberDraftSeed()
     setSelected(next)
     if (next === 'group') {
       setGroupFilter('all')
@@ -214,7 +221,7 @@ export default function SwarmV2Workspace({
       setMobileMembersOpen(false)
       setMobileTab('chat')
     }
-  }, [phone])
+  }, [phone, clearMemberDraftSeed])
 
   const handleOpenArtifact = useCallback((artifact: SwarmV2Artifact) => {
     setSelectedArtifactId(artifact.id)
@@ -453,8 +460,18 @@ export default function SwarmV2Workspace({
         {activeMembers.map(member => {
           const isSelected = selectedMember?.id === member.id
           const logoKind = isAgentKind(member.executor) ? member.executor : 'native'
-          const runtimeLabel = member.pendingExecutor
-            ? t('swarm.v2.state.pendingSwitch', { target: executorFullLabel(member.pendingExecutor) })
+          const stepKey = member.switchStep && member.switchStep >= 1 && member.switchStep <= 4
+            ? `swarm.v2.switchStep.${member.switchStep}`
+            : ''
+          const hasPendingSwitch = Boolean(member.pendingExecutor || member.pendingModel)
+          const pendingTarget = hasPendingSwitch
+            ? formatPendingSwitchTarget(member.pendingExecutor, member.pendingModel, member.executor, gateway.titleLookup)
+            : ''
+          const statusText = member.state === 'switching' && stepKey
+            ? t('swarm.v2.state.switchingStep', { step: member.switchStep!, label: t(stepKey) })
+            : t(`swarm.v2.state.${member.state}`)
+          const runtimeLabel = hasPendingSwitch
+            ? t('swarm.v2.state.pendingSwitch', { target: pendingTarget })
             : formatMemberRuntimeLabel(member.executor, member.model, gateway.titleLookup)
 
           return (
@@ -476,7 +493,7 @@ export default function SwarmV2Workspace({
                   )}
                   <span className="swarm-v2-side-right">
                     <span className={`swarm-v2-st-pill ${member.state}`}>
-                      {t(`swarm.v2.state.${member.state}`)}
+                      {statusText}
                     </span>
                   </span>
                 </span>
@@ -688,6 +705,7 @@ export default function SwarmV2Workspace({
                 modelTitleLookup={gateway.titleLookup}
                 initialDraft={memberDraftSeed.text}
                 draftFocusNonce={memberDraftSeed.nonce}
+                onDraftSeedConsumed={clearMemberDraftSeed}
                 onLoadDirectMessages={swarm.loadDirectMessages}
                 onControlSession={swarm.controlMemberSession}
                 onSendDirect={(memberId, body) => swarm.sendMessage({ body, recipientMemberId: memberId })}

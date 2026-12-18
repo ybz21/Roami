@@ -123,9 +123,7 @@ export default function SwarmV2ConfigModal({
     }
     if (model && !seen.has(model)) {
       const friendly = gateway.resolveModelName(model)
-      if (friendly) {
-        items.push({ value: model, label: friendly })
-      }
+      items.push({ value: model, label: friendly || t('swarm.v2.config.modelConfiguredFallback') })
     }
     return items
   }, [filteredModels, model, gateway, t])
