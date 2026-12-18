@@ -137,4 +137,8 @@ func TestIPCClientServerEndToEndAndSplit(t *testing.T) {
 	if err := client2.Close(ctx, ref.SessionID); err != nil {
 		t.Fatalf("Close failed: %v", err)
 	}
+	absent, err := client2.Observe(ctx, ref.SessionID)
+	if !errors.Is(err, sessionbackend.ErrSessionNotFound) || absent.Status != sessionbackend.StatusExited {
+		t.Fatalf("Observe after Close = (%+v, %v), want StatusExited + ErrSessionNotFound", absent, err)
+	}
 }

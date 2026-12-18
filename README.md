@@ -26,7 +26,7 @@ your own Linux or macOS machines.
 
 **Your agents work on the development machine. You stay in control from your phone.**
 
-[Get started](#get-started) · [Android app](#android-app) · [Product tour](#product-tour) · [All features](docs/features.md) · [Roadmap](ROADMAP.md) · [Downloads](https://github.com/ybz21/Roami/releases)
+[Website](https://ybz21.github.io/Roami/) · [Get started](#get-started) · [Android app](#android-app) · [Product tour](#product-tour) · [All features](docs/features.md) · [Roadmap](ROADMAP.md) · [Downloads](https://github.com/ybz21/Roami/releases)
 
 ![Roami Home on desktop and in the Android app](docs/screenshots/current/hero.en.webp)
 

@@ -108,7 +108,8 @@ export function useProjectActions({ data, directory, workspace, runtime, isMobil
     sessionsLoaded: sessListLoaded || !!treeSrc.sessions?.length,
     projectsLoaded: directory.projectsLoaded || directory.projectsError,
     nameOfId: (id) => sessIds?.byId[id],
-  }), [treeSrc, effectiveSessions, agentKinds, projTable, prefs.taskNames, sessIds, sessListLoaded, directory.projectsLoaded, directory.projectsError])
+    closingNames: data.closingNames,
+  }), [treeSrc, effectiveSessions, agentKinds, projTable, prefs.taskNames, sessIds, sessListLoaded, directory.projectsLoaded, directory.projectsError, data.closingNames])
 
   const onTreeTask = (key: TaskKey) => {
     const open = terms.filter((n) => keyOf(n) === key)

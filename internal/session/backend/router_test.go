@@ -186,3 +186,34 @@ func TestDynamicRouterRecoversFromStaleHostAndPreservesNonNative(t *testing.T) {
 		t.Fatalf("List = %+v err=%v", rows, err)
 	}
 }
+
+func TestRouterObserveUnbindsStaleOwnerAndReturnsExited(t *testing.T) {
+	ctx := context.Background()
+	hostA := &stubBackend{kind: BackendNative, sessions: map[string]string{"s1": "one"}}
+	hostB := &stubBackend{kind: BackendNative, sessions: map[string]string{}}
+	router := NewRouter("a", map[string]SessionBackend{"a": hostA, "b": hostB})
+
+	if _, err := router.List(ctx); err != nil {
+		t.Fatal(err)
+	}
+	delete(hostA.sessions, "s1")
+
+	st, err := router.Observe(ctx, "s1")
+	if !errors.Is(err, ErrSessionNotFound) || st.Status != StatusExited {
+		t.Fatalf("Observe stale owner = (%+v, %v), want StatusExited + ErrSessionNotFound", st, err)
+	}
+	router.mu.RLock()
+	_, stillBound := router.owners["s1"]
+	router.mu.RUnlock()
+	if stillBound {
+		t.Fatal("stale owner binding was not evicted after ErrSessionNotFound")
+	}
+
+	// Re-probing finds a session moved to another backend even if an older owner was cached.
+	router.BindSession("s2", "a")
+	hostB.sessions["s2"] = "moved"
+	st, err = router.Observe(ctx, "s2")
+	if err != nil || st.Status != StatusAlive || st.Label != "moved" {
+		t.Fatalf("Observe re-probed session = (%+v, %v), want alive on hostB", st, err)
+	}
+}

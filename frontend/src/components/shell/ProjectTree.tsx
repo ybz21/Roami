@@ -14,6 +14,8 @@ import { isLooseTask, taskKeyOf, type TaskKey } from '../sessions/task-key'
 import { sessionBranches, type SessionBranch } from './session-lineage'
 import type { TaskTree, TreeSession } from './task-tree'
 import { absTime } from '../../time-format'
+import { currentNodeId } from '../cluster/node-url'
+import { SESSION_MIME, type SessionDrag } from './session-drop'
 
 const CLOSED_KEY = 'roam.tree.closed'
 
@@ -116,11 +118,24 @@ export function ProjectTree({ tree, activeTask, activeSession, projectSwarms, ma
       : formatSessionLabel(s.label, { createdBy: s.createdBy, agent: s.agent, name: s.name }) || s.name
   )
 
+  const projectOf = new Map<string, string>()
+  for (const p of tree.projects) for (const task of p.tasks) for (const s of task.sessions) projectOf.set(s.name, p.name)
+
   const sessionRow = (task: TaskKey, s: TreeSession) => {
     const label = rowLabel(s)
+    // 拖到终端画面或对话区 = 把这个会话介绍给当前会话，方便指挥它
     return (
       <Dropdown key={s.name} trigger={['contextMenu']} menu={sessionMenu(task, s)}>
-        <button type="button"
+        <button type="button" draggable
+          onDragStart={(e) => {
+            const drag: SessionDrag = {
+              id: s.name, label, project: projectOf.get(s.name),
+              dir: s.worktree || s.cwd || '', agent: s.agent || '',
+              node: currentNodeId() || '',
+            }
+            e.dataTransfer.setData(SESSION_MIME, JSON.stringify(drag))
+            e.dataTransfer.effectAllowed = 'copy'
+          }}
           className={`tt-nav-item tt-tree-row${activeTask === task && activeSession === s.name ? ' on' : ''}${s.dormant ? ' dormant' : ''}`}
           onClick={() => onSession(task, s.name)} title={s.dormant ? t('session.dormant.hint') : s.name} onDoubleClick={onRename ? () => onRename(s.name) : undefined}
           aria-current={activeTask === task && activeSession === s.name ? 'true' : undefined}>

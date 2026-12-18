@@ -463,7 +463,7 @@ func (s *Store) OnRename(old, neu string) error {
 	return tx.Commit()
 }
 
-// OnKill 会话被杀：置 dead，不删行。
+// OnKill 会话被杀：置 dead，不删行；已标为 host-restart 的休眠行也一并收敛为 killed。
 func (s *Store) OnKill(session string) error {
 	if session == "" {
 		return nil
@@ -472,8 +472,12 @@ func (s *Store) OnKill(session string) error {
 	if err != nil {
 		return err
 	}
-	_, err = db.Exec(`UPDATE sessions SET status='dead', died_at=?, died_reason='killed'
-		WHERE id=? AND status='live'`, s.Now().Format(time.RFC3339), session)
+	_, err = db.Exec(`UPDATE sessions
+		SET status='dead',
+			died_at=CASE WHEN status='live' OR IFNULL(died_at,'')='' THEN ? ELSE died_at END,
+			died_reason='killed'
+		WHERE id=? AND (status='live' OR (status='dead' AND died_reason='host-restart'))`,
+		s.Now().Format(time.RFC3339), session)
 	return err
 }
 

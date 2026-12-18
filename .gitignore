@@ -40,3 +40,6 @@ agent-runtime/dist/
 
 # Browser automation dependencies
 /internal/remote/browser/automation/node_modules/
+
+# Website build output (site/build.sh)
+/_site/

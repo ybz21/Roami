@@ -187,6 +187,19 @@ func TestHostGoneMarksLiveRowsDormant(t *testing.T) {
 	if len(s.History(0)) != 2 || len(s.Dormant()) != 2 {
 		t.Fatalf("重复收敛不该改变结果: %+v", s.History(0))
 	}
+
+	// Killing a live native session whose ledger row was already marked host-restart must also
+	// clear its dormancy instead of leaving it in Dormant().
+	if err := s.OnKill("a"); err != nil {
+		t.Fatalf("OnKill(a): %v", err)
+	}
+	got, ok := s.Get("a")
+	if !ok || got.Status != "dead" || got.DiedReason != "killed" || got.DiedAt != seen {
+		t.Fatalf("OnKill on dormant row = %+v (ok=%v), want dead/killed preserving died_at=%q", got, ok, seen)
+	}
+	if dormant := s.Dormant(); len(dormant) != 1 || dormant[0].Session != "b" {
+		t.Fatalf("killed dormant row stayed in Dormant(): %+v", dormant)
+	}
 }
 
 func TestReconcileHostRestartAliveHealsOnlyMatchingHostRestartRows(t *testing.T) {

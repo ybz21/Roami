@@ -103,7 +103,11 @@ func (a *Handler) LifecycleAccept(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_REQUEST"}})
 			return
 		}
-		if b.Intent.Mode != "keep" && (b.Intent.Snapshot == "" || !filepath.IsAbs(b.Intent.Path)) {
+		if b.Intent.Mode != "keep" && !filepath.IsAbs(b.Intent.Path) {
+			respond.LifecycleError(c, fmt.Errorf("LIFECYCLE_CONFIRM_AGAIN"))
+			return
+		}
+		if b.Intent.Mode == "merge" && b.Intent.Snapshot == "" {
 			respond.LifecycleError(c, fmt.Errorf("LIFECYCLE_CONFIRM_AGAIN"))
 			return
 		}
@@ -243,6 +247,10 @@ func (a *Handler) LifecycleAction(c *gin.Context) {
 				delete(o.Receipts, workspaceFailureReceipt)
 				delete(o.Receipts, workspaceLocalBaseIntent)
 				o.Receipts[workspaceRefreshIntent] = json.RawMessage(`true`)
+			}
+			if o.Kind == "close" && o.Intent.Mode == "discard" && o.ErrorCode == "LIFECYCLE_WORKSPACE_CHANGED" && !o.Has("remove") {
+				o.Intent.Snapshot = ""
+				delete(o.Receipts, "seal")
 			}
 			o.State, o.ErrorCode, o.ErrorDetail = "queued", "", ""
 		case "cancel":

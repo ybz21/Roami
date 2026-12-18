@@ -105,9 +105,6 @@ func (s *Service) SnapshotState(ctx context.Context, path string) (state Lifecyc
 		}
 	}
 	err = filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -115,18 +112,28 @@ func (s *Service) SnapshotState(ctx context.Context, path string) (state Lifecyc
 		if e != nil {
 			return e
 		}
+		isDir := d != nil && d.IsDir()
+		var entry io.Writer = io.MultiWriter(hash, filesHash)
+		if rel != "." && rel != ".git" && !tracked[filepath.ToSlash(rel)] && (!isDir || !trackedDirs[rel]) {
+			entry = io.MultiWriter(hash, filesHash, untrackedHash)
+		}
+		if err != nil {
+			// Record unreadable nested entries (e.g. root-owned container data) instead of
+			// aborting the whole snapshot, so discard preflight still gets a deterministic fingerprint.
+			if errors.Is(err, os.ErrPermission) && rel != "." && rel != ".git" {
+				fmt.Fprintf(entry, "%q:unreadable\x00", rel)
+				return nil
+			}
+			return err
+		}
 		if rel == ".git" {
-			if d.IsDir() {
+			if isDir {
 				return filepath.SkipDir
 			}
 			return nil
 		}
 		if rel == "." {
 			return nil
-		}
-		var entry io.Writer = io.MultiWriter(hash, filesHash)
-		if !tracked[filepath.ToSlash(rel)] && (!d.IsDir() || !trackedDirs[rel]) {
-			entry = io.MultiWriter(hash, filesHash, untrackedHash)
 		}
 		info, e := d.Info()
 		if e != nil {
@@ -146,6 +153,10 @@ func (s *Service) SnapshotState(ctx context.Context, path string) (state Lifecyc
 		if info.Mode().IsRegular() {
 			file, e := os.Open(p)
 			if e != nil {
+				if errors.Is(e, os.ErrPermission) {
+					fmt.Fprintf(entry, "unreadable\x00")
+					return nil
+				}
 				return e
 			}
 			content.Reset()

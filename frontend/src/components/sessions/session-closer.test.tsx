@@ -6,7 +6,7 @@ import { useSessionCloser } from './session-closer'
 import { closeSession } from './session-actions'
 import { lifecycleAction, submitLifecycle } from './session-lifecycle'
 
-const ui = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn(), confirm: vi.fn() }))
+const ui = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn(), info: vi.fn(), confirm: vi.fn() }))
 vi.mock('../../api', () => ({ api: vi.fn() }))
 vi.mock('../../i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('antd', async original => ({ ...await original<typeof import('antd')>(), App: { useApp: () => ({ message: ui, modal: { confirm: ui.confirm } }) } }))
@@ -52,6 +52,19 @@ it('reports a failed check and allows retry without falling through to a close c
   await act(() => result.current.beginClose('session'))
   expect(api).toHaveBeenCalledTimes(2)
   expect(checkDialog(result.current).props.info).not.toBeNull()
+})
+
+it('reconciles stale UI when preflight confirms the session is already closed (404 LIFECYCLE_NOT_FOUND)', async () => {
+  vi.mocked(api).mockRejectedValueOnce(Object.assign(new Error('LIFECYCLE_NOT_FOUND'), { status: 404, apiError: { code: 'LIFECYCLE_NOT_FOUND' } }))
+  const closeTerm = vi.fn()
+  const afterClose = vi.fn()
+  const { result } = renderHook(() => useSessionCloser(closeTerm, afterClose))
+  await act(() => result.current.beginClose('gone-session'))
+  expect(ui.error).not.toHaveBeenCalled()
+  expect(ui.info).toHaveBeenCalledWith('session.closed')
+  expect(closeTerm).toHaveBeenCalledWith('gone-session')
+  expect(afterClose).toHaveBeenCalledTimes(1)
+  expect(checkDialog(result.current).props.info).toBeNull()
 })
 
 it('opens unfinished worktree choices after the first check completes', async () => {

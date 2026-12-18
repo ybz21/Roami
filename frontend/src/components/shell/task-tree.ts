@@ -82,7 +82,10 @@ export function buildTaskTree(o: {
   projectsLoaded?: boolean
   /** 会话 id → 会话名。互审陪跑叫 `<被审会话id>-review`，靠它把 id 还原成人看得懂的那个 */
   nameOfId?: (id: string) => string | undefined
+  /** 正在关闭或已提交关闭的会话名：即使旧 worktree 快照还挂着 dormant，也不再画回树上 */
+  closingNames?: ReadonlySet<string>
 }): TaskTree {
+  const activeSessions = o.closingNames?.size ? o.sessions.filter((s) => !o.closingNames!.has(s.name)) : o.sessions
   // 会话的展示信息：先从 /projects 的 top / needs 里捞（带 agent / running / waiting），再补 /sessions 的 label
   const info = new Map<string, TreeSession>()
   const put = (s: SessIn & { running?: boolean; waiting?: boolean; state?: string; dormant?: boolean }) => {
@@ -108,7 +111,7 @@ export function buildTaskTree(o: {
     for (const s of p.top || []) put(s)
     for (const s of p.needs || []) put(s)
   }
-  for (const s of o.sessions) put(s)
+  for (const s of activeSessions) put(s)
   const sess = (name: string): TreeSession => {
     const s = info.get(name) || { name, label: name }
     const agent = o.agentOf?.(name) || s.agent
@@ -123,10 +126,10 @@ export function buildTaskTree(o: {
   // **休眠会话一律不滤**：两边共享 `internal/session/store/dormant.go` 的台账查询，
   // 但两次查询之间隔着 60s，错开时会丢掉树上「点开即恢复」的唯一入口。
   // 已经关掉的会话在快照里本来就是活的、不带这个标，照滤不误。
-  const live = o.sessionsLoaded ? new Set(o.sessions.map((s) => s.name)) : null
-  const alive = (n: string, dormant?: boolean) => !live || dormant || live.has(n)
+  const live = o.sessionsLoaded ? new Set(activeSessions.map((s) => s.name)) : null
+  const alive = (n: string, dormant?: boolean) => !o.closingNames?.has(n) && (!live || dormant || live.has(n))
   const sessionProjectKey = new Map<string, string>()
-  for (const s of o.sessions) if (s.projectKey) sessionProjectKey.set(s.name, s.projectKey)
+  for (const s of activeSessions) if (s.projectKey) sessionProjectKey.set(s.name, s.projectKey)
   const ownerOf = (name: string) => sessionProjectKey.get(name) || o.placement?.[name]?.key
 
   const placed = new Set<string>()
@@ -162,7 +165,7 @@ export function buildTaskTree(o: {
     // 刚建的会话：worktree 轮询 60s 一轮还没追上，但 annotation 或会话自身已带归属——
     // 先立一个任务位，别让它在「散会话」里闪一下、一分钟后再跳到项目下
     const root = p.dir.replace(/\/+$/, '')
-    for (const s of o.sessions) {
+    for (const s of activeSessions) {
       if (placed.has(s.name)) continue
       const pl = o.placement?.[s.name]
       const assigned = s.projectKey || pl?.key
@@ -186,7 +189,7 @@ export function buildTaskTree(o: {
     // 「放着一堆仓库的普通目录」建成的项目，会话在项目页里好好列在项目下，
     // 左树却把它们扔进「散会话」，同一件事两处不一致。以项目页为准。
     const owned = new Set([...(p.top || []), ...(p.needs || [])].map((x) => x.name))
-    for (const s of o.sessions) {
+    for (const s of activeSessions) {
       const assigned = s.projectKey || o.placement?.[s.name]?.key
       if (placed.has(s.name) || (assigned ? assigned !== p.key : !owned.has(s.name)) || isInfraSession(s.name)) continue
       placed.add(s.name)
@@ -208,7 +211,7 @@ export function buildTaskTree(o: {
 
   const loose = o.projectsLoaded === false && projects.length === 0
     ? []
-    : o.sessions.filter((s) => !placed.has(s.name)).map((s) => sess(s.name))
+    : activeSessions.filter((s) => !placed.has(s.name)).map((s) => sess(s.name))
 
   // ── 互审陪跑归位 ────────────────────────────────────────────────────────
   //
