@@ -72,6 +72,13 @@ func TestScreenBusyAgentStatus(t *testing.T) {
 		{"opencode interrupt armed", "Output in progress\nesc again to interrupt\n", true},
 		{"opencode idle", "Output complete\n~/codes/project\n", false},
 		{"historical opencode status", "esc interrupt\n" + strings.Repeat("new output\n", 12), false},
+		{"antigravity working", "⣿ Working...\n└ Tip: Press shift+tab to cycle modes\n────────\n> \n────────\nesc to cancel    auto · Gemini 4 Neon · high\n", true},
+		{"antigravity running command", "⣻  Running command...\n────────\n> Auto mode (shift+tab to cycle)\n────────\nesc to cancel   auto · Gemini 4 Neon · high\n", true},
+		{"antigravity spinner only", "⣿ Working...\n> \n", true},
+		{"antigravity idle", "● Finished.\n────────\n> \n────────\n? for shortcuts  auto · Gemini 4 Neon · high\n", false},
+		{"antigravity timer idle", "────────\n> \n────────\n  ● [00:58:26] 3m timer running\n────────\n? for shortcuts  auto · Gemini 4 Neon · high\n", false},
+		{"confirm footer esc to cancel", "Are you sure?\n  1. Yes\n  2. No\nEnter to confirm · Esc to cancel\n", false},
+		{"historical antigravity footer", "esc to cancel    auto · Gemini 4 Neon · high\n" + strings.Repeat("new output\n", 12), false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -79,6 +86,13 @@ func TestScreenBusyAgentStatus(t *testing.T) {
 				t.Errorf("screenBusy() = %v, want %v", got, tc.busy)
 			}
 		})
+	}
+}
+
+func TestSessionTailSkipsAntigravityChrome(t *testing.T) {
+	cap := "● Ran 4 commands\n○ Running (go test) (ctrl+o to expand)\n⣻  Running command...\n────────\n> Auto mode (shift+tab to cycle)\n────────\nesc to cancel    auto · Gemini 4 Neon · high\n"
+	if got := SessionTail(cap, 80); got != "● Ran 4 commands" {
+		t.Fatalf("tail = %q", got)
 	}
 }
 

@@ -38,11 +38,11 @@ func waitClean(s string) string {
 // chromeLine Agent 自己的外壳行：状态栏、标签栏、输入框边框、提示符那行（空的，或用户刚敲的话）、
 // 转圈的进度行（✻ Improvising… (19m · ↓ 15k tokens)）。当摘要没意义：摘要要的是 agent 说的最后一句。
 var openCodeProgress = regexp.MustCompile(`^[⬝■]{3,}\s+esc (?:again to )?interrupt(?:\s|$)`)
-var chromeLine = regexp.MustCompile(`^(⏵⏵|⧉|❯|>\s*$|\S\s+\S+…\s*\(|\S\s+\S+ for \d+[hms]|[─━═]+$|╹▀{3,}$|(?:Build|Plan) · .* · (?:low|medium|high)$|[⠁-⣿] (?:Working|Running .*)$|esc (again to )?interrupt$|\?\s*for shortcuts)|shift\+tab to cycle|for agents|esc to interrupt|to run in background|to send now|alt\+m to send|Jump to bottom|\d: Bad\s+\d: Fine|to review · \d+ to send|What should Claude do instead|ctrl\+o to expand|/rc\s*$|· /effort|Tip: |Update installed|login expires|until auto-compact|/clear to save|/rc failed|^◯ |^● (high|medium|low) ·`)
+var chromeLine = regexp.MustCompile(`^(⏵⏵|⧉|❯|>\s*$|\S\s+\S+…\s*\(|\S\s+\S+ for \d+[hms]|[─━═]+$|╹▀{3,}$|(?:Build|Plan) · .* · (?:low|medium|high)$|[⠁-⣿]\s+(?:Working(?:\.{3}|…)?|Running .+|Thinking(?:\.{3}|…)?)$|esc (?:again to )?interrupt$|esc to cancel(?:\s|$)|\?\s*for shortcuts)|shift\+tab to cycle|for agents|esc to interrupt|to run in background|to send now|alt\+m to send|Jump to bottom|\d: Bad\s+\d: Fine|to review · \d+ to send|What should Claude do instead|ctrl\+o to expand|/rc\s*$|· /effort|Tip: |Update installed|login expires|until auto-compact|/clear to save|/rc failed|^◯ |^● (high|medium|low) ·`)
 
 // agentBusy 匹配各 Agent 运行时的状态栏，不匹配对话正文。
 // 「✻ Crunched for 17s」是干完之后的小结，不算。
-var agentBusy = regexp.MustCompile(`esc to interrupt|\S…\s*\([^)\n]*(\d+s|thinking)|^[⠁-⣿] Working$|^esc (again to )?interrupt$`)
+var agentBusy = regexp.MustCompile(`esc to interrupt|\S…\s*\([^)\n]*(\d+s|thinking)|^[⠁-⣿]\s+(?:Working(?:\.{3}|…)?|Running .+|Thinking(?:\.{3}|…)?)$|^esc (?:again to )?interrupt$|^esc to cancel(?:\s|$)`)
 
 // screenBusy 只看屏幕最底下十来行：整屏匹配的话，滚动区里一句旧的「esc to interrupt」、
 // 或者对话里正好提到这几个词，都会把停着的会话判成在跑。
