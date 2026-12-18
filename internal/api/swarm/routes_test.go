@@ -907,8 +907,8 @@ func TestMessagesKindAuditQueryAndExecutorSnapshotHTTP(t *testing.T) {
 		t.Fatalf("expected 2 messages with hasMore=true, got %+v", pageResp.Data)
 	}
 
-	// Invalid kind -> 400 SWARM_INVALID_INPUT.
-	for _, bad := range []string{"bogus", "direct,nope", ","} {
+	// Invalid kind (including empty comma segments) -> 400 SWARM_INVALID_INPUT.
+	for _, bad := range []string{"bogus", "direct,nope", ",", "direct,", ",direct", "direct,,tick"} {
 		w = doJSON(t, r, http.MethodGet, "/api/v2/swarms/"+swarmID+"/messages?kind="+bad, nil, nil)
 		if w.Code != http.StatusBadRequest || decodeError(t, w).Error.Code != "SWARM_INVALID_INPUT" {
 			t.Fatalf("kind=%q: expected 400 SWARM_INVALID_INPUT, got %d %s", bad, w.Code, w.Body.String())

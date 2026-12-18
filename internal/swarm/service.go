@@ -1964,78 +1964,75 @@ func (s *Service) AddCron(ctx context.Context, swarmID string, req AddCronReques
 }
 
 // UpdateCron mutates mutable fields on an existing cron job or one-shot reminder,
-// recalculating next_run_ms when schedule, timezone, or enabled state requires it.
+// atomically reading, validating, recalculating next_run_ms, and persisting in one transaction.
 func (s *Service) UpdateCron(ctx context.Context, swarmID, cronID string, req UpdateCronRequest) (CronJob, error) {
 	if _, err := s.store.GetSwarm(swarmID); err != nil {
 		return CronJob{}, err
+	}
+	if req.Prompt != nil && strings.TrimSpace(*req.Prompt) == "" {
+		return CronJob{}, fmt.Errorf("%w: cron prompt cannot be empty", ErrInvalid)
 	}
 	now := s.nowTime()
 	nowMS := now.UnixMilli()
 
 	var updated CronJob
 	err := s.store.WithInstance(swarmID, func(db *InstanceDB) error {
-		cur, getErr := db.GetCron(cronID)
-		if getErr != nil {
-			return getErr
-		}
-
-		patch := CronPatch{
-			Enabled:  req.Enabled,
-			Name:     req.Name,
-			Schedule: req.Schedule,
-			Timezone: req.Timezone,
-			Prompt:   req.Prompt,
-		}
-		if req.Prompt != nil && strings.TrimSpace(*req.Prompt) == "" {
-			return fmt.Errorf("%w: cron prompt cannot be empty", ErrInvalid)
-		}
-
-		newSchedule := cur.Schedule
-		scheduleChanged := false
-		if req.Schedule != nil {
-			trimmed := strings.TrimSpace(*req.Schedule)
-			if trimmed == "" && cur.RunAtMS <= 0 {
-				return fmt.Errorf("%w: cron schedule cannot be empty", ErrInvalid)
+		var updErr error
+		updated, updErr = db.UpdateCronWith(cronID, func(cur CronJob) (CronPatch, error) {
+			patch := CronPatch{
+				Enabled:  req.Enabled,
+				Name:     req.Name,
+				Schedule: req.Schedule,
+				Timezone: req.Timezone,
+				Prompt:   req.Prompt,
 			}
-			newSchedule = trimmed
-			scheduleChanged = trimmed != cur.Schedule
-		}
 
-		newTimezone := cur.Timezone
-		timezoneChanged := false
-		if req.Timezone != nil {
-			trimmed := strings.TrimSpace(*req.Timezone)
-			newTimezone = trimmed
-			timezoneChanged = trimmed != cur.Timezone
-		}
-
-		reEnabled := req.Enabled != nil && *req.Enabled && !cur.Enabled
-		if newSchedule != "" {
-			if scheduleChanged || timezoneChanged || (reEnabled && (cur.NextRunMS == 0 || cur.NextRunMS <= nowMS)) {
-				nextMS, evalErr := EvaluateNextCronRunMS(newSchedule, newTimezone, now)
-				if evalErr != nil {
-					return evalErr
+			newSchedule := cur.Schedule
+			scheduleChanged := false
+			if req.Schedule != nil {
+				trimmed := strings.TrimSpace(*req.Schedule)
+				if trimmed == "" && cur.RunAtMS <= 0 {
+					return CronPatch{}, fmt.Errorf("%w: cron schedule cannot be empty", ErrInvalid)
 				}
-				patch.NextRunMS = &nextMS
+				newSchedule = trimmed
+				scheduleChanged = trimmed != cur.Schedule
 			}
-			if scheduleChanged && cur.RunAtMS > 0 {
-				zero := int64(0)
-				patch.RunAtMS = &zero
+
+			newTimezone := cur.Timezone
+			timezoneChanged := false
+			if req.Timezone != nil {
+				trimmed := strings.TrimSpace(*req.Timezone)
+				newTimezone = trimmed
+				timezoneChanged = trimmed != cur.Timezone
 			}
-		} else {
-			if timezoneChanged && newTimezone != "" {
-				if _, tzErr := time.LoadLocation(newTimezone); tzErr != nil {
-					return fmt.Errorf("%w: invalid timezone %q: %v", ErrInvalid, newTimezone, tzErr)
+
+			reEnabled := req.Enabled != nil && *req.Enabled && !cur.Enabled
+			if newSchedule != "" {
+				if scheduleChanged || timezoneChanged || (reEnabled && (cur.NextRunMS == 0 || cur.NextRunMS <= nowMS)) {
+					nextMS, evalErr := EvaluateNextCronRunMS(newSchedule, newTimezone, now)
+					if evalErr != nil {
+						return CronPatch{}, evalErr
+					}
+					patch.NextRunMS = &nextMS
+				}
+				if scheduleChanged && cur.RunAtMS > 0 {
+					zero := int64(0)
+					patch.RunAtMS = &zero
+				}
+			} else {
+				if timezoneChanged && newTimezone != "" {
+					if _, tzErr := time.LoadLocation(newTimezone); tzErr != nil {
+						return CronPatch{}, fmt.Errorf("%w: invalid timezone %q: %v", ErrInvalid, newTimezone, tzErr)
+					}
+				}
+				if reEnabled && cur.NextRunMS == 0 && cur.RunAtMS > 0 {
+					nextMS := cur.RunAtMS
+					patch.NextRunMS = &nextMS
 				}
 			}
-			if reEnabled && cur.NextRunMS == 0 && cur.RunAtMS > 0 {
-				nextMS := cur.RunAtMS
-				patch.NextRunMS = &nextMS
-			}
-		}
-
-		updated, getErr = db.UpdateCron(cronID, patch)
-		return getErr
+			return patch, nil
+		})
+		return updErr
 	})
 	if err != nil {
 		return CronJob{}, err

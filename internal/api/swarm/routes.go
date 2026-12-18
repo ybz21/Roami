@@ -665,8 +665,6 @@ func parseMessageKinds(raw string) ([]swarm.MessageKind, error) {
 	for _, p := range parts {
 		k := swarm.MessageKind(strings.ToLower(strings.TrimSpace(p)))
 		switch k {
-		case "":
-			continue
 		case swarm.MsgGroup, swarm.MsgDirect, swarm.MsgSystem, swarm.MsgTick, swarm.MsgCron:
 			if _, ok := seen[k]; !ok {
 				seen[k] = struct{}{}
@@ -675,9 +673,6 @@ func parseMessageKinds(raw string) ([]swarm.MessageKind, error) {
 		default:
 			return nil, swarm.ErrInvalid
 		}
-	}
-	if len(out) == 0 {
-		return nil, swarm.ErrInvalid
 	}
 	return out, nil
 }

@@ -1576,8 +1576,46 @@ func (d *InstanceDB) RecordCronRun(cronID string, lastRunMS, nextRunMS int64, en
 	return updated, err
 }
 
+func recordCronRunIfMatchTx(tx *sql.Tx, expected CronJob, lastRunMS, nextRunMS int64, enabled bool) (CronJob, bool, error) {
+	res, err := tx.Exec(
+		`UPDATE crons
+		 SET last_run_ms = ?, next_run_ms = ?, enabled = ?
+		 WHERE id = ? AND enabled = 1 AND next_run_ms = ? AND schedule = ? AND timezone = ?`,
+		lastRunMS, nextRunMS, boolToInt(enabled),
+		expected.ID, expected.NextRunMS, expected.Schedule, expected.Timezone,
+	)
+	if err != nil {
+		return CronJob{}, false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return CronJob{}, false, err
+	}
+	if n == 0 {
+		return CronJob{}, false, nil
+	}
+	updated, err := scanCron(tx.QueryRow(
+		`SELECT id, name, target_member_id, schedule, timezone, run_at_ms,
+		        prompt, enabled, last_run_ms, next_run_ms, created_by, created_ms
+		 FROM crons WHERE id = ?`,
+		expected.ID,
+	))
+	if err != nil {
+		return CronJob{}, false, err
+	}
+	return updated, true, nil
+}
+
 // UpdateCron mutates mutable fields on an existing cron job or one-shot reminder.
 func (d *InstanceDB) UpdateCron(cronID string, patch CronPatch) (CronJob, error) {
+	return d.UpdateCronWith(cronID, func(CronJob) (CronPatch, error) {
+		return patch, nil
+	})
+}
+
+// UpdateCronWith atomically reads the current cron job inside an immediate write transaction,
+// computes the patch from that fresh row, validates, and persists the update.
+func (d *InstanceDB) UpdateCronWith(cronID string, buildPatch func(cur CronJob) (CronPatch, error)) (CronJob, error) {
 	var updated CronJob
 	err := d.Tx(func(tx *sql.Tx) error {
 		cur, err := scanCron(tx.QueryRow(
@@ -1589,51 +1627,58 @@ func (d *InstanceDB) UpdateCron(cronID string, patch CronPatch) (CronJob, error)
 		if err != nil {
 			return err
 		}
-
-		if patch.Name != nil {
-			cur.Name = strings.TrimSpace(*patch.Name)
-		}
-		if patch.Schedule != nil {
-			cur.Schedule = strings.TrimSpace(*patch.Schedule)
-		}
-		if patch.Timezone != nil {
-			cur.Timezone = strings.TrimSpace(*patch.Timezone)
-		}
-		if patch.Prompt != nil {
-			prompt := strings.TrimSpace(*patch.Prompt)
-			if prompt == "" {
-				return fmt.Errorf("%w: cron prompt cannot be empty", ErrInvalid)
-			}
-			cur.Prompt = prompt
-		}
-		if patch.Enabled != nil {
-			cur.Enabled = *patch.Enabled
-		}
-		if patch.RunAtMS != nil {
-			cur.RunAtMS = *patch.RunAtMS
-		}
-		if patch.NextRunMS != nil {
-			cur.NextRunMS = *patch.NextRunMS
-		}
-		if cur.Schedule == "" && cur.RunAtMS <= 0 {
-			return fmt.Errorf("%w: either schedule or runAtMs is required", ErrInvalid)
-		}
-
-		_, err = tx.Exec(
-			`UPDATE crons
-			 SET name = ?, schedule = ?, timezone = ?, run_at_ms = ?,
-			     prompt = ?, enabled = ?, next_run_ms = ?
-			 WHERE id = ?`,
-			cur.Name, cur.Schedule, cur.Timezone, cur.RunAtMS,
-			cur.Prompt, boolToInt(cur.Enabled), cur.NextRunMS, cur.ID,
-		)
+		patch, err := buildPatch(cur)
 		if err != nil {
 			return err
 		}
-		updated = cur
-		return nil
+		updated, err = applyCronPatchTx(tx, cur, patch)
+		return err
 	})
 	return updated, err
+}
+
+func applyCronPatchTx(tx *sql.Tx, cur CronJob, patch CronPatch) (CronJob, error) {
+	if patch.Name != nil {
+		cur.Name = strings.TrimSpace(*patch.Name)
+	}
+	if patch.Schedule != nil {
+		cur.Schedule = strings.TrimSpace(*patch.Schedule)
+	}
+	if patch.Timezone != nil {
+		cur.Timezone = strings.TrimSpace(*patch.Timezone)
+	}
+	if patch.Prompt != nil {
+		prompt := strings.TrimSpace(*patch.Prompt)
+		if prompt == "" {
+			return CronJob{}, fmt.Errorf("%w: cron prompt cannot be empty", ErrInvalid)
+		}
+		cur.Prompt = prompt
+	}
+	if patch.Enabled != nil {
+		cur.Enabled = *patch.Enabled
+	}
+	if patch.RunAtMS != nil {
+		cur.RunAtMS = *patch.RunAtMS
+	}
+	if patch.NextRunMS != nil {
+		cur.NextRunMS = *patch.NextRunMS
+	}
+	if cur.Schedule == "" && cur.RunAtMS <= 0 {
+		return CronJob{}, fmt.Errorf("%w: either schedule or runAtMs is required", ErrInvalid)
+	}
+
+	_, err := tx.Exec(
+		`UPDATE crons
+		 SET name = ?, schedule = ?, timezone = ?, run_at_ms = ?,
+		     prompt = ?, enabled = ?, next_run_ms = ?
+		 WHERE id = ?`,
+		cur.Name, cur.Schedule, cur.Timezone, cur.RunAtMS,
+		cur.Prompt, boolToInt(cur.Enabled), cur.NextRunMS, cur.ID,
+	)
+	if err != nil {
+		return CronJob{}, err
+	}
+	return cur, nil
 }
 
 func (d *InstanceDB) DeleteCron(cronID string) error {

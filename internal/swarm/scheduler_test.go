@@ -670,3 +670,133 @@ func TestDeferredSwitchExecutesOnOfflineAndPausedSwarmSkipsPeriodicCrons(t *test
 		t.Fatalf("expected 1 cron message after unpause, got %+v err=%v", cronMsgs, err)
 	}
 }
+
+func TestFireCronJobGuardsAgainstConcurrentDisableRescheduleDeleteAndPause(t *testing.T) {
+	ctx := context.Background()
+	svc, driver, clock, projectDir := openTestServiceEnv(t, nil)
+
+	snap, err := svc.CreateSwarm(ctx, CreateSwarmRequest{
+		Name:       "闹钟并发护栏",
+		ProjectDir: projectDir,
+		Members: []AddMemberRequest{
+			{Name: "Main", Role: RoleMain, Executor: "claude", StartNow: true},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateSwarm: %v", err)
+	}
+	swarmID := snap.Swarm.ID
+	mainID := snap.Members[0].ID
+	staleEntry := snap.Swarm
+
+	// 1. Disable between due-list snapshot and fireCronJob must NOT resurrect enabled=true or fire.
+	jobDisable, err := svc.AddCron(ctx, swarmID, AddCronRequest{
+		Name:           "禁用竞态",
+		TargetMemberID: mainID,
+		Schedule:       "*/5 * * * *",
+		Prompt:         "不应在禁用后触发",
+	})
+	if err != nil {
+		t.Fatalf("AddCron disable case: %v", err)
+	}
+	fireAt := time.UnixMilli(jobDisable.NextRunMS + 1000)
+	clock.Advance(fireAt.Sub(clock.Now()))
+
+	disabled := false
+	if _, err := svc.UpdateCron(ctx, swarmID, jobDisable.ID, UpdateCronRequest{Enabled: &disabled}); err != nil {
+		t.Fatalf("disable cron: %v", err)
+	}
+	svc.fireCronJob(ctx, staleEntry, jobDisable, fireAt)
+
+	crons, err := svc.ListCrons(ctx, swarmID, false)
+	if err != nil || len(crons) != 1 {
+		t.Fatalf("ListCrons after disable race: %+v err=%v", crons, err)
+	}
+	if crons[0].Enabled || crons[0].LastRunMS != 0 || crons[0].NextRunMS != jobDisable.NextRunMS {
+		t.Fatalf("disabled cron was resurrected or mutated: %+v", crons[0])
+	}
+
+	// 2. Reschedule between snapshot and fireCronJob must NOT clobber nextRunMS or fire stale run.
+	jobResched, err := svc.AddCron(ctx, swarmID, AddCronRequest{
+		Name:           "改期竞态",
+		TargetMemberID: mainID,
+		Schedule:       "*/5 * * * *",
+		Prompt:         "不应按旧时间触发",
+	})
+	if err != nil {
+		t.Fatalf("AddCron reschedule case: %v", err)
+	}
+	fireAt2 := time.UnixMilli(jobResched.NextRunMS + 1000)
+	clock.Advance(fireAt2.Sub(clock.Now()))
+
+	newSched := "0 12 * * *"
+	rescheduled, err := svc.UpdateCron(ctx, swarmID, jobResched.ID, UpdateCronRequest{Schedule: &newSched})
+	if err != nil {
+		t.Fatalf("reschedule cron: %v", err)
+	}
+	svc.fireCronJob(ctx, staleEntry, jobResched, fireAt2)
+
+	var afterResched CronJob
+	if err := svc.store.WithInstance(swarmID, func(db *InstanceDB) error {
+		var getErr error
+		afterResched, getErr = db.GetCron(jobResched.ID)
+		return getErr
+	}); err != nil {
+		t.Fatalf("GetCron after reschedule race: %v", err)
+	}
+	if afterResched.Schedule != newSched || afterResched.NextRunMS != rescheduled.NextRunMS || afterResched.LastRunMS != 0 {
+		t.Fatalf("rescheduled cron was overwritten by stale fire: got %+v want nextRunMS=%d", afterResched, rescheduled.NextRunMS)
+	}
+
+	// 3. Delete between snapshot and fireCronJob must abort cleanly without creating a message.
+	jobDel, err := svc.AddCron(ctx, swarmID, AddCronRequest{
+		Name:           "删除竞态",
+		TargetMemberID: mainID,
+		Schedule:       "*/5 * * * *",
+		Prompt:         "不应在删除后触发",
+	})
+	if err != nil {
+		t.Fatalf("AddCron delete case: %v", err)
+	}
+	if err := svc.DeleteCron(ctx, swarmID, jobDel.ID); err != nil {
+		t.Fatalf("DeleteCron: %v", err)
+	}
+	svc.fireCronJob(ctx, staleEntry, jobDel, time.UnixMilli(jobDel.NextRunMS+1000))
+
+	// 4. Pause swarm between snapshot and fireCronJob must NOT record run or deliver.
+	jobPause, err := svc.AddCron(ctx, swarmID, AddCronRequest{
+		Name:           "团队暂停竞态",
+		TargetMemberID: mainID,
+		Schedule:       "*/5 * * * *",
+		Prompt:         "不应在团队暂停后触发",
+	})
+	if err != nil {
+		t.Fatalf("AddCron pause case: %v", err)
+	}
+	paused := true
+	if _, err := svc.UpdateSwarm(ctx, swarmID, SwarmPatch{Paused: &paused}); err != nil {
+		t.Fatalf("pause swarm: %v", err)
+	}
+	svc.fireCronJob(ctx, staleEntry, jobPause, time.UnixMilli(jobPause.NextRunMS+1000))
+
+	var afterPause CronJob
+	if err := svc.store.WithInstance(swarmID, func(db *InstanceDB) error {
+		var getErr error
+		afterPause, getErr = db.GetCron(jobPause.ID)
+		return getErr
+	}); err != nil {
+		t.Fatalf("GetCron after pause race: %v", err)
+	}
+	if afterPause.LastRunMS != 0 || afterPause.NextRunMS != jobPause.NextRunMS {
+		t.Fatalf("paused swarm cron was recorded despite pause: %+v", afterPause)
+	}
+
+	// Across all 4 race scenarios: ZERO cron messages created and ZERO terminal deliveries.
+	cronMsgs, err := svc.ListMessages(ctx, swarmID, ListMessagesRequest{Kinds: []MessageKind{MsgCron}})
+	if err != nil || len(cronMsgs) != 0 {
+		t.Fatalf("expected 0 cron messages across all stale fire races, got %+v err=%v", cronMsgs, err)
+	}
+	if len(driver.allSent()) != 0 {
+		t.Fatalf("expected 0 terminal deliveries across all stale fire races, got %d", len(driver.allSent()))
+	}
+}
