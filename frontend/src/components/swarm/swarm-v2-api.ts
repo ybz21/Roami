@@ -317,7 +317,7 @@ export function normalizeSwarmV2Member(value: unknown): SwarmV2Member {
     paused: asBool(raw.paused),
     retired: asBool(raw.retired),
     lastError: asString(raw.lastError ?? raw.last_error),
-    state: asState(raw.state ?? raw.runtimeState ?? raw.runtime_state),
+    state: asState(raw.runtimeState ?? raw.runtime_state ?? raw.state),
     createdMs: asNumber(raw.createdMs ?? raw.created_ms),
     updatedMs: asNumber(raw.updatedMs ?? raw.updated_ms),
   }

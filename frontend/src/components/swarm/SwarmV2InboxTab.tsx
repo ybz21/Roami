@@ -33,14 +33,19 @@ export default function SwarmV2InboxTab({
 }: Props) {
   const { t } = useI18n()
   const [approvingId, setApprovingId] = useState<string | null>(null)
+  const [approveError, setApproveError] = useState('')
 
   const pendingArtifacts = artifacts.filter(artifact => !acceptanceById.get(artifact.id)?.verified)
 
   const handleApprove = async (artifact: SwarmV2Artifact) => {
     if (approvingId) return
     setApprovingId(artifact.id)
+    setApproveError('')
     try {
       await onApproveArtifact(artifact)
+    } catch (cause) {
+      const reason = cause instanceof Error ? cause.message : String(cause)
+      setApproveError(t('swarm.v2.actionFailed', { reason }))
     } finally {
       setApprovingId(null)
     }
@@ -48,6 +53,9 @@ export default function SwarmV2InboxTab({
 
   return (
     <div className="swarm-v2-inbox-tab">
+      {approveError && (
+        <p className="swarm-v2-composer-error" role="alert">{approveError}</p>
+      )}
       <section className="swarm-v2-inbox-section">
         <h3 className="swarm-v2-feed-sec-title">
           {t('swarm.v2.inbox.pendingReview', { count: pendingArtifacts.length })}
