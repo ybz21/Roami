@@ -1317,7 +1317,7 @@ describe('SwarmV2Workspace regression & finalized UI suite', () => {
     fireEvent.click(within(nav).getByRole('button', { name: /^XOps/ }))
     const xopsHost = screen.getByTestId('executor-session-chat')
     expect(xopsHost.getAttribute('data-session-id')).toBe('sess-x-1')
-    expect(xopsHost.getAttribute('data-storage-key')).toBe('roami.swarm.v2.member.view:mem-x')
+    expect(xopsHost.getAttribute('data-storage-key')).toBe('roami.swarm.v2.member.view:/api/v2/swarms/sw-a7k9m2p4/members/mem-x')
     expect(screen.queryByPlaceholderText('swarm.v2.member.directPlaceholder name=XOps')).toBeNull()
 
     fireEvent.click(within(nav).getByRole('button', { name: /^Analyst/ }))
@@ -1686,7 +1686,7 @@ describe('SwarmV2Workspace regression & finalized UI suite', () => {
     const host = screen.getByTestId('executor-session-chat')
     expect(host.getAttribute('data-session-id')).toBe('sess-x-1')
     expect(host.getAttribute('data-terminal-only')).toBe('false')
-    expect(host.getAttribute('data-storage-key')).toBe('roami.swarm.v2.member.view:mem-x')
+    expect(host.getAttribute('data-storage-key')).toBe('roami.swarm.v2.member.view:/api/v2/swarms/sw-a7k9m2p4/members/mem-x')
     expect(host.getAttribute('data-has-actions-container')).toBe('true')
     expect(host.getAttribute('data-actions-suppressed')).toBe('false')
 

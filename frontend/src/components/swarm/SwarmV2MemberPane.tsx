@@ -10,6 +10,7 @@ import { useI18n } from '../../i18n'
 import { useLayout } from '../../layout'
 import BackButton from '../BackButton'
 import ExecutorSessionChat from '../chat/ExecutorSessionChat'
+import { nodeApi } from '../cluster/node-url'
 import type {
   SwarmV2Member,
   SwarmV2Message,
@@ -18,6 +19,7 @@ import type {
 import { formatMemberRuntimeLabel, formatPendingSwitchTarget } from './swarm-v2-models'
 
 type Props = {
+  swarmId: string
   teamPaused: boolean
   pauseBusy?: boolean
   onResumeTeam: () => Promise<void> | void
@@ -31,6 +33,7 @@ type Props = {
 }
 
 export default function SwarmV2MemberPane({
+  swarmId,
   teamPaused,
   pauseBusy = false,
   onResumeTeam,
@@ -177,7 +180,7 @@ export default function SwarmV2MemberPane({
             key={`${member.id}:${member.sessionId}:${member.executor}`}
             sessionId={member.sessionId}
             executor={member.executor}
-            storageKey={`roami.swarm.v2.member.view:${member.id}`}
+            storageKey={`roami.swarm.v2.member.view:${nodeApi(`/v2/swarms/${encodeURIComponent(swarmId)}/members/${encodeURIComponent(member.id)}`)}`}
             actionsContainer={actionsContainer}
             onSend={handleSend}
           />

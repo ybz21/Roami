@@ -678,6 +678,7 @@ export default function SwarmV2Workspace({
             {selectedMember ? (
               <SwarmV2MemberPane
                 key={selectedMember.id}
+                swarmId={swarmId}
                 teamPaused={summary.paused}
                 pauseBusy={pauseBusy}
                 onResumeTeam={handleTogglePause}
