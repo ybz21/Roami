@@ -19,9 +19,17 @@ var (
 type RuntimeState string
 
 const (
-	StateOffline RuntimeState = "offline"
-	StateIdle    RuntimeState = "idle"
-	StateWorking RuntimeState = "working"
+	StateOffline   RuntimeState = "offline"
+	StateIdle      RuntimeState = "idle"
+	StateWorking   RuntimeState = "working"
+	StateSwitching RuntimeState = "switching"
+)
+
+type SwitchMode string
+
+const (
+	SwitchModeImmediate SwitchMode = "immediate"
+	SwitchModeAfterTurn SwitchMode = "after_turn"
 )
 
 type MemberRole string
@@ -85,19 +93,22 @@ type SwarmPatch struct {
 
 // Member represents a durable Swarm teammate decoupled from its underlying terminal session.
 type Member struct {
-	ID             string     `json:"id"`
-	Name           string     `json:"name"`
-	Role           MemberRole `json:"role"`
-	Mission        string     `json:"mission"`
-	MissionVersion int        `json:"missionVersion"`
-	Executor       string     `json:"executor"`
-	Model          string     `json:"model,omitempty"`
-	SessionID      string     `json:"sessionId,omitempty"`
-	Paused         bool       `json:"paused"`
-	Retired        bool       `json:"retired"`
-	LastError      string     `json:"lastError,omitempty"`
-	CreatedMS      int64      `json:"createdMs"`
-	UpdatedMS      int64      `json:"updatedMs"`
+	ID                string     `json:"id"`
+	Name              string     `json:"name"`
+	Role              MemberRole `json:"role"`
+	Mission           string     `json:"mission"`
+	MissionVersion    int        `json:"missionVersion"`
+	Executor          string     `json:"executor"`
+	Model             string     `json:"model,omitempty"`
+	SessionID         string     `json:"sessionId,omitempty"`
+	Paused            bool       `json:"paused"`
+	Retired           bool       `json:"retired"`
+	LastError         string     `json:"lastError,omitempty"`
+	PendingExecutor   string     `json:"pendingExecutor,omitempty"`
+	PendingModel      string     `json:"pendingModel,omitempty"`
+	PendingSwitchMode string     `json:"pendingSwitchMode,omitempty"`
+	CreatedMS         int64      `json:"createdMs"`
+	UpdatedMS         int64      `json:"updatedMs"`
 }
 
 // MemberView pairs durable member identity with live runtime state.
@@ -106,6 +117,7 @@ type MemberView struct {
 	RuntimeState   RuntimeState `json:"runtimeState"`
 	LastActivityMS int64        `json:"lastActivityMs,omitempty"`
 	UnreadCount    int          `json:"unreadCount"`
+	SwitchStep     int          `json:"switchStep,omitempty"`
 }
 
 // Task is a lightweight tracked work item on the Swarm task board.
@@ -129,6 +141,8 @@ type Message struct {
 	AuthorKind        AuthorKind  `json:"authorKind"`
 	AuthorMemberID    string      `json:"authorMemberId,omitempty"`
 	AuthorName        string      `json:"authorName"`
+	AuthorExecutor    string      `json:"authorExecutor,omitempty"`
+	AuthorModel       string      `json:"authorModel,omitempty"`
 	RecipientMemberID string      `json:"recipientMemberId,omitempty"`
 	Body              string      `json:"body"`
 	Mentions          []string    `json:"mentions,omitempty"`

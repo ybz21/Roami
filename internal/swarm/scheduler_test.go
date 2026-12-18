@@ -591,3 +591,82 @@ func TestServeBackgroundLoopFlushesAndExitsCleanly(t *testing.T) {
 		t.Fatal("Serve did not exit promptly after context cancellation")
 	}
 }
+
+func TestDeferredSwitchExecutesOnOfflineAndPausedSwarmSkipsPeriodicCrons(t *testing.T) {
+	ctx := context.Background()
+	svc, driver, clock, projectDir := openTestServiceEnv(t, nil)
+
+	snap, err := svc.CreateSwarm(ctx, CreateSwarmRequest{
+		Name:       "延迟切换与暂停闹钟",
+		ProjectDir: projectDir,
+		Members: []AddMemberRequest{
+			{Name: "Main", Role: RoleMain, Executor: "claude", Model: "claude-sonnet-4", StartNow: true},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateSwarm: %v", err)
+	}
+	swarmID := snap.Swarm.ID
+	mainM := snap.Members[0]
+
+	// Queue after_turn switch while working, then simulate session exiting to offline.
+	driver.setState(mainM.SessionID, StateWorking, clock.Now())
+	codexExec := "codex"
+	codexModel := "gpt-5.4"
+	if _, err := svc.UpdateMember(ctx, swarmID, mainM.ID, UpdateMemberRequest{
+		Executor:   &codexExec,
+		Model:      &codexModel,
+		SwitchMode: SwitchModeAfterTurn,
+	}); err != nil {
+		t.Fatalf("UpdateMember after_turn: %v", err)
+	}
+
+	driver.setState(mainM.SessionID, StateOffline, clock.Now())
+	svc.FlushInboxesOnce(ctx)
+
+	switched, err := svc.GetMember(ctx, swarmID, mainM.ID)
+	if err != nil {
+		t.Fatalf("GetMember: %v", err)
+	}
+	if switched.Executor != "codex" || switched.Model != "gpt-5.4" ||
+		switched.PendingExecutor != "" || switched.SessionID == "" || switched.SessionID == mainM.SessionID {
+		t.Fatalf("expected deferred switch to complete when offline, got %+v", switched)
+	}
+
+	// Add a periodic cron, pause the Swarm, advance past nextRunMS -> MUST NOT fire.
+	job, err := svc.AddCron(ctx, swarmID, AddCronRequest{
+		Name:           "巡检",
+		TargetMemberID: mainM.ID,
+		Schedule:       "*/5 * * * *",
+		Prompt:         "执行巡检",
+	})
+	if err != nil {
+		t.Fatalf("AddCron: %v", err)
+	}
+	paused := true
+	if _, err := svc.UpdateSwarm(ctx, swarmID, SwarmPatch{Paused: &paused}); err != nil {
+		t.Fatalf("pause swarm: %v", err)
+	}
+	clock.Advance(time.UnixMilli(job.NextRunMS + 1000).Sub(clock.Now()))
+	svc.RunDueCronsOnce(ctx)
+
+	cronsAfterPause, err := svc.ListCrons(ctx, swarmID, false)
+	if err != nil || len(cronsAfterPause) != 1 || cronsAfterPause[0].LastRunMS != 0 {
+		t.Fatalf("paused swarm must not execute periodic cron: %+v err=%v", cronsAfterPause, err)
+	}
+	cronMsgs, err := svc.ListMessages(ctx, swarmID, ListMessagesRequest{Kinds: []MessageKind{MsgCron}})
+	if err != nil || len(cronMsgs) != 0 {
+		t.Fatalf("expected 0 cron messages while paused, got %+v err=%v", cronMsgs, err)
+	}
+
+	// Unpause -> now the due periodic cron fires cleanly.
+	unpaused := false
+	if _, err := svc.UpdateSwarm(ctx, swarmID, SwarmPatch{Paused: &unpaused}); err != nil {
+		t.Fatalf("unpause swarm: %v", err)
+	}
+	svc.RunDueCronsOnce(ctx)
+	cronMsgs, err = svc.ListMessages(ctx, swarmID, ListMessagesRequest{Kinds: []MessageKind{MsgCron}})
+	if err != nil || len(cronMsgs) != 1 {
+		t.Fatalf("expected 1 cron message after unpause, got %+v err=%v", cronMsgs, err)
+	}
+}

@@ -69,11 +69,81 @@ func (s *Service) FlushInboxesOnce(ctx context.Context) {
 			if ctx.Err() != nil {
 				return
 			}
-			if m.Paused || m.Retired || strings.TrimSpace(m.SessionID) == "" {
+			if m.Paused || m.Retired {
+				continue
+			}
+			if strings.TrimSpace(m.PendingSwitchMode) != "" {
+				s.tryExecutePendingSwitch(ctx, entry, m.ID)
+			} else if strings.TrimSpace(m.SessionID) == "" {
 				continue
 			}
 			s.flushMemberInbox(ctx, entry.ID, m.ID)
 		}
+	}
+}
+
+func (s *Service) tryExecutePendingSwitch(ctx context.Context, entry SwarmEntry, memberID string) {
+	mu := s.memberLock(entry.ID, memberID)
+	mu.Lock()
+	defer mu.Unlock()
+
+	var member Member
+	err := s.store.WithInstance(entry.ID, func(db *InstanceDB) error {
+		var getErr error
+		member, getErr = db.GetMember(memberID)
+		return getErr
+	})
+	if err != nil || member.Paused || member.Retired || strings.TrimSpace(member.PendingSwitchMode) == "" {
+		return
+	}
+	obs := s.observeMember(ctx, member)
+	if obs.State == StateWorking {
+		return
+	}
+	s.executePendingSwitchLocked(ctx, entry, member)
+}
+
+func (s *Service) executePendingSwitchLocked(ctx context.Context, entry SwarmEntry, cur Member) {
+	targetExec := strings.ToLower(strings.TrimSpace(cur.PendingExecutor))
+	if targetExec == "" {
+		targetExec = cur.Executor
+	}
+	targetModel := strings.TrimSpace(cur.PendingModel)
+	empty := ""
+	if !SupportedExecutor(targetExec) {
+		log.Printf("swarm %s: invalid pending executor %q for member %s, clearing pending switch", entry.ID, targetExec, cur.ID)
+		_ = s.store.WithInstance(entry.ID, func(db *InstanceDB) error {
+			_, updErr := db.UpdateMember(cur.ID, MemberPatch{
+				PendingExecutor:   &empty,
+				PendingModel:      &empty,
+				PendingSwitchMode: &empty,
+			})
+			return updErr
+		})
+		return
+	}
+
+	var updated Member
+	err := s.store.WithInstance(entry.ID, func(db *InstanceDB) error {
+		var updErr error
+		updated, updErr = db.UpdateMember(cur.ID, MemberPatch{
+			Executor:          &targetExec,
+			Model:             &targetModel,
+			LastError:         &empty,
+			PendingExecutor:   &empty,
+			PendingModel:      &empty,
+			PendingSwitchMode: &empty,
+		})
+		return updErr
+	})
+	if err != nil {
+		log.Printf("swarm %s: apply pending switch for %s failed: %v", entry.ID, cur.ID, err)
+		return
+	}
+
+	announceChange := updated.Executor != cur.Executor || updated.Model != cur.Model
+	if _, switchErr := s.executeMemberSwitchLocked(ctx, entry, cur, updated, true, announceChange); switchErr != nil {
+		log.Printf("swarm %s: deferred switch for %s failed: %v", entry.ID, cur.Name, switchErr)
 	}
 }
 
@@ -323,6 +393,12 @@ func (s *Service) evaluateMemberTickOrRevive(ctx context.Context, entry SwarmEnt
 		if obs.State == "" {
 			obs.State = StateOffline
 		}
+	}
+
+	if strings.TrimSpace(member.PendingSwitchMode) != "" && obs.State != StateWorking {
+		s.executePendingSwitchLocked(ctx, entry, member)
+		mu.Unlock()
+		return
 	}
 
 	switch obs.State {

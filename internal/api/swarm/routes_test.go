@@ -786,3 +786,296 @@ func TestMountLocalUnixSocketAndMemberRestrictions(t *testing.T) {
 		http.MethodGet, "http://unix/api/v2/swarms/"+snapA.Swarm.ID, "",
 		map[string]string{HeaderMemberID: aliceID})
 }
+
+func TestMessagesKindAuditQueryAndExecutorSnapshotHTTP(t *testing.T) {
+	svc, _, projectDir := newTestService(t)
+	r := newTestRouter(svc, Options{})
+
+	w := doJSON(t, r, http.MethodPost, "/api/v2/swarms", map[string]any{
+		"name":       "Audit Team",
+		"projectDir": projectDir,
+		"members": []map[string]any{
+			{"name": "Main", "role": "main", "executor": "claude", "model": "claude-sonnet-4", "startNow": true},
+			{"name": "Writer", "executor": "mcode", "model": "MiniMax-M2.5", "startNow": true},
+		},
+	}, nil)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create swarm: status=%d body=%s", w.Code, w.Body.String())
+	}
+	var snapResp struct {
+		Data swarm.SwarmSnapshot `json:"data"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &snapResp)
+	swarmID := snapResp.Data.Swarm.ID
+	var mainID, writerID string
+	for _, m := range snapResp.Data.Members {
+		if m.Name == "Main" {
+			mainID = m.ID
+		} else if m.Name == "Writer" {
+			writerID = m.ID
+		}
+	}
+
+	// Send group message and direct messages from Main & Writer.
+	w = doJSON(t, r, http.MethodPost, "/api/v2/swarms/"+swarmID+"/messages", map[string]any{
+		"authorMemberId": mainID,
+		"body":           "Group update from claude",
+	}, nil)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("send group msg: %d %s", w.Code, w.Body.String())
+	}
+	var msg1Resp struct {
+		Data swarm.Message `json:"data"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &msg1Resp)
+	if msg1Resp.Data.AuthorExecutor != "claude" || msg1Resp.Data.AuthorModel != "claude-sonnet-4" {
+		t.Fatalf("expected claude snapshot on group msg, got %+v", msg1Resp.Data)
+	}
+
+	w = doJSON(t, r, http.MethodPost, "/api/v2/swarms/"+swarmID+"/messages", map[string]any{
+		"authorMemberId":    mainID,
+		"recipientMemberId": writerID,
+		"body":              "DM 1 Main->Writer",
+	}, nil)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("send dm1: %d %s", w.Code, w.Body.String())
+	}
+	var dm1Resp struct {
+		Data swarm.Message `json:"data"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &dm1Resp)
+
+	w = doJSON(t, r, http.MethodPost, "/api/v2/swarms/"+swarmID+"/messages", map[string]any{
+		"authorMemberId":    writerID,
+		"recipientMemberId": mainID,
+		"body":              "DM 2 Writer->Main",
+	}, nil)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("send dm2: %d %s", w.Code, w.Body.String())
+	}
+
+	// Switch Main to codex/gpt-5.4, then send a 3rd DM.
+	w = doJSON(t, r, http.MethodPatch, "/api/v2/swarms/"+swarmID+"/members/"+mainID, map[string]any{
+		"executor": "codex",
+		"model":    "gpt-5.4",
+	}, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("switch Main: %d %s", w.Code, w.Body.String())
+	}
+
+	w = doJSON(t, r, http.MethodPost, "/api/v2/swarms/"+swarmID+"/messages", map[string]any{
+		"authorMemberId":    mainID,
+		"recipientMemberId": writerID,
+		"body":              "DM 3 Main(codex)->Writer",
+	}, nil)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("send dm3: %d %s", w.Code, w.Body.String())
+	}
+
+	// Global kind=direct returns all 3 DMs across both members in ascending ID order with preserved snapshots.
+	w = doJSON(t, r, http.MethodGet, "/api/v2/swarms/"+swarmID+"/messages?kind=direct", nil, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("list kind=direct: %d %s", w.Code, w.Body.String())
+	}
+	var pageResp struct {
+		Data struct {
+			Messages []swarm.Message `json:"messages"`
+			HasMore  bool            `json:"hasMore"`
+		} `json:"data"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &pageResp)
+	if len(pageResp.Data.Messages) != 3 || pageResp.Data.HasMore {
+		t.Fatalf("expected 3 direct messages, hasMore=false, got %+v", pageResp.Data)
+	}
+	if pageResp.Data.Messages[0].AuthorExecutor != "claude" || pageResp.Data.Messages[0].AuthorModel != "claude-sonnet-4" {
+		t.Fatalf("dm1 historical snapshot lost: %+v", pageResp.Data.Messages[0])
+	}
+	if pageResp.Data.Messages[1].AuthorExecutor != "mcode" || pageResp.Data.Messages[1].AuthorModel != "MiniMax-M2.5" {
+		t.Fatalf("dm2 snapshot mismatch: %+v", pageResp.Data.Messages[1])
+	}
+	if pageResp.Data.Messages[2].AuthorExecutor != "codex" || pageResp.Data.Messages[2].AuthorModel != "gpt-5.4" {
+		t.Fatalf("dm3 snapshot mismatch: %+v", pageResp.Data.Messages[2])
+	}
+
+	// Pagination with kind=direct,system&limit=2&after=<dm1.ID>
+	w = doJSON(t, r, http.MethodGet, fmt.Sprintf("/api/v2/swarms/%s/messages?kind=direct,system&after=%d&limit=2", swarmID, dm1Resp.Data.ID), nil, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("list paginated audit: %d %s", w.Code, w.Body.String())
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &pageResp)
+	if len(pageResp.Data.Messages) != 2 || !pageResp.Data.HasMore {
+		t.Fatalf("expected 2 messages with hasMore=true, got %+v", pageResp.Data)
+	}
+
+	// Invalid kind -> 400 SWARM_INVALID_INPUT.
+	for _, bad := range []string{"bogus", "direct,nope", ","} {
+		w = doJSON(t, r, http.MethodGet, "/api/v2/swarms/"+swarmID+"/messages?kind="+bad, nil, nil)
+		if w.Code != http.StatusBadRequest || decodeError(t, w).Error.Code != "SWARM_INVALID_INPUT" {
+			t.Fatalf("kind=%q: expected 400 SWARM_INVALID_INPUT, got %d %s", bad, w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestMemberSwitchModeAndCronPatchHTTPWithSSE(t *testing.T) {
+	svc, drv, projectDir := newTestService(t)
+	r := newTestRouter(svc, Options{HeartbeatInterval: time.Second})
+	ts := httptest.NewServer(r)
+	defer ts.Close()
+
+	snap, err := svc.CreateSwarm(context.Background(), swarm.CreateSwarmRequest{
+		Name:       "Switch & Cron SSE Team",
+		ProjectDir: projectDir,
+		Members: []swarm.AddMemberRequest{
+			{Name: "Main", Role: swarm.RoleMain, Executor: "claude", Model: "claude-sonnet-4", StartNow: true},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateSwarm: %v", err)
+	}
+	swarmID := snap.Swarm.ID
+	mainM := snap.Members[0]
+
+	// Open SSE stream before mutations.
+	sseCtx, sseCancel := context.WithCancel(context.Background())
+	defer sseCancel()
+	sseReq, _ := http.NewRequestWithContext(sseCtx, http.MethodGet, ts.URL+"/api/v2/swarms/"+swarmID+"/events", nil)
+	sseResp, err := http.DefaultClient.Do(sseReq)
+	if err != nil {
+		t.Fatalf("open sse: %v", err)
+	}
+	defer sseResp.Body.Close()
+
+	reader := bufio.NewReader(sseResp.Body)
+	if _, err := reader.ReadString('\n'); err != nil {
+		t.Fatalf("read sse connected: %v", err)
+	}
+	_, _ = reader.ReadString('\n')
+
+	eventsCh := make(chan swarm.Event, 32)
+	go func() {
+		for {
+			line, readErr := reader.ReadString('\n')
+			if readErr != nil {
+				close(eventsCh)
+				return
+			}
+			if strings.HasPrefix(line, "data: ") {
+				var ev swarm.Event
+				if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &ev); err == nil {
+					eventsCh <- ev
+				}
+			}
+		}
+	}()
+
+	// 1. Invalid switchMode returns 400 SWARM_INVALID_INPUT.
+	w := doJSON(t, r, http.MethodPatch, "/api/v2/swarms/"+swarmID+"/members/"+mainM.ID, map[string]any{
+		"executor":   "codex",
+		"switchMode": "invalid_mode",
+	}, nil)
+	if w.Code != http.StatusBadRequest || decodeError(t, w).Error.Code != "SWARM_INVALID_INPUT" {
+		t.Fatalf("expected 400 SWARM_INVALID_INPUT, got %d %s", w.Code, w.Body.String())
+	}
+
+	// 2. Mark Main working and queue after_turn switch.
+	drv.mu.Lock()
+	drv.sessions[mainM.SessionID] = swarm.StateWorking
+	drv.mu.Unlock()
+
+	w = doJSON(t, r, http.MethodPatch, "/api/v2/swarms/"+swarmID+"/members/"+mainM.ID, map[string]any{
+		"executor":   "codex",
+		"model":      "gpt-5.4",
+		"switchMode": "after_turn",
+	}, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("patch member after_turn: %d %s", w.Code, w.Body.String())
+	}
+	var memberResp struct {
+		Data swarm.MemberView `json:"data"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &memberResp)
+	if memberResp.Data.RuntimeState != swarm.StateWorking ||
+		memberResp.Data.PendingExecutor != "codex" || memberResp.Data.PendingModel != "gpt-5.4" {
+		t.Fatalf("unexpected after_turn response: %+v", memberResp.Data)
+	}
+
+	// Transition to idle and flush -> executes 4-step handoff & emits system message.
+	drv.mu.Lock()
+	drv.sessions[mainM.SessionID] = swarm.StateIdle
+	drv.mu.Unlock()
+	svc.FlushInboxesOnce(context.Background())
+
+	// 3. Create cron and PATCH it (toggle enabled + update schedule/prompt) -> verify cron.updated SSE.
+	w = doJSON(t, r, http.MethodPost, "/api/v2/swarms/"+swarmID+"/crons", map[string]any{
+		"name":           "Standup",
+		"targetMemberId": mainM.ID,
+		"schedule":       "0 9 * * *",
+		"prompt":         "Run standup",
+	}, nil)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("add cron: %d %s", w.Code, w.Body.String())
+	}
+	var cronResp struct {
+		Data swarm.CronJob `json:"data"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &cronResp)
+	cronID := cronResp.Data.ID
+
+	w = doJSON(t, r, http.MethodPatch, "/api/v2/swarms/"+swarmID+"/crons/"+cronID, map[string]any{
+		"enabled":  false,
+		"name":     "Paused Standup",
+		"schedule": "30 9 * * *",
+		"prompt":   "Updated standup",
+	}, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("patch cron: %d %s", w.Code, w.Body.String())
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &cronResp)
+	if cronResp.Data.Enabled || cronResp.Data.Name != "Paused Standup" ||
+		cronResp.Data.Schedule != "30 9 * * *" || cronResp.Data.Prompt != "Updated standup" {
+		t.Fatalf("unexpected patched cron: %+v", cronResp.Data)
+	}
+
+	// Invalid schedule -> 400 SWARM_INVALID_INPUT, missing cron -> 404 CRON_NOT_FOUND.
+	w = doJSON(t, r, http.MethodPatch, "/api/v2/swarms/"+swarmID+"/crons/"+cronID, map[string]any{
+		"schedule": "not a cron",
+	}, nil)
+	if w.Code != http.StatusBadRequest || decodeError(t, w).Error.Code != "SWARM_INVALID_INPUT" {
+		t.Fatalf("expected 400 SWARM_INVALID_INPUT for bad cron, got %d %s", w.Code, w.Body.String())
+	}
+	w = doJSON(t, r, http.MethodPatch, "/api/v2/swarms/"+swarmID+"/crons/crn-missing", map[string]any{
+		"enabled": true,
+	}, nil)
+	if w.Code != http.StatusNotFound || decodeError(t, w).Error.Code != "CRON_NOT_FOUND" {
+		t.Fatalf("expected 404 CRON_NOT_FOUND, got %d %s", w.Code, w.Body.String())
+	}
+
+	// Verify SSE frames received: switching step, system message.created, cron.updated.
+	var sawSwitching, sawSysMsg, sawCronUpdated bool
+	deadline := time.After(3 * time.Second)
+	for !(sawSwitching && sawSysMsg && sawCronUpdated) {
+		select {
+		case ev, ok := <-eventsCh:
+			if !ok {
+				t.Fatalf("sse closed early: switching=%v sysMsg=%v cronUpdated=%v", sawSwitching, sawSysMsg, sawCronUpdated)
+			}
+			rawPayload, _ := json.Marshal(ev.Payload)
+			switch ev.Type {
+			case swarm.EventMemberUpdated:
+				if strings.Contains(string(rawPayload), `"runtimeState":"switching"`) {
+					sawSwitching = true
+				}
+			case swarm.EventMessageCreated:
+				if strings.Contains(string(rawPayload), `"kind":"system"`) && strings.Contains(string(rawPayload), "codex") {
+					sawSysMsg = true
+				}
+			case swarm.EventCronUpdated:
+				if strings.Contains(string(rawPayload), `"id":"`+cronID+`"`) && strings.Contains(string(rawPayload), `"enabled":false`) {
+					sawCronUpdated = true
+				}
+			}
+		case <-deadline:
+			t.Fatalf("timed out waiting for SSE frames: switching=%v sysMsg=%v cronUpdated=%v", sawSwitching, sawSysMsg, sawCronUpdated)
+		}
+	}
+}

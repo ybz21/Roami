@@ -24,8 +24,9 @@ const (
 	// HeaderSwarmID optionally pins the caller's Swarm ID for cross-Swarm isolation checks.
 	HeaderSwarmID = "X-Roami-Swarm-Id"
 
-	defaultPageLimit = 50
-	maxPageLimit     = 500
+	defaultPageLimit        = 50
+	defaultMessagePageLimit = 100
+	maxPageLimit            = 500
 )
 
 // StreamTracker coordinates race-free SSE stream admission and shutdown draining.
@@ -206,6 +207,7 @@ func (h *handler) mount(g *gin.RouterGroup, localMode bool) {
 
 	g.GET("/:id/crons", h.listCrons)
 	g.POST("/:id/crons", h.addCron)
+	g.PATCH("/:id/crons/:cid", h.updateCron)
 	g.DELETE("/:id/crons/:cid", h.deleteCron)
 
 	g.GET("/:id/events", h.streamEvents)
@@ -419,7 +421,12 @@ func (h *handler) listMessages(c *gin.Context) {
 		writeServiceError(c, err)
 		return
 	}
-	limit, err := parseOptionalLimit(c.Query("limit"), defaultPageLimit)
+	limit, err := parseOptionalLimit(c.Query("limit"), defaultMessagePageLimit)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	kinds, err := parseMessageKinds(c.Query("kind"))
 	if err != nil {
 		writeServiceError(c, err)
 		return
@@ -430,6 +437,7 @@ func (h *handler) listMessages(c *gin.Context) {
 	// Request limit+1 rows to compute hasMore accurately without a separate count query.
 	msgs, err := h.svc.ListMessages(c.Request.Context(), swarmID, swarm.ListMessagesRequest{
 		RecipientMemberID: recipient,
+		Kinds:             kinds,
 		AfterID:           afterID,
 		BeforeID:          beforeID,
 		Limit:             limit + 1,
@@ -572,6 +580,19 @@ func (h *handler) addCron(c *gin.Context) {
 	writeData(c, http.StatusCreated, job)
 }
 
+func (h *handler) updateCron(c *gin.Context) {
+	var req swarm.UpdateCronRequest
+	if !decodeJSON(c, &req) {
+		return
+	}
+	job, err := h.svc.UpdateCron(c.Request.Context(), c.Param("id"), c.Param("cid"), req)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	writeData(c, http.StatusOK, job)
+}
+
 func (h *handler) deleteCron(c *gin.Context) {
 	cid := c.Param("cid")
 	if err := h.svc.DeleteCron(c.Request.Context(), c.Param("id"), cid); err != nil {
@@ -631,6 +652,34 @@ func parseOptionalLimit(raw string, defaultVal int) (int, error) {
 		val = maxPageLimit
 	}
 	return val, nil
+}
+
+func parseMessageKinds(raw string) ([]swarm.MessageKind, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, nil
+	}
+	parts := strings.Split(raw, ",")
+	seen := make(map[swarm.MessageKind]struct{}, len(parts))
+	out := make([]swarm.MessageKind, 0, len(parts))
+	for _, p := range parts {
+		k := swarm.MessageKind(strings.ToLower(strings.TrimSpace(p)))
+		switch k {
+		case "":
+			continue
+		case swarm.MsgGroup, swarm.MsgDirect, swarm.MsgSystem, swarm.MsgTick, swarm.MsgCron:
+			if _, ok := seen[k]; !ok {
+				seen[k] = struct{}{}
+				out = append(out, k)
+			}
+		default:
+			return nil, swarm.ErrInvalid
+		}
+	}
+	if len(out) == 0 {
+		return nil, swarm.ErrInvalid
+	}
+	return out, nil
 }
 
 func parseTaskStatuses(raw string) ([]swarm.TaskStatus, error) {
