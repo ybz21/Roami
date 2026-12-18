@@ -20,18 +20,21 @@ import {
   sendSwarmV2Message,
   subscribeSwarmV2Events,
   updateSwarmV2,
+  updateSwarmV2Cron,
   updateSwarmV2Member,
   updateSwarmV2Task,
   type AddSwarmV2MemberRequest,
   type CreateSwarmV2CronRequest,
   type CreateSwarmV2TaskRequest,
   type SendSwarmV2MessageRequest,
+  type SwarmV2Cron,
   type SwarmV2Event,
   type SwarmV2Member,
   type SwarmV2Message,
   type SwarmV2SessionAction,
   type SwarmV2Snapshot,
   type SwarmV2Task,
+  type UpdateSwarmV2CronRequest,
   type UpdateSwarmV2MemberRequest,
   type UpdateSwarmV2Request,
   type UpdateSwarmV2TaskRequest,
@@ -190,6 +193,9 @@ export function applySwarmV2Event(current: SwarmV2Snapshot, event: SwarmV2Event)
 type SwarmV2StoreState = {
   scope: string
   data: SwarmV2Snapshot | null
+  auditMessages: SwarmV2Message[]
+  auditLoaded: boolean
+  auditLoading: boolean
   loading: boolean
   error: string | null
   missing: boolean
@@ -202,6 +208,9 @@ function emptyState(scope: string): SwarmV2StoreState {
   return {
     scope,
     data: null,
+    auditMessages: [],
+    auditLoaded: false,
+    auditLoading: false,
     loading: true,
     error: null,
     missing: false,
@@ -213,6 +222,9 @@ function emptyState(scope: string): SwarmV2StoreState {
 
 export type UseSwarmV2Result = {
   data: SwarmV2Snapshot | null
+  auditMessages: SwarmV2Message[]
+  auditLoaded: boolean
+  auditLoading: boolean
   loading: boolean
   error: string | null
   missing: boolean
@@ -221,6 +233,8 @@ export type UseSwarmV2Result = {
   hasMoreMessages: boolean
   refresh: () => Promise<void>
   loadEarlierMessages: (recipientMemberId?: string) => Promise<void>
+  loadDirectMessages: (memberId: string) => Promise<void>
+  loadAuditMessages: () => Promise<SwarmV2Message[]>
   toggleTeamPause: (paused?: boolean) => Promise<void>
   updateSwarm: (patch: UpdateSwarmV2Request) => Promise<void>
   addMember: (req: AddSwarmV2MemberRequest) => Promise<SwarmV2Member>
@@ -231,6 +245,7 @@ export type UseSwarmV2Result = {
   updateTask: (taskId: string, patch: UpdateSwarmV2TaskRequest) => Promise<SwarmV2Task>
   sendMessage: (req: SendSwarmV2MessageRequest) => Promise<SwarmV2Message>
   createCron: (req: CreateSwarmV2CronRequest) => Promise<void>
+  updateCron: (cronId: string, patch: UpdateSwarmV2CronRequest) => Promise<SwarmV2Cron>
   deleteCron: (cronId: string) => Promise<void>
 }
 
@@ -354,11 +369,18 @@ export function useSwarmV2(swarmId: string, options?: { enabled?: boolean }): Us
           patchState(prev => {
             if (!prev.data) return prev
             const updated = applySwarmV2Event(prev.data, event)
-            if (updated === prev.data) {
+            let nextAudit = prev.auditMessages
+            if (event.type === 'message.created') {
+              const incoming = normalizeSwarmV2Message(extractEntity(event.payload || {}, 'message'))
+              if (incoming.id && (incoming.kind === 'direct' || incoming.kind === 'tick' || incoming.kind === 'cron')) {
+                nextAudit = upsertById(prev.auditMessages, incoming, (a, b) => a.id - b.id)
+              }
+            }
+            if (updated === prev.data && nextAudit === prev.auditMessages) {
               return prev.connected && !prev.reconnecting ? prev : { ...prev, connected: true, reconnecting: false }
             }
             dataRef.current = updated
-            return { ...prev, data: updated, connected: true, reconnecting: false, error: null }
+            return { ...prev, data: updated, auditMessages: nextAudit, connected: true, reconnecting: false, error: null }
           })
         }
         if (isAlive()) {
@@ -425,6 +447,50 @@ export function useSwarmV2(swarmId: string, options?: { enabled?: boolean }): Us
         hasMoreMessages: page.hasMore ?? page.messages.length >= INITIAL_MESSAGE_LIMIT,
       }
     })
+  }, [swarmId, patchState])
+
+  const loadDirectMessages = useCallback(async (memberId: string) => {
+    if (!swarmId || !memberId) return
+    try {
+      const page = await listSwarmV2Messages(swarmId, {
+        recipient: memberId,
+        limit: INITIAL_MESSAGE_LIMIT,
+      })
+      patchState(prev => {
+        if (!prev.data) return prev
+        const messages = mergeMessages(prev.data.messages, page.messages)
+        if (messages === prev.data.messages) return prev
+        const next = { ...prev.data, messages, messagesLoaded: true }
+        dataRef.current = next
+        return { ...prev, data: next }
+      })
+    } catch {
+      // Direct thread fetch failure falls back to messages already in memory.
+    }
+  }, [swarmId, patchState])
+
+  const loadAuditMessages = useCallback(async (): Promise<SwarmV2Message[]> => {
+    if (!swarmId) return []
+    patchState(prev => (prev.auditLoading ? prev : { ...prev, auditLoading: true }))
+    try {
+      const page = await listSwarmV2Messages(swarmId, {
+        kind: 'direct,tick,cron',
+        limit: 100,
+      })
+      patchState(prev => {
+        const merged = mergeMessages(prev.auditMessages, page.messages)
+        return {
+          ...prev,
+          auditMessages: merged,
+          auditLoaded: true,
+          auditLoading: false,
+        }
+      })
+      return page.messages
+    } catch {
+      patchState(prev => ({ ...prev, auditLoaded: true, auditLoading: false }))
+      return []
+    }
   }, [swarmId, patchState])
 
   const updateSwarmAction = useCallback(async (patch: UpdateSwarmV2Request) => {
@@ -537,6 +603,17 @@ export function useSwarmV2(swarmId: string, options?: { enabled?: boolean }): Us
     })
   }, [swarmId, patchState])
 
+  const updateCron = useCallback(async (cronId: string, patch: UpdateSwarmV2CronRequest) => {
+    const updated = await updateSwarmV2Cron(swarmId, cronId, patch)
+    patchState(prev => {
+      if (!prev.data) return prev
+      const next = { ...prev.data, crons: upsertById(prev.data.crons, updated) }
+      dataRef.current = next
+      return { ...prev, data: next }
+    })
+    return updated
+  }, [swarmId, patchState])
+
   const deleteCron = useCallback(async (cronId: string) => {
     await deleteSwarmV2Cron(swarmId, cronId)
     patchState(prev => {
@@ -549,6 +626,9 @@ export function useSwarmV2(swarmId: string, options?: { enabled?: boolean }): Us
 
   return useMemo<UseSwarmV2Result>(() => ({
     data: current.data,
+    auditMessages: current.auditMessages,
+    auditLoaded: current.auditLoaded,
+    auditLoading: current.auditLoading,
     loading: current.loading,
     error: current.error,
     missing: current.missing,
@@ -557,6 +637,8 @@ export function useSwarmV2(swarmId: string, options?: { enabled?: boolean }): Us
     hasMoreMessages: current.hasMoreMessages,
     refresh,
     loadEarlierMessages,
+    loadDirectMessages,
+    loadAuditMessages,
     toggleTeamPause,
     updateSwarm: updateSwarmAction,
     addMember,
@@ -567,9 +649,13 @@ export function useSwarmV2(swarmId: string, options?: { enabled?: boolean }): Us
     updateTask,
     sendMessage,
     createCron,
+    updateCron,
     deleteCron,
   }), [
     current.data,
+    current.auditMessages,
+    current.auditLoaded,
+    current.auditLoading,
     current.loading,
     current.error,
     current.missing,
@@ -578,6 +664,8 @@ export function useSwarmV2(swarmId: string, options?: { enabled?: boolean }): Us
     current.hasMoreMessages,
     refresh,
     loadEarlierMessages,
+    loadDirectMessages,
+    loadAuditMessages,
     toggleTeamPause,
     updateSwarmAction,
     addMember,
@@ -588,6 +676,7 @@ export function useSwarmV2(swarmId: string, options?: { enabled?: boolean }): Us
     updateTask,
     sendMessage,
     createCron,
+    updateCron,
     deleteCron,
   ])
 }

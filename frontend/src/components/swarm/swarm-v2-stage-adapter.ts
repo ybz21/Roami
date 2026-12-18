@@ -1,9 +1,11 @@
 import type {
   SwarmV2Executor,
   SwarmV2MemberRole,
+  SwarmV2Message,
   SwarmV2RuntimeState,
   SwarmV2Snapshot,
 } from './swarm-v2-api'
+import type { StudioNode, StudioTraffic } from './swarm-protocol'
 import { artifactBaseName, parseSwarmV2Reply } from './swarm-v2-message-format'
 
 export type SwarmV2StageTrafficKind = 'group' | 'dm' | 'artifact' | 'tick'
@@ -30,6 +32,7 @@ export type SwarmV2StageFlow = {
   createdMs: number
   messageId?: number
   artifactId?: string
+  openDMAudit?: boolean
 }
 
 export type SwarmV2StageArc = {
@@ -116,6 +119,7 @@ function extractBodyMentionIds(
 export function buildSwarmV2StageModel(
   snapshot: SwarmV2Snapshot,
   labels: SwarmV2StageLabels,
+  auditMessages: SwarmV2Message[] = [],
 ): SwarmV2StageModel {
   const activeMembers = snapshot.members
     .filter(member => !member.retired)
@@ -140,24 +144,31 @@ export function buildSwarmV2StageModel(
   const flows: SwarmV2StageFlow[] = []
   let latestTickMs = 0
 
-  // 1. Recent messages (group, direct DM, tick, cron)
-  for (const msg of snapshot.messages.slice(-40)) {
+  // 1. Recent messages (group + audit direct/tick/cron merged by id)
+  const mergedMap = new Map<number, SwarmV2Message>()
+  for (const msg of snapshot.messages) mergedMap.set(msg.id, msg)
+  for (const msg of auditMessages) mergedMap.set(msg.id, msg)
+  const combinedMessages = [...mergedMap.values()].sort((a, b) => a.id - b.id)
+
+  for (const msg of combinedMessages.slice(-40)) {
     const { content } = parseSwarmV2Reply(msg.body)
     const text = truncate(content || msg.body, 96)
     if (!text) continue
 
     if (msg.kind === 'tick' || msg.kind === 'cron') {
       if (msg.createdMs > latestTickMs) latestTickMs = msg.createdMs
+      const recipientNode = msg.recipientMemberId ? nodeById.get(msg.recipientMemberId) : null
       flows.push({
         id: `tick:${msg.id}`,
         kind: 'tick',
         fromId: mainNode?.id || null,
         fromName: mainNode?.name || labels.system,
-        toIds: nodes.filter(n => n.id !== mainNode?.id).map(n => n.id),
-        toLabel: labels.everyone,
+        toIds: recipientNode ? [recipientNode.id] : nodes.filter(n => n.id !== mainNode?.id).map(n => n.id),
+        toLabel: recipientNode?.name || labels.everyone,
         text,
         createdMs: msg.createdMs,
         messageId: msg.id,
+        openDMAudit: true,
       })
       continue
     }
@@ -183,6 +194,7 @@ export function buildSwarmV2StageModel(
         text,
         createdMs: msg.createdMs,
         messageId: msg.id,
+        openDMAudit: true,
       })
       continue
     }
@@ -302,4 +314,35 @@ export function buildSwarmV2StageModel(
     onlineCount,
     workingCount,
   }
+}
+
+export function toThreeStudioNodes(nodes: SwarmV2StageNode[]): StudioNode[] {
+  return nodes.map(node => {
+    const studioState = node.state === 'working'
+      ? 'running'
+      : node.state === 'switching'
+        ? 'preparing'
+        : node.state === 'idle'
+          ? 'healthy'
+          : 'unknown'
+    const chatState = node.state === 'switching' ? 'working' : node.state
+    return {
+      id: node.id,
+      name: node.name,
+      executor: node.executor,
+      state: studioState,
+      chatState,
+      main: node.role === 'main',
+    }
+  })
+}
+
+export function toThreeStudioTraffic(arcs: SwarmV2StageArc[]): StudioTraffic[] {
+  return arcs.map(arc => ({
+    id: arc.id,
+    fromId: arc.fromId,
+    toId: arc.toId,
+    audience: arc.kind === 'dm' ? 'member' : 'group',
+    createdMs: arc.createdMs,
+  }))
 }

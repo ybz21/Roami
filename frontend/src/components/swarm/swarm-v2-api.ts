@@ -13,7 +13,8 @@ export const SWARM_V2_EXECUTORS = [
 export type SwarmV2KnownExecutor = (typeof SWARM_V2_EXECUTORS)[number]
 export type SwarmV2Executor = SwarmV2KnownExecutor | (string & {})
 
-export type SwarmV2RuntimeState = 'offline' | 'idle' | 'working'
+export type SwarmV2RuntimeState = 'offline' | 'idle' | 'working' | 'switching'
+export type SwarmV2SwitchMode = 'immediate' | 'after_turn'
 export type SwarmV2MemberRole = 'main' | 'member'
 export type SwarmV2TaskStatus = 'todo' | 'doing' | 'done' | 'blocked'
 export type SwarmV2MessageKind = 'group' | 'direct' | 'system' | 'tick' | 'cron'
@@ -47,6 +48,9 @@ export type SwarmV2Member = {
   retired: boolean
   lastError: string
   state: SwarmV2RuntimeState
+  pendingExecutor?: string
+  pendingModel?: string
+  switchStep?: number
   unreadCount?: number
   lastActivityMs?: number
   createdMs: number
@@ -72,6 +76,8 @@ export type SwarmV2Message = {
   authorKind: SwarmV2AuthorKind
   authorMemberId: string
   authorName: string
+  authorExecutor?: string
+  authorModel?: string
   recipientMemberId: string
   body: string
   mentions: string[]
@@ -171,11 +177,13 @@ export type AddSwarmV2MemberRequest = {
 
 export type UpdateSwarmV2MemberRequest = {
   name?: string
+  role?: SwarmV2MemberRole
   mission?: string
   executor?: SwarmV2Executor
   model?: string
   paused?: boolean
   restart?: boolean
+  switchMode?: SwarmV2SwitchMode
 }
 
 export type CreateSwarmV2TaskRequest = {
@@ -215,6 +223,14 @@ export type CreateSwarmV2CronRequest = {
   prompt: string
 }
 
+export type UpdateSwarmV2CronRequest = {
+  enabled?: boolean
+  name?: string
+  schedule?: string
+  timezone?: string
+  prompt?: string
+}
+
 type RawRecord = Record<string, unknown>
 
 function asRecord(value: unknown): RawRecord {
@@ -234,7 +250,7 @@ function asBool(value: unknown): boolean {
 }
 
 function asState(value: unknown): SwarmV2RuntimeState {
-  if (value === 'working' || value === 'idle' || value === 'offline') return value
+  if (value === 'working' || value === 'idle' || value === 'offline' || value === 'switching') return value
   return 'offline'
 }
 
@@ -307,6 +323,14 @@ export function normalizeSwarmV2Member(value: unknown): SwarmV2Member {
   }
   const unreadCount = raw.unreadCount ?? raw.unread_count
   const lastActivityMs = raw.lastActivityMs ?? raw.last_activity_ms
+  const pendingExecutor = asString(raw.pendingExecutor ?? raw.pending_executor)
+  const pendingModel = asString(raw.pendingModel ?? raw.pending_model)
+  const switchStep = raw.switchStep ?? raw.switch_step
+  if (pendingExecutor) member.pendingExecutor = pendingExecutor
+  if (pendingModel) member.pendingModel = pendingModel
+  if (typeof switchStep === 'number' && Number.isFinite(switchStep) && switchStep > 0) {
+    member.switchStep = switchStep
+  }
   if (typeof unreadCount === 'number') member.unreadCount = unreadCount
   if (typeof lastActivityMs === 'number') member.lastActivityMs = lastActivityMs
   return member
@@ -330,7 +354,9 @@ export function normalizeSwarmV2Task(value: unknown): SwarmV2Task {
 
 export function normalizeSwarmV2Message(value: unknown): SwarmV2Message {
   const raw = asRecord(value)
-  return {
+  const authorExecutor = asString(raw.authorExecutor ?? raw.author_executor)
+  const authorModel = asString(raw.authorModel ?? raw.author_model)
+  const msg: SwarmV2Message = {
     id: asNumber(raw.id),
     kind: asMessageKind(raw.kind),
     authorKind: asAuthorKind(raw.authorKind ?? raw.author_kind),
@@ -342,6 +368,9 @@ export function normalizeSwarmV2Message(value: unknown): SwarmV2Message {
     hopCount: asNumber(raw.hopCount ?? raw.hop_count),
     createdMs: asNumber(raw.createdMs ?? raw.created_ms),
   }
+  if (authorExecutor) msg.authorExecutor = authorExecutor
+  if (authorModel) msg.authorModel = authorModel
+  return msg
 }
 
 export function normalizeSwarmV2Artifact(value: unknown): SwarmV2Artifact {
@@ -512,11 +541,12 @@ export async function updateSwarmV2Task(
 
 export async function listSwarmV2Messages(
   swarmId: string,
-  params?: { recipient?: string; after?: number; before?: number; limit?: number },
+  params?: { recipient?: string; kind?: string; after?: number; before?: number; limit?: number },
   signal?: AbortSignal,
 ): Promise<SwarmV2MessagesResult> {
   const path = withQuery(swarmPath(swarmId, '/messages'), {
     recipient: params?.recipient,
+    kind: params?.kind,
     after: params?.after,
     before: params?.before,
     limit: params?.limit,
@@ -591,6 +621,15 @@ export async function listSwarmV2Crons(swarmId: string, signal?: AbortSignal): P
 
 export async function createSwarmV2Cron(swarmId: string, req: CreateSwarmV2CronRequest): Promise<SwarmV2Cron> {
   const res = await api('POST', swarmPath(swarmId, '/crons'), req)
+  return normalizeSwarmV2Cron(res?.data)
+}
+
+export async function updateSwarmV2Cron(
+  swarmId: string,
+  cronId: string,
+  patch: UpdateSwarmV2CronRequest,
+): Promise<SwarmV2Cron> {
+  const res = await api('PATCH', swarmPath(swarmId, '/crons/' + encodeURIComponent(cronId)), patch)
   return normalizeSwarmV2Cron(res?.data)
 }
 
