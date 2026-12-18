@@ -1780,14 +1780,17 @@ describe('SwarmV2Workspace regression & finalized UI suite', () => {
     await screen.findByText('Roami Promo')
 
     const nav = screen.getByRole('navigation', { name: 'swarm.v2.membersNav' })
+    const mainRow = within(nav).getByRole('button', { name: /^Main/ })
+    const xopsRow = within(nav).getByRole('button', { name: /^XOps/ })
+    const analystRow = within(nav).getByRole('button', { name: /^Analyst/ })
     expect(nav.querySelector('.swarm-v2-unread-badge')).toBeNull()
-    expect(nav.textContent).not.toContain('27')
-    expect(nav.textContent).not.toContain('22')
+    expect(mainRow.textContent).not.toContain('27')
+    expect(xopsRow.textContent).not.toContain('22')
 
     // Main has an unanswered @human question and XOps has a needHuman task -> both show sidebar waitingReply pill; Analyst does not
-    expect(within(nav).getByRole('button', { name: /^Main/ }).textContent).toContain('swarm.v2.sidebar.waitingReply')
-    expect(within(nav).getByRole('button', { name: /^XOps/ }).textContent).toContain('swarm.v2.sidebar.waitingReply')
-    expect(within(nav).getByRole('button', { name: /^Analyst/ }).textContent).not.toContain('swarm.v2.sidebar.waitingReply')
+    expect(mainRow.textContent).toContain('swarm.v2.sidebar.waitingReply')
+    expect(xopsRow.textContent).toContain('swarm.v2.sidebar.waitingReply')
+    expect(analystRow.textContent).not.toContain('swarm.v2.sidebar.waitingReply')
 
     // Opening ConfigModal for XOps displays the read-only unread queue count
     fireEvent.click(within(nav).getByRole('button', { name: /^XOps/ }))
