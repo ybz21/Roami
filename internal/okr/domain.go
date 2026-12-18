@@ -25,13 +25,16 @@ var identifier = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_-]{0,63}$`)
 var repository = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}$`)
 
 type Metric struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Unit      string `json:"unit"`
-	Source    string `json:"source"`
-	Repo      string `json:"repo,omitempty"`
-	Field     string `json:"field,omitempty"`
-	SourceKey string `json:"sourceKey,omitempty"`
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	Unit        string   `json:"unit"`
+	Source      string   `json:"source"`
+	Repo        string   `json:"repo,omitempty"`
+	Field       string   `json:"field,omitempty"`
+	SourceKey   string   `json:"sourceKey,omitempty"`
+	Target      *float64 `json:"target,omitempty"`
+	Direction   string   `json:"direction,omitempty"`
+	Description string   `json:"description,omitempty"`
 }
 
 type KeyResult struct {
@@ -76,6 +79,10 @@ type DashboardWidget struct {
 	KeyResultIDs []string `json:"keyResultIds,omitempty"`
 	MetricIDs    []string `json:"metricIds,omitempty"`
 	Title        string   `json:"title,omitempty"`
+	ChartType    string   `json:"chartType,omitempty"`
+	Group        string   `json:"group,omitempty"`
+	Order        int      `json:"order,omitempty"`
+	Description  string   `json:"description,omitempty"`
 }
 
 type Dashboard struct {
@@ -214,6 +221,15 @@ func validate(c *Config) error {
 		if !identifier.MatchString(m.ID) || metrics[m.ID] || strings.TrimSpace(m.Name) == "" {
 			return ErrInvalid
 		}
+		if m.Target != nil && !finite(*m.Target) {
+			return ErrInvalid
+		}
+		if m.Direction != "" && m.Direction != "up" && m.Direction != "down" {
+			return ErrInvalid
+		}
+		if utf8.RuneCountInString(strings.TrimSpace(m.Description)) > 1000 {
+			return ErrInvalid
+		}
 		metrics[m.ID] = true
 		switch m.Source {
 		case "manual":
@@ -270,6 +286,12 @@ func validate(c *Config) error {
 			switch widget.Type {
 			case "keyResults", "metricTrend", "nextAction":
 			default:
+				return ErrInvalid
+			}
+			if widget.ChartType != "" && (widget.Type != "metricTrend" || (widget.ChartType != "line" && widget.ChartType != "bar")) {
+				return ErrInvalid
+			}
+			if utf8.RuneCountInString(strings.TrimSpace(widget.Group)) > 80 || utf8.RuneCountInString(strings.TrimSpace(widget.Description)) > 500 {
 				return ErrInvalid
 			}
 			for _, key := range widget.KeyResultIDs {

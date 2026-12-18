@@ -99,13 +99,14 @@ type AddMemberRequest struct {
 
 // UpdateMemberRequest mutates a member's durable fields and optionally restarts/switches runtime.
 type UpdateMemberRequest struct {
-	Name     *string     `json:"name,omitempty"`
-	Role     *MemberRole `json:"role,omitempty"`
-	Mission  *string     `json:"mission,omitempty"`
-	Executor *string     `json:"executor,omitempty"`
-	Model    *string     `json:"model,omitempty"`
-	Paused   *bool       `json:"paused,omitempty"`
-	Restart  bool        `json:"restart,omitempty"`
+	Name       *string     `json:"name,omitempty"`
+	Role       *MemberRole `json:"role,omitempty"`
+	Mission    *string     `json:"mission,omitempty"`
+	Executor   *string     `json:"executor,omitempty"`
+	Model      *string     `json:"model,omitempty"`
+	Paused     *bool       `json:"paused,omitempty"`
+	Restart    bool        `json:"restart,omitempty"`
+	SwitchMode SwitchMode  `json:"switchMode,omitempty"`
 }
 
 // SwitchRuntimeRequest hot-switches a member's executor/model (and optional mission) without
@@ -136,12 +137,13 @@ type UpdateTaskRequest struct {
 	NeedHuman        *bool       `json:"needHuman,omitempty"`
 }
 
-// ListMessagesRequest queries group chat or a member's direct conversation.
+// ListMessagesRequest queries group chat, a member's direct conversation, or global audit messages by kind.
 type ListMessagesRequest struct {
-	RecipientMemberID string `json:"recipientMemberId,omitempty"`
-	AfterID           int64  `json:"afterId,omitempty"`
-	BeforeID          int64  `json:"beforeId,omitempty"`
-	Limit             int    `json:"limit,omitempty"`
+	RecipientMemberID string        `json:"recipientMemberId,omitempty"`
+	Kinds             []MessageKind `json:"kinds,omitempty"`
+	AfterID           int64         `json:"afterId,omitempty"`
+	BeforeID          int64         `json:"beforeId,omitempty"`
+	Limit             int           `json:"limit,omitempty"`
 }
 
 // SendMessageRequest posts a group chat message or a direct message.
@@ -174,6 +176,15 @@ type AddCronRequest struct {
 	CreatedBy      string `json:"createdBy,omitempty"`
 }
 
+// UpdateCronRequest updates mutable fields on an existing cron job or one-shot reminder.
+type UpdateCronRequest struct {
+	Enabled  *bool   `json:"enabled,omitempty"`
+	Name     *string `json:"name,omitempty"`
+	Schedule *string `json:"schedule,omitempty"`
+	Timezone *string `json:"timezone,omitempty"`
+	Prompt   *string `json:"prompt,omitempty"`
+}
+
 // Service orchestrates Swarm CRUD, hot-switching, task board, message bus, artifact registry,
 // cron alarms, and background scheduling.
 type Service struct {
@@ -191,6 +202,9 @@ type Service struct {
 
 	lockMu      sync.Mutex
 	memberLocks map[string]*sync.Mutex
+
+	switchMu     sync.RWMutex
+	activeSwitch map[string]int
 }
 
 // NewService constructs a Swarm Service with safe production defaults.
@@ -245,6 +259,7 @@ func NewService(opts ServiceOptions) *Service {
 		onHumanAlert:     opts.OnHumanAlert,
 		now:              clock,
 		memberLocks:      make(map[string]*sync.Mutex),
+		activeSwitch:     make(map[string]int),
 	}
 }
 
@@ -286,6 +301,36 @@ func (s *Service) purgeMemberLocks(swarmID string) {
 		}
 	}
 	s.lockMu.Unlock()
+
+	s.switchMu.Lock()
+	for k := range s.activeSwitch {
+		if strings.HasPrefix(k, prefix) {
+			delete(s.activeSwitch, k)
+		}
+	}
+	s.switchMu.Unlock()
+}
+
+func (s *Service) setSwitchStep(swarmID, memberID string, step int) {
+	key := swarmID + "\x00" + memberID
+	s.switchMu.Lock()
+	s.activeSwitch[key] = step
+	s.switchMu.Unlock()
+}
+
+func (s *Service) clearSwitchStep(swarmID, memberID string) {
+	key := swarmID + "\x00" + memberID
+	s.switchMu.Lock()
+	delete(s.activeSwitch, key)
+	s.switchMu.Unlock()
+}
+
+func (s *Service) activeSwitchStep(swarmID, memberID string) int {
+	key := swarmID + "\x00" + memberID
+	s.switchMu.RLock()
+	step := s.activeSwitch[key]
+	s.switchMu.RUnlock()
+	return step
 }
 
 func (s *Service) emitHumanAlert(ctx context.Context, alert HumanAlert) {
@@ -384,6 +429,10 @@ func (s *Service) ListSwarms(ctx context.Context, filter SwarmFilter) ([]SwarmSu
 			}); err == nil {
 				summary.MemberCount = len(members)
 				for _, m := range members {
+					if s.activeSwitchStep(entry.ID, m.ID) > 0 {
+						summary.OnlineCount++
+						continue
+					}
 					obs := s.observeMember(ctx, m)
 					if obs.State == StateIdle || obs.State == StateWorking {
 						summary.OnlineCount++
@@ -448,7 +497,7 @@ func (s *Service) GetSwarmSnapshot(ctx context.Context, swarmID string) (SwarmSn
 	snap.Members = make([]MemberView, 0, len(members))
 	for _, m := range members {
 		obs := s.observeMember(ctx, m)
-		snap.Members = append(snap.Members, buildMemberView(m, obs, unreadMap[m.ID]))
+		snap.Members = append(snap.Members, s.buildMemberViewForSwarm(swarmID, m, obs, unreadMap[m.ID]))
 	}
 	return snap, nil
 }
@@ -538,7 +587,7 @@ func (s *Service) ListMembers(ctx context.Context, swarmID string, includeRetire
 	}
 	out := make([]MemberView, 0, len(members))
 	for _, m := range members {
-		out = append(out, buildMemberView(m, s.observeMember(ctx, m), unread[m.ID]))
+		out = append(out, s.buildMemberViewForSwarm(swarmID, m, s.observeMember(ctx, m), unread[m.ID]))
 	}
 	return out, nil
 }
@@ -587,7 +636,7 @@ func (s *Service) GetMember(ctx context.Context, swarmID, memberID string) (Memb
 	if err != nil {
 		return MemberView{}, err
 	}
-	return buildMemberView(m, s.observeMember(ctx, m), unread), nil
+	return s.buildMemberViewForSwarm(swarmID, m, s.observeMember(ctx, m), unread), nil
 }
 
 // AddMember registers a new teammate in the Swarm and optionally starts its session immediately.
@@ -638,11 +687,16 @@ func (s *Service) AddMember(ctx context.Context, swarmID string, req AddMemberRe
 
 // UpdateMember edits member attributes (name, mission, executor, model, paused).
 // Changing executor/model on a running unpaused member (or setting restart=true) performs
-// a hot switch without losing member history.
+// a 4-step hot switch immediately or defers it until the active turn finishes when
+// switchMode=="after_turn" and the member is currently working.
 func (s *Service) UpdateMember(ctx context.Context, swarmID, memberID string, req UpdateMemberRequest) (MemberView, error) {
 	entry, err := s.store.GetSwarm(swarmID)
 	if err != nil {
 		return MemberView{}, err
+	}
+	mode := SwitchMode(strings.ToLower(strings.TrimSpace(string(req.SwitchMode))))
+	if mode != "" && mode != SwitchModeImmediate && mode != SwitchModeAfterTurn {
+		return MemberView{}, fmt.Errorf("%w: invalid switchMode %q (want immediate|after_turn)", ErrInvalid, req.SwitchMode)
 	}
 	if req.Executor != nil {
 		exec := strings.ToLower(strings.TrimSpace(*req.Executor))
@@ -662,7 +716,7 @@ func (s *Service) UpdateMember(ctx context.Context, swarmID, memberID string, re
 	mu.Lock()
 	defer mu.Unlock()
 
-	var cur, updated Member
+	var cur Member
 	err = s.store.WithInstance(swarmID, func(db *InstanceDB) error {
 		var getErr error
 		cur, getErr = db.GetMember(memberID)
@@ -672,6 +726,51 @@ func (s *Service) UpdateMember(ctx context.Context, swarmID, memberID string, re
 		if cur.Retired {
 			return fmt.Errorf("%w: member %s is retired", ErrInvalid, memberID)
 		}
+		return nil
+	})
+	if err != nil {
+		return MemberView{}, err
+	}
+
+	targetExec := cur.Executor
+	if req.Executor != nil {
+		targetExec = *req.Executor
+	}
+	targetModel := cur.Model
+	if req.Model != nil {
+		targetModel = strings.TrimSpace(*req.Model)
+	}
+	runtimeChanged := (req.Executor != nil && targetExec != cur.Executor) ||
+		(req.Model != nil && targetModel != cur.Model)
+
+	curObs := s.observeMember(ctx, cur)
+	if mode == SwitchModeAfterTurn && (runtimeChanged || req.Restart) && curObs.State == StateWorking {
+		pendingMode := string(SwitchModeAfterTurn)
+		var deferred Member
+		err = s.store.WithInstance(swarmID, func(db *InstanceDB) error {
+			var updErr error
+			deferred, updErr = db.UpdateMember(memberID, MemberPatch{
+				Name:              req.Name,
+				Role:              req.Role,
+				Mission:           req.Mission,
+				Paused:            req.Paused,
+				PendingExecutor:   &targetExec,
+				PendingModel:      &targetModel,
+				PendingSwitchMode: &pendingMode,
+			})
+			return updErr
+		})
+		if err != nil {
+			return MemberView{}, err
+		}
+		unread := s.countUnreadBestEffort(swarmID, memberID)
+		view := s.buildMemberViewForSwarm(swarmID, deferred, curObs, unread)
+		s.events.Publish(swarmID, EventMemberUpdated, view)
+		return view, nil
+	}
+
+	var updated Member
+	err = s.store.WithInstance(swarmID, func(db *InstanceDB) error {
 		patch := MemberPatch{
 			Name:     req.Name,
 			Role:     req.Role,
@@ -681,41 +780,39 @@ func (s *Service) UpdateMember(ctx context.Context, swarmID, memberID string, re
 			Paused:   req.Paused,
 		}
 		if req.Executor != nil || req.Model != nil || req.Restart {
-			emptyErr := ""
-			patch.LastError = &emptyErr
+			empty := ""
+			patch.LastError = &empty
+			patch.PendingExecutor = &empty
+			patch.PendingModel = &empty
+			patch.PendingSwitchMode = &empty
 		}
-		updated, getErr = db.UpdateMember(memberID, patch)
-		return getErr
+		var updErr error
+		updated, updErr = db.UpdateMember(memberID, patch)
+		return updErr
 	})
 	if err != nil {
 		return MemberView{}, err
 	}
 
-	runtimeChanged := (req.Executor != nil && updated.Executor != cur.Executor) ||
-		(req.Model != nil && updated.Model != cur.Model)
 	needHotSwitch := req.Restart || (runtimeChanged && cur.SessionID != "" && !updated.Paused && !entry.Paused)
-
 	if needHotSwitch {
-		s.stopSessionBestEffort(ctx, swarmID, memberID, cur.SessionID)
-		updated = s.clearSessionInDB(swarmID, memberID, updated)
-		view, launchErr := s.launchMemberLocked(ctx, entry, updated)
-		if launchErr == nil {
-			s.resetReviveBackoffBestEffort(swarmID, memberID)
-		}
-		return view, launchErr
+		return s.executeMemberSwitchLocked(ctx, entry, cur, updated, true, runtimeChanged)
 	}
 
 	unread := s.countUnreadBestEffort(swarmID, memberID)
-	view := buildMemberView(updated, s.observeMember(ctx, updated), unread)
+	view := s.buildMemberViewForSwarm(swarmID, updated, s.observeMember(ctx, updated), unread)
 	s.events.Publish(swarmID, EventMemberUpdated, view)
+	if runtimeChanged {
+		s.emitSwitchSystemMessage(swarmID, updated.Name, cur.Executor, cur.Model, updated.Executor, updated.Model)
+	}
 	return view, nil
 }
 
 // SwitchMemberRuntime executes the 4-step atomic hot switch:
-// 1) validate and persist executor/model (bumping mission_version if mission changed);
-// 2) stop old session best-effort without requiring a stop proof;
+// 1) stop old session best-effort without requiring a stop proof;
+// 2) prepare handoff summary / context;
 // 3) launch new session with minimal bootstrap prompt (default StartNow=true);
-// 4) isolate launch errors to this single member without disturbing teammates.
+// 4) archive old session, emit final member.updated and group system notification.
 func (s *Service) SwitchMemberRuntime(ctx context.Context, swarmID, memberID string, req SwitchRuntimeRequest) (MemberView, error) {
 	entry, err := s.store.GetSwarm(swarmID)
 	if err != nil {
@@ -755,12 +852,15 @@ func (s *Service) SwitchMemberRuntime(ctx context.Context, swarmID, memberID str
 			return fmt.Errorf("%w: unsupported executor %q", ErrInvalid, req.Executor)
 		}
 
-		emptyErr := ""
+		empty := ""
 		updated, getErr = db.UpdateMember(memberID, MemberPatch{
-			Executor:  &exec,
-			Model:     &model,
-			Mission:   req.Mission,
-			LastError: &emptyErr,
+			Executor:          &exec,
+			Model:             &model,
+			Mission:           req.Mission,
+			LastError:         &empty,
+			PendingExecutor:   &empty,
+			PendingModel:      &empty,
+			PendingSwitchMode: &empty,
 		})
 		return getErr
 	})
@@ -768,23 +868,121 @@ func (s *Service) SwitchMemberRuntime(ctx context.Context, swarmID, memberID str
 		return MemberView{}, err
 	}
 
-	// Step 2: stop old session best-effort (never let a zombie session lock the member).
-	s.stopSessionBestEffort(ctx, swarmID, memberID, cur.SessionID)
-	updated = s.clearSessionInDB(swarmID, memberID, updated)
-
-	// Step 3 & 4: launch new session unless caller explicitly passed StartNow=false.
 	startNow := req.StartNow == nil || *req.StartNow
+	runtimeChanged := updated.Executor != cur.Executor || updated.Model != cur.Model
+	return s.executeMemberSwitchLocked(ctx, entry, cur, updated, startNow, runtimeChanged)
+}
+
+// executeMemberSwitchLocked runs the 4-step handoff while the caller holds s.memberLock(entry.ID, target.ID).
+func (s *Service) executeMemberSwitchLocked(
+	ctx context.Context,
+	entry SwarmEntry,
+	prev Member,
+	target Member,
+	startNow bool,
+	announceChange bool,
+) (MemberView, error) {
+	defer s.clearSwitchStep(entry.ID, target.ID)
+
+	publishStep := func(step int, m Member) {
+		s.setSwitchStep(entry.ID, m.ID, step)
+		view := buildMemberView(m, RuntimeObservation{State: StateSwitching}, s.countUnreadBestEffort(entry.ID, m.ID))
+		view.SwitchStep = step
+		s.events.Publish(entry.ID, EventMemberUpdated, view)
+	}
+
+	// Step 1: 停住当前执行
+	publishStep(1, target)
+	s.stopSessionBestEffort(ctx, entry.ID, target.ID, prev.SessionID)
+	target = s.clearSessionInDB(entry.ID, target.ID, target)
+
+	// Step 2: 交接摘要
+	publishStep(2, target)
 	if !startNow {
-		unread := s.countUnreadBestEffort(swarmID, memberID)
-		view := buildMemberView(updated, RuntimeObservation{State: StateOffline}, unread)
-		s.events.Publish(swarmID, EventMemberUpdated, view)
+		s.clearSwitchStep(entry.ID, target.ID)
+		view := buildMemberView(target, RuntimeObservation{State: StateOffline}, s.countUnreadBestEffort(entry.ID, target.ID))
+		s.events.Publish(entry.ID, EventMemberUpdated, view)
+		if announceChange {
+			s.emitSwitchSystemMessage(entry.ID, target.Name, prev.Executor, prev.Model, target.Executor, target.Model)
+		}
 		return view, nil
 	}
-	view, launchErr := s.launchMemberLocked(ctx, entry, updated)
-	if launchErr == nil {
-		s.resetReviveBackoffBestEffort(swarmID, memberID)
+
+	// Step 3: 新开会话
+	publishStep(3, target)
+	saved, unread, launchErr := s.launchMemberSessionLocked(ctx, entry, target)
+	if launchErr != nil {
+		s.clearSwitchStep(entry.ID, target.ID)
+		if errors.Is(launchErr, ErrLaunchFailed) {
+			return s.recordLaunchFailureLocked(entry.ID, target, launchErr)
+		}
+		return MemberView{}, launchErr
 	}
-	return view, launchErr
+
+	// Step 4: 归档旧会话
+	publishStep(4, saved)
+	s.resetReviveBackoffBestEffort(entry.ID, target.ID)
+	s.clearSwitchStep(entry.ID, target.ID)
+
+	obs := s.observeMember(ctx, saved)
+	view := buildMemberView(saved, obs, unread)
+	s.events.Publish(entry.ID, EventMemberUpdated, view)
+	if announceChange {
+		s.emitSwitchSystemMessage(entry.ID, saved.Name, prev.Executor, prev.Model, saved.Executor, saved.Model)
+	}
+	return view, nil
+}
+
+func (s *Service) emitSwitchSystemMessage(swarmID, memberName, oldExec, oldModel, newExec, newModel string) {
+	body := formatSwitchSystemMessage(memberName, oldExec, oldModel, newExec, newModel)
+	if body == "" {
+		return
+	}
+	var created Message
+	err := s.store.WithInstance(swarmID, func(db *InstanceDB) error {
+		var createErr error
+		created, createErr = db.CreateMessage(Message{
+			Kind:       MsgSystem,
+			AuthorKind: AuthorSystem,
+			AuthorName: "system",
+			Body:       body,
+			CreatedMS:  s.nowTime().UnixMilli(),
+		})
+		return createErr
+	})
+	if err != nil {
+		log.Printf("swarm %s: persist switch system message failed: %v", swarmID, err)
+		return
+	}
+	s.events.Publish(swarmID, EventMessageCreated, created)
+}
+
+func formatSwitchSystemMessage(memberName, oldExec, oldModel, newExec, newModel string) string {
+	oldExec = strings.TrimSpace(oldExec)
+	oldModel = strings.TrimSpace(oldModel)
+	newExec = strings.TrimSpace(newExec)
+	newModel = strings.TrimSpace(newModel)
+	if oldExec == newExec && oldModel == newModel {
+		return ""
+	}
+	formatRuntime := func(exec, model string) string {
+		if model == "" {
+			return exec
+		}
+		return fmt.Sprintf("%s (%s)", exec, model)
+	}
+	if oldExec != newExec {
+		return fmt.Sprintf("已将 %s 从 %s 切换到 %s", memberName, formatRuntime(oldExec, oldModel), formatRuntime(newExec, newModel))
+	}
+	fromModel := oldModel
+	if fromModel == "" {
+		fromModel = "默认模型"
+	}
+	toModel := newModel
+	if toModel == "" {
+		toModel = "默认模型"
+	}
+	return fmt.Sprintf("已将 %s (%s) 模型从 %s 切换到 %s", memberName, newExec, fromModel, toModel)
 }
 
 // ControlMemberSession starts, restarts, or stops a member's underlying terminal session.
@@ -947,10 +1145,9 @@ func (s *Service) ensureRunningLocked(ctx context.Context, entry SwarmEntry, mem
 	return s.launchMemberLocked(ctx, entry, member)
 }
 
-func (s *Service) launchMemberLocked(ctx context.Context, entry SwarmEntry, member Member) (MemberView, error) {
+func (s *Service) launchMemberSessionLocked(ctx context.Context, entry SwarmEntry, member Member) (Member, int, error) {
 	if s.driver == nil {
-		launchErr := fmt.Errorf("%w: runtime driver is not configured", ErrLaunchFailed)
-		return s.recordLaunchFailureLocked(entry.ID, member, launchErr)
+		return Member{}, 0, fmt.Errorf("%w: runtime driver is not configured", ErrLaunchFailed)
 	}
 
 	var teammates []string
@@ -983,7 +1180,7 @@ func (s *Service) launchMemberLocked(ctx context.Context, entry SwarmEntry, memb
 		if !errors.Is(err, ErrLaunchFailed) {
 			err = fmt.Errorf("%w: %v", ErrLaunchFailed, err)
 		}
-		return s.recordLaunchFailureLocked(entry.ID, member, err)
+		return Member{}, 0, err
 	}
 
 	var saved Member
@@ -998,7 +1195,18 @@ func (s *Service) launchMemberLocked(ctx context.Context, entry SwarmEntry, memb
 		return nil
 	})
 	if saveErr != nil {
-		return MemberView{}, saveErr
+		return Member{}, 0, saveErr
+	}
+	return saved, unread, nil
+}
+
+func (s *Service) launchMemberLocked(ctx context.Context, entry SwarmEntry, member Member) (MemberView, error) {
+	saved, unread, err := s.launchMemberSessionLocked(ctx, entry, member)
+	if err != nil {
+		if errors.Is(err, ErrLaunchFailed) {
+			return s.recordLaunchFailureLocked(entry.ID, member, err)
+		}
+		return MemberView{}, err
 	}
 
 	obs := s.observeMember(ctx, saved)
@@ -1083,6 +1291,15 @@ func (s *Service) resetReviveBackoffBestEffort(swarmID, memberID string) {
 		_, err = db.SaveTickState(st)
 		return err
 	})
+}
+
+func (s *Service) buildMemberViewForSwarm(swarmID string, m Member, obs RuntimeObservation, unread int) MemberView {
+	view := buildMemberView(m, obs, unread)
+	if step := s.activeSwitchStep(swarmID, m.ID); step > 0 {
+		view.RuntimeState = StateSwitching
+		view.SwitchStep = step
+	}
+	return view
 }
 
 func buildMemberView(m Member, obs RuntimeObservation, unread int) MemberView {
@@ -1243,18 +1460,44 @@ func (s *Service) UpdateTask(ctx context.Context, swarmID, taskID string, req Up
 
 // ==================== 4. Message Bus ====================
 
-// ListMessages queries group chat (when RecipientMemberID is empty) or a member's direct messages.
+// ListMessages queries group chat (when RecipientMemberID and Kinds are empty),
+// global Swarm messages matching Kinds (when RecipientMemberID is empty and Kinds is non-empty),
+// or a member's direct messages (when RecipientMemberID is set).
 func (s *Service) ListMessages(ctx context.Context, swarmID string, req ListMessagesRequest) ([]Message, error) {
 	if _, err := s.store.GetSwarm(swarmID); err != nil {
 		return nil, err
 	}
+	var kinds []MessageKind
+	if len(req.Kinds) > 0 {
+		seen := make(map[MessageKind]struct{}, len(req.Kinds))
+		kinds = make([]MessageKind, 0, len(req.Kinds))
+		for _, raw := range req.Kinds {
+			k := MessageKind(strings.ToLower(strings.TrimSpace(string(raw))))
+			if !validMessageKind(k) {
+				return nil, fmt.Errorf("%w: invalid message kind %q", ErrInvalid, raw)
+			}
+			if _, ok := seen[k]; !ok {
+				seen[k] = struct{}{}
+				kinds = append(kinds, k)
+			}
+		}
+	}
 	var out []Message
 	err := s.store.WithInstance(swarmID, func(db *InstanceDB) error {
 		var listErr error
-		if strings.TrimSpace(req.RecipientMemberID) == "" {
+		recipient := strings.TrimSpace(req.RecipientMemberID)
+		switch {
+		case recipient != "":
+			out, listErr = db.ListDirectMessagesWithKinds(recipient, kinds, req.AfterID, req.BeforeID, req.Limit)
+		case len(kinds) > 0:
+			out, listErr = db.ListMessages(MessageFilter{
+				Kinds:    kinds,
+				AfterID:  req.AfterID,
+				BeforeID: req.BeforeID,
+				Limit:    req.Limit,
+			})
+		default:
 			out, listErr = db.ListGroupMessages(req.AfterID, req.BeforeID, req.Limit)
-		} else {
-			out, listErr = db.ListDirectMessages(req.RecipientMemberID, req.AfterID, req.BeforeID, req.Limit)
 		}
 		return listErr
 	})
@@ -1290,6 +1533,8 @@ func (s *Service) SendMessage(ctx context.Context, swarmID string, req SendMessa
 
 		authorKind := req.AuthorKind
 		authorName := strings.TrimSpace(req.AuthorName)
+		authorExecutor := ""
+		authorModel := ""
 		if authorMemberID != "" {
 			author, getErr := db.GetMember(authorMemberID)
 			if getErr != nil {
@@ -1299,6 +1544,8 @@ func (s *Service) SendMessage(ctx context.Context, swarmID string, req SendMessa
 			if authorName == "" {
 				authorName = author.Name
 			}
+			authorExecutor = author.Executor
+			authorModel = author.Model
 		} else if authorKind == AuthorSystem {
 			if authorName == "" {
 				authorName = authorFallback(AuthorSystem)
@@ -1347,6 +1594,8 @@ func (s *Service) SendMessage(ctx context.Context, swarmID string, req SendMessa
 			AuthorKind:        authorKind,
 			AuthorMemberID:    authorMemberID,
 			AuthorName:        authorName,
+			AuthorExecutor:    authorExecutor,
+			AuthorModel:       authorModel,
 			RecipientMemberID: recipientID,
 			Body:              body,
 			Mentions:          parsed.Tokens,
@@ -1712,6 +1961,84 @@ func (s *Service) AddCron(ctx context.Context, swarmID string, req AddCronReques
 	}
 	s.events.Publish(swarmID, EventSwarmUpdated, map[string]any{"cronAdded": created.ID})
 	return created, nil
+}
+
+// UpdateCron mutates mutable fields on an existing cron job or one-shot reminder,
+// atomically reading, validating, recalculating next_run_ms, and persisting in one transaction.
+func (s *Service) UpdateCron(ctx context.Context, swarmID, cronID string, req UpdateCronRequest) (CronJob, error) {
+	if _, err := s.store.GetSwarm(swarmID); err != nil {
+		return CronJob{}, err
+	}
+	if req.Prompt != nil && strings.TrimSpace(*req.Prompt) == "" {
+		return CronJob{}, fmt.Errorf("%w: cron prompt cannot be empty", ErrInvalid)
+	}
+	now := s.nowTime()
+	nowMS := now.UnixMilli()
+
+	var updated CronJob
+	err := s.store.WithInstance(swarmID, func(db *InstanceDB) error {
+		var updErr error
+		updated, updErr = db.UpdateCronWith(cronID, func(cur CronJob) (CronPatch, error) {
+			patch := CronPatch{
+				Enabled:  req.Enabled,
+				Name:     req.Name,
+				Schedule: req.Schedule,
+				Timezone: req.Timezone,
+				Prompt:   req.Prompt,
+			}
+
+			newSchedule := cur.Schedule
+			scheduleChanged := false
+			if req.Schedule != nil {
+				trimmed := strings.TrimSpace(*req.Schedule)
+				if trimmed == "" && cur.RunAtMS <= 0 {
+					return CronPatch{}, fmt.Errorf("%w: cron schedule cannot be empty", ErrInvalid)
+				}
+				newSchedule = trimmed
+				scheduleChanged = trimmed != cur.Schedule
+			}
+
+			newTimezone := cur.Timezone
+			timezoneChanged := false
+			if req.Timezone != nil {
+				trimmed := strings.TrimSpace(*req.Timezone)
+				newTimezone = trimmed
+				timezoneChanged = trimmed != cur.Timezone
+			}
+
+			reEnabled := req.Enabled != nil && *req.Enabled && !cur.Enabled
+			if newSchedule != "" {
+				if scheduleChanged || timezoneChanged || (reEnabled && (cur.NextRunMS == 0 || cur.NextRunMS <= nowMS)) {
+					nextMS, evalErr := EvaluateNextCronRunMS(newSchedule, newTimezone, now)
+					if evalErr != nil {
+						return CronPatch{}, evalErr
+					}
+					patch.NextRunMS = &nextMS
+				}
+				if scheduleChanged && cur.RunAtMS > 0 {
+					zero := int64(0)
+					patch.RunAtMS = &zero
+				}
+			} else {
+				if timezoneChanged && newTimezone != "" {
+					if _, tzErr := time.LoadLocation(newTimezone); tzErr != nil {
+						return CronPatch{}, fmt.Errorf("%w: invalid timezone %q: %v", ErrInvalid, newTimezone, tzErr)
+					}
+				}
+				if reEnabled && cur.NextRunMS == 0 && cur.RunAtMS > 0 {
+					nextMS := cur.RunAtMS
+					patch.NextRunMS = &nextMS
+				}
+			}
+			return patch, nil
+		})
+		return updErr
+	})
+	if err != nil {
+		return CronJob{}, err
+	}
+	s.events.Publish(swarmID, EventCronUpdated, updated)
+	return updated, nil
 }
 
 // DeleteCron removes a cron job or one-shot alarm.

@@ -5,6 +5,7 @@ import (
 	"crypto/sha1"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log"
 	"sort"
@@ -69,11 +70,81 @@ func (s *Service) FlushInboxesOnce(ctx context.Context) {
 			if ctx.Err() != nil {
 				return
 			}
-			if m.Paused || m.Retired || strings.TrimSpace(m.SessionID) == "" {
+			if m.Paused || m.Retired {
+				continue
+			}
+			if strings.TrimSpace(m.PendingSwitchMode) != "" {
+				s.tryExecutePendingSwitch(ctx, entry, m.ID)
+			} else if strings.TrimSpace(m.SessionID) == "" {
 				continue
 			}
 			s.flushMemberInbox(ctx, entry.ID, m.ID)
 		}
+	}
+}
+
+func (s *Service) tryExecutePendingSwitch(ctx context.Context, entry SwarmEntry, memberID string) {
+	mu := s.memberLock(entry.ID, memberID)
+	mu.Lock()
+	defer mu.Unlock()
+
+	var member Member
+	err := s.store.WithInstance(entry.ID, func(db *InstanceDB) error {
+		var getErr error
+		member, getErr = db.GetMember(memberID)
+		return getErr
+	})
+	if err != nil || member.Paused || member.Retired || strings.TrimSpace(member.PendingSwitchMode) == "" {
+		return
+	}
+	obs := s.observeMember(ctx, member)
+	if obs.State == StateWorking {
+		return
+	}
+	s.executePendingSwitchLocked(ctx, entry, member)
+}
+
+func (s *Service) executePendingSwitchLocked(ctx context.Context, entry SwarmEntry, cur Member) {
+	targetExec := strings.ToLower(strings.TrimSpace(cur.PendingExecutor))
+	if targetExec == "" {
+		targetExec = cur.Executor
+	}
+	targetModel := strings.TrimSpace(cur.PendingModel)
+	empty := ""
+	if !SupportedExecutor(targetExec) {
+		log.Printf("swarm %s: invalid pending executor %q for member %s, clearing pending switch", entry.ID, targetExec, cur.ID)
+		_ = s.store.WithInstance(entry.ID, func(db *InstanceDB) error {
+			_, updErr := db.UpdateMember(cur.ID, MemberPatch{
+				PendingExecutor:   &empty,
+				PendingModel:      &empty,
+				PendingSwitchMode: &empty,
+			})
+			return updErr
+		})
+		return
+	}
+
+	var updated Member
+	err := s.store.WithInstance(entry.ID, func(db *InstanceDB) error {
+		var updErr error
+		updated, updErr = db.UpdateMember(cur.ID, MemberPatch{
+			Executor:          &targetExec,
+			Model:             &targetModel,
+			LastError:         &empty,
+			PendingExecutor:   &empty,
+			PendingModel:      &empty,
+			PendingSwitchMode: &empty,
+		})
+		return updErr
+	})
+	if err != nil {
+		log.Printf("swarm %s: apply pending switch for %s failed: %v", entry.ID, cur.ID, err)
+		return
+	}
+
+	announceChange := updated.Executor != cur.Executor || updated.Model != cur.Model
+	if _, switchErr := s.executeMemberSwitchLocked(ctx, entry, cur, updated, true, announceChange); switchErr != nil {
+		log.Printf("swarm %s: deferred switch for %s failed: %v", entry.ID, cur.Name, switchErr)
 	}
 }
 
@@ -173,66 +244,106 @@ func (s *Service) RunDueCronsOnce(ctx context.Context) {
 }
 
 func (s *Service) fireCronJob(ctx context.Context, entry SwarmEntry, job CronJob, now time.Time) {
+	latestEntry, entryErr := s.store.GetSwarm(entry.ID)
+	if entryErr != nil || latestEntry.Paused || latestEntry.Archived {
+		return
+	}
+	entry = latestEntry
+
 	nowMS := now.UnixMilli()
 	var updatedJob CronJob
 	var createdMsg Message
 	var shouldDeliver bool
 
 	err := s.store.WithInstance(entry.ID, func(db *InstanceDB) error {
-		target, getErr := db.GetMember(job.TargetMemberID)
-		if getErr != nil {
-			_, _ = db.RecordCronRun(job.ID, nowMS, 0, false)
-			return nil
-		}
-		if target.Retired {
-			_, _ = db.RecordCronRun(job.ID, nowMS, 0, false)
-			return nil
-		}
-		if target.Paused {
-			// Paused member stays completely silent until resumed.
-			return nil
-		}
+		return db.Tx(func(tx *sql.Tx) error {
+			// Re-verify catalog pause/archive state inside the serialized transaction so a
+			// concurrent pause cannot slip in between listing due crons and recording the run.
+			freshEntry, freshErr := s.store.GetSwarm(entry.ID)
+			if freshErr != nil || freshEntry.Paused || freshEntry.Archived {
+				return nil
+			}
+			entry = freshEntry
 
-		var nextRunMS int64
-		var enabled bool
-		if isOneShotCron(job) {
-			nextRunMS = 0
-			enabled = false
-		} else {
-			var evalErr error
-			nextRunMS, evalErr = EvaluateNextCronRunMS(job.Schedule, job.Timezone, now)
-			if evalErr != nil {
+			cur, curErr := scanCron(tx.QueryRow(
+				`SELECT id, name, target_member_id, schedule, timezone, run_at_ms,
+				        prompt, enabled, last_run_ms, next_run_ms, created_by, created_ms
+				 FROM crons WHERE id = ?`,
+				job.ID,
+			))
+			if curErr != nil {
+				if errors.Is(curErr, ErrCronMissing) {
+					return nil
+				}
+				return curErr
+			}
+			// Guard against concurrent disable, reschedule, timezone change, or duplicate fire.
+			if !cur.Enabled || cur.NextRunMS != job.NextRunMS || cur.Schedule != job.Schedule || cur.Timezone != job.Timezone {
+				return nil
+			}
+
+			target, getErr := scanMember(tx.QueryRow(
+				`SELECT `+memberSelectCols+` FROM members WHERE id = ?`,
+				cur.TargetMemberID,
+			))
+			if getErr != nil {
+				if errors.Is(getErr, ErrMemberMissing) {
+					_, _, _ = recordCronRunIfMatchTx(tx, cur, nowMS, 0, false)
+					return nil
+				}
+				return getErr
+			}
+			if target.Retired {
+				_, _, _ = recordCronRunIfMatchTx(tx, cur, nowMS, 0, false)
+				return nil
+			}
+			if target.Paused {
+				// Paused member stays completely silent until resumed.
+				return nil
+			}
+
+			var nextRunMS int64
+			var enabled bool
+			if isOneShotCron(cur) {
 				nextRunMS = 0
 				enabled = false
 			} else {
-				enabled = true
+				var evalErr error
+				nextRunMS, evalErr = EvaluateNextCronRunMS(cur.Schedule, cur.Timezone, now)
+				if evalErr != nil {
+					nextRunMS = 0
+					enabled = false
+				} else {
+					enabled = true
+				}
 			}
-		}
 
-		var recErr error
-		updatedJob, recErr = db.RecordCronRun(job.ID, nowMS, nextRunMS, enabled)
-		if recErr != nil {
-			return recErr
-		}
+			var matched bool
+			var recErr error
+			updatedJob, matched, recErr = recordCronRunIfMatchTx(tx, cur, nowMS, nextRunMS, enabled)
+			if recErr != nil || !matched {
+				return recErr
+			}
 
-		authorName := "定时闹钟"
-		if name := strings.TrimSpace(job.Name); name != "" {
-			authorName = "定时闹钟 · " + name
-		}
-		createdMsg, recErr = db.CreateMessage(Message{
-			Kind:              MsgCron,
-			AuthorKind:        AuthorSystem,
-			AuthorName:        authorName,
-			RecipientMemberID: job.TargetMemberID,
-			Body:              job.Prompt,
-			HopCount:          0,
-			CreatedMS:         nowMS,
+			authorName := "定时闹钟"
+			if name := strings.TrimSpace(cur.Name); name != "" {
+				authorName = "定时闹钟 · " + name
+			}
+			createdMsg, recErr = insertMessageTx(tx, Message{
+				Kind:              MsgCron,
+				AuthorKind:        AuthorSystem,
+				AuthorName:        authorName,
+				RecipientMemberID: cur.TargetMemberID,
+				Body:              cur.Prompt,
+				HopCount:          0,
+				CreatedMS:         nowMS,
+			}, nowMS)
+			if recErr != nil {
+				return recErr
+			}
+			shouldDeliver = true
+			return nil
 		})
-		if recErr != nil {
-			return recErr
-		}
-		shouldDeliver = true
-		return nil
 	})
 	if err != nil || !shouldDeliver {
 		return
@@ -240,7 +351,7 @@ func (s *Service) fireCronJob(ctx context.Context, entry SwarmEntry, job CronJob
 
 	s.events.Publish(entry.ID, EventMessageCreated, createdMsg)
 	s.events.Publish(entry.ID, EventCronFired, updatedJob)
-	s.deliverOrWakeMember(ctx, entry, job.TargetMemberID, createdMsg.ID)
+	s.deliverOrWakeMember(ctx, entry, updatedJob.TargetMemberID, createdMsg.ID)
 }
 
 // RunIdleTicksOnce runs cursor-deduplicated Idle Ticks for idle members and crash-revive
@@ -323,6 +434,12 @@ func (s *Service) evaluateMemberTickOrRevive(ctx context.Context, entry SwarmEnt
 		if obs.State == "" {
 			obs.State = StateOffline
 		}
+	}
+
+	if strings.TrimSpace(member.PendingSwitchMode) != "" && obs.State != StateWorking {
+		s.executePendingSwitchLocked(ctx, entry, member)
+		mu.Unlock()
+		return
 	}
 
 	switch obs.State {

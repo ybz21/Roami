@@ -377,3 +377,114 @@ func TestLegacyOversizedExportIsReplacedByConfirmedFacts(t *testing.T) {
 		t.Fatal("legacy export was not replaced", err)
 	}
 }
+
+func TestLegacySnapshotReconcilesReboundProjectEvidence(t *testing.T) {
+	t.Parallel()
+	const originalID = "2026-1103-1155-3q0c"
+	const reboundID = "2026-1204-0824-fd0y"
+	s, dir := fileStore(t)
+	s.SetProjects(func() map[string]string { return map[string]string{originalID: dir} })
+
+	w, err := s.Save(originalID, testConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err = s.Review(originalID, w.Revision, "review for "+originalID, "keep tracking")
+	if err != nil {
+		t.Fatal(err)
+	}
+	review := w.Reviews[0]
+	evidence, err := s.Evidence(originalID, review.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate a legacy snapshot whose project ID references were rewritten to reboundID
+	// while the existing evidence/<reviewID>.json file on disk retains originalID.
+	rawEvidence, err := json.Marshal(evidence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reboundEvidence Workspace
+	if err := json.Unmarshal(bytes.ReplaceAll(rawEvidence, []byte(originalID), []byte(reboundID)), &reboundEvidence); err != nil {
+		t.Fatal(err)
+	}
+
+	var pointer confirmedPointer
+	if err := json.Unmarshal(readOKRTestFile(t, dir, currentRevisionFile), &pointer); err != nil {
+		t.Fatal(err)
+	}
+	editJSON(t, filepath.Join(dir, bundleRoot, pointer.Snapshot), func(v map[string]any) {
+		delete(v, "evidenceSha256")
+		ws := v["workspace"].(map[string]any)
+		ws["projectId"] = reboundID
+		v["evidence"] = map[string]Workspace{review.ID: reboundEvidence}
+	})
+
+	// Reading existing review evidence must succeed under originalID.
+	gotEvidence, err := s.Evidence(originalID, review.ID)
+	if err != nil || gotEvidence.Revision != evidence.Revision || gotEvidence.ProjectID != originalID {
+		t.Fatalf("expected rebound legacy evidence to resolve, got %+v err=%v", gotEvidence, err)
+	}
+
+	// Writing a new metric observation must reconcile and upgrade the snapshot to evidenceSha256.
+	rec, err := s.RecordMetric(originalID, RecordMetricRequest{
+		MetricID: "users",
+		Date:     "2026-11-03",
+		Value:    15,
+		Note:     "reconciled write",
+	})
+	if err != nil {
+		t.Fatalf("RecordMetric blocked by rebound legacy evidence: %v", err)
+	}
+	if rec.Revision != w.Revision+1 {
+		t.Fatalf("revision = %d, want %d", rec.Revision, w.Revision+1)
+	}
+
+	var current confirmedPointer
+	if err := json.Unmarshal(readOKRTestFile(t, dir, currentRevisionFile), &current); err != nil {
+		t.Fatal(err)
+	}
+	snapBody := readOKRTestFile(t, dir, current.Snapshot)
+	if bytes.Contains(snapBody, []byte(`"evidence":`)) || !bytes.Contains(snapBody, []byte(`"evidenceSha256":`)) {
+		t.Fatalf("expected upgraded evidenceSha256 snapshot, got %s", snapBody)
+	}
+}
+
+func TestLegacySnapshotStillRejectsTamperedExistingEvidence(t *testing.T) {
+	t.Parallel()
+	const originalID = "2026-1103-1155-3q0c"
+	const reboundID = "2026-1204-0824-fd0y"
+	s, dir := fileStore(t)
+	s.SetProjects(func() map[string]string { return map[string]string{originalID: dir} })
+
+	w, err := s.Save(originalID, testConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err = s.Review(originalID, w.Revision, "review", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	review := w.Reviews[0]
+	evidence, err := s.Evidence(originalID, review.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reboundEvidence := *evidence
+	reboundEvidence.ProjectID = reboundID
+	reboundEvidence.Objective = "tampered objective"
+
+	var pointer confirmedPointer
+	if err := json.Unmarshal(readOKRTestFile(t, dir, currentRevisionFile), &pointer); err != nil {
+		t.Fatal(err)
+	}
+	editJSON(t, filepath.Join(dir, bundleRoot, pointer.Snapshot), func(v map[string]any) {
+		delete(v, "evidenceSha256")
+		v["evidence"] = map[string]Workspace{review.ID: reboundEvidence}
+	})
+
+	if _, err := s.RecordMetric(originalID, RecordMetricRequest{MetricID: "users", Date: "2026-11-03", Value: 15}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("tampered evidence should fail with ErrInvalid, got %v", err)
+	}
+}

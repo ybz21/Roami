@@ -2,6 +2,8 @@
 # Go 原生极简 Swarm 内核技术设计与任务拆分
 
 - 入口总览：[index.html](index.html)
+- UI 与交互原型：[prototype.html](prototype.html)（Swarm v2 群聊富文本、实时协作舞台动效、右侧复用 `FileView` 产物预览与桌面/手机双端适配）
+  - 2026-12-18 评审修订：验收改为发群聊消息、状态由对话推导；执行器补齐 7 种，换执行器展示 4 步交接与切换时机；新增「待处理」默认 Tab 与只读「成员私信」视图；团队暂停常驻横幅；终端打开时可继续发消息；聊天正文限宽，右栏随画布缩放。
 - 技术设计文档：[tech.html](tech.html)
 - 任务拆分（边界 / 架构 / 接口）：[tasks.html](tasks.html)
 - 现状与目标架构图：[swarm-architecture.html](../../architecture/swarm-architecture.html)

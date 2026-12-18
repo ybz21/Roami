@@ -16,8 +16,9 @@ func RunCLI(args []string) int {
 		}
 		return 0
 	}
-	if shouldRouteV2(runtime.Runtime{}, args) && !isV2MigrateCommand(args) {
-		if err := Run(runtime.New(), args, os.Stdout); err != nil {
+	routeV2 := shouldRouteV2(runtime.NewReadOnly(), args)
+	if routeV2 && !isV2MigrateCommand(args) {
+		if err := runWithRoute(runtime.New(), args, os.Stdout, true); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 1
 		}
@@ -29,7 +30,7 @@ func RunCLI(args []string) int {
 		return 1
 	}
 	defer release()
-	if err := Run(runtime.New(), args, os.Stdout); err != nil {
+	if err := runWithRoute(runtime.New(), args, os.Stdout, routeV2); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}

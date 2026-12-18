@@ -136,3 +136,26 @@ it('renders history and new output when switching modes while retaining the term
   expect(screen.getByText('Recovered member history')).toBeTruthy()
   expect(screen.getByText('Next member reply')).toBeTruthy()
 })
+
+it('renders only the active xterm terminal without a second chat composer when terminalOnly is true', () => {
+  const transcript = vi.fn(() => ({ file: historyFile, nextOffset: 100, messages: [reply('old', 'Should not load')] }))
+  stubTranscript(transcript)
+  const { container } = render(
+    <WorkspaceStateProvider><I18nProvider><AntApp>
+      <ExecutorSessionChat
+        sessionId="qa-member"
+        sessionIdentity="native:host:qa-member"
+        executor="claude"
+        storageKey="qa-member-view"
+        onSend={vi.fn()}
+        terminalOnly
+        actionsContainer={null}
+      />
+    </AntApp></I18nProvider></WorkspaceStateProvider>,
+  )
+  const terminal = screen.getByTestId('terminal')
+  expect(terminal.getAttribute('data-active')).toBe('true')
+  expect(container.querySelector('.agent-view-toggle')).toBeNull()
+  expect(screen.queryByRole('textbox')).toBeNull()
+  expect(transcript).not.toHaveBeenCalled()
+})

@@ -3,6 +3,8 @@ package swarm
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,16 +24,18 @@ import (
 )
 
 const (
-	envSwarmID     = "ROAMI_SWARM_ID"
-	envMemberID    = "ROAMI_MEMBER_ID"
-	envSwarmSock   = "ROAMI_SWARM_SOCK"
-	envSwarmAPI    = "ROAMI_SWARM_API"
-	v2DefaultSock  = "swarm-v2.sock"
-	v2HeaderSwarm  = "X-Roami-Swarm-Id"
-	v2HeaderMember = "X-Roami-Member-Id"
-	v2APIPrefix    = "/api/v2/swarms"
-	v2ReadLimit    = 16 << 20
-	v2HTTPTimeout  = 30 * time.Second
+	envSwarmID        = "ROAMI_SWARM_ID"
+	envMemberID       = "ROAMI_MEMBER_ID"
+	envSwarmSock      = "ROAMI_SWARM_SOCK"
+	envSwarmAPI       = "ROAMI_SWARM_API"
+	v2DefaultSock     = "swarm-v2.sock"
+	v2MaxUnixSockLen  = 103
+	v2SocketDialProbe = 150 * time.Millisecond
+	v2HeaderSwarm     = "X-Roami-Swarm-Id"
+	v2HeaderMember    = "X-Roami-Member-Id"
+	v2APIPrefix       = "/api/v2/swarms"
+	v2ReadLimit       = 16 << 20
+	v2HTTPTimeout     = 30 * time.Second
 )
 
 // V2APIError represents a structured error response from /api/v2/swarms/*.
@@ -375,24 +379,58 @@ func defaultV2SocketCandidates(homeDir, dataDir string) []string {
 	if err != nil {
 		return nil
 	}
-	candidates := make([]string, 0, 2)
-	if paths.Data != "" {
-		candidates = append(candidates, filepath.Join(paths.Data, "run", v2DefaultSock))
+	candidates := make([]string, 0, 4)
+	addBase := func(baseDir string) {
+		if baseDir == "" {
+			return
+		}
+		primary := filepath.Join(baseDir, "run", v2DefaultSock)
+		candidates = appendUniqueString(candidates, primary)
+		if len(primary) > v2MaxUnixSockLen {
+			sum := sha256.Sum256([]byte(baseDir))
+			shortDir := filepath.Join(os.TempDir(), fmt.Sprintf("roami-swarm-%d", os.Geteuid()))
+			candidates = appendUniqueString(candidates, filepath.Join(shortDir, "swarm-v2-"+hex.EncodeToString(sum[:6])+".sock"))
+		}
 	}
+	addBase(paths.Data)
 	if paths.Home != "" && filepath.Clean(paths.Home) != filepath.Clean(paths.Data) {
-		candidates = append(candidates, filepath.Join(paths.Home, "run", v2DefaultSock))
+		addBase(paths.Home)
 	}
 	return candidates
 }
 
+func appendUniqueString(dst []string, v string) []string {
+	if v == "" {
+		return dst
+	}
+	for _, existing := range dst {
+		if existing == v {
+			return dst
+		}
+	}
+	return append(dst, v)
+}
+
 func findDefaultV2Socket(homeDir, dataDir string) string {
 	for _, candidate := range defaultV2SocketCandidates(homeDir, dataDir) {
-		info, err := os.Stat(candidate)
-		if err == nil && !info.IsDir() {
+		if isLiveV2UnixSocket(candidate) {
 			return candidate
 		}
 	}
 	return ""
+}
+
+func isLiveV2UnixSocket(path string) bool {
+	info, err := os.Stat(path)
+	if err != nil || info.IsDir() || info.Mode()&os.ModeSocket == 0 {
+		return false
+	}
+	conn, err := net.DialTimeout("unix", path, v2SocketDialProbe)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
 }
 
 func (c *V2Client) do(ctx context.Context, method, path string, body any) (json.RawMessage, error) {

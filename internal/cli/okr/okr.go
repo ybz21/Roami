@@ -52,10 +52,16 @@ func run(args []string, stdin io.Reader, out, stderr io.Writer, now func() time.
 	switch args[0] {
 	case "show":
 		return runShow(args[1:], out, stderr)
+	case "dashboard":
+		return runDashboard(args[1:], out, stderr)
 	case "metric":
-		return runMetric(args[1:], out, stderr, now)
+		return runMetric(args[1:], stdin, out, stderr, now)
 	case "update":
 		return runUpdate(args[1:], stdin, out, stderr)
+	case "sync":
+		return runSync(args[1:], out, stderr)
+	case "validate":
+		return runValidate(args[1:], out, stderr)
 	default:
 		fmt.Fprintf(stderr, "未知 okr 命令 %q；使用 roami okr --help 查看命令\n", args[0])
 		return 2
@@ -153,7 +159,7 @@ func runShow(args []string, out, stderr io.Writer) int {
 	return 0
 }
 
-func runMetric(args []string, out, stderr io.Writer, now func() time.Time) int {
+func runMetric(args []string, stdin io.Reader, out, stderr io.Writer, now func() time.Time) int {
 	if len(args) == 0 || clihelp.IsHelp(args[0]) {
 		if len(args) > 1 && args[0] == "help" {
 			topic := "metric " + strings.Join(args[1:], " ")
@@ -167,10 +173,18 @@ func runMetric(args []string, out, stderr io.Writer, now func() time.Time) int {
 		return 0
 	}
 	switch args[0] {
+	case "list":
+		return runMetricList(args[1:], out, stderr)
 	case "read":
 		return runMetricRead(args[1:], out, stderr, now)
 	case "record":
-		return runMetricRecord(args[1:], out, stderr, now)
+		return runMetricRecord(args[1:], stdin, out, stderr, now)
+	case "add":
+		return runMetricUpsert("add", args[1:], out, stderr)
+	case "update":
+		return runMetricUpsert("update", args[1:], out, stderr)
+	case "remove", "delete":
+		return runMetricRemove(args[1:], out, stderr)
 	default:
 		fmt.Fprintf(stderr, "未知 okr metric 命令 %q；使用 roami okr metric --help 查看命令\n", args[0])
 		return 2
@@ -245,7 +259,7 @@ func cleanRelativeEvidencePath(raw string) (string, error) {
 	return cleaned, nil
 }
 
-func runMetricRecord(args []string, out, stderr io.Writer, now func() time.Time) int {
+func runMetricRecord(args []string, stdin io.Reader, out, stderr io.Writer, now func() time.Time) int {
 	fs := flag.NewFlagSet("okr metric record", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	project := fs.String("project", "", "")
@@ -254,6 +268,7 @@ func runMetricRecord(args []string, out, stderr io.Writer, now func() time.Time)
 	date := fs.String("date", "", "")
 	evidence := fs.String("evidence", "", "")
 	note := fs.String("note", "", "")
+	batchPath := fs.String("batch", "", "")
 	server := fs.String("server", "", "")
 	asJSON := fs.Bool("json", false, "")
 
@@ -277,6 +292,33 @@ func runMetricRecord(args []string, out, stderr io.Writer, now func() time.Time)
 	if err != nil {
 		writeError(out, stderr, *asJSON, "MISSING_PROJECT_ID", err)
 		return 2
+	}
+
+	if trimmedBatch := strings.TrimSpace(*batchPath); trimmedBatch != "" {
+		if provided["metric"] || provided["value"] || provided["date"] || provided["evidence"] || provided["note"] {
+			writeError(out, stderr, *asJSON, "CLI_INVALID_ARGS", fmt.Errorf("--batch 不能与单条指标参数 (--metric/--value/--date/--evidence/--note) 同时使用"))
+			return 2
+		}
+		items, err := readBatchMetricRequests(trimmedBatch, stdin, now().In(shanghaiZone).Format(time.DateOnly))
+		if err != nil {
+			writeError(out, stderr, *asJSON, "CLI_INVALID_INPUT", err)
+			return 2
+		}
+		client, err := connectAPI(*server)
+		if err != nil {
+			writeError(out, stderr, *asJSON, "CLI_CONNECT_FAILED", err)
+			return 1
+		}
+		res, err := client.RecordMetricsBatch(projectID, items)
+		if err != nil {
+			writeError(out, stderr, *asJSON, "OKR_RECORD_FAILED", err)
+			return 1
+		}
+		if err := renderMetricRecordBatch(out, res, *asJSON); err != nil {
+			writeError(out, stderr, *asJSON, "CLI_OUTPUT_FAILED", err)
+			return 1
+		}
+		return 0
 	}
 	trimmedMetric := strings.TrimSpace(*metricID)
 	if trimmedMetric == "" {

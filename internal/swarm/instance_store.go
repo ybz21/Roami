@@ -63,15 +63,29 @@ type InstanceDB struct {
 
 // MemberPatch mutates fields on a Swarm member.
 type MemberPatch struct {
+	Name              *string
+	Role              *MemberRole
+	Mission           *string
+	Executor          *string
+	Model             *string
+	SessionID         *string
+	Paused            *bool
+	Retired           *bool
+	LastError         *string
+	PendingExecutor   *string
+	PendingModel      *string
+	PendingSwitchMode *string
+}
+
+// CronPatch mutates fields on a Swarm cron job or one-shot reminder.
+type CronPatch struct {
+	Enabled   *bool
 	Name      *string
-	Role      *MemberRole
-	Mission   *string
-	Executor  *string
-	Model     *string
-	SessionID *string
-	Paused    *bool
-	Retired   *bool
-	LastError *string
+	Schedule  *string
+	Timezone  *string
+	Prompt    *string
+	RunAtMS   *int64
+	NextRunMS *int64
 }
 
 // TaskFilter narrows task board queries.
@@ -465,11 +479,18 @@ func (d *InstanceDB) CreateMember(m Member) (Member, error) {
 	return created, err
 }
 
+const memberSelectCols = `id, name, role, mission, mission_version, executor, model,
+	session_id, paused, retired, last_error, pending_executor, pending_model, pending_switch_mode,
+	created_ms, updated_ms`
+
 func insertMemberTx(tx *sql.Tx, m Member, now int64) (Member, error) {
 	m.Name = strings.TrimSpace(m.Name)
 	m.Executor = strings.TrimSpace(m.Executor)
 	m.Model = strings.TrimSpace(m.Model)
 	m.SessionID = strings.TrimSpace(m.SessionID)
+	m.PendingExecutor = strings.TrimSpace(m.PendingExecutor)
+	m.PendingModel = strings.TrimSpace(m.PendingModel)
+	m.PendingSwitchMode = strings.TrimSpace(m.PendingSwitchMode)
 	if m.Name == "" {
 		return Member{}, fmt.Errorf("%w: member name is required", ErrInvalid)
 	}
@@ -502,10 +523,14 @@ func insertMemberTx(tx *sql.Tx, m Member, now int64) (Member, error) {
 	_, err := tx.Exec(
 		`INSERT INTO members(
 			id, name, role, mission, mission_version, executor, model,
-			session_id, paused, retired, last_error, created_ms, updated_ms
-		) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			session_id, paused, retired, last_error,
+			pending_executor, pending_model, pending_switch_mode,
+			created_ms, updated_ms
+		) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		m.ID, m.Name, string(m.Role), m.Mission, m.MissionVersion, m.Executor, m.Model,
-		m.SessionID, boolToInt(m.Paused), boolToInt(m.Retired), m.LastError, m.CreatedMS, m.UpdatedMS,
+		m.SessionID, boolToInt(m.Paused), boolToInt(m.Retired), m.LastError,
+		m.PendingExecutor, m.PendingModel, m.PendingSwitchMode,
+		m.CreatedMS, m.UpdatedMS,
 	)
 	if err != nil {
 		if isUniqueViolation(err) {
@@ -518,17 +543,14 @@ func insertMemberTx(tx *sql.Tx, m Member, now int64) (Member, error) {
 
 func (d *InstanceDB) GetMember(memberID string) (Member, error) {
 	return scanMember(d.db.QueryRow(
-		`SELECT id, name, role, mission, mission_version, executor, model,
-		        session_id, paused, retired, last_error, created_ms, updated_ms
-		 FROM members WHERE id = ?`,
+		`SELECT `+memberSelectCols+` FROM members WHERE id = ?`,
 		memberID,
 	))
 }
 
 func (d *InstanceDB) GetMemberByName(name string) (Member, error) {
 	return scanMember(d.db.QueryRow(
-		`SELECT id, name, role, mission, mission_version, executor, model,
-		        session_id, paused, retired, last_error, created_ms, updated_ms
+		`SELECT `+memberSelectCols+`
 		 FROM members WHERE name = ?
 		 ORDER BY retired ASC, updated_ms DESC, id ASC
 		 LIMIT 1`,
@@ -537,9 +559,7 @@ func (d *InstanceDB) GetMemberByName(name string) (Member, error) {
 }
 
 func (d *InstanceDB) ListMembers(includeRetired bool) ([]Member, error) {
-	query := `SELECT id, name, role, mission, mission_version, executor, model,
-	                 session_id, paused, retired, last_error, created_ms, updated_ms
-	          FROM members`
+	query := `SELECT ` + memberSelectCols + ` FROM members`
 	if !includeRetired {
 		query += ` WHERE retired = 0`
 	}
@@ -567,9 +587,7 @@ func (d *InstanceDB) UpdateMember(memberID string, patch MemberPatch) (Member, e
 	var updated Member
 	err := d.Tx(func(tx *sql.Tx) error {
 		cur, err := scanMember(tx.QueryRow(
-			`SELECT id, name, role, mission, mission_version, executor, model,
-			        session_id, paused, retired, last_error, created_ms, updated_ms
-			 FROM members WHERE id = ?`,
+			`SELECT `+memberSelectCols+` FROM members WHERE id = ?`,
 			memberID,
 		))
 		if err != nil {
@@ -615,16 +633,28 @@ func (d *InstanceDB) UpdateMember(memberID string, patch MemberPatch) (Member, e
 		if patch.LastError != nil {
 			cur.LastError = *patch.LastError
 		}
+		if patch.PendingExecutor != nil {
+			cur.PendingExecutor = strings.TrimSpace(*patch.PendingExecutor)
+		}
+		if patch.PendingModel != nil {
+			cur.PendingModel = strings.TrimSpace(*patch.PendingModel)
+		}
+		if patch.PendingSwitchMode != nil {
+			cur.PendingSwitchMode = strings.TrimSpace(*patch.PendingSwitchMode)
+		}
 		cur.UpdatedMS = d.nowMS()
 
 		_, err = tx.Exec(
 			`UPDATE members
 			 SET name = ?, role = ?, mission = ?, mission_version = ?, executor = ?,
-			     model = ?, session_id = ?, paused = ?, retired = ?, last_error = ?, updated_ms = ?
+			     model = ?, session_id = ?, paused = ?, retired = ?, last_error = ?,
+			     pending_executor = ?, pending_model = ?, pending_switch_mode = ?,
+			     updated_ms = ?
 			 WHERE id = ?`,
 			cur.Name, string(cur.Role), cur.Mission, cur.MissionVersion, cur.Executor,
-			cur.Model, cur.SessionID, boolToInt(cur.Paused), boolToInt(cur.Retired), cur.LastError, cur.UpdatedMS,
-			cur.ID,
+			cur.Model, cur.SessionID, boolToInt(cur.Paused), boolToInt(cur.Retired), cur.LastError,
+			cur.PendingExecutor, cur.PendingModel, cur.PendingSwitchMode,
+			cur.UpdatedMS, cur.ID,
 		)
 		if err != nil {
 			if isUniqueViolation(err) {
@@ -667,10 +697,13 @@ func (d *InstanceDB) SetMemberSession(memberID, sessionID, lastError string) (Me
 // RetireMember marks a member as retired and clears its live session binding while preserving history.
 func (d *InstanceDB) RetireMember(memberID string) (Member, error) {
 	retired := true
-	emptySession := ""
+	empty := ""
 	return d.UpdateMember(memberID, MemberPatch{
-		Retired:   &retired,
-		SessionID: &emptySession,
+		Retired:           &retired,
+		SessionID:         &empty,
+		PendingExecutor:   &empty,
+		PendingModel:      &empty,
+		PendingSwitchMode: &empty,
 	})
 }
 
@@ -680,7 +713,9 @@ func scanMember(r rowScanner) (Member, error) {
 	var paused, retired int
 	err := r.Scan(
 		&m.ID, &m.Name, &role, &m.Mission, &m.MissionVersion, &m.Executor, &m.Model,
-		&m.SessionID, &paused, &retired, &m.LastError, &m.CreatedMS, &m.UpdatedMS,
+		&m.SessionID, &paused, &retired, &m.LastError,
+		&m.PendingExecutor, &m.PendingModel, &m.PendingSwitchMode,
+		&m.CreatedMS, &m.UpdatedMS,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Member{}, ErrMemberMissing
@@ -905,6 +940,9 @@ func validTaskStatus(st TaskStatus) bool {
 
 // ==================== 3. Messages ====================
 
+const messageSelectCols = `id, kind, author_kind, author_member_id, author_name,
+	author_executor, author_model, recipient_member_id, body, mentions_json, hop_count, created_ms`
+
 func (d *InstanceDB) CreateMessage(m Message) (Message, error) {
 	var created Message
 	err := d.Tx(func(tx *sql.Tx) error {
@@ -923,6 +961,8 @@ func insertMessageTx(tx *sql.Tx, m Message, now int64) (Message, error) {
 		return Message{}, fmt.Errorf("%w: invalid author kind %q", ErrInvalid, m.AuthorKind)
 	}
 	m.AuthorName = strings.TrimSpace(m.AuthorName)
+	m.AuthorExecutor = strings.TrimSpace(m.AuthorExecutor)
+	m.AuthorModel = strings.TrimSpace(m.AuthorModel)
 	if m.AuthorName == "" {
 		return Message{}, fmt.Errorf("%w: author name is required", ErrInvalid)
 	}
@@ -949,19 +989,19 @@ func insertMessageTx(tx *sql.Tx, m Message, now int64) (Message, error) {
 	if m.ID > 0 {
 		res, err = tx.Exec(
 			`INSERT INTO messages(
-				id, kind, author_kind, author_member_id, author_name,
+				id, kind, author_kind, author_member_id, author_name, author_executor, author_model,
 				recipient_member_id, body, mentions_json, hop_count, created_ms
-			) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			m.ID, string(m.Kind), string(m.AuthorKind), m.AuthorMemberID, m.AuthorName,
+			) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			m.ID, string(m.Kind), string(m.AuthorKind), m.AuthorMemberID, m.AuthorName, m.AuthorExecutor, m.AuthorModel,
 			m.RecipientMemberID, m.Body, string(mentionsBytes), m.HopCount, m.CreatedMS,
 		)
 	} else {
 		res, err = tx.Exec(
 			`INSERT INTO messages(
-				kind, author_kind, author_member_id, author_name,
+				kind, author_kind, author_member_id, author_name, author_executor, author_model,
 				recipient_member_id, body, mentions_json, hop_count, created_ms
-			) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			string(m.Kind), string(m.AuthorKind), m.AuthorMemberID, m.AuthorName,
+			) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			string(m.Kind), string(m.AuthorKind), m.AuthorMemberID, m.AuthorName, m.AuthorExecutor, m.AuthorModel,
 			m.RecipientMemberID, m.Body, string(mentionsBytes), m.HopCount, m.CreatedMS,
 		)
 	}
@@ -980,9 +1020,7 @@ func insertMessageTx(tx *sql.Tx, m Message, now int64) (Message, error) {
 
 func (d *InstanceDB) GetMessage(msgID int64) (Message, error) {
 	return scanMessage(d.db.QueryRow(
-		`SELECT id, kind, author_kind, author_member_id, author_name,
-		        recipient_member_id, body, mentions_json, hop_count, created_ms
-		 FROM messages WHERE id = ?`,
+		`SELECT `+messageSelectCols+` FROM messages WHERE id = ?`,
 		msgID,
 	))
 }
@@ -1025,9 +1063,7 @@ func (d *InstanceDB) ListMessages(filter MessageFilter) ([]Message, error) {
 		order = "DESC"
 	}
 
-	query := `SELECT id, kind, author_kind, author_member_id, author_name,
-	                 recipient_member_id, body, mentions_json, hop_count, created_ms
-	          FROM messages`
+	query := `SELECT ` + messageSelectCols + ` FROM messages`
 	if len(where) > 0 {
 		query += " WHERE " + strings.Join(where, " AND ")
 	}
@@ -1058,6 +1094,12 @@ func (d *InstanceDB) ListGroupMessages(afterID, beforeID int64, limit int) ([]Me
 // ListDirectMessages returns direct/targeted messages addressed to memberID, as well as
 // direct messages authored by memberID, in chronological ascending ID order.
 func (d *InstanceDB) ListDirectMessages(memberID string, afterID, beforeID int64, limit int) ([]Message, error) {
+	return d.ListDirectMessagesWithKinds(memberID, nil, afterID, beforeID, limit)
+}
+
+// ListDirectMessagesWithKinds returns direct/targeted messages involving memberID, optionally
+// narrowed to the supplied message kinds, in chronological ascending ID order.
+func (d *InstanceDB) ListDirectMessagesWithKinds(memberID string, kinds []MessageKind, afterID, beforeID int64, limit int) ([]Message, error) {
 	memberID = strings.TrimSpace(memberID)
 	if memberID == "" {
 		return nil, fmt.Errorf("%w: memberId is required", ErrInvalid)
@@ -1068,6 +1110,14 @@ func (d *InstanceDB) ListDirectMessages(memberID string, afterID, beforeID int64
 
 	where := []string{"(recipient_member_id = ? OR (kind = 'direct' AND author_member_id = ?))"}
 	args := []any{memberID, memberID}
+	if len(kinds) > 0 {
+		placeholders := make([]string, len(kinds))
+		for i, k := range kinds {
+			placeholders[i] = "?"
+			args = append(args, string(k))
+		}
+		where = append(where, "kind IN ("+strings.Join(placeholders, ",")+")")
+	}
 	if afterID > 0 {
 		where = append(where, "id > ?")
 		args = append(args, afterID)
@@ -1082,9 +1132,7 @@ func (d *InstanceDB) ListDirectMessages(memberID string, afterID, beforeID int64
 	if orderDesc {
 		order = "DESC"
 	}
-	query := `SELECT id, kind, author_kind, author_member_id, author_name,
-	                 recipient_member_id, body, mentions_json, hop_count, created_ms
-	          FROM messages WHERE ` + strings.Join(where, " AND ") + fmt.Sprintf(" ORDER BY id %s LIMIT ?", order)
+	query := `SELECT ` + messageSelectCols + ` FROM messages WHERE ` + strings.Join(where, " AND ") + fmt.Sprintf(" ORDER BY id %s LIMIT ?", order)
 	args = append(args, limit)
 
 	out, err := d.queryMessages(query, args...)
@@ -1108,8 +1156,7 @@ func (d *InstanceDB) ListInboxMessages(memberID string, afterID int64, limit int
 		limit = defaultListLimit
 	}
 	return d.queryMessages(
-		`SELECT id, kind, author_kind, author_member_id, author_name,
-		        recipient_member_id, body, mentions_json, hop_count, created_ms
+		`SELECT `+messageSelectCols+`
 		 FROM messages
 		 WHERE id > ?
 		   AND (recipient_member_id = '' OR recipient_member_id = ?)
@@ -1167,6 +1214,7 @@ func scanMessage(r rowScanner) (Message, error) {
 	var kind, authorKind, mentionsJSON string
 	err := r.Scan(
 		&m.ID, &kind, &authorKind, &m.AuthorMemberID, &m.AuthorName,
+		&m.AuthorExecutor, &m.AuthorModel,
 		&m.RecipientMemberID, &m.Body, &mentionsJSON, &m.HopCount, &m.CreatedMS,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -1526,6 +1574,111 @@ func (d *InstanceDB) RecordCronRun(cronID string, lastRunMS, nextRunMS int64, en
 		return err
 	})
 	return updated, err
+}
+
+func recordCronRunIfMatchTx(tx *sql.Tx, expected CronJob, lastRunMS, nextRunMS int64, enabled bool) (CronJob, bool, error) {
+	res, err := tx.Exec(
+		`UPDATE crons
+		 SET last_run_ms = ?, next_run_ms = ?, enabled = ?
+		 WHERE id = ? AND enabled = 1 AND next_run_ms = ? AND schedule = ? AND timezone = ?`,
+		lastRunMS, nextRunMS, boolToInt(enabled),
+		expected.ID, expected.NextRunMS, expected.Schedule, expected.Timezone,
+	)
+	if err != nil {
+		return CronJob{}, false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return CronJob{}, false, err
+	}
+	if n == 0 {
+		return CronJob{}, false, nil
+	}
+	updated, err := scanCron(tx.QueryRow(
+		`SELECT id, name, target_member_id, schedule, timezone, run_at_ms,
+		        prompt, enabled, last_run_ms, next_run_ms, created_by, created_ms
+		 FROM crons WHERE id = ?`,
+		expected.ID,
+	))
+	if err != nil {
+		return CronJob{}, false, err
+	}
+	return updated, true, nil
+}
+
+// UpdateCron mutates mutable fields on an existing cron job or one-shot reminder.
+func (d *InstanceDB) UpdateCron(cronID string, patch CronPatch) (CronJob, error) {
+	return d.UpdateCronWith(cronID, func(CronJob) (CronPatch, error) {
+		return patch, nil
+	})
+}
+
+// UpdateCronWith atomically reads the current cron job inside an immediate write transaction,
+// computes the patch from that fresh row, validates, and persists the update.
+func (d *InstanceDB) UpdateCronWith(cronID string, buildPatch func(cur CronJob) (CronPatch, error)) (CronJob, error) {
+	var updated CronJob
+	err := d.Tx(func(tx *sql.Tx) error {
+		cur, err := scanCron(tx.QueryRow(
+			`SELECT id, name, target_member_id, schedule, timezone, run_at_ms,
+			        prompt, enabled, last_run_ms, next_run_ms, created_by, created_ms
+			 FROM crons WHERE id = ?`,
+			cronID,
+		))
+		if err != nil {
+			return err
+		}
+		patch, err := buildPatch(cur)
+		if err != nil {
+			return err
+		}
+		updated, err = applyCronPatchTx(tx, cur, patch)
+		return err
+	})
+	return updated, err
+}
+
+func applyCronPatchTx(tx *sql.Tx, cur CronJob, patch CronPatch) (CronJob, error) {
+	if patch.Name != nil {
+		cur.Name = strings.TrimSpace(*patch.Name)
+	}
+	if patch.Schedule != nil {
+		cur.Schedule = strings.TrimSpace(*patch.Schedule)
+	}
+	if patch.Timezone != nil {
+		cur.Timezone = strings.TrimSpace(*patch.Timezone)
+	}
+	if patch.Prompt != nil {
+		prompt := strings.TrimSpace(*patch.Prompt)
+		if prompt == "" {
+			return CronJob{}, fmt.Errorf("%w: cron prompt cannot be empty", ErrInvalid)
+		}
+		cur.Prompt = prompt
+	}
+	if patch.Enabled != nil {
+		cur.Enabled = *patch.Enabled
+	}
+	if patch.RunAtMS != nil {
+		cur.RunAtMS = *patch.RunAtMS
+	}
+	if patch.NextRunMS != nil {
+		cur.NextRunMS = *patch.NextRunMS
+	}
+	if cur.Schedule == "" && cur.RunAtMS <= 0 {
+		return CronJob{}, fmt.Errorf("%w: either schedule or runAtMs is required", ErrInvalid)
+	}
+
+	_, err := tx.Exec(
+		`UPDATE crons
+		 SET name = ?, schedule = ?, timezone = ?, run_at_ms = ?,
+		     prompt = ?, enabled = ?, next_run_ms = ?
+		 WHERE id = ?`,
+		cur.Name, cur.Schedule, cur.Timezone, cur.RunAtMS,
+		cur.Prompt, boolToInt(cur.Enabled), cur.NextRunMS, cur.ID,
+	)
+	if err != nil {
+		return CronJob{}, err
+	}
+	return cur, nil
 }
 
 func (d *InstanceDB) DeleteCron(cronID string) error {

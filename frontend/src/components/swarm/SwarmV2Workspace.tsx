@@ -1,34 +1,54 @@
-import { Fragment, useMemo, useState, type ReactNode } from 'react'
-import { Button, Input, Select, Spin } from 'antd'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Spin } from 'antd'
 import {
   AgentLogo,
-  AtSignIcon,
-  ChecklistIcon,
-  ClockIcon,
   CloseIcon,
-  FileTextIcon,
+  GearIcon,
   HashIcon,
   PanelRightIcon,
   PauseIcon,
   PlayIcon,
   PlusIcon,
-  TrashIcon,
+  UserIcon,
   WarnIcon,
 } from '../../icons'
-import { agentName, isAgentKind } from '../../agent-kind'
+import { isAgentKind } from '../../agent-kind'
 import { useI18n } from '../../i18n'
 import { useLayout } from '../../layout'
+import { usePersistedViewState } from '../../view-state'
 import BackButton from '../BackButton'
-import ConversationComposer from '../chat/ConversationComposer'
+import type { ComposerAttachmentItem } from '../chat/ConversationComposer'
+import MobileSubPage from '../MobileSubPage'
 import Timestamp from '../Timestamp'
-import { shortModelName } from './swarm-chat-model'
 import {
+  deriveAllArtifactAcceptance,
+  deriveWaitingReplies,
+  formatLatestGroupPreview,
+  type SwarmV2WaitingReplyItem,
+} from './swarm-v2-acceptance'
+import {
+  type SwarmV2Artifact,
   type SwarmV2Member,
-  type SwarmV2TaskStatus,
 } from './swarm-v2-api'
+import {
+  artifactBaseName,
+  toProjectRelativePath,
+  type SwarmV2ReplyTarget,
+} from './swarm-v2-message-format'
+import {
+  formatMemberRuntimeLabel,
+  formatPendingSwitchTarget,
+  useSwarmV2GatewayCatalog,
+} from './swarm-v2-models'
 import { useSwarmV2 } from './useSwarmV2'
-import SwarmV2MemberPane from './SwarmV2MemberPane'
+import SwarmV2ArtifactPreview from './SwarmV2ArtifactPreview'
 import SwarmV2ConfigModal from './SwarmV2ConfigModal'
+import SwarmV2GroupChat, { type SwarmV2ChatFilter } from './SwarmV2GroupChat'
+import SwarmV2InboxTab from './SwarmV2InboxTab'
+import SwarmV2MemberPane from './SwarmV2MemberPane'
+import SwarmV2ScheduleTab from './SwarmV2ScheduleTab'
+import SwarmV2Stage from './SwarmV2Stage'
+import SwarmV2TasksTab from './SwarmV2TasksTab'
 import './swarm-v2.css'
 
 export type SwarmV2WorkspaceProps = {
@@ -39,85 +59,76 @@ export type SwarmV2WorkspaceProps = {
   onBack?: () => void
 }
 
-type DrawerTab = 'tasks' | 'artifacts' | 'crons'
-type PhonePane = 'list' | 'content' | 'drawer'
+export type SwarmV2RightTab = 'inbox' | 'stage' | 'artifact' | 'tasks' | 'schedule'
+type MobileSubTab = 'chat' | SwarmV2RightTab
 
-const TASK_STATUSES: SwarmV2TaskStatus[] = ['todo', 'doing', 'done', 'blocked']
-
-function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B'
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-}
-
-function renderMessageWithMentions(body: string, mentionTargets: Set<string>): ReactNode {
-  const regex = /(^|[\s，。！？、；：,.!?;:([（【])(@[^\s@，。！？、；：,.!?;:)\]）】]+)/g
-  const nodes: ReactNode[] = []
-  let lastIndex = 0
-  let match: RegExpExecArray | null
-  let keyIndex = 0
-
-  while ((match = regex.exec(body)) !== null) {
-    const prefix = match[1]
-    const token = match[2]
-    const tokenStart = match.index + prefix.length
-    if (tokenStart > lastIndex) {
-      nodes.push(<Fragment key={`t-${keyIndex++}`}>{body.slice(lastIndex, tokenStart)}</Fragment>)
-    }
-    const handle = token.slice(1).toLowerCase()
-    const known = handle === 'all' || handle === 'human' || handle === 'main' || handle === '人类' || handle === '所有人' || mentionTargets.has(handle)
-    if (known) {
-      nodes.push(<span key={`m-${keyIndex++}`} className="swarm-v2-mention">{token}</span>)
-    } else {
-      nodes.push(<Fragment key={`u-${keyIndex++}`}>{token}</Fragment>)
-    }
-    lastIndex = tokenStart + token.length
-  }
-
-  if (lastIndex < body.length) {
-    nodes.push(<Fragment key={`e-${keyIndex++}`}>{body.slice(lastIndex)}</Fragment>)
-  }
-  return nodes.length ? nodes : body
-}
-
-export default function SwarmV2Workspace({ swarmId, onOpenFile, onOpenSession, openTerm, onBack }: SwarmV2WorkspaceProps) {
+export default function SwarmV2Workspace({
+  swarmId,
+  onOpenFile,
+  onOpenSession,
+  openTerm,
+  onBack,
+}: SwarmV2WorkspaceProps) {
   const { t } = useI18n()
-  const { phone } = useLayout()
+  const { phone, size } = useLayout()
   const swarm = useSwarmV2(swarmId)
+  const gateway = useSwarmV2GatewayCatalog(true)
   const handleOpenSession = onOpenSession ?? openTerm
 
   const [selected, setSelected] = useState<'group' | string>('group')
-  const [drawerOpen, setDrawerOpen] = useState(false)
-  const [drawerTab, setDrawerTab] = useState<DrawerTab>('tasks')
-  const [phonePane, setPhonePane] = useState<PhonePane>('content')
+  const [groupFilter, setGroupFilter] = useState<SwarmV2ChatFilter>('all')
+  const [rightOpen, setRightOpen] = usePersistedViewState(
+    'swarm.v2.inspector.open',
+    'roami.swarm.v2.inspector.open',
+    size === 'large',
+    {
+      policy: 'view',
+      parse: raw => raw === '1' || raw === 'true',
+      serialize: value => (value ? '1' : '0'),
+    },
+  )
+  // Prototype default right tab: 待处理 (inbox)
+  const [rightTab, setRightTab] = useState<SwarmV2RightTab>('inbox')
+  const [mobileTab, setMobileTab] = useState<MobileSubTab>('chat')
+  const [mobileMembersOpen, setMobileMembersOpen] = useState(false)
+  const [selectedArtifactId, setSelectedArtifactId] = useState<string | null>(null)
+  const [memberFilterId, setMemberFilterId] = useState<string | null>(null)
+  const [selectedStageMemberId, setSelectedStageMemberId] = useState<string | null>(null)
+  const [jumpToMessage, setJumpToMessage] = useState<{ id: number; nonce: number } | null>(null)
   const [configTarget, setConfigTarget] = useState<{ open: boolean; member: SwarmV2Member | null }>({
     open: false,
     member: null,
   })
 
-  // 群聊输入草稿
+  // Lifted group composer state so switching channels preserves draft, attachments, and reply target
   const [groupDraft, setGroupDraft] = useState('')
-  const [groupSending, setGroupSending] = useState(false)
-  const [groupError, setGroupError] = useState('')
-  const [earlierBusy, setEarlierBusy] = useState(false)
+  const [groupAttachments, setGroupAttachments] = useState<ComposerAttachmentItem[]>([])
+  const [groupReplyTarget, setGroupReplyTarget] = useState<SwarmV2ReplyTarget | null>(null)
+  const [draftFocusNonce, setDraftFocusNonce] = useState(0)
+  const [memberDraftSeed, setMemberDraftSeed] = useState<{ text: string; nonce: number }>({ text: '', nonce: 0 })
   const [pauseBusy, setPauseBusy] = useState(false)
   const [workspaceError, setWorkspaceError] = useState('')
 
-  // 任务板快捷添加表单
-  const [taskTitle, setTaskTitle] = useState('')
-  const [taskAssignee, setTaskAssignee] = useState('')
-  const [taskBusy, setTaskBusy] = useState(false)
-  const [taskError, setTaskError] = useState('')
+  useEffect(() => {
+    setGroupDraft('')
+    setGroupAttachments([])
+    setGroupReplyTarget(null)
+    setSelectedArtifactId(null)
+    setGroupFilter('all')
+    setRightTab('inbox')
+    setMobileTab('chat')
+    setMobileMembersOpen(false)
+  }, [swarmId])
 
-  // 闹钟快捷添加表单
-  const [cronMode, setCronMode] = useState<'cron' | 'once'>('cron')
-  const [cronSchedule, setCronSchedule] = useState('0 9 * * *')
-  const [cronAfterMinutes, setCronAfterMinutes] = useState('30')
-  const [cronTarget, setCronTarget] = useState('')
-  const [cronPrompt, setCronPrompt] = useState('')
-  const [cronBusy, setCronBusy] = useState(false)
-  const [cronError, setCronError] = useState('')
+  // Preload audit stream when entering Stage tab so DM/tick handoffs appear on stage;
+  // intentionally keyed on stageVisible/swarmId so transient failures do not trigger a retry loop.
+  const stageVisible = (phone && mobileTab === 'stage') || (!phone && rightOpen && rightTab === 'stage')
+  useEffect(() => {
+    if (stageVisible && !swarm.auditLoaded) {
+      void swarm.loadAuditMessages()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stageVisible, swarmId])
 
   const activeMembers = useMemo(() => {
     const list = (swarm.data?.members || []).filter(item => !item.retired)
@@ -132,14 +143,8 @@ export default function SwarmV2Workspace({ swarmId, onOpenFile, onOpenSession, o
     [swarm.data?.members],
   )
 
-  const mentionTargets = useMemo(() => {
-    const set = new Set<string>()
-    for (const m of activeMembers) set.add(m.name.toLowerCase())
-    return set
-  }, [activeMembers])
-
-  const onlineCount = useMemo(
-    () => activeMembers.filter(m => m.state !== 'offline').length,
+  const workingCount = useMemo(
+    () => activeMembers.filter(m => m.state === 'working').length,
     [activeMembers],
   )
 
@@ -148,27 +153,173 @@ export default function SwarmV2Workspace({ swarmId, onOpenFile, onOpenSession, o
     [selected, activeMembers],
   )
 
-  const groupMessages = useMemo(
-    () => (swarm.data?.messages || []).filter(msg => !msg.recipientMemberId),
-    [swarm.data?.messages],
+  const acceptanceById = useMemo(
+    () => deriveAllArtifactAcceptance(
+      swarm.data?.artifacts || [],
+      swarm.data?.messages || [],
+      memberById,
+      t('swarm.v2.you'),
+    ),
+    [swarm.data?.artifacts, swarm.data?.messages, memberById, t],
   )
 
-  const defaultCronTarget = cronTarget || activeMembers[0]?.id || ''
+  const waitingReplies = useMemo(
+    () => deriveWaitingReplies(
+      swarm.data?.tasks || [],
+      swarm.data?.messages || [],
+      memberById,
+      t('swarm.v2.system'),
+    ),
+    [swarm.data?.tasks, swarm.data?.messages, memberById, t],
+  )
 
-  const selectChannel = (next: 'group' | string) => {
+  const pendingArtifactCount = useMemo(
+    () => (swarm.data?.artifacts || []).filter(a => !acceptanceById.get(a.id)?.verified).length,
+    [swarm.data?.artifacts, acceptanceById],
+  )
+
+  const inboxCount = pendingArtifactCount + waitingReplies.length
+
+  const doingTaskCount = useMemo(
+    () => (swarm.data?.tasks || []).filter(task => task.status === 'doing').length,
+    [swarm.data?.tasks],
+  )
+
+  const latestGroupPreview = useMemo(
+    () => formatLatestGroupPreview(
+      swarm.data?.messages || [],
+      memberById,
+      t('swarm.v2.you'),
+      t('swarm.v2.system'),
+    ),
+    [swarm.data?.messages, memberById, t],
+  )
+
+  const handleOpenFile = useMemo(() => {
+    if (!onOpenFile) return undefined
+    return (targetPath: string, baseDir: string) => {
+      const effectiveDir = baseDir || swarm.data?.swarm.projectDir || ''
+      const relative = toProjectRelativePath(targetPath, effectiveDir)
+      if (!relative) return
+      onOpenFile(relative, effectiveDir)
+    }
+  }, [onOpenFile, swarm.data?.swarm.projectDir])
+
+  const clearMemberDraftSeed = useCallback(() => {
+    setMemberDraftSeed(prev => (prev.text ? { text: '', nonce: prev.nonce } : prev))
+  }, [])
+
+  const selectChannel = useCallback((next: 'group' | string) => {
+    clearMemberDraftSeed()
     setSelected(next)
-    if (phone) setPhonePane('content')
-  }
-
-  const toggleDrawer = () => {
+    if (next === 'group') {
+      setGroupFilter('all')
+    } else {
+      setSelectedStageMemberId(next)
+    }
     if (phone) {
-      setPhonePane(prev => (prev === 'drawer' ? 'content' : 'drawer'))
+      setMobileMembersOpen(false)
+      setMobileTab('chat')
+    }
+  }, [phone, clearMemberDraftSeed])
+
+  const handleOpenArtifact = useCallback((artifact: SwarmV2Artifact) => {
+    setSelectedArtifactId(artifact.id)
+    setRightTab('artifact')
+    if (phone) {
+      setMobileTab('artifact')
       return
     }
-    setDrawerOpen(prev => !prev)
-  }
+    setRightOpen(true)
+  }, [phone, setRightOpen])
 
-  const handleTogglePause = async () => {
+  const handleOpenDMAudit = useCallback(() => {
+    setSelected('group')
+    setGroupFilter('dm')
+    if (phone) setMobileTab('chat')
+    void swarm.loadAuditMessages()
+  }, [phone, swarm])
+
+  const handleStageSelectMember = useCallback((memberId: string) => {
+    setSelectedStageMemberId(memberId)
+    setSelected(memberId)
+    if (phone) setMobileTab('chat')
+  }, [phone])
+
+  const handleJumpToFlow = useCallback((flow: { messageId?: number; artifactId?: string; openDMAudit?: boolean }) => {
+    if (flow.openDMAudit) {
+      handleOpenDMAudit()
+      if (flow.messageId) {
+        setJumpToMessage(prev => ({ id: flow.messageId!, nonce: (prev?.nonce || 0) + 1 }))
+      }
+      return
+    }
+    if (flow.artifactId) {
+      const targetArtifact = swarm.data?.artifacts.find(item => item.id === flow.artifactId)
+      if (targetArtifact) {
+        handleOpenArtifact(targetArtifact)
+        return
+      }
+    }
+    if (flow.messageId) {
+      setSelected('group')
+      setGroupFilter('all')
+      if (phone) setMobileTab('chat')
+      setJumpToMessage(prev => ({ id: flow.messageId!, nonce: (prev?.nonce || 0) + 1 }))
+    }
+  }, [handleOpenDMAudit, swarm.data?.artifacts, handleOpenArtifact, phone])
+
+  // Conversational acceptance: clicking 通过 sends a structured confirmation message into group chat.
+  const handleApproveArtifact = useCallback(async (artifact: SwarmV2Artifact) => {
+    const prefix = artifact.memberName ? `@${artifact.memberName} ` : ''
+    const body = `${prefix}${t('swarm.v2.artifact.approveMessage', { path: artifactBaseName(artifact.path) })} (${artifact.path})`
+    await swarm.sendMessage({ body })
+    setSelected('group')
+    setGroupFilter('all')
+    if (phone) setMobileTab('chat')
+  }, [swarm, t, phone])
+
+  const handleRequestArtifactChanges = useCallback((artifact: SwarmV2Artifact) => {
+    const draftText = t('swarm.v2.artifact.feedbackDraft', { path: artifactBaseName(artifact.path) })
+    const author = artifact.memberId ? memberById.get(artifact.memberId) : null
+    if (author && !author.retired) {
+      setSelected(author.id)
+      setMemberDraftSeed(prev => ({ text: draftText, nonce: prev.nonce + 1 }))
+    } else {
+      const prefix = artifact.memberName ? `@${artifact.memberName} ` : ''
+      setGroupDraft(`${prefix}${draftText}`)
+      setSelected('group')
+      setGroupFilter('all')
+      setDraftFocusNonce(n => n + 1)
+    }
+    if (phone) setMobileTab('chat')
+  }, [memberById, t, phone])
+
+  const handleReplyWaitingItem = useCallback((item: SwarmV2WaitingReplyItem) => {
+    if (item.kind === 'message' && item.messageId) {
+      setSelected('group')
+      setGroupFilter('all')
+      if (item.memberName) {
+        setGroupDraft(prev => (prev.startsWith(`@${item.memberName} `) ? prev : `@${item.memberName} ${prev}`))
+      }
+      setJumpToMessage(prev => ({ id: item.messageId!, nonce: (prev?.nonce || 0) + 1 }))
+      setDraftFocusNonce(n => n + 1)
+      if (phone) setMobileTab('chat')
+      return
+    }
+    if (item.memberId && memberById.has(item.memberId)) {
+      setSelected(item.memberId)
+      setMemberDraftSeed(prev => ({ text: '', nonce: prev.nonce + 1 }))
+      if (phone) setMobileTab('chat')
+      return
+    }
+    setSelected('group')
+    setGroupFilter('all')
+    setDraftFocusNonce(n => n + 1)
+    if (phone) setMobileTab('chat')
+  }, [memberById, phone])
+
+  const handleTogglePause = useCallback(async () => {
     if (pauseBusy || !swarm.data) return
     setPauseBusy(true)
     setWorkspaceError('')
@@ -180,108 +331,7 @@ export default function SwarmV2Workspace({ swarmId, onOpenFile, onOpenSession, o
     } finally {
       setPauseBusy(false)
     }
-  }
-
-  const handleLoadEarlier = async () => {
-    if (earlierBusy) return
-    setEarlierBusy(true)
-    setGroupError('')
-    try {
-      await swarm.loadEarlierMessages()
-    } catch (cause) {
-      const reason = cause instanceof Error ? cause.message : String(cause)
-      setGroupError(t('swarm.v2.loadEarlierFailed', { reason }))
-    } finally {
-      setEarlierBusy(false)
-    }
-  }
-
-  const handleSendGroup = async () => {
-    const body = groupDraft.trim()
-    if (!body || groupSending) return
-    setGroupSending(true)
-    setGroupError('')
-    try {
-      await swarm.sendMessage({ body })
-      setGroupDraft('')
-    } catch (cause) {
-      const reason = cause instanceof Error ? cause.message : String(cause)
-      setGroupError(t('swarm.v2.sendFailed', { reason }))
-    } finally {
-      setGroupSending(false)
-    }
-  }
-
-  const insertMention = (handle: string) => {
-    setGroupDraft(prev => {
-      const spacer = prev && !/\s$/.test(prev) ? ' ' : ''
-      return `${prev}${spacer}@${handle} `
-    })
-  }
-
-  const handleAddTask = async () => {
-    const title = taskTitle.trim()
-    if (!title || taskBusy) return
-    setTaskBusy(true)
-    setTaskError('')
-    try {
-      await swarm.createTask({
-        title,
-        assigneeMemberId: taskAssignee || undefined,
-      })
-      setTaskTitle('')
-    } catch (cause) {
-      const reason = cause instanceof Error ? cause.message : String(cause)
-      setTaskError(t('swarm.v2.actionFailed', { reason }))
-    } finally {
-      setTaskBusy(false)
-    }
-  }
-
-  const handleUpdateTaskStatus = async (taskId: string, status: SwarmV2TaskStatus) => {
-    setTaskError('')
-    try {
-      await swarm.updateTask(taskId, { status })
-    } catch (cause) {
-      const reason = cause instanceof Error ? cause.message : String(cause)
-      setTaskError(t('swarm.v2.actionFailed', { reason }))
-    }
-  }
-
-  const handleAddCron = async () => {
-    const prompt = cronPrompt.trim()
-    const targetMemberId = defaultCronTarget
-    if (!prompt || !targetMemberId || cronBusy) return
-    setCronBusy(true)
-    setCronError('')
-    try {
-      if (cronMode === 'cron') {
-        const schedule = cronSchedule.trim()
-        if (!schedule) return
-        await swarm.createCron({ targetMemberId, schedule, prompt })
-      } else {
-        const minutes = Number.parseFloat(cronAfterMinutes)
-        if (!Number.isFinite(minutes) || minutes <= 0) return
-        await swarm.createCron({ targetMemberId, afterSeconds: Math.round(minutes * 60), prompt })
-      }
-      setCronPrompt('')
-    } catch (cause) {
-      const reason = cause instanceof Error ? cause.message : String(cause)
-      setCronError(t('swarm.v2.actionFailed', { reason }))
-    } finally {
-      setCronBusy(false)
-    }
-  }
-
-  const handleDeleteCron = async (cronId: string) => {
-    setCronError('')
-    try {
-      await swarm.deleteCron(cronId)
-    } catch (cause) {
-      const reason = cause instanceof Error ? cause.message : String(cause)
-      setCronError(t('swarm.v2.actionFailed', { reason }))
-    }
-  }
+  }, [pauseBusy, swarm, t])
 
   if (swarm.loading && !swarm.data) {
     return (
@@ -313,551 +363,465 @@ export default function SwarmV2Workspace({ swarmId, onOpenFile, onOpenSession, o
   }
 
   const { swarm: summary, tasks, artifacts, crons } = swarm.data
-  const showSidebar = !phone || phonePane === 'list'
-  const showMain = !phone || phonePane === 'content'
-  const showDrawer = phone ? phonePane === 'drawer' : drawerOpen
+  const showDesktopRight = !phone && rightOpen
+  const activeRightTab: SwarmV2RightTab = phone && mobileTab !== 'chat' ? mobileTab : rightTab
 
   const reconnectingBadge = swarm.reconnecting && !swarm.connected ? (
-    <span className="swarm-v2-badge warn" role="status">{t('swarm.v2.reconnecting')}</span>
+    <span className="swarm-v2-st-pill warn" role="status">{t('swarm.v2.reconnecting')}</span>
   ) : null
 
-  const drawerToggleButton = (
+  const reopenRightBtn = !phone && !rightOpen ? (
     <button
       type="button"
-      className="tt-act ico"
-      aria-label={showDrawer ? t('swarm.v2.closeDrawer') : t('swarm.v2.openDrawer')}
-      aria-expanded={showDrawer}
-      onClick={toggleDrawer}
+      className="tt-act ghost"
+      aria-label={t('swarm.v2.openRightPanel')}
+      onClick={() => setRightOpen(true)}
     >
-      <PanelRightIcon size={15} />
+      <PanelRightIcon size={14} />
+      <span>{t('swarm.v2.expandPanel')}</span>
     </button>
-  )
+  ) : null
 
-  return (
-    <div className="swarm-v2" aria-label={t('swarm.v2.workspaceLabel')}>
-      {showSidebar && (
-        <aside className="swarm-v2-sidebar" aria-label={t('swarm.v2.membersNav')}>
-          <div className="swarm-v2-sidebar-head">
-            <div className="swarm-v2-team-meta">
-              {onBack && <BackButton label={t('common.back')} onClick={onBack} />}
-              <h2 className="swarm-v2-team-name">{summary.name}</h2>
-              {summary.paused && <span className="swarm-v2-badge warn">{t('swarm.v2.pausedBadge')}</span>}
-            </div>
-            <div className="swarm-v2-sidebar-actions">
-              <button
-                type="button"
-                className={`tt-act ico ${summary.paused ? 'ok' : ''}`}
-                aria-label={summary.paused ? t('swarm.v2.resumeTeam') : t('swarm.v2.pauseTeam')}
-                aria-pressed={summary.paused}
-                disabled={pauseBusy}
-                onClick={() => void handleTogglePause()}
-              >
-                {summary.paused ? <PlayIcon size={12} /> : <PauseIcon size={12} />}
-              </button>
-              <button
-                type="button"
-                className="tt-act ico"
-                aria-label={t('swarm.v2.addMember')}
-                onClick={() => setConfigTarget({ open: true, member: null })}
-              >
-                <PlusIcon size={14} />
-              </button>
-            </div>
-          </div>
+  const openTasksForConfigMember = configTarget.member
+    ? tasks.filter(task => task.assigneeMemberId === configTarget.member!.id && task.status !== 'done').length
+    : 0
 
-          {workspaceError && (
-            <div className="swarm-v2-error-banner" role="alert">
-              <WarnIcon size={14} />
-              <span className="swarm-v2-error-banner-text">{workspaceError}</span>
-            </div>
-          )}
+  const renderSidebarContent = (inMobileDrawer: boolean) => (
+    <>
+      <div className="swarm-v2-sidebar-head">
+        <div className="swarm-v2-team-meta">
+          {!inMobileDrawer && !phone && onBack && <BackButton label={t('common.back')} onClick={onBack} />}
+          <h2 className="swarm-v2-team-name">{summary.name}</h2>
+        </div>
+        <div className="swarm-v2-sidebar-actions">
+          <button
+            type="button"
+            className={`tt-act ico ghost${summary.paused ? ' on' : ''}`}
+            aria-label={summary.paused ? t('swarm.v2.resumeTeam') : t('swarm.v2.pauseTeam')}
+            aria-pressed={summary.paused}
+            disabled={pauseBusy}
+            onClick={() => void handleTogglePause()}
+          >
+            {summary.paused ? <PlayIcon size={12} /> : <PauseIcon size={12} />}
+          </button>
+          <button
+            type="button"
+            className="tt-act ico ghost"
+            aria-label={t('swarm.v2.addMember')}
+            onClick={() => {
+              if (inMobileDrawer) setMobileMembersOpen(false)
+              setConfigTarget({ open: true, member: null })
+            }}
+          >
+            <PlusIcon size={14} />
+          </button>
+        </div>
+      </div>
 
-          <nav className="swarm-v2-member-list" aria-label={t('swarm.v2.membersNav')}>
+      {workspaceError && (
+        <div className="swarm-v2-error-banner" role="alert">
+          <WarnIcon size={14} />
+          <span className="swarm-v2-error-banner-text">{workspaceError}</span>
+        </div>
+      )}
+
+      <nav className="swarm-v2-member-list" aria-label={t('swarm.v2.membersNav')}>
+        <button
+          type="button"
+          className={`swarm-v2-side-row${selectedMember === null ? ' is-on' : ''}`}
+          aria-current={selectedMember === null ? 'true' : undefined}
+          onClick={() => selectChannel('group')}
+        >
+          <span className="swarm-v2-av group" aria-hidden="true">
+            <HashIcon size={16} />
+          </span>
+          <span className="swarm-v2-side-body">
+            <span className="swarm-v2-side-top">
+              <span className="swarm-v2-side-name">{t('swarm.v2.groupChat')}</span>
+              {latestGroupPreview && latestGroupPreview.createdMs > 0 && (
+                <span className="swarm-v2-side-right swarm-v2-msg-time">
+                  <Timestamp value={latestGroupPreview.createdMs} />
+                </span>
+              )}
+            </span>
+            <span className="swarm-v2-side-sub">
+              {latestGroupPreview
+                ? latestGroupPreview.text
+                : t('swarm.v2.groupChatWorkingMeta', { count: activeMembers.length, working: workingCount })}
+            </span>
+          </span>
+        </button>
+
+        <div className="swarm-v2-side-section-label">
+          {t('swarm.v2.directSectionLabel', { count: activeMembers.length })}
+        </div>
+
+        {activeMembers.map(member => {
+          const isSelected = selectedMember?.id === member.id
+          const logoKind = isAgentKind(member.executor) ? member.executor : 'native'
+          const stepKey = member.switchStep && member.switchStep >= 1 && member.switchStep <= 4
+            ? `swarm.v2.switchStep.${member.switchStep}`
+            : ''
+          const hasPendingSwitch = Boolean(member.pendingExecutor || member.pendingModel)
+          const pendingTarget = hasPendingSwitch
+            ? formatPendingSwitchTarget(member.pendingExecutor, member.pendingModel, member.executor, gateway.titleLookup)
+            : ''
+          const statusText = member.state === 'switching' && stepKey
+            ? t('swarm.v2.state.switchingStep', { step: member.switchStep!, label: t(stepKey) })
+            : t(`swarm.v2.state.${member.state}`)
+          const runtimeLabel = hasPendingSwitch
+            ? t('swarm.v2.state.pendingSwitch', { target: pendingTarget })
+            : formatMemberRuntimeLabel(member.executor, member.model, gateway.titleLookup)
+
+          return (
             <button
+              key={member.id}
               type="button"
-              className="swarm-v2-nav-item"
-              aria-current={selectedMember === null ? 'true' : undefined}
-              onClick={() => selectChannel('group')}
+              className={`swarm-v2-side-row${isSelected ? ' is-on' : ''}${member.state === 'offline' ? ' is-offline' : ''}`}
+              aria-current={isSelected ? 'true' : undefined}
+              onClick={() => selectChannel(member.id)}
             >
-              <HashIcon size={15} />
-              <span className="swarm-v2-nav-body">
-                <span className="swarm-v2-nav-name">{t('swarm.v2.groupChat')}</span>
-                <span className="swarm-v2-nav-sub">
-                  {t('swarm.v2.groupChatSubtitle', { count: activeMembers.length, online: onlineCount })}
+              <span className="swarm-v2-av" data-state={member.state} aria-hidden="true">
+                <AgentLogo kind={logoKind} size={17} />
+              </span>
+              <span className="swarm-v2-side-body">
+                <span className="swarm-v2-side-top">
+                  <span className="swarm-v2-side-name">{member.name}</span>
+                  {member.role === 'main' && (
+                    <span className="swarm-v2-role-tag">{t('swarm.v2.role.main')}</span>
+                  )}
+                  <span className="swarm-v2-side-right">
+                    <span className={`swarm-v2-st-pill ${member.state}`}>
+                      {statusText}
+                    </span>
+                  </span>
+                </span>
+                <span className="swarm-v2-side-sub-wrap">
+                  <span className="swarm-v2-side-sub">{runtimeLabel}</span>
+                  {Boolean(member.unreadCount && member.unreadCount > 0) && (
+                    <span className="swarm-v2-unread-badge">{member.unreadCount}</span>
+                  )}
+                  {member.lastError && (
+                    <span className="swarm-v2-warn-ico" aria-label={t('swarm.v2.member.lastError')}>
+                      <WarnIcon size={13} />
+                    </span>
+                  )}
                 </span>
               </span>
             </button>
+          )
+        })}
+      </nav>
+    </>
+  )
 
-            {activeMembers.map(member => {
-              const logoKind = isAgentKind(member.executor) ? member.executor : 'native'
-              const frameworkLabel = member.executor === 'claude' ? 'Claude Code' : agentName(member.executor)
-              const modelLabel = shortModelName(member.model) || member.model
-              return (
-                <button
-                  key={member.id}
-                  type="button"
-                  className="swarm-v2-nav-item"
-                  aria-current={selectedMember?.id === member.id ? 'true' : undefined}
-                  onClick={() => selectChannel(member.id)}
-                >
-                  <span
-                    className="swarm-v2-dot"
-                    data-state={member.state}
-                    aria-label={t(`swarm.v2.state.${member.state}`)}
-                  />
-                  <span className="swarm-v2-nav-body">
-                    <span className="swarm-v2-nav-title-row">
-                      <span className="swarm-v2-nav-name">{member.name}</span>
-                      {member.role === 'main' && (
-                        <span className="swarm-v2-badge accent">{t('swarm.v2.role.main')}</span>
-                      )}
-                      {member.paused && (
-                        <span className="swarm-v2-badge warn">{t('swarm.v2.memberPausedBadge')}</span>
-                      )}
-                    </span>
-                    <span className="swarm-v2-nav-sub">
-                      <span className="tt-agentmark" aria-hidden="true">
-                        <AgentLogo kind={logoKind} size={12} />
-                      </span>
-                      <span>{modelLabel ? `${frameworkLabel} · ${modelLabel}` : frameworkLabel}</span>
-                    </span>
+  const renderRightTabContent = (tab: SwarmV2RightTab) => {
+    if (tab === 'inbox') {
+      return (
+        <SwarmV2InboxTab
+          artifacts={artifacts}
+          acceptanceById={acceptanceById}
+          waitingReplies={waitingReplies}
+          memberById={memberById}
+          onOpenArtifact={handleOpenArtifact}
+          onApproveArtifact={handleApproveArtifact}
+          onRequestChanges={handleRequestArtifactChanges}
+          onReplyWaitingItem={handleReplyWaitingItem}
+        />
+      )
+    }
+    if (tab === 'stage') {
+      return (
+        <SwarmV2Stage
+          snapshot={swarm.data!}
+          auditMessages={swarm.auditMessages}
+          selectedMemberId={selectedStageMemberId || selectedMember?.id || null}
+          onSelectMember={handleStageSelectMember}
+          onJumpToFlow={handleJumpToFlow}
+        />
+      )
+    }
+    if (tab === 'artifact') {
+      return (
+        <SwarmV2ArtifactPreview
+          artifacts={artifacts}
+          selectedArtifactId={selectedArtifactId}
+          onSelectArtifact={artifact => setSelectedArtifactId(artifact?.id || null)}
+          acceptanceById={acceptanceById}
+          memberById={memberById}
+          projectDir={summary.projectDir}
+          onApproveArtifact={handleApproveArtifact}
+          onRequestChanges={handleRequestArtifactChanges}
+          onOpenFile={handleOpenFile}
+        />
+      )
+    }
+    if (tab === 'tasks') {
+      return (
+        <SwarmV2TasksTab
+          tasks={tasks}
+          members={activeMembers}
+          memberById={memberById}
+          artifacts={artifacts}
+          onCreateTask={swarm.createTask}
+          onUpdateTask={swarm.updateTask}
+          onOpenArtifact={handleOpenArtifact}
+          onOpenMemberChat={memberId => selectChannel(memberId)}
+        />
+      )
+    }
+    return (
+      <SwarmV2ScheduleTab
+        teamPaused={summary.paused}
+        crons={crons}
+        members={activeMembers}
+        memberById={memberById}
+        onCreateCron={swarm.createCron}
+        onUpdateCron={swarm.updateCron}
+        onDeleteCron={swarm.deleteCron}
+      />
+    )
+  }
+
+  const rightTabs: { id: SwarmV2RightTab; label: string; count?: number }[] = [
+    { id: 'inbox', label: t('swarm.v2.tab.inbox'), count: inboxCount },
+    { id: 'stage', label: t('swarm.v2.tab.stage') },
+    { id: 'artifact', label: t('swarm.v2.tab.artifact'), count: artifacts.length },
+    { id: 'tasks', label: t('swarm.v2.tab.tasks'), count: doingTaskCount },
+    { id: 'schedule', label: t('swarm.v2.tab.schedule') },
+  ]
+
+  const mobileTabs: { id: MobileSubTab; label: string; count?: number }[] = [
+    { id: 'chat', label: t('swarm.v2.tab.chat') },
+    { id: 'inbox', label: t('swarm.v2.tab.inbox'), count: inboxCount },
+    { id: 'stage', label: t('swarm.v2.tab.stage') },
+    { id: 'artifact', label: t('swarm.v2.tab.artifact') },
+    { id: 'tasks', label: t('swarm.v2.tab.tasks') },
+    { id: 'schedule', label: t('swarm.v2.tab.schedule') },
+  ]
+
+  return (
+    <div className="swarm-v2" aria-label={t('swarm.v2.workspaceLabel')}>
+      {phone && (
+        <>
+          {selectedMember && (
+            <header className="swarm-v2-mobile-head">
+              <div className="swarm-v2-mobile-head-left">
+                <BackButton
+                  label={t('swarm.v2.groupChat')}
+                  onClick={() => {
+                    setSelected('group')
+                    setMobileTab('chat')
+                  }}
+                />
+                <div className="swarm-v2-mobile-titles">
+                  <span className="swarm-v2-mobile-title">{selectedMember.name}</span>
+                  <span className="swarm-v2-mobile-sub">
+                    {`${t(`swarm.v2.state.${selectedMember.state}`)} · ${formatMemberRuntimeLabel(selectedMember.executor, selectedMember.model, gateway.titleLookup)}`}
                   </span>
-                  {member.lastError && (
-                    <span className="swarm-v2-warn-ico" aria-label={t('swarm.v2.member.lastError')}>
-                      <WarnIcon size={14} />
-                    </span>
+                </div>
+              </div>
+              <div className="swarm-v2-mobile-head-right">
+                {reconnectingBadge}
+                <button
+                  type="button"
+                  className="tt-act ico ghost"
+                  aria-label={t('swarm.v2.membersNav')}
+                  onClick={() => setMobileMembersOpen(true)}
+                >
+                  <UserIcon size={18} />
+                </button>
+                <button
+                  type="button"
+                  className="tt-act ico ghost"
+                  aria-label={t('swarm.v2.member.settings')}
+                  onClick={() => setConfigTarget({ open: true, member: selectedMember })}
+                >
+                  <GearIcon size={18} />
+                </button>
+              </div>
+            </header>
+          )}
+
+          <div className="swarm-v2-mobile-bar">
+            {!selectedMember && (
+              <button
+                type="button"
+                className="swarm-v2-mobile-members-btn"
+                aria-label={t('swarm.v2.membersNav')}
+                onClick={() => setMobileMembersOpen(true)}
+              >
+                <UserIcon size={16} />
+              </button>
+            )}
+            <nav className="swarm-v2-mobile-subtabs" role="tablist" aria-label={t('swarm.v2.drawer.title')}>
+              {mobileTabs.map(tab => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  className="swarm-v2-mobile-subtab"
+                  aria-selected={mobileTab === tab.id}
+                  onClick={() => {
+                    if (tab.id === 'artifact' && mobileTab === 'artifact') {
+                      setSelectedArtifactId(null)
+                    }
+                    setMobileTab(tab.id)
+                    if (tab.id !== 'chat') setRightTab(tab.id)
+                  }}
+                >
+                  <span>{tab.label}</span>
+                  {Boolean(tab.count && tab.count > 0) && (
+                    <span className="swarm-v2-tab-cnt">{tab.count}</span>
                   )}
                 </button>
-              )
-            })}
-          </nav>
-        </aside>
+              ))}
+            </nav>
+            {!selectedMember && reconnectingBadge && (
+              <div className="swarm-v2-mobile-bar-status">{reconnectingBadge}</div>
+            )}
+          </div>
+        </>
       )}
 
-      {showMain && (
-        <main className="swarm-v2-main">
-          {selectedMember ? (
-            <SwarmV2MemberPane
-              swarmId={swarmId}
-              member={selectedMember}
-              messages={swarm.data.messages}
-              onControlSession={swarm.controlMemberSession}
-              onSendDirect={(memberId, body) => swarm.sendMessage({ body, recipientMemberId: memberId })}
-              onOpenConfig={member => setConfigTarget({ open: true, member })}
-              onOpenSession={handleOpenSession}
-              onBack={phone ? () => setPhonePane('list') : undefined}
-              headerExtra={<>{reconnectingBadge}{drawerToggleButton}</>}
-            />
-          ) : (
-            <>
-              <header className="swarm-v2-header">
-                <div className="swarm-v2-header-left">
-                  {phone && (
-                    <BackButton
-                      label={t('swarm.v2.backToMembers')}
-                      onClick={() => setPhonePane('list')}
-                    />
-                  )}
-                  <HashIcon size={15} />
-                  <h3 className="swarm-v2-header-title">{t('swarm.v2.groupChat')}</h3>
-                  <span className="swarm-v2-header-sub">
-                    {t('swarm.v2.groupChatSubtitle', { count: activeMembers.length, online: onlineCount })}
-                  </span>
-                </div>
-                <div className="swarm-v2-header-actions">
-                  {reconnectingBadge}
-                  {drawerToggleButton}
-                </div>
-              </header>
+      <div className="swarm-v2-body">
+        {!phone && (
+          <aside className="swarm-v2-sidebar" aria-label={t('swarm.v2.membersNav')}>
+            {renderSidebarContent(false)}
+          </aside>
+        )}
 
-              <div className="swarm-v2-chat-scroll">
-                {swarm.hasMoreMessages && (
-                  <div>
+        {(!phone || mobileTab === 'chat') && (
+          <main className="swarm-v2-main">
+            {selectedMember ? (
+              <SwarmV2MemberPane
+                key={selectedMember.id}
+                swarmId={swarmId}
+                projectDir={summary.projectDir}
+                teamPaused={summary.paused}
+                pauseBusy={pauseBusy}
+                onResumeTeam={handleTogglePause}
+                member={selectedMember}
+                messages={swarm.data.messages}
+                artifacts={artifacts}
+                acceptanceById={acceptanceById}
+                modelTitleLookup={gateway.titleLookup}
+                initialDraft={memberDraftSeed.text}
+                draftFocusNonce={memberDraftSeed.nonce}
+                onDraftSeedConsumed={clearMemberDraftSeed}
+                onLoadDirectMessages={swarm.loadDirectMessages}
+                onControlSession={swarm.controlMemberSession}
+                onSendDirect={(memberId, body) => swarm.sendMessage({ body, recipientMemberId: memberId })}
+                onSelectArtifact={handleOpenArtifact}
+                onOpenConfig={member => setConfigTarget({ open: true, member })}
+                onOpenSession={handleOpenSession}
+                headerExtra={<>{reconnectingBadge}{reopenRightBtn}</>}
+              />
+            ) : (
+              <SwarmV2GroupChat
+                swarmId={swarmId}
+                projectDir={summary.projectDir}
+                teamPaused={summary.paused}
+                pauseBusy={pauseBusy}
+                onResumeTeam={handleTogglePause}
+                members={activeMembers}
+                memberById={memberById}
+                messages={swarm.data.messages}
+                auditMessages={swarm.auditMessages}
+                auditLoading={swarm.auditLoading}
+                onLoadAuditMessages={swarm.loadAuditMessages}
+                artifacts={artifacts}
+                acceptanceById={acceptanceById}
+                modelTitleLookup={gateway.titleLookup}
+                filter={groupFilter}
+                onFilterChange={setGroupFilter}
+                hasMoreMessages={swarm.hasMoreMessages}
+                draft={groupDraft}
+                onDraftChange={setGroupDraft}
+                attachments={groupAttachments}
+                onAttachmentsChange={setGroupAttachments}
+                replyTarget={groupReplyTarget}
+                onReplyTargetChange={setGroupReplyTarget}
+                draftFocusNonce={draftFocusNonce}
+                memberFilterId={memberFilterId}
+                onClearMemberFilter={() => setMemberFilterId(null)}
+                onOpenMemberPane={memberId => selectChannel(memberId)}
+                onSelectArtifact={handleOpenArtifact}
+                onOpenFile={handleOpenFile}
+                onSendMessage={swarm.sendMessage}
+                onLoadEarlier={() => swarm.loadEarlierMessages()}
+                jumpToMessage={jumpToMessage}
+                headerActions={<>{reconnectingBadge}{reopenRightBtn}</>}
+              />
+            )}
+          </main>
+        )}
+
+        {(showDesktopRight || (phone && mobileTab !== 'chat')) && (
+          <aside className="swarm-v2-right-panel" aria-label={t('swarm.v2.drawer.title')}>
+            {!phone && (
+              <div className="swarm-v2-right-tabs-bar">
+                <div className="swarm-v2-right-tabs" role="tablist" aria-label={t('swarm.v2.drawer.title')}>
+                  {rightTabs.map(tab => (
                     <button
+                      key={tab.id}
                       type="button"
-                      className="tt-act"
-                      disabled={earlierBusy}
-                      onClick={() => void handleLoadEarlier()}
+                      role="tab"
+                      className="swarm-v2-right-tab"
+                      aria-selected={rightTab === tab.id}
+                      onClick={() => {
+                        if (tab.id === 'artifact' && rightTab === 'artifact') {
+                          setSelectedArtifactId(null)
+                        }
+                        setRightTab(tab.id)
+                      }}
                     >
-                      {t('swarm.v2.loadEarlier')}
-                    </button>
-                  </div>
-                )}
-
-                {groupMessages.length === 0 ? (
-                  <p className="swarm-v2-empty">{t('swarm.v2.groupEmpty')}</p>
-                ) : (
-                  <ol className="swarm-v2-msg-list">
-                    {groupMessages.map(msg => (
-                      <li key={msg.id} className="swarm-v2-msg" data-author={msg.authorKind}>
-                        <div className="swarm-v2-msg-head">
-                          <span className="swarm-v2-msg-author">
-                            {msg.authorKind === 'human'
-                              ? t('swarm.v2.you')
-                              : msg.authorName || t('swarm.v2.system')}
-                          </span>
-                          {(msg.kind === 'tick' || msg.kind === 'cron' || msg.kind === 'system') && (
-                            <span className="swarm-v2-badge">{t(`swarm.v2.kind.${msg.kind}`)}</span>
-                          )}
-                          <Timestamp value={msg.createdMs} />
-                        </div>
-                        <p className="swarm-v2-msg-body">
-                          {renderMessageWithMentions(msg.body, mentionTargets)}
-                        </p>
-                      </li>
-                    ))}
-                  </ol>
-                )}
-              </div>
-
-              <div className="swarm-v2-composer-wrap">
-                <div className="swarm-v2-quick-mentions">
-                  <button
-                    type="button"
-                    className="tt-act"
-                    aria-label={t('swarm.v2.quickMention', { name: t('swarm.v2.mentionAll') })}
-                    onClick={() => insertMention('all')}
-                  >
-                    <AtSignIcon size={12} />
-                    <span>{t('swarm.v2.mentionAll')}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="tt-act"
-                    aria-label={t('swarm.v2.quickMention', { name: t('swarm.v2.mentionHuman') })}
-                    onClick={() => insertMention('human')}
-                  >
-                    <AtSignIcon size={12} />
-                    <span>{t('swarm.v2.mentionHuman')}</span>
-                  </button>
-                  {activeMembers.map(member => (
-                    <button
-                      key={member.id}
-                      type="button"
-                      className="tt-act"
-                      aria-label={t('swarm.v2.quickMention', { name: member.name })}
-                      onClick={() => insertMention(member.name)}
-                    >
-                      <AtSignIcon size={12} />
-                      <span>{member.name}</span>
+                      <span>{tab.label}</span>
+                      {Boolean(tab.count && tab.count > 0) && (
+                        <span className="swarm-v2-tab-cnt">{tab.count}</span>
+                      )}
                     </button>
                   ))}
                 </div>
-
-                {groupError && <p className="swarm-v2-composer-error" role="alert">{groupError}</p>}
-
-                <ConversationComposer
-                  value={groupDraft}
-                  onChange={setGroupDraft}
-                  label={t('swarm.v2.groupPlaceholder')}
-                  placeholder={t('swarm.v2.groupPlaceholder')}
-                  send={{
-                    label: t('swarm.v2.send'),
-                    pending: groupSending,
-                    onClick: () => { void handleSendGroup() },
-                  }}
-                />
+                <button
+                  type="button"
+                  className="tt-act ico ghost"
+                  aria-label={t('swarm.v2.closeDrawer')}
+                  onClick={() => setRightOpen(false)}
+                >
+                  <CloseIcon size={14} />
+                </button>
               </div>
-            </>
-          )}
-        </main>
-      )}
+            )}
 
-      {showDrawer && (
-        <aside className="swarm-v2-drawer" aria-label={t('swarm.v2.drawer.title')}>
-          <div className="swarm-v2-drawer-head">
-            <div className="swarm-v2-drawer-tabs" role="tablist" aria-label={t('swarm.v2.drawer.title')}>
-              {phone && (
-                <BackButton
-                  label={t('swarm.v2.closeDrawer')}
-                  onClick={() => setPhonePane('content')}
-                />
-              )}
-              <button
-                type="button"
-                role="tab"
-                className="swarm-v2-drawer-tab"
-                aria-selected={drawerTab === 'tasks'}
-                onClick={() => setDrawerTab('tasks')}
-              >
-                <ChecklistIcon size={13} />
-                <span>{t('swarm.v2.drawer.tasks')}</span>
-                {tasks.length > 0 && <span>{tasks.length}</span>}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                className="swarm-v2-drawer-tab"
-                aria-selected={drawerTab === 'artifacts'}
-                onClick={() => setDrawerTab('artifacts')}
-              >
-                <FileTextIcon size={13} />
-                <span>{t('swarm.v2.drawer.artifacts')}</span>
-                {artifacts.length > 0 && <span>{artifacts.length}</span>}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                className="swarm-v2-drawer-tab"
-                aria-selected={drawerTab === 'crons'}
-                onClick={() => setDrawerTab('crons')}
-              >
-                <ClockIcon size={13} />
-                <span>{t('swarm.v2.drawer.crons')}</span>
-                {crons.length > 0 && <span>{crons.length}</span>}
-              </button>
+            <div className="swarm-v2-right-body">
+              {renderRightTabContent(activeRightTab)}
             </div>
-            {!phone && (
-              <button
-                type="button"
-                className="tt-act ico"
-                aria-label={t('swarm.v2.closeDrawer')}
-                onClick={() => setDrawerOpen(false)}
-              >
-                <CloseIcon size={14} />
-              </button>
-            )}
+          </aside>
+        )}
+      </div>
+
+      {phone && mobileMembersOpen && (
+        <MobileSubPage
+          title={t('swarm.v2.membersNav')}
+          search={false}
+          onBack={() => setMobileMembersOpen(false)}
+        >
+          <div className="swarm-v2-mobile-sub">
+            {renderSidebarContent(true)}
           </div>
-
-          <div className="swarm-v2-drawer-body">
-            {drawerTab === 'tasks' && (
-              <>
-                <form
-                  className="swarm-v2-inline-form"
-                  onSubmit={event => {
-                    event.preventDefault()
-                    void handleAddTask()
-                  }}
-                >
-                  <Input
-                    value={taskTitle}
-                    aria-label={t('swarm.v2.task.titlePlaceholder')}
-                    placeholder={t('swarm.v2.task.titlePlaceholder')}
-                    disabled={taskBusy}
-                    onChange={event => setTaskTitle(event.target.value)}
-                  />
-                  <div className="swarm-v2-inline-row">
-                    <Select
-                      style={{ flex: 1 }}
-                      aria-label={t('swarm.v2.task.assignee')}
-                      value={taskAssignee}
-                      disabled={taskBusy}
-                      onChange={setTaskAssignee}
-                      options={[
-                        { value: '', label: t('swarm.v2.task.unassigned') },
-                        ...activeMembers.map(member => ({ value: member.id, label: member.name })),
-                      ]}
-                    />
-                    <Button
-                      htmlType="submit"
-                      icon={<PlusIcon size={13} />}
-                      loading={taskBusy}
-                      disabled={!taskTitle.trim()}
-                    >
-                      {t('swarm.v2.task.create')}
-                    </Button>
-                  </div>
-                  {taskError && <p className="swarm-v2-composer-error" role="alert">{taskError}</p>}
-                </form>
-
-                {tasks.length === 0 ? (
-                  <p className="swarm-v2-hint">{t('swarm.v2.task.empty')}</p>
-                ) : (
-                  <ul className="swarm-v2-list">
-                    {tasks.map(task => {
-                      const assignee = task.assigneeMemberId ? memberById.get(task.assigneeMemberId) : null
-                      return (
-                        <li key={task.id} className="swarm-v2-list-row">
-                          <div className="swarm-v2-row-top">
-                            <span className="swarm-v2-row-title">{task.title}</span>
-                            <Select
-                              size="small"
-                              aria-label={`${t('swarm.v2.task.statusLabel')}: ${task.title}`}
-                              value={task.status}
-                              onChange={status => {
-                                void handleUpdateTaskStatus(task.id, status as SwarmV2TaskStatus)
-                              }}
-                              options={TASK_STATUSES.map(status => ({
-                                value: status,
-                                label: t(`swarm.v2.task.status.${status}`),
-                              }))}
-                            />
-                          </div>
-                          {task.description && <p className="swarm-v2-hint swarm-v2-task-desc">{task.description}</p>}
-                          <div className="swarm-v2-row-meta">
-                            <span>{assignee ? assignee.name : t('swarm.v2.task.unassigned')}</span>
-                            {task.needHuman && (
-                              <span className="swarm-v2-badge warn">
-                                <WarnIcon size={11} />
-                                <span>{t('swarm.v2.task.needHuman')}</span>
-                              </span>
-                            )}
-                          </div>
-                        </li>
-                      )
-                    })}
-                  </ul>
-                )}
-              </>
-            )}
-
-            {drawerTab === 'artifacts' && (
-              <>
-                <p className="swarm-v2-hint">{t('swarm.v2.artifact.reviewHint')}</p>
-                {artifacts.length === 0 ? (
-                  <p className="swarm-v2-hint">{t('swarm.v2.artifact.empty')}</p>
-                ) : (
-                  <ul className="swarm-v2-list">
-                    {artifacts.map(artifact => (
-                      <li key={artifact.id} className="swarm-v2-list-row">
-                        <button
-                          type="button"
-                          className="swarm-v2-artifact-btn"
-                          aria-label={t('swarm.v2.artifact.open', { path: artifact.path })}
-                          onClick={() => onOpenFile?.(artifact.path, summary.projectDir)}
-                        >
-                          <span className="swarm-v2-artifact-path">
-                            <FileTextIcon size={13} />
-                            <span>{artifact.path}</span>
-                          </span>
-                          {artifact.summary && <span className="swarm-v2-row-title">{artifact.summary}</span>}
-                          <span className="swarm-v2-row-meta">
-                            <span>{artifact.memberName}</span>
-                            <span>{formatBytes(artifact.bytes)}</span>
-                            <Timestamp value={artifact.createdMs} />
-                          </span>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </>
-            )}
-
-            {drawerTab === 'crons' && (
-              <>
-                <form
-                  className="swarm-v2-inline-form"
-                  onSubmit={event => {
-                    event.preventDefault()
-                    void handleAddCron()
-                  }}
-                >
-                  <div className="swarm-v2-inline-row">
-                    <div className="swarm-v2-mode-group" role="group" aria-label={t('swarm.v2.cron.add')}>
-                      <button
-                        type="button"
-                        className="swarm-v2-mode-btn"
-                        aria-pressed={cronMode === 'cron'}
-                        onClick={() => setCronMode('cron')}
-                      >
-                        {t('swarm.v2.cron.modeCron')}
-                      </button>
-                      <button
-                        type="button"
-                        className="swarm-v2-mode-btn"
-                        aria-pressed={cronMode === 'once'}
-                        onClick={() => setCronMode('once')}
-                      >
-                        {t('swarm.v2.cron.modeOnce')}
-                      </button>
-                    </div>
-                    <Select
-                      style={{ flex: 1 }}
-                      aria-label={t('swarm.v2.cron.target')}
-                      value={defaultCronTarget}
-                      disabled={cronBusy || activeMembers.length === 0}
-                      onChange={setCronTarget}
-                      options={activeMembers.map(member => ({ value: member.id, label: member.name }))}
-                    />
-                  </div>
-
-                  {cronMode === 'cron' ? (
-                    <Input
-                      value={cronSchedule}
-                      aria-label={t('swarm.v2.cron.schedulePlaceholder')}
-                      placeholder={t('swarm.v2.cron.schedulePlaceholder')}
-                      disabled={cronBusy}
-                      onChange={event => setCronSchedule(event.target.value)}
-                    />
-                  ) : (
-                    <Input
-                      value={cronAfterMinutes}
-                      aria-label={t('swarm.v2.cron.afterMinutesPlaceholder')}
-                      placeholder={t('swarm.v2.cron.afterMinutesPlaceholder')}
-                      disabled={cronBusy}
-                      onChange={event => setCronAfterMinutes(event.target.value)}
-                    />
-                  )}
-
-                  <div className="swarm-v2-inline-row">
-                    <Input
-                      style={{ flex: 1 }}
-                      value={cronPrompt}
-                      aria-label={t('swarm.v2.cron.promptPlaceholder')}
-                      placeholder={t('swarm.v2.cron.promptPlaceholder')}
-                      disabled={cronBusy}
-                      onChange={event => setCronPrompt(event.target.value)}
-                    />
-                    <Button
-                      htmlType="submit"
-                      icon={<PlusIcon size={13} />}
-                      loading={cronBusy}
-                      disabled={!cronPrompt.trim() || !defaultCronTarget}
-                    >
-                      {t('swarm.v2.cron.add')}
-                    </Button>
-                  </div>
-                  {cronError && <p className="swarm-v2-composer-error" role="alert">{cronError}</p>}
-                </form>
-
-                {crons.length === 0 ? (
-                  <p className="swarm-v2-hint">{t('swarm.v2.cron.empty')}</p>
-                ) : (
-                  <ul className="swarm-v2-list">
-                    {crons.map(cron => {
-                      const target = memberById.get(cron.targetMemberId)
-                      return (
-                        <li key={cron.id} className="swarm-v2-list-row">
-                          <div className="swarm-v2-row-top">
-                            <span className="swarm-v2-row-title">{cron.prompt}</span>
-                            <button
-                              type="button"
-                              className="tt-act danger ico"
-                              aria-label={`${t('swarm.v2.cron.delete')}: ${cron.prompt}`}
-                              onClick={() => void handleDeleteCron(cron.id)}
-                            >
-                              <TrashIcon size={13} />
-                            </button>
-                          </div>
-                          <div className="swarm-v2-row-meta">
-                            <span className="swarm-v2-badge">
-                              {cron.schedule || t('swarm.v2.cron.oneShot')}
-                            </span>
-                            {target && <span>{target.name}</span>}
-                            {cron.nextRunMs > 0 && (
-                              <span>
-                                {t('swarm.v2.cron.nextRun')} <Timestamp value={cron.nextRunMs} />
-                              </span>
-                            )}
-                          </div>
-                        </li>
-                      )
-                    })}
-                  </ul>
-                )}
-              </>
-            )}
-          </div>
-        </aside>
+        </MobileSubPage>
       )}
 
       <SwarmV2ConfigModal
         open={configTarget.open}
         member={configTarget.member}
+        openTaskCount={openTasksForConfigMember}
+        gateway={gateway}
         onClose={() => setConfigTarget({ open: false, member: null })}
         onAdd={swarm.addMember}
         onUpdate={swarm.updateMember}
+        onControlSession={swarm.controlMemberSession}
         onRemove={async memberId => {
           await swarm.removeMember(memberId)
           if (selected === memberId) setSelected('group')

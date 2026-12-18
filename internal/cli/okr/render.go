@@ -423,5 +423,16 @@ func writeError(out, stderr io.Writer, asJSON bool, code string, err error) {
 		})
 		return
 	}
+	var failure *webclient.Failure
+	if errors.As(err, &failure) && len(failure.Raw) > 0 {
+		var flat struct {
+			Error   string `json:"error"`
+			Message string `json:"message"`
+		}
+		if json.Unmarshal(failure.Raw, &flat) == nil && flat.Message != "" {
+			fmt.Fprintf(stderr, "%s: %s\n", flat.Error, flat.Message)
+			return
+		}
+	}
 	fmt.Fprintln(stderr, err)
 }

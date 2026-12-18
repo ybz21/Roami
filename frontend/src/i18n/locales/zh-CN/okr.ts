@@ -257,4 +257,5 @@ export default {
   'okr.template.metric': "关键进展",
   'okr.template.kr': "完成可验证的阶段成果",
   'okr.goalMap': '目标与实施手段',
+  'okr.metricTarget': '目标 {target} {unit}',
 }

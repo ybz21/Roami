@@ -1,9 +1,11 @@
 package swarm
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"sync"
 	"testing"
@@ -1285,5 +1287,250 @@ func TestConcurrentUpdateMemberTaskVersionsAndReadCursors(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatalf("verify concurrent versions and cursors: %v", err)
+	}
+}
+
+func TestLegacyV1SchemaSafeIdempotentMigration(t *testing.T) {
+	store, _ := openTestStore(t)
+	sw, err := store.CreateSwarm(SwarmEntry{
+		ID:         "sw-legacyv1",
+		Name:       "Legacy V1 Swarm",
+		ProjectDir: t.TempDir(),
+	}, nil)
+	if err != nil {
+		t.Fatalf("CreateSwarm: %v", err)
+	}
+	if err := store.CloseInstance(sw.ID); err != nil {
+		t.Fatalf("CloseInstance: %v", err)
+	}
+
+	dbPath, err := store.SwarmDBPath(sw.ID)
+	if err != nil {
+		t.Fatalf("SwarmDBPath: %v", err)
+	}
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		_ = os.Remove(dbPath + suffix)
+	}
+
+	// Manually build a legacy v1 swarm.db WITHOUT author_executor/author_model or pending_* columns.
+	rawDB, err := sql.Open("sqlite", filepath.ToSlash(dbPath))
+	if err != nil {
+		t.Fatalf("open raw sqlite: %v", err)
+	}
+	legacyDDL := `
+	CREATE TABLE schema_meta (
+	  version INTEGER PRIMARY KEY,
+	  name TEXT NOT NULL,
+	  applied_at TEXT NOT NULL
+	);
+	INSERT INTO schema_meta(version, name, applied_at) VALUES(1, 'swarm instance v1', '2026-12-01T00:00:00Z');
+	CREATE TABLE members (
+	  id TEXT PRIMARY KEY,
+	  name TEXT NOT NULL UNIQUE,
+	  role TEXT NOT NULL DEFAULT 'member',
+	  mission TEXT NOT NULL DEFAULT '',
+	  mission_version INTEGER NOT NULL DEFAULT 1,
+	  executor TEXT NOT NULL,
+	  model TEXT NOT NULL DEFAULT '',
+	  session_id TEXT NOT NULL DEFAULT '',
+	  paused INTEGER NOT NULL DEFAULT 0,
+	  retired INTEGER NOT NULL DEFAULT 0,
+	  last_error TEXT NOT NULL DEFAULT '',
+	  created_ms INTEGER NOT NULL,
+	  updated_ms INTEGER NOT NULL
+	);
+	CREATE TABLE tasks (
+	  id TEXT PRIMARY KEY,
+	  title TEXT NOT NULL,
+	  description TEXT NOT NULL DEFAULT '',
+	  assignee_member_id TEXT REFERENCES members(id),
+	  status TEXT NOT NULL DEFAULT 'todo',
+	  need_human INTEGER NOT NULL DEFAULT 0,
+	  version INTEGER NOT NULL DEFAULT 1,
+	  created_by TEXT NOT NULL DEFAULT 'human',
+	  created_ms INTEGER NOT NULL,
+	  updated_ms INTEGER NOT NULL
+	);
+	CREATE TABLE messages (
+	  id INTEGER PRIMARY KEY AUTOINCREMENT,
+	  kind TEXT NOT NULL,
+	  author_kind TEXT NOT NULL,
+	  author_member_id TEXT NOT NULL DEFAULT '',
+	  author_name TEXT NOT NULL,
+	  recipient_member_id TEXT NOT NULL DEFAULT '',
+	  body TEXT NOT NULL,
+	  mentions_json TEXT NOT NULL DEFAULT '[]',
+	  hop_count INTEGER NOT NULL DEFAULT 0,
+	  created_ms INTEGER NOT NULL
+	);
+	CREATE TABLE member_reads (
+	  member_id TEXT PRIMARY KEY REFERENCES members(id),
+	  last_delivered_msg_id INTEGER NOT NULL DEFAULT 0,
+	  last_read_msg_id INTEGER NOT NULL DEFAULT 0,
+	  updated_ms INTEGER NOT NULL
+	);
+	CREATE TABLE artifacts (
+	  id TEXT PRIMARY KEY,
+	  task_id TEXT NOT NULL DEFAULT '',
+	  member_id TEXT NOT NULL DEFAULT '',
+	  member_name TEXT NOT NULL,
+	  path TEXT NOT NULL,
+	  summary TEXT NOT NULL DEFAULT '',
+	  sha256 TEXT NOT NULL DEFAULT '',
+	  bytes INTEGER NOT NULL DEFAULT 0,
+	  created_ms INTEGER NOT NULL
+	);
+	CREATE TABLE crons (
+	  id TEXT PRIMARY KEY,
+	  name TEXT NOT NULL DEFAULT '',
+	  target_member_id TEXT NOT NULL REFERENCES members(id),
+	  schedule TEXT NOT NULL DEFAULT '',
+	  timezone TEXT NOT NULL DEFAULT '',
+	  run_at_ms INTEGER NOT NULL DEFAULT 0,
+	  prompt TEXT NOT NULL,
+	  enabled INTEGER NOT NULL DEFAULT 1,
+	  last_run_ms INTEGER NOT NULL DEFAULT 0,
+	  next_run_ms INTEGER NOT NULL DEFAULT 0,
+	  created_by TEXT NOT NULL DEFAULT 'human',
+	  created_ms INTEGER NOT NULL
+	);
+	CREATE TABLE tick_state (
+	  member_id TEXT PRIMARY KEY REFERENCES members(id),
+	  last_cursor TEXT NOT NULL DEFAULT '',
+	  repeated_count INTEGER NOT NULL DEFAULT 0,
+	  last_tick_ms INTEGER NOT NULL DEFAULT 0,
+	  revive_count INTEGER NOT NULL DEFAULT 0,
+	  next_revive_ms INTEGER NOT NULL DEFAULT 0
+	);
+	INSERT INTO members(id, name, role, mission, mission_version, executor, model, created_ms, updated_ms)
+	VALUES('mem-old', 'OldMain', 'main', 'Legacy duty', 1, 'claude', 'claude-sonnet-4', 1000, 1000);
+	INSERT INTO messages(kind, author_kind, author_member_id, author_name, body, created_ms)
+	VALUES('group', 'member', 'mem-old', 'OldMain', 'legacy message without snapshot', 1001);
+	`
+	if _, err := rawDB.Exec(legacyDDL); err != nil {
+		_ = rawDB.Close()
+		t.Fatalf("seed legacy v1 db: %v", err)
+	}
+	_ = rawDB.Close()
+
+	// Reopening via Store.WithInstance triggers idempotent v2 migration.
+	err = store.WithInstance(sw.ID, func(db *InstanceDB) error {
+		// Calling EnsureInstanceSchema again must be a safe idempotent no-op.
+		if err := EnsureInstanceSchema(db.db); err != nil {
+			return fmt.Errorf("second EnsureInstanceSchema: %w", err)
+		}
+
+		m, err := db.GetMember("mem-old")
+		if err != nil {
+			return err
+		}
+		if m.PendingExecutor != "" || m.PendingModel != "" || m.PendingSwitchMode != "" {
+			t.Fatalf("expected empty pending fields on legacy member, got %+v", m)
+		}
+
+		msgs, err := db.ListGroupMessages(0, 0, 10)
+		if err != nil || len(msgs) != 1 {
+			t.Fatalf("expected 1 legacy message, got %+v err=%v", msgs, err)
+		}
+		if msgs[0].AuthorExecutor != "" || msgs[0].AuthorModel != "" {
+			t.Fatalf("expected empty snapshot on legacy message, got %+v", msgs[0])
+		}
+
+		// New writes with snapshots & pending switch persist cleanly after migration.
+		pExec, pModel, pMode := "codex", "gpt-5.4", string(SwitchModeAfterTurn)
+		updM, err := db.UpdateMember("mem-old", MemberPatch{
+			PendingExecutor:   &pExec,
+			PendingModel:      &pModel,
+			PendingSwitchMode: &pMode,
+		})
+		if err != nil {
+			return err
+		}
+		if updM.PendingExecutor != "codex" || updM.PendingModel != "gpt-5.4" || updM.PendingSwitchMode != "after_turn" {
+			t.Fatalf("pending switch fields not persisted: %+v", updM)
+		}
+
+		snapMsg, err := db.CreateMessage(Message{
+			Kind:           MsgGroup,
+			AuthorKind:     AuthorMember,
+			AuthorMemberID: "mem-old",
+			AuthorName:     "OldMain",
+			AuthorExecutor: "claude",
+			AuthorModel:    "claude-sonnet-4",
+			Body:           "post-migration snapshot message",
+		})
+		if err != nil {
+			return err
+		}
+		reloaded, err := db.GetMessage(snapMsg.ID)
+		if err != nil {
+			return err
+		}
+		if reloaded.AuthorExecutor != "claude" || reloaded.AuthorModel != "claude-sonnet-4" {
+			t.Fatalf("snapshot fields not persisted: %+v", reloaded)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("WithInstance after v1 migration: %v", err)
+	}
+}
+
+func TestUpdateCronPersistence(t *testing.T) {
+	store, _ := openTestStore(t)
+	sw, err := store.CreateSwarm(SwarmEntry{Name: "CronUpdate", ProjectDir: t.TempDir()}, nil)
+	if err != nil {
+		t.Fatalf("CreateSwarm: %v", err)
+	}
+	err = store.WithInstance(sw.ID, func(db *InstanceDB) error {
+		m, err := db.CreateMember(Member{Name: "Main", Role: RoleMain, Executor: "claude"})
+		if err != nil {
+			return err
+		}
+		job, err := db.CreateCron(CronJob{
+			Name:           "Daily",
+			TargetMemberID: m.ID,
+			Schedule:       "0 9 * * *",
+			Prompt:         "Check status",
+			Enabled:        true,
+			NextRunMS:      5000,
+		})
+		if err != nil {
+			return err
+		}
+
+		disabled := false
+		newName := "Weekly"
+		newSched := "0 10 * * 1"
+		newTZ := "Asia/Shanghai"
+		newPrompt := "Weekly review"
+		newNext := int64(9000)
+		updated, err := db.UpdateCron(job.ID, CronPatch{
+			Enabled:   &disabled,
+			Name:      &newName,
+			Schedule:  &newSched,
+			Timezone:  &newTZ,
+			Prompt:    &newPrompt,
+			NextRunMS: &newNext,
+		})
+		if err != nil {
+			return err
+		}
+		if updated.Enabled || updated.Name != newName || updated.Schedule != newSched ||
+			updated.Timezone != newTZ || updated.Prompt != newPrompt || updated.NextRunMS != newNext {
+			t.Fatalf("unexpected updated cron: %+v", updated)
+		}
+
+		emptyPrompt := "   "
+		if _, err := db.UpdateCron(job.ID, CronPatch{Prompt: &emptyPrompt}); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("expected ErrInvalid for empty prompt, got %v", err)
+		}
+		if _, err := db.UpdateCron("crn-missing", CronPatch{Enabled: &disabled}); !errors.Is(err, ErrCronMissing) {
+			t.Fatalf("expected ErrCronMissing, got %v", err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("UpdateCron test: %v", err)
 	}
 }

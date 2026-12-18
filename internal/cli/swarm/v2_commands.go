@@ -48,6 +48,14 @@ var v2OnlyMemberActions = map[string]bool{
 	"resume":  true,
 }
 
+var v1OnlyMemberActions = map[string]bool{
+	"show":      true,
+	"register":  true,
+	"lifecycle": true,
+	"rollover":  true,
+	"inspect":   true,
+}
+
 var v2SharedCommands = map[string]bool{
 	"ls":      true,
 	"list":    true,
@@ -111,8 +119,13 @@ func shouldRouteV2(rt runtime.Runtime, args []string) bool {
 	if v2OnlyCommands[first] {
 		return true
 	}
-	if first == "member" && len(args) > 1 && v2OnlyMemberActions[args[1]] {
-		return true
+	if first == "member" && len(args) > 1 {
+		if v2OnlyMemberActions[args[1]] {
+			return true
+		}
+		if v1OnlyMemberActions[args[1]] {
+			return false
+		}
 	}
 	if !v2SharedCommands[first] {
 		return false
@@ -131,23 +144,29 @@ func shouldRouteV2(rt runtime.Runtime, args []string) bool {
 	if hasV2Flag || hasShortID {
 		return true
 	}
+	if hasV1Flag {
+		return false
+	}
 	if strings.TrimSpace(os.Getenv(envSwarmSock)) != "" || strings.TrimSpace(os.Getenv(envSwarmAPI)) != "" {
-		return !hasV1Flag
+		return true
 	}
 	if isMemberModeEnv() {
-		return !hasV1Flag
+		return true
 	}
 	envSwarm := strings.TrimSpace(os.Getenv(envSwarmID))
 	if v2ShortSwarmID.MatchString(envSwarm) {
-		return !hasV1Flag && !hasLegacyID
+		return !hasLegacyID
 	}
 	if envSwarm != "" && swarmcore.ValidateSwarmID(envSwarm) != nil {
 		return false
 	}
-	if hasV1Flag || hasLegacyID {
-		return false
-	}
 	if findDefaultV2Socket(rt.HomeDir, rt.DataDir) != "" {
+		if hasLegacyID {
+			return hasLocalV2SwarmArg(rt.HomeDir, rt.DataDir, args[1:])
+		}
+		if managedID.MatchString(envSwarm) {
+			return hasLocalV2SwarmArg(rt.HomeDir, rt.DataDir, []string{envSwarm})
+		}
 		return true
 	}
 	return false
@@ -235,6 +254,32 @@ func hasLegacyManagedIDArg(args []string) bool {
 	for _, arg := range args {
 		if managedID.MatchString(arg) {
 			return true
+		}
+	}
+	return false
+}
+
+func hasLocalV2SwarmArg(homeDir, dataDir string, args []string) bool {
+	paths, err := storage.ResolvePaths(homeDir, dataDir)
+	if err != nil {
+		return false
+	}
+	baseDirs := make([]string, 0, 2)
+	baseDirs = appendUniqueString(baseDirs, paths.Data)
+	if paths.Home != "" && filepath.Clean(paths.Home) != filepath.Clean(paths.Data) {
+		baseDirs = appendUniqueString(baseDirs, paths.Home)
+	}
+	if len(baseDirs) == 0 {
+		return false
+	}
+	for _, arg := range args {
+		if !managedID.MatchString(arg) {
+			continue
+		}
+		for _, baseDir := range baseDirs {
+			if _, err := os.Stat(filepath.Join(baseDir, "swarms", arg, "swarm.db")); err == nil {
+				return true
+			}
 		}
 	}
 	return false

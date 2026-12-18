@@ -401,8 +401,11 @@ func TestHotSwitchClaudeCodexMCodeAndSinglePointFaultTolerance(t *testing.T) {
 		t.Fatalf("tasks must stay intact, got %+v", snapAfterFail.Tasks)
 	}
 	msgs, err := svc.ListMessages(ctx, swarmID, ListMessagesRequest{})
-	if err != nil || len(msgs) != 1 {
-		t.Fatalf("messages must stay intact, got len=%d err=%v", len(msgs), err)
+	if err != nil || len(msgs) != 3 {
+		t.Fatalf("expected original message + 2 successful switch system notices, got len=%d err=%v msgs=%+v", len(msgs), err, msgs)
+	}
+	if msgs[0].Body != "历史讨论记录保留验证" || msgs[1].Kind != MsgSystem || msgs[2].Kind != MsgSystem {
+		t.Fatalf("unexpected group message sequence after switches: %+v", msgs)
 	}
 	for _, m := range snapAfterFail.Members {
 		if m.ID == xMember.ID && (m.SessionID != xMember.SessionID || m.RuntimeState != StateIdle) {
@@ -1074,5 +1077,461 @@ func TestServiceConcurrentOperationsRaceSafety(t *testing.T) {
 	wg.Wait()
 	if n := errCount.Load(); n != 0 {
 		t.Fatalf("expected zero errors under concurrent load, got %d", n)
+	}
+}
+
+func TestMessageAuthorExecutorModelSnapshotPreservedAcrossSwitch(t *testing.T) {
+	ctx := context.Background()
+	svc, _, _, projectDir := openTestServiceEnv(t, nil)
+
+	snap, err := svc.CreateSwarm(ctx, CreateSwarmRequest{
+		Name:       "快照测试",
+		ProjectDir: projectDir,
+		Members: []AddMemberRequest{
+			{Name: "Main", Role: RoleMain, Executor: "claude", Model: "claude-sonnet-4", StartNow: true},
+			{Name: "Dev", Executor: "mcode", Model: "MiniMax-M2.5", StartNow: true},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateSwarm: %v", err)
+	}
+	swarmID := snap.Swarm.ID
+	mainM := memberByName(t, snap.Members, "Main")
+	devM := memberByName(t, snap.Members, "Dev")
+
+	// Human message has no authorExecutor/authorModel.
+	humanMsg, err := svc.SendMessage(ctx, swarmID, SendMessageRequest{
+		Body: "请同步状态",
+	})
+	if err != nil {
+		t.Fatalf("human SendMessage: %v", err)
+	}
+	if humanMsg.AuthorExecutor != "" || humanMsg.AuthorModel != "" {
+		t.Fatalf("expected empty snapshot on human msg, got %+v", humanMsg)
+	}
+
+	// Member sends group & direct messages while on claude/claude-sonnet-4.
+	m1, err := svc.SendMessage(ctx, swarmID, SendMessageRequest{
+		AuthorMemberID: mainM.ID,
+		Body:           "我在 claude 上完成初稿",
+	})
+	if err != nil {
+		t.Fatalf("member group SendMessage: %v", err)
+	}
+	if m1.AuthorExecutor != "claude" || m1.AuthorModel != "claude-sonnet-4" {
+		t.Fatalf("unexpected m1 snapshot: %+v", m1)
+	}
+	dm1, err := svc.SendMessage(ctx, swarmID, SendMessageRequest{
+		AuthorMemberID:    mainM.ID,
+		RecipientMemberID: devM.ID,
+		Body:              "私信通知 Dev",
+	})
+	if err != nil {
+		t.Fatalf("member dm SendMessage: %v", err)
+	}
+	if dm1.AuthorExecutor != "claude" || dm1.AuthorModel != "claude-sonnet-4" {
+		t.Fatalf("unexpected dm1 snapshot: %+v", dm1)
+	}
+
+	// Switch Main to codex/gpt-5.4.
+	newExec := "codex"
+	newModel := "gpt-5.4"
+	if _, err := svc.UpdateMember(ctx, swarmID, mainM.ID, UpdateMemberRequest{
+		Executor: &newExec,
+		Model:    &newModel,
+	}); err != nil {
+		t.Fatalf("UpdateMember switch: %v", err)
+	}
+
+	// Member sends another message after switching.
+	m2, err := svc.SendMessage(ctx, swarmID, SendMessageRequest{
+		AuthorMemberID: mainM.ID,
+		Body:           "切到 codex 继续推进",
+	})
+	if err != nil {
+		t.Fatalf("post-switch SendMessage: %v", err)
+	}
+	if m2.AuthorExecutor != "codex" || m2.AuthorModel != "gpt-5.4" {
+		t.Fatalf("unexpected m2 snapshot: %+v", m2)
+	}
+
+	// Historical messages retain original claude/claude-sonnet-4 snapshot!
+	groupMsgs, err := svc.ListMessages(ctx, swarmID, ListMessagesRequest{})
+	if err != nil {
+		t.Fatalf("ListMessages group: %v", err)
+	}
+	byID := make(map[int64]Message, len(groupMsgs))
+	for _, msg := range groupMsgs {
+		byID[msg.ID] = msg
+	}
+	if byID[m1.ID].AuthorExecutor != "claude" || byID[m1.ID].AuthorModel != "claude-sonnet-4" {
+		t.Fatalf("historical m1 snapshot mutated: %+v", byID[m1.ID])
+	}
+	if byID[m2.ID].AuthorExecutor != "codex" || byID[m2.ID].AuthorModel != "gpt-5.4" {
+		t.Fatalf("post-switch m2 snapshot mismatch: %+v", byID[m2.ID])
+	}
+
+	dmMsgs, err := svc.ListMessages(ctx, swarmID, ListMessagesRequest{Kinds: []MessageKind{MsgDirect}})
+	if err != nil || len(dmMsgs) != 1 {
+		t.Fatalf("expected 1 direct message, got %+v err=%v", dmMsgs, err)
+	}
+	if dmMsgs[0].AuthorExecutor != "claude" || dmMsgs[0].AuthorModel != "claude-sonnet-4" {
+		t.Fatalf("historical dm1 snapshot mismatch: %+v", dmMsgs[0])
+	}
+}
+
+func TestListMessagesGlobalKindAuditAndPagination(t *testing.T) {
+	ctx := context.Background()
+	svc, _, clock, projectDir := openTestServiceEnv(t, nil)
+
+	snap, err := svc.CreateSwarm(ctx, CreateSwarmRequest{
+		Name:       "全局私信审计",
+		ProjectDir: projectDir,
+		Members: []AddMemberRequest{
+			{Name: "Alice", Role: RoleMain, Executor: "claude", StartNow: false},
+			{Name: "Bob", Executor: "codex", StartNow: false},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateSwarm: %v", err)
+	}
+	swarmID := snap.Swarm.ID
+	alice := memberByName(t, snap.Members, "Alice")
+	bob := memberByName(t, snap.Members, "Bob")
+
+	// Seed group, direct (to Alice & to Bob), tick, and cron messages.
+	if _, err := svc.SendMessage(ctx, swarmID, SendMessageRequest{Body: "group-1"}); err != nil {
+		t.Fatalf("group msg: %v", err)
+	}
+	dmAlice, err := svc.SendMessage(ctx, swarmID, SendMessageRequest{
+		AuthorMemberID:    bob.ID,
+		RecipientMemberID: alice.ID,
+		Body:              "dm-to-alice",
+	})
+	if err != nil {
+		t.Fatalf("dm to alice: %v", err)
+	}
+	dmBob, err := svc.SendMessage(ctx, swarmID, SendMessageRequest{
+		AuthorMemberID:    alice.ID,
+		RecipientMemberID: bob.ID,
+		Body:              "dm-to-bob",
+	})
+	if err != nil {
+		t.Fatalf("dm to bob: %v", err)
+	}
+	var tickMsg, cronMsg Message
+	if err := svc.store.WithInstance(swarmID, func(db *InstanceDB) error {
+		var err error
+		tickMsg, err = db.CreateMessage(Message{
+			Kind:              MsgTick,
+			AuthorKind:        AuthorSystem,
+			AuthorName:        "system",
+			RecipientMemberID: alice.ID,
+			Body:              "tick-for-alice",
+			CreatedMS:         clock.Now().UnixMilli(),
+		})
+		if err != nil {
+			return err
+		}
+		cronMsg, err = db.CreateMessage(Message{
+			Kind:              MsgCron,
+			AuthorKind:        AuthorSystem,
+			AuthorName:        "定时闹钟",
+			RecipientMemberID: bob.ID,
+			Body:              "cron-for-bob",
+			CreatedMS:         clock.Now().UnixMilli(),
+		})
+		return err
+	}); err != nil {
+		t.Fatalf("seed tick/cron: %v", err)
+	}
+
+	// Default (no recipient, no kind) still returns group chat only.
+	groupOnly, err := svc.ListMessages(ctx, swarmID, ListMessagesRequest{})
+	if err != nil || len(groupOnly) != 1 || groupOnly[0].Body != "group-1" {
+		t.Fatalf("expected group chat only, got %+v err=%v", groupOnly, err)
+	}
+
+	// Global kind=direct returns DMs across BOTH Alice and Bob in ascending ID order.
+	allDirect, err := svc.ListMessages(ctx, swarmID, ListMessagesRequest{
+		Kinds: []MessageKind{MsgDirect},
+	})
+	if err != nil || len(allDirect) != 2 || allDirect[0].ID != dmAlice.ID || allDirect[1].ID != dmBob.ID {
+		t.Fatalf("expected 2 direct msgs in ascending order, got %+v err=%v", allDirect, err)
+	}
+
+	// Global kind=direct,tick,cron returns all 4 audit messages across members + pagination works.
+	auditAll, err := svc.ListMessages(ctx, swarmID, ListMessagesRequest{
+		Kinds: []MessageKind{MsgDirect, MsgTick, MsgCron},
+	})
+	if err != nil || len(auditAll) != 4 ||
+		auditAll[0].ID != dmAlice.ID || auditAll[1].ID != dmBob.ID ||
+		auditAll[2].ID != tickMsg.ID || auditAll[3].ID != cronMsg.ID {
+		t.Fatalf("unexpected auditAll: %+v err=%v", auditAll, err)
+	}
+
+	pageForward, err := svc.ListMessages(ctx, swarmID, ListMessagesRequest{
+		Kinds:   []MessageKind{MsgDirect, MsgTick, MsgCron},
+		AfterID: dmAlice.ID,
+		Limit:   2,
+	})
+	if err != nil || len(pageForward) != 2 || pageForward[0].ID != dmBob.ID || pageForward[1].ID != tickMsg.ID {
+		t.Fatalf("unexpected forward page: %+v err=%v", pageForward, err)
+	}
+
+	pageBackward, err := svc.ListMessages(ctx, swarmID, ListMessagesRequest{
+		Kinds:    []MessageKind{MsgDirect, MsgTick, MsgCron},
+		BeforeID: cronMsg.ID,
+		Limit:    2,
+	})
+	if err != nil || len(pageBackward) != 2 || pageBackward[0].ID != dmBob.ID || pageBackward[1].ID != tickMsg.ID {
+		t.Fatalf("unexpected backward page: %+v err=%v", pageBackward, err)
+	}
+
+	// Invalid kind rejected with ErrInvalid.
+	if _, err := svc.ListMessages(ctx, swarmID, ListMessagesRequest{
+		Kinds: []MessageKind{"bogus"},
+	}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("expected ErrInvalid for bogus kind, got %v", err)
+	}
+}
+
+func TestUpdateMemberImmediateAndAfterTurnSwitchHandoff(t *testing.T) {
+	ctx := context.Background()
+	svc, driver, clock, projectDir := openTestServiceEnv(t, nil)
+
+	snap, err := svc.CreateSwarm(ctx, CreateSwarmRequest{
+		Name:       "切换模式测试",
+		ProjectDir: projectDir,
+		Members: []AddMemberRequest{
+			{Name: "Main", Role: RoleMain, Mission: "初始职责", Executor: "claude", Model: "claude-sonnet-4", StartNow: true},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateSwarm: %v", err)
+	}
+	swarmID := snap.Swarm.ID
+	mainM := snap.Members[0]
+
+	// Invalid switchMode -> ErrInvalid.
+	badExec := "codex"
+	if _, err := svc.UpdateMember(ctx, swarmID, mainM.ID, UpdateMemberRequest{
+		Executor:   &badExec,
+		SwitchMode: "later",
+	}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("expected ErrInvalid for invalid switchMode, got %v", err)
+	}
+
+	// 1. Deferred switch (after_turn) while member is working.
+	driver.setState(mainM.SessionID, StateWorking, clock.Now())
+	evCh, cancel := svc.Subscribe(swarmID)
+	defer cancel()
+
+	codexExec := "codex"
+	codexModel := "gpt-5.4"
+	updatedMission := "本轮结束后接手代码评审"
+	deferredView, err := svc.UpdateMember(ctx, swarmID, mainM.ID, UpdateMemberRequest{
+		Executor:   &codexExec,
+		Model:      &codexModel,
+		Mission:    &updatedMission,
+		SwitchMode: SwitchModeAfterTurn,
+	})
+	if err != nil {
+		t.Fatalf("UpdateMember after_turn: %v", err)
+	}
+	if deferredView.RuntimeState != StateWorking ||
+		deferredView.Executor != "claude" || deferredView.Model != "claude-sonnet-4" ||
+		deferredView.SessionID != mainM.SessionID ||
+		deferredView.PendingExecutor != "codex" || deferredView.PendingModel != "gpt-5.4" ||
+		deferredView.PendingSwitchMode != string(SwitchModeAfterTurn) ||
+		deferredView.Mission != updatedMission || deferredView.MissionVersion != 2 {
+		t.Fatalf("unexpected deferred view: %+v", deferredView)
+	}
+
+	// Drain the deferred member.updated event.
+	select {
+	case ev := <-evCh:
+		if ev.Type != EventMemberUpdated {
+			t.Fatalf("expected member.updated for deferred switch, got %s", ev.Type)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for deferred member.updated")
+	}
+
+	// Scheduler FlushInboxesOnce while STILL working must NOT interrupt session or switch!
+	svc.FlushInboxesOnce(ctx)
+	stillWorking, err := svc.GetMember(ctx, swarmID, mainM.ID)
+	if err != nil {
+		t.Fatalf("GetMember while working: %v", err)
+	}
+	if stillWorking.SessionID != mainM.SessionID || stillWorking.Executor != "claude" || stillWorking.PendingExecutor != "codex" {
+		t.Fatalf("must not switch while working: %+v", stillWorking)
+	}
+
+	// Transition to idle -> FlushInboxesOnce executes the 4-step handoff automatically!
+	driver.setState(mainM.SessionID, StateIdle, clock.Now())
+	svc.FlushInboxesOnce(ctx)
+
+	afterDeferred, err := svc.GetMember(ctx, swarmID, mainM.ID)
+	if err != nil {
+		t.Fatalf("GetMember after deferred handoff: %v", err)
+	}
+	if afterDeferred.Executor != "codex" || afterDeferred.Model != "gpt-5.4" ||
+		afterDeferred.SessionID == "" || afterDeferred.SessionID == mainM.SessionID ||
+		afterDeferred.PendingExecutor != "" || afterDeferred.PendingModel != "" || afterDeferred.PendingSwitchMode != "" ||
+		afterDeferred.SwitchStep != 0 || afterDeferred.RuntimeState != StateIdle {
+		t.Fatalf("unexpected member after deferred handoff: %+v", afterDeferred)
+	}
+
+	// Verify 4-step switching events (1..4), final idle member.updated, and system message.created.
+	var steps []int
+	var sawFinalIdle, sawSysMsg bool
+	drainDeadline := time.After(time.Second)
+	for !(len(steps) == 4 && sawFinalIdle && sawSysMsg) {
+		select {
+		case ev := <-evCh:
+			switch ev.Type {
+			case EventMemberUpdated:
+				mv, ok := ev.Payload.(MemberView)
+				if !ok {
+					t.Fatalf("unexpected member.updated payload type %T", ev.Payload)
+				}
+				if mv.RuntimeState == StateSwitching {
+					steps = append(steps, mv.SwitchStep)
+				} else if mv.RuntimeState == StateIdle && mv.Executor == "codex" && mv.SwitchStep == 0 && mv.PendingExecutor == "" {
+					sawFinalIdle = true
+				}
+			case EventMessageCreated:
+				msg, ok := ev.Payload.(Message)
+				if ok && msg.Kind == MsgSystem && msg.AuthorKind == AuthorSystem && msg.AuthorName == "system" &&
+					strings.Contains(msg.Body, "claude") && strings.Contains(msg.Body, "codex") {
+					sawSysMsg = true
+				}
+			}
+		case <-drainDeadline:
+			t.Fatalf("missing expected handoff events: steps=%v finalIdle=%v sysMsg=%v", steps, sawFinalIdle, sawSysMsg)
+		}
+	}
+	if len(steps) != 4 || steps[0] != 1 || steps[1] != 2 || steps[2] != 3 || steps[3] != 4 {
+		t.Fatalf("expected switching steps [1 2 3 4], got %v", steps)
+	}
+
+	// 2. Immediate switch while working interrupts right away and emits system message.
+	driver.setState(afterDeferred.SessionID, StateWorking, clock.Now())
+	mcodeExec := "mcode"
+	mcodeModel := "MiniMax-M2.5"
+	immView, err := svc.UpdateMember(ctx, swarmID, mainM.ID, UpdateMemberRequest{
+		Executor:   &mcodeExec,
+		Model:      &mcodeModel,
+		SwitchMode: SwitchModeImmediate,
+	})
+	if err != nil {
+		t.Fatalf("UpdateMember immediate: %v", err)
+	}
+	if immView.Executor != "mcode" || immView.Model != "MiniMax-M2.5" ||
+		immView.SessionID == "" || immView.SessionID == afterDeferred.SessionID ||
+		immView.RuntimeState != StateIdle || immView.SwitchStep != 0 {
+		t.Fatalf("unexpected immediate switch view: %+v", immView)
+	}
+
+	// Confirm 2 system messages persisted in group chat.
+	sysMsgs, err := svc.ListMessages(ctx, swarmID, ListMessagesRequest{Kinds: []MessageKind{MsgSystem}})
+	if err != nil || len(sysMsgs) != 2 {
+		t.Fatalf("expected 2 system handoff messages, got %+v err=%v", sysMsgs, err)
+	}
+	if sysMsgs[0].AuthorName != "system" || !strings.Contains(sysMsgs[0].Body, "codex") ||
+		sysMsgs[1].AuthorName != "system" || !strings.Contains(sysMsgs[1].Body, "mcode") {
+		t.Fatalf("unexpected system messages: %+v", sysMsgs)
+	}
+
+	// 3. after_turn when already idle executes immediately without queuing pending_*.
+	claudeExec := "claude"
+	idleAfterTurn, err := svc.UpdateMember(ctx, swarmID, mainM.ID, UpdateMemberRequest{
+		Executor:   &claudeExec,
+		SwitchMode: SwitchModeAfterTurn,
+	})
+	if err != nil {
+		t.Fatalf("UpdateMember after_turn when idle: %v", err)
+	}
+	if idleAfterTurn.Executor != "claude" || idleAfterTurn.PendingExecutor != "" {
+		t.Fatalf("expected immediate switch when idle, got %+v", idleAfterTurn)
+	}
+}
+
+func TestUpdateCronToggleAndRescheduleEmitsEvent(t *testing.T) {
+	ctx := context.Background()
+	svc, _, clock, projectDir := openTestServiceEnv(t, nil)
+
+	snap, err := svc.CreateSwarm(ctx, CreateSwarmRequest{
+		Name:       "闹钟更新测试",
+		ProjectDir: projectDir,
+		Members: []AddMemberRequest{
+			{Name: "Main", Role: RoleMain, Executor: "claude", StartNow: false},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateSwarm: %v", err)
+	}
+	swarmID := snap.Swarm.ID
+	mainID := snap.Members[0].ID
+
+	job, err := svc.AddCron(ctx, swarmID, AddCronRequest{
+		Name:           "早报",
+		TargetMemberID: mainID,
+		Schedule:       "0 9 * * *",
+		Prompt:         "汇总昨日进度",
+	})
+	if err != nil {
+		t.Fatalf("AddCron: %v", err)
+	}
+
+	evCh, cancel := svc.Subscribe(swarmID)
+	defer cancel()
+
+	disabled := false
+	newName := "晚报"
+	newSched := "*/15 * * * *"
+	newPrompt := "汇总今日进展"
+	updated, err := svc.UpdateCron(ctx, swarmID, job.ID, UpdateCronRequest{
+		Enabled:  &disabled,
+		Name:     &newName,
+		Schedule: &newSched,
+		Prompt:   &newPrompt,
+	})
+	if err != nil {
+		t.Fatalf("UpdateCron disable: %v", err)
+	}
+	if updated.Enabled || updated.Name != newName || updated.Schedule != newSched || updated.Prompt != newPrompt {
+		t.Fatalf("unexpected updated cron: %+v", updated)
+	}
+	select {
+	case ev := <-evCh:
+		if ev.Type != EventCronUpdated {
+			t.Fatalf("expected cron.updated event, got %s", ev.Type)
+		}
+		payload, ok := ev.Payload.(CronJob)
+		if !ok || payload.ID != job.ID || payload.Enabled {
+			t.Fatalf("unexpected cron.updated payload: %+v", ev.Payload)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for cron.updated")
+	}
+
+	// Advance clock past nextRunMS while disabled -> must NOT fire.
+	clock.Advance(time.UnixMilli(updated.NextRunMS + 60_000).Sub(clock.Now()))
+	svc.RunDueCronsOnce(ctx)
+	cronMsgs, err := svc.ListMessages(ctx, swarmID, ListMessagesRequest{Kinds: []MessageKind{MsgCron}})
+	if err != nil || len(cronMsgs) != 0 {
+		t.Fatalf("disabled cron must not fire, got %+v err=%v", cronMsgs, err)
+	}
+
+	// Re-enable -> nextRunMS recomputed ahead of clock, emits cron.updated.
+	enabled := true
+	reEnabled, err := svc.UpdateCron(ctx, swarmID, job.ID, UpdateCronRequest{Enabled: &enabled})
+	if err != nil {
+		t.Fatalf("UpdateCron re-enable: %v", err)
+	}
+	if !reEnabled.Enabled || reEnabled.NextRunMS <= clock.Now().UnixMilli() {
+		t.Fatalf("expected re-enabled cron with future nextRunMS > %d, got %+v", clock.Now().UnixMilli(), reEnabled)
 	}
 }

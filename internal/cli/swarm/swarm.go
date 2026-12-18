@@ -14,12 +14,21 @@ import (
 )
 
 func Run(rt runtime.Runtime, args []string, w io.Writer) error {
+	return runWithRoute(rt, args, w, shouldRouteV2(rt, args))
+}
+
+func runWithRoute(rt runtime.Runtime, args []string, w io.Writer, routeV2 bool) error {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	return runCommand(ctx, rt, args, w, os.Stdin)
+	return runCommandWithRoute(ctx, rt, args, w, os.Stdin, routeV2)
 }
+
 func runCommand(ctx context.Context, rt runtime.Runtime, args []string, w io.Writer, input io.Reader) error {
-	if shouldRouteV2(rt, args) {
+	return runCommandWithRoute(ctx, rt, args, w, input, shouldRouteV2(rt, args))
+}
+
+func runCommandWithRoute(ctx context.Context, rt runtime.Runtime, args []string, w io.Writer, input io.Reader, routeV2 bool) error {
+	if routeV2 {
 		return runV2Command(ctx, rt, args, w)
 	}
 	if len(args) > 1 && args[len(args)-1] == "help" && NativeHelpTopic(args[:len(args)-1]) {

@@ -156,6 +156,40 @@ func boundedJSON(value any) ([]byte, error) {
 	return append(body, '\n'), nil
 }
 
+func validRebindableProjectID(value string) bool {
+	if len(value) < 8 || len(value) > 64 {
+		return false
+	}
+	for i := 0; i < len(value); i++ {
+		c := value[i]
+		isAlphaNum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+		if !isAlphaNum && c != '-' && c != '_' {
+			return false
+		}
+	}
+	return true
+}
+
+// evidenceMatchesReboundProject returns true when stored and expected bytes are identical,
+// or differ strictly by a bijective project-ID rebinding across a migrated legacy snapshot.
+func evidenceMatchesReboundProject(stored, evidence Workspace, actual, expected []byte) bool {
+	if bytes.Equal(actual, expected) {
+		return true
+	}
+	if stored.ProjectID == "" || evidence.ProjectID == "" || stored.ProjectID == evidence.ProjectID {
+		return false
+	}
+	if !validRebindableProjectID(stored.ProjectID) || !validRebindableProjectID(evidence.ProjectID) {
+		return false
+	}
+	oldID := []byte(stored.ProjectID)
+	newID := []byte(evidence.ProjectID)
+	if bytes.Contains(actual, newID) {
+		return false
+	}
+	return bytes.Equal(bytes.ReplaceAll(actual, oldID, newID), expected)
+}
+
 func verifiedEvidenceBytes(root *os.Root, review Review, evidence Workspace) ([]byte, error) {
 	body, err := readFile(root, evidenceFile(review.ID), maxProjectJSON)
 	if err != nil {
@@ -170,7 +204,7 @@ func verifiedEvidenceBytes(root *os.Root, review Review, evidence Workspace) ([]
 		return nil, err
 	}
 	expected, err := boundedJSON(evidence)
-	if err != nil || !bytes.Equal(actual, expected) {
+	if err != nil || !evidenceMatchesReboundProject(*stored, evidence, actual, expected) {
 		return nil, fmt.Errorf("%w: existing review evidence %s differs", ErrInvalid, review.ID)
 	}
 	return body, nil

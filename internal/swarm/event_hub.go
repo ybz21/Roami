@@ -12,6 +12,7 @@ const (
 	EventTaskUpdated     = "task.updated"
 	EventArtifactCreated = "artifact.created"
 	EventCronFired       = "cron.fired"
+	EventCronUpdated     = "cron.updated"
 	EventSwarmUpdated    = "swarm.updated"
 	EventResyncRequired  = "resync.required"
 
