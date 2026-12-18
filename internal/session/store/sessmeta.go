@@ -554,6 +554,28 @@ func (s *Store) ReconcileHostGone(backend, hostInstanceID, bootID string) {
 		bootID, bootID, now, backend, hostInstanceID)
 }
 
+// ReconcileHostRestartAlive clears stale host-restart tombstones for sessions currently
+// confirmed alive on the exact same (backend, hostInstanceID) shard.
+func (s *Store) ReconcileHostRestartAlive(backend, hostInstanceID string, aliveIDs []string) {
+	if len(aliveIDs) == 0 || hostInstanceID == "" {
+		return
+	}
+	if backend == "" {
+		backend = "native"
+	}
+	db, err := s.db()
+	if err != nil {
+		return
+	}
+	now := s.Now().Format(time.RFC3339)
+	for _, id := range aliveIDs {
+		_, _ = db.Exec(`UPDATE sessions SET status='live', died_at=NULL, died_reason=NULL, last_seen=?
+			WHERE id=? AND status='dead' AND died_reason='host-restart'
+			AND IFNULL(NULLIF(backend,''),'native')=? AND IFNULL(host_instance_id,'')=?`,
+			now, id, backend, hostInstanceID)
+	}
+}
+
 func nullable(s string) any {
 	if s == "" {
 		return nil

@@ -149,7 +149,7 @@ func (m *Manager) ConnectActive(ctx context.Context) (*Client, sessioncoord.Host
 		return nil, ptr, err
 	}
 	if ptr.CurrentHost != "" {
-		if rec, hostErr := coord.Host(ptr.CurrentHost); hostErr == nil && rec.State != sessioncoord.HostStateRetired && isHostProcessGone(rec) {
+		if rec, hostErr := coord.Host(ptr.CurrentHost); hostErr == nil && rec.State != sessioncoord.HostStateRetired && m.isHostConfirmedGone(ctx, coord, rec, nil) {
 			_ = coord.RecordHostExit(rec)
 		}
 	}
@@ -180,7 +180,7 @@ func (m *Manager) UpgradeHost(ctx context.Context) (HostUpgradeResult, error) {
 	}
 	if hosts, listErr := coord.ListHosts(); listErr == nil {
 		for _, h := range hosts {
-			if h.State != sessioncoord.HostStateRetired && isHostProcessGone(h) {
+			if h.State != sessioncoord.HostStateRetired && m.isHostConfirmedGone(ctx, coord, h, nil) {
 				_ = coord.RecordHostExit(h)
 			}
 		}
@@ -236,10 +236,21 @@ func (m *Manager) HostStatus(ctx context.Context) (HostStatusReport, error) {
 	}
 	for _, h := range hosts {
 		if h.State == sessioncoord.HostStateRetired {
-			continue
-		}
-		if isHostProcessGone(h) {
-			_ = coord.RecordHostExit(h)
+			if h.HostID != ptr.CurrentHost && !isHostProcessAlive(h) {
+				continue
+			}
+			_, health, probeErr := m.probeHostAlive(ctx, coord, h.HostID)
+			if probeErr != nil {
+				continue
+			}
+			report.Hosts = append(report.Hosts, HostInfo{
+				HostID:      h.HostID,
+				State:       m.restoreLiveRetiredHost(coord, ptr, h),
+				PID:         h.PID,
+				ActivePanes: health.ActivePanes,
+				Reachable:   true,
+				Current:     h.HostID == ptr.CurrentHost,
+			})
 			continue
 		}
 		info := HostInfo{
@@ -248,14 +259,13 @@ func (m *Manager) HostStatus(ctx context.Context) (HostStatusReport, error) {
 			PID:     h.PID,
 			Current: h.HostID == ptr.CurrentHost,
 		}
-		probeCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
-		if cli, dialErr := m.dialHost(probeCtx, coord, h.HostID); dialErr == nil {
-			if health, hErr := cli.Health(probeCtx); hErr == nil {
-				info.Reachable = true
-				info.ActivePanes = health.ActivePanes
-			}
+		if _, health, probeErr := m.probeHostAlive(ctx, coord, h.HostID); probeErr == nil {
+			info.Reachable = true
+			info.ActivePanes = health.ActivePanes
+		} else if m.isHostConfirmedGone(ctx, coord, h, probeErr) {
+			_ = coord.RecordHostExit(h)
+			continue
 		}
-		cancel()
 		report.Hosts = append(report.Hosts, info)
 	}
 	return report, nil
@@ -474,13 +484,23 @@ func (m *Manager) liveClients(ctx context.Context) (map[string]*Client, error) {
 	clients := make(map[string]*Client)
 	var firstErr error
 	for _, h := range hosts {
+		if h.State == sessioncoord.HostStateRetired {
+			if h.HostID != ptr.CurrentHost && !isHostProcessAlive(h) {
+				continue
+			}
+			if cli, _, probeErr := m.probeHostAlive(ctx, coord, h.HostID); probeErr == nil {
+				m.restoreLiveRetiredHost(coord, ptr, h)
+				clients[h.HostID] = cli
+			}
+			continue
+		}
 		isCandidate := h.HostID == ptr.CurrentHost || h.State == sessioncoord.HostStateActive || h.State == sessioncoord.HostStateDraining || h.State == sessioncoord.HostStateRetiring
-		if !isCandidate || h.State == sessioncoord.HostStateRetired {
+		if !isCandidate {
 			continue
 		}
 		cli, dialErr := m.clientForHost(ctx, coord, h.HostID)
 		if dialErr != nil {
-			if isHostProcessGone(h) {
+			if m.isHostConfirmedGone(ctx, coord, h, dialErr) {
 				_ = coord.RecordHostExit(h)
 				continue
 			}

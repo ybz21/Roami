@@ -17,12 +17,24 @@ import (
 	"github.com/ybz21/Roami/internal/storage"
 )
 
-func reconcileRetiredNativeHosts(mgr *sessionipc.Manager, meta *sessmeta.Store) {
+func reconcileRetiredNativeHosts(mgr *sessionipc.Manager, meta *sessmeta.Store, liveHosts map[string]bool) {
 	if mgr == nil || meta == nil {
 		return
 	}
 	hostIDs, err := meta.LiveHostIDs(string(sessionbackend.BackendNative))
 	if err != nil || len(hostIDs) == 0 {
+		return
+	}
+	if len(liveHosts) > 0 {
+		candidates := make([]string, 0, len(hostIDs))
+		for _, id := range hostIDs {
+			if !liveHosts[id] {
+				candidates = append(candidates, id)
+			}
+		}
+		hostIDs = candidates
+	}
+	if len(hostIDs) == 0 {
 		return
 	}
 	retired := mgr.ReconcileRetiredHosts(hostIDs)
@@ -91,7 +103,18 @@ func nativeCLIList(mgr *sessionipc.Manager, cli *sessionbackend.Router, paths st
 	} else {
 		meta := sessmeta.New(paths.Home)
 		meta.DataDir = paths.Data
-		reconcileRetiredNativeHosts(mgr, meta)
+		liveHosts := make(map[string]bool)
+		liveByHost := make(map[string][]string)
+		for _, row := range list {
+			if row.Backend == sessionbackend.BackendNative && row.HostInstanceID != "" && row.Status == sessionbackend.StatusAlive {
+				liveHosts[row.HostInstanceID] = true
+				liveByHost[row.HostInstanceID] = append(liveByHost[row.HostInstanceID], row.ID)
+			}
+		}
+		for hostID, ids := range liveByHost {
+			meta.ReconcileHostRestartAlive(string(sessionbackend.BackendNative), hostID, ids)
+		}
+		reconcileRetiredNativeHosts(mgr, meta, liveHosts)
 		items := session.NativeRoster(list, meta, liveOnly, hostRows)
 		if tree {
 			err = session.WriteSessionTree(items, asJSON, out)

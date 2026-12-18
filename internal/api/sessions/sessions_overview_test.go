@@ -12,6 +12,7 @@ import (
 	"github.com/ybz21/Roami/internal/api/internal/apitest"
 	"github.com/ybz21/Roami/internal/application"
 	"github.com/ybz21/Roami/internal/project"
+	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 	"github.com/ybz21/Roami/internal/worktree"
 )
 
@@ -73,5 +74,51 @@ func TestProjectRunningUsesSameLiveStateAsOverview(t *testing.T) {
 	}
 	if a.SessionRunning("opencode-pane", "opencode", "New session", true) {
 		t.Fatal("waiting session must not also count as running")
+	}
+}
+
+func TestMergeNativeSessionRowsOverridesStaleDormantRowsAndChildren(t *testing.T) {
+	raw := []byte(`[
+		{
+			"name": "parent-live",
+			"label": "旧标题",
+			"state": "dormant",
+			"resumable": true,
+			"dir": "/repo",
+			"children": [
+				{"name": "child-live", "label": "子会话", "state": "dormant", "resumable": true, "dir": "/repo/child"}
+			]
+		}
+	]`)
+	now := time.Unix(1797553000, 0)
+	merged := MergeNativeSessionRows(raw, []sessionbackend.SessionSummary{
+		{ID: "parent-live", Label: "父会话", Backend: sessionbackend.BackendNative, HostInstanceID: "host-1", Status: sessionbackend.StatusAlive, CreatedAt: now, LastActivityAt: now, Dir: "/repo"},
+		{ID: "child-live", Backend: sessionbackend.BackendNative, HostInstanceID: "host-1", Status: sessionbackend.StatusAlive, CreatedAt: now, LastActivityAt: now},
+	})
+	var items []struct {
+		Name      string `json:"name"`
+		Label     string `json:"label"`
+		State     string `json:"state"`
+		Resumable bool   `json:"resumable"`
+		Children  []struct {
+			Name      string `json:"name"`
+			Label     string `json:"label"`
+			State     string `json:"state"`
+			Dir       string `json:"dir"`
+			Resumable bool   `json:"resumable"`
+		} `json:"children"`
+	}
+	if err := json.Unmarshal(merged, &items); err != nil {
+		t.Fatalf("unmarshal merged: %v", err)
+	}
+	if len(items) != 1 || items[0].State != "live" || items[0].Resumable || items[0].Label != "父会话" {
+		t.Fatalf("parent row not promoted to live: %+v", items)
+	}
+	if len(items[0].Children) != 1 {
+		t.Fatalf("expected 1 child, got %+v", items[0].Children)
+	}
+	child := items[0].Children[0]
+	if child.State != "live" || child.Resumable || child.Label != "子会话" || child.Dir != "/repo/child" {
+		t.Fatalf("child row not promoted cleanly: %+v", child)
 	}
 }
