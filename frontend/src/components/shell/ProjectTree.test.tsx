@@ -196,3 +196,13 @@ it('hides Swarm v2 member sessions from the project sidebar even without an expl
   expect(screen.queryByText('Roami宣传执行/数据分析')).toBeNull()
   expect(screen.queryByText('Loose Swarm Member')).toBeNull()
 })
+
+it('drags a session row as a session reference for the conversation area', () => {
+  const worktree = task('/rsi', 'Session workspace', [{ name: 'worker', label: 'Worker', agent: 'codex', worktree: '/repo/.wt/a' }])
+  render(<I18nProvider><ProjectTree tree={{ projects: [{ key: 'p', name: 'Roami', dir: '/repo', needs: 0, tasks: [worktree] }], loose: [] }} activeTask={null} activeSession={null} onProject={vi.fn()} onSession={vi.fn()} /></I18nProvider>)
+  const row = screen.getByRole('button', { name: 'Worker' })
+  expect(row.getAttribute('draggable')).toBe('true')
+  const data: Record<string, string> = {}
+  fireEvent.dragStart(row, { dataTransfer: { setData: (k: string, v: string) => { data[k] = v }, effectAllowed: '' } })
+  expect(JSON.parse(data['application/x-tt-session'])).toMatchObject({ id: 'worker', label: 'Worker', project: 'Roami', dir: '/repo/.wt/a', agent: 'codex' })
+})
