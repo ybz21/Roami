@@ -477,11 +477,6 @@ export default function SwarmV2Workspace({
                     <span className="swarm-v2-role-tag">{t('swarm.v2.role.main')}</span>
                   )}
                   <span className="swarm-v2-side-right">
-                    {waitingReplyMemberIds.has(member.id) && (
-                      <span className="swarm-v2-st-pill warn">
-                        {t('swarm.v2.sidebar.waitingReply')}
-                      </span>
-                    )}
                     <span className={`swarm-v2-st-pill ${member.state}`}>
                       {statusText}
                     </span>
@@ -489,6 +484,11 @@ export default function SwarmV2Workspace({
                 </span>
                 <span className="swarm-v2-side-sub-wrap">
                   <span className="swarm-v2-side-sub">{runtimeLabel}</span>
+                  {waitingReplyMemberIds.has(member.id) && (
+                    <span className="swarm-v2-st-pill warn">
+                      {t('swarm.v2.sidebar.waitingReply')}
+                    </span>
+                  )}
                   {member.lastError && (
                     <span className="swarm-v2-warn-ico" aria-label={t('swarm.v2.member.lastError')}>
                       <WarnIcon size={13} />
