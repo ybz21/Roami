@@ -60,6 +60,7 @@ func TestDormantSessionClose(t *testing.T) {
 	router := gin.New()
 	router.GET("/sessions/:name/worktree-status", h.SessionWorktreeStatus)
 	router.POST("/operations", h.LifecycleAccept)
+	router.POST("/operations/:operation/:action", h.LifecycleAction)
 	call := func(method, path string, body any) *httptest.ResponseRecorder {
 		t.Helper()
 		payload, err := json.Marshal(body)
@@ -300,6 +301,165 @@ func TestDormantSessionClose(t *testing.T) {
 		closed, err := h.Lifecycle.Get(response.Data.ID)
 		if err != nil || closed.State != "succeeded" || !closed.Has("stop") {
 			t.Fatalf("dormant close via IPC router did not succeed: %+v %v", closed, err)
+		}
+	})
+
+	t.Run("discard-without-snapshot-and-merge-still-requires-snapshot", func(t *testing.T) {
+		name := id.New()
+		workspace, err := h.WT.Create(ctx, worktree.CreateReq{Dir: repo, Branch: "close-no-snapshot", Base: "main"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := meta.Put(sessmeta.Row{Session: name, InitialCwd: workspace.Path, Backend: string(sessionbackend.BackendNative), HostInstanceID: "previous-host"}); err != nil {
+			t.Fatal(err)
+		}
+		meta.ReconcileHostGone("native", "previous-host", "close-test-boot")
+		preflight := call("GET", "/sessions/"+name+"/worktree-status", nil)
+		var status struct {
+			Data struct {
+				Path            string `json:"path"`
+				SessionIdentity string `json:"sessionIdentity"`
+			}
+		}
+		if err := json.Unmarshal(preflight.Body.Bytes(), &status); err != nil || preflight.Code != http.StatusOK || status.Data.SessionIdentity == "" {
+			t.Fatalf("preflight: HTTP %d %s", preflight.Code, preflight.Body.String())
+		}
+		mergeRejected := call("POST", "/operations", map[string]any{"kind": "close", "resourceId": name, "requestKey": "merge-nosnap-" + name,
+			"intent": life.Intent{Mode: "merge", Path: status.Data.Path, SessionIdentity: status.Data.SessionIdentity}})
+		if mergeRejected.Code != http.StatusConflict {
+			t.Fatalf("expected merge without snapshot to be rejected: HTTP %d %s", mergeRejected.Code, mergeRejected.Body.String())
+		}
+		accepted := call("POST", "/operations", map[string]any{"kind": "close", "resourceId": name, "requestKey": "discard-nosnap-" + name,
+			"intent": life.Intent{Mode: "discard", Path: status.Data.Path, SessionIdentity: status.Data.SessionIdentity}})
+		if accepted.Code != http.StatusAccepted {
+			t.Fatalf("discard without snapshot rejected: HTTP %d %s", accepted.Code, accepted.Body.String())
+		}
+		var response struct{ Data life.Operation }
+		if err := json.Unmarshal(accepted.Body.Bytes(), &response); err != nil {
+			t.Fatal(err)
+		}
+		if err := worker.RunOne(ctx, response.Data.ID); err != nil {
+			t.Fatal(err)
+		}
+		closed, err := h.Lifecycle.Get(response.Data.ID)
+		if err != nil || closed.State != "succeeded" || !closed.Has("remove") || !closed.Has("branch") {
+			t.Fatalf("discard without snapshot did not finish: %+v %v", closed, err)
+		}
+		if _, err := os.Lstat(workspace.Path); !os.IsNotExist(err) {
+			t.Fatalf("worktree survived discard without snapshot: %v", err)
+		}
+	})
+
+	t.Run("discard-retry-clears-stale-snapshot", func(t *testing.T) {
+		name := id.New()
+		workspace, err := h.WT.Create(ctx, worktree.CreateReq{Dir: repo, Branch: "close-retry-discard", Base: "main"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := meta.Put(sessmeta.Row{Session: name, InitialCwd: workspace.Path, Backend: string(sessionbackend.BackendNative), HostInstanceID: "previous-host"}); err != nil {
+			t.Fatal(err)
+		}
+		meta.ReconcileHostGone("native", "previous-host", "close-test-boot")
+		preflight := call("GET", "/sessions/"+name+"/worktree-status", nil)
+		var status struct {
+			Data struct {
+				Path            string `json:"path"`
+				Snapshot        string `json:"snapshot"`
+				SessionIdentity string `json:"sessionIdentity"`
+			}
+		}
+		if err := json.Unmarshal(preflight.Body.Bytes(), &status); err != nil || preflight.Code != http.StatusOK || status.Data.Snapshot == "" {
+			t.Fatalf("preflight: HTTP %d %s", preflight.Code, preflight.Body.String())
+		}
+		if err := os.WriteFile(filepath.Join(workspace.Path, "late.txt"), []byte("late"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		accepted := call("POST", "/operations", map[string]any{"kind": "close", "resourceId": name, "requestKey": "discard-retry-" + name,
+			"intent": life.Intent{Mode: "discard", Path: status.Data.Path, Snapshot: status.Data.Snapshot, SessionIdentity: status.Data.SessionIdentity}})
+		if accepted.Code != http.StatusAccepted {
+			t.Fatalf("accept: HTTP %d %s", accepted.Code, accepted.Body.String())
+		}
+		var response struct{ Data life.Operation }
+		if err := json.Unmarshal(accepted.Body.Bytes(), &response); err != nil {
+			t.Fatal(err)
+		}
+		if err := worker.RunOne(ctx, response.Data.ID); err != nil {
+			t.Fatal(err)
+		}
+		paused, err := h.Lifecycle.Get(response.Data.ID)
+		if err != nil || paused.State != "attention" || paused.ErrorCode != "LIFECYCLE_WORKSPACE_CHANGED" {
+			t.Fatalf("expected workspace changed pause: %+v %v", paused, err)
+		}
+		retried := call("POST", "/operations/"+paused.ID+"/retry", map[string]any{"revision": paused.Revision, "requestKey": "retry-key-" + name})
+		if retried.Code != http.StatusAccepted {
+			t.Fatalf("retry: HTTP %d %s", retried.Code, retried.Body.String())
+		}
+		if err := worker.RunOne(ctx, paused.ID); err != nil {
+			t.Fatal(err)
+		}
+		closed, err := h.Lifecycle.Get(paused.ID)
+		if err != nil || closed.State != "succeeded" || !closed.Has("remove") {
+			t.Fatalf("retry discard did not finish: %+v %v", closed, err)
+		}
+		if _, err := os.Lstat(workspace.Path); !os.IsNotExist(err) {
+			t.Fatalf("worktree survived retry discard: %v", err)
+		}
+	})
+
+	t.Run("discard-retry-prunes-manually-removed-dir", func(t *testing.T) {
+		name := id.New()
+		workspace, err := h.WT.Create(ctx, worktree.CreateReq{Dir: repo, Branch: "close-retry-prune", Base: "main"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := meta.Put(sessmeta.Row{Session: name, InitialCwd: workspace.Path, Backend: string(sessionbackend.BackendNative), HostInstanceID: "previous-host"}); err != nil {
+			t.Fatal(err)
+		}
+		meta.ReconcileHostGone("native", "previous-host", "close-test-boot")
+		preflight := call("GET", "/sessions/"+name+"/worktree-status", nil)
+		var status struct {
+			Data struct {
+				Path            string `json:"path"`
+				Snapshot        string `json:"snapshot"`
+				SessionIdentity string `json:"sessionIdentity"`
+			}
+		}
+		if err := json.Unmarshal(preflight.Body.Bytes(), &status); err != nil || preflight.Code != http.StatusOK || status.Data.Snapshot == "" {
+			t.Fatalf("preflight: HTTP %d %s", preflight.Code, preflight.Body.String())
+		}
+		op, err := h.Lifecycle.Accept(lifecycleID(), name, "discard-prune-"+name, "close",
+			life.Intent{Mode: "discard", Path: status.Data.Path, Snapshot: status.Data.Snapshot, SessionIdentity: status.Data.SessionIdentity})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Run inspect, then simulate a partial failure at remove followed by manual rm -rf.
+		planAny, err := h.lifecycleInspectClose(ctx, op)
+		if err != nil {
+			t.Fatal(err)
+		}
+		closePlan := planAny.(lifecycleClosePlan)
+		wrap := func(v any) json.RawMessage {
+			b, _ := json.Marshal(map[string]any{"result": v})
+			return b
+		}
+		op, err = h.Lifecycle.Mutate(op.ID, op.Revision, func(o *life.Operation) error {
+			o.Receipts["inspect"] = wrap(closePlan)
+			o.Receipts["stop"] = wrap(true)
+			o.Receipts["seal"] = wrap(lifecycleSeal{Snapshot: status.Data.Snapshot, Head: closePlan.Workspace.Head, Branch: closePlan.Workspace.Branch})
+			o.Receipts["remove-intent"] = json.RawMessage(`true`)
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.RemoveAll(workspace.Path); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := h.lifecycleRemove(ctx, op); err != nil {
+			t.Fatalf("retry remove after manual delete failed: %v", err)
+		}
+		if complete, err := h.WT.RemovalComplete(ctx, repo, workspace.Path); err != nil || !complete {
+			t.Fatalf("worktree still registered after prune retry: %v %v", complete, err)
 		}
 	})
 }
