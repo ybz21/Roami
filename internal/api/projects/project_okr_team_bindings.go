@@ -10,7 +10,7 @@ import (
 	"github.com/ybz21/Roami/internal/okr"
 )
 
-var okrSwarmID = regexp.MustCompile(`^sw-[a-f0-9]{32}$`)
+var okrSwarmID = regexp.MustCompile(`^sw-(?:[a-f0-9]{32}|[a-z0-9]{8})$`)
 
 // A role references an existing runtime member; it never creates or rehomes an instance.
 func (a *OKRHandler) validateOKRTeamBinding(ctx context.Context, projectID, conversationID string, config *okr.Config) error {
@@ -41,6 +41,11 @@ func (a *OKRHandler) validateOKRTeamBinding(ctx context.Context, projectID, conv
 	}
 	var response struct {
 		Data *struct {
+			Swarm *struct {
+				ID        string `json:"id"`
+				ProjectID string `json:"projectId"`
+				Archived  bool   `json:"archived"`
+			} `json:"swarm"`
 			ID                 string `json:"id"`
 			Archived           bool   `json:"archived"`
 			MemberProtocol     int    `json:"memberProtocol"`
@@ -60,7 +65,17 @@ func (a *OKRHandler) validateOKRTeamBinding(ctx context.Context, projectID, conv
 		return err
 	}
 	data := response.Data
-	if data == nil || data.ID != config.Swarm || data.Archived || data.Target.Kind != "project" || data.Target.ProjectID != projectID {
+	if data == nil {
+		return okr.ErrInvalid
+	}
+	// Swarm v2 nests metadata under data.swarm and allows members/executors to change freely.
+	if data.Swarm != nil {
+		if data.Swarm.ID != config.Swarm || data.Swarm.Archived || data.Swarm.ProjectID != projectID {
+			return okr.ErrInvalid
+		}
+		return nil
+	}
+	if data.ID != config.Swarm || data.Archived || data.Target.Kind != "project" || data.Target.ProjectID != projectID {
 		return okr.ErrInvalid
 	}
 	if conversationID != "" && conversationID != data.MainConversationID {
