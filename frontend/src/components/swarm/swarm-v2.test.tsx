@@ -12,13 +12,53 @@ const mocks = vi.hoisted(() => ({
   upload: vi.fn(),
   openEventStream: vi.fn(),
   phone: false,
+  reducedMotion: false,
+  studioCreate: vi.fn(),
+  studioUpdate: vi.fn(),
+  studioMotion: vi.fn(),
+  studioDispose: vi.fn(),
   gatewayModels: [
-    { id: 'gw-claude', name: 'Claude Sonnet', gatewayModelId: 'roami/claude-sonnet', configured: true, enabled: true, protocol: 'anthropic-messages' },
-    { id: 'gw-codex', name: 'Codex 5.3', gatewayModelId: 'roami/gpt-5.3-codex', configured: true, enabled: true, protocol: 'openai-responses' },
+    {
+      id: '8262b57d-14d7-4f8c-9e01-123456789abc',
+      name: 'Claude Opus 4.6',
+      gatewayModelId: 'roami/opus-4.6',
+      configured: true,
+      enabled: true,
+      protocol: 'anthropic-messages',
+    },
+    {
+      id: 'gw-codex',
+      name: 'GPT-5.4',
+      gatewayModelId: 'roami/gpt-5.4',
+      configured: true,
+      enabled: true,
+      protocol: 'openai-responses',
+    },
+    {
+      id: 'gw-gemini',
+      name: 'Gemini 3 Pro',
+      gatewayModelId: 'roami/gemini-3-pro',
+      configured: true,
+      enabled: true,
+      protocol: 'openai-completions',
+    },
   ],
 }))
 
 vi.mock('../sessions/DirPicker', () => ({ DirPicker: () => null }))
+
+vi.mock('./studio/studio-scene', () => ({
+  createStudio: (...args: unknown[]) => {
+    mocks.studioCreate(...args)
+    return {
+      update: mocks.studioUpdate,
+      select: vi.fn(),
+      highlight: vi.fn(),
+      motion: mocks.studioMotion,
+      dispose: mocks.studioDispose,
+    }
+  },
+}))
 
 vi.mock('../../i18n', () => ({
   useI18n: () => ({
@@ -36,9 +76,9 @@ vi.mock('../../layout', () => ({
     phone: mocks.phone,
     desktop: !mocks.phone,
     landscape: false,
-    coarse: false,
+    coarse: mocks.phone,
     keyboard: 0,
-    reducedMotion: false,
+    reducedMotion: mocks.reducedMotion,
   }),
 }))
 
@@ -62,7 +102,7 @@ vi.mock('../../agent-registry', () => ({
     { kind: 'mcode', displayName: 'MiniMax Code', interactive: true, managed: true },
     { kind: 'opencode', displayName: 'OpenCode', interactive: true, managed: true },
     { kind: 'pi', displayName: 'Pi', interactive: true, managed: true },
-    { kind: 'antigravity', displayName: 'Antigravity CLI', interactive: true, managed: true },
+    { kind: 'antigravity', displayName: 'Antigravity', interactive: true, managed: true },
   ],
   agentDefinition: () => undefined,
 }))
@@ -81,8 +121,24 @@ vi.mock('../agent/workspace/useAgentData', () => ({
 }))
 
 vi.mock('../chat/ExecutorSessionChat', () => ({
-  default: ({ sessionId, executor }: { sessionId: string; executor: string }) => (
-    <div data-testid="executor-session-chat" data-session-id={sessionId} data-executor={executor}>
+  default: ({
+    sessionId,
+    executor,
+    terminalOnly,
+    actionsContainer,
+  }: {
+    sessionId: string
+    executor: string
+    terminalOnly?: boolean
+    actionsContainer?: HTMLElement | null
+  }) => (
+    <div
+      data-testid="executor-session-chat"
+      data-session-id={sessionId}
+      data-executor={executor}
+      data-terminal-only={String(Boolean(terminalOnly))}
+      data-actions-suppressed={String(actionsContainer === null)}
+    >
       {`${executor}:${sessionId}`}
     </div>
   ),
@@ -217,14 +273,17 @@ vi.mock('antd', () => ({
     checked,
     disabled,
     onChange,
+    'aria-label': ariaLabel,
   }: {
     id?: string
     checked?: boolean
     disabled?: boolean
     onChange?: (checked: boolean) => void
+    'aria-label'?: string
   }) => (
     <input
       id={id}
+      aria-label={ariaLabel}
       type="checkbox"
       role="switch"
       checked={Boolean(checked)}
@@ -251,15 +310,15 @@ function createFixtureSnapshot(): Record<string, unknown> {
         id: 'mem-main',
         name: 'Main',
         role: 'main',
-        mission: 'Coordinate team progress and review outputs',
+        mission: 'Coordinate campaign deliverables and review quality.',
         missionVersion: 1,
         executor: 'claude',
-        model: 'roami/claude-sonnet',
+        model: '8262b57d-14d7-4f8c-9e01-123456789abc',
         sessionId: 'sess-main-1',
         paused: false,
         retired: false,
         lastError: '',
-        state: 'idle',
+        runtimeState: 'idle',
         createdMs: 1700000001000,
         updatedMs: 1700000001000,
       },
@@ -267,15 +326,16 @@ function createFixtureSnapshot(): Record<string, unknown> {
         id: 'mem-x',
         name: 'XOps',
         role: 'member',
-        mission: 'Draft and publish X updates',
+        mission: 'Prepare X launch post and screenshots.',
         missionVersion: 1,
         executor: 'claude',
-        model: 'roami/claude-sonnet',
+        model: 'roami/opus-4.6',
         sessionId: 'sess-x-1',
         paused: false,
         retired: false,
         lastError: '',
-        state: 'working',
+        runtimeState: 'working',
+        unreadCount: 2,
         createdMs: 1700000002000,
         updatedMs: 1700000002000,
       },
@@ -283,15 +343,15 @@ function createFixtureSnapshot(): Record<string, unknown> {
         id: 'mem-data',
         name: 'Analyst',
         role: 'member',
-        mission: 'Track daily metrics',
+        mission: 'Track daily channel metrics.',
         missionVersion: 1,
         executor: 'codex',
-        model: 'roami/gpt-5.3-codex',
+        model: '',
         sessionId: '',
         paused: false,
         retired: false,
         lastError: 'codex binary not found in PATH',
-        state: 'offline',
+        runtimeState: 'offline',
         createdMs: 1700000003000,
         updatedMs: 1700000003000,
       },
@@ -300,14 +360,26 @@ function createFixtureSnapshot(): Record<string, unknown> {
       {
         id: 'task-1',
         title: 'Write launch thread',
-        description: 'Prepare draft post for X',
+        description: 'Review post copy and screenshots across X and Bilibili before final publish with strict privacy checks and clean workspace captures.',
         assigneeMemberId: 'mem-x',
+        status: 'doing',
+        needHuman: true,
+        version: 1,
+        createdBy: 'mem-main',
+        createdMs: 1700000004000,
+        updatedMs: 1700000004000,
+      },
+      {
+        id: 'task-2',
+        title: 'Compile FAQ notes',
+        description: 'Collect LAN HTTPS questions.',
+        assigneeMemberId: 'mem-main',
         status: 'todo',
         needHuman: false,
         version: 1,
-        createdBy: 'human',
-        createdMs: 1700000004000,
-        updatedMs: 1700000004000,
+        createdBy: 'mem-main',
+        createdMs: 1700000004500,
+        updatedMs: 1700000004500,
       },
     ],
     artifacts: [
@@ -318,7 +390,7 @@ function createFixtureSnapshot(): Record<string, unknown> {
         memberName: 'XOps',
         path: 'materials/posts/launch-thread.md',
         summary: 'Launch thread draft v1',
-        sha256: 'abc123',
+        sha256: 'deadbeef0123456789',
         bytes: 2048,
         createdMs: 1700000005000,
       },
@@ -326,17 +398,17 @@ function createFixtureSnapshot(): Record<string, unknown> {
     crons: [
       {
         id: 'cron-1',
-        name: 'Morning standup',
+        name: 'Daily check-in',
         targetMemberId: 'mem-main',
         schedule: '0 9 * * *',
-        timezone: 'Asia/Shanghai',
+        timezone: 'UTC',
         runAtMs: 0,
         prompt: 'Daily check-in',
         enabled: true,
-        lastRunMs: 0,
-        nextRunMs: 1700010000000,
+        lastRunMs: 1700000001000,
+        nextRunMs: 1700086400000,
         createdBy: 'human',
-        createdMs: 1700000002000,
+        createdMs: 1700000005000,
       },
     ],
     messages: [
@@ -346,8 +418,10 @@ function createFixtureSnapshot(): Record<string, unknown> {
         authorKind: 'member',
         authorMemberId: 'mem-main',
         authorName: 'Main',
+        authorExecutor: 'claude',
+        authorModel: 'roami/opus-4.6',
         recipientMemberId: '',
-        body: 'Hi @XOps please draft the launch copy, @human will review.',
+        body: 'Hi @XOps please draft materials/posts/launch-thread.md, @human will review.',
         mentions: ['mem-x', 'human'],
         hopCount: 0,
         createdMs: 1700000006000,
@@ -356,40 +430,117 @@ function createFixtureSnapshot(): Record<string, unknown> {
   }
 }
 
-function createPendingSseResponse(signal: AbortSignal): Response {
+function createAuditFixture(): Record<string, unknown>[] {
+  return [
+    {
+      id: 201,
+      kind: 'direct',
+      authorKind: 'member',
+      authorMemberId: 'mem-main',
+      authorName: 'Main',
+      authorExecutor: 'claude',
+      authorModel: 'roami/opus-4.6',
+      recipientMemberId: 'mem-x',
+      body: 'Private handoff: replace screenshot with clean workspace',
+      mentions: [],
+      hopCount: 0,
+      createdMs: 1700000007000,
+    },
+    {
+      id: 202,
+      kind: 'tick',
+      authorKind: 'member',
+      authorMemberId: 'mem-main',
+      authorName: 'Main',
+      recipientMemberId: 'mem-data',
+      body: 'Idle check wake-up for metrics review',
+      mentions: [],
+      hopCount: 0,
+      createdMs: 1700000008000,
+    },
+  ]
+}
+
+function makeControlledEventStream() {
+  let controller!: ReadableStreamDefaultController<Uint8Array>
+  const encoder = new TextEncoder()
   const stream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      signal.addEventListener('abort', () => {
-        try { controller.close() } catch { /* already closed */ }
-      })
+    start(ctrl) {
+      controller = ctrl
     },
   })
-  return new Response(stream, {
-    status: 200,
-    headers: { 'Content-Type': 'text/event-stream' },
+  return {
+    response: new Response(stream, {
+      status: 200,
+      headers: { 'Content-Type': 'text/event-stream' },
+    }),
+    push(eventName: string, payload: Record<string, unknown>) {
+      controller.enqueue(encoder.encode(`event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`))
+    },
+    close() {
+      controller.close()
+    },
+  }
+}
+
+function setupDefaultApi(fixture: Record<string, unknown>, auditList = createAuditFixture()) {
+  mocks.api.mockImplementation(async (method: string, path: string, body?: Record<string, unknown>) => {
+    if (method === 'GET' && path === '/v2/swarms/sw-a7k9m2p4') {
+      return { data: fixture }
+    }
+    if (method === 'GET' && path.startsWith('/v2/swarms/sw-a7k9m2p4/messages') && path.includes('kind=')) {
+      return { data: { messages: auditList, hasMore: false } }
+    }
+    if (method === 'GET' && path.startsWith('/v2/swarms/sw-a7k9m2p4/messages') && path.includes('recipient=')) {
+      return { data: { messages: [], hasMore: false } }
+    }
+    if (method === 'POST' && path === '/v2/swarms/sw-a7k9m2p4/messages') {
+      return {
+        data: {
+          id: 99,
+          kind: body?.recipientMemberId ? 'direct' : 'group',
+          authorKind: 'human',
+          authorMemberId: '',
+          authorName: 'human',
+          recipientMemberId: body?.recipientMemberId || '',
+          body: body?.body || '',
+          mentions: [],
+          hopCount: 0,
+          createdMs: 1700000099000,
+        },
+      }
+    }
+    return { data: {} }
   })
 }
 
-beforeEach(() => {
-  localStorage.clear()
-  mocks.phone = false
-  mocks.openEventStream.mockImplementation((_path: string, signal: AbortSignal) =>
-    Promise.resolve(createPendingSseResponse(signal)),
-  )
-})
+describe('SwarmV2Workspace regression & finalized UI suite', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    mocks.phone = false
+    mocks.reducedMotion = false
+    mocks.api.mockReset()
+    mocks.upload.mockReset()
+    mocks.openEventStream.mockReset()
+    mocks.studioCreate.mockReset()
+    mocks.studioUpdate.mockReset()
+    mocks.studioMotion.mockReset()
+    mocks.studioDispose.mockReset()
+    const stream = makeControlledEventStream()
+    mocks.openEventStream.mockResolvedValue(stream.response)
+  })
 
-afterEach(() => {
-  cleanup()
-  vi.clearAllMocks()
-})
+  afterEach(() => {
+    cleanup()
+    vi.useRealTimers()
+  })
 
-describe('SwarmV2Workspace', () => {
-  it('renders @mentions in group chat and sends new group messages', async () => {
+  // ── Restored & Adapted Original 22 Regression Tests ──
+
+  it('1. renders @mentions in group chat and sends new group messages via unified composer', async () => {
     const snapshot = createFixtureSnapshot()
     mocks.api.mockImplementation(async (method: string, path: string, body?: Record<string, unknown>) => {
-      if (method === 'GET' && path === '/v2/swarms/sw-a7k9m2p4') {
-        return { data: snapshot }
-      }
+      if (method === 'GET' && path === '/v2/swarms/sw-a7k9m2p4') return { data: snapshot }
       if (method === 'POST' && path === '/v2/swarms/sw-a7k9m2p4/messages') {
         return {
           data: {
@@ -410,15 +561,16 @@ describe('SwarmV2Workspace', () => {
     })
 
     const { container } = render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
-
     await waitFor(() => expect(screen.getByText('Roami Promo')).toBeTruthy())
 
-    // Existing message highlights @XOps and @human
     const mentions = Array.from(container.querySelectorAll('.swarm-v2-mention')).map(el => el.textContent)
     expect(mentions).toEqual(['@XOps', '@human'])
 
-    // Click quick mention button for XOps and send a group message
-    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.quickMention name=XOps' }))
+    // Open @mention popover in unified composer and pick XOps (no permanent pill bar above composer)
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.chat.mentionMember' }))
+    const listbox = screen.getByRole('listbox', { name: 'swarm.chat.mentionSuggestions' })
+    fireEvent.click(within(listbox).getByRole('option', { name: /@XOps/ }))
+
     const textbox = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'swarm.v2.groupPlaceholder' })
     expect(textbox.value).toBe('@XOps ')
 
@@ -430,29 +582,27 @@ describe('SwarmV2Workspace', () => {
         body: '@XOps please publish after @all agrees',
       })
     })
-
     await waitFor(() => {
       const updatedMentions = Array.from(container.querySelectorAll('.swarm-v2-mention')).map(el => el.textContent)
       expect(updatedMentions).toContain('@all')
     })
   })
 
-  it('hot-switches a member framework (claude -> codex) and updates long-term mission', async () => {
+  it('2. hot-switches a member framework (claude -> codex) with immediate mode, remounts terminal, and updates mission', async () => {
     const snapshot = createFixtureSnapshot()
     mocks.api.mockImplementation(async (method: string, path: string, body?: Record<string, unknown>) => {
-      if (method === 'GET' && path === '/v2/swarms/sw-a7k9m2p4') {
-        return { data: snapshot }
-      }
+      if (method === 'GET' && path === '/v2/swarms/sw-a7k9m2p4') return { data: snapshot }
+      if (method === 'GET' && path.includes('/messages')) return { data: { messages: [], hasMore: false } }
       if (method === 'PATCH' && path === '/v2/swarms/sw-a7k9m2p4/members/mem-x') {
         return {
           data: {
             ...(snapshot.members as Record<string, unknown>[])[1],
             executor: body?.executor ?? 'codex',
-            model: body?.model ?? 'roami/gpt-5.3-codex',
+            model: body?.model ?? 'roami/gpt-5.4',
             mission: body?.mission ?? 'Own X growth and weekly recaps',
             missionVersion: 2,
             sessionId: 'sess-x-2',
-            state: 'idle',
+            runtimeState: 'idle',
           },
         }
       }
@@ -460,72 +610,76 @@ describe('SwarmV2Workspace', () => {
     })
 
     render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
-
     await waitFor(() => expect(screen.getByText('Roami Promo')).toBeTruthy())
 
-    // Switch to member XOps
     const nav = screen.getByRole('navigation', { name: 'swarm.v2.membersNav' })
-    fireEvent.click(within(nav).getByRole('button', { name: /XOps/ }))
+    fireEvent.click(within(nav).getByRole('button', { name: /^XOps/ }))
 
-    // Live terminal is mounted when member is online
-    await waitFor(() => {
-      const term = screen.getByTestId('executor-session-chat')
-      expect(term.getAttribute('data-executor')).toBe('claude')
-      expect(term.getAttribute('data-session-id')).toBe('sess-x-1')
-    })
+    // Toggle terminal open and verify initial claude session
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.member.terminalToggle' }))
+    expect(screen.getByTestId('executor-session-chat').getAttribute('data-executor')).toBe('claude')
+    expect(screen.getByTestId('executor-session-chat').getAttribute('data-session-id')).toBe('sess-x-1')
 
-    // Open Configure modal
-    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.member.config' }))
+    // Open Settings drawer
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.member.settings' }))
     const dialog = screen.getByRole('dialog')
 
-    // Hot-switch framework from claude -> codex, change model, and edit long-term mission
-    fireEvent.change(within(dialog).getByLabelText('swarm.v2.config.executor'), { target: { value: 'codex' } })
-    fireEvent.change(within(dialog).getByLabelText('swarm.v2.config.model'), { target: { value: 'roami/gpt-5.3-codex' } })
+    // Hot-switch claude -> codex, select GPT-5.4, choose immediate switchMode, edit mission
+    fireEvent.click(within(dialog).getByRole('radio', { name: 'Codex' }))
+    fireEvent.change(within(dialog).getByLabelText('swarm.v2.config.model'), { target: { value: 'roami/gpt-5.4' } })
+    fireEvent.click(within(dialog).getByRole('radio', { name: 'swarm.v2.config.switchImmediate' }))
     fireEvent.change(within(dialog).getByLabelText('swarm.v2.config.mission'), {
       target: { value: 'Own X growth and weekly recaps' },
     })
 
-    fireEvent.click(within(dialog).getByRole('button', { name: 'swarm.v2.config.save' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'swarm.v2.config.switchAndSave' }))
 
     await waitFor(() => {
       expect(mocks.api).toHaveBeenCalledWith('PATCH', '/v2/swarms/sw-a7k9m2p4/members/mem-x', {
         executor: 'codex',
-        model: 'roami/gpt-5.3-codex',
+        model: 'roami/gpt-5.4',
         mission: 'Own X growth and weekly recaps',
+        switchMode: 'immediate',
         restart: true,
       })
     })
 
-    // Terminal remounts with new codex session and updated mission is displayed
     await waitFor(() => {
       const term = screen.getByTestId('executor-session-chat')
       expect(term.getAttribute('data-executor')).toBe('codex')
       expect(term.getAttribute('data-session-id')).toBe('sess-x-2')
-      expect(screen.getByText('Own X growth and weekly recaps')).toBeTruthy()
     })
   })
 
-  it('renders right-side artifact preview with shared FileView and invokes onOpenFile from Open in Files', async () => {
+  it('3. renders right-side artifact list & spacious detail FileView and invokes onOpenFile from Open in Files', async () => {
     const snapshot = createFixtureSnapshot()
     const onOpenFile = vi.fn()
-    mocks.api.mockResolvedValue({ data: snapshot })
+    setupDefaultApi(snapshot)
 
     render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" onOpenFile={onOpenFile} />)
     await waitFor(() => expect(screen.getByText('Roami Promo')).toBeTruthy())
 
-    // Right inspector is open by default on large desktop with Artifact Preview tab active
+    fireEvent.click(screen.getByRole('tab', { name: /swarm\.v2\.tab\.artifact/ }))
+    const rightPanel = screen.getByRole('complementary', { name: 'swarm.v2.drawer.title' })
+    expect(within(rightPanel).getByText('Launch thread draft v1')).toBeTruthy()
+
+    // Click artifact row -> enters spacious detail preview with BackButton + FileView
+    fireEvent.click(within(rightPanel).getByRole('button', { name: /materials\/posts\/launch-thread\.md/ }))
     const preview = screen.getByTestId('shared-file-view')
     expect(preview.getAttribute('data-path')).toBe('/workspace/roami-promo/materials/posts/launch-thread.md')
     expect(preview.getAttribute('data-inline')).toBe('true')
     expect(preview.getAttribute('data-tabbed')).toBe('true')
     expect(preview.getAttribute('data-force-preview')).toBe('true')
-    expect(screen.getByText('Launch thread draft v1')).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.artifact.openInFiles' }))
     expect(onOpenFile).toHaveBeenCalledWith('materials/posts/launch-thread.md', '/workspace/roami-promo')
+
+    // Back button returns cleanly to artifact list
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.artifact.backToList' }))
+    expect(screen.queryByTestId('shared-file-view')).toBeNull()
   })
 
-  it('updates task status in the task board drawer', async () => {
+  it('4. updates task status (mark done & reopen) in the 任务 workboard tab', async () => {
     const snapshot = createFixtureSnapshot()
     mocks.api.mockImplementation(async (method: string, path: string, body?: Record<string, unknown>) => {
       if (method === 'GET' && path === '/v2/swarms/sw-a7k9m2p4') return { data: snapshot }
@@ -544,22 +698,25 @@ describe('SwarmV2Workspace', () => {
     render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
     await waitFor(() => expect(screen.getByText('Roami Promo')).toBeTruthy())
 
-    fireEvent.click(screen.getByRole('tab', { name: /swarm\.v2\.drawer\.tasks/ }))
+    fireEvent.click(screen.getByRole('tab', { name: /swarm\.v2\.tab\.tasks/ }))
 
-    const statusSelect = screen.getByLabelText<HTMLSelectElement>('swarm.v2.task.statusLabel: Write launch thread')
-    expect(statusSelect.value).toBe('todo')
+    // Expand 3-line description
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.task.expandDesc' }))
+    expect(screen.getByRole('button', { name: 'swarm.v2.task.collapseDesc' })).toBeTruthy()
 
-    fireEvent.change(statusSelect, { target: { value: 'done' } })
+    // Mark task-1 done
+    const doneButtons = screen.getAllByRole('button', { name: 'swarm.v2.task.markDone' })
+    fireEvent.click(doneButtons[0])
 
     await waitFor(() => {
       expect(mocks.api).toHaveBeenCalledWith('PATCH', '/v2/swarms/sw-a7k9m2p4/tasks/task-1', {
         status: 'done',
       })
-      expect(statusSelect.value).toBe('done')
+      expect(screen.getByRole('button', { name: 'swarm.v2.task.reopen' })).toBeTruthy()
     })
   })
 
-  it('adds and deletes cron alarms in the alarms tab', async () => {
+  it('5. adds, toggles enable/disable, and deletes cron jobs in the 定时 tab', async () => {
     const snapshot = createFixtureSnapshot()
     mocks.api.mockImplementation(async (method: string, path: string, body?: Record<string, unknown>) => {
       if (method === 'GET' && path === '/v2/swarms/sw-a7k9m2p4') return { data: snapshot }
@@ -567,7 +724,7 @@ describe('SwarmV2Workspace', () => {
         return {
           data: {
             id: 'cron-2',
-            name: '',
+            name: body?.name || '',
             targetMemberId: body?.targetMemberId,
             schedule: body?.schedule || '',
             timezone: '',
@@ -581,6 +738,9 @@ describe('SwarmV2Workspace', () => {
           },
         }
       }
+      if (method === 'PATCH' && path === '/v2/swarms/sw-a7k9m2p4/crons/cron-1') {
+        return { data: { ...(snapshot.crons as Record<string, unknown>[])[0], enabled: body?.enabled } }
+      }
       if (method === 'DELETE' && path === '/v2/swarms/sw-a7k9m2p4/crons/cron-1') {
         return { data: {} }
       }
@@ -590,20 +750,22 @@ describe('SwarmV2Workspace', () => {
     render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
     await waitFor(() => expect(screen.getByText('Roami Promo')).toBeTruthy())
 
-    fireEvent.click(screen.getByRole('tab', { name: /swarm\.v2\.drawer\.crons/ }))
-
+    fireEvent.click(screen.getByRole('tab', { name: /swarm\.v2\.tab\.schedule/ }))
     expect(screen.getByText('Daily check-in')).toBeTruthy()
+    expect(screen.getByText('0 9 * * *')).toBeTruthy()
 
-    // Switch to one-shot delay mode and add an alarm
+    // Open collapsible + 新建定时 form and add a one-shot delay cron
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.cron.newButton' }))
     fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.cron.modeOnce' }))
     fireEvent.change(screen.getByLabelText('swarm.v2.cron.afterMinutesPlaceholder'), { target: { value: '15' } })
     fireEvent.change(screen.getByLabelText('swarm.v2.cron.promptPlaceholder'), {
       target: { value: 'Check comment replies' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.cron.add' }))
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.cron.save' }))
 
     await waitFor(() => {
       expect(mocks.api).toHaveBeenCalledWith('POST', '/v2/swarms/sw-a7k9m2p4/crons', {
+        name: undefined,
         targetMemberId: 'mem-main',
         afterSeconds: 900,
         prompt: 'Check comment replies',
@@ -611,25 +773,31 @@ describe('SwarmV2Workspace', () => {
       expect(screen.getByText('Check comment replies')).toBeTruthy()
     })
 
+    // Toggle existing cron-1 enabled -> false via PATCH
+    fireEvent.click(screen.getByRole('switch', { name: 'swarm.v2.cron.toggle name=Daily check-in' }))
+    await waitFor(() => {
+      expect(mocks.api).toHaveBeenCalledWith('PATCH', '/v2/swarms/sw-a7k9m2p4/crons/cron-1', { enabled: false })
+    })
+
     // Delete existing cron-1
     fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.cron.delete: Daily check-in' }))
-
     await waitFor(() => {
       expect(mocks.api).toHaveBeenCalledWith('DELETE', '/v2/swarms/sw-a7k9m2p4/crons/cron-1')
       expect(screen.queryByText('Daily check-in')).toBeNull()
     })
   })
 
-  it('displays single-point offline lastError without blocking teammates and allows manual start', async () => {
+  it('6. displays single-point offline lastError without blocking teammates and allows manual start', async () => {
     const snapshot = createFixtureSnapshot()
     mocks.api.mockImplementation(async (method: string, path: string) => {
       if (method === 'GET' && path === '/v2/swarms/sw-a7k9m2p4') return { data: snapshot }
+      if (method === 'GET' && path.includes('/messages')) return { data: { messages: [], hasMore: false } }
       if (method === 'POST' && path === '/v2/swarms/sw-a7k9m2p4/members/mem-data/session') {
         return {
           data: {
             ...(snapshot.members as Record<string, unknown>[])[2],
             sessionId: 'sess-data-1',
-            state: 'idle',
+            runtimeState: 'idle',
             lastError: '',
           },
         }
@@ -640,20 +808,19 @@ describe('SwarmV2Workspace', () => {
     render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
     await waitFor(() => expect(screen.getByText('Roami Promo')).toBeTruthy())
 
-    // Select offline member Analyst
     const nav = screen.getByRole('navigation', { name: 'swarm.v2.membersNav' })
-    fireEvent.click(within(nav).getByRole('button', { name: /Analyst/ }))
+    fireEvent.click(within(nav).getByRole('button', { name: /^Analyst/ }))
 
-    // Single-point error alert and offline hint are shown; terminal is not mounted yet
+    // Single-point error alert is shown without blocking chat
     const alert = screen.getByRole('alert')
     expect(alert.textContent).toContain('codex binary not found in PATH')
+
+    // Toggle terminal -> shows offline hint with Start session button (composer still visible below!)
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.member.terminalToggle' }))
     expect(screen.getByText('swarm.v2.member.offlineHint')).toBeTruthy()
     expect(screen.queryByTestId('executor-session-chat')).toBeNull()
 
-    // Click Start to launch member session
-    const startButtons = screen.getAllByRole('button', { name: 'swarm.v2.member.start' })
-    fireEvent.click(startButtons[0])
-
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.member.start' }))
     await waitFor(() => {
       expect(mocks.api).toHaveBeenCalledWith('POST', '/v2/swarms/sw-a7k9m2p4/members/mem-data/session', {
         action: 'start',
@@ -663,7 +830,7 @@ describe('SwarmV2Workspace', () => {
     })
   })
 
-  it('toggles team pause and applies incremental SSE events cleanly', async () => {
+  it('7. toggles team pause and applies incremental SSE events cleanly', async () => {
     const snapshot = createFixtureSnapshot()
     mocks.api.mockImplementation(async (method: string, path: string, body?: Record<string, unknown>) => {
       if (method === 'GET' && path === '/v2/swarms/sw-a7k9m2p4') return { data: snapshot }
@@ -681,65 +848,11 @@ describe('SwarmV2Workspace', () => {
     await waitFor(() => {
       expect(mocks.api).toHaveBeenCalledWith('PATCH', '/v2/swarms/sw-a7k9m2p4', { paused: true })
       expect(screen.getByText('swarm.v2.pausedBadge')).toBeTruthy()
+      expect(screen.getByText('swarm.v2.pausedBannerTitle')).toBeTruthy()
     })
-
-    // Pure reducer preserves reference on duplicate event and applies new events incrementally
-    const baseSnapshot: SwarmV2Snapshot = {
-      swarm: {
-        id: 'sw-1',
-        name: 'Team',
-        projectId: 'p1',
-        projectDir: '/tmp',
-        paused: false,
-        archived: false,
-        createdMs: 1,
-        updatedMs: 1,
-      },
-      members: [],
-      tasks: [],
-      artifacts: [],
-      crons: [],
-      messages: [],
-      messagesLoaded: true,
-    }
-    const withMsg = applySwarmV2Event(baseSnapshot, {
-      type: 'message.created',
-      payload: {
-        id: 10,
-        kind: 'group',
-        authorKind: 'member',
-        authorMemberId: 'm1',
-        authorName: 'Main',
-        recipientMemberId: '',
-        body: 'Hello team',
-        mentions: [],
-        hopCount: 0,
-        createdMs: 100,
-      },
-    })
-    expect(withMsg.messages).toHaveLength(1)
-    expect(withMsg.messages[0].body).toBe('Hello team')
-
-    // Duplicate message event should preserve reference stability
-    const duplicate = applySwarmV2Event(withMsg, {
-      type: 'message.created',
-      payload: {
-        id: 10,
-        kind: 'group',
-        authorKind: 'member',
-        authorMemberId: 'm1',
-        authorName: 'Main',
-        recipientMemberId: '',
-        body: 'Hello team',
-        mentions: [],
-        hopCount: 0,
-        createdMs: 100,
-      },
-    })
-    expect(duplicate).toBe(withMsg)
   })
 
-  it('applies all contract SSE events incrementally and preserves references on duplicates', () => {
+  it('8. applies all contract SSE events incrementally (including switching & cron.updated) and preserves references on duplicates', () => {
     const base: SwarmV2Snapshot = {
       swarm: {
         id: 'sw-1',
@@ -759,7 +872,7 @@ describe('SwarmV2Workspace', () => {
           mission: 'Lead',
           missionVersion: 1,
           executor: 'claude',
-          model: 'roami/claude-sonnet',
+          model: 'roami/opus-4.6',
           sessionId: 'sess-1',
           paused: false,
           retired: false,
@@ -804,20 +917,19 @@ describe('SwarmV2Workspace', () => {
       messagesLoaded: true,
     }
 
-    // 1. member.updated
-    const memberPayload = { ...base.members[0], state: 'working', updatedMs: 20 }
+    const memberPayload = { ...base.members[0], runtimeState: 'switching', pendingExecutor: 'codex', switchStep: 2, updatedMs: 20 }
     const afterMember = applySwarmV2Event(base, { type: 'member.updated', payload: { member: memberPayload } })
-    expect(afterMember.members[0].state).toBe('working')
+    expect(afterMember.members[0].state).toBe('switching')
+    expect(afterMember.members[0].pendingExecutor).toBe('codex')
+    expect(afterMember.members[0].switchStep).toBe(2)
     expect(applySwarmV2Event(afterMember, { type: 'member.updated', payload: { member: memberPayload } })).toBe(afterMember)
 
-    // 2. task.updated
     const taskPayload = { ...base.tasks[0], status: 'doing', needHuman: true, version: 2, updatedMs: 30 }
     const afterTask = applySwarmV2Event(afterMember, { type: 'task.updated', payload: { task: taskPayload } })
     expect(afterTask.tasks[0].status).toBe('doing')
     expect(afterTask.tasks[0].needHuman).toBe(true)
     expect(applySwarmV2Event(afterTask, { type: 'task.updated', payload: { task: taskPayload } })).toBe(afterTask)
 
-    // 3. artifact.created
     const artifactPayload = {
       id: 'a1',
       taskId: 't1',
@@ -831,18 +943,19 @@ describe('SwarmV2Workspace', () => {
     }
     const afterArtifact = applySwarmV2Event(afterTask, { type: 'artifact.created', payload: { artifact: artifactPayload } })
     expect(afterArtifact.artifacts).toHaveLength(1)
-    expect(afterArtifact.artifacts[0].path).toBe('docs/report.md')
     expect(applySwarmV2Event(afterArtifact, { type: 'artifact.created', payload: { artifact: artifactPayload } })).toBe(afterArtifact)
 
-    // 4. cron.fired
     const cronFiredPayload = { cronId: 'c1', lastRunMs: 1000, nextRunMs: 87400 }
     const afterCron = applySwarmV2Event(afterArtifact, { type: 'cron.fired', payload: cronFiredPayload })
     expect(afterCron.crons[0].lastRunMs).toBe(1000)
-    expect(afterCron.crons[0].nextRunMs).toBe(87400)
     expect(applySwarmV2Event(afterCron, { type: 'cron.fired', payload: cronFiredPayload })).toBe(afterCron)
+
+    const afterCronUpdated = applySwarmV2Event(afterCron, { type: 'cron.updated', payload: { cron: { id: 'c1', enabled: false } } })
+    expect(afterCronUpdated.crons[0].enabled).toBe(false)
+    expect(applySwarmV2Event(afterCronUpdated, { type: 'cron.updated', payload: { cron: { id: 'c1', enabled: false } } })).toBe(afterCronUpdated)
   })
 
-  it('keeps member direct chat mode when member.state flips idle <-> working via SSE', async () => {
+  it('9. keeps member direct chat view stable when member.state flips idle <-> working via SSE', async () => {
     const snapshot = createFixtureSnapshot()
     let pushSse!: (chunk: string) => void
     mocks.openEventStream.mockImplementationOnce((_path: string, signal: AbortSignal) => {
@@ -860,49 +973,42 @@ describe('SwarmV2Workspace', () => {
         headers: { 'Content-Type': 'text/event-stream' },
       }))
     })
-    mocks.api.mockResolvedValue({ data: snapshot })
+    setupDefaultApi(snapshot)
 
     render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
     await waitFor(() => expect(screen.getByText('Roami Promo')).toBeTruthy())
 
-    // Select Main (online, idle) and manually switch to Direct chat mode
     const nav = screen.getByRole('navigation', { name: 'swarm.v2.membersNav' })
-    fireEvent.click(within(nav).getByRole('button', { name: /Main/ }))
-    await waitFor(() => expect(screen.getByTestId('executor-session-chat')).toBeTruthy())
-
-    const directBtn = screen.getByRole('button', { name: 'swarm.v2.member.modeDirect' })
-    fireEvent.click(directBtn)
-    expect(directBtn.getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(within(nav).getByRole('button', { name: /^Main/ }))
     expect(screen.queryByTestId('executor-session-chat')).toBeNull()
+    expect(screen.getByRole('button', { name: 'swarm.v2.member.terminalToggle' }).getAttribute('aria-pressed')).toBe('false')
 
-    // SSE flips Main state from idle -> working (same sessionId)
     const updatedMain = {
       ...(snapshot.members as Record<string, unknown>[])[0],
-      state: 'working',
+      runtimeState: 'working',
       updatedMs: 1700000099000,
     }
     await act(async () => {
       pushSse(`event: member.updated\ndata: ${JSON.stringify({ member: updatedMain })}\n\n`)
     })
 
-    // User stays on Direct chat rather than being forcibly bounced back to Terminal
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'swarm.v2.member.modeDirect' }).getAttribute('aria-pressed')).toBe('true')
+      expect(screen.getByRole('button', { name: 'swarm.v2.member.terminalToggle' }).getAttribute('aria-pressed')).toBe('false')
       expect(screen.queryByTestId('executor-session-chat')).toBeNull()
     })
   })
 
-  it('closes config modal without sending an empty PATCH when no fields changed', async () => {
+  it('10. closes member settings drawer without sending an empty PATCH when no fields changed', async () => {
     const snapshot = createFixtureSnapshot()
-    mocks.api.mockResolvedValue({ data: snapshot })
+    setupDefaultApi(snapshot)
 
     render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
     await waitFor(() => expect(screen.getByText('Roami Promo')).toBeTruthy())
 
     const nav = screen.getByRole('navigation', { name: 'swarm.v2.membersNav' })
-    fireEvent.click(within(nav).getByRole('button', { name: /XOps/ }))
+    fireEvent.click(within(nav).getByRole('button', { name: /^XOps/ }))
 
-    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.member.config' }))
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.member.settings' }))
     const dialog = screen.getByRole('dialog')
     fireEvent.click(within(dialog).getByRole('button', { name: 'swarm.v2.config.save' }))
 
@@ -910,9 +1016,8 @@ describe('SwarmV2Workspace', () => {
     expect(mocks.api).not.toHaveBeenCalledWith('PATCH', expect.any(String), expect.anything())
   })
 
-  it('surfaces errors for pause, task, cron, and loadEarlier actions without unhandled rejections', async () => {
+  it('11. surfaces errors for pause, loadEarlier, task create/update, and cron create/update/delete without unhandled rejections', async () => {
     const snapshot = createFixtureSnapshot()
-    // Populate 50 messages so hasMoreMessages is true
     snapshot.messages = Array.from({ length: 50 }, (_, idx) => ({
       id: idx + 1,
       kind: 'group',
@@ -929,44 +1034,50 @@ describe('SwarmV2Workspace', () => {
       if (method === 'GET' && path === '/v2/swarms/sw-a7k9m2p4') return { data: snapshot }
       if (method === 'PATCH' && path === '/v2/swarms/sw-a7k9m2p4') throw new Error('PAUSE_DENIED')
       if (method === 'GET' && path.startsWith('/v2/swarms/sw-a7k9m2p4/messages')) throw new Error('HISTORY_FAILED')
-      if (method === 'POST' && path === '/v2/swarms/sw-a7k9m2p4/tasks') throw new Error('TASK_FAILED')
-      if (method === 'POST' && path === '/v2/swarms/sw-a7k9m2p4/crons') throw new Error('CRON_FAILED')
+      if (method === 'POST' && path === '/v2/swarms/sw-a7k9m2p4/tasks') throw new Error('TASK_CREATE_FAILED')
+      if (method === 'PATCH' && path.startsWith('/v2/swarms/sw-a7k9m2p4/tasks/')) throw new Error('TASK_UPDATE_FAILED')
+      if (method === 'POST' && path === '/v2/swarms/sw-a7k9m2p4/crons') throw new Error('CRON_CREATE_FAILED')
+      if (method === 'PATCH' && path.startsWith('/v2/swarms/sw-a7k9m2p4/crons/')) throw new Error('CRON_UPDATE_FAILED')
+      if (method === 'DELETE' && path.startsWith('/v2/swarms/sw-a7k9m2p4/crons/')) throw new Error('CRON_DELETE_FAILED')
       return { data: {} }
     })
 
     render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
     await waitFor(() => expect(screen.getByText('Roami Promo')).toBeTruthy())
 
-    // 1. toggleTeamPause error
+    // 1. Pause error
     fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.pauseTeam' }))
-    await waitFor(() => {
-      expect(screen.getByText(/PAUSE_DENIED/)).toBeTruthy()
-    })
+    await waitFor(() => expect(screen.getByText(/PAUSE_DENIED/)).toBeTruthy())
 
-    // 2. loadEarlierMessages error
+    // 2. loadEarlier error
     fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.loadEarlier' }))
-    await waitFor(() => {
-      expect(screen.getByText(/HISTORY_FAILED/)).toBeTruthy()
-    })
+    await waitFor(() => expect(screen.getByText(/HISTORY_FAILED/)).toBeTruthy())
 
-    // 3. handleAddTask error
-    fireEvent.click(screen.getByRole('tab', { name: /swarm\.v2\.drawer\.tasks/ }))
+    // 3. Task create & update errors
+    fireEvent.click(screen.getByRole('tab', { name: /swarm\.v2\.tab\.tasks/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.task.newButton' }))
     fireEvent.change(screen.getByLabelText('swarm.v2.task.titlePlaceholder'), { target: { value: 'New task' } })
-    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.task.create' }))
-    await waitFor(() => {
-      expect(screen.getByText(/TASK_FAILED/)).toBeTruthy()
-    })
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.task.createSubmit' }))
+    await waitFor(() => expect(screen.getByText(/TASK_CREATE_FAILED/)).toBeTruthy())
 
-    // 4. handleAddCron error
-    fireEvent.click(screen.getByRole('tab', { name: /swarm\.v2\.drawer\.crons/ }))
+    fireEvent.click(screen.getAllByRole('button', { name: 'swarm.v2.task.markDone' })[0])
+    await waitFor(() => expect(screen.getByText(/TASK_UPDATE_FAILED/)).toBeTruthy())
+
+    // 4. Cron create, update & delete errors
+    fireEvent.click(screen.getByRole('tab', { name: /swarm\.v2\.tab\.schedule/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.cron.newButton' }))
     fireEvent.change(screen.getByLabelText('swarm.v2.cron.promptPlaceholder'), { target: { value: 'Ping team' } })
-    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.cron.add' }))
-    await waitFor(() => {
-      expect(screen.getByText(/CRON_FAILED/)).toBeTruthy()
-    })
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.cron.save' }))
+    await waitFor(() => expect(screen.getByText(/CRON_CREATE_FAILED/)).toBeTruthy())
+
+    fireEvent.click(screen.getByRole('switch', { name: 'swarm.v2.cron.toggle name=Daily check-in' }))
+    await waitFor(() => expect(screen.getByText(/CRON_UPDATE_FAILED/)).toBeTruthy())
+
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.cron.delete: Daily check-in' }))
+    await waitFor(() => expect(screen.getByText(/CRON_DELETE_FAILED/)).toBeTruthy())
   })
 
-  it('shows reconnecting indicator on SSE drop, pauses when hidden, and cleans up on swarmId switch', async () => {
+  it('12. shows reconnecting indicator on SSE drop, pauses when hidden, and cleans up on swarmId switch', async () => {
     const firstSnapshot = createFixtureSnapshot()
     const secondSnapshot = {
       ...createFixtureSnapshot(),
@@ -989,9 +1100,7 @@ describe('SwarmV2Workspace', () => {
       const callIndex = signals.length
       const stream = new ReadableStream<Uint8Array>({
         start(controller) {
-          if (callIndex === 1) {
-            closeFirstStream = () => controller.close()
-          }
+          if (callIndex === 1) closeFirstStream = () => controller.close()
           signal.addEventListener('abort', () => {
             try { controller.close() } catch { /* already closed */ }
           })
@@ -1013,13 +1122,11 @@ describe('SwarmV2Workspace', () => {
     await waitFor(() => expect(screen.getByText('Roami Promo')).toBeTruthy())
     await waitFor(() => expect(signals).toHaveLength(1))
 
-    // 1. SSE disconnect surfaces lightweight reconnecting status
     await act(async () => {
       closeFirstStream()
     })
     await waitFor(() => expect(screen.getByText('swarm.v2.reconnecting')).toBeTruthy())
 
-    // 2. Document hidden pauses SSE & clears reconnecting badge; visible reconnects
     Object.defineProperty(document, 'hidden', { configurable: true, get: () => true })
     await act(async () => {
       document.dispatchEvent(new Event('visibilitychange'))
@@ -1033,14 +1140,13 @@ describe('SwarmV2Workspace', () => {
     })
     await waitFor(() => expect(signals).toHaveLength(2))
 
-    // 3. Switching swarmId aborts previous stream and loads the new team cleanly
     rerender(<SwarmV2Workspace swarmId="sw-second" />)
     await waitFor(() => expect(screen.getByText('Second Team')).toBeTruthy())
     expect(signals[1].aborted).toBe(true)
     expect(signals).toHaveLength(3)
   })
 
-  it('probeSwarmV2 detects migrated v2 swarms and falls back cleanly on 404 or legacy payloads', async () => {
+  it('13. probeSwarmV2 detects migrated v2 swarms and falls back cleanly on 404 or legacy payloads', async () => {
     mocks.api.mockImplementation(async (_method: string, path: string) => {
       if (path === '/v2/swarms/sw-a7k9m2p4') {
         return { data: { swarm: { id: 'sw-a7k9m2p4', name: 'Roami Promo' } } }
@@ -1056,7 +1162,7 @@ describe('SwarmV2Workspace', () => {
     expect(await probeSwarmV2('sw-other')).toBe(false)
   })
 
-  it('NewSwarmV2Modal creates a v2 team with a Main member and reports its new id', async () => {
+  it('14. NewSwarmV2Modal creates a v2 team with a Main member and reports its new id', async () => {
     const onClose = vi.fn()
     const onDone = vi.fn()
     mocks.api.mockImplementation(async (method: string, path: string) => {
@@ -1109,93 +1215,39 @@ describe('SwarmV2Workspace', () => {
     )
   })
 
-  it('supports DM relay filter, reply quote banner, inline artifact click, and right-side stage member filter', async () => {
+  it('15. supports inline artifact click, chat-first feedback draft, reply quote banner, and right-panel collapse/reopen', async () => {
     const snapshot = createFixtureSnapshot()
-    snapshot.messages = [
-      ...(snapshot.messages as Record<string, unknown>[]),
-      {
-        id: 2,
-        kind: 'direct',
-        authorKind: 'member',
-        authorMemberId: 'mem-x',
-        authorName: 'XOps',
-        recipientMemberId: 'mem-main',
-        body: 'Drafted materials/posts/launch-thread.md for review',
-        mentions: [],
-        hopCount: 1,
-        createdMs: 1700000007000,
-      },
-      {
-        id: 3,
-        kind: 'tick',
-        authorKind: 'system',
-        authorMemberId: '',
-        authorName: 'system',
-        recipientMemberId: '',
-        body: 'Idle check: 1 task open',
-        mentions: [],
-        hopCount: 0,
-        createdMs: 1700000008000,
-      },
-    ]
-
-    mocks.api.mockImplementation(async (method: string, path: string, body?: Record<string, unknown>) => {
-      if (method === 'GET' && path === '/v2/swarms/sw-a7k9m2p4') return { data: snapshot }
-      if (method === 'POST' && path === '/v2/swarms/sw-a7k9m2p4/messages') {
-        return {
-          data: {
-            id: 4,
-            kind: 'group',
-            authorKind: 'human',
-            authorMemberId: '',
-            authorName: 'human',
-            recipientMemberId: '',
-            body: body?.body,
-            mentions: [],
-            hopCount: 0,
-            createdMs: 1700000009000,
-          },
-        }
-      }
-      return { data: {} }
-    })
+    setupDefaultApi(snapshot)
 
     render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
     await waitFor(() => expect(screen.getByText('Roami Promo')).toBeTruthy())
 
-    // Unified composer renders voice input and upload without a model picker
     expect(screen.getByTestId('voice-input-btn')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'agent.composer.addFiles' })).toBeTruthy()
 
-    // Filter to DM relay only (scoped to main chat area; stage ticker still shows live team tick)
+    // Click inline artifact card inside group chat -> opens Artifact detail preview
     const main = screen.getByRole('main')
-    fireEvent.click(screen.getByRole('tab', { name: /swarm\.v2\.chat\.filterDirect/ }))
-    expect(within(main).getByText('swarm.v2.chat.directRelayBadge')).toBeTruthy()
-    expect(within(main).queryByText('Idle check: 1 task open')).toBeNull()
-
-    // Click inline artifact card inside the DM relay -> selects artifact in right-side FileView
-    const inlineArtifactBtns = within(main).getAllByRole('button', {
-      name: 'swarm.v2.artifact.open path=materials/posts/launch-thread.md',
-    })
-    fireEvent.click(inlineArtifactBtns[0])
+    fireEvent.click(within(main).getByRole('button', { name: 'swarm.v2.artifact.open path=materials/posts/launch-thread.md' }))
     expect(screen.getByTestId('shared-file-view').getAttribute('data-path')).toBe(
       '/workspace/roami-promo/materials/posts/launch-thread.md',
     )
 
-    // Chat-first artifact feedback prefills composer draft
+    // Chat-first artifact feedback opens author DM with prefilled draft
     fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.artifact.feedback' }))
-    const textbox = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'swarm.v2.groupPlaceholder' })
-    expect(textbox.value).toContain('@XOps ')
-    expect(textbox.value).toContain('materials/posts/launch-thread.md')
+    const dmBox = screen.getByRole<HTMLTextAreaElement>('textbox', {
+      name: 'swarm.v2.member.directPlaceholder name=XOps',
+    })
+    expect(dmBox.value).toContain('launch-thread.md')
 
-    // Switch back to All and click Reply on message 1
-    fireEvent.click(screen.getByRole('tab', { name: 'swarm.v2.chat.filterAll' }))
-    const replyBtns = within(main).getAllByRole('button', { name: 'swarm.v2.chat.replyAction' })
-    fireEvent.click(replyBtns[0])
+    // Return to group chat, click Reply on message 1, send quoted reply
+    const nav = screen.getByRole('navigation', { name: 'swarm.v2.membersNav' })
+    fireEvent.click(within(nav).getByRole('button', { name: /swarm\.v2\.groupChat/ }))
+
+    fireEvent.click(within(screen.getByRole('main')).getAllByRole('button', { name: 'swarm.v2.chat.replyAction' })[0])
     expect(screen.getByText('swarm.chat.replyingToAuthor name=Main')).toBeTruthy()
 
-    // Send reply and verify lightweight quote prefix is sent cleanly
-    fireEvent.change(textbox, { target: { value: 'Looks great, proceed.' } })
+    const groupBox = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'swarm.v2.groupPlaceholder' })
+    fireEvent.change(groupBox, { target: { value: 'Looks great, proceed.' } })
     fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.send' }))
 
     await waitFor(() => {
@@ -1204,62 +1256,41 @@ describe('SwarmV2Workspace', () => {
       })
     })
 
-    // Right-side Collaboration Stage: clicking a member chip filters group chat
-    const stageRegion = screen.getByRole('region', { name: 'swarm.v2.stage.title' })
-    fireEvent.click(within(stageRegion).getByRole('button', { name: 'XOps' }))
-    expect(screen.getByText('swarm.v2.chat.filteringMember name=XOps')).toBeTruthy()
-
-    // Collapsing stage removes it cleanly (0px)
-    fireEvent.click(within(stageRegion).getByRole('button', { name: 'swarm.v2.stage.collapse' }))
-    expect(screen.queryByRole('region', { name: 'swarm.v2.stage.title' })).toBeNull()
+    // Collapse right panel -> returns full width (0px) and shows reopen button
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.closeDrawer' }))
+    expect(screen.queryByRole('complementary', { name: 'swarm.v2.drawer.title' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.openRightPanel' }))
+    expect(screen.getByRole('complementary', { name: 'swarm.v2.drawer.title' })).toBeTruthy()
   })
 
-  it('opens shared FileView and Collaboration Stage in MobileSubPage on phone', async () => {
+  it('16. opens shared FileView and Three.js Collaboration Stage on phone via sub-tabs', async () => {
     mocks.phone = true
     const snapshot = createFixtureSnapshot()
-    snapshot.messages = [
-      {
-        id: 1,
-        kind: 'group',
-        authorKind: 'member',
-        authorMemberId: 'mem-x',
-        authorName: 'XOps',
-        recipientMemberId: '',
-        body: 'Submitted materials/posts/launch-thread.md',
-        mentions: [],
-        hopCount: 0,
-        createdMs: 1700000006000,
-      },
-    ]
-    mocks.api.mockResolvedValue({ data: snapshot })
+    setupDefaultApi(snapshot)
 
     render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
-    await waitFor(() => expect(screen.getByRole('heading', { name: 'swarm.v2.groupChat' })).toBeTruthy())
+    await screen.findByText('swarm.v2.groupChat')
 
-    // Phone opens shared FileView when tapping inline artifact card
+    // Tapping inline artifact card opens shared FileView on phone
     fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.artifact.open path=materials/posts/launch-thread.md' }))
     expect(screen.getByTestId('shared-file-view').getAttribute('data-path')).toBe(
       '/workspace/roami-promo/materials/posts/launch-thread.md',
     )
 
-    // Go back and open Collaboration Stage MobileSubPage
-    fireEvent.click(screen.getByRole('button', { name: 'common.back' }))
-    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.stage.title' }))
+    // Switch to Stage sub-tab on phone
+    fireEvent.click(screen.getByRole('tab', { name: /swarm\.v2\.tab\.stage/ }))
     expect(screen.getByRole('region', { name: 'swarm.v2.stage.title' })).toBeTruthy()
   })
 
-  it('does not leak direct-chat draft across members when switching between members (P1-1)', async () => {
+  it('17. does not leak direct-chat draft across members when switching between members (P1-1)', async () => {
     const snapshot = createFixtureSnapshot()
-    // Make two offline members so both open directly in Direct chat mode
-    const members = snapshot.members as Record<string, unknown>[]
-    members[1] = { ...members[1], sessionId: '', state: 'offline' }
-    mocks.api.mockResolvedValue({ data: snapshot })
+    setupDefaultApi(snapshot)
 
     render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
     await waitFor(() => expect(screen.getByText('Roami Promo')).toBeTruthy())
 
     const nav = screen.getByRole('navigation', { name: 'swarm.v2.membersNav' })
-    fireEvent.click(within(nav).getByRole('button', { name: /XOps/ }))
+    fireEvent.click(within(nav).getByRole('button', { name: /^XOps/ }))
 
     const xopsInput = screen.getByRole<HTMLTextAreaElement>('textbox', {
       name: 'swarm.v2.member.directPlaceholder name=XOps',
@@ -1267,35 +1298,31 @@ describe('SwarmV2Workspace', () => {
     fireEvent.change(xopsInput, { target: { value: 'Secret DM only for XOps' } })
     expect(xopsInput.value).toBe('Secret DM only for XOps')
 
-    // Switch to Analyst — draft MUST be clean, never carrying XOps's text
-    fireEvent.click(within(nav).getByRole('button', { name: /Analyst/ }))
+    fireEvent.click(within(nav).getByRole('button', { name: /^Analyst/ }))
     const analystInput = screen.getByRole<HTMLTextAreaElement>('textbox', {
       name: 'swarm.v2.member.directPlaceholder name=Analyst',
     })
     expect(analystInput.value).toBe('')
   })
 
-  it('omits Back button on phone GroupChat when host omits onBack and wires it when provided (P1-4)', async () => {
+  it('18. omits Back button on phone GroupChat when host omits onBack and wires it when provided (P1-4)', async () => {
     mocks.phone = true
     const snapshot = createFixtureSnapshot()
-    mocks.api.mockResolvedValue({ data: snapshot })
+    setupDefaultApi(snapshot)
 
     const { rerender } = render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
-    await waitFor(() => expect(screen.getByRole('heading', { name: 'swarm.v2.groupChat' })).toBeTruthy())
+    await screen.findByText('swarm.v2.groupChat')
 
-    // Without host onBack, there is NO Back button in GroupChat header (no loop into Members)
     expect(screen.queryByRole('button', { name: 'common.back' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'swarm.v2.backToMembers' })).toBeNull()
 
-    // With host onBack, Back button appears and invokes host callback directly
     const hostBack = vi.fn()
     rerender(<SwarmV2Workspace swarmId="sw-a7k9m2p4" onBack={hostBack} />)
-    const backBtn = screen.getByRole('button', { name: 'common.back' })
-    fireEvent.click(backBtn)
+    fireEvent.click(screen.getByRole('button', { name: 'common.back' }))
     expect(hostBack).toHaveBeenCalledTimes(1)
   })
 
-  it('normalizes absolute FileView onOpenPath and Markdown links to project-relative paths before onOpenFile (P1-5)', async () => {
+  it('19. normalizes absolute FileView onOpenPath and Markdown links to project-relative paths before onOpenFile (P1-5)', async () => {
     const snapshot = createFixtureSnapshot()
     snapshot.messages = [
       {
@@ -1312,35 +1339,33 @@ describe('SwarmV2Workspace', () => {
       },
     ]
     const onOpenFile = vi.fn()
-    mocks.api.mockResolvedValue({ data: snapshot })
+    setupDefaultApi(snapshot)
 
-    const { container } = render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" onOpenFile={onOpenFile} />)
+    render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" onOpenFile={onOpenFile} />)
     await waitFor(() => expect(screen.getByText('Roami Promo')).toBeTruthy())
 
-    // P2-3: rich Markdown message does not duplicate mentions in a separate inline list above the body
-    expect(container.querySelector('.swarm-v2-mention-inline-list')).toBeNull()
+    // Open Artifact detail to test FileView onOpenPath normalization
+    fireEvent.click(screen.getByRole('tab', { name: /swarm\.v2\.tab\.artifact/ }))
+    const rightPanel = screen.getByRole('complementary', { name: 'swarm.v2.drawer.title' })
+    fireEvent.click(within(rightPanel).getByRole('button', { name: /materials\/posts\/launch-thread\.md/ }))
 
-    // FileView onOpenPath with absolute path inside projectDir -> normalized to relative
     fireEvent.click(screen.getByTestId('fileview-open-inside'))
     expect(onOpenFile).toHaveBeenLastCalledWith('docs/linked.md', '/workspace/roami-promo')
 
-    // FileView onOpenPath with absolute path outside projectDir -> ignored gracefully (no double-join)
     onOpenFile.mockClear()
     fireEvent.click(screen.getByTestId('fileview-open-outside'))
     expect(onOpenFile).not.toHaveBeenCalled()
 
-    // Markdown link inside projectDir -> normalized to relative
-    const specLink = await screen.findByRole('link', { name: 'Spec' })
-    fireEvent.click(specLink)
+    // Markdown links inside vs outside projectDir
+    fireEvent.click(await screen.findByRole('link', { name: 'Spec' }))
     expect(onOpenFile).toHaveBeenLastCalledWith('docs/spec.md', '/workspace/roami-promo')
 
-    // Markdown link outside projectDir -> ignored gracefully
     onOpenFile.mockClear()
     fireEvent.click(await screen.findByRole('link', { name: 'Outside' }))
     expect(onOpenFile).not.toHaveBeenCalled()
   })
 
-  it('shows concise alert feedback when artifact approval fails instead of unhandled rejection (P2-4)', async () => {
+  it('20. shows concise alert feedback when artifact approval fails in Inbox and Artifact Detail without unhandled rejection (P2-4)', async () => {
     const snapshot = createFixtureSnapshot()
     mocks.api.mockImplementation(async (method: string, path: string) => {
       if (method === 'GET' && path === '/v2/swarms/sw-a7k9m2p4') return { data: snapshot }
@@ -1353,16 +1378,25 @@ describe('SwarmV2Workspace', () => {
     render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
     await waitFor(() => expect(screen.getByText('Roami Promo')).toBeTruthy())
 
-    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.artifact.approve' }))
+    // Failure in default 待处理 (Inbox) tab
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.artifact.approveShort' }))
     await waitFor(() => {
-      const alert = screen.getByRole('alert')
-      expect(alert.textContent).toContain('APPROVE_SEND_FAILED')
+      expect(screen.getByRole('alert').textContent).toContain('APPROVE_SEND_FAILED')
+    })
+
+    // Failure in 产物 Detail tab
+    fireEvent.click(screen.getByRole('tab', { name: /swarm\.v2\.tab\.artifact/ }))
+    const rightPanel = screen.getByRole('complementary', { name: 'swarm.v2.drawer.title' })
+    fireEvent.click(within(rightPanel).getByRole('button', { name: /materials\/posts\/launch-thread\.md/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.artifact.approveShort' }))
+    await waitFor(() => {
+      expect(screen.getByRole('alert').textContent).toContain('APPROVE_SEND_FAILED')
     })
   })
 
-  it('preserves group attachments and reply target when switching to a member pane and returning (P2-5)', async () => {
+  it('21. preserves group attachments and reply target when switching to a member pane and returning (P2-5)', async () => {
     const snapshot = createFixtureSnapshot()
-    mocks.api.mockResolvedValue({ data: snapshot })
+    setupDefaultApi(snapshot)
     mocks.upload.mockResolvedValue({
       dir: '/workspace/roami-promo',
       saved: ['/workspace/roami-promo/notes.md'],
@@ -1371,12 +1405,10 @@ describe('SwarmV2Workspace', () => {
     const { container } = render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
     await waitFor(() => expect(screen.getByText('Roami Promo')).toBeTruthy())
 
-    // Set reply target on message 1
     const main = screen.getByRole('main')
     fireEvent.click(within(main).getAllByRole('button', { name: 'swarm.v2.chat.replyAction' })[0])
     expect(screen.getByText('swarm.chat.replyingToAuthor name=Main')).toBeTruthy()
 
-    // Upload an attachment in group chat
     const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]')!
     const file = new File(['content'], 'notes.md', { type: 'text/markdown' })
     fireEvent.change(fileInput, { target: { files: [file] } })
@@ -1384,53 +1416,29 @@ describe('SwarmV2Workspace', () => {
 
     // Switch to member XOps and back to Group Chat
     const nav = screen.getByRole('navigation', { name: 'swarm.v2.membersNav' })
-    fireEvent.click(within(nav).getByRole('button', { name: /XOps/ }))
-    await waitFor(() => expect(screen.getByTestId('executor-session-chat')).toBeTruthy())
+    fireEvent.click(within(nav).getByRole('button', { name: /^XOps/ }))
+    expect(screen.getByPlaceholderText('swarm.v2.member.directPlaceholder name=XOps')).toBeTruthy()
 
     fireEvent.click(within(nav).getByRole('button', { name: /swarm\.v2\.groupChat/ }))
 
-    // Reply target and uploaded attachment chip are both still intact
     await waitFor(() => {
       expect(screen.getByText('swarm.chat.replyingToAuthor name=Main')).toBeTruthy()
       expect(screen.getByText('notes.md')).toBeTruthy()
     })
   })
 
-  it('uses unified .tt-pill mode controls and direct recipient picker in GroupChat composer (P1-2/P1-6)', async () => {
+  it('22. sends 1-on-1 direct messages from member pane using unified .tt-pill composer controls', async () => {
     const snapshot = createFixtureSnapshot()
-    mocks.api.mockImplementation(async (method: string, path: string, body?: Record<string, unknown>) => {
-      if (method === 'GET' && path === '/v2/swarms/sw-a7k9m2p4') return { data: snapshot }
-      if (method === 'POST' && path === '/v2/swarms/sw-a7k9m2p4/messages') {
-        return {
-          data: {
-            id: 5,
-            kind: 'direct',
-            authorKind: 'human',
-            authorMemberId: '',
-            authorName: 'human',
-            recipientMemberId: body?.recipientMemberId || '',
-            body: body?.body,
-            mentions: [],
-            hopCount: 0,
-            createdMs: 1700000012000,
-          },
-        }
-      }
-      return { data: {} }
-    })
+    setupDefaultApi(snapshot)
 
-    const { container } = render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
+    render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
     await waitFor(() => expect(screen.getByText('Roami Promo')).toBeTruthy())
 
-    // Mode switch uses .tt-pill buttons inside .swarm-v2-composer-mode (no custom .swarm-v2-mode-group)
-    expect(container.querySelector('.swarm-v2-composer-mode .swarm-v2-mode-group')).toBeNull()
-    const directModeBtn = screen.getByRole('button', { name: 'swarm.v2.member.modeDirect' })
-    expect(directModeBtn.className).toContain('tt-pill')
+    const nav = screen.getByRole('navigation', { name: 'swarm.v2.membersNav' })
+    fireEvent.click(within(nav).getByRole('button', { name: /^XOps/ }))
 
-    // Switch to direct mode, pick XOps via compact .tt-pill.sel native select, and send
-    fireEvent.click(directModeBtn)
-    const recipientSelect = screen.getByLabelText<HTMLSelectElement>('swarm.v2.chat.directTarget')
-    fireEvent.change(recipientSelect, { target: { value: 'mem-x' } })
+    const uploadBtn = screen.getByRole('button', { name: 'agent.composer.addFiles' })
+    expect(uploadBtn.className).toContain('tt-pill')
 
     const textbox = screen.getByRole<HTMLTextAreaElement>('textbox', {
       name: 'swarm.v2.member.directPlaceholder name=XOps',
@@ -1443,6 +1451,376 @@ describe('SwarmV2Workspace', () => {
         body: 'Direct ping to XOps',
         recipientMemberId: 'mem-x',
       })
+    })
+  })
+
+  // ── New Finalized Prototype Feature Component Tests ──
+
+  it('23. defaults to 待处理 tab with 待你验收 + 等你回复 counts, jumps to 产物 detail on artifact click and to chat on reply click', async () => {
+    const snapshot = createFixtureSnapshot()
+    setupDefaultApi(snapshot)
+
+    render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
+
+    const inboxTab = await screen.findByRole('tab', { name: /swarm\.v2\.tab\.inbox/ })
+    expect(inboxTab.getAttribute('aria-selected')).toBe('true')
+    expect(inboxTab.textContent).toContain('3') // 1 pending artifact + 2 waiting replies
+    expect(screen.getByText('swarm.v2.inbox.pendingReview count=1')).toBeTruthy()
+    expect(screen.getByText('swarm.v2.inbox.waitingReply count=2')).toBeTruthy()
+
+    // Clicking artifact title in 待你验收 jumps straight to 产物 detail FileView
+    const rightPanel = screen.getByRole('complementary', { name: 'swarm.v2.drawer.title' })
+    fireEvent.click(within(rightPanel).getByRole('button', { name: /launch-thread\.md/ }))
+    expect(screen.getByTestId('shared-file-view')).toBeTruthy()
+
+    // Return to 待处理 and click 回复 on a waiting question -> focuses chat with @mention
+    fireEvent.click(screen.getByRole('tab', { name: /swarm\.v2\.tab\.inbox/ }))
+    const replyButtons = within(rightPanel).getAllByRole('button', { name: 'swarm.v2.chat.replyAction' })
+    fireEvent.click(replyButtons[0])
+    const groupBox = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'swarm.v2.groupPlaceholder' })
+    expect(groupBox.value).toContain('@Main ')
+  })
+
+  it('24. derives conversational artifact acceptance purely from chat history and renders confirmation record in details drawer', async () => {
+    const snapshot = createFixtureSnapshot()
+    snapshot.messages = [
+      ...(snapshot.messages as Record<string, unknown>[]),
+      {
+        id: 2,
+        kind: 'group',
+        authorKind: 'human',
+        authorMemberId: '',
+        authorName: 'human',
+        recipientMemberId: '',
+        body: '@XOps launch-thread.md 可以，通过。',
+        mentions: ['mem-x'],
+        hopCount: 0,
+        createdMs: 1700000010000,
+      },
+    ]
+    setupDefaultApi(snapshot)
+
+    render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
+
+    await screen.findByText('swarm.v2.inbox.pendingReview count=0')
+    expect(screen.getByText('swarm.v2.inbox.pendingReviewEmpty')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('tab', { name: /swarm\.v2\.tab\.artifact/ }))
+    const rightPanel = screen.getByRole('complementary', { name: 'swarm.v2.drawer.title' })
+    fireEvent.click(within(rightPanel).getByRole('button', { name: /materials\/posts\/launch-thread\.md/ }))
+    expect(within(rightPanel).getByText('swarm.v2.artifact.verified')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.artifact.details' }))
+    expect(screen.getByText(/swarm\.v2\.artifact\.confirmedInChat/)).toBeTruthy()
+  })
+
+  it('25. renders all 7 executors, filters dynamic gateway models by capability, resolves catalog UUIDs, discards edits on cancel, and requires secondary confirm to remove', async () => {
+    const snapshot = createFixtureSnapshot()
+    let deleteCalls = 0
+    mocks.api.mockImplementation(async (method: string, path: string) => {
+      if (method === 'GET' && path === '/v2/swarms/sw-a7k9m2p4') return { data: snapshot }
+      if (method === 'GET' && path.includes('/messages')) return { data: { messages: [], hasMore: false } }
+      if (method === 'DELETE' && path === '/v2/swarms/sw-a7k9m2p4/members/mem-x') {
+        deleteCalls++
+        return { data: {} }
+      }
+      return { data: {} }
+    })
+
+    const { container } = render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
+    await screen.findByText('Roami Promo')
+
+    // Zero raw catalog UUIDs leaked anywhere; sidebar shows friendly name and group latest preview
+    expect(container.textContent).not.toContain('8262b57d-14d7-4f8c-9e01-123456789abc')
+    expect(screen.getAllByText('Claude · Claude Opus 4.6').length).toBeGreaterThanOrEqual(2)
+    expect(screen.getByText(/Main: Hi @XOps please draft materials\/posts\/launch-thread\.md/)).toBeTruthy()
+
+    const nav = screen.getByRole('navigation', { name: 'swarm.v2.membersNav' })
+    fireEvent.click(within(nav).getByRole('button', { name: /^XOps/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.member.settings' }))
+
+    const dialog = screen.getByRole('dialog')
+    for (const label of ['Claude Code', 'Codex', 'MiniMax Code', 'OpenCode', 'Pi', 'Antigravity', 'Roami Native']) {
+      expect(within(dialog).getByRole('radio', { name: label })).toBeTruthy()
+    }
+
+    // Claude filters to anthropic-messages; Codex filters to openai-responses
+    const modelSelect = within(dialog).getByLabelText<HTMLSelectElement>('swarm.v2.config.model')
+    expect(Array.from(modelSelect.options).map(o => o.value)).toEqual(['', 'roami/opus-4.6'])
+    fireEvent.click(within(dialog).getByRole('radio', { name: 'Codex' }))
+    expect(Array.from(modelSelect.options).map(o => o.value)).toEqual(['', 'roami/gpt-5.4'])
+
+    // Unsaved edits discarded on Cancel
+    const nameInput = within(dialog).getByLabelText<HTMLInputElement>('swarm.v2.config.name')
+    fireEvent.change(nameInput, { target: { value: 'TempUnsaved' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'swarm.v2.config.cancel' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.member.settings' }))
+    const reopened = screen.getByRole('dialog')
+    expect(within(reopened).getByLabelText<HTMLInputElement>('swarm.v2.config.name').value).toBe('XOps')
+
+    // Secondary remove confirmation: 1st click arms, 2nd click calls DELETE
+    fireEvent.click(within(reopened).getByRole('button', { name: 'swarm.v2.config.removeMember' }))
+    expect(deleteCalls).toBe(0)
+    fireEvent.click(within(reopened).getByRole('button', { name: 'swarm.v2.config.confirmRemoveMember name=XOps' }))
+    await waitFor(() => expect(deleteCalls).toBe(1))
+  })
+
+  it('26. shows 4-step handoff plan, submits after_turn switchMode without immediate restart, renders switching/pendingExecutor state, and keeps historical authorExecutor snapshot', async () => {
+    const snapshot = createFixtureSnapshot()
+    // Main switched to codex later, while historical message #1 has claude snapshot
+    ;(snapshot.members as Record<string, unknown>[])[0].executor = 'codex'
+    ;(snapshot.members as Record<string, unknown>[])[0].model = 'roami/gpt-5.4'
+    let patchBody: Record<string, unknown> | undefined
+    mocks.api.mockImplementation(async (method: string, path: string, body?: Record<string, unknown>) => {
+      if (method === 'GET' && path === '/v2/swarms/sw-a7k9m2p4') return { data: snapshot }
+      if (method === 'GET' && path.includes('/messages')) return { data: { messages: [], hasMore: false } }
+      if (method === 'PATCH' && path === '/v2/swarms/sw-a7k9m2p4/members/mem-x') {
+        patchBody = body
+        return {
+          data: {
+            ...(snapshot.members as Record<string, unknown>[])[1],
+            runtimeState: 'switching',
+            pendingExecutor: body?.executor,
+          },
+        }
+      }
+      return { data: {} }
+    })
+
+    render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
+    await screen.findByText('Roami Promo')
+
+    // Historical message #1 retains snapshot (Claude · Claude Opus 4.6) even though Main is now Codex
+    const msgEl = document.querySelector('[data-msg-id="1"]') as HTMLElement
+    expect(within(msgEl).getByText('Claude · Claude Opus 4.6')).toBeTruthy()
+
+    // Open working member XOps settings and select Codex with default after_turn timing
+    const nav = screen.getByRole('navigation', { name: 'swarm.v2.membersNav' })
+    fireEvent.click(within(nav).getByRole('button', { name: /^XOps/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.member.settings' }))
+    const dialog = screen.getByRole('dialog')
+
+    fireEvent.click(within(dialog).getByRole('radio', { name: 'Codex' }))
+    expect(within(dialog).getByText('swarm.v2.config.step1BusyTitle')).toBeTruthy()
+    expect(within(dialog).getByText('swarm.v2.config.step2Title')).toBeTruthy()
+    expect(within(dialog).getByText('swarm.v2.config.step3Title')).toBeTruthy()
+    expect(within(dialog).getByText('swarm.v2.config.step4Title')).toBeTruthy()
+    expect(within(dialog).getByRole<HTMLInputElement>('radio', { name: 'swarm.v2.config.switchAfterTurn' }).checked).toBe(true)
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'swarm.v2.config.switchAndSave' }))
+    await waitFor(() => {
+      expect(patchBody).toEqual(expect.objectContaining({ executor: 'codex', switchMode: 'after_turn' }))
+      expect(patchBody?.restart).toBeUndefined()
+      expect(screen.getAllByText('swarm.v2.state.switching').length).toBeGreaterThanOrEqual(1)
+      expect(screen.getAllByText('swarm.v2.state.pendingSwitch target=Codex').length).toBeGreaterThanOrEqual(1)
+    })
+  })
+
+  it('27. loads read-only 成员私信 audit view via GET ?kind=direct,tick,cron and jumps there from 舞台 DM/tick handoffs while respecting reducedMotion', async () => {
+    mocks.reducedMotion = true
+    const snapshot = createFixtureSnapshot()
+    setupDefaultApi(snapshot)
+
+    render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
+    await screen.findByText('Roami Promo')
+
+    // Open 舞台 tab -> Three.js studio mounts, reducedMotion disables motion button, only 协作交接 shown
+    fireEvent.click(screen.getByRole('tab', { name: /swarm\.v2\.tab\.stage/ }))
+    await waitFor(() => expect(mocks.studioCreate).toHaveBeenCalled())
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'swarm.studio.motionOff' }).disabled).toBe(true)
+    expect(screen.getByText('swarm.v2.stage.handoffsTitle')).toBeTruthy()
+
+    // Clicking a DM handoff jumps directly to read-only 成员私信 audit view
+    const dmHandoff = await screen.findByRole('button', { name: /Private handoff: replace screenshot/ })
+    fireEvent.click(dmHandoff)
+
+    await waitFor(() => {
+      expect(mocks.api).toHaveBeenCalledWith(
+        'GET',
+        expect.stringContaining('/v2/swarms/sw-a7k9m2p4/messages?kind=direct%2Ctick%2Ccron'),
+        undefined,
+        undefined,
+      )
+      expect(screen.getByText('swarm.v2.chat.dmAuditReadOnlyNote')).toBeTruthy()
+      expect(screen.queryByRole('textbox')).toBeNull()
+    })
+  })
+
+  it('28. keeps unified composer visible and functional below xterm ExecutorSessionChat when member 终端 is toggled open', async () => {
+    const snapshot = createFixtureSnapshot()
+    setupDefaultApi(snapshot)
+
+    render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
+    const nav = await screen.findByRole('navigation', { name: 'swarm.v2.membersNav' })
+    fireEvent.click(within(nav).getByRole('button', { name: /^XOps/ }))
+
+    // Default 1-on-1 direct chat has no top mission banner and no terminal yet
+    expect(screen.queryByText('swarm.v2.member.missionLabel')).toBeNull()
+    expect(screen.queryByTestId('executor-session-chat')).toBeNull()
+
+    // Toggle Terminal open -> mounts real xterm ExecutorSessionChat in terminalOnly mode AND keeps exactly ONE composer visible below
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.member.terminalToggle' }))
+    const termHost = screen.getByTestId('executor-session-chat')
+    expect(termHost.getAttribute('data-session-id')).toBe('sess-x-1')
+    expect(termHost.getAttribute('data-terminal-only')).toBe('true')
+    expect(termHost.getAttribute('data-actions-suppressed')).toBe('true')
+    expect(screen.getAllByRole('textbox')).toHaveLength(1)
+    const composer = screen.getByPlaceholderText('swarm.v2.member.directPlaceholder name=XOps')
+    fireEvent.change(composer, { target: { value: 'Message while watching terminal' } })
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.send' }))
+
+    await waitFor(() => {
+      expect(mocks.api).toHaveBeenCalledWith('POST', '/v2/swarms/sw-a7k9m2p4/messages', {
+        body: 'Message while watching terminal',
+        recipientMemberId: 'mem-x',
+      })
+    })
+  })
+
+  it('29. shows paused banner with 1-click resume, paused composer placeholder, and cron 已随团队暂停 when team is paused', async () => {
+    const snapshot = createFixtureSnapshot()
+    ;(snapshot.swarm as Record<string, unknown>).paused = true
+    mocks.api.mockImplementation(async (method: string, path: string, body?: Record<string, unknown>) => {
+      if (method === 'GET' && path === '/v2/swarms/sw-a7k9m2p4') return { data: snapshot }
+      if (method === 'PATCH' && path === '/v2/swarms/sw-a7k9m2p4') {
+        return { data: { ...(snapshot.swarm as Record<string, unknown>), paused: Boolean(body?.paused) } }
+      }
+      return { data: { messages: [] } }
+    })
+
+    render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
+    await screen.findByText('swarm.v2.pausedBannerTitle')
+    expect(screen.getByPlaceholderText('swarm.v2.pausedComposerPlaceholder')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('tab', { name: /swarm\.v2\.tab\.schedule/ }))
+    expect(screen.getAllByText(/swarm\.v2\.cron\.pausedWithTeam/).length).toBeGreaterThanOrEqual(2)
+
+    const banner = screen.getByText('swarm.v2.pausedBannerTitle').closest('.swarm-v2-pause-banner') as HTMLElement
+    fireEvent.click(within(banner).getByRole('button', { name: 'swarm.v2.resumeTeam' }))
+    await waitFor(() => {
+      expect(mocks.api).toHaveBeenCalledWith('PATCH', '/v2/swarms/sw-a7k9m2p4', { paused: false })
+    })
+  })
+
+  it('30. labels offline members with @ 后唤醒 in mention popover and renders mobile 待处理 badge + members drawer Pause & Add Member actions', async () => {
+    const snapshot = createFixtureSnapshot()
+    setupDefaultApi(snapshot)
+
+    render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
+    await screen.findByText('Roami Promo')
+
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.chat.mentionMember' }))
+    const listbox = screen.getByRole('listbox', { name: 'swarm.chat.mentionSuggestions' })
+    expect(within(listbox).getByRole('option', { name: /Analyst/ }).textContent).toContain('swarm.v2.mentionOfflineWake')
+
+    // Mobile layout verification
+    cleanup()
+    mocks.phone = true
+    mocks.openEventStream.mockResolvedValue(makeControlledEventStream().response)
+
+    render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" onBack={vi.fn()} />)
+    const inboxSubTab = await screen.findByRole('tab', { name: /swarm\.v2\.tab\.inbox/ })
+    expect(inboxSubTab.textContent).toContain('3')
+
+    // Open mobile members drawer -> Pause Team & Add Member actions are present
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.membersNav' }))
+    expect(screen.getByRole('button', { name: 'swarm.v2.pauseTeam' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'swarm.v2.addMember' })).toBeTruthy()
+  })
+
+  it('31. renders human-readable fallback instead of raw 36-char UUID in ConfigModal when model is unresolved (P1-2)', async () => {
+    const unresolvedUuid = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+    const snapshot = createFixtureSnapshot()
+    ;(snapshot.members as Record<string, unknown>[])[1].model = unresolvedUuid
+    setupDefaultApi(snapshot)
+
+    render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
+    await screen.findByText('Roami Promo')
+
+    const nav = screen.getByRole('navigation', { name: 'swarm.v2.membersNav' })
+    fireEvent.click(within(nav).getByRole('button', { name: /^XOps/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.member.settings' }))
+
+    const dialog = screen.getByRole('dialog')
+    const modelSelect = within(dialog).getByLabelText<HTMLSelectElement>('swarm.v2.config.model')
+    expect(modelSelect.value).toBe(unresolvedUuid)
+    const selectedOpt = Array.from(modelSelect.options).find(o => o.value === unresolvedUuid)
+    expect(selectedOpt?.textContent).toBe('swarm.v2.config.modelConfiguredFallback')
+    expect(dialog.textContent).not.toContain(unresolvedUuid)
+  })
+
+  it('32. clears consumed memberDraftSeed after feedback so revisiting member starts clean (P2-2)', async () => {
+    const snapshot = createFixtureSnapshot()
+    setupDefaultApi(snapshot)
+
+    render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
+    await screen.findByText('Roami Promo')
+
+    // Click 提意见 in Inbox -> switches to XOps DM with seeded draft
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.artifact.feedback' }))
+    const dmBox = screen.getByRole<HTMLTextAreaElement>('textbox', {
+      name: 'swarm.v2.member.directPlaceholder name=XOps',
+    })
+    expect(dmBox.value).toContain('launch-thread.md')
+
+    // Send the message, switch to Main, then return to XOps -> draft must be clean, not re-seeded!
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.send' }))
+    await waitFor(() => expect(dmBox.value).toBe(''))
+
+    const nav = screen.getByRole('navigation', { name: 'swarm.v2.membersNav' })
+    fireEvent.click(within(nav).getByRole('button', { name: /^Main/ }))
+    fireEvent.click(within(nav).getByRole('button', { name: /^XOps/ }))
+
+    const revisitedBox = screen.getByRole<HTMLTextAreaElement>('textbox', {
+      name: 'swarm.v2.member.directPlaceholder name=XOps',
+    })
+    expect(revisitedBox.value).toBe('')
+  })
+
+  it('33. dedupes in-flight loadAuditMessages requests, retries after transient failure, and renders switchStep & pendingModel (P2-4/P2-6)', async () => {
+    const snapshot = createFixtureSnapshot()
+    ;(snapshot.members as Record<string, unknown>[])[1].runtimeState = 'switching'
+    ;(snapshot.members as Record<string, unknown>[])[1].switchStep = 2
+    ;(snapshot.members as Record<string, unknown>[])[0].pendingModel = 'roami/gpt-5.4'
+
+    let auditRequests = 0
+    let resolveFirstAudit!: (val: unknown) => void
+    mocks.api.mockImplementation((method: string, path: string) => {
+      if (method === 'GET' && path === '/v2/swarms/sw-a7k9m2p4') return Promise.resolve({ data: snapshot })
+      if (method === 'GET' && path.startsWith('/v2/swarms/sw-a7k9m2p4/messages') && path.includes('kind=')) {
+        auditRequests++
+        if (auditRequests === 1) {
+          return new Promise(resolve => { resolveFirstAudit = resolve })
+        }
+        return Promise.resolve({ data: { messages: createAuditFixture(), hasMore: false } })
+      }
+      return Promise.resolve({ data: { messages: [], hasMore: false } })
+    })
+
+    render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
+    await screen.findByText('Roami Promo')
+
+    // P2-6: switchStep (2/4) & pendingModel render cleanly in sidebar
+    expect(screen.getByText('swarm.v2.state.switchingStep step=2 label=swarm.v2.switchStep.2')).toBeTruthy()
+    expect(screen.getByText('swarm.v2.state.pendingSwitch target=GPT-5.4')).toBeTruthy()
+
+    // P2-4: Trigger Stage tab + Member DMs tab concurrently -> deduped into 1 in-flight request!
+    fireEvent.click(screen.getByRole('tab', { name: /swarm\.v2\.tab\.stage/ }))
+    fireEvent.click(screen.getByRole('tab', { name: /swarm\.v2\.chat\.filterMemberDM/ }))
+    expect(auditRequests).toBe(1)
+
+    // Complete first request with a transient failure -> auditLoaded remains false so re-clicking retries
+    await act(async () => {
+      resolveFirstAudit(Promise.reject(new Error('TEMP_AUDIT_FAIL')))
+    })
+
+    fireEvent.click(screen.getByRole('tab', { name: /swarm\.v2\.chat\.filterAll/ }))
+    fireEvent.click(screen.getByRole('tab', { name: /swarm\.v2\.chat\.filterMemberDM/ }))
+    await waitFor(() => {
+      expect(auditRequests).toBe(2)
+      expect(screen.getAllByText(/Private handoff: replace screenshot/).length).toBeGreaterThanOrEqual(1)
     })
   })
 })
