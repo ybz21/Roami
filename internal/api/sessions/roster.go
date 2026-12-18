@@ -3,6 +3,8 @@ package sessions
 import (
 	"encoding/json"
 	"strconv"
+	"strings"
+	"time"
 
 	"github.com/ybz21/Roami/internal/api/conversations"
 	memrelief "github.com/ybz21/Roami/internal/memguard/relief"
@@ -56,12 +58,19 @@ func (s RosterItem) HomeDir() string {
 }
 
 func ParseRosterInt(r json.RawMessage) int64 {
-	s := string(r)
-	if len(s) >= 2 && s[0] == '"' {
+	s := strings.TrimSpace(string(r))
+	if len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' {
 		s = s[1 : len(s)-1]
 	}
-	n, _ := strconv.ParseInt(s, 10, 64)
-	return n
+	if n, err := strconv.ParseInt(s, 10, 64); err == nil {
+		return n
+	}
+	for _, layout := range []string{time.RFC3339Nano, time.RFC3339} {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t.Unix()
+		}
+	}
+	return 0
 }
 
 func (s RosterItem) identity() string {

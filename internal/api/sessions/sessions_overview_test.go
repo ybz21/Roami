@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"context"
 	"encoding/json"
 	"net/http/httptest"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"github.com/ybz21/Roami/internal/application"
 	"github.com/ybz21/Roami/internal/project"
 	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
+	sessionhost "github.com/ybz21/Roami/internal/session/host"
 	"github.com/ybz21/Roami/internal/worktree"
 )
 
@@ -50,7 +52,7 @@ func TestOverviewRetainsAncestryActivityAndDirectoryWithoutWorktree(t *testing.T
 }
 
 func TestLiveSessionRunningMatchesAgentPresence(t *testing.T) {
-	for _, kind := range []string{"claude", "codex", "pi", "opencode"} {
+	for _, kind := range []string{"claude", "codex", "pi", "opencode", "antigravity", "mcode"} {
 		if (liveSnap{Agent: kind, Busy: false}).running() {
 			t.Fatalf("%s process at prompt must not count as running", kind)
 		}
@@ -120,5 +122,93 @@ func TestMergeNativeSessionRowsOverridesStaleDormantRowsAndChildren(t *testing.T
 	child := items[0].Children[0]
 	if child.State != "live" || child.Resumable || child.Label != "子会话" || child.Dir != "/repo/child" {
 		t.Fatalf("child row not promoted cleanly: %+v", child)
+	}
+}
+
+func TestParseRosterIntHandlesUnixAndRFC3339(t *testing.T) {
+	if got := ParseRosterInt(json.RawMessage(`1797526714`)); got != 1797526714 {
+		t.Fatalf("unix int = %d", got)
+	}
+	if got := ParseRosterInt(json.RawMessage(`"1797526714"`)); got != 1797526714 {
+		t.Fatalf("quoted unix int = %d", got)
+	}
+	want, err := time.Parse(time.RFC3339, "2026-12-18T00:00:28+08:00")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ParseRosterInt(json.RawMessage(`"2026-12-18T00:00:28+08:00"`)); got != want.Unix() {
+		t.Fatalf("rfc3339 = %d, want %d", got, want.Unix())
+	}
+}
+
+func TestOverviewLiveWorkingAntigravityOverridesStaleDormantAndParsesDormantTime(t *testing.T) {
+	root := t.TempDir()
+	workDir := t.TempDir()
+	meta := apitest.OpenDB(t, root)
+	host := sessionhost.NewHost(sessionhost.Config{HostID: "host-ov-1"})
+	defer host.Shutdown(context.Background())
+
+	ref, err := host.Create(context.Background(), sessionbackend.CreateSpec{
+		SessionID: "2026-1217-1535-jdti",
+		Label:     "swarm-review-续",
+		Dir:       workDir,
+		Exe:       "/bin/sh",
+		Args:      []string{"-c", "sleep 30"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	a := &Handler{
+		State:         &State{},
+		Live:          &LiveState{},
+		NativeBackend: host,
+		Ledger:        application.NewSessionLedger(meta),
+		Projects:      project.NewStore(root, meta),
+	}
+	a.Live.set(ref.SessionID, liveSnap{
+		Agent: "antigravity",
+		Busy:  screenBusy("⣿ Working...\n────\n> \n────\nesc to cancel    auto · Gemini 4 Neon · high\n"),
+		At:    time.Now(),
+	})
+
+	bin := filepath.Join(t.TempDir(), "overview-cli")
+	script := "#!/bin/sh\n[ \"$*\" = 'ls --json' ] || exit 1\ncat <<'JSON'\n" +
+		`[{"name":"2026-1217-1535-jdti","label":"swarm-review-续","last_activity":"2026-12-18T00:00:28+08:00","dir":"` + workDir + `","state":"dormant","agent":"antigravity","resumable":true},` +
+		`{"name":"2026-1217-2028-0059","label":"Roami-sh","last_activity":"2026-12-18T00:00:28+08:00","dir":"` + workDir + `","state":"dormant","agent":"antigravity","resumable":true}]` + "\nJSON\n"
+	if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	a.CLI = apitest.Command{Bin: bin}
+	a.WT = worktree.New(t.TempDir(), meta)
+
+	router := gin.New()
+	router.GET("/sessions/overview", a.SessionsOverview)
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest("GET", "/sessions/overview", nil))
+
+	var result struct {
+		Data struct {
+			Items []overviewItem `json:"items"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if response.Code != 200 || len(result.Data.Items) != 2 {
+		t.Fatalf("overview: %d %s", response.Code, response.Body)
+	}
+	byName := map[string]overviewItem{}
+	for _, it := range result.Data.Items {
+		byName[it.Name] = it
+	}
+	live := byName[ref.SessionID]
+	if live.Dormant || !live.Running || live.Waiting || live.Agent != "antigravity" || live.LastActivity <= 0 {
+		t.Fatalf("live antigravity item = %+v, want dormant=false running=true agent=antigravity lastActivity>0", live)
+	}
+	dormant := byName["2026-1217-2028-0059"]
+	wantDormantTime, _ := time.Parse(time.RFC3339, "2026-12-18T00:00:28+08:00")
+	if !dormant.Dormant || dormant.Running || dormant.LastActivity != wantDormantTime.Unix() {
+		t.Fatalf("dormant item = %+v, want dormant=true running=false lastActivity=%d", dormant, wantDormantTime.Unix())
 	}
 }
