@@ -32,8 +32,16 @@ export function useSessionCloser(closeTerm: (n: string) => void, afterClose?: ()
     try {
       st = (await api('GET', `/sessions/${encodeURIComponent(n)}/worktree-status`, undefined, { signal: request.signal }))?.data
       if (checking.current !== request) return
-    } catch {
-      if (checking.current === request) message.error(t('session.closeCheckFailed'))
+    } catch (e: any) {
+      if (checking.current === request) {
+        if (e?.status === 404 && e?.apiError?.code === 'LIFECYCLE_NOT_FOUND') {
+          message.info(t('session.closed'))
+          closeTerm(n)
+          afterClose?.()
+        } else {
+          message.error(t('session.closeCheckFailed'))
+        }
+      }
       return
     } finally {
       if (checking.current === request) {

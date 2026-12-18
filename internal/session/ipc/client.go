@@ -3,6 +3,7 @@ package sessionipc
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -168,11 +169,15 @@ func (c *Client) Observe(ctx context.Context, sessionID string) (sessionbackend.
 	var st sessionbackend.SessionState
 	err := c.call(ctx, "observe", sessionIDReq{SessionID: sessionID}, &st)
 	if err != nil && st.Status == "" {
+		status := sessionbackend.StatusUnknown
+		if errors.Is(err, sessionbackend.ErrSessionNotFound) {
+			status = sessionbackend.StatusExited
+		}
 		st = sessionbackend.SessionState{
 			SessionID:      sessionID,
 			Backend:        sessionbackend.BackendNative,
 			HostInstanceID: c.desc.HostID,
-			Status:         sessionbackend.StatusUnknown,
+			Status:         status,
 			Reason:         err.Error(),
 		}
 	}
