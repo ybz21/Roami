@@ -33,7 +33,7 @@ roami_skills() {
     mkdir -p "$SKILL_DIR"
     if [[ -f "${SCRIPT_DIR}/skills/sync-skills.sh" ]]; then
         # 本地安装：复用 skills/sync-skills.sh（与开发模式 start.sh --dev 同一套合并逻辑）
-        bash "${SCRIPT_DIR}/skills/sync-skills.sh" "$SKILL_DIR" >/dev/null && info "skills 已安装 (roami, dev-roles, babysit-pr)"
+        bash "${SCRIPT_DIR}/skills/sync-skills.sh" "$SKILL_DIR" >/dev/null && info "skills 已安装 (roami, swarm, okr-dashboard, dev-roles, babysit-pr)"
         return 0
     fi
     # curl|bash 无本地文件：从 GitHub 下载合并。
@@ -72,6 +72,8 @@ roami_skills() {
         curl -fsSL "https://raw.githubusercontent.com/${REPO}/${BRANCH}/skills/roami/references/${ref}.md" \
             -o "${local_tmp}/roami-refs/${ref}.md" 2>/dev/null || { all_ok=false; break; }
     done
+    curl -fsSL "https://raw.githubusercontent.com/${REPO}/${BRANCH}/skills/swarm/SKILL.md" \
+        -o "${local_tmp}/swarm.md" 2>/dev/null || all_ok=false
     curl -fsSL "https://raw.githubusercontent.com/${REPO}/${BRANCH}/skills/dev/dev-roles/SKILL.md" \
         -o "${local_tmp}/dev-roles.md" 2>/dev/null || all_ok=false
     curl -fsSL "https://raw.githubusercontent.com/${REPO}/${BRANCH}/skills/dev/babysit-pr/SKILL.md" \
@@ -91,16 +93,17 @@ roami_skills() {
         local sd
         for sd in "${SKILL_TARGETS[@]}"; do
             mkdir -p "$sd"
-            mkdir -p "${sd}/roami/references" "${sd}/dev-roles" "${sd}/babysit-pr"
+            mkdir -p "${sd}/roami/references" "${sd}/swarm" "${sd}/dev-roles" "${sd}/babysit-pr"
             retire_roami_session_skill "$sd"
             cp "${local_tmp}/roami.md" "${sd}/roami/SKILL.md"
             cp "${local_tmp}/roami-refs/"*.md "${sd}/roami/references/"
+            cp "${local_tmp}/swarm.md" "${sd}/swarm/SKILL.md"
             cp "${local_tmp}/dev-roles.md" "${sd}/dev-roles/SKILL.md"
             cp "${local_tmp}/babysit-pr.md" "${sd}/babysit-pr/SKILL.md"
             cp "${local_tmp}/wait-codex-review.sh" "${sd}/babysit-pr/wait-codex-review.sh"
             chmod +x "${sd}/babysit-pr/wait-codex-review.sh"
         done
-        info "skills 已安装 (roami, dev-roles, babysit-pr)"
+        info "skills 已安装 (roami, swarm, dev-roles, babysit-pr)"
     fi
     rm -rf "$local_tmp"
 }

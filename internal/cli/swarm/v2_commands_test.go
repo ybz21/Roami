@@ -422,13 +422,39 @@ func TestV2CommandsAllSubcommandsViaUnixSocketAndHTTP(t *testing.T) {
 					v2Reply(w, http.StatusOK, snap.Crons)
 				case r.Method == http.MethodPost && r.URL.Path == "/api/v2/swarms/"+testV2SwarmID+"/crons":
 					sched, _ := body["schedule"].(string)
+					delivery, _ := body["deliveryMode"].(string)
 					v2Reply(w, http.StatusCreated, swarmcore.CronJob{
 						ID:             "cr-9",
 						TargetMemberID: fmt.Sprint(body["targetMemberId"]),
 						Schedule:       sched,
 						Prompt:         fmt.Sprint(body["prompt"]),
+						DeliveryMode:   delivery,
 						Enabled:        true,
 					})
+				case r.Method == http.MethodPatch && r.URL.Path == "/api/v2/swarms/"+testV2SwarmID+"/crons/cr-1":
+					updated := snap.Crons[0]
+					if v, ok := body["name"].(string); ok {
+						updated.Name = v
+					}
+					if v, ok := body["targetMemberId"].(string); ok {
+						updated.TargetMemberID = v
+					}
+					if v, ok := body["schedule"].(string); ok {
+						updated.Schedule = v
+					}
+					if v, ok := body["timezone"].(string); ok {
+						updated.Timezone = v
+					}
+					if v, ok := body["deliveryMode"].(string); ok {
+						updated.DeliveryMode = v
+					}
+					if v, ok := body["prompt"].(string); ok {
+						updated.Prompt = v
+					}
+					if v, ok := body["enabled"].(bool); ok {
+						updated.Enabled = v
+					}
+					v2Reply(w, http.StatusOK, updated)
 				case r.Method == http.MethodDelete && r.URL.Path == "/api/v2/swarms/"+testV2SwarmID+"/crons/cr-1":
 					v2Reply(w, http.StatusOK, map[string]any{"deleted": true})
 				case r.Method == http.MethodPost && r.URL.Path == "/api/v2/swarms/"+testV2SwarmID+"/members":
@@ -612,13 +638,13 @@ func TestV2CommandsAllSubcommandsViaUnixSocketAndHTTP(t *testing.T) {
 				t.Fatalf("unexpected artifacts query: %s", last.Query)
 			}
 
-			// 10. cron add / after / ls / rm
-			out, err = runV2TestCommand(t, rt, "cron", "add", "0 9 * * *", "--to", "Main", "每日开班巡检", "--tz", "Asia/Shanghai")
+			// 10. cron add / after / update / ls / rm
+			out, err = runV2TestCommand(t, rt, "cron", "add", "0 9 * * *", "--to", "Main", "每日开班巡检", "--tz", "Asia/Shanghai", "--delivery", "group")
 			if err != nil || !strings.Contains(out, "cr-9") {
 				t.Fatalf("cron add failed: err=%v out=%s", err, out)
 			}
 			last = requests[len(requests)-1]
-			if last.Body["schedule"] != "0 9 * * *" || last.Body["targetMemberId"] != "Main" || last.Body["timezone"] != "Asia/Shanghai" || last.Body["prompt"] != "每日开班巡检" {
+			if last.Body["schedule"] != "0 9 * * *" || last.Body["targetMemberId"] != "Main" || last.Body["timezone"] != "Asia/Shanghai" || last.Body["prompt"] != "每日开班巡检" || last.Body["deliveryMode"] != "group" {
 				t.Fatalf("unexpected cron add payload: %#v", last.Body)
 			}
 
@@ -629,6 +655,38 @@ func TestV2CommandsAllSubcommandsViaUnixSocketAndHTTP(t *testing.T) {
 			last = requests[len(requests)-1]
 			if last.Body["afterSeconds"] != float64(1800) || last.Body["targetMemberId"] != "m-api" {
 				t.Fatalf("unexpected cron after payload: %#v", last.Body)
+			}
+
+			out, err = runV2TestCommand(t, rt, "cron", "update", "cr-1",
+				"--name", "每日复盘",
+				"--member", "Main",
+				"--expr", "0 18 * * 1-5",
+				"--tz", "Asia/Shanghai",
+				"--delivery", "direct",
+				"--prompt", "汇总今日进展",
+				"--disable")
+			if err != nil || !strings.Contains(out, "已更新定时任务 cr-1") || !strings.Contains(out, "disabled") {
+				t.Fatalf("cron update failed: err=%v out=%s", err, out)
+			}
+			last = requests[len(requests)-1]
+			if last.Method != http.MethodPatch || last.Path != "/api/v2/swarms/"+testV2SwarmID+"/crons/cr-1" {
+				t.Fatalf("unexpected cron update route: %s %s", last.Method, last.Path)
+			}
+			if last.Body["name"] != "每日复盘" || last.Body["targetMemberId"] != "m-main" || last.Body["schedule"] != "0 18 * * 1-5" || last.Body["timezone"] != "Asia/Shanghai" || last.Body["deliveryMode"] != "direct" || last.Body["prompt"] != "汇总今日进展" || last.Body["enabled"] != false {
+				t.Fatalf("unexpected cron update payload: %#v", last.Body)
+			}
+
+			out, err = runV2TestCommand(t, rt, "cron", "update", "cr-1", "--member", "m-api", "--enable", "--json")
+			if err != nil || !strings.Contains(out, `"id":"cr-1"`) {
+				t.Fatalf("cron update json failed: err=%v out=%s", err, out)
+			}
+			last = requests[len(requests)-1]
+			if last.Body["targetMemberId"] != "m-api" || last.Body["enabled"] != true {
+				t.Fatalf("unexpected cron update enable payload: %#v", last.Body)
+			}
+
+			if _, err = runV2TestCommand(t, rt, "cron", "update", "cr-1", "--member", "no-such-member"); err == nil || !strings.Contains(err.Error(), "not found") {
+				t.Fatalf("expected unknown member error, got %v", err)
 			}
 
 			out, err = runV2TestCommand(t, rt, "cron", "ls")
@@ -1011,6 +1069,8 @@ func TestV2HelpAndValidationDoNotTouchNetwork(t *testing.T) {
 		{"tasks", "--help"},
 		{"task", "--help"},
 		{"cron", "--help"},
+		{"cron", "add", "--help"},
+		{"cron", "update", "--help"},
 		{"member", "switch", "--help"},
 		{"migrate-legacy", "--help"},
 	} {
@@ -1034,6 +1094,13 @@ func TestV2HelpAndValidationDoNotTouchNetwork(t *testing.T) {
 		{"chat", "--after", "1", "--before", "2"},
 		{"submit", "--file", "a.md"},
 		{"cron", "add", "0 9 * * *", "missing-to"},
+		{"cron", "add", "0 9 * * *", "--to", "Main", "bad-delivery", "--delivery", "broadcast"},
+		{"cron", "add", "0 9 * * *", "--to", "Main", "--member", "api", "mix-target"},
+		{"cron", "update"},
+		{"cron", "update", "cr-1"},
+		{"cron", "update", "cr-1", "--enable", "--disable"},
+		{"cron", "update", "cr-1", "--delivery", "broadcast"},
+		{"cron", "update", "cr-1", "--member", "Main", "--to", "api"},
 		{"cron", "after", "0s", "too-short"},
 		{"cron", "after", "bad", "invalid-dur"},
 		{"member", "add", "qa", "--executor", "unknown-exec"},

@@ -254,6 +254,18 @@ type V2CreateCronRequest struct {
 	AfterSeconds   int64  `json:"afterSeconds,omitempty"`
 	Timezone       string `json:"timezone,omitempty"`
 	Prompt         string `json:"prompt"`
+	DeliveryMode   string `json:"deliveryMode,omitempty"`
+}
+
+// V2UpdateCronRequest is the payload for PATCH /api/v2/swarms/:id/crons/:cid.
+type V2UpdateCronRequest struct {
+	Enabled        *bool   `json:"enabled,omitempty"`
+	Name           *string `json:"name,omitempty"`
+	TargetMemberID *string `json:"targetMemberId,omitempty"`
+	Schedule       *string `json:"schedule,omitempty"`
+	Timezone       *string `json:"timezone,omitempty"`
+	Prompt         *string `json:"prompt,omitempty"`
+	DeliveryMode   *string `json:"deliveryMode,omitempty"`
 }
 
 // V2ClientConfig controls how ConnectV2Client selects Unix Socket vs HTTP/HTTPS transport.
@@ -839,6 +851,19 @@ func (c *V2Client) ListCrons(ctx context.Context, swarmID string) ([]swarmcore.C
 // CreateCron calls POST /api/v2/swarms/:id/crons.
 func (c *V2Client) CreateCron(ctx context.Context, swarmID string, req V2CreateCronRequest) (swarmcore.CronJob, json.RawMessage, error) {
 	raw, err := c.do(ctx, http.MethodPost, v2SwarmURL(swarmID, "crons"), req)
+	if err != nil {
+		return swarmcore.CronJob{}, nil, err
+	}
+	var out swarmcore.CronJob
+	if err := decodeV2Data(raw, &out); err != nil {
+		return swarmcore.CronJob{}, raw, err
+	}
+	return out, raw, nil
+}
+
+// UpdateCron calls PATCH /api/v2/swarms/:id/crons/:cid.
+func (c *V2Client) UpdateCron(ctx context.Context, swarmID, cronID string, req V2UpdateCronRequest) (swarmcore.CronJob, json.RawMessage, error) {
+	raw, err := c.do(ctx, http.MethodPatch, v2SwarmURL(swarmID, "crons", url.PathEscape(cronID)), req)
 	if err != nil {
 		return swarmcore.CronJob{}, nil, err
 	}

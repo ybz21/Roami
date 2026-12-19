@@ -81,6 +81,9 @@ func BuildBootstrapPrompt(req LaunchRequest) string {
 	b.WriteString("2. 运行 `roami swarm tasks --mine` 和 `roami swarm inbox --unread` 确认当前待办与消息（环境已默认带入你的 Swarm ID 与成员标识）。\n")
 	b.WriteString("3. 群聊/私信用 `roami swarm say`，产出文件登记用 `roami swarm submit`，定时提醒用 `roami swarm cron`；如为 OKR 项目，用 `roami okr` 读写目标与看板指标。\n")
 	b.WriteString("4. 验收与修改意见直接在群聊/私信对话沟通；需要人拍板时在群聊 @human。")
+	if role == string(RoleMain) {
+		b.WriteString("\n5. 作为 Main，搭建或调整团队、任务、定时（以及 OKR 项目中的目标与看板）时，遵循 swarm Skill（及 okr-dashboard Skill）并通过 roami swarm / roami okr CLI 执行。")
+	}
 	return b.String()
 }
 

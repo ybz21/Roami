@@ -1,69 +1,57 @@
-# 团队编排与协作（Swarm / `roami swarm`）
+# 团队编排与协作（Swarm v2 / `roami swarm`）
 
-需要**多角色分工、上游验收通过才解锁下游、独立验收、群聊看板、定时节拍与自愈恢复**时，使用团队协作。CLI（`roami swarm`，`roami session swarm` 为同一实现）与 Web / Roami Main 共用同一服务；划分研发角色范围与验收边界时可配合 `dev-roles` Skill。
+需要**多角色分工、独立会话协作、群聊与私信、任务板、产物登记、定时巡检**时，使用 Swarm v2（`roami swarm`，`roami session swarm` 为同一入口）。
 
-## 一、Roami Main 受管编排流程
+- 完整的 **0→1 一句话搭建（普通 Swarm 与 OKR Swarm 双模式）** 与 **1→N 增量聊天调整** 流程，请直接使用专用 **`swarm` Skill**（[skills/swarm/SKILL.md](../../swarm/SKILL.md)）。
+- 涉及 OKR 目标与数据看板读写时，配合 **`okr-dashboard` Skill**（[skills/okr-dashboard/SKILL.md](../../okr-dashboard/SKILL.md)）；拆分研发角色与验收边界时可参考 `dev-roles` Skill。
 
-指挥是当前绑定的 Roami Main 对话（不再启动独立 Claude 指挥；旧的 `add/adopt/done/activate`、手动移卡与广场监听已移除）。通过工具发现 `swarm_create`、`swarm_plan`、`swarm_status`、`swarm_post`、`swarm_control`、`swarm_dependencies`，使用既有受管任务执行、回报和验收：
+## 一、`roami swarm`（v2）命令速查
 
-1. **明确目标、交付物与验收标准**：用户已授权的工作直接推进。
-2. **创建团队**：用 `swarm_create` 创建协作；来源绑定当前用户消息和 Main 对话。
-3. **提交成员计划**：用 `swarm_plan` 提交带名称、执行器、目标和验收标准的成员项。执行器支持 `native`（别名 `roami`）以及本机已注册的 CLI 执行器（`claude`、`codex`、`antigravity`、`opencode`、`pi`、`mcode`）；按实际安装、认证和能力选择，失败不静默更换。
-4. **设置依赖与最终整合**：依赖明确指定上游成员与 `task revision`（及产物 ID）；只有指定版本已验证成功才派发下游。最终整合项设置 `integration: true`，消费全部必需上游结果后整群才完成。
-5. **查看状态与成员讨论**：通过 `swarm_status` 查看当前任务、群聊与阻塞。成员讨论用 `swarm_post`，不能据发言或终端文本改变验收状态。
-6. **回报、返工与重绑**：完成回报沿现有 completion turn 回到原 Main。返工使用 `task_steer` 继续原任务，保留执行器、工作区和会话；依赖版本变化先确认停止，再用 `swarm_dependencies` 重新绑定。
-7. **面向用户汇报**：只呈现验证结果、可用交付物和下一步。未知执行结果先恢复原任务并核对停止证据，不能新建会话补跑。
-
-## 二、`roami swarm` CLI 命令速查
+成员会话内已自动注入 `ROAMI_SWARM_ID` 与 `ROAMI_MEMBER_ID`，可直接免参执行；外部终端可传 `--swarm <SWARM_ID>`（或设置环境变量）并加 `--json` 获取结构化输出。
 
 ```bash
-# 创建与观测（--follow 通过 SSE 持续订阅并退避重连，Ctrl-C 退出）
-roami swarm new <名称> --key <持久请求键> --goal "目标与验收标准" [--main-conversation <对话ID>] [--dir <目录>]
-roami swarm ls [--archived] --json
-roami swarm status <sw-id> [--follow] [--json]
-roami swarm show <sw-id> --json
-roami swarm board <sw-id> [--follow] [--json]
-roami swarm chat <sw-id> [--limit 50] [--follow] [--json]
-roami swarm members <sw-id> --json
-roami swarm work <sw-id> <成员名或工作项ID> --json
-roami swarm collect <sw-id> --json
-roami swarm inbox <sw-id> --limit 20 --json
+# 团队创建、状态与调度控制
+roami swarm new "<团队名称>" --dir <项目目录> [--project <PROJECT_ID>] [--json]
+roami swarm ls [--project <PROJECT_ID>] [--archived] [--json]
+roami swarm status [SWARM_ID] [--json]
+roami swarm pause [SWARM_ID] [--json]
+roami swarm resume [SWARM_ID] [--json]
 
-# 计划、成员、依赖与控制（写操作带 commandKey / --key；计划、依赖、控制另带 expectedRevision / --revision）
-roami swarm plan <sw-id> --file plan.json --json                 # --file - 可从 stdin 读 JSON
-roami swarm member register <sw-id> api --executor codex --duty "接口开发" --key reg-1 --revision N
-roami swarm member add <sw-id> api --executor codex --goal "实现接口" --acceptance "测试通过" --key add-1 --revision N
-roami swarm member ls <sw-id> --json
-roami swarm member show <sw-id> api --json
-roami swarm member inspect <sw-id> <MEMBER_ID> --limit 20 --json
-roami swarm member lifecycle <sw-id> --file roster.json --json   # retire / restore / pause_intake / resume_intake
-roami swarm member rollover <sw-id> <MEMBER_ID> --file rollover.json --json
-roami swarm dependencies <sw-id> qa --depends-on 'api@2#ARTIFACT_ID' --key dep-1 --revision N
-roami swarm control <sw-id> --file control.json --json
-roami swarm pause <sw-id> --key pause-1 --revision N             # 只停新派发
-roami swarm resume <sw-id> --key resume-1 --revision N
-roami swarm stop <sw-id> --key stop-1 --revision N               # 走取消与停止证据
-roami swarm archive <sw-id> --key archive-1 --revision N         # 仅归档整理展示，不关闭会话
+# 成员管理与热切换
+roami swarm members [--all] [--json]
+roami swarm member add <名称> --executor <EXEC> [--model <MODEL>] [--role main|member] [--mission "<主线>"] [--start|--no-start] [--json]
+roami swarm member remove <成员> [--json]
+roami swarm member mission <成员> "<新的长久主线>" [--json]
+roami swarm member switch <成员> [--executor <EXEC>] [--model <MODEL>] [--mission "<主线>"] [--no-restart] [--json]
+roami swarm member start|restart|stop <成员> [--json]
 
-# 补充需求、续派与成员私有回传
-roami swarm say <sw-id> "补充需求" --key msg-1
-roami swarm say <sw-id> "补单测" --to api --task-revision N --key rev-1
-roami swarm post <sw-id> "接口就绪待验收" --key note-1 --task <TASK_ID> --run <RUN_ID> --task-revision N --kind handoff
+# 任务板
+roami swarm tasks [--mine] [--assignee <成员>] [--status todo,doing] [--json]
+roami swarm task add "<标题>" [--to <成员>] [--desc "<说明>"] [--status todo|doing|done|blocked] [--json]
+roami swarm task update <TASK_ID> [--status todo|doing|done|blocked] [--to <成员>] [--need-human|--no-need-human] [--json]
 
-# 定时节拍、健康脉搏、自愈与迁移
-roami swarm schedule show <sw-id> --json
-roami swarm schedule set <sw-id> --tz Asia/Shanghai --slots 09:00=morning,15:00=afternoon --weekdays 1-5
-roami swarm schedule disable <sw-id> --json
-roami swarm pulse <sw-id> --json
-roami swarm recover <sw-id> --json
-roami swarm wake <sw-id> --delegation <DELEGATION_ID> --key <OCCURRENCE_ID> [--dry-run] --json
-roami swarm migrate <sw-id> --file migration.json --json
+# 身份、群聊、私信与收件箱
+roami swarm whoami [--json]
+roami swarm say "<群聊内容，支持 @成员 @Main @human>" [--json]
+roami swarm say --to <成员> "<一对一私信>" [--json]
+roami swarm inbox [--unread] [--no-mark-read] [--json]
+roami swarm chat [--limit 20] [--after <ID> | --before <ID>] [--to <成员>] [--json]
+
+# 产物登记与查询
+roami swarm submit --file <相对路径> --summary "<摘要>" [--task <TASK_ID>] [--json]
+roami swarm artifacts [--task <TASK_ID>] [--limit 20] [--json]
+
+# 周期定时与一次性延迟提醒
+roami swarm cron ls [--json]
+roami swarm cron add "<5段cron>" --member <成员> [--delivery direct|group] [--tz Asia/Shanghai] [--name "<名称>"] "<提示词>" [--json]
+roami swarm cron update <CRON_ID> [--name "<名称>"] [--member <成员>] [--expr "<5段cron>"] [--tz <TZ>] [--delivery direct|group] [--prompt "<提示词>"] [--enable|--disable] [--json]
+roami swarm cron after <时长如30m> "<提示词>" [--to <成员>] [--name "<名称>"] [--json]
+roami swarm cron rm <CRON_ID> [--json]
 ```
 
-## 三、关键契约
+## 二、关键约定
 
-- `new` 缺省复用节点 Main，也可明确指定现有普通 Main 对话。团队管理类写命令需通过 Roami Web 登录验证。
-- 所有写请求都带持久幂等键 `commandKey`（CLI `--key`）；计划、依赖与控制另带 `expectedRevision`（CLI `--revision`）。未知投递重试时保持原键和原 revision，不换新键盲目重发。
-- 专业执行器发群聊必须使用宿主提供的 `taskId`、`runId`、`taskRevision` 通过 `roami swarm post`（支持 `--file`）私有回传，不能冒充其他成员。
-- `pause` 只停新派发；`stop` 走现有取消与停止证据；`archive` 仅整理展示，会话、文件和工作区沿用既有资源收尾流程。
-- 普通会话的 `roami session send` 与专业任务派发/续接（`task_steer`、`roami swarm say --to`）是不同操作，不可混用。
+- **执行器**：支持 `claude`、`codex`、`mcode`、`antigravity`、`opencode`、`pi`、`native`（`roami` 为 `native` 别名）；`member switch` 默认重启新会话并保留历史任务与群聊。
+- **消息路由**：群聊通过 `@成员` 精确唤醒目标成员，`@human` 提醒人类介入；一对一沟通使用 `say --to <成员>`。
+- **产物与主线**：`submit` 仅登记最终关键产物，不刷中间草稿；成员 `mission` 保持 4~6 句精炼主线，操作细则写在项目根 `AGENTS.md` 与 `agents/<role>/AGENTS.md`。
+- **隔离边界**：成员模式下自动屏蔽 `roami swarm ls` 且禁止跨 Swarm 访问；存在本机 `swarm-v2.sock` 时自动直连。
