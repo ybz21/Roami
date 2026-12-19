@@ -2341,6 +2341,23 @@ html[data-pointer="coarse"] .swarm-v2-task-quick {
   flex: 0 0 auto;
 }
 
+.swarm-v2-cron-readonly-schedule {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-sm);
+  background: var(--bg-base);
+  font-size: var(--fs-meta);
+  color: var(--text-dim);
+}
+
+.swarm-v2-cron-readonly-time {
+  color: var(--text-normal);
+}
+
 html[data-size="compact"] .swarm-v2-delivery-grid {
   grid-template-columns: 1fr;
 }
@@ -2349,6 +2366,15 @@ html[data-pointer="coarse"] .swarm-v2-mode-btn,
 html[data-pointer="coarse"] .swarm-v2-day-chip,
 html[data-pointer="coarse"] .swarm-v2-tpl-chip,
 html[data-pointer="coarse"] .swarm-v2-delivery-opt {
+  min-height: 44px;
+}
+
+html[data-pointer="coarse"] .swarm-v2-cron-check {
+  min-height: var(--tap);
+}
+
+html[data-pointer="coarse"] .swarm-v2-cron-actions .tt-act.ico {
+  min-width: 44px;
   min-height: 44px;
 }
 

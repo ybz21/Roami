@@ -103,6 +103,7 @@ export default function SwarmV2ScheduleTab({
   const [formOpen, setFormOpen] = useState(false)
   const [editingCronId, setEditingCronId] = useState<string | null>(null)
   const [editingIsOneShot, setEditingIsOneShot] = useState(false)
+  const [editingOneShotRunAtMs, setEditingOneShotRunAtMs] = useState(0)
 
   const [name, setName] = useState('')
   const [targetMemberId, setTargetMemberId] = useState('')
@@ -137,6 +138,7 @@ export default function SwarmV2ScheduleTab({
   const resetFormState = () => {
     setEditingCronId(null)
     setEditingIsOneShot(false)
+    setEditingOneShotRunAtMs(0)
     setName('')
     setTargetMemberId(defaultTargetId)
     setDraft(DEFAULT_SCHEDULE_DRAFT)
@@ -160,6 +162,7 @@ export default function SwarmV2ScheduleTab({
     const isOneShot = !cron.schedule.trim()
     setEditingCronId(cron.id)
     setEditingIsOneShot(isOneShot)
+    setEditingOneShotRunAtMs(isOneShot ? (cron.runAtMs || cron.nextRunMs || 0) : 0)
     setName(cron.name || '')
     setTargetMemberId(cron.targetMemberId || defaultTargetId)
     setDraft(parsed)
@@ -174,6 +177,7 @@ export default function SwarmV2ScheduleTab({
     setFormOpen(false)
     setEditingCronId(null)
     setEditingIsOneShot(false)
+    setEditingOneShotRunAtMs(0)
     setError('')
   }
 
@@ -212,15 +216,14 @@ export default function SwarmV2ScheduleTab({
   }
 
   const handleApplyTemplate = (spec: ScheduleTemplateSpec) => {
-    const freq = isEditing && !editingIsOneShot && spec.frequency === 'once'
-      ? 'daily'
-      : spec.frequency
     if (spec.preferMain && mainMember) {
       setTargetMemberId(mainMember.id)
     }
     setName(t(`swarm.v2.cron.tpl.${spec.id}.name`))
     setPrompt(t(`swarm.v2.cron.tpl.${spec.id}.prompt`))
     setDeliveryMode(spec.deliveryMode)
+    if (isEditing && editingIsOneShot) return
+    const freq = isEditing && spec.frequency === 'once' ? 'daily' : spec.frequency
     setDraft(prev => ({
       ...prev,
       frequency: freq,
@@ -301,9 +304,13 @@ export default function SwarmV2ScheduleTab({
     }
   }
 
-  const previewRuleText = draft.frequency === 'once'
-    ? (compiled.afterSeconds ? `afterSeconds=${compiled.afterSeconds}` : t('swarm.v2.cron.invalidSchedule'))
-    : (compiled.schedule || t('swarm.v2.cron.invalidSchedule'))
+  const isOneShotEdit = isEditing && editingIsOneShot
+  const previewHumanText = isOneShotEdit ? t('swarm.v2.cron.oneShot') : humanPreview
+  const previewRuleText = isOneShotEdit
+    ? t('swarm.v2.cron.oneShotReadonlyRule')
+    : draft.frequency === 'once'
+      ? (compiled.afterSeconds ? `afterSeconds=${compiled.afterSeconds}` : t('swarm.v2.cron.invalidSchedule'))
+      : (compiled.schedule || t('swarm.v2.cron.invalidSchedule'))
 
   const targetNameForPreview = selectedTarget?.name || t('swarm.v2.cron.target')
   const deliveryPreview = deliveryMode === 'group'
@@ -313,7 +320,7 @@ export default function SwarmV2ScheduleTab({
   const canSubmit = !busy
     && Boolean(prompt.trim())
     && Boolean(effectiveTarget)
-    && (isEditing && editingIsOneShot && draft.frequency === 'once' ? true : compiled.valid)
+    && (isOneShotEdit ? true : compiled.valid)
 
   return (
     <div className="swarm-v2-schedule-tab">
@@ -402,151 +409,170 @@ export default function SwarmV2ScheduleTab({
           <div className="swarm-v2-cron-field">
             <div className="swarm-v2-cron-field-label">
               <span>{t('swarm.v2.cron.stepWhen')}</span>
-              <span className="swarm-v2-cron-field-hint">{t('swarm.v2.cron.stepWhenHint')}</span>
+              <span className="swarm-v2-cron-field-hint">
+                {t(isOneShotEdit ? 'swarm.v2.cron.oneShotEditReadonlyHint' : 'swarm.v2.cron.stepWhenHint')}
+              </span>
             </div>
 
-            <div className="swarm-v2-mode-group swarm-v2-freq-seg" role="group" aria-label={t('swarm.v2.cron.stepWhen')}>
-              {availableFrequencies.map(freq => (
-                <button
-                  key={freq}
-                  type="button"
-                  className="swarm-v2-mode-btn"
-                  aria-pressed={draft.frequency === freq}
-                  disabled={busy}
-                  onClick={() => handleSelectFrequency(freq)}
-                >
-                  {t(`swarm.v2.cron.freq.${freq}`)}
-                </button>
-              ))}
-            </div>
-
-            {draft.frequency === 'daily' && (
-              <div className="swarm-v2-cron-subrow">
-                <input
-                  type="time"
-                  className="swarm-v2-f-input mono swarm-v2-cron-time"
-                  aria-label={t('swarm.v2.cron.timeLabel')}
-                  value={draft.time}
-                  disabled={busy}
-                  onChange={event => setDraft(prev => ({ ...prev, time: event.target.value }))}
-                />
-                <label className="swarm-v2-cron-check">
-                  <input
-                    type="checkbox"
-                    checked={draft.weekdaysOnly}
-                    disabled={busy}
-                    onChange={event => setDraft(prev => ({ ...prev, weekdaysOnly: event.target.checked }))}
-                  />
-                  <span>{t('swarm.v2.cron.weekdaysOnly')}</span>
-                </label>
+            {isOneShotEdit ? (
+              <div className="swarm-v2-cron-readonly-schedule" role="status">
+                <span className="swarm-v2-st-pill idle">{t('swarm.v2.cron.oneShot')}</span>
+                <span className="swarm-v2-cron-readonly-time">
+                  {editingOneShotRunAtMs > 0 ? (
+                    <>
+                      {t('swarm.v2.cron.oneShotScheduledAt')} <Timestamp value={editingOneShotRunAtMs} />
+                    </>
+                  ) : (
+                    t('swarm.v2.cron.oneShotReadonlyRule')
+                  )}
+                </span>
               </div>
-            )}
-
-            {draft.frequency === 'hourly' && (
-              <div className="swarm-v2-cron-subrow">
-                <select
-                  className="swarm-v2-f-select"
-                  aria-label={t('swarm.v2.cron.hourStepLabel')}
-                  value={draft.hourStep}
-                  disabled={busy}
-                  onChange={event => setDraft(prev => ({ ...prev, hourStep: Number(event.target.value) }))}
-                >
-                  {SCHEDULE_HOURLY_STEPS.map(step => (
-                    <option key={step} value={step}>
-                      {t('swarm.v2.cron.everyHoursOption', { step })}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  className="swarm-v2-f-select"
-                  aria-label={t('swarm.v2.cron.hourMinuteLabel')}
-                  value={draft.hourMinute}
-                  disabled={busy}
-                  onChange={event => setDraft(prev => ({ ...prev, hourMinute: Number(event.target.value) }))}
-                >
-                  {SCHEDULE_HOURLY_MINUTES.map(min => (
-                    <option key={min} value={min}>
-                      {t('swarm.v2.cron.atMinuteOption', { minute: String(min).padStart(2, '0') })}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
-            {draft.frequency === 'weekly' && (
-              <div className="swarm-v2-cron-weekly">
-                <div className="swarm-v2-weekday-row" role="group" aria-label={t('swarm.v2.cron.weekdaysLabel')}>
-                  {SCHEDULE_WEEKDAY_ORDER.map(day => (
+            ) : (
+              <>
+                <div className="swarm-v2-mode-group swarm-v2-freq-seg" role="group" aria-label={t('swarm.v2.cron.stepWhen')}>
+                  {availableFrequencies.map(freq => (
                     <button
-                      key={day}
+                      key={freq}
                       type="button"
-                      className="swarm-v2-day-chip"
-                      aria-pressed={draft.weekdays.includes(day)}
+                      className="swarm-v2-mode-btn"
+                      aria-pressed={draft.frequency === freq}
                       disabled={busy}
-                      onClick={() => handleToggleWeekday(day)}
+                      onClick={() => handleSelectFrequency(freq)}
                     >
-                      {t(`swarm.v2.cron.weekdayLabel.${day}`)}
+                      {t(`swarm.v2.cron.freq.${freq}`)}
                     </button>
                   ))}
                 </div>
-                <div className="swarm-v2-cron-subrow">
-                  <input
-                    type="time"
-                    className="swarm-v2-f-input mono swarm-v2-cron-time"
-                    aria-label={t('swarm.v2.cron.timeLabel')}
-                    value={draft.time}
-                    disabled={busy}
-                    onChange={event => setDraft(prev => ({ ...prev, time: event.target.value }))}
-                  />
-                </div>
-              </div>
-            )}
 
-            {draft.frequency === 'once' && (
-              <div className="swarm-v2-cron-weekly">
-                <div className="swarm-v2-weekday-row">
-                  {SCHEDULE_ONCE_PRESET_MINUTES.map(mins => (
-                    <button
-                      key={mins}
-                      type="button"
-                      className="swarm-v2-day-chip"
-                      aria-pressed={draft.onceMinutes === mins}
+                {draft.frequency === 'daily' && (
+                  <div className="swarm-v2-cron-subrow">
+                    <input
+                      type="time"
+                      className="swarm-v2-f-input mono swarm-v2-cron-time"
+                      aria-label={t('swarm.v2.cron.timeLabel')}
+                      value={draft.time}
                       disabled={busy}
-                      onClick={() => handleOnceMinutesChange(String(mins))}
-                    >
-                      {mins >= 60
-                        ? t('swarm.v2.cron.onceHoursChip', { hours: mins / 60 })
-                        : t('swarm.v2.cron.onceMinutesChip', { minutes: mins })}
-                    </button>
-                  ))}
-                </div>
-                <div className="swarm-v2-cron-subrow">
-                  <input
-                    type="number"
-                    min={1}
-                    className="swarm-v2-f-input swarm-v2-cron-once-input"
-                    value={onceMinutesText}
-                    aria-label={t('swarm.v2.cron.afterMinutesPlaceholder')}
-                    placeholder={t('swarm.v2.cron.afterMinutesPlaceholder')}
-                    disabled={busy}
-                    onChange={event => handleOnceMinutesChange(event.target.value)}
-                  />
-                  <span className="swarm-v2-cron-field-hint">{t('swarm.v2.cron.onceAutoDisableHint')}</span>
-                </div>
-              </div>
-            )}
+                      onChange={event => setDraft(prev => ({ ...prev, time: event.target.value }))}
+                    />
+                    <label className="swarm-v2-cron-check">
+                      <input
+                        type="checkbox"
+                        checked={draft.weekdaysOnly}
+                        disabled={busy}
+                        onChange={event => setDraft(prev => ({ ...prev, weekdaysOnly: event.target.checked }))}
+                      />
+                      <span>{t('swarm.v2.cron.weekdaysOnly')}</span>
+                    </label>
+                  </div>
+                )}
 
-            {draft.frequency === 'custom' && (
-              <div className="swarm-v2-cron-subrow">
-                <input
-                  className="swarm-v2-f-input mono"
-                  value={draft.customCron}
-                  aria-label={t('swarm.v2.cron.schedulePlaceholder')}
-                  placeholder={t('swarm.v2.cron.schedulePlaceholder')}
-                  disabled={busy}
-                  onChange={event => setDraft(prev => ({ ...prev, customCron: event.target.value }))}
-                />
-              </div>
+                {draft.frequency === 'hourly' && (
+                  <div className="swarm-v2-cron-subrow">
+                    <select
+                      className="swarm-v2-f-select"
+                      aria-label={t('swarm.v2.cron.hourStepLabel')}
+                      value={draft.hourStep}
+                      disabled={busy}
+                      onChange={event => setDraft(prev => ({ ...prev, hourStep: Number(event.target.value) }))}
+                    >
+                      {SCHEDULE_HOURLY_STEPS.map(step => (
+                        <option key={step} value={step}>
+                          {t('swarm.v2.cron.everyHoursOption', { step })}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      className="swarm-v2-f-select"
+                      aria-label={t('swarm.v2.cron.hourMinuteLabel')}
+                      value={draft.hourMinute}
+                      disabled={busy}
+                      onChange={event => setDraft(prev => ({ ...prev, hourMinute: Number(event.target.value) }))}
+                    >
+                      {SCHEDULE_HOURLY_MINUTES.map(min => (
+                        <option key={min} value={min}>
+                          {t('swarm.v2.cron.atMinuteOption', { minute: String(min).padStart(2, '0') })}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                {draft.frequency === 'weekly' && (
+                  <div className="swarm-v2-cron-weekly">
+                    <div className="swarm-v2-weekday-row" role="group" aria-label={t('swarm.v2.cron.weekdaysLabel')}>
+                      {SCHEDULE_WEEKDAY_ORDER.map(day => (
+                        <button
+                          key={day}
+                          type="button"
+                          className="swarm-v2-day-chip"
+                          aria-pressed={draft.weekdays.includes(day)}
+                          disabled={busy}
+                          onClick={() => handleToggleWeekday(day)}
+                        >
+                          {t(`swarm.v2.cron.weekdayLabel.${day}`)}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="swarm-v2-cron-subrow">
+                      <input
+                        type="time"
+                        className="swarm-v2-f-input mono swarm-v2-cron-time"
+                        aria-label={t('swarm.v2.cron.timeLabel')}
+                        value={draft.time}
+                        disabled={busy}
+                        onChange={event => setDraft(prev => ({ ...prev, time: event.target.value }))}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {draft.frequency === 'once' && (
+                  <div className="swarm-v2-cron-weekly">
+                    <div className="swarm-v2-weekday-row">
+                      {SCHEDULE_ONCE_PRESET_MINUTES.map(mins => (
+                        <button
+                          key={mins}
+                          type="button"
+                          className="swarm-v2-day-chip"
+                          aria-pressed={draft.onceMinutes === mins}
+                          disabled={busy}
+                          onClick={() => handleOnceMinutesChange(String(mins))}
+                        >
+                          {mins >= 60
+                            ? t('swarm.v2.cron.onceHoursChip', { hours: mins / 60 })
+                            : t('swarm.v2.cron.onceMinutesChip', { minutes: mins })}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="swarm-v2-cron-subrow">
+                      <input
+                        type="number"
+                        min={1}
+                        className="swarm-v2-f-input swarm-v2-cron-once-input"
+                        value={onceMinutesText}
+                        aria-label={t('swarm.v2.cron.afterMinutesPlaceholder')}
+                        placeholder={t('swarm.v2.cron.afterMinutesPlaceholder')}
+                        disabled={busy}
+                        onChange={event => handleOnceMinutesChange(event.target.value)}
+                      />
+                      <span className="swarm-v2-cron-field-hint">{t('swarm.v2.cron.onceAutoDisableHint')}</span>
+                    </div>
+                  </div>
+                )}
+
+                {draft.frequency === 'custom' && (
+                  <div className="swarm-v2-cron-subrow">
+                    <input
+                      className="swarm-v2-f-input mono"
+                      value={draft.customCron}
+                      aria-label={t('swarm.v2.cron.schedulePlaceholder')}
+                      placeholder={t('swarm.v2.cron.schedulePlaceholder')}
+                      disabled={busy}
+                      onChange={event => setDraft(prev => ({ ...prev, customCron: event.target.value }))}
+                    />
+                  </div>
+                )}
+              </>
             )}
           </div>
 
@@ -611,10 +637,10 @@ export default function SwarmV2ScheduleTab({
           </div>
 
           {/* Live effective preview */}
-          <div className={`swarm-v2-cron-preview${compiled.valid ? '' : ' is-invalid'}`}>
+          <div className={`swarm-v2-cron-preview${isOneShotEdit || compiled.valid ? '' : ' is-invalid'}`}>
             <div className="swarm-v2-cron-preview-main">
               <strong>{t('swarm.v2.cron.previewLabel')}</strong>
-              <span>{humanPreview} · {deliveryPreview}</span>
+              <span>{previewHumanText} · {deliveryPreview}</span>
             </div>
             <div className="swarm-v2-cron-preview-rule">
               <code>{previewRuleText}</code>

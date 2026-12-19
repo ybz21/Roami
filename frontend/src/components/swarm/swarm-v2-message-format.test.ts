@@ -100,4 +100,19 @@ describe('swarm-v2-message-format newline normalization & markdown display', () 
     })
     expect(parsed.content).toBe('第一行\n第二行')
   })
+
+  it('does not treat same-line closed triple backticks as an unclosed fenced code block', () => {
+    const input = '```foo\\nbar```\\n下一行\\n再下一行'
+    expect(normalizeSwarmMessageBody(input)).toBe('```foo\\nbar```\n下一行\n再下一行')
+    expect(formatSwarmMarkdownForDisplay(input)).toBe('```foo\\nbar```  \n下一行  \n再下一行')
+  })
+
+  it('terminates unclosed inline backtick matching at paragraph breaks (\\n\\n) and preserves escaped \\\\r\\\\n', () => {
+    const input = '未闭合 `反引号\n\n第二段第一行\\n第二段第二行\n`后续`'
+    expect(normalizeSwarmMessageBody(input)).toBe('未闭合 `反引号\n\n第二段第一行\n第二段第二行\n`后续`')
+
+    expect(normalizeSwarmMessageBody('保留 \\\\r\\\\n 与 \\\\n\\n真正换行')).toBe(
+      '保留 \\\\r\\\\n 与 \\\\n\n真正换行',
+    )
+  })
 })

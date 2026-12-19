@@ -2148,4 +2148,73 @@ describe('SwarmV2Workspace regression & finalized UI suite', () => {
     expect(mdRow.textContent).not.toContain('\\n')
     expect(mdRow.querySelectorAll('br').length).toBeGreaterThanOrEqual(2)
   })
+
+  it('39. shows read-only schedule notice when editing a one-shot cron and saves other fields without schedule', async () => {
+    const snapshot = createFixtureSnapshot()
+    snapshot.crons = [
+      {
+        id: 'cron-once-1',
+        name: 'One-shot check',
+        targetMemberId: 'mem-main',
+        schedule: '',
+        timezone: 'Asia/Shanghai',
+        runAtMs: 1700001800000,
+        prompt: 'Check deployment once',
+        deliveryMode: 'direct',
+        enabled: true,
+        lastRunMs: 0,
+        nextRunMs: 1700001800000,
+        createdBy: 'human',
+        createdMs: 1700000005000,
+      },
+    ]
+
+    mocks.api.mockImplementation(async (method: string, path: string, body?: Record<string, unknown>) => {
+      if (method === 'GET' && path === '/v2/swarms/sw-a7k9m2p4') return { data: snapshot }
+      if (method === 'PATCH' && path === '/v2/swarms/sw-a7k9m2p4/crons/cron-once-1') {
+        return {
+          data: {
+            ...(snapshot.crons as Record<string, unknown>[])[0],
+            ...body,
+          },
+        }
+      }
+      return { data: {} }
+    })
+
+    render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
+    await screen.findByText('Roami Promo')
+
+    fireEvent.click(screen.getByRole('tab', { name: /swarm\.v2\.tab\.schedule/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.cron.edit: One-shot check' }))
+
+    // Read-only notice is shown and editable delay/frequency controls are hidden
+    expect(screen.getByText('swarm.v2.cron.oneShotEditReadonlyHint')).toBeTruthy()
+    expect(screen.getByText('swarm.v2.cron.oneShotScheduledAt')).toBeTruthy()
+    expect(screen.queryByLabelText('swarm.v2.cron.afterMinutesPlaceholder')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'swarm.v2.cron.freq.once' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'swarm.v2.cron.freq.daily' })).toBeNull()
+
+    // Edit recipient, name, deliveryMode, and prompt
+    fireEvent.change(screen.getByLabelText('swarm.v2.cron.target'), { target: { value: 'mem-x' } })
+    fireEvent.change(screen.getByLabelText('swarm.v2.cron.namePlaceholder'), {
+      target: { value: 'Updated one-shot' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /swarm\.v2\.cron\.deliveryGroupTitle/ }))
+    fireEvent.change(screen.getByLabelText('swarm.v2.cron.promptPlaceholder'), {
+      target: { value: 'Updated one-shot prompt' },
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.cron.saveEdit' }))
+
+    await waitFor(() => {
+      expect(mocks.api).toHaveBeenCalledWith('PATCH', '/v2/swarms/sw-a7k9m2p4/crons/cron-once-1', {
+        name: 'Updated one-shot',
+        targetMemberId: 'mem-x',
+        deliveryMode: 'group',
+        prompt: 'Updated one-shot prompt',
+      })
+      expect(screen.getByText('Updated one-shot')).toBeTruthy()
+    })
+  })
 })

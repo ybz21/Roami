@@ -13,8 +13,22 @@ export type ParsedSwarmV2Reply = {
 
 const QUOTE_HEADER_RE = /^>\s*@([^\s(#]+)\s*(?:\(#(\d+)\))?:\s*(.+?)(?:\r?\n\r?\n|\r?\n)([\s\S]*)$/
 
-// Matches Windows drive paths (e.g. C:\new or C:\Users\notes.txt), escaped \\n, or literal \r\n / \n.
-const LITERAL_NEWLINE_TOKEN_RE = /(?<![A-Za-z0-9_])[A-Za-z]:\\[^\s\\]+(?:\\(?![rn](?:[\s\u4e00-\u9fff]|$))[^\s\\]+)*|\\\\(?:r\\n|n)|\\r\\n|\\n/g
+// Matches Windows drive paths (e.g. C:\new or C:\Users\notes.txt), escaped \\r\\n / \\n, or literal \r\n / \n.
+const LITERAL_NEWLINE_TOKEN_RE =
+  /(?<![A-Za-z0-9_])[A-Za-z]:\\[^\s\\]+(?:\\(?![rn](?:[\s\u4e00-\u9fff]|$))[^\s\\]+)*|\\\\r\\\\n|\\\\n|\\r\\n|\\n/g
+
+function parseFenceOpening(trimmedLine: string): { char: string; len: number } | null {
+  const match = /^(`{3,}|~{3,})(.*)$/.exec(trimmedLine)
+  if (!match) return null
+  const fence = match[1]
+  const fenceChar = fence[0]
+  const rest = match[2]
+  // CommonMark: backtick fence info strings cannot contain backticks (so ```foo``` is inline code).
+  // Likewise treat single-line closed tilde spans (~~~foo~~~) as non-fenced.
+  if (fenceChar === '`' && rest.includes('`')) return null
+  if (fenceChar === '~' && rest.includes(fence)) return null
+  return { char: fenceChar, len: fence.length }
+}
 
 function replaceLiteralNewlinesInPlain(segment: string): string {
   if (!segment.includes('\\')) return segment
@@ -49,16 +63,11 @@ export function normalizeSwarmMessageBody(raw: string): string {
     // Check for fenced code block at start of line: ``` or ~~~
     const atLineStart = i === 0 || unified[i - 1] === '\n'
     if (atLineStart) {
-      let ws = i
-      while (ws < len && (unified[ws] === ' ' || unified[ws] === '\t')) ws++
-      const fenceChar = unified[ws]
-      if ((fenceChar === '`' || fenceChar === '~') && ws + 2 < len && unified[ws + 1] === fenceChar && unified[ws + 2] === fenceChar) {
-        let fenceLen = 3
-        while (ws + fenceLen < len && unified[ws + fenceLen] === fenceChar) fenceLen++
-        // Find end of opening fence line
-        let lineEnd = unified.indexOf('\n', ws + fenceLen)
+      let lineEnd = unified.indexOf('\n', i)
+      const openLine = lineEnd === -1 ? unified.slice(i) : unified.slice(i, lineEnd)
+      const fence = parseFenceOpening(openLine.trim())
+      if (fence) {
         if (lineEnd === -1) {
-          // Single-line fence without closing; keep as-is
           flushPlain(i)
           out.push(unified.slice(i))
           plainStart = len
@@ -73,9 +82,9 @@ export function normalizeSwarmMessageBody(raw: string): string {
           const line = unified.slice(scan, nextNl)
           const trimmed = line.trim()
           if (
-            trimmed.length >= fenceLen
-            && trimmed[0] === fenceChar
-            && trimmed.split('').every(ch => ch === fenceChar)
+            trimmed.length >= fence.len
+            && trimmed[0] === fence.char
+            && trimmed.split('').every(ch => ch === fence.char)
           ) {
             blockEnd = nextNl < len ? nextNl + 1 : len
             break
@@ -90,16 +99,18 @@ export function normalizeSwarmMessageBody(raw: string): string {
       }
     }
 
-    // Check for inline code span (`...` or ``...``)
+    // Check for inline code span (`...` or ``...``); terminate matching at paragraph break (\n\n)
     if (unified[i] === '`') {
       let tickLen = 1
       while (i + tickLen < len && unified[i + tickLen] === '`') tickLen++
       const closingNeedle = '`'.repeat(tickLen)
+      const paraBreak = unified.indexOf('\n\n', i + tickLen)
+      const searchLimit = paraBreak === -1 ? len : paraBreak
       let searchFrom = i + tickLen
       let closeIdx = -1
-      while (searchFrom < len) {
+      while (searchFrom < searchLimit) {
         const idx = unified.indexOf(closingNeedle, searchFrom)
-        if (idx === -1) break
+        if (idx === -1 || idx + tickLen > searchLimit) break
         const beforeOk = idx === i + tickLen || unified[idx - 1] !== '`'
         const afterOk = idx + tickLen >= len || unified[idx + tickLen] !== '`'
         if (beforeOk && afterOk) {
@@ -130,7 +141,7 @@ export function normalizeSwarmMessageBody(raw: string): string {
 function isMarkdownStructuralLine(line: string): boolean {
   const trimmed = line.trim()
   if (!trimmed) return true
-  if (/^(?:`{3,}|~{3,})/.test(trimmed)) return true
+  if (parseFenceOpening(trimmed)) return true
   if (/^#{1,6}\s/.test(trimmed)) return true
   if (/^>/.test(trimmed)) return true
   if (/^(?:[-*+]|\d+\.)\s/.test(trimmed)) return true
@@ -170,9 +181,9 @@ export function formatSwarmMarkdownForDisplay(raw: string): string {
       continue
     }
 
-    const fenceMatch = /^(`{3,}|~{3,})/.exec(trimmed)
-    if (fenceMatch) {
-      activeFence = { char: fenceMatch[1][0], len: fenceMatch[1].length }
+    const fence = parseFenceOpening(trimmed)
+    if (fence) {
+      activeFence = fence
       result.push(line)
       continue
     }
