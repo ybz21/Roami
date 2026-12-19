@@ -1,0 +1,1792 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark" data-pointer="fine">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Swarm 0→1 构建 & 聊天调整统一方案（方案 B · 桌面端原型）</title>
+  <style>
+    :root {
+      --bg-base: #0d1117;
+      --bg-container: #161b22;
+      --bg-elevated: #1b222b;
+      --bg-term: #0b0f14;
+      --border: #30363d;
+      --border-subtle: #21262d;
+      --text-bright: #e6edf3;
+      --text-dim: #8b949e;
+      --text-dimmer: #6e7681;
+      --sel-bg: rgba(255, 255, 255, 0.065);
+      --list-hover: rgba(255, 255, 255, 0.025);
+      --accent: #58a6ff;
+      --accent-solid: #1f6feb;
+      --on-accent: #ffffff;
+      --accent-soft: rgba(88, 166, 255, 0.14);
+      --accent-border: rgba(88, 166, 255, 0.35);
+      --ok: #3fb950;
+      --ok-solid: #238636;
+      --ok-soft: rgba(63, 185, 80, 0.14);
+      --ok-border: rgba(63, 185, 80, 0.35);
+      --warn: #d29922;
+      --warn-soft: rgba(210, 153, 34, 0.14);
+      --warn-border: rgba(210, 153, 34, 0.35);
+      --danger: #f85149;
+
+      --fs-micro: 11px;
+      --fs-meta: 12px;
+      --fs-sm: 13px;
+      --fs-body: 14px;
+      --fs-lg: 16px;
+      --fs-title: 22px;
+
+      --r-xs: 6px;
+      --r-sm: 10px;
+      --r-card: 14px;
+      --r-pill: 999px;
+
+      --sp-1: 4px;
+      --sp-2: 8px;
+      --sp-3: 12px;
+      --sp-4: 16px;
+      --sp-5: 24px;
+
+      --ctl-h: 32px;
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    html[data-theme="light"] {
+      --bg-base: #f6f8fa;
+      --bg-container: #ffffff;
+      --bg-elevated: #ffffff;
+      --bg-term: #0d1117;
+      --border: #d0d7de;
+      --border-subtle: #e6e9ec;
+      --text-bright: #1f2328;
+      --text-dim: #57606a;
+      --text-dimmer: #8c959f;
+      --sel-bg: rgba(27, 31, 36, 0.055);
+      --list-hover: rgba(27, 31, 36, 0.04);
+      --accent: #0969da;
+      --accent-solid: #0969da;
+      --on-accent: #ffffff;
+      --accent-soft: rgba(9, 105, 218, 0.1);
+      --accent-border: rgba(9, 105, 218, 0.3);
+      --ok: #1a7f37;
+      --ok-solid: #1a7f37;
+      --ok-soft: rgba(26, 127, 55, 0.1);
+      --ok-border: rgba(26, 127, 55, 0.3);
+      --warn: #9a6700;
+      --warn-soft: rgba(154, 103, 0, 0.1);
+      --warn-border: rgba(154, 103, 0, 0.3);
+      --danger: #cf222e;
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg-base);
+      color: var(--text-bright);
+      font-family: var(--font-sans);
+      font-size: var(--fs-body);
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    button, input, select, textarea { font: inherit; color: inherit; }
+
+    button {
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: var(--bg-container);
+      color: var(--text-bright);
+      border-radius: var(--r-xs);
+      height: var(--ctl-h);
+      padding: 0 var(--sp-3);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: var(--sp-2);
+      font-size: var(--fs-sm);
+      white-space: nowrap;
+      transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+    }
+    button:hover { background: var(--sel-bg); border-color: var(--text-dimmer); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button.primary {
+      background: var(--accent-solid);
+      border-color: var(--accent-solid);
+      color: var(--on-accent);
+      font-weight: 500;
+    }
+    button.primary:hover { filter: brightness(1.08); background: var(--accent-solid); border-color: var(--accent-solid); }
+    button.ghost { border-color: transparent; background: transparent; color: var(--text-dim); }
+    button.ghost:hover { background: var(--sel-bg); color: var(--text-bright); border-color: transparent; }
+    button.ok-btn { background: var(--ok-solid); border-color: var(--ok-solid); color: var(--on-accent); font-weight: 500; }
+    button.ok-btn:hover { filter: brightness(1.08); }
+    button.icon-only { width: var(--ctl-h); padding: 0; }
+    button svg { width: 16px; height: 16px; flex-shrink: 0; }
+
+    /* Prototype bar */
+    .proto-bar {
+      height: 44px;
+      padding: 0 var(--sp-4);
+      border-bottom: 1px solid var(--border-subtle);
+      background: var(--bg-elevated);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--sp-3);
+      flex-shrink: 0;
+    }
+    .proto-left, .proto-right { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
+    .proto-badge {
+      font-size: var(--fs-micro);
+      font-weight: 600;
+      padding: 2px var(--sp-2);
+      border-radius: var(--r-pill);
+      background: var(--accent-soft);
+      color: var(--accent);
+      border: 1px solid var(--accent-border);
+    }
+    .seg {
+      display: inline-flex;
+      background: var(--bg-base);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--r-xs);
+      padding: 2px;
+      gap: 2px;
+    }
+    .seg button {
+      border: 0;
+      background: transparent;
+      height: 26px;
+      padding: 0 var(--sp-3);
+      font-size: var(--fs-meta);
+      color: var(--text-dim);
+      border-radius: 4px;
+    }
+    .seg button.active {
+      background: var(--sel-bg);
+      color: var(--text-bright);
+      font-weight: 600;
+    }
+
+    .app-shell {
+      height: calc(100vh - 44px);
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-base);
+      overflow: hidden;
+    }
+
+    /* Page header */
+    .page-head {
+      height: 52px;
+      padding: 0 var(--sp-4);
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--sp-3);
+      flex-shrink: 0;
+    }
+    .page-identity { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
+    .page-identity h1 {
+      margin: 0;
+      font-size: var(--fs-lg);
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .head-meta {
+      font-size: var(--fs-meta);
+      color: var(--text-dim);
+      padding: 2px var(--sp-2);
+      border-radius: var(--r-pill);
+      background: var(--sel-bg);
+      white-space: nowrap;
+    }
+    .head-meta.okr {
+      background: var(--accent-soft);
+      color: var(--accent);
+      border: 1px solid var(--accent-border);
+    }
+    .head-actions { display: flex; align-items: center; gap: var(--sp-2); flex-shrink: 0; }
+
+    /* 0->1 Launchpad */
+    .empty-launch {
+      flex: 1;
+      min-height: 0;
+      overflow: auto;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: var(--sp-5) var(--sp-4);
+    }
+    .launch-box {
+      width: 100%;
+      max-width: 740px;
+      display: flex;
+      flex-direction: column;
+      gap: var(--sp-4);
+    }
+    .launch-title { margin: 0; font-size: var(--fs-title); font-weight: 600; letter-spacing: -0.01em; }
+    .launch-sub { margin: var(--sp-1) 0 0; font-size: var(--fs-sm); color: var(--text-dim); }
+
+    .config-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: var(--sp-3);
+    }
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-width: 0;
+    }
+    .field label {
+      font-size: var(--fs-meta);
+      color: var(--text-dim);
+      font-weight: 500;
+    }
+    .field select, .field input[type="text"] {
+      width: 100%;
+      height: 36px;
+      padding: 0 var(--sp-3);
+      border-radius: var(--r-xs);
+      border: 1px solid var(--border);
+      background: var(--bg-container);
+      font-size: var(--fs-sm);
+      color: var(--text-bright);
+      outline: none;
+    }
+    .field select:focus, .field input[type="text"]:focus { border-color: var(--accent); }
+
+    .composer-card {
+      background: var(--bg-container);
+      border: 1px solid var(--border);
+      border-radius: var(--r-card);
+      padding: var(--sp-4);
+      display: flex;
+      flex-direction: column;
+      gap: var(--sp-3);
+    }
+    .composer-card textarea {
+      width: 100%;
+      min-height: 92px;
+      resize: vertical;
+      border: 0;
+      outline: none;
+      background: transparent;
+      font-size: var(--fs-body);
+      line-height: 1.6;
+    }
+    .composer-card textarea::placeholder { color: var(--text-dimmer); }
+    .launch-controls {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: var(--sp-3);
+      padding-top: var(--sp-3);
+      border-top: 1px solid var(--border-subtle);
+    }
+    .ctl-group { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-3); }
+    .toggle-check {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--sp-2);
+      font-size: var(--fs-sm);
+      color: var(--text-dim);
+      cursor: pointer;
+      user-select: none;
+    }
+    .toggle-check input { width: 15px; height: 15px; accent-color: var(--accent); cursor: pointer; }
+    .toggle-check strong { color: var(--text-bright); font-weight: 500; }
+
+    .preset-row { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; }
+    .ctl-label { font-size: var(--fs-meta); color: var(--text-dim); }
+    .chip {
+      height: 28px;
+      padding: 0 var(--sp-3);
+      border-radius: var(--r-pill);
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-container);
+      color: var(--text-dim);
+      font-size: var(--fs-meta);
+    }
+    .chip:hover { color: var(--text-bright); border-color: var(--border); }
+
+    .rhythm-compare {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: var(--sp-3);
+    }
+    .rhythm-opt {
+      text-align: left;
+      height: auto;
+      padding: var(--sp-3);
+      border-radius: var(--r-sm);
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-container);
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: var(--sp-1);
+      white-space: normal;
+    }
+    .rhythm-opt.active { border-color: var(--accent-border); background: var(--accent-soft); }
+    .rhythm-opt strong { font-size: var(--fs-sm); color: var(--text-bright); display: flex; align-items: center; gap: var(--sp-2); }
+    .rhythm-opt small { font-size: var(--fs-meta); color: var(--text-dim); line-height: 1.45; }
+    .tag-mini {
+      font-size: var(--fs-micro);
+      padding: 1px 6px;
+      border-radius: var(--r-pill);
+      background: var(--ok-soft);
+      color: var(--ok);
+      border: 1px solid var(--ok-border);
+      font-weight: 500;
+    }
+
+    /* Split builder workspace */
+    .builder-body {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: minmax(0, 56fr) minmax(0, 44fr);
+      overflow: hidden;
+    }
+    .builder-body.no-preview { grid-template-columns: minmax(0, 1fr); }
+
+    /* Left pane: Main Direct Chat */
+    .chat-pane {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      min-width: 0;
+      background: var(--bg-base);
+    }
+    .chat-subhead {
+      height: 44px;
+      padding: 0 var(--sp-4);
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--sp-3);
+      flex-shrink: 0;
+    }
+    .main-ident { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
+    .avatar {
+      width: 26px;
+      height: 26px;
+      border-radius: var(--r-xs);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: var(--fs-meta);
+      font-weight: 700;
+      flex-shrink: 0;
+      background: var(--accent-soft);
+      color: var(--accent);
+      border: 1px solid var(--accent-border);
+    }
+    .avatar.data { background: var(--ok-soft); color: var(--ok); border-color: var(--ok-border); }
+    .avatar.x { background: rgba(163, 113, 247, 0.14); color: #a371f7; border-color: rgba(163, 113, 247, 0.35); }
+    .avatar.bili { background: var(--warn-soft); color: var(--warn); border-color: var(--warn-border); }
+    .avatar.xhs { background: rgba(248, 81, 73, 0.14); color: var(--danger); border-color: rgba(248, 81, 73, 0.35); }
+    .main-ident strong { font-size: var(--fs-sm); }
+    .main-ident .dim { font-size: var(--fs-meta); color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); display: inline-block; flex-shrink: 0; }
+    .status-dot.busy { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+
+    .chat-scroll {
+      flex: 1;
+      min-height: 0;
+      overflow: auto;
+      padding: var(--sp-4);
+      display: flex;
+      flex-direction: column;
+      gap: var(--sp-4);
+    }
+    .msg { display: flex; flex-direction: column; gap: var(--sp-2); max-width: 92%; }
+    .msg.user { align-self: flex-end; align-items: flex-end; }
+    .msg.agent { align-self: flex-start; align-items: flex-start; width: 100%; max-width: 100%; }
+    .msg-head { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-meta); color: var(--text-dim); }
+    .msg.user .bubble {
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      padding: var(--sp-3) var(--sp-4);
+      border-radius: var(--r-card);
+      white-space: pre-wrap;
+    }
+    .msg.agent .bubble { width: 100%; }
+    .msg.agent .bubble p { margin: 0 0 var(--sp-2); }
+    .msg.agent .bubble p:last-child { margin-bottom: 0; }
+
+    .blueprint-card {
+      margin-top: var(--sp-2);
+      background: var(--bg-container);
+      border: 1px solid var(--border);
+      border-radius: var(--r-card);
+      overflow: hidden;
+    }
+    .bp-section { padding: var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--border-subtle); }
+    .bp-section:last-child { border-bottom: 0; }
+    .bp-label { font-size: var(--fs-micro); letter-spacing: 0.03em; color: var(--text-dim); margin-bottom: var(--sp-1); font-weight: 600; }
+    .bp-list { margin: 0; padding-left: 18px; font-size: var(--fs-sm); }
+    .bp-list li { margin-bottom: 3px; }
+    .bp-roles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-2); margin-top: var(--sp-2); }
+    .bp-role {
+      padding: var(--sp-2) var(--sp-3);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--r-xs);
+      background: var(--bg-base);
+      font-size: var(--fs-meta);
+    }
+    .bp-role b { display: block; font-size: var(--fs-sm); margin-bottom: 2px; }
+    .bp-role span { color: var(--text-dim); }
+    .bp-actions { padding: var(--sp-3) var(--sp-4); background: var(--bg-elevated); display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2); }
+
+    details.tool-pill {
+      margin-top: var(--sp-2);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--r-xs);
+      background: var(--bg-container);
+      font-size: var(--fs-meta);
+    }
+    details.tool-pill summary {
+      list-style: none;
+      padding: 6px var(--sp-3);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--sp-2);
+      color: var(--text-dim);
+    }
+    details.tool-pill summary::-webkit-details-marker { display: none; }
+    .tool-summary-left { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
+    .tool-ok { color: var(--ok); font-weight: 600; font-size: var(--fs-micro); }
+    details.tool-pill pre {
+      margin: 0;
+      padding: var(--sp-2) var(--sp-3);
+      border-top: 1px solid var(--border-subtle);
+      font-family: var(--font-mono);
+      font-size: var(--fs-meta);
+      color: var(--text-dim);
+      overflow-x: auto;
+      background: var(--bg-term);
+    }
+
+    .term-canvas {
+      flex: 1;
+      min-height: 0;
+      overflow: auto;
+      background: var(--bg-term);
+      color: #c9d1d9;
+      font-family: var(--font-mono);
+      font-size: var(--fs-meta);
+      padding: var(--sp-4);
+      line-height: 1.65;
+    }
+    .term-line { white-space: pre-wrap; }
+    .term-accent { color: #58a6ff; }
+    .term-ok { color: #3fb950; }
+    .term-dim { color: #8b949e; }
+    .term-cursor {
+      display: inline-block;
+      width: 7px;
+      height: 14px;
+      background: #e6edf3;
+      vertical-align: middle;
+      margin-left: 2px;
+      animation: blink 1.1s steps(1) infinite;
+    }
+    @keyframes blink { 50% { opacity: 0; } }
+
+    .chat-composer {
+      border-top: 1px solid var(--border-subtle);
+      padding: var(--sp-3) var(--sp-4);
+      display: flex;
+      flex-direction: column;
+      gap: var(--sp-2);
+      background: var(--bg-base);
+      flex-shrink: 0;
+    }
+    .quick-chips { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+    .composer-row {
+      display: flex;
+      align-items: flex-end;
+      gap: var(--sp-2);
+      background: var(--bg-container);
+      border: 1px solid var(--border);
+      border-radius: var(--r-sm);
+      padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-3);
+    }
+    .composer-row textarea {
+      flex: 1;
+      border: 0;
+      outline: none;
+      background: transparent;
+      resize: none;
+      min-height: 24px;
+      max-height: 96px;
+      font-size: var(--fs-body);
+      line-height: 1.45;
+      padding: 4px 0;
+    }
+
+    /* Right pane: Live Preview */
+    .preview-pane {
+      border-left: 1px solid var(--border-subtle);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      min-width: 0;
+      background: var(--bg-base);
+    }
+    .progress-strip {
+      padding: var(--sp-2) var(--sp-4);
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      gap: var(--sp-1);
+      overflow-x: auto;
+      flex-shrink: 0;
+    }
+    .step-pill {
+      height: 26px;
+      padding: 0 var(--sp-2);
+      border-radius: var(--r-pill);
+      border: 1px solid var(--border-subtle);
+      background: transparent;
+      font-size: var(--fs-micro);
+      color: var(--text-dim);
+      flex-shrink: 0;
+    }
+    .step-pill.done { border-color: var(--ok-border); background: var(--ok-soft); color: var(--ok); }
+    .step-pill.active { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+    .step-sep { width: 12px; height: 1px; background: var(--border-subtle); flex-shrink: 0; }
+
+    .tabs-bar {
+      height: 44px;
+      padding: 0 var(--sp-4);
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: stretch;
+      justify-content: space-between;
+      gap: var(--sp-2);
+      flex-shrink: 0;
+    }
+    .tabs-list { display: flex; align-items: stretch; gap: var(--sp-4); overflow-x: auto; }
+    .tab-btn {
+      height: 100%;
+      border: 0;
+      border-bottom: 2px solid transparent;
+      border-radius: 0;
+      background: transparent;
+      padding: 0 2px;
+      font-size: var(--fs-sm);
+      color: var(--text-dim);
+    }
+    .tab-btn:hover { background: transparent; color: var(--text-bright); }
+    .tab-btn.active { color: var(--text-bright); font-weight: 600; border-bottom-color: var(--accent); }
+    .tab-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
+    .rev-tag { align-self: center; font-size: var(--fs-micro); color: var(--text-dim); font-family: var(--font-mono); }
+
+    .preview-scroll {
+      flex: 1;
+      min-height: 0;
+      overflow: auto;
+      padding: var(--sp-4);
+      display: flex;
+      flex-direction: column;
+      gap: var(--sp-4);
+    }
+
+    .empty-hint {
+      padding: var(--sp-5) var(--sp-4);
+      border: 1px dashed var(--border);
+      border-radius: var(--r-sm);
+      color: var(--text-dim);
+      font-size: var(--fs-sm);
+      text-align: center;
+    }
+    .section-title {
+      font-size: var(--fs-meta);
+      font-weight: 600;
+      color: var(--text-dim);
+      margin: 0 0 var(--sp-2);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .okr-obj-card {
+      padding: var(--sp-4);
+      border-radius: var(--r-card);
+      border: 1px solid var(--border);
+      background: var(--bg-container);
+    }
+    .okr-obj-card h3 { margin: 0 0 var(--sp-2); font-size: var(--fs-lg); font-weight: 600; }
+    .okr-period { font-size: var(--fs-meta); color: var(--text-dim); margin-bottom: var(--sp-3); }
+    .kr-item { padding: var(--sp-3) 0; border-top: 1px solid var(--border-subtle); display: flex; flex-direction: column; gap: var(--sp-1); }
+    .kr-row { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-2); font-size: var(--fs-sm); }
+    .kr-bar { height: 5px; border-radius: var(--r-pill); background: var(--border-subtle); overflow: hidden; }
+    .kr-bar > i { display: block; height: 100%; background: var(--accent); border-radius: var(--r-pill); }
+
+    .kpi-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-3); }
+    .kpi-card {
+      padding: var(--sp-3);
+      border: 1px solid var(--border);
+      border-radius: var(--r-sm);
+      background: var(--bg-container);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .kpi-card.highlight { border-color: var(--ok-border); background: var(--ok-soft); }
+    .kpi-name { font-size: var(--fs-meta); color: var(--text-dim); }
+    .kpi-val { font-size: 20px; font-weight: 600; letter-spacing: -0.02em; }
+    .kpi-sub { font-size: var(--fs-micro); color: var(--text-dimmer); }
+    .chart-box { padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--bg-container); }
+    .spark { width: 100%; height: 92px; display: block; }
+
+    .member-list { display: flex; flex-direction: column; border-top: 1px solid var(--border-subtle); }
+    .member-row { padding: var(--sp-3) 0; border-bottom: 1px solid var(--border-subtle); display: flex; align-items: flex-start; gap: var(--sp-3); }
+    .member-row.fresh { background: var(--ok-soft); margin: 0 calc(-1 * var(--sp-3)); padding: var(--sp-3); border-radius: var(--r-xs); }
+    .member-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+    .member-top { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); }
+    .member-name { display: flex; align-items: center; gap: var(--sp-2); font-weight: 600; font-size: var(--fs-sm); }
+    .exec-pill {
+      font-size: var(--fs-micro);
+      padding: 1px 7px;
+      border-radius: var(--r-pill);
+      border: 1px solid var(--border);
+      color: var(--text-dim);
+      font-family: var(--font-mono);
+    }
+    .member-mission {
+      font-size: var(--fs-meta);
+      color: var(--text-dim);
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .member-foot { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-micro); color: var(--text-dimmer); }
+    .link-btn { border: 0; background: transparent; padding: 0; height: auto; font-size: var(--fs-micro); color: var(--accent); }
+    .link-btn:hover { text-decoration: underline; background: transparent; }
+
+    .cron-row {
+      padding: var(--sp-2) var(--sp-3);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--r-xs);
+      background: var(--bg-container);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .cron-top { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); font-size: var(--fs-sm); font-weight: 500; }
+    .cron-prompt { font-size: var(--fs-meta); color: var(--text-dim); }
+
+    .file-tree { display: flex; flex-direction: column; gap: 2px; border-bottom: 1px solid var(--border-subtle); padding-bottom: var(--sp-3); }
+    .file-item {
+      justify-content: flex-start;
+      border: 0;
+      background: transparent;
+      height: 30px;
+      padding: 0 var(--sp-2);
+      font-family: var(--font-mono);
+      font-size: var(--fs-meta);
+      color: var(--text-dim);
+    }
+    .file-item.active { background: var(--sel-bg); color: var(--text-bright); font-weight: 600; }
+    .file-viewer {
+      margin: 0;
+      padding: var(--sp-3);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--r-sm);
+      background: var(--bg-container);
+      font-family: var(--font-mono);
+      font-size: var(--fs-meta);
+      line-height: 1.6;
+      white-space: pre-wrap;
+    }
+
+    .done-bar {
+      padding: var(--sp-3) var(--sp-4);
+      border-top: 1px solid var(--ok-border);
+      background: var(--ok-soft);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--sp-3);
+      flex-shrink: 0;
+    }
+    .done-bar span { font-size: var(--fs-sm); display: flex; align-items: center; gap: var(--sp-2); }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <!-- Prototype scenario bar (Desktop only) -->
+  <div class="proto-bar">
+    <div class="proto-left">
+      <span class="proto-badge">方案 B 原型 · 桌面端</span>
+      <div class="seg" role="tablist" aria-label="演示场景">
+        <button type="button" id="sc-plain" class="active">场景 1 · 新建普通 Swarm (无 OKR)</button>
+        <button type="button" id="sc-okr">场景 2 · 新建 OKR Swarm (含目标看板)</button>
+        <button type="button" id="sc-edit">场景 3 · 已有团队「聊天调整」(1→N)</button>
+      </div>
+    </div>
+    <div class="proto-right">
+      <button type="button" id="theme-btn" class="ghost">浅色 / 深色</button>
+    </div>
+  </div>
+
+  <div class="app-shell">
+    <header class="page-head">
+      <div class="page-identity">
+        <button type="button" class="ghost icon-only" id="back-btn" aria-label="返回">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+        </button>
+        <h1 id="page-title">新建 Swarm 团队</h1>
+        <span class="head-meta" id="page-badge">普通 Swarm</span>
+      </div>
+      <div class="head-actions" id="head-actions"></div>
+    </header>
+
+    <!-- View A: Unified 0->1 Launchpad (works for BOTH standalone Swarm and OKR Swarm) -->
+    <section class="empty-launch" id="view-launch">
+      <div class="launch-box">
+        <div>
+          <h2 class="launch-title" id="launch-heading">一句话新建 Swarm 团队</h2>
+          <p class="launch-sub" id="launch-sub">选好 Main 主智能体与模型，说一句目标即可秒建 Main；由 Main 按 <code>swarm</code> 技能一步步招成员、建手册、派任务与排定时。</p>
+        </div>
+
+        <!-- Step 0: Executor + Model + Workspace Dir -->
+        <div class="config-grid">
+          <div class="field">
+            <label for="launch-exec">Main 执行器</label>
+            <select id="launch-exec">
+              <option value="agy">Antigravity (AGY)</option>
+              <option value="claude">Claude Code</option>
+              <option value="codex">Codex</option>
+              <option value="mcode">MiniMax Code</option>
+              <option value="opencode">OpenCode</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="launch-model">Main 模型</label>
+            <select id="launch-model"></select>
+          </div>
+          <div class="field">
+            <label for="launch-dir">工作目录 / 项目</label>
+            <input type="text" id="launch-dir" value="~/codes/payment-refactor" />
+          </div>
+        </div>
+
+        <!-- Rhythm toggle -->
+        <div class="rhythm-compare" role="radiogroup" aria-label="构建节奏">
+          <button type="button" class="rhythm-opt active" id="rhythm-confirm">
+            <strong>先出一页蓝图确认，再落地 <span class="tag-mini">推荐</span></strong>
+            <small>Main 先回一页简版方案（角色分工 / 执行器与模型 / 任务与定时），确认或微调一句后再跑 CLI，避免误招成员。</small>
+          </button>
+          <button type="button" class="rhythm-opt" id="rhythm-direct">
+            <strong>按默认值直接搭完，边看边改</strong>
+            <small>跳过确认一轮：Main 直接按默认配置全部建好，右侧实时铺开，不满意再一句一句改。</small>
+          </button>
+        </div>
+
+        <!-- Composer -->
+        <div class="composer-card">
+          <textarea id="launch-input" placeholder="用一句话说明你想建一个什么样的团队…"></textarea>
+          <div class="launch-controls">
+            <div class="ctl-group">
+              <label class="toggle-check">
+                <input type="checkbox" id="with-okr-toggle" />
+                <span>同时启用 <strong>OKR 目标与数据看板</strong></span>
+              </label>
+            </div>
+            <div class="ctl-group">
+              <button type="button" class="ghost" id="manual-btn">手动新建空团队</button>
+              <button type="button" class="primary" id="start-build-btn">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg>
+                <span>创建 Main 并开始搭建</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="preset-row" id="preset-row"></div>
+      </div>
+    </section>
+
+    <!-- View B: Unified Split Builder Workspace -->
+    <section class="builder-body hidden" id="view-builder">
+      <!-- Left: Swarm Main Direct Chat -->
+      <div class="chat-pane">
+        <div class="chat-subhead">
+          <div class="main-ident">
+            <span class="avatar">M</span>
+            <strong>Main</strong>
+            <span class="status-dot" id="chat-status-dot"></span>
+            <span class="dim" id="chat-main-meta"></span>
+          </div>
+          <div class="seg" aria-label="视图模式">
+            <button type="button" id="mode-rendered" class="active">渲染</button>
+            <button type="button" id="mode-terminal">终端</button>
+          </div>
+        </div>
+
+        <div class="chat-scroll" id="chat-scroll"></div>
+        <div class="term-canvas hidden" id="term-canvas"></div>
+
+        <div class="done-bar hidden" id="done-bar">
+          <span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="var(--ok)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:16px;height:16px"><path d="M20 6L9 17l-5-5"/></svg>
+            <span id="done-text"></span>
+          </span>
+          <button type="button" class="ok-btn" id="enter-team-btn">进入团队工作台</button>
+        </div>
+
+        <!-- Hidden automatically in Terminal mode -->
+        <div class="chat-composer" id="chat-composer">
+          <div class="quick-chips" id="quick-chips"></div>
+          <div class="composer-row">
+            <textarea id="chat-input" rows="1" placeholder="告诉 Main 要调整的成员、模型、主线、任务或定时…"></textarea>
+            <button type="button" class="primary" id="chat-send-btn">发送</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right: Live Preview (2 Tabs for plain Swarm, 4 Tabs for OKR Swarm) -->
+      <aside class="preview-pane" id="pane-preview">
+        <div class="progress-strip" id="progress-strip"></div>
+        <div class="tabs-bar">
+          <div class="tabs-list" id="tabs-list" role="tablist"></div>
+          <span class="rev-tag" id="rev-tag"></span>
+        </div>
+        <div class="preview-scroll" id="preview-scroll"></div>
+      </aside>
+    </section>
+  </div>
+
+  <script>
+    const EXECUTOR_MODELS = {
+      agy: [
+        { id: 'default', label: '节点默认 (Gemini Pro High)' },
+        { id: 'gemini-3-pro', label: 'Gemini 3 Pro (High)' },
+        { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro' },
+        { id: 'claude-sonnet', label: 'Claude Sonnet (via AGY)' }
+      ],
+      claude: [
+        { id: 'default', label: '节点默认 (Claude Sonnet 4.6)' },
+        { id: 'claude-opus-4-6', label: 'Claude Opus 4.6' },
+        { id: 'claude-sonnet-4-6', label: 'Claude Sonnet 4.6' },
+        { id: 'claude-haiku-4-5', label: 'Claude Haiku 4.5' }
+      ],
+      codex: [
+        { id: 'default', label: '节点默认 (GPT-5.4)' },
+        { id: 'gpt-5.4', label: 'GPT-5.4' },
+        { id: 'gpt-5.3-codex', label: 'GPT-5.3 Codex' },
+        { id: 'o4-mini', label: 'o4-mini' }
+      ],
+      mcode: [
+        { id: 'default', label: '节点默认 (MiniMax-M2.7)' },
+        { id: 'MiniMax-M2.7', label: 'MiniMax-M2.7' },
+        { id: 'MiniMax-M2.5', label: 'MiniMax-M2.5' }
+      ],
+      opencode: [
+        { id: 'default', label: '节点默认 (网关首选)' },
+        { id: 'deepseek-r1', label: 'DeepSeek R1' },
+        { id: 'qwen3-coder', label: 'Qwen3 Coder' }
+      ]
+    };
+
+    const EXEC_SHORT = {
+      agy: 'AGY',
+      claude: 'Claude Code',
+      codex: 'Codex',
+      mcode: 'MiniMax Code',
+      opencode: 'OpenCode'
+    };
+
+    const PLAIN_PRESETS = [
+      { key: 'refactor', label: '后端架构重构队', dir: '~/codes/payment-refactor', text: '帮我搭一个支付核心模块重构团队：需要架构师拆边界、后端写 Go 代码、测试补单测与压测，由 Main 验收合并，不建 OKR 看板。' },
+      { key: 'bugfix', label: '线上问题排查小组', dir: '~/codes/roami', text: '搭一个 3 人排障小队：1 个负责复现抓日志，1 个负责定位修补丁，Main 负责回归验证和发版总结。' },
+      { key: 'research', label: '技术调研与方案写作', dir: '~/docs/agent-runtime-study', text: '搭一个技术调研小组，拆成源码阅读、竞品对比、文档整编 3 个角色，最后产出结构化 HTML 调研报告。' }
+    ];
+
+    const OKR_PRESETS = [
+      { key: 'promo', label: 'Roami 开源宣传 OKR', dir: '~/codes/roami-promotion', text: '帮我搭一个 Roami 开源宣传团队，30 天冲 GitHub 2000 Star，重点运营 X 和 B站，每天自动取数进看板，发帖前由 Main 审核。' },
+      { key: 'launch', label: '产品上线增长 OKR', dir: '~/codes/app-launch', text: '搭一个独立 App 上线冲刺团队，14 天内完成官网落地页、Product Hunt 发布、社媒预热与注册转化数据追踪。' }
+    ];
+
+    const state = {
+      scenario: 'plain', // 'plain' | 'okr' | 'edit'
+      withOkr: false,
+      editKind: 'okr', // in scenario 3: toggle between 'plain' and 'okr' existing swarm
+      previewOpen: true,
+      chatMode: 'rendered',
+      rhythm: 'confirm',
+      launchExec: 'agy',
+      launchModel: 'default',
+      launchDir: PLAIN_PRESETS[0].dir,
+      launchPrompt: PLAIN_PRESETS[0].text,
+      step: 0, // 0=launchpad; plain uses 1..3; okr uses 1..5
+      previewTab: 'team',
+      selectedFile: 'AGENTS.md',
+      // Scenario 3 live state
+      editRev: 162,
+      editMessages: [],
+      editMetrics: [
+        { id: 'gh-stars', name: 'GitHub Stars', val: '1,248', sub: '目标 2,000 · +42 今日', fresh: false },
+        { id: 'x-imp', name: 'X 日曝光', val: '18,420', sub: '目标 20,000 · 已核验', fresh: false },
+        { id: 'bili-views', name: 'B站累计播放', val: '9,630', sub: '目标 15,000 · 已核验', fresh: false },
+        { id: 'posts-day', name: '日均有效发布', val: '3.4', sub: '目标 4 条/天', fresh: false }
+      ],
+      editMembers: [
+        { id: 'main', avatar: 'M', cls: '', name: 'Main', role: '统筹与审核', exec: 'AGY · Gemini 3 Pro', mission: '统筹宣传 OKR，审核 X / B站与数据产出，基于真实看板数据决定下一轮迭代并下达发布指令。', file: 'agents/main/AGENTS.md', fresh: false },
+        { id: 'data', avatar: '数', cls: 'data', name: '数据', role: '取数与看板', exec: 'MiniMax Code · M2.7', mission: '每日采集 GitHub / X / B站真实指标并附证据写入 roami okr metric record，禁止造假。', file: 'agents/data/AGENTS.md', fresh: false },
+        { id: 'x', avatar: 'X', cls: 'x', name: 'X 运营', role: '海外社媒', exec: 'AGY · Gemini 3 Pro', mission: '撰写英文产品演示推文与 Thread，经 Main 审核后通过 roami adb / chrome 执行发布。', file: 'agents/x/AGENTS.md', fresh: false },
+        { id: 'bili', avatar: 'B', cls: 'bili', name: 'B站运营', role: '视频与专栏', exec: 'Claude Code · Sonnet 4.6', mission: '制作 Roami 实战短视频与图文稿件，经 Main 审核后通过 roami chrome 发布并跟进评论。', file: 'agents/bilibili/AGENTS.md', fresh: false }
+      ],
+      editCrons: [
+        { time: '每天 10:00', target: 'Main · 私聊触发', prompt: '核查昨日数据与各渠道排期，向团队布置今日重点并验收待发草稿。', fresh: false },
+        { time: '每天 20:30', target: 'Main · 私聊触发', prompt: '催促数据成员完成当日真实取数入库，复盘转化并在群内总结明日方向。', fresh: false }
+      ],
+      editFiles: {
+        'AGENTS.md': '# Roami 宣传项目规则\n\n- 目标：30 天 GitHub Stars 达到 2,000\n- 反造假：所有看板数据必须附 materials/ 下原始证据并通过 roami okr metric record 写入\n- 审核流：内容稿件经 Main 确认后，由对应角色用 roami chrome / adb 自主发布\n- 自沉淀：每次实操后更新各自 agents/<role>/AGENTS.md 的「实操经验沉淀」',
+        'agents/main/AGENTS.md': '# Main 角色手册\n\n## 主线职责\n1. 审核 X、B站草稿与数据入库证据\n2. 基于看板趋势决定下一轮迭代方向\n3. 通过直接指令让成员用 roami CLI 发布',
+        'agents/data/AGENTS.md': '# 数据角色手册\n\n## 取数命令\npython3 .roami/okr/scripts/collect_metrics.py\nroami okr metric record --batch materials/today/batch.json',
+        'agents/x/AGENTS.md': '# X 运营手册\n\n## 发布方式\n经 Main 审核通过后，通过 roami adb 手机端或 roami chrome 发布并回贴链接。',
+        'agents/bilibili/AGENTS.md': '# B站运营手册\n\n## 发布方式\n经 Main 审核通过后，通过 roami chrome 打开创作中心发布并回贴 BV 号。'
+      }
+    };
+
+    const PLAIN_FILES = {
+      'AGENTS.md': '# 支付核心重构 · Swarm 协作规范\n\n- 代码仓库：~/codes/payment-refactor\n- 分工边界：架构师定接口契约，后端写实现，测试负责单测与压测脚本，Main 终审合入\n- 产物原则：只提交关键设计稿、PR 与压测报告，杜绝过程刷屏\n- 自沉淀：每轮踩坑写入各自 agents/<role>/AGENTS.md',
+      'agents/main/AGENTS.md': '# Main 手册\n\n## 主线\n统筹模块拆分、把关接口与 PR 质量、协调阻塞并推进合并。\n\n## 实操经验沉淀\n（首轮运行后自动沉淀）',
+      'agents/arch/AGENTS.md': '# 架构师 手册\n\n## 主线\n梳理支付核心状态机与事务边界，输出简洁接口定义供后端与测试对齐。\n\n## 实操经验沉淀\n（首轮运行后自动沉淀）',
+      'agents/backend/AGENTS.md': '# 后端开发 手册\n\n## 主线\n按契约重构 Go 支付服务与幂等表结构，保持单测绿灯并提交干净 commit。\n\n## 实操经验沉淀\n（首轮运行后自动沉淀）',
+      'agents/qa/AGENTS.md': '# 测试验证 手册\n\n## 主线\n补齐边界单测、并发幂等压测与回滚演练报告，不凭口头声明判通过。\n\n## 实操经验沉淀\n（首轮运行后自动沉淀）'
+    };
+
+    const OKR_FILES = {
+      'AGENTS.md': '# Roami 开源宣传 · 团队规则\n\n- 周期：2026-12-19 ~ 2027-01-18\n- 严禁虚构指标，所有写入走 roami okr metric record 并附证据\n- 发文前经 Main 审核，通过后由渠道成员自行用 roami chrome / adb 发布',
+      'agents/main/AGENTS.md': '# Main 手册\n\n## 主线\n统筹宣传 OKR，审核 X / B站草稿与数据证据，依据看板复盘下轮方向。',
+      'agents/data/AGENTS.md': '# 数据 手册\n\n## 主线\n每日抓取 GitHub / X / B站真实指标并批量写入 OKR 看板。',
+      'agents/x/AGENTS.md': '# X 运营 手册\n\n## 主线\n负责英文推文与演示动图，审核通过后用 roami adb / chrome 发布。',
+      'agents/bilibili/AGENTS.md': '# B站运营 手册\n\n## 主线\n负责中文实战短视频与图文稿件，审核通过后用 roami chrome 发布。'
+    };
+
+    const $ = id => document.getElementById(id);
+
+    function esc(s) {
+      return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+
+    function fmtText(s) {
+      return esc(s)
+        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+        .replace(/`([^`]+)`/g, '<code style="font-family:var(--font-mono);font-size:12px;padding:1px 5px;border-radius:4px;background:var(--sel-bg)">$1</code>')
+        .replace(/\n/g, '<br/>');
+    }
+
+    function selectedExecModelLabel() {
+      const models = EXECUTOR_MODELS[state.launchExec] || [];
+      const found = models.find(m => m.id === state.launchModel) || models[0];
+      const modelShort = found ? found.label.replace(/^节点默认 \((.+)\)$/, '$1') : '';
+      return `${EXEC_SHORT[state.launchExec]} · ${modelShort}`;
+    }
+
+    function populateModelSelect() {
+      const sel = $('launch-model');
+      const models = EXECUTOR_MODELS[state.launchExec] || [];
+      if (!models.some(m => m.id === state.launchModel)) state.launchModel = models[0]?.id || 'default';
+      sel.innerHTML = models.map(m => `<option value="${esc(m.id)}">${esc(m.label)}</option>`).join('');
+      sel.value = state.launchModel;
+    }
+
+    function maxStep() {
+      return state.withOkr ? 5 : 3;
+    }
+
+    function stepsMeta() {
+      return state.withOkr
+        ? [
+            { id: 1, label: '1. 蓝图对齐' },
+            { id: 2, label: '2. OKR 目标' },
+            { id: 3, label: '3. 数据看板' },
+            { id: 4, label: '4. 团队与手册' },
+            { id: 5, label: '5. 任务与定时' }
+          ]
+        : [
+            { id: 1, label: '1. 蓝图对齐' },
+            { id: 2, label: '2. 团队与手册' },
+            { id: 3, label: '3. 任务与定时' }
+          ];
+    }
+
+    function resetEditScenario() {
+      const isOkr = state.editKind === 'okr';
+      state.editMessages = [
+        {
+          role: 'agent',
+          time: '15:52',
+          text: isOkr
+            ? '已载入 **Roami 宣传 · OKR**（`r162` · Swarm `sw-63020cb6` · 4 名成员运行中）。\n直接说你想调整的目标、看板指标、成员角色、模型或定时节奏，我会执行 CLI 并实时刷新右侧预览。'
+            : '已载入普通 Swarm **支付核心重构队**（`sw-8f21c04a` · 无 OKR 挂载 · 4 名成员运行中）。\n直接说你想增删成员、热切模型、调整主线手册或修改定时节奏，右侧实时同步。'
+        }
+      ];
+      state.previewTab = 'team';
+    }
+    resetEditScenario();
+
+    function switchScenario(next) {
+      state.scenario = next;
+      state.chatMode = 'rendered';
+      if (next === 'plain') {
+        state.withOkr = false;
+        state.step = 0;
+        state.launchDir = PLAIN_PRESETS[0].dir;
+        state.launchPrompt = PLAIN_PRESETS[0].text;
+        state.previewTab = 'team';
+      } else if (next === 'okr') {
+        state.withOkr = true;
+        state.step = 0;
+        state.launchDir = OKR_PRESETS[0].dir;
+        state.launchPrompt = OKR_PRESETS[0].text;
+        state.previewTab = 'okr';
+      } else {
+        state.step = 1;
+        state.previewTab = 'team';
+        resetEditScenario();
+      }
+      render();
+    }
+
+    function render() {
+      $('sc-plain').classList.toggle('active', state.scenario === 'plain');
+      $('sc-okr').classList.toggle('active', state.scenario === 'okr');
+      $('sc-edit').classList.toggle('active', state.scenario === 'edit');
+
+      const isLaunch = (state.scenario === 'plain' || state.scenario === 'okr') && state.step === 0;
+      $('view-launch').classList.toggle('hidden', !isLaunch);
+      $('view-builder').classList.toggle('hidden', isLaunch);
+
+      // Header title & badge
+      if (state.scenario === 'edit') {
+        $('page-title').textContent = state.editKind === 'okr' ? 'Roami 宣传 · 聊天调整' : '支付核心重构队 · 聊天调整';
+        $('page-badge').textContent = state.editKind === 'okr' ? `OKR Swarm · r${state.editRev}` : '普通 Swarm · 无 OKR';
+        $('page-badge').className = 'head-meta' + (state.editKind === 'okr' ? ' okr' : '');
+      } else if (isLaunch) {
+        $('page-title').textContent = state.withOkr ? '新建 OKR 项目与团队' : '新建 Swarm 团队';
+        $('page-badge').textContent = state.withOkr ? '含 OKR 与数据看板' : '普通 Swarm';
+        $('page-badge').className = 'head-meta' + (state.withOkr ? ' okr' : '');
+      } else {
+        $('page-title').textContent = state.withOkr ? 'Roami 开源宣传 · 搭建中' : '支付核心重构队 · 搭建中';
+        const total = maxStep();
+        $('page-badge').textContent = state.step < total ? `步骤 ${state.step} / ${total}` : '已就绪';
+        $('page-badge').className = 'head-meta' + (state.withOkr ? ' okr' : '');
+      }
+
+      // Header right actions
+      const ha = $('head-actions');
+      if (isLaunch) {
+        ha.innerHTML = '';
+      } else {
+        let extra = '';
+        if (state.scenario === 'edit') {
+          extra = `<div class="seg" aria-label="调整类型">
+            <button type="button" id="ed-plain" class="${state.editKind === 'plain' ? 'active' : ''}">普通 Swarm</button>
+            <button type="button" id="ed-okr" class="${state.editKind === 'okr' ? 'active' : ''}">OKR Swarm</button>
+          </div>`;
+        }
+        ha.innerHTML = `${extra}<button type="button" id="toggle-preview-btn">${state.previewOpen ? '收起预览' : '展开预览'}</button>`;
+        $('toggle-preview-btn').onclick = () => { state.previewOpen = !state.previewOpen; render(); };
+        if (state.scenario === 'edit') {
+          $('ed-plain').onclick = () => { state.editKind = 'plain'; resetEditScenario(); render(); };
+          $('ed-okr').onclick = () => { state.editKind = 'okr'; resetEditScenario(); render(); };
+        }
+      }
+
+      if (isLaunch) {
+        $('launch-heading').textContent = state.withOkr ? '一句话启动 OKR 目标与团队' : '一句话新建 Swarm 团队';
+        $('launch-sub').innerHTML = state.withOkr
+          ? '选好 Main 主智能体与模型，说一句目标即可秒建 Main；由 Main 按 <code>swarm</code> 与 <code>okr-dashboard</code> 技能依次搭 OKR、看板、团队与定时。'
+          : '选好 Main 主智能体与模型，说一句任务即可秒建 Main；由 Main 按 <code>swarm</code> 技能拆角色、写手册、派首批任务与排定时，无需 OKR 负担。';
+        $('launch-exec').value = state.launchExec;
+        populateModelSelect();
+        $('launch-dir').value = state.launchDir;
+        $('launch-input').value = state.launchPrompt;
+        $('with-okr-toggle').checked = state.withOkr;
+        $('rhythm-confirm').classList.toggle('active', state.rhythm === 'confirm');
+        $('rhythm-direct').classList.toggle('active', state.rhythm === 'direct');
+
+        const presets = state.withOkr ? OKR_PRESETS : PLAIN_PRESETS;
+        $('preset-row').innerHTML = `<span class="ctl-label">试试示例：</span>` + presets.map(p =>
+          `<button type="button" class="chip" data-pkey="${p.key}">${esc(p.label)}</button>`
+        ).join('');
+        $('preset-row').querySelectorAll('[data-pkey]').forEach(btn => {
+          btn.onclick = () => {
+            const p = presets.find(x => x.key === btn.dataset.pkey);
+            if (!p) return;
+            state.launchDir = p.dir;
+            state.launchPrompt = p.text;
+            $('launch-dir').value = p.dir;
+            $('launch-input').value = p.text;
+          };
+        });
+        return;
+      }
+
+      // Split builder view
+      const builder = $('view-builder');
+      builder.classList.toggle('no-preview', !state.previewOpen);
+      $('pane-preview').classList.toggle('hidden', !state.previewOpen);
+
+      const execMeta = state.scenario === 'edit' ? 'AGY · Gemini 3 Pro' : selectedExecModelLabel();
+      $('chat-main-meta').textContent = `${execMeta} · 同一 Main 直连（不刷群聊）`;
+      const buildingBusy = state.scenario !== 'edit' && state.step > 1 && state.step < maxStep();
+      $('chat-status-dot').className = 'status-dot' + (buildingBusy ? ' busy' : '');
+      $('mode-rendered').classList.toggle('active', state.chatMode === 'rendered');
+      $('mode-terminal').classList.toggle('active', state.chatMode === 'terminal');
+
+      const isTerm = state.chatMode === 'terminal';
+      $('chat-scroll').classList.toggle('hidden', isTerm);
+      $('term-canvas').classList.toggle('hidden', !isTerm);
+      $('chat-composer').classList.toggle('hidden', isTerm);
+      const isDone = state.scenario !== 'edit' && state.step === maxStep();
+      $('done-bar').classList.toggle('hidden', isTerm || !isDone);
+      if (isDone) {
+        $('done-text').textContent = state.withOkr
+          ? '初始搭建完成：OKR、数据看板、4 人团队与定时节拍已就绪'
+          : '初始搭建完成：4 人协作团队、分角色手册与首批任务已就绪';
+      }
+
+      if (isTerm) renderTerminal();
+      else {
+        renderChat();
+        renderQuickChips();
+      }
+      renderProgressStrip();
+      renderPreviewTabs();
+      renderPreviewBody();
+    }
+
+    function renderTerminal() {
+      const term = $('term-canvas');
+      const modelArg = state.launchModel === 'default' ? '' : ` --model ${state.launchModel}`;
+      if (state.scenario === 'edit') {
+        const sw = state.editKind === 'okr' ? 'sw-63020cb6' : 'sw-8f21c04a';
+        term.innerHTML = [
+          `<div class="term-line term-dim"># 原生 ExecutorSessionChat 终端模式（自动隐藏底部重复输入框）</div>`,
+          `<div class="term-line"><span class="term-accent">main@roami</span> <span class="term-dim">${esc(state.editKind === 'okr' ? '~/codes/roami-promotion' : '~/codes/payment-refactor')}</span> $ roami swarm status --swarm ${sw}</div>`,
+          `<div class="term-line">swarm=${sw}  members=${state.editMembers.length}  active_crons=${state.editCrons.length}</div>`,
+          `<div class="term-line"><span class="term-accent">❯</span> <span class="term-cursor"></span></div>`
+        ].join('\n');
+        return;
+      }
+      const lines = [
+        `<div class="term-line term-dim"># 开局自动创建的 Main 会话（${esc(selectedExecModelLabel())}）</div>`,
+        `<div class="term-line"><span class="term-accent">main@swarm</span> <span class="term-dim">${esc(state.launchDir)}</span> $ roami swarm whoami</div>`,
+        `<div class="term-line">swarm=sw-91a4f2c8  member=main  executor=${esc(state.launchExec)}${esc(modelArg)}</div>`
+      ];
+      if (state.withOkr) {
+        if (state.step >= 2) lines.push(`<div class="term-line"><span class="term-ok">[OK]</span> roami okr update --file .roami/okr/okr.json</div>`);
+        if (state.step >= 3) lines.push(`<div class="term-line"><span class="term-ok">[OK]</span> roami okr metric add (x4) &amp;&amp; roami okr sync &amp;&amp; roami okr validate --strict</div>`);
+        if (state.step >= 4) lines.push(`<div class="term-line"><span class="term-ok">[OK]</span> roami swarm member add (x3) + 生成 5 份 AGENTS.md</div>`);
+        if (state.step >= 5) lines.push(`<div class="term-line"><span class="term-ok">[OK]</span> roami swarm task add (x3) &amp;&amp; roami swarm cron add (10:00, 20:30)</div>`);
+      } else {
+        if (state.step >= 2) lines.push(`<div class="term-line"><span class="term-ok">[OK]</span> roami swarm member add 架构师 / 后端开发 / 测试验证 + 生成 5 份 AGENTS.md</div>`);
+        if (state.step >= 3) lines.push(`<div class="term-line"><span class="term-ok">[OK]</span> roami swarm task add (x3) &amp;&amp; roami swarm cron add (每天 18:00 进度巡检)</div>`);
+      }
+      lines.push(`<div class="term-line"><span class="term-accent">❯</span> <span class="term-cursor"></span></div>`);
+      term.innerHTML = lines.join('\n');
+    }
+
+    function renderChat() {
+      const box = $('chat-scroll');
+      if (state.scenario === 'edit') {
+        box.innerHTML = state.editMessages.map(m => {
+          if (m.role === 'user') return `<div class="msg user"><div class="msg-head"><span>你</span><span>${m.time}</span></div><div class="bubble">${esc(m.text)}</div></div>`;
+          return `<div class="msg agent">
+            <div class="msg-head"><span class="avatar" style="width:20px;height:20px;font-size:10px">M</span><strong>Main</strong><span>${m.time}</span></div>
+            <div class="bubble"><p>${fmtText(m.text)}</p>${m.cmd ? `
+              <details class="tool-pill">
+                <summary><span class="tool-summary-left"><span class="tool-ok">已执行</span><span>${esc(m.cmdTitle)}</span></span><span>展开命令</span></summary>
+                <pre>${esc(m.cmd)}</pre>
+              </details>` : ''}</div>
+          </div>`;
+        }).join('');
+        box.scrollTop = box.scrollHeight;
+        return;
+      }
+
+      const msgs = [];
+      msgs.push(`<div class="msg user"><div class="msg-head"><span>你</span><span>15:58</span></div><div class="bubble">${esc(state.launchPrompt)}</div></div>`);
+
+      if (!state.withOkr) {
+        // Plain Swarm 3-step build
+        if (state.rhythm === 'confirm') {
+          msgs.push(`<div class="msg agent">
+            <div class="msg-head"><span class="avatar" style="width:20px;height:20px;font-size:10px">M</span><strong>Main</strong><span>15:58</span></div>
+            <div class="bubble">
+              <p>已按 <code>swarm</code> 技能拆好一页纯协作团队蓝图（目录 <code>${esc(state.launchDir)}</code>，不挂 OKR 看板）：</p>
+              <div class="blueprint-card">
+                <div class="bp-section">
+                  <div class="bp-label">拟招团队（4 人 · 分角色 AGENTS.md）</div>
+                  <div class="bp-roles">
+                    <div class="bp-role"><b>Main（我）</b><span>统筹与合入验收 · ${esc(selectedExecModelLabel())}</span></div>
+                    <div class="bp-role"><b>架构师</b><span>拆边界与接口契约 · AGY / Gemini 3 Pro</span></div>
+                    <div class="bp-role"><b>后端开发</b><span>Go 重构与单测 · Claude Code / Sonnet 4.6</span></div>
+                    <div class="bp-role"><b>测试验证</b><span>并发幂等与压测报告 · MiniMax Code / M2.7</span></div>
+                  </div>
+                </div>
+                <div class="bp-section">
+                  <div class="bp-label">首批任务与可选定时</div>
+                  <ul class="bp-list">
+                    <li>首批 3 条任务：接口契约评审 → 核心状态机重构 → 并发幂等压测</li>
+                    <li>Main 定时（可选）：每天 <strong>18:00</strong> 汇总进度与卡点（不需要可随时删）</li>
+                  </ul>
+                </div>
+                ${state.step === 1 ? `
+                <div class="bp-actions">
+                  <button type="button" class="primary" id="bp-confirm-step">确认方案，逐步构建（下一步：招团队）</button>
+                  <button type="button" id="bp-confirm-all">确认，一口气全部搭完</button>
+                </div>` : ''}
+              </div>
+            </div>
+          </div>`);
+        }
+
+        if (state.step >= 2) {
+          if (state.rhythm === 'confirm') {
+            msgs.push(`<div class="msg user"><div class="msg-head"><span>你</span><span>15:59</span></div><div class="bubble">角色和模型没问题，开始建团队吧。</div></div>`);
+          }
+          msgs.push(`<div class="msg agent">
+            <div class="msg-head"><span class="avatar" style="width:20px;height:20px;font-size:10px">M</span><strong>Main</strong><span>15:59</span></div>
+            <div class="bubble">
+              <p><strong>[步骤 2/3] 已招入 3 名成员并生成双层手册</strong>：项目根 <code>AGENTS.md</code> + 4 份 <code>agents/&lt;role&gt;/AGENTS.md</code>。右侧「团队」与「项目文件」已实时刷新。</p>
+              <details class="tool-pill">
+                <summary><span class="tool-summary-left"><span class="tool-ok">完成</span><span>roami swarm member add (x3) + 生成手册</span></span><span>命令详情</span></summary>
+                <pre>roami swarm member add --name 架构师 --executor agy --model gemini-3-pro --mission "读 agents/arch/AGENTS.md..."\nroami swarm member add --name 后端开发 --executor claude --model claude-sonnet-4-6 --mission "读 agents/backend/AGENTS.md..."\nroami swarm member add --name 测试验证 --executor mcode --model MiniMax-M2.7 --mission "读 agents/qa/AGENTS.md..."</pre>
+              </details>
+              ${state.step === 2 ? `<div style="margin-top:8px"><button type="button" class="primary" id="next-step-btn">下一步：派首批任务并设巡检定时</button></div>` : ''}
+            </div>
+          </div>`);
+        }
+
+        if (state.step >= 3) {
+          msgs.push(`<div class="msg agent">
+            <div class="msg-head"><span class="avatar" style="width:20px;height:20px;font-size:10px">M</span><strong>Main</strong><span>15:59</span></div>
+            <div class="bubble">
+              <p><strong>[步骤 3/3] 首批 3 条任务与每日 18:00 巡检定时已落盘</strong>，<code>roami swarm status</code> 校验通过。现在可以直接进入团队工作台，或继续在这里增删角色、换模型。</p>
+              <details class="tool-pill">
+                <summary><span class="tool-summary-left"><span class="tool-ok">完成</span><span>roami swarm task add (x3) &amp; cron add (x1)</span></span><span>命令详情</span></summary>
+                <pre>roami swarm task add --assignee 架构师 --title "输出支付核心接口契约与状态机设计"\nroami swarm task add --assignee 后端开发 --title "重构下单幂等与事务核心模块"\nroami swarm task add --assignee 测试验证 --title "搭建并发幂等压测与边界单测"\nroami swarm cron add --member main --expr "0 18 * * *" --delivery direct --prompt "汇总重构进展与卡点"</pre>
+              </details>
+            </div>
+          </div>`);
+        }
+      } else {
+        // OKR Swarm 5-step build
+        if (state.rhythm === 'confirm') {
+          msgs.push(`<div class="msg agent">
+            <div class="msg-head"><span class="avatar" style="width:20px;height:20px;font-size:10px">M</span><strong>Main</strong><span>15:58</span></div>
+            <div class="bubble">
+              <p>已按 <code>swarm</code> + <code>okr-dashboard</code> 技能拆好一页搭建蓝图，确认后我依次落地 OKR、看板、团队与定时：</p>
+              <div class="blueprint-card">
+                <div class="bp-section">
+                  <div class="bp-label">目标与指标（30 天）</div>
+                  <ul class="bp-list">
+                    <li><strong>O</strong>：Roami 开源社区冷启动与核心渠道增长</li>
+                    <li><strong>KR1</strong>：GitHub Stars 2,000 · <strong>KR2</strong>：X 日曝光 20,000 · <strong>KR3</strong>：B站播放 15,000</li>
+                  </ul>
+                </div>
+                <div class="bp-section">
+                  <div class="bp-label">拟招班子（4 人 · 分角色 AGENTS.md）</div>
+                  <div class="bp-roles">
+                    <div class="bp-role"><b>Main（我）</b><span>统筹审核 · ${esc(selectedExecModelLabel())}</span></div>
+                    <div class="bp-role"><b>数据</b><span>真实取数写看板 · MiniMax Code / M2.7</span></div>
+                    <div class="bp-role"><b>X 运营</b><span>英文推文 · AGY / Gemini 3 Pro</span></div>
+                    <div class="bp-role"><b>B站运营</b><span>实战视频 · Claude Code / Sonnet 4.6</span></div>
+                  </div>
+                </div>
+                <div class="bp-section">
+                  <div class="bp-label">Main 每日节拍</div>
+                  <div style="font-size:13px">每天 <strong>10:00</strong> 巡检开工 · 每天 <strong>20:30</strong> 催取数并复盘</div>
+                </div>
+                ${state.step === 1 ? `
+                <div class="bp-actions">
+                  <button type="button" class="primary" id="bp-confirm-step">确认方案，逐步构建（下一步：定 OKR）</button>
+                  <button type="button" id="bp-confirm-all">确认，一口气全部搭完</button>
+                </div>` : ''}
+              </div>
+            </div>
+          </div>`);
+        }
+
+        if (state.step >= 2) {
+          if (state.rhythm === 'confirm') {
+            msgs.push(`<div class="msg user"><div class="msg-head"><span>你</span><span>15:59</span></div><div class="bubble">方案可以，开始搭建。</div></div>`);
+          }
+          msgs.push(`<div class="msg agent">
+            <div class="msg-head"><span class="avatar" style="width:20px;height:20px;font-size:10px">M</span><strong>Main</strong><span>15:59</span></div>
+            <div class="bubble">
+              <p><strong>[步骤 2/5] 已写入 OKR 目标与关键结果</strong>，右侧「OKR」Tab 已更新（<code>r1</code>）。</p>
+              <details class="tool-pill"><summary><span class="tool-summary-left"><span class="tool-ok">完成</span><span>roami okr update --file .roami/okr/okr.json</span></span><span>命令详情</span></summary><pre>roami okr update --project p-promo --file .roami/okr/okr.json</pre></details>
+              ${state.step === 2 ? `<div style="margin-top:8px"><button type="button" class="primary" id="next-step-btn">下一步：搭建数据看板</button></div>` : ''}
+            </div>
+          </div>`);
+        }
+
+        if (state.step >= 3) {
+          msgs.push(`<div class="msg agent">
+            <div class="msg-head"><span class="avatar" style="width:20px;height:20px;font-size:10px">M</span><strong>Main</strong><span>15:59</span></div>
+            <div class="bubble">
+              <p><strong>[步骤 3/5] 已配置 4 个核心指标与 HTML 看板</strong>（严守反造假，待首次真实取数），右侧「数据看板」Tab 已更新（<code>r2</code>）。</p>
+              <details class="tool-pill"><summary><span class="tool-summary-left"><span class="tool-ok">完成</span><span>roami okr metric add (x4) &amp; sync &amp; validate</span></span><span>命令详情</span></summary><pre>roami okr metric add --id gh-stars --name "GitHub Stars" --target 2000\nroami okr dashboard update --add-metrics gh-stars,x-imp,bili-views,posts-day\nroami okr sync &amp;&amp; roami okr validate --strict</pre></details>
+              ${state.step === 3 ? `<div style="margin-top:8px"><button type="button" class="primary" id="next-step-btn">下一步：招募成员并生成 AGENTS.md</button></div>` : ''}
+            </div>
+          </div>`);
+        }
+
+        if (state.step >= 4) {
+          msgs.push(`<div class="msg agent">
+            <div class="msg-head"><span class="avatar" style="width:20px;height:20px;font-size:10px">M</span><strong>Main</strong><span>16:00</span></div>
+            <div class="bubble">
+              <p><strong>[步骤 4/5] 已招入 3 名执行成员并生成双层手册</strong>，右侧「团队」与「项目文件」已更新。</p>
+              <details class="tool-pill"><summary><span class="tool-summary-left"><span class="tool-ok">完成</span><span>roami swarm member add (x3) + 生成 5 份手册</span></span><span>命令详情</span></summary><pre>roami swarm member add --name 数据 --executor mcode --model MiniMax-M2.7 ...\nroami swarm member add --name X运营 --executor agy --model gemini-3-pro ...\nroami swarm member add --name B站运营 --executor claude --model claude-sonnet-4-6 ...</pre></details>
+              ${state.step === 4 ? `<div style="margin-top:8px"><button type="button" class="primary" id="next-step-btn">下一步：派首批任务并设 Main 定时</button></div>` : ''}
+            </div>
+          </div>`);
+        }
+
+        if (state.step >= 5) {
+          msgs.push(`<div class="msg agent">
+            <div class="msg-head"><span class="avatar" style="width:20px;height:20px;font-size:10px">M</span><strong>Main</strong><span>16:00</span></div>
+            <div class="bubble">
+              <p><strong>[步骤 5/5] 首批任务与 Main 每日定时（10:00 / 20:30）已落盘</strong>，自检通过。现在可进入团队工作台或继续在此微调。</p>
+              <details class="tool-pill"><summary><span class="tool-summary-left"><span class="tool-ok">完成</span><span>roami swarm task add (x3) &amp; cron add (x2)</span></span><span>命令详情</span></summary><pre>roami swarm task add (x3) &amp;&amp; roami swarm cron add (10:00, 20:30)</pre></details>
+            </div>
+          </div>`);
+        }
+      }
+
+      box.innerHTML = msgs.join('');
+      box.scrollTop = box.scrollHeight;
+
+      const cStep = $('bp-confirm-step');
+      if (cStep) cStep.onclick = () => goStep(2);
+      const cAll = $('bp-confirm-all');
+      if (cAll) cAll.onclick = () => goStep(maxStep());
+      const nextBtn = $('next-step-btn');
+      if (nextBtn) nextBtn.onclick = () => goStep(state.step + 1);
+    }
+
+    function renderQuickChips() {
+      const holder = $('quick-chips');
+      if (state.scenario !== 'edit') {
+        const meta = stepsMeta();
+        if (state.step === 1) {
+          holder.innerHTML = `
+            <button type="button" class="chip" id="qa-step">确认蓝图，逐步构建</button>
+            <button type="button" class="chip" id="qa-all">直接一口气全部搭完</button>`;
+          $('qa-step').onclick = () => goStep(2);
+          $('qa-all').onclick = () => goStep(maxStep());
+        } else if (state.step < maxStep()) {
+          holder.innerHTML = `<button type="button" class="chip" id="qa-next">继续下一步（${esc(meta[state.step].label)}）</button>`;
+          $('qa-next').onclick = () => goStep(state.step + 1);
+        } else {
+          holder.innerHTML = `<button type="button" class="chip" id="qa-restart">返回开局重选执行器 / 模型</button>`;
+          $('qa-restart').onclick = () => { state.step = 0; render(); };
+        }
+        return;
+      }
+
+      if (state.editKind === 'okr') {
+        holder.innerHTML = `
+          <button type="button" class="chip" id="q-add-xhs">+ 招「小红书」成员</button>
+          <button type="button" class="chip" id="q-add-uv">+ 看板加「官网 UV」指标</button>
+          <button type="button" class="chip" id="q-switch-data">把「数据」切到 Claude</button>
+          <button type="button" class="chip" id="q-cron">定时改 09:30 / 21:00</button>`;
+        $('q-add-xhs').onclick = () => applyEditAction('xhs');
+        $('q-add-uv').onclick = () => applyEditAction('uv');
+        $('q-switch-data').onclick = () => applyEditAction('switch');
+        $('q-cron').onclick = () => applyEditAction('cron');
+      } else {
+        holder.innerHTML = `
+          <button type="button" class="chip" id="q-add-rev">+ 招「代码审查」成员 (Codex)</button>
+          <button type="button" class="chip" id="q-switch-be">把「后端」切到 AGY Gemini 3 Pro</button>
+          <button type="button" class="chip" id="q-add-task">+ 派一条压力测试任务</button>`;
+        $('q-add-rev').onclick = () => applyPlainEdit('rev');
+        $('q-switch-be').onclick = () => applyPlainEdit('be');
+        $('q-add-task').onclick = () => applyPlainEdit('task');
+      }
+    }
+
+    function applyPlainEdit(kind) {
+      const now = '16:02';
+      if (kind === 'rev') {
+        state.editMessages.push(
+          { role: 'user', time: now, text: '加一个代码审查成员，用 Codex GPT-5.4。' },
+          { role: 'agent', time: now, text: '已招入 **代码审查**（`Codex · GPT-5.4`）并生成 `agents/reviewer/AGENTS.md`，右侧「团队」已同步。', cmdTitle: 'roami swarm member add 代码审查', cmd: 'roami swarm member add --swarm sw-8f21c04a --name 代码审查 --executor codex --model gpt-5.4' }
+        );
+      } else if (kind === 'be') {
+        state.editMessages.push(
+          { role: 'user', time: now, text: '把后端开发切到 AGY Gemini 3 Pro。' },
+          { role: 'agent', time: now, text: '已为 **后端开发** 切换执行器与模型为 `AGY · Gemini 3 Pro`，交接保留原有手册与任务上下文。', cmdTitle: 'roami swarm member switch 后端开发', cmd: 'roami swarm member switch --swarm sw-8f21c04a 后端开发 --executor agy --model gemini-3-pro' }
+        );
+      } else {
+        state.editMessages.push(
+          { role: 'user', time: now, text: '给测试加一条 500 QPS 下单幂等压测任务。' },
+          { role: 'agent', time: now, text: '已为 **测试验证** 新增任务「500 QPS 下单幂等压测并提交报告」。', cmdTitle: 'roami swarm task add', cmd: 'roami swarm task add --swarm sw-8f21c04a --assignee 测试验证 --title "500 QPS 下单幂等压测并提交报告"' }
+        );
+      }
+      render();
+    }
+
+    function applyEditAction(kind) {
+      const now = '16:02';
+      state.editMetrics.forEach(m => m.fresh = false);
+      state.editMembers.forEach(m => m.fresh = false);
+      state.editCrons.forEach(c => c.fresh = false);
+
+      if (kind === 'xhs') {
+        if (state.editMembers.some(m => m.id === 'xhs')) return;
+        state.editMembers.push({
+          id: 'xhs', avatar: '红', cls: 'xhs', name: '小红书', role: '图文种草', exec: 'AGY · Gemini 3 Pro',
+          mission: '围绕开发效率痛点产出图文笔记，经 Main 审核后发布并跟踪收藏与私信转化。',
+          file: 'agents/xhs/AGENTS.md', fresh: true
+        });
+        state.editFiles['agents/xhs/AGENTS.md'] = '# 小红书运营手册\n\n## 主线\n每日产出 1 篇实战图文笔记，附真实截图，经 Main 审核后发布。';
+        state.editRev += 1;
+        state.previewTab = 'team';
+        state.editMessages.push(
+          { role: 'user', time: now, text: '加一个小红书运营成员，用 AGY Gemini 3 Pro，帮他建好手册。' },
+          { role: 'agent', time: now, text: '已招入 **小红书** 成员（`AGY · Gemini 3 Pro`），并创建 `agents/xhs/AGENTS.md`。右侧「团队」与「项目文件」已实时刷新。', cmdTitle: 'roami swarm member add 小红书 + 生成手册', cmd: 'roami swarm member add --swarm sw-63020cb6 --name 小红书 --executor agy --model gemini-3-pro' }
+        );
+      } else if (kind === 'uv') {
+        if (state.editMetrics.some(m => m.id === 'web-uv')) return;
+        state.editMetrics.push({ id: 'web-uv', name: '官网日 UV', val: '待取数', sub: '目标 3,000 · 新指标', fresh: true });
+        state.editRev += 1;
+        state.previewTab = 'dashboard';
+        state.editMessages.push(
+          { role: 'user', time: now, text: '数据看板加一个「官网日 UV」指标，目标 3000。' },
+          { role: 'agent', time: now, text: '已新增指标 `web-uv`（目标 3,000）并加入 HTML 看板白名单，已通知「数据」成员晚间采集。', cmdTitle: 'roami okr metric add web-uv & sync', cmd: 'roami okr metric add --id web-uv --name "官网日 UV" --target 3000\nroami okr dashboard update --add-metrics web-uv && roami okr sync' }
+        );
+      } else if (kind === 'switch') {
+        const d = state.editMembers.find(m => m.id === 'data');
+        if (d) { d.exec = 'Claude Code · Sonnet 4.6'; d.fresh = true; }
+        state.previewTab = 'team';
+        state.editMessages.push(
+          { role: 'user', time: now, text: '把「数据」成员切到 Claude Code Sonnet 4.6。' },
+          { role: 'agent', time: now, text: '已为 **数据** 成员下发热切换（`Claude Code · Sonnet 4.6`），保留原有手册与历史任务上下文。', cmdTitle: 'roami swarm member switch 数据', cmd: 'roami swarm member switch --swarm sw-63020cb6 数据 --executor claude --model claude-sonnet-4-6' }
+        );
+      } else if (kind === 'cron') {
+        state.editCrons[0].time = '每天 09:30'; state.editCrons[0].fresh = true;
+        state.editCrons[1].time = '每天 21:00'; state.editCrons[1].fresh = true;
+        state.previewTab = 'team';
+        state.editMessages.push(
+          { role: 'user', time: now, text: '把你的每日巡检和复盘时间调成 09:30 和 21:00。' },
+          { role: 'agent', time: now, text: '已更新两条定时节拍为 **每天 09:30** 和 **每天 21:00**（私聊直达，不打扰群聊）。', cmdTitle: 'roami swarm cron update (x2)', cmd: 'roami swarm cron update crn-05ht8ppe --expr "30 9 * * *" --delivery direct\nroami swarm cron update crn-0t80am2c --expr "0 21 * * *" --delivery direct' }
+        );
+      }
+      render();
+    }
+
+    function goStep(n) {
+      state.step = Math.max(1, Math.min(maxStep(), n));
+      if (state.withOkr) {
+        if (state.step === 2) state.previewTab = 'okr';
+        else if (state.step === 3) state.previewTab = 'dashboard';
+        else if (state.step >= 4) state.previewTab = 'team';
+      } else {
+        state.previewTab = 'team';
+      }
+      render();
+    }
+
+    function renderProgressStrip() {
+      const strip = $('progress-strip');
+      if (state.scenario === 'edit') {
+        strip.classList.add('hidden');
+        return;
+      }
+      strip.classList.remove('hidden');
+      const meta = stepsMeta();
+      strip.innerHTML = meta.map((s, idx) => {
+        const cls = state.step > s.id ? 'done' : state.step === s.id ? 'active' : '';
+        const sep = idx < meta.length - 1 ? '<span class="step-sep"></span>' : '';
+        return `<button type="button" class="step-pill ${cls}" data-step="${s.id}">${esc(s.label)}</button>${sep}`;
+      }).join('');
+      strip.querySelectorAll('.step-pill').forEach(btn => {
+        btn.onclick = () => goStep(Number(btn.dataset.step));
+      });
+    }
+
+    function currentHasOkr() {
+      return state.scenario === 'edit' ? state.editKind === 'okr' : state.withOkr;
+    }
+
+    function renderPreviewTabs() {
+      const hasOkr = currentHasOkr();
+      const tabs = hasOkr
+        ? [
+            { key: 'okr', label: 'OKR', dot: state.scenario !== 'edit' && state.step >= 2 },
+            { key: 'dashboard', label: '数据看板', dot: state.scenario !== 'edit' && state.step >= 3 },
+            { key: 'team', label: '团队', dot: state.scenario !== 'edit' && state.step >= 4 },
+            { key: 'files', label: '项目文件', dot: state.scenario !== 'edit' && state.step >= 4 }
+          ]
+        : [
+            { key: 'team', label: '团队', dot: state.scenario !== 'edit' && state.step >= 2 },
+            { key: 'files', label: '项目文件', dot: state.scenario !== 'edit' && state.step >= 2 }
+          ];
+
+      if (!tabs.some(t => t.key === state.previewTab)) state.previewTab = tabs[0].key;
+
+      const list = $('tabs-list');
+      list.innerHTML = tabs.map(t =>
+        `<button type="button" class="tab-btn ${t.key === state.previewTab ? 'active' : ''}" data-tab="${t.key}">${esc(t.label)}${t.dot ? ' <span class="tab-dot"></span>' : ''}</button>`
+      ).join('');
+      list.querySelectorAll('.tab-btn').forEach(btn => {
+        btn.onclick = () => { state.previewTab = btn.dataset.tab; render(); };
+      });
+
+      if (state.scenario === 'edit') {
+        $('rev-tag').textContent = hasOkr ? `r${state.editRev}` : 'sw-8f21c04a';
+      } else {
+        $('rev-tag').textContent = hasOkr ? (state.step < 2 ? '草稿' : `r${Math.min(state.step - 1, 3)}`) : 'sw-91a4f2c8';
+      }
+    }
+
+    function renderPreviewBody() {
+      const box = $('preview-scroll');
+      const isEdit = state.scenario === 'edit';
+      const hasOkr = currentHasOkr();
+
+      if (state.previewTab === 'okr') {
+        if (!isEdit && state.step < 2) {
+          box.innerHTML = `<div class="empty-hint">确认蓝图后，Main 会通过 <code>roami okr update</code> 写入目标与关键结果，并在此实时展示。</div>`;
+          return;
+        }
+        const pct = isEdit ? [62, 92, 64] : [0, 0, 0];
+        const vals = isEdit ? ['1,248 / 2,000', '18,420 / 20,000', '9,630 / 15,000'] : ['待取数 / 2,000', '待取数 / 20,000', '待取数 / 15,000'];
+        box.innerHTML = `
+          <div class="okr-obj-card">
+            <h3>Roami 开源社区冷启动与核心渠道增长</h3>
+            <div class="okr-period">周期：2026-12-19 — 2027-01-18 · 绑定团队：Swarm v2</div>
+            <div class="kr-item"><div class="kr-row"><span>KR1 · GitHub Stars 达到 2,000</span><span class="rev-tag">${vals[0]}</span></div><div class="kr-bar"><i style="width:${pct[0]}%"></i></div></div>
+            <div class="kr-item"><div class="kr-row"><span>KR2 · X 日均有效曝光达到 20,000</span><span class="rev-tag">${vals[1]}</span></div><div class="kr-bar"><i style="width:${pct[1]}%"></i></div></div>
+            <div class="kr-item"><div class="kr-row"><span>KR3 · B站实战视频累计播放 15,000</span><span class="rev-tag">${vals[2]}</span></div><div class="kr-bar"><i style="width:${pct[2]}%"></i></div></div>
+          </div>`;
+        return;
+      }
+
+      if (state.previewTab === 'dashboard') {
+        if (!isEdit && state.step < 3) {
+          box.innerHTML = `<div class="empty-hint">步骤 3 完成后，这里将实时预览已注册的指标卡片与 HTML 看板。</div>`;
+          return;
+        }
+        const metrics = isEdit ? state.editMetrics : [
+          { name: 'GitHub Stars', val: '待取数', sub: '目标 2,000 · 严禁造假', fresh: state.step === 3 },
+          { name: 'X 日曝光', val: '待取数', sub: '目标 20,000 · 附证据入库', fresh: state.step === 3 },
+          { name: 'B站累计播放', val: '待取数', sub: '目标 15,000 · 附证据入库', fresh: state.step === 3 },
+          { name: '日均有效发布', val: '待取数', sub: '目标 4 条/天', fresh: state.step === 3 }
+        ];
+        box.innerHTML = `
+          <div class="kpi-grid">
+            ${metrics.map(m => `<div class="kpi-card ${m.fresh ? 'highlight' : ''}"><span class="kpi-name">${esc(m.name)}</span><span class="kpi-val">${esc(m.val)}</span><span class="kpi-sub">${esc(m.sub)}</span></div>`).join('')}
+          </div>
+          <div class="chart-box">
+            <div class="section-title"><span>核心趋势（.roami/okr/dashboard/index.html）</span><span>${isEdit ? '近 7 天已核验' : '等待首次真实取数'}</span></div>
+            <svg class="spark" viewBox="0 0 360 92" fill="none">
+              <line x1="0" y1="84" x2="360" y2="84" stroke="var(--border-subtle)" stroke-width="1"/>
+              <line x1="0" y1="44" x2="360" y2="44" stroke="var(--border-subtle)" stroke-dasharray="3 3" stroke-width="1"/>
+              ${isEdit
+                ? `<polyline points="12,74 70,66 128,58 186,49 244,36 302,28 348,18" stroke="var(--accent)" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/><circle cx="348" cy="18" r="3.5" fill="var(--accent)"/>`
+                : `<text x="180" y="50" text-anchor="middle" fill="var(--text-dimmer)" font-size="12">尚未采集真实观测点（首次取数后自动绘图）</text>`}
+            </svg>
+          </div>`;
+        return;
+      }
+
+      if (state.previewTab === 'team') {
+        let members = [];
+        let tasks = [];
+        let crons = [];
+        const mainExecStr = selectedExecModelLabel();
+
+        if (isEdit && state.editKind === 'okr') {
+          members = state.editMembers;
+          crons = state.editCrons;
+        } else if (isEdit && state.editKind === 'plain') {
+          members = [
+            { avatar: 'M', cls: '', name: 'Main', role: '统筹与验收', exec: 'AGY · Gemini 3 Pro', mission: '统筹支付模块拆分、把关 PR 质量与阻塞协调。', file: 'agents/main/AGENTS.md', fresh: false },
+            { avatar: '架', cls: 'x', name: '架构师', role: '边界与契约', exec: 'AGY · Gemini 3 Pro', mission: '定义支付核心状态机与接口契约。', file: 'agents/arch/AGENTS.md', fresh: false },
+            { avatar: '后', cls: 'data', name: '后端开发', role: 'Go 实现', exec: 'Claude Code · Sonnet 4.6', mission: '重构 Go 支付核心逻辑与幂等表结构。', file: 'agents/backend/AGENTS.md', fresh: false },
+            { avatar: '测', cls: 'bili', name: '测试验证', role: '单测与压测', exec: 'MiniMax Code · M2.7', mission: '补齐边界单测与并发幂等压测报告。', file: 'agents/qa/AGENTS.md', fresh: false }
+          ];
+          crons = [{ time: '每天 18:00', target: 'Main · 私聊触发', prompt: '汇总当日重构进展、PR 状态与卡点。', fresh: false }];
+        } else if (!hasOkr) {
+          const teamReady = state.step >= 2;
+          members = teamReady
+            ? [
+                { avatar: 'M', cls: '', name: 'Main', role: '统筹与验收', exec: mainExecStr, mission: '统筹支付核心重构、把关接口与 PR 质量并推进合入。', file: 'agents/main/AGENTS.md', fresh: false },
+                { avatar: '架', cls: 'x', name: '架构师', role: '边界与契约', exec: 'AGY · Gemini 3 Pro', mission: '梳理支付核心状态机与事务边界，输出简洁接口定义。', file: 'agents/arch/AGENTS.md', fresh: state.step === 2 },
+                { avatar: '后', cls: 'data', name: '后端开发', role: 'Go 实现', exec: 'Claude Code · Sonnet 4.6', mission: '按契约重构 Go 支付服务与幂等表结构，保持单测绿灯。', file: 'agents/backend/AGENTS.md', fresh: state.step === 2 },
+                { avatar: '测', cls: 'bili', name: '测试验证', role: '单测与压测', exec: 'MiniMax Code · M2.7', mission: '补齐边界单测、并发幂等压测与回滚演练报告。', file: 'agents/qa/AGENTS.md', fresh: state.step === 2 }
+              ]
+            : [{ avatar: 'M', cls: '', name: 'Main', role: '统筹与验收', exec: mainExecStr, mission: '已按选定执行器与模型就绪，等待确认蓝图后招募其余成员。', file: 'agents/main/AGENTS.md', fresh: false }];
+          if (state.step >= 3) {
+            tasks = [
+              { title: '输出支付核心接口契约与状态机设计', owner: '架构师' },
+              { title: '重构下单幂等与事务核心模块', owner: '后端开发' },
+              { title: '搭建并发幂等压测与边界单测', owner: '测试验证' }
+            ];
+            crons = [{ time: '每天 18:00', target: 'Main · 私聊触发', prompt: '汇总当日重构进展与卡点（可选定时）。', fresh: true }];
+          }
+        } else {
+          const teamReady = state.step >= 4;
+          members = teamReady
+            ? [
+                { avatar: 'M', cls: '', name: 'Main', role: '统筹与审核', exec: mainExecStr, mission: '统筹宣传 OKR，审核 X / B站草稿与数据证据，依据看板复盘下轮方向。', file: 'agents/main/AGENTS.md', fresh: false },
+                { avatar: '数', cls: 'data', name: '数据', role: '取数与看板', exec: 'MiniMax Code · M2.7', mission: '每日抓取 GitHub / X / B站真实指标并批量写入 OKR 看板。', file: 'agents/data/AGENTS.md', fresh: state.step === 4 },
+                { avatar: 'X', cls: 'x', name: 'X 运营', role: '海外社媒', exec: 'AGY · Gemini 3 Pro', mission: '负责英文推文与演示动图，审核通过后用 roami adb / chrome 发布。', file: 'agents/x/AGENTS.md', fresh: state.step === 4 },
+                { avatar: 'B', cls: 'bili', name: 'B站运营', role: '视频与专栏', exec: 'Claude Code · Sonnet 4.6', mission: '负责中文实战短视频与图文稿件，审核通过后用 roami chrome 发布。', file: 'agents/bilibili/AGENTS.md', fresh: state.step === 4 }
+              ]
+            : [{ avatar: 'M', cls: '', name: 'Main', role: '统筹与审核', exec: mainExecStr, mission: '已按选定执行器与模型就绪，正在逐步构建 OKR、看板与团队。', file: 'agents/main/AGENTS.md', fresh: false }];
+          if (state.step >= 5) {
+            tasks = [
+              { title: '首次全渠道真实取数入看板', owner: '数据' },
+              { title: '起草首篇 Roami 开源发布 Thread', owner: 'X 运营' },
+              { title: '制作 90 秒真机演示短视频脚本', owner: 'B站运营' }
+            ];
+            crons = [
+              { time: '每天 10:00', target: 'Main · 私聊触发', prompt: '早间巡检与开工：核查昨日指标并布置今日重点。', fresh: true },
+              { time: '每天 20:30', target: 'Main · 私聊触发', prompt: '晚间取数与复盘：核对当日入库证据并确定明日方向。', fresh: true }
+            ];
+          }
+        }
+
+        box.innerHTML = `
+          <div>
+            <div class="section-title"><span>Swarm v2 成员（${members.length}）</span><span>实时读取原生 Swarm</span></div>
+            <div class="member-list">
+              ${members.map(m => `
+                <div class="member-row ${m.fresh ? 'fresh' : ''}">
+                  <span class="avatar ${m.cls}">${esc(m.avatar)}</span>
+                  <div class="member-main">
+                    <div class="member-top">
+                      <span class="member-name">${esc(m.name)} <span style="font-weight:400;color:var(--text-dim);font-size:12px">${esc(m.role)}</span></span>
+                      <span class="exec-pill">${esc(m.exec)}</span>
+                    </div>
+                    <div class="member-mission">${esc(m.mission)}</div>
+                    <div class="member-foot"><span>手册：</span><button type="button" class="link-btn" data-open-file="${esc(m.file)}">${esc(m.file)}</button></div>
+                  </div>
+                </div>`).join('')}
+            </div>
+          </div>
+          ${tasks.length ? `<div><div class="section-title"><span>首批起步任务（${tasks.length}）</span><span>待启动</span></div><div style="display:flex;flex-direction:column;gap:8px">${tasks.map(t => `<div class="cron-row"><div class="cron-top"><span>${esc(t.title)}</span><span class="exec-pill">${esc(t.owner)}</span></div></div>`).join('')}</div></div>` : ''}
+          <div>
+            <div class="section-title"><span>定时节拍（${crons.length}）</span><span>Main 驱动全队</span></div>
+            ${crons.length ? `<div style="display:flex;flex-direction:column;gap:8px">${crons.map(c => `<div class="cron-row" style="${c.fresh ? 'border-color:var(--ok-border);background:var(--ok-soft)' : ''}"><div class="cron-top"><span>${esc(c.time)}</span><span class="exec-pill">${esc(c.target)}</span></div><div class="cron-prompt">${esc(c.prompt)}</div></div>`).join('')}</div>` : `<div class="empty-hint">最后一步完成后将显示 Main 的巡检定时（普通 Swarm 也可不设定时）。</div>`}
+          </div>`;
+
+        box.querySelectorAll('[data-open-file]').forEach(btn => {
+          btn.onclick = () => { state.selectedFile = btn.dataset.openFile; state.previewTab = 'files'; render(); };
+        });
+        return;
+      }
+
+      // Files tab
+      const readyStep = hasOkr ? 4 : 2;
+      if (!isEdit && state.step < readyStep) {
+        box.innerHTML = `<div class="empty-hint">团队成员创建完成后，可在此直接审阅项目根 <code>AGENTS.md</code> 与各角色手册。</div>`;
+        return;
+      }
+      const files = isEdit ? (state.editKind === 'okr' ? state.editFiles : PLAIN_FILES) : (hasOkr ? OKR_FILES : PLAIN_FILES);
+      const keys = Object.keys(files);
+      if (!files[state.selectedFile]) state.selectedFile = keys[0];
+      box.innerHTML = `
+        <div class="file-tree">${keys.map(k => `<button type="button" class="file-item ${k === state.selectedFile ? 'active' : ''}" data-file="${esc(k)}">${esc(k)}</button>`).join('')}</div>
+        <pre class="file-viewer">${esc(files[state.selectedFile])}</pre>`;
+      box.querySelectorAll('[data-file]').forEach(btn => {
+        btn.onclick = () => { state.selectedFile = btn.dataset.file; render(); };
+      });
+    }
+
+    // Events
+    $('sc-plain').onclick = () => switchScenario('plain');
+    $('sc-okr').onclick = () => switchScenario('okr');
+    $('sc-edit').onclick = () => switchScenario('edit');
+    $('theme-btn').onclick = () => {
+      const h = document.documentElement;
+      h.dataset.theme = h.dataset.theme === 'dark' ? 'light' : 'dark';
+    };
+    $('back-btn').onclick = () => {
+      if (state.scenario !== 'edit' && state.step > 0) { state.step = 0; render(); }
+    };
+    $('launch-exec').onchange = e => {
+      state.launchExec = e.target.value;
+      state.launchModel = 'default';
+      populateModelSelect();
+    };
+    $('launch-model').onchange = e => { state.launchModel = e.target.value; };
+    $('launch-dir').oninput = e => { state.launchDir = e.target.value; };
+    $('launch-input').oninput = e => { state.launchPrompt = e.target.value; };
+    $('with-okr-toggle').onchange = e => {
+      state.withOkr = e.target.checked;
+      state.scenario = state.withOkr ? 'okr' : 'plain';
+      const first = (state.withOkr ? OKR_PRESETS : PLAIN_PRESETS)[0];
+      state.launchDir = first.dir;
+      state.launchPrompt = first.text;
+      render();
+    };
+    $('rhythm-confirm').onclick = () => { state.rhythm = 'confirm'; render(); };
+    $('rhythm-direct').onclick = () => { state.rhythm = 'direct'; render(); };
+    $('manual-btn').onclick = () => { alert('保留低干扰回退入口：直接新建空白 Swarm（或手动填表配置 OKR）。'); };
+    $('start-build-btn').onclick = () => {
+      state.launchPrompt = $('launch-input').value.trim() || state.launchPrompt;
+      state.launchDir = $('launch-dir').value.trim() || state.launchDir;
+      state.step = state.rhythm === 'confirm' ? 1 : maxStep();
+      state.previewTab = state.withOkr && state.step === 1 ? 'okr' : 'team';
+      render();
+    };
+    $('mode-rendered').onclick = () => { state.chatMode = 'rendered'; render(); };
+    $('mode-terminal').onclick = () => { state.chatMode = 'terminal'; render(); };
+    $('enter-team-btn').onclick = () => {
+      state.editKind = state.withOkr ? 'okr' : 'plain';
+      switchScenario('edit');
+    };
+    $('chat-send-btn').onclick = () => {
+      const input = $('chat-input');
+      const txt = input.value.trim();
+      if (!txt) return;
+      input.value = '';
+      if (state.scenario !== 'edit') {
+        if (state.step < maxStep()) goStep(state.step + 1);
+      } else {
+        state.editMessages.push(
+          { role: 'user', time: '16:03', text: txt },
+          { role: 'agent', time: '16:03', text: `收到，已按你的要求执行「${txt}」，右侧预览已同步刷新。`, cmdTitle: 'roami swarm / roami okr CLI 已执行', cmd: '# Main 已调用对应 CLI 完成调整' }
+        );
+        if (state.editKind === 'okr') state.editRev += 1;
+        render();
+      }
+    };
+
+    populateModelSelect();
+    render();
+  </script>
+</body>
+</html>

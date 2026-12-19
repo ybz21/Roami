@@ -18,6 +18,7 @@ export { NewSwarmModal } from './NewSwarmModal'
 export { NewSwarmV2Modal } from './NewSwarmV2Modal'
 
 const SwarmV2Workspace = lazyRetry(() => import('./SwarmV2Workspace'))
+const SwarmBuilderWorkspace = lazyRetry(() => import('./SwarmBuilderWorkspace'))
 
 function v2StatusColor(item: SwarmV2Summary): string {
   if (item.archived) return 'var(--text-muted)'
@@ -67,6 +68,7 @@ export default function Swarm({
     v2: SwarmV2Summary[] | null
   }>(() => ({ scope, legacy: null, v2: null }))
   const [error, setError] = useState(false)
+  const [building, setBuilding] = useState(false)
   const [creating, setCreating] = useState(false)
   const [archived, setArchived] = useState(false)
   const [probed, setProbed] = useState<{ key: string; mode: 'v2' | 'legacy' } | null>(null)
@@ -142,6 +144,7 @@ export default function Swarm({
           <SwarmV2Workspace
             key={scope + initialSwarm}
             swarmId={initialSwarm}
+            embedded={embedded}
             openTerm={openTerm}
             onOpenFile={onOpenFile}
             onBack={!embedded && onNav ? () => onNav(null) : undefined}
@@ -164,6 +167,25 @@ export default function Swarm({
         onRecipientChange={onRecipientChange}
         roles={roles}
       />
+    )
+  }
+
+  if (building) {
+    return (
+      <Suspense fallback={<div className="swarm-directory"><Spin /></div>}>
+        <SwarmBuilderWorkspace
+          projectId={projectId}
+          onBack={() => setBuilding(false)}
+          onManualCreate={() => {
+            setBuilding(false)
+            setCreating(true)
+          }}
+          onEnterTeam={id => {
+            setBuilding(false)
+            onNav?.(id)
+          }}
+        />
+      </Suspense>
     )
   }
 
@@ -191,7 +213,7 @@ export default function Swarm({
               { value: 'archived', label: t('swarm.status.archived') },
             ]}
           />
-          <Button type="primary" icon={<PlusIcon />} onClick={() => setCreating(true)}>
+          <Button type="primary" icon={<PlusIcon />} onClick={() => setBuilding(true)}>
             {t('swarm.new')}
           </Button>
         </div>

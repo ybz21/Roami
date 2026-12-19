@@ -1569,17 +1569,19 @@ func runV2CronGroup(ctx context.Context, injected *V2Client, rt runtime.Runtime,
 		return runV2CronAdd(ctx, injected, rt, rest, w)
 	case "after":
 		return runV2CronAfter(ctx, injected, rt, rest, w)
+	case "update":
+		return runV2CronUpdate(ctx, injected, rt, rest, w)
 	case "ls", "list":
 		return runV2CronList(ctx, injected, rt, rest, w)
 	case "rm", "remove", "delete":
 		return runV2CronRemove(ctx, injected, rt, rest, w)
 	default:
-		return fmt.Errorf("SWARM_INVALID_INPUT: unknown cron subcommand %q (expected add|after|ls|rm)", action)
+		return fmt.Errorf("SWARM_INVALID_INPUT: unknown cron subcommand %q (expected add|after|update|ls|rm)", action)
 	}
 }
 
 func runV2CronAdd(ctx context.Context, injected *V2Client, rt runtime.Runtime, args []string, w io.Writer) error {
-	opts, err := parseV2Options(args, "to tz timezone name schedule prompt", "")
+	opts, err := parseV2Options(args, "to member tz timezone name schedule expr prompt delivery", "")
 	if err != nil {
 		return err
 	}
@@ -1589,6 +1591,12 @@ func runV2CronAdd(ctx context.Context, injected *V2Client, rt runtime.Runtime, a
 		posSwarm, pos = pos[0], pos[1:]
 	}
 	expr := opts.value("schedule")
+	if e := opts.value("expr"); e != "" {
+		if expr != "" {
+			return fmt.Errorf("SWARM_INVALID_INPUT: do not mix --expr and --schedule")
+		}
+		expr = e
+	}
 	prompt := strings.TrimSpace(opts.rawValue("prompt"))
 	switch len(pos) {
 	case 2:
@@ -1615,8 +1623,14 @@ func runV2CronAdd(ctx context.Context, injected *V2Client, rt runtime.Runtime, a
 		return fmt.Errorf("SWARM_INVALID_INPUT: cron prompt is required")
 	}
 	target := stripAtPrefix(opts.value("to"))
+	if m := stripAtPrefix(opts.value("member")); m != "" {
+		if target != "" {
+			return fmt.Errorf("SWARM_INVALID_INPUT: do not mix --to and --member")
+		}
+		target = m
+	}
 	if target == "" {
-		return fmt.Errorf("SWARM_INVALID_INPUT: --to is required")
+		return fmt.Errorf("SWARM_INVALID_INPUT: --to (or --member) is required")
 	}
 	tz := opts.value("tz")
 	if t := opts.value("timezone"); t != "" {
@@ -1624,6 +1638,18 @@ func runV2CronAdd(ctx context.Context, injected *V2Client, rt runtime.Runtime, a
 			return fmt.Errorf("SWARM_INVALID_INPUT: do not mix --tz and --timezone")
 		}
 		tz = t
+	}
+	delivery := ""
+	if opts.has("delivery") {
+		rawDelivery := strings.TrimSpace(opts.value("delivery"))
+		if rawDelivery == "" {
+			return fmt.Errorf("SWARM_INVALID_INPUT: --delivery must be direct or group")
+		}
+		mode, modeErr := swarmcore.NormalizeCronDeliveryMode(rawDelivery)
+		if modeErr != nil {
+			return fmt.Errorf("SWARM_INVALID_INPUT: %v", modeErr)
+		}
+		delivery = mode
 	}
 	swarmID, err := resolveV2SwarmID(opts, posSwarm)
 	if err != nil {
@@ -1642,6 +1668,7 @@ func runV2CronAdd(ctx context.Context, injected *V2Client, rt runtime.Runtime, a
 		Schedule:       expr,
 		Timezone:       tz,
 		Prompt:         prompt,
+		DeliveryMode:   delivery,
 	})
 	if err != nil {
 		return err
@@ -1651,6 +1678,170 @@ func runV2CronAdd(ctx context.Context, injected *V2Client, rt runtime.Runtime, a
 	}
 	fmt.Fprintf(w, "已创建定时提醒 %s (%s) → %s: %s\n", job.ID, job.Schedule, job.TargetMemberID, job.Prompt)
 	return nil
+}
+
+func runV2CronUpdate(ctx context.Context, injected *V2Client, rt runtime.Runtime, args []string, w io.Writer) error {
+	opts, err := parseV2Options(args, "name member to expr schedule tz timezone delivery prompt", "enable disable")
+	if err != nil {
+		return err
+	}
+	posSwarm, pos, err := takeOptionalSwarmPositional(opts, 1)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 1 || strings.TrimSpace(pos[0]) == "" {
+		return fmt.Errorf("SWARM_INVALID_INPUT: cron ID is required")
+	}
+	cronID := strings.TrimSpace(pos[0])
+	if opts.switches["enable"] && opts.switches["disable"] {
+		return fmt.Errorf("SWARM_INVALID_INPUT: cannot pass both --enable and --disable")
+	}
+	if opts.has("member") && opts.has("to") {
+		return fmt.Errorf("SWARM_INVALID_INPUT: do not mix --member and --to")
+	}
+	if opts.has("expr") && opts.has("schedule") {
+		return fmt.Errorf("SWARM_INVALID_INPUT: do not mix --expr and --schedule")
+	}
+	if opts.has("tz") && opts.has("timezone") {
+		return fmt.Errorf("SWARM_INVALID_INPUT: do not mix --tz and --timezone")
+	}
+
+	var req V2UpdateCronRequest
+	changed := false
+	if opts.switches["enable"] {
+		v := true
+		req.Enabled = &v
+		changed = true
+	} else if opts.switches["disable"] {
+		v := false
+		req.Enabled = &v
+		changed = true
+	}
+	if opts.has("name") {
+		v := opts.value("name")
+		req.Name = &v
+		changed = true
+	}
+	if opts.has("expr") {
+		v := strings.TrimSpace(opts.value("expr"))
+		if v == "" {
+			return fmt.Errorf("SWARM_INVALID_INPUT: --expr cannot be empty")
+		}
+		req.Schedule = &v
+		changed = true
+	} else if opts.has("schedule") {
+		v := strings.TrimSpace(opts.value("schedule"))
+		if v == "" {
+			return fmt.Errorf("SWARM_INVALID_INPUT: --schedule cannot be empty")
+		}
+		req.Schedule = &v
+		changed = true
+	}
+	if opts.has("tz") {
+		v := strings.TrimSpace(opts.value("tz"))
+		req.Timezone = &v
+		changed = true
+	} else if opts.has("timezone") {
+		v := strings.TrimSpace(opts.value("timezone"))
+		req.Timezone = &v
+		changed = true
+	}
+	if opts.has("delivery") {
+		rawDelivery := strings.TrimSpace(opts.value("delivery"))
+		if rawDelivery == "" {
+			return fmt.Errorf("SWARM_INVALID_INPUT: --delivery must be direct or group")
+		}
+		mode, modeErr := swarmcore.NormalizeCronDeliveryMode(rawDelivery)
+		if modeErr != nil {
+			return fmt.Errorf("SWARM_INVALID_INPUT: %v", modeErr)
+		}
+		req.DeliveryMode = &mode
+		changed = true
+	}
+	if opts.has("prompt") {
+		v := strings.TrimSpace(opts.rawValue("prompt"))
+		if v == "" {
+			return fmt.Errorf("SWARM_INVALID_INPUT: --prompt cannot be empty")
+		}
+		req.Prompt = &v
+		changed = true
+	}
+
+	rawMember := ""
+	if opts.has("member") {
+		rawMember = stripAtPrefix(opts.value("member"))
+		if rawMember == "" {
+			return fmt.Errorf("SWARM_INVALID_INPUT: --member cannot be empty")
+		}
+		changed = true
+	} else if opts.has("to") {
+		rawMember = stripAtPrefix(opts.value("to"))
+		if rawMember == "" {
+			return fmt.Errorf("SWARM_INVALID_INPUT: --to cannot be empty")
+		}
+		changed = true
+	}
+	if !changed {
+		return fmt.Errorf("SWARM_INVALID_INPUT: at least one field to update is required")
+	}
+
+	swarmID, err := resolveV2SwarmID(opts, posSwarm)
+	if err != nil {
+		return err
+	}
+	memberID := resolveV2MemberID(opts)
+	client, closeFn, err := openV2Client(injected, rt, opts, swarmID, memberID)
+	if err != nil {
+		return err
+	}
+	defer closeFn()
+
+	if rawMember != "" {
+		resolvedID, resolveErr := resolveV2CronMemberID(ctx, client, swarmID, rawMember)
+		if resolveErr != nil {
+			return resolveErr
+		}
+		req.TargetMemberID = &resolvedID
+	}
+
+	job, raw, err := client.UpdateCron(ctx, swarmID, cronID, req)
+	if err != nil {
+		return err
+	}
+	if isV2JSON(opts) {
+		return writeJSON(w, raw)
+	}
+	state := "enabled"
+	if !job.Enabled {
+		state = "disabled"
+	}
+	fmt.Fprintf(w, "已更新定时任务 %s (%s, %s) → %s: %s\n", job.ID, fallbackDash(job.Schedule), state, job.TargetMemberID, job.Prompt)
+	return nil
+}
+
+func resolveV2CronMemberID(ctx context.Context, client *V2Client, swarmID, ref string) (string, error) {
+	snap, _, err := client.GetSwarm(ctx, swarmID)
+	if err != nil {
+		return "", err
+	}
+	for _, m := range snap.Members {
+		if m.ID == ref {
+			return m.ID, nil
+		}
+	}
+	for _, m := range snap.Members {
+		if strings.EqualFold(m.Name, ref) {
+			return m.ID, nil
+		}
+	}
+	if strings.EqualFold(ref, string(swarmcore.RoleMain)) {
+		for _, m := range snap.Members {
+			if m.Role == swarmcore.RoleMain {
+				return m.ID, nil
+			}
+		}
+	}
+	return "", fmt.Errorf("SWARM_INVALID_INPUT: member %q not found in swarm %s", ref, swarmID)
 }
 
 func runV2CronAfter(ctx context.Context, injected *V2Client, rt runtime.Runtime, args []string, w io.Writer) error {
@@ -2143,8 +2334,9 @@ var v2HelpSpecs = map[string]helpSpec{
 	"members":        {"列出团队成员及实时状态", "[--all] [--json]", "roami swarm members", nil},
 	"submit":         {"登记交付产物文件", "--file <RELPATH> --summary <TEXT> [--task ID] [--json]", `roami swarm submit --file reports/summary.md --summary "周度复盘"`, nil},
 	"artifacts":      {"列出团队产物清单", "[--task ID] [--limit N] [--json]", "roami swarm artifacts --limit 20", nil},
-	"cron add":       {"添加周期定时提醒", "<EXPR> --to <MEMBER> <PROMPT> [--tz TZ] [--name NAME] [--json]", `roami swarm cron add "0 9 * * *" --to Main "每日开班"`, nil},
+	"cron add":       {"添加周期定时提醒", "<EXPR> --to|--member <MEMBER> <PROMPT> [--delivery direct|group] [--tz TZ] [--name NAME] [--json]", `roami swarm cron add "0 9 * * *" --member Main --delivery direct "每日开班"`, nil},
 	"cron after":     {"添加一次性延迟提醒", "<DURATION> <PROMPT> [--to MEMBER] [--name NAME] [--json]", `roami swarm cron after 30m "回头巡检"`, []string{"省略 --to 时默认提醒当前成员。"}},
+	"cron update":    {"更新定时提醒", "<CRON_ID> [--name NAME] [--member MEMBER] [--expr EXPR] [--tz TZ] [--delivery direct|group] [--prompt TEXT] [--enable|--disable] [--json]", `roami swarm cron update cr-1 --expr "0 10 * * *" --delivery group --enable`, nil},
 	"cron ls":        {"列出团队定时提醒", "[--json]", "roami swarm cron ls", nil},
 	"cron rm":        {"删除定时提醒", "<CRON_ID> [--json]", "roami swarm cron rm cr-1", nil},
 	"member add":     {"拉新成员入群", "<NAME> --executor <EXEC> [--model M] [--role main|member] [--mission TEXT] [--start|--no-start] [--json]", `roami swarm member add api --executor codex --model gpt-5.3-codex --mission "后端开发"`, nil},
@@ -2227,7 +2419,7 @@ func showV2Help(w io.Writer, topics []string) error {
 		}
 		rows = append(rows,
 			clihelp.Entry{Name: "task", Description: "新建或更新任务板条目（add / update）"},
-			clihelp.Entry{Name: "cron", Description: "管理周期定时提醒与一次性延迟闹钟（add / after / ls / rm）"},
+			clihelp.Entry{Name: "cron", Description: "管理周期定时提醒与一次性延迟闹钟（add / after / update / ls / rm）"},
 			clihelp.Entry{Name: "member", Description: "管理成员、长久主线、热切换框架与会话（add / remove / mission / switch / start / restart / stop）"},
 		)
 	}
