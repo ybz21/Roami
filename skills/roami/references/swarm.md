@@ -2,8 +2,8 @@
 
 需要**多角色分工、独立会话协作、群聊与私信、任务板、产物登记、定时巡检**时，使用 Swarm v2（`roami swarm`，`roami session swarm` 为同一入口）。
 
-- 完整的 **0→1 一句话搭建（普通 Swarm 与 OKR Swarm 双模式）** 与 **1→N 增量聊天调整** 流程，请直接使用专用 **`swarm` Skill**（[skills/swarm/SKILL.md](../../swarm/SKILL.md)）。
-- 涉及 OKR 目标与数据看板读写时，配合 **`okr-dashboard` Skill**（[skills/okr-dashboard/SKILL.md](../../okr-dashboard/SKILL.md)）；拆分研发角色与验收边界时可参考 `dev-roles` Skill。
+- 完整的 **0→1 一句话搭建** 与 **1→N 增量聊天调整** 流程，请直接使用专用 **`swarm` Skill**（[skills/swarm/SKILL.md](../../swarm/SKILL.md)）。
+- 拆分研发角色与验收边界时可参考 `dev-roles` Skill；项目自定义目标与数据看板读写请按项目对应 Skill 执行。
 
 ## 一、`roami swarm`（v2）命令速查
 
