@@ -79,13 +79,15 @@ type MemberPatch struct {
 
 // CronPatch mutates fields on a Swarm cron job or one-shot reminder.
 type CronPatch struct {
-	Enabled   *bool
-	Name      *string
-	Schedule  *string
-	Timezone  *string
-	Prompt    *string
-	RunAtMS   *int64
-	NextRunMS *int64
+	Enabled        *bool
+	Name           *string
+	TargetMemberID *string
+	Schedule       *string
+	Timezone       *string
+	Prompt         *string
+	DeliveryMode   *string
+	RunAtMS        *int64
+	NextRunMS      *int64
 }
 
 // TaskFilter narrows task board queries.
@@ -1466,6 +1468,9 @@ func validateArtifactRelPath(raw string) (string, error) {
 
 // ==================== 6. Crons ====================
 
+const cronSelectCols = `id, name, target_member_id, schedule, timezone, run_at_ms,
+	prompt, delivery_mode, enabled, last_run_ms, next_run_ms, created_by, created_ms`
+
 func (d *InstanceDB) CreateCron(c CronJob) (CronJob, error) {
 	c.TargetMemberID = strings.TrimSpace(c.TargetMemberID)
 	c.Schedule = strings.TrimSpace(c.Schedule)
@@ -1481,11 +1486,15 @@ func (d *InstanceDB) CreateCron(c CronJob) (CronJob, error) {
 	if c.Schedule == "" && c.RunAtMS <= 0 {
 		return CronJob{}, fmt.Errorf("%w: either schedule or runAtMs is required", ErrInvalid)
 	}
+	deliveryMode, err := NormalizeCronDeliveryMode(c.DeliveryMode)
+	if err != nil {
+		return CronJob{}, err
+	}
+	c.DeliveryMode = deliveryMode
 	if c.CreatedBy == "" {
 		c.CreatedBy = "human"
 	}
 	if c.ID == "" {
-		var err error
 		c.ID, err = randomPrefixedID("crn-", 12)
 		if err != nil {
 			return CronJob{}, err
@@ -1498,14 +1507,14 @@ func (d *InstanceDB) CreateCron(c CronJob) (CronJob, error) {
 		c.NextRunMS = c.RunAtMS
 	}
 
-	err := d.Tx(func(tx *sql.Tx) error {
+	err = d.Tx(func(tx *sql.Tx) error {
 		_, execErr := tx.Exec(
 			`INSERT INTO crons(
 				id, name, target_member_id, schedule, timezone, run_at_ms,
-				prompt, enabled, last_run_ms, next_run_ms, created_by, created_ms
-			) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				prompt, delivery_mode, enabled, last_run_ms, next_run_ms, created_by, created_ms
+			) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			c.ID, c.Name, c.TargetMemberID, c.Schedule, c.Timezone, c.RunAtMS,
-			c.Prompt, boolToInt(c.Enabled), c.LastRunMS, c.NextRunMS, c.CreatedBy, c.CreatedMS,
+			c.Prompt, c.DeliveryMode, boolToInt(c.Enabled), c.LastRunMS, c.NextRunMS, c.CreatedBy, c.CreatedMS,
 		)
 		if execErr != nil && isForeignKeyViolation(execErr) {
 			return fmt.Errorf("%w: target member %q", ErrMemberMissing, c.TargetMemberID)
@@ -1517,17 +1526,13 @@ func (d *InstanceDB) CreateCron(c CronJob) (CronJob, error) {
 
 func (d *InstanceDB) GetCron(cronID string) (CronJob, error) {
 	return scanCron(d.db.QueryRow(
-		`SELECT id, name, target_member_id, schedule, timezone, run_at_ms,
-		        prompt, enabled, last_run_ms, next_run_ms, created_by, created_ms
-		 FROM crons WHERE id = ?`,
+		`SELECT `+cronSelectCols+` FROM crons WHERE id = ?`,
 		cronID,
 	))
 }
 
 func (d *InstanceDB) ListCrons(enabledOnly bool) ([]CronJob, error) {
-	query := `SELECT id, name, target_member_id, schedule, timezone, run_at_ms,
-	                 prompt, enabled, last_run_ms, next_run_ms, created_by, created_ms
-	          FROM crons`
+	query := `SELECT ` + cronSelectCols + ` FROM crons`
 	if enabledOnly {
 		query += ` WHERE enabled = 1`
 	}
@@ -1538,8 +1543,7 @@ func (d *InstanceDB) ListCrons(enabledOnly bool) ([]CronJob, error) {
 // ListDueCrons scans enabled cron jobs and one-shot alarms whose next_run_ms <= nowMS.
 func (d *InstanceDB) ListDueCrons(nowMS int64) ([]CronJob, error) {
 	return d.queryCrons(
-		`SELECT id, name, target_member_id, schedule, timezone, run_at_ms,
-		        prompt, enabled, last_run_ms, next_run_ms, created_by, created_ms
+		`SELECT `+cronSelectCols+`
 		 FROM crons
 		 WHERE enabled = 1 AND next_run_ms > 0 AND next_run_ms <= ?
 		 ORDER BY next_run_ms ASC, id ASC`,
@@ -1566,9 +1570,7 @@ func (d *InstanceDB) RecordCronRun(cronID string, lastRunMS, nextRunMS int64, en
 			return ErrCronMissing
 		}
 		updated, err = scanCron(tx.QueryRow(
-			`SELECT id, name, target_member_id, schedule, timezone, run_at_ms,
-			        prompt, enabled, last_run_ms, next_run_ms, created_by, created_ms
-			 FROM crons WHERE id = ?`,
+			`SELECT `+cronSelectCols+` FROM crons WHERE id = ?`,
 			cronID,
 		))
 		return err
@@ -1595,9 +1597,7 @@ func recordCronRunIfMatchTx(tx *sql.Tx, expected CronJob, lastRunMS, nextRunMS i
 		return CronJob{}, false, nil
 	}
 	updated, err := scanCron(tx.QueryRow(
-		`SELECT id, name, target_member_id, schedule, timezone, run_at_ms,
-		        prompt, enabled, last_run_ms, next_run_ms, created_by, created_ms
-		 FROM crons WHERE id = ?`,
+		`SELECT `+cronSelectCols+` FROM crons WHERE id = ?`,
 		expected.ID,
 	))
 	if err != nil {
@@ -1619,9 +1619,7 @@ func (d *InstanceDB) UpdateCronWith(cronID string, buildPatch func(cur CronJob) 
 	var updated CronJob
 	err := d.Tx(func(tx *sql.Tx) error {
 		cur, err := scanCron(tx.QueryRow(
-			`SELECT id, name, target_member_id, schedule, timezone, run_at_ms,
-			        prompt, enabled, last_run_ms, next_run_ms, created_by, created_ms
-			 FROM crons WHERE id = ?`,
+			`SELECT `+cronSelectCols+` FROM crons WHERE id = ?`,
 			cronID,
 		))
 		if err != nil {
@@ -1641,6 +1639,13 @@ func applyCronPatchTx(tx *sql.Tx, cur CronJob, patch CronPatch) (CronJob, error)
 	if patch.Name != nil {
 		cur.Name = strings.TrimSpace(*patch.Name)
 	}
+	if patch.TargetMemberID != nil {
+		targetID := strings.TrimSpace(*patch.TargetMemberID)
+		if targetID == "" {
+			return CronJob{}, fmt.Errorf("%w: targetMemberId cannot be empty", ErrInvalid)
+		}
+		cur.TargetMemberID = targetID
+	}
 	if patch.Schedule != nil {
 		cur.Schedule = strings.TrimSpace(*patch.Schedule)
 	}
@@ -1653,6 +1658,13 @@ func applyCronPatchTx(tx *sql.Tx, cur CronJob, patch CronPatch) (CronJob, error)
 			return CronJob{}, fmt.Errorf("%w: cron prompt cannot be empty", ErrInvalid)
 		}
 		cur.Prompt = prompt
+	}
+	if patch.DeliveryMode != nil {
+		mode, err := NormalizeCronDeliveryMode(*patch.DeliveryMode)
+		if err != nil {
+			return CronJob{}, err
+		}
+		cur.DeliveryMode = mode
 	}
 	if patch.Enabled != nil {
 		cur.Enabled = *patch.Enabled
@@ -1669,13 +1681,16 @@ func applyCronPatchTx(tx *sql.Tx, cur CronJob, patch CronPatch) (CronJob, error)
 
 	_, err := tx.Exec(
 		`UPDATE crons
-		 SET name = ?, schedule = ?, timezone = ?, run_at_ms = ?,
-		     prompt = ?, enabled = ?, next_run_ms = ?
+		 SET name = ?, target_member_id = ?, schedule = ?, timezone = ?, run_at_ms = ?,
+		     prompt = ?, delivery_mode = ?, enabled = ?, next_run_ms = ?
 		 WHERE id = ?`,
-		cur.Name, cur.Schedule, cur.Timezone, cur.RunAtMS,
-		cur.Prompt, boolToInt(cur.Enabled), cur.NextRunMS, cur.ID,
+		cur.Name, cur.TargetMemberID, cur.Schedule, cur.Timezone, cur.RunAtMS,
+		cur.Prompt, cur.DeliveryMode, boolToInt(cur.Enabled), cur.NextRunMS, cur.ID,
 	)
 	if err != nil {
+		if isForeignKeyViolation(err) {
+			return CronJob{}, fmt.Errorf("%w: target member %q", ErrMemberMissing, cur.TargetMemberID)
+		}
 		return CronJob{}, err
 	}
 	return cur, nil
@@ -1721,13 +1736,16 @@ func scanCron(r rowScanner) (CronJob, error) {
 	var enabled int
 	err := r.Scan(
 		&c.ID, &c.Name, &c.TargetMemberID, &c.Schedule, &c.Timezone, &c.RunAtMS,
-		&c.Prompt, &enabled, &c.LastRunMS, &c.NextRunMS, &c.CreatedBy, &c.CreatedMS,
+		&c.Prompt, &c.DeliveryMode, &enabled, &c.LastRunMS, &c.NextRunMS, &c.CreatedBy, &c.CreatedMS,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return CronJob{}, ErrCronMissing
 	}
 	if err != nil {
 		return CronJob{}, err
+	}
+	if strings.TrimSpace(c.DeliveryMode) == "" {
+		c.DeliveryMode = CronDeliveryDirect
 	}
 	c.Enabled = enabled != 0
 	return c, nil

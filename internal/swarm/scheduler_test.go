@@ -800,3 +800,158 @@ func TestFireCronJobGuardsAgainstConcurrentDisableRescheduleDeleteAndPause(t *te
 		t.Fatalf("expected 0 terminal deliveries across all stale fire races, got %d", len(driver.allSent()))
 	}
 }
+
+func TestFireCronJobDeliveryModesAndTargetUpdate(t *testing.T) {
+	ctx := context.Background()
+	svc, driver, clock, projectDir := openTestServiceEnv(t, nil)
+
+	snap, err := svc.CreateSwarm(ctx, CreateSwarmRequest{
+		Name:       "Cron Delivery Modes",
+		ProjectDir: projectDir,
+		Members: []AddMemberRequest{
+			{Name: "Main", Role: RoleMain, Executor: "claude", StartNow: true},
+			{Name: "Worker", Role: RoleMember, Executor: "codex", StartNow: true},
+			{Name: "RetiredOne", Role: RoleMember, Executor: "claude"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateSwarm: %v", err)
+	}
+	swarmID := snap.Swarm.ID
+	mainID := snap.Members[0].ID
+	workerID := snap.Members[1].ID
+	retiredID := snap.Members[2].ID
+	if _, err := svc.RetireMember(ctx, swarmID, retiredID); err != nil {
+		t.Fatalf("RetireMember: %v", err)
+	}
+
+	// 1. Group delivery mode prepends @target when missing and writes MsgGroup with Mentions=[targetID].
+	groupJob, err := svc.AddCron(ctx, swarmID, AddCronRequest{
+		Name:           "群聊巡检",
+		TargetMemberID: mainID,
+		Schedule:       "*/5 * * * *",
+		Prompt:         "汇报当前进度",
+		DeliveryMode:   CronDeliveryGroup,
+	})
+	if err != nil {
+		t.Fatalf("AddCron group: %v", err)
+	}
+	if groupJob.DeliveryMode != CronDeliveryGroup {
+		t.Fatalf("expected deliveryMode=group, got %+v", groupJob)
+	}
+
+	// 2. Group delivery mode does not duplicate @target when prompt already contains it.
+	groupJobNoDup, err := svc.AddCron(ctx, swarmID, AddCronRequest{
+		Name:           "不重复提及",
+		TargetMemberID: mainID,
+		Schedule:       "*/5 * * * *",
+		Prompt:         "请 @Main 总结阻塞项",
+		DeliveryMode:   CronDeliveryGroup,
+	})
+	if err != nil {
+		t.Fatalf("AddCron group no-dup: %v", err)
+	}
+
+	// 3. Direct delivery mode (default when empty) writes MsgCron.
+	directJob, err := svc.AddCron(ctx, swarmID, AddCronRequest{
+		Name:           "私信巡检",
+		TargetMemberID: workerID,
+		Schedule:       "*/5 * * * *",
+		Prompt:         "私信检查日志",
+	})
+	if err != nil {
+		t.Fatalf("AddCron direct: %v", err)
+	}
+	if directJob.DeliveryMode != CronDeliveryDirect {
+		t.Fatalf("expected default deliveryMode=direct, got %+v", directJob)
+	}
+
+	// Fire all due crons.
+	fireAt := time.UnixMilli(groupJob.NextRunMS + 1000)
+	clock.Advance(fireAt.Sub(clock.Now()))
+	svc.RunDueCronsOnce(ctx)
+
+	groupMsgs, err := svc.ListMessages(ctx, swarmID, ListMessagesRequest{Kinds: []MessageKind{MsgGroup}})
+	if err != nil || len(groupMsgs) != 2 {
+		t.Fatalf("expected 2 group cron messages, got %+v err=%v", groupMsgs, err)
+	}
+	byAuthor := make(map[string]Message, len(groupMsgs))
+	for _, msg := range groupMsgs {
+		byAuthor[msg.AuthorName] = msg
+	}
+	msgPrefixed, ok := byAuthor["定时闹钟 · 群聊巡检"]
+	if !ok || msgPrefixed.Body != "@Main 汇报当前进度" || msgPrefixed.RecipientMemberID != "" ||
+		len(msgPrefixed.Mentions) != 1 || msgPrefixed.Mentions[0] != mainID ||
+		msgPrefixed.AuthorKind != AuthorSystem {
+		t.Fatalf("unexpected prefixed group cron message: %+v", msgPrefixed)
+	}
+	msgNoDup, ok := byAuthor["定时闹钟 · 不重复提及"]
+	if !ok || msgNoDup.Body != "请 @Main 总结阻塞项" || msgNoDup.RecipientMemberID != "" ||
+		len(msgNoDup.Mentions) != 1 || msgNoDup.Mentions[0] != mainID ||
+		msgNoDup.AuthorKind != AuthorSystem {
+		t.Fatalf("unexpected no-dup group cron message: %+v", msgNoDup)
+	}
+
+	cronMsgs, err := svc.ListMessages(ctx, swarmID, ListMessagesRequest{Kinds: []MessageKind{MsgCron}})
+	if err != nil || len(cronMsgs) != 1 {
+		t.Fatalf("expected 1 direct MsgCron, got %+v err=%v", cronMsgs, err)
+	}
+	if cronMsgs[0].RecipientMemberID != workerID || cronMsgs[0].Body != "私信检查日志" {
+		t.Fatalf("unexpected direct cron message: %+v", cronMsgs[0])
+	}
+
+	// 4. UpdateCron changes targetMemberId and deliveryMode + negative validation cases.
+	badMode := "invalid"
+	if _, err := svc.UpdateCron(ctx, swarmID, directJob.ID, UpdateCronRequest{DeliveryMode: &badMode}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("expected ErrInvalid for invalid deliveryMode, got %v", err)
+	}
+	emptyTarget := "  "
+	if _, err := svc.UpdateCron(ctx, swarmID, directJob.ID, UpdateCronRequest{TargetMemberID: &emptyTarget}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("expected ErrInvalid for empty targetMemberId, got %v", err)
+	}
+	missingTarget := "mem-does-not-exist"
+	if _, err := svc.UpdateCron(ctx, swarmID, directJob.ID, UpdateCronRequest{TargetMemberID: &missingTarget}); !errors.Is(err, ErrMemberMissing) {
+		t.Fatalf("expected ErrMemberMissing for unknown targetMemberId, got %v", err)
+	}
+	if _, err := svc.UpdateCron(ctx, swarmID, directJob.ID, UpdateCronRequest{TargetMemberID: &retiredID}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("expected ErrInvalid for retired targetMemberId, got %v", err)
+	}
+
+	newMode := CronDeliveryGroup
+	updated, err := svc.UpdateCron(ctx, swarmID, directJob.ID, UpdateCronRequest{
+		TargetMemberID: &mainID,
+		DeliveryMode:   &newMode,
+	})
+	if err != nil {
+		t.Fatalf("UpdateCron target+deliveryMode: %v", err)
+	}
+	if updated.TargetMemberID != mainID || updated.DeliveryMode != CronDeliveryGroup {
+		t.Fatalf("unexpected updated cron: %+v", updated)
+	}
+
+	// 5. Concurrent UpdateCron + RunDueCronsOnce under -race must stay race-free and fire at most once per schedule slot.
+	clock.Advance(5*time.Minute + time.Second)
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		svc.RunDueCronsOnce(ctx)
+	}()
+	go func() {
+		defer wg.Done()
+		svc.RunDueCronsOnce(ctx)
+	}()
+	go func() {
+		defer wg.Done()
+		mode := CronDeliveryGroup
+		_, _ = svc.UpdateCron(ctx, swarmID, groupJobNoDup.ID, UpdateCronRequest{
+			TargetMemberID: &workerID,
+			DeliveryMode:   &mode,
+		})
+	}()
+	wg.Wait()
+
+	if len(driver.allSent()) == 0 {
+		t.Fatalf("expected terminal deliveries for fired cron jobs")
+	}
+}

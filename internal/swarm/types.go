@@ -3,7 +3,11 @@
 // while a lightweight catalog tracks active Swarms globally.
 package swarm
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+	"strings"
+)
 
 var (
 	ErrInvalid       = errors.New("SWARM_INVALID_INPUT")
@@ -65,6 +69,24 @@ const (
 	AuthorMember AuthorKind = "member"
 	AuthorSystem AuthorKind = "system"
 )
+
+const (
+	CronDeliveryDirect = "direct"
+	CronDeliveryGroup  = "group"
+)
+
+// NormalizeCronDeliveryMode normalizes a cron delivery mode, defaulting empty to "direct".
+func NormalizeCronDeliveryMode(raw string) (string, error) {
+	mode := strings.ToLower(strings.TrimSpace(raw))
+	switch mode {
+	case "", CronDeliveryDirect:
+		return CronDeliveryDirect, nil
+	case CronDeliveryGroup:
+		return CronDeliveryGroup, nil
+	default:
+		return "", fmt.Errorf("%w: invalid deliveryMode %q (want direct|group)", ErrInvalid, raw)
+	}
+}
 
 // SwarmEntry is the global catalog projection for a Swarm.
 type SwarmEntry struct {
@@ -181,6 +203,7 @@ type CronJob struct {
 	Timezone       string `json:"timezone,omitempty"`
 	RunAtMS        int64  `json:"runAtMs,omitempty"`
 	Prompt         string `json:"prompt"`
+	DeliveryMode   string `json:"deliveryMode,omitempty"`
 	Enabled        bool   `json:"enabled"`
 	LastRunMS      int64  `json:"lastRunMs,omitempty"`
 	NextRunMS      int64  `json:"nextRunMs,omitempty"`
