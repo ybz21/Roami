@@ -122,6 +122,7 @@ CREATE TABLE IF NOT EXISTS crons (
   timezone         TEXT NOT NULL DEFAULT '',
   run_at_ms        INTEGER NOT NULL DEFAULT 0,
   prompt           TEXT NOT NULL,
+  delivery_mode    TEXT NOT NULL DEFAULT 'direct',
   enabled          INTEGER NOT NULL DEFAULT 1,
   last_run_ms      INTEGER NOT NULL DEFAULT 0,
   next_run_ms      INTEGER NOT NULL DEFAULT 0,
@@ -166,6 +167,15 @@ var instanceSteps = []instanceSchemaStep{
 		name:    "swarm instance v2: message executor snapshots and deferred member switch",
 		apply:   migrateInstanceV2Tx,
 	},
+	{
+		version: 3,
+		name:    "swarm instance v3: cron delivery mode",
+		apply:   migrateInstanceV3Tx,
+	},
+}
+
+func migrateInstanceV3Tx(tx *sql.Tx) error {
+	return ensureColumnTx(tx, "crons", "delivery_mode", "TEXT NOT NULL DEFAULT 'direct'")
 }
 
 func migrateInstanceV2Tx(tx *sql.Tx) error {

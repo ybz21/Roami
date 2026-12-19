@@ -266,9 +266,7 @@ func (s *Service) fireCronJob(ctx context.Context, entry SwarmEntry, job CronJob
 			entry = freshEntry
 
 			cur, curErr := scanCron(tx.QueryRow(
-				`SELECT id, name, target_member_id, schedule, timezone, run_at_ms,
-				        prompt, enabled, last_run_ms, next_run_ms, created_by, created_ms
-				 FROM crons WHERE id = ?`,
+				`SELECT `+cronSelectCols+` FROM crons WHERE id = ?`,
 				job.ID,
 			))
 			if curErr != nil {
@@ -329,15 +327,28 @@ func (s *Service) fireCronJob(ctx context.Context, entry SwarmEntry, job CronJob
 			if name := strings.TrimSpace(cur.Name); name != "" {
 				authorName = "定时闹钟 · " + name
 			}
-			createdMsg, recErr = insertMessageTx(tx, Message{
-				Kind:              MsgCron,
-				AuthorKind:        AuthorSystem,
-				AuthorName:        authorName,
-				RecipientMemberID: cur.TargetMemberID,
-				Body:              cur.Prompt,
-				HopCount:          0,
-				CreatedMS:         nowMS,
-			}, nowMS)
+			if cur.DeliveryMode == CronDeliveryGroup {
+				createdMsg, recErr = insertMessageTx(tx, Message{
+					Kind:              MsgGroup,
+					AuthorKind:        AuthorSystem,
+					AuthorName:        authorName,
+					RecipientMemberID: "",
+					Body:              formatGroupCronBody(cur.Prompt, target),
+					Mentions:          []string{target.ID},
+					HopCount:          0,
+					CreatedMS:         nowMS,
+				}, nowMS)
+			} else {
+				createdMsg, recErr = insertMessageTx(tx, Message{
+					Kind:              MsgCron,
+					AuthorKind:        AuthorSystem,
+					AuthorName:        authorName,
+					RecipientMemberID: cur.TargetMemberID,
+					Body:              cur.Prompt,
+					HopCount:          0,
+					CreatedMS:         nowMS,
+				}, nowMS)
+			}
 			if recErr != nil {
 				return recErr
 			}
@@ -352,6 +363,21 @@ func (s *Service) fireCronJob(ctx context.Context, entry SwarmEntry, job CronJob
 	s.events.Publish(entry.ID, EventMessageCreated, createdMsg)
 	s.events.Publish(entry.ID, EventCronFired, updatedJob)
 	s.deliverOrWakeMember(ctx, entry, updatedJob.TargetMemberID, createdMsg.ID)
+}
+
+func formatGroupCronBody(prompt string, target Member) string {
+	prompt = strings.TrimSpace(prompt)
+	targetName := strings.TrimSpace(target.Name)
+	if targetName == "" {
+		return prompt
+	}
+	parsed := ParseMentions(prompt, []Member{target}, "")
+	for _, tok := range parsed.Tokens {
+		if target.ID != "" && tok == target.ID {
+			return prompt
+		}
+	}
+	return "@" + targetName + " " + prompt
 }
 
 // RunIdleTicksOnce runs cursor-deduplicated Idle Ticks for idle members and crash-revive

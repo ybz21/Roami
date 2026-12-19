@@ -800,3 +800,300 @@ func TestFireCronJobGuardsAgainstConcurrentDisableRescheduleDeleteAndPause(t *te
 		t.Fatalf("expected 0 terminal deliveries across all stale fire races, got %d", len(driver.allSent()))
 	}
 }
+
+func TestFireCronJobDeliveryModesAndTargetUpdate(t *testing.T) {
+	ctx := context.Background()
+	svc, driver, clock, projectDir := openTestServiceEnv(t, nil)
+
+	snap, err := svc.CreateSwarm(ctx, CreateSwarmRequest{
+		Name:       "Cron Delivery Modes",
+		ProjectDir: projectDir,
+		Members: []AddMemberRequest{
+			{Name: "Main", Role: RoleMain, Executor: "claude", StartNow: true},
+			{Name: "Worker", Role: RoleMember, Executor: "codex", StartNow: true},
+			{Name: "RetiredOne", Role: RoleMember, Executor: "claude"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateSwarm: %v", err)
+	}
+	swarmID := snap.Swarm.ID
+	mainID := snap.Members[0].ID
+	workerID := snap.Members[1].ID
+	retiredID := snap.Members[2].ID
+	if _, err := svc.RetireMember(ctx, swarmID, retiredID); err != nil {
+		t.Fatalf("RetireMember: %v", err)
+	}
+
+	// 1. Group delivery mode prepends @target when missing and writes MsgGroup with Mentions=[targetID].
+	groupJob, err := svc.AddCron(ctx, swarmID, AddCronRequest{
+		Name:           "群聊巡检",
+		TargetMemberID: mainID,
+		Schedule:       "*/5 * * * *",
+		Prompt:         "汇报当前进度",
+		DeliveryMode:   CronDeliveryGroup,
+	})
+	if err != nil {
+		t.Fatalf("AddCron group: %v", err)
+	}
+	if groupJob.DeliveryMode != CronDeliveryGroup {
+		t.Fatalf("expected deliveryMode=group, got %+v", groupJob)
+	}
+
+	// 2. Group delivery mode does not duplicate @target when prompt already contains it.
+	groupJobNoDup, err := svc.AddCron(ctx, swarmID, AddCronRequest{
+		Name:           "不重复提及",
+		TargetMemberID: mainID,
+		Schedule:       "*/5 * * * *",
+		Prompt:         "请 @Main 总结阻塞项",
+		DeliveryMode:   CronDeliveryGroup,
+	})
+	if err != nil {
+		t.Fatalf("AddCron group no-dup: %v", err)
+	}
+
+	// 3. Direct delivery mode (default when empty) writes MsgCron.
+	directJob, err := svc.AddCron(ctx, swarmID, AddCronRequest{
+		Name:           "私信巡检",
+		TargetMemberID: workerID,
+		Schedule:       "*/5 * * * *",
+		Prompt:         "私信检查日志",
+	})
+	if err != nil {
+		t.Fatalf("AddCron direct: %v", err)
+	}
+	if directJob.DeliveryMode != CronDeliveryDirect {
+		t.Fatalf("expected default deliveryMode=direct, got %+v", directJob)
+	}
+
+	// Fire all due crons.
+	fireAt := time.UnixMilli(groupJob.NextRunMS + 1000)
+	clock.Advance(fireAt.Sub(clock.Now()))
+	svc.RunDueCronsOnce(ctx)
+
+	groupMsgs, err := svc.ListMessages(ctx, swarmID, ListMessagesRequest{Kinds: []MessageKind{MsgGroup}})
+	if err != nil || len(groupMsgs) != 2 {
+		t.Fatalf("expected 2 group cron messages, got %+v err=%v", groupMsgs, err)
+	}
+	byAuthor := make(map[string]Message, len(groupMsgs))
+	for _, msg := range groupMsgs {
+		byAuthor[msg.AuthorName] = msg
+	}
+	msgPrefixed, ok := byAuthor["定时闹钟 · 群聊巡检"]
+	if !ok || msgPrefixed.Body != "@Main 汇报当前进度" || msgPrefixed.RecipientMemberID != "" ||
+		len(msgPrefixed.Mentions) != 1 || msgPrefixed.Mentions[0] != mainID ||
+		msgPrefixed.AuthorKind != AuthorSystem {
+		t.Fatalf("unexpected prefixed group cron message: %+v", msgPrefixed)
+	}
+	msgNoDup, ok := byAuthor["定时闹钟 · 不重复提及"]
+	if !ok || msgNoDup.Body != "请 @Main 总结阻塞项" || msgNoDup.RecipientMemberID != "" ||
+		len(msgNoDup.Mentions) != 1 || msgNoDup.Mentions[0] != mainID ||
+		msgNoDup.AuthorKind != AuthorSystem {
+		t.Fatalf("unexpected no-dup group cron message: %+v", msgNoDup)
+	}
+
+	cronMsgs, err := svc.ListMessages(ctx, swarmID, ListMessagesRequest{Kinds: []MessageKind{MsgCron}})
+	if err != nil || len(cronMsgs) != 1 {
+		t.Fatalf("expected 1 direct MsgCron, got %+v err=%v", cronMsgs, err)
+	}
+	if cronMsgs[0].RecipientMemberID != workerID || cronMsgs[0].Body != "私信检查日志" {
+		t.Fatalf("unexpected direct cron message: %+v", cronMsgs[0])
+	}
+
+	// 4. UpdateCron changes targetMemberId and deliveryMode + negative validation cases.
+	badMode := "invalid"
+	if _, err := svc.UpdateCron(ctx, swarmID, directJob.ID, UpdateCronRequest{DeliveryMode: &badMode}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("expected ErrInvalid for invalid deliveryMode, got %v", err)
+	}
+	emptyTarget := "  "
+	if _, err := svc.UpdateCron(ctx, swarmID, directJob.ID, UpdateCronRequest{TargetMemberID: &emptyTarget}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("expected ErrInvalid for empty targetMemberId, got %v", err)
+	}
+	missingTarget := "mem-does-not-exist"
+	if _, err := svc.UpdateCron(ctx, swarmID, directJob.ID, UpdateCronRequest{TargetMemberID: &missingTarget}); !errors.Is(err, ErrMemberMissing) {
+		t.Fatalf("expected ErrMemberMissing for unknown targetMemberId, got %v", err)
+	}
+	if _, err := svc.UpdateCron(ctx, swarmID, directJob.ID, UpdateCronRequest{TargetMemberID: &retiredID}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("expected ErrInvalid for retired targetMemberId, got %v", err)
+	}
+
+	newMode := CronDeliveryGroup
+	updated, err := svc.UpdateCron(ctx, swarmID, directJob.ID, UpdateCronRequest{
+		TargetMemberID: &mainID,
+		DeliveryMode:   &newMode,
+	})
+	if err != nil {
+		t.Fatalf("UpdateCron target+deliveryMode: %v", err)
+	}
+	if updated.TargetMemberID != mainID || updated.DeliveryMode != CronDeliveryGroup {
+		t.Fatalf("unexpected updated cron: %+v", updated)
+	}
+
+	// 5. Concurrent UpdateCron + RunDueCronsOnce under -race must stay race-free and fire at most once per schedule slot.
+	clock.Advance(5*time.Minute + time.Second)
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		svc.RunDueCronsOnce(ctx)
+	}()
+	go func() {
+		defer wg.Done()
+		svc.RunDueCronsOnce(ctx)
+	}()
+	go func() {
+		defer wg.Done()
+		mode := CronDeliveryGroup
+		_, _ = svc.UpdateCron(ctx, swarmID, groupJobNoDup.ID, UpdateCronRequest{
+			TargetMemberID: &workerID,
+			DeliveryMode:   &mode,
+		})
+	}()
+	wg.Wait()
+
+	if len(driver.allSent()) == 0 {
+		t.Fatalf("expected terminal deliveries for fired cron jobs")
+	}
+}
+
+func TestFormatGroupCronBodyWordBoundary(t *testing.T) {
+	ann := Member{ID: "mem-ann", Name: "Ann", Role: RoleMember}
+
+	cases := []struct {
+		name   string
+		prompt string
+		want   string
+	}{
+		{
+			name:   "prefix collision @Anna must still prepend @Ann",
+			prompt: "@Anna 请检查进度",
+			want:   "@Ann @Anna 请检查进度",
+		},
+		{
+			name:   "email address must still prepend @Ann",
+			prompt: "通知 user@Ann.com 同步状态",
+			want:   "@Ann 通知 user@Ann.com 同步状态",
+		},
+		{
+			name:   "exact mention does not duplicate",
+			prompt: "请 @Ann 检查进度",
+			want:   "请 @Ann 检查进度",
+		},
+		{
+			name:   "case-insensitive mention with punctuation does not duplicate",
+			prompt: "@ann, check build",
+			want:   "@ann, check build",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := formatGroupCronBody(tc.prompt, ann); got != tc.want {
+				t.Fatalf("formatGroupCronBody(%q) = %q, want %q", tc.prompt, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestGroupCronResetsConversationHopCount(t *testing.T) {
+	ctx := context.Background()
+	svc, driver, clock, projectDir := openTestServiceEnv(t, nil)
+
+	snap, err := svc.CreateSwarm(ctx, CreateSwarmRequest{
+		Name:       "Group Cron Hop Reset",
+		ProjectDir: projectDir,
+		Members: []AddMemberRequest{
+			{Name: "Main", Role: RoleMain, Executor: "claude", StartNow: true},
+			{Name: "Worker", Role: RoleMember, Executor: "codex", StartNow: true},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateSwarm: %v", err)
+	}
+	swarmID := snap.Swarm.ID
+	mainID := snap.Members[0].ID
+	workerID := snap.Members[1].ID
+
+	// Drive member-to-member group @mentions to maxMentionHops so the chain is saturated.
+	for i := 0; i < DefaultMaxMentionHops; i++ {
+		sender, targetName := mainID, "Worker"
+		if i%2 == 1 {
+			sender, targetName = workerID, "Main"
+		}
+		msg, sendErr := svc.SendMessage(ctx, swarmID, SendMessageRequest{
+			AuthorMemberID: sender,
+			Body:           "@" + targetName + " bounce",
+		})
+		if sendErr != nil {
+			t.Fatalf("bounce %d: %v", i, sendErr)
+		}
+		if msg.HopCount != i+1 {
+			t.Fatalf("bounce %d hopCount=%d, want %d", i, msg.HopCount, i+1)
+		}
+	}
+
+	// Fire a group cron targeting Main -> must reset hop chain to 0.
+	job, err := svc.AddCron(ctx, swarmID, AddCronRequest{
+		Name:           "群聊重置",
+		TargetMemberID: mainID,
+		Schedule:       "*/5 * * * *",
+		Prompt:         "开始新一轮检查",
+		DeliveryMode:   CronDeliveryGroup,
+	})
+	if err != nil {
+		t.Fatalf("AddCron group: %v", err)
+	}
+	fireAt := time.UnixMilli(job.NextRunMS + 1000)
+	clock.Advance(fireAt.Sub(clock.Now()))
+	svc.RunDueCronsOnce(ctx)
+
+	sentBefore := len(driver.allSent())
+
+	// Main replies in group chat mentioning Worker: hopCount must reset to 1 and deliver.
+	replyGroup, err := svc.SendMessage(ctx, swarmID, SendMessageRequest{
+		AuthorMemberID: mainID,
+		Body:           "@Worker 收到定时任务，请开始处理",
+	})
+	if err != nil {
+		t.Fatalf("SendMessage group reply after group cron: %v", err)
+	}
+	if replyGroup.HopCount != 1 {
+		t.Fatalf("expected group reply hopCount=1 after group cron reset, got %d", replyGroup.HopCount)
+	}
+	if len(driver.allSent()) <= sentBefore {
+		t.Fatalf("expected Worker to receive delivery after hop reset")
+	}
+
+	// Saturate again, fire group cron, and verify direct reply also resets to hopCount=1.
+	for i := 1; i < DefaultMaxMentionHops; i++ {
+		sender, targetName := workerID, "Main"
+		if i%2 == 0 {
+			sender, targetName = mainID, "Worker"
+		}
+		if _, sendErr := svc.SendMessage(ctx, swarmID, SendMessageRequest{
+			AuthorMemberID: sender,
+			Body:           "@" + targetName + " bounce2",
+		}); sendErr != nil {
+			t.Fatalf("bounce2 %d: %v", i, sendErr)
+		}
+	}
+
+	clock.Advance(5*time.Minute + time.Second)
+	svc.RunDueCronsOnce(ctx)
+
+	sentBeforeDirect := len(driver.allSent())
+	replyDirect, err := svc.SendMessage(ctx, swarmID, SendMessageRequest{
+		AuthorMemberID:    mainID,
+		RecipientMemberID: workerID,
+		Body:              "私信跟进新一轮任务",
+	})
+	if err != nil {
+		t.Fatalf("SendMessage direct reply after group cron: %v", err)
+	}
+	if replyDirect.HopCount != 1 {
+		t.Fatalf("expected direct reply hopCount=1 after group cron reset, got %d", replyDirect.HopCount)
+	}
+	if len(driver.allSent()) <= sentBeforeDirect {
+		t.Fatalf("expected Worker to receive direct delivery after hop reset")
+	}
+}
