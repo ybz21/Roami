@@ -747,7 +747,9 @@ export default function SwarmV2ScheduleTab({
                 </div>
 
                 {promptPreview && (
-                  <p className="swarm-v2-cron-prompt">{promptPreview}</p>
+                  <p className="swarm-v2-cron-prompt">
+                    <span className="swarm-v2-cron-prompt-text">{promptPreview}</span>
+                  </p>
                 )}
               </div>
             )

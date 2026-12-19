@@ -2327,11 +2327,14 @@ html[data-pointer="coarse"] .swarm-v2-task-quick {
   font-size: var(--fs-meta);
   color: var(--text-dim);
   line-height: 1.45;
+  word-break: break-word;
+}
+
+.swarm-v2-cron-prompt-text {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  word-break: break-word;
 }
 
 .swarm-v2-cron-actions {
