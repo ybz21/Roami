@@ -13,19 +13,198 @@ export type ParsedSwarmV2Reply = {
 
 const QUOTE_HEADER_RE = /^>\s*@([^\s(#]+)\s*(?:\(#(\d+)\))?:\s*(.+?)(?:\r?\n\r?\n|\r?\n)([\s\S]*)$/
 
+// Matches Windows drive paths (e.g. C:\new or C:\Users\notes.txt), escaped \\n, or literal \r\n / \n.
+const LITERAL_NEWLINE_TOKEN_RE = /(?<![A-Za-z0-9_])[A-Za-z]:\\[^\s\\]+(?:\\(?![rn](?:[\s\u4e00-\u9fff]|$))[^\s\\]+)*|\\\\(?:r\\n|n)|\\r\\n|\\n/g
+
+function replaceLiteralNewlinesInPlain(segment: string): string {
+  if (!segment.includes('\\')) return segment
+  return segment.replace(LITERAL_NEWLINE_TOKEN_RE, token => {
+    if (token === '\\r\\n' || token === '\\n') return '\n'
+    return token
+  })
+}
+
+/**
+ * Normalizes Swarm message bodies by restoring literal `\n` / `\r\n` escape sequences
+ * (commonly passed through CLI flags) into real newlines, while preserving fenced code blocks,
+ * inline backtick code spans, escaped `\\n`, and Windows drive paths such as `C:\new`.
+ */
+export function normalizeSwarmMessageBody(raw: string): string {
+  if (!raw) return ''
+  const unified = raw.replace(/\r\n?/g, '\n')
+  if (!unified.includes('\\')) return unified
+
+  const out: string[] = []
+  let i = 0
+  let plainStart = 0
+  const len = unified.length
+
+  const flushPlain = (end: number) => {
+    if (end > plainStart) {
+      out.push(replaceLiteralNewlinesInPlain(unified.slice(plainStart, end)))
+    }
+  }
+
+  while (i < len) {
+    // Check for fenced code block at start of line: ``` or ~~~
+    const atLineStart = i === 0 || unified[i - 1] === '\n'
+    if (atLineStart) {
+      let ws = i
+      while (ws < len && (unified[ws] === ' ' || unified[ws] === '\t')) ws++
+      const fenceChar = unified[ws]
+      if ((fenceChar === '`' || fenceChar === '~') && ws + 2 < len && unified[ws + 1] === fenceChar && unified[ws + 2] === fenceChar) {
+        let fenceLen = 3
+        while (ws + fenceLen < len && unified[ws + fenceLen] === fenceChar) fenceLen++
+        // Find end of opening fence line
+        let lineEnd = unified.indexOf('\n', ws + fenceLen)
+        if (lineEnd === -1) {
+          // Single-line fence without closing; keep as-is
+          flushPlain(i)
+          out.push(unified.slice(i))
+          plainStart = len
+          break
+        }
+        // Scan subsequent lines for matching closing fence
+        let scan = lineEnd + 1
+        let blockEnd = len
+        while (scan < len) {
+          let nextNl = unified.indexOf('\n', scan)
+          if (nextNl === -1) nextNl = len
+          const line = unified.slice(scan, nextNl)
+          const trimmed = line.trim()
+          if (
+            trimmed.length >= fenceLen
+            && trimmed[0] === fenceChar
+            && trimmed.split('').every(ch => ch === fenceChar)
+          ) {
+            blockEnd = nextNl < len ? nextNl + 1 : len
+            break
+          }
+          scan = nextNl + 1
+        }
+        flushPlain(i)
+        out.push(unified.slice(i, blockEnd))
+        i = blockEnd
+        plainStart = blockEnd
+        continue
+      }
+    }
+
+    // Check for inline code span (`...` or ``...``)
+    if (unified[i] === '`') {
+      let tickLen = 1
+      while (i + tickLen < len && unified[i + tickLen] === '`') tickLen++
+      const closingNeedle = '`'.repeat(tickLen)
+      let searchFrom = i + tickLen
+      let closeIdx = -1
+      while (searchFrom < len) {
+        const idx = unified.indexOf(closingNeedle, searchFrom)
+        if (idx === -1) break
+        const beforeOk = idx === i + tickLen || unified[idx - 1] !== '`'
+        const afterOk = idx + tickLen >= len || unified[idx + tickLen] !== '`'
+        if (beforeOk && afterOk) {
+          closeIdx = idx
+          break
+        }
+        searchFrom = idx + 1
+      }
+      if (closeIdx !== -1) {
+        flushPlain(i)
+        const spanEnd = closeIdx + tickLen
+        out.push(unified.slice(i, spanEnd))
+        i = spanEnd
+        plainStart = spanEnd
+        continue
+      }
+      i += tickLen
+      continue
+    }
+
+    i++
+  }
+
+  flushPlain(len)
+  return out.join('')
+}
+
+function isMarkdownStructuralLine(line: string): boolean {
+  const trimmed = line.trim()
+  if (!trimmed) return true
+  if (/^(?:`{3,}|~{3,})/.test(trimmed)) return true
+  if (/^#{1,6}\s/.test(trimmed)) return true
+  if (/^>/.test(trimmed)) return true
+  if (/^(?:[-*+]|\d+\.)\s/.test(trimmed)) return true
+  if (/^\|/.test(trimmed) || /^:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+$/.test(trimmed)) return true
+  if (/^(?:[-*_]\s*){3,}$/.test(trimmed)) return true
+  return false
+}
+
+/**
+ * Prepares Swarm Markdown text for `<Markdown>` rendering:
+ * 1) Restores literal `\n` escapes via `normalizeSwarmMessageBody`.
+ * 2) Preserves single line breaks in regular prose paragraphs by adding GFM hard-break
+ *    trailing spaces (`  \n`), without touching fenced code blocks, tables, headings,
+ *    lists, or blockquotes.
+ */
+export function formatSwarmMarkdownForDisplay(raw: string): string {
+  const normalized = normalizeSwarmMessageBody(raw)
+  if (!normalized.includes('\n')) return normalized
+
+  const lines = normalized.split('\n')
+  const result: string[] = []
+  let activeFence: { char: string; len: number } | null = null
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
+    const trimmed = line.trim()
+
+    if (activeFence) {
+      result.push(line)
+      if (
+        trimmed.length >= activeFence.len
+        && trimmed[0] === activeFence.char
+        && trimmed.split('').every(ch => ch === activeFence.char)
+      ) {
+        activeFence = null
+      }
+      continue
+    }
+
+    const fenceMatch = /^(`{3,}|~{3,})/.exec(trimmed)
+    if (fenceMatch) {
+      activeFence = { char: fenceMatch[1][0], len: fenceMatch[1].length }
+      result.push(line)
+      continue
+    }
+
+    const nextLine = i + 1 < lines.length ? lines[i + 1] : null
+    const shouldHardBreak =
+      nextLine !== null
+      && !isMarkdownStructuralLine(line)
+      && !isMarkdownStructuralLine(nextLine)
+      && !line.endsWith('  ')
+      && !line.endsWith('\\')
+
+    result.push(shouldHardBreak ? `${line}  ` : line)
+  }
+
+  return result.join('\n')
+}
+
 export function formatReplyQuotePrefix(target: SwarmV2ReplyTarget): string {
   const cleanExcerpt = target.excerpt.replace(/\s+/g, ' ').trim().slice(0, 120)
   return `> @${target.authorName} (#${target.messageId}): ${cleanExcerpt}\n\n`
 }
 
 export function parseSwarmV2Reply(body: string): ParsedSwarmV2Reply {
-  const match = QUOTE_HEADER_RE.exec(body)
-  if (!match) return { quote: null, content: body }
+  const normalized = normalizeSwarmMessageBody(body)
+  const match = QUOTE_HEADER_RE.exec(normalized)
+  if (!match) return { quote: null, content: normalized }
   const authorName = match[1].trim()
   const messageId = match[2] ? Number.parseInt(match[2], 10) : 0
   const excerpt = match[3].trim()
   const content = match[4]
-  if (!authorName || !excerpt) return { quote: null, content: body }
+  if (!authorName || !excerpt) return { quote: null, content: normalized }
   return {
     quote: {
       messageId: Number.isFinite(messageId) ? messageId : 0,
@@ -47,7 +226,7 @@ export function hasRichMarkdown(text: string): boolean {
  */
 export function stripInlineMarkdown(text: string): string {
   if (!text) return ''
-  return text
+  return normalizeSwarmMessageBody(text)
     .replace(/(^|\r?\n)\s*(?:#{1,6}\s+|>\s*)+/g, '$1')
     .replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1')
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')

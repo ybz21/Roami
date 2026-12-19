@@ -773,12 +773,13 @@ describe('SwarmV2Workspace regression & finalized UI suite', () => {
     await waitFor(() => expect(screen.getByText('Roami Promo')).toBeTruthy())
 
     fireEvent.click(screen.getByRole('tab', { name: /swarm\.v2\.tab\.schedule/ }))
-    expect(screen.getByText('Daily check-in')).toBeTruthy()
-    expect(screen.getByText('0 9 * * *')).toBeTruthy()
+    expect(screen.getAllByText('Daily check-in').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getByText('swarm.v2.cron.humanDaily time=09:00')).toBeTruthy()
+    expect(screen.getByText('swarm.v2.cron.deliveryBadgeDirect')).toBeTruthy()
 
     // Open collapsible + 新建定时 form and add a one-shot delay cron
     fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.cron.newButton' }))
-    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.cron.modeOnce' }))
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.cron.freq.once' }))
     fireEvent.change(screen.getByLabelText('swarm.v2.cron.afterMinutesPlaceholder'), { target: { value: '15' } })
     fireEvent.change(screen.getByLabelText('swarm.v2.cron.promptPlaceholder'), {
       target: { value: 'Check comment replies' },
@@ -791,8 +792,9 @@ describe('SwarmV2Workspace regression & finalized UI suite', () => {
         targetMemberId: 'mem-main',
         afterSeconds: 900,
         prompt: 'Check comment replies',
+        deliveryMode: 'direct',
       })
-      expect(screen.getByText('Check comment replies')).toBeTruthy()
+      expect(screen.getAllByText('Check comment replies').length).toBeGreaterThanOrEqual(1)
     })
 
     // Toggle existing cron-1 enabled -> false via PATCH
@@ -1978,5 +1980,172 @@ describe('SwarmV2Workspace regression & finalized UI suite', () => {
 
     expect(screen.getByRole('complementary', { name: 'swarm.v2.drawer.title' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'swarm.v2.openRightPanel' })).toBeNull()
+  })
+
+  it('36. displays human-readable cron card with prompt preview and edits target/schedule/deliveryMode/prompt via PATCH', async () => {
+    const snapshot = createFixtureSnapshot()
+    snapshot.crons = [
+      {
+        id: 'cron-1',
+        name: 'Morning sync',
+        targetMemberId: 'mem-main',
+        schedule: '0 10 * * *',
+        timezone: 'Asia/Shanghai',
+        runAtMs: 0,
+        prompt: '**Check metrics**\\nReview blockers with team.',
+        deliveryMode: 'direct',
+        enabled: true,
+        lastRunMs: 1700000001000,
+        nextRunMs: 1700086400000,
+        createdBy: 'human',
+        createdMs: 1700000005000,
+      },
+    ]
+
+    mocks.api.mockImplementation(async (method: string, path: string, body?: Record<string, unknown>) => {
+      if (method === 'GET' && path === '/v2/swarms/sw-a7k9m2p4') return { data: snapshot }
+      if (method === 'PATCH' && path === '/v2/swarms/sw-a7k9m2p4/crons/cron-1') {
+        return {
+          data: {
+            ...(snapshot.crons as Record<string, unknown>[])[0],
+            ...body,
+          },
+        }
+      }
+      return { data: {} }
+    })
+
+    render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
+    await screen.findByText('Roami Promo')
+
+    fireEvent.click(screen.getByRole('tab', { name: /swarm\.v2\.tab\.schedule/ }))
+    expect(screen.getByText('Morning sync')).toBeTruthy()
+    expect(screen.getByText('swarm.v2.cron.humanDaily time=10:00')).toBeTruthy()
+    expect(screen.getByText('swarm.v2.cron.deliveryBadgeDirect')).toBeTruthy()
+    expect(screen.getByText('Check metrics Review blockers with team.')).toBeTruthy()
+
+    // Click edit button on card
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.cron.edit: Morning sync' }))
+    expect(screen.getByText('swarm.v2.cron.editTitle')).toBeTruthy()
+    // Editing a recurring cron hides the one-shot option
+    expect(screen.queryByRole('button', { name: 'swarm.v2.cron.freq.once' })).toBeNull()
+
+    // Change target member to XOps, switch to weekdaysOnly at 09:30, deliveryMode=group, and update prompt
+    fireEvent.change(screen.getByLabelText('swarm.v2.cron.target'), { target: { value: 'mem-x' } })
+    fireEvent.change(screen.getByLabelText('swarm.v2.cron.timeLabel'), { target: { value: '09:30' } })
+    fireEvent.click(screen.getByLabelText('swarm.v2.cron.weekdaysOnly'))
+    fireEvent.click(screen.getByRole('button', { name: /swarm\.v2\.cron\.deliveryGroupTitle/ }))
+    fireEvent.change(screen.getByLabelText('swarm.v2.cron.promptPlaceholder'), {
+      target: { value: 'Post daily status\nTag reviewers' },
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.cron.saveEdit' }))
+
+    await waitFor(() => {
+      expect(mocks.api).toHaveBeenCalledWith('PATCH', '/v2/swarms/sw-a7k9m2p4/crons/cron-1', {
+        name: 'Morning sync',
+        targetMemberId: 'mem-x',
+        schedule: '30 9 * * 1-5',
+        deliveryMode: 'group',
+        prompt: 'Post daily status\nTag reviewers',
+      })
+      expect(screen.getByText('swarm.v2.cron.humanWeekdays time=09:30')).toBeTruthy()
+      expect(screen.getByText('swarm.v2.cron.deliveryBadgeGroup')).toBeTruthy()
+    })
+  })
+
+  it('37. creates a scheduled job using a one-click template chip in the humanized schedule form', async () => {
+    const snapshot = createFixtureSnapshot()
+    snapshot.crons = []
+    mocks.api.mockImplementation(async (method: string, path: string, body?: Record<string, unknown>) => {
+      if (method === 'GET' && path === '/v2/swarms/sw-a7k9m2p4') return { data: snapshot }
+      if (method === 'POST' && path === '/v2/swarms/sw-a7k9m2p4/crons') {
+        return {
+          data: {
+            id: 'cron-tpl-1',
+            name: body?.name || '',
+            targetMemberId: body?.targetMemberId,
+            schedule: body?.schedule || '',
+            timezone: 'Asia/Shanghai',
+            runAtMs: 0,
+            prompt: body?.prompt,
+            deliveryMode: body?.deliveryMode || 'direct',
+            enabled: true,
+            lastRunMs: 0,
+            nextRunMs: 1700086400000,
+            createdBy: 'human',
+            createdMs: 1700000020000,
+          },
+        }
+      }
+      return { data: {} }
+    })
+
+    render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
+    await screen.findByText('Roami Promo')
+
+    fireEvent.click(screen.getByRole('tab', { name: /swarm\.v2\.tab\.schedule/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.cron.newButton' }))
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.cron.tpl.mainMorning.chip' }))
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.cron.save' }))
+
+    await waitFor(() => {
+      expect(mocks.api).toHaveBeenCalledWith('POST', '/v2/swarms/sw-a7k9m2p4/crons', {
+        name: 'swarm.v2.cron.tpl.mainMorning.name',
+        targetMemberId: 'mem-main',
+        schedule: '0 10 * * *',
+        prompt: 'swarm.v2.cron.tpl.mainMorning.prompt',
+        deliveryMode: 'direct',
+      })
+      expect(screen.getByText('swarm.v2.cron.humanDaily time=10:00')).toBeTruthy()
+    })
+  })
+
+  it('38. renders literal \\n escape sequences in group chat messages as real line breaks', async () => {
+    const snapshot = createFixtureSnapshot()
+    snapshot.messages = [
+      {
+        id: 101,
+        kind: 'group',
+        authorKind: 'member',
+        authorMemberId: 'mem-main',
+        authorName: 'Main',
+        authorExecutor: 'claude',
+        authorModel: 'roami/opus-4.6',
+        recipientMemberId: '',
+        body: '纯文本第一行\\n纯文本第二行',
+        mentions: [],
+        hopCount: 0,
+        createdMs: 1700000006000,
+      },
+      {
+        id: 102,
+        kind: 'group',
+        authorKind: 'member',
+        authorMemberId: 'mem-x',
+        authorName: 'XOps',
+        authorExecutor: 'claude',
+        authorModel: 'roami/opus-4.6',
+        recipientMemberId: '',
+        body: '**结论如下**：\\n第一条进展\\n第二条进展',
+        mentions: [],
+        hopCount: 0,
+        createdMs: 1700000007000,
+      },
+    ]
+    setupDefaultApi(snapshot)
+
+    render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
+    await screen.findByText('Roami Promo')
+
+    const plainRow = document.querySelector('[data-msg-id="101"] .swarm-v2-msg-plain') as HTMLElement
+    expect(plainRow).toBeTruthy()
+    expect(plainRow.textContent).toBe('纯文本第一行\n纯文本第二行')
+    expect(plainRow.textContent).not.toContain('\\n')
+
+    const mdRow = document.querySelector('[data-msg-id="102"] .swarm-v2-prose') as HTMLElement
+    expect(mdRow).toBeTruthy()
+    expect(mdRow.textContent).not.toContain('\\n')
+    expect(mdRow.querySelectorAll('br').length).toBeGreaterThanOrEqual(2)
   })
 })

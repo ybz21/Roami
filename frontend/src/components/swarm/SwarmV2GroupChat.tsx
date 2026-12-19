@@ -48,9 +48,11 @@ import type {
 import {
   artifactBaseName,
   formatReplyQuotePrefix,
+  formatSwarmMarkdownForDisplay,
   hasRichMarkdown,
   isDirectRelayMessage,
   matchArtifactsForMessage,
+  normalizeSwarmMessageBody,
   parseSwarmV2Reply,
   resolveSwarmArtifactPath,
   stripInlineMarkdown,
@@ -600,8 +602,9 @@ export default function SwarmV2GroupChat({
                 const authorLabel = msg.authorKind === 'human'
                   ? t('swarm.v2.you')
                   : authorMember?.name || msg.authorName || t('swarm.v2.system')
-                const parsed = parseSwarmV2Reply(msg.body)
-                const rich = hasRichMarkdown(parsed.content)
+                const parsed = parseSwarmV2Reply(normalizeSwarmMessageBody(msg.body))
+                const content = normalizeSwarmMessageBody(parsed.content)
+                const rich = hasRichMarkdown(content)
                 const matchedArtifacts = matchedArtifactsByMessage.get(msg.id) || []
 
                 if (msg.authorKind === 'human') {
@@ -639,7 +642,7 @@ export default function SwarmV2GroupChat({
                                   onReplyTargetChange({
                                     messageId: msg.id,
                                     authorName: authorLabel,
-                                    excerpt: stripInlineMarkdown(parsed.content).slice(0, 120),
+                                    excerpt: stripInlineMarkdown(content).slice(0, 120),
                                   })
                                   sectionRef.current?.querySelector<HTMLTextAreaElement>('textarea')?.focus()
                                 }}
@@ -651,7 +654,7 @@ export default function SwarmV2GroupChat({
                               type="button"
                               className="swarm-v2-msg-ico-btn"
                               aria-label={t(copiedId === msg.id ? 'common.copied' : 'common.copy')}
-                              onClick={() => void handleCopy(msg.id, parsed.content)}
+                              onClick={() => void handleCopy(msg.id, content)}
                             >
                               {copiedId === msg.id ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
                             </button>
@@ -670,9 +673,11 @@ export default function SwarmV2GroupChat({
                         )}
                         <div className="swarm-v2-human-bubble">
                           {rich ? (
-                            <Markdown onLinkClick={handleMarkdownLinkClick}>{parsed.content}</Markdown>
+                            <Markdown onLinkClick={handleMarkdownLinkClick}>
+                              {formatSwarmMarkdownForDisplay(content)}
+                            </Markdown>
                           ) : (
-                            <p>{renderPlainWithMentions(parsed.content, mentionTargets)}</p>
+                            <p className="swarm-v2-msg-plain">{renderPlainWithMentions(content, mentionTargets)}</p>
                           )}
                         </div>
                       </div>
@@ -744,7 +749,7 @@ export default function SwarmV2GroupChat({
                                 onReplyTargetChange({
                                   messageId: msg.id,
                                   authorName: authorLabel,
-                                  excerpt: stripInlineMarkdown(parsed.content).slice(0, 120),
+                                  excerpt: stripInlineMarkdown(content).slice(0, 120),
                                 })
                                 sectionRef.current?.querySelector<HTMLTextAreaElement>('textarea')?.focus()
                               }}
@@ -756,7 +761,7 @@ export default function SwarmV2GroupChat({
                             type="button"
                             className="swarm-v2-msg-ico-btn"
                             aria-label={t(copiedId === msg.id ? 'common.copied' : 'common.copy')}
-                            onClick={() => void handleCopy(msg.id, parsed.content)}
+                            onClick={() => void handleCopy(msg.id, content)}
                           >
                             {copiedId === msg.id ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
                           </button>
@@ -777,10 +782,12 @@ export default function SwarmV2GroupChat({
 
                       <div className="swarm-v2-prose">
                         {rich ? (
-                          <Markdown onLinkClick={handleMarkdownLinkClick}>{parsed.content}</Markdown>
+                          <Markdown onLinkClick={handleMarkdownLinkClick}>
+                            {formatSwarmMarkdownForDisplay(content)}
+                          </Markdown>
                         ) : (
-                          <p className="swarm-v2-msg-body">
-                            {renderPlainWithMentions(parsed.content, mentionTargets)}
+                          <p className="swarm-v2-msg-body swarm-v2-msg-plain">
+                            {renderPlainWithMentions(content, mentionTargets)}
                           </p>
                         )}
                       </div>
