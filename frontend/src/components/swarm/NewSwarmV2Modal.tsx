@@ -1,6 +1,6 @@
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useMemo, useState } from 'react'
 import { Button, Input, Modal, Select, Switch } from 'antd'
-import { agentName, isAgentKind } from '../../agent-kind'
+import { isAgentKind } from '../../agent-kind'
 import { useI18n } from '../../i18n'
 import { AgentLogo } from '../../icons'
 import { DirPicker } from '../sessions/DirPicker'
@@ -9,6 +9,7 @@ import {
   createSwarmV2,
   type SwarmV2Executor,
 } from './swarm-v2-api'
+import { executorFullLabel, useSwarmV2GatewayCatalog } from './swarm-v2-models'
 import './swarm-v2.css'
 
 type Props = {
@@ -19,21 +20,20 @@ type Props = {
   onDone: (swarmId?: string) => void
 }
 
-function executorLabel(kind: string): string {
-  return kind === 'claude' ? 'Claude Code' : agentName(kind)
-}
-
 export function NewSwarmV2Modal({ open, initialDir, projectId, onClose, onDone }: Props) {
   const { t } = useI18n()
   const nameId = useId()
   const dirId = useId()
   const executorId = useId()
+  const modelId = useId()
   const missionId = useId()
   const startNowId = useId()
 
+  const gateway = useSwarmV2GatewayCatalog(open)
   const [name, setName] = useState('')
   const [projectDir, setProjectDir] = useState(initialDir || '')
   const [executor, setExecutor] = useState<SwarmV2Executor>('claude')
+  const [model, setModel] = useState('')
   const [mission, setMission] = useState('')
   const [startNow, setStartNow] = useState(false)
   const [pickingDir, setPickingDir] = useState(false)
@@ -45,11 +45,39 @@ export function NewSwarmV2Modal({ open, initialDir, projectId, onClose, onDone }
     setName('')
     setProjectDir(initialDir || '')
     setExecutor('claude')
+    setModel('')
     setMission('')
     setStartNow(false)
     setError('')
     setSaving(false)
   }, [open, initialDir])
+
+  const filteredModels = useMemo(
+    () => gateway.modelsForExecutor(executor),
+    [gateway, executor],
+  )
+
+  const modelOptions = useMemo(() => {
+    const items: { value: string; label: string }[] = [
+      { value: '', label: t('swarm.v2.config.modelDefault') },
+    ]
+    const seen = new Set<string>([''])
+    for (const item of filteredModels) {
+      if (!seen.has(item.value)) {
+        seen.add(item.value)
+        items.push({ value: item.value, label: item.label })
+      }
+    }
+    return items
+  }, [filteredModels, t])
+
+  const handleSelectExecutor = (nextExec: SwarmV2Executor) => {
+    setExecutor(nextExec)
+    const nextModels = gateway.modelsForExecutor(nextExec)
+    if (model && !nextModels.some(item => item.value === model)) {
+      setModel('')
+    }
+  }
 
   const canCreate = Boolean(name.trim() && projectDir.trim()) && !saving
 
@@ -70,6 +98,7 @@ export function NewSwarmV2Modal({ open, initialDir, projectId, onClose, onDone }
             role: 'main',
             mission: mission.trim(),
             executor,
+            model: model || undefined,
             startNow,
           },
         ],
@@ -85,7 +114,7 @@ export function NewSwarmV2Modal({ open, initialDir, projectId, onClose, onDone }
   }
 
   const executorOptions = SWARM_V2_EXECUTORS.map(kind => {
-    const label = executorLabel(kind)
+    const label = executorFullLabel(kind)
     return {
       value: kind,
       label: (
@@ -162,11 +191,36 @@ export function NewSwarmV2Modal({ open, initialDir, projectId, onClose, onDone }
             </label>
             <Select
               id={executorId}
+              aria-label={t('swarm.v2.create.mainExecutor')}
               value={executor}
               disabled={saving}
-              onChange={value => setExecutor(value)}
+              onChange={value => handleSelectExecutor(value)}
               options={executorOptions}
             />
+          </div>
+
+          <div className="swarm-v2-field">
+            <label className="swarm-v2-field-label" htmlFor={modelId}>
+              {t('swarm.v2.create.mainModel')}
+            </label>
+            <Select
+              id={modelId}
+              aria-label={t('swarm.v2.create.mainModel')}
+              value={model}
+              disabled={saving}
+              loading={gateway.loading}
+              showSearch
+              optionFilterProp="label"
+              onChange={value => setModel(value || '')}
+              options={modelOptions}
+            />
+            <span className="swarm-v2-field-hint">
+              {gateway.loading
+                ? t('swarm.v2.config.modelLoading')
+                : gateway.failed
+                  ? t('swarm.v2.config.modelFailed')
+                  : t('swarm.v2.config.modelGatewayHint')}
+            </span>
           </div>
 
           <div className="swarm-v2-field">

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { Spin } from 'antd'
 import {
   AgentLogo,
@@ -7,6 +7,7 @@ import {
   HashIcon,
   PanelRightIcon,
   PauseIcon,
+  PencilIcon,
   PlayIcon,
   PlusIcon,
   UserIcon,
@@ -18,6 +19,7 @@ import { useLayout } from '../../layout'
 import { usePersistedViewState } from '../../view-state'
 import BackButton from '../BackButton'
 import type { ComposerAttachmentItem } from '../chat/ConversationComposer'
+import { lazyRetry } from '../lazy-retry'
 import MobileSubPage from '../MobileSubPage'
 import Timestamp from '../Timestamp'
 import {
@@ -52,8 +54,11 @@ import SwarmV2Stage from './SwarmV2Stage'
 import SwarmV2TasksTab from './SwarmV2TasksTab'
 import './swarm-v2.css'
 
+const SwarmBuilderWorkspace = lazyRetry(() => import('./SwarmBuilderWorkspace'))
+
 export type SwarmV2WorkspaceProps = {
   swarmId: string
+  embedded?: boolean
   onOpenFile?: (path: string, projectDir: string) => void
   onOpenSession?: (sessionId: string) => void
   openTerm?: (sessionId: string) => void
@@ -65,6 +70,7 @@ type MobileSubTab = 'chat' | SwarmV2RightTab
 
 export default function SwarmV2Workspace({
   swarmId,
+  embedded = false,
   onOpenFile,
   onBack,
 }: SwarmV2WorkspaceProps) {
@@ -106,6 +112,7 @@ export default function SwarmV2Workspace({
   const [draftFocusNonce, setDraftFocusNonce] = useState(0)
   const [pauseBusy, setPauseBusy] = useState(false)
   const [workspaceError, setWorkspaceError] = useState('')
+  const [adjusting, setAdjusting] = useState(false)
 
   useEffect(() => {
     setGroupDraft('')
@@ -116,6 +123,7 @@ export default function SwarmV2Workspace({
     setRightTab('inbox')
     setMobileTab('chat')
     setMobileMembersOpen(false)
+    setAdjusting(false)
   }, [swarmId])
 
   // Preload audit stream when entering Stage tab so DM/tick handoffs appear on stage;
@@ -319,6 +327,18 @@ export default function SwarmV2Workspace({
     }
   }, [pauseBusy, swarm, t])
 
+  if (adjusting && !embedded) {
+    return (
+      <Suspense fallback={<div className="swarm-v2"><div className="swarm-v2-empty"><Spin /></div></div>}>
+        <SwarmBuilderWorkspace
+          swarmId={swarmId}
+          onBack={() => setAdjusting(false)}
+          onEnterTeam={() => setAdjusting(false)}
+        />
+      </Suspense>
+    )
+  }
+
   if (swarm.loading && !swarm.data) {
     return (
       <div className="swarm-v2" aria-label={t('swarm.v2.workspaceLabel')}>
@@ -354,6 +374,17 @@ export default function SwarmV2Workspace({
 
   const reconnectingBadge = swarm.reconnecting && !swarm.connected ? (
     <span className="swarm-v2-st-pill warn" role="status">{t('swarm.v2.reconnecting')}</span>
+  ) : null
+
+  const chatAdjustBtn = !embedded && !phone ? (
+    <button
+      type="button"
+      className="tt-act"
+      onClick={() => setAdjusting(true)}
+    >
+      <PencilIcon size={13} />
+      <span>{t('swarm.v2.chatAdjust')}</span>
+    </button>
   ) : null
 
   const reopenRightBtn = !phone && !rightOpen ? (
@@ -687,7 +718,7 @@ export default function SwarmV2Workspace({
                 onControlSession={swarm.controlMemberSession}
                 onSendDirect={(memberId, body) => swarm.sendMessage({ body, recipientMemberId: memberId })}
                 onOpenConfig={member => setConfigTarget({ open: true, member })}
-                headerExtra={<>{reconnectingBadge}{reopenRightBtn}</>}
+                headerExtra={<>{reconnectingBadge}{chatAdjustBtn}{reopenRightBtn}</>}
               />
             ) : (
               <SwarmV2GroupChat
@@ -723,7 +754,7 @@ export default function SwarmV2Workspace({
                 onSendMessage={swarm.sendMessage}
                 onLoadEarlier={() => swarm.loadEarlierMessages()}
                 jumpToMessage={jumpToMessage}
-                headerActions={<>{reconnectingBadge}{reopenRightBtn}</>}
+                headerActions={<>{reconnectingBadge}{chatAdjustBtn}{reopenRightBtn}</>}
               />
             )}
           </main>
