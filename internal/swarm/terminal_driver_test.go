@@ -1014,6 +1014,23 @@ func TestBootstrapPromptInboxAndIdleTickFormatting(t *testing.T) {
 			t.Errorf("bootstrap prompt missing %q:\n%s", want, prompt)
 		}
 	}
+	if strings.Contains(prompt, "作为 Main") {
+		t.Errorf("non-main member prompt should not include Main skill hint:\n%s", prompt)
+	}
+
+	mainReq := req
+	mainReq.Member = Member{
+		ID:      "mem-main",
+		Name:    "Main",
+		Role:    RoleMain,
+		Mission: "统筹团队分工与每日推进。",
+	}
+	mainPrompt := BuildBootstrapPrompt(mainReq)
+	for _, want := range []string{"作为 Main", "swarm Skill", "okr-dashboard Skill", "roami swarm", "roami okr"} {
+		if !strings.Contains(mainPrompt, want) {
+			t.Errorf("main bootstrap prompt missing %q:\n%s", want, mainPrompt)
+		}
+	}
 
 	if got := BuildInboxDeliveryText(nil); got != "" {
 		t.Errorf("empty inbox should return empty string, got %q", got)

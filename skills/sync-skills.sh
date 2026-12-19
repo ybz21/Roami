@@ -76,6 +76,11 @@ for d in "${TARGETS[@]}"; do
         fi
     fi
     retire_roami_session_skill "$d"
+    # swarm skill：单文件（Swarm v2 0→1 搭建、1→N 调整与日常协作）
+    if [[ -f "${SRC}/swarm/SKILL.md" ]]; then
+        mkdir -p "${d}/swarm"
+        cp "${SRC}/swarm/SKILL.md" "${d}/swarm/SKILL.md"
+    fi
     # okr-dashboard skill：单文件（OKR 数据看板读写与校验）
     if [[ -f "${SRC}/okr-dashboard/SKILL.md" ]]; then
         mkdir -p "${d}/okr-dashboard"
@@ -93,6 +98,6 @@ for d in "${TARGETS[@]}"; do
         cp "${SRC}/dev/babysit-pr/wait-codex-review.sh" "${d}/babysit-pr/wait-codex-review.sh"
         chmod +x "${d}/babysit-pr/wait-codex-review.sh"
     fi
-    echo "✔ skills 已同步到 ${d} (roami, okr-dashboard, dev-roles, babysit-pr)"
+    echo "✔ skills 已同步到 ${d} (roami, swarm, okr-dashboard, dev-roles, babysit-pr)"
 done
 rm -f "$tmp_dr"
