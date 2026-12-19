@@ -1079,3 +1079,113 @@ func TestMemberSwitchModeAndCronPatchHTTPWithSSE(t *testing.T) {
 		}
 	}
 }
+
+func TestCronDeliveryModeAndTargetMemberHTTP(t *testing.T) {
+	svc, _, projectDir := newTestService(t)
+	r := newTestRouter(svc, Options{})
+
+	snap, err := svc.CreateSwarm(context.Background(), swarm.CreateSwarmRequest{
+		Name:       "Cron Delivery HTTP Team",
+		ProjectDir: projectDir,
+		Members: []swarm.AddMemberRequest{
+			{Name: "Main", Role: swarm.RoleMain, Executor: "claude"},
+			{Name: "Worker", Role: swarm.RoleMember, Executor: "codex"},
+			{Name: "Retired", Role: swarm.RoleMember, Executor: "claude"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateSwarm: %v", err)
+	}
+	swarmID := snap.Swarm.ID
+	mainID := snap.Members[0].ID
+	workerID := snap.Members[1].ID
+	retiredID := snap.Members[2].ID
+	if _, err := svc.RetireMember(context.Background(), swarmID, retiredID); err != nil {
+		t.Fatalf("RetireMember: %v", err)
+	}
+
+	// 1. POST with deliveryMode="group".
+	w := doJSON(t, r, http.MethodPost, "/api/v2/swarms/"+swarmID+"/crons", map[string]any{
+		"name":           "Group Standup",
+		"targetMemberId": mainID,
+		"schedule":       "0 9 * * *",
+		"prompt":         "Sync team status",
+		"deliveryMode":   "group",
+	}, nil)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("POST cron group: %d %s", w.Code, w.Body.String())
+	}
+	var createdResp struct {
+		Data swarm.CronJob `json:"data"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &createdResp)
+	if createdResp.Data.DeliveryMode != swarm.CronDeliveryGroup || createdResp.Data.TargetMemberID != mainID {
+		t.Fatalf("unexpected created group cron: %+v", createdResp.Data)
+	}
+	cronID := createdResp.Data.ID
+
+	// 2. POST omitting deliveryMode defaults to "direct".
+	w = doJSON(t, r, http.MethodPost, "/api/v2/swarms/"+swarmID+"/crons", map[string]any{
+		"name":           "Default Direct",
+		"targetMemberId": mainID,
+		"schedule":       "0 10 * * *",
+		"prompt":         "Direct ping",
+	}, nil)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("POST cron default direct: %d %s", w.Code, w.Body.String())
+	}
+	var directResp struct {
+		Data swarm.CronJob `json:"data"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &directResp)
+	if directResp.Data.DeliveryMode != swarm.CronDeliveryDirect {
+		t.Fatalf("expected default deliveryMode=direct, got %+v", directResp.Data)
+	}
+
+	// 3. POST with invalid deliveryMode returns 400 SWARM_INVALID_INPUT.
+	w = doJSON(t, r, http.MethodPost, "/api/v2/swarms/"+swarmID+"/crons", map[string]any{
+		"targetMemberId": mainID,
+		"schedule":       "0 9 * * *",
+		"prompt":         "Invalid mode",
+		"deliveryMode":   "broadcast",
+	}, nil)
+	if w.Code != http.StatusBadRequest || decodeError(t, w).Error.Code != "SWARM_INVALID_INPUT" {
+		t.Fatalf("expected 400 SWARM_INVALID_INPUT, got %d %s", w.Code, w.Body.String())
+	}
+
+	// 4. PATCH targetMemberId and deliveryMode to direct.
+	w = doJSON(t, r, http.MethodPatch, "/api/v2/swarms/"+swarmID+"/crons/"+cronID, map[string]any{
+		"targetMemberId": workerID,
+		"deliveryMode":   "direct",
+	}, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("PATCH cron target+deliveryMode: %d %s", w.Code, w.Body.String())
+	}
+	var updatedResp struct {
+		Data swarm.CronJob `json:"data"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &updatedResp)
+	if updatedResp.Data.TargetMemberID != workerID || updatedResp.Data.DeliveryMode != swarm.CronDeliveryDirect {
+		t.Fatalf("unexpected patched cron: %+v", updatedResp.Data)
+	}
+
+	// 5. PATCH negative cases: retired member -> 400, missing member -> 404, invalid deliveryMode -> 400.
+	w = doJSON(t, r, http.MethodPatch, "/api/v2/swarms/"+swarmID+"/crons/"+cronID, map[string]any{
+		"targetMemberId": retiredID,
+	}, nil)
+	if w.Code != http.StatusBadRequest || decodeError(t, w).Error.Code != "SWARM_INVALID_INPUT" {
+		t.Fatalf("expected 400 for retired targetMemberId, got %d %s", w.Code, w.Body.String())
+	}
+	w = doJSON(t, r, http.MethodPatch, "/api/v2/swarms/"+swarmID+"/crons/"+cronID, map[string]any{
+		"targetMemberId": "mem-missing",
+	}, nil)
+	if w.Code != http.StatusNotFound || decodeError(t, w).Error.Code != "MEMBER_NOT_FOUND" {
+		t.Fatalf("expected 404 MEMBER_NOT_FOUND, got %d %s", w.Code, w.Body.String())
+	}
+	w = doJSON(t, r, http.MethodPatch, "/api/v2/swarms/"+swarmID+"/crons/"+cronID, map[string]any{
+		"deliveryMode": "invalid",
+	}, nil)
+	if w.Code != http.StatusBadRequest || decodeError(t, w).Error.Code != "SWARM_INVALID_INPUT" {
+		t.Fatalf("expected 400 for invalid deliveryMode, got %d %s", w.Code, w.Body.String())
+	}
+}

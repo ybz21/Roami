@@ -173,16 +173,19 @@ type AddCronRequest struct {
 	AfterSeconds   int64  `json:"afterSeconds,omitempty"`
 	RunAtMS        int64  `json:"runAtMs,omitempty"`
 	Prompt         string `json:"prompt"`
+	DeliveryMode   string `json:"deliveryMode,omitempty"`
 	CreatedBy      string `json:"createdBy,omitempty"`
 }
 
 // UpdateCronRequest updates mutable fields on an existing cron job or one-shot reminder.
 type UpdateCronRequest struct {
-	Enabled  *bool   `json:"enabled,omitempty"`
-	Name     *string `json:"name,omitempty"`
-	Schedule *string `json:"schedule,omitempty"`
-	Timezone *string `json:"timezone,omitempty"`
-	Prompt   *string `json:"prompt,omitempty"`
+	Enabled        *bool   `json:"enabled,omitempty"`
+	Name           *string `json:"name,omitempty"`
+	TargetMemberID *string `json:"targetMemberId,omitempty"`
+	Schedule       *string `json:"schedule,omitempty"`
+	Timezone       *string `json:"timezone,omitempty"`
+	Prompt         *string `json:"prompt,omitempty"`
+	DeliveryMode   *string `json:"deliveryMode,omitempty"`
 }
 
 // Service orchestrates Swarm CRUD, hot-switching, task board, message bus, artifact registry,
@@ -1926,6 +1929,10 @@ func (s *Service) AddCron(ctx context.Context, swarmID string, req AddCronReques
 	if _, err := s.store.GetSwarm(swarmID); err != nil {
 		return CronJob{}, err
 	}
+	deliveryMode, err := NormalizeCronDeliveryMode(req.DeliveryMode)
+	if err != nil {
+		return CronJob{}, err
+	}
 	now := s.nowTime()
 	schedule, tz, runAtMS, nextRunMS, err := ResolveCronTrigger(req.Schedule, req.Timezone, req.AfterSeconds, req.RunAtMS, now)
 	if err != nil {
@@ -1949,6 +1956,7 @@ func (s *Service) AddCron(ctx context.Context, swarmID string, req AddCronReques
 			Timezone:       tz,
 			RunAtMS:        runAtMS,
 			Prompt:         req.Prompt,
+			DeliveryMode:   deliveryMode,
 			Enabled:        true,
 			NextRunMS:      nextRunMS,
 			CreatedBy:      req.CreatedBy,
@@ -1972,6 +1980,22 @@ func (s *Service) UpdateCron(ctx context.Context, swarmID, cronID string, req Up
 	if req.Prompt != nil && strings.TrimSpace(*req.Prompt) == "" {
 		return CronJob{}, fmt.Errorf("%w: cron prompt cannot be empty", ErrInvalid)
 	}
+	var normalizedTargetID *string
+	if req.TargetMemberID != nil {
+		tid := strings.TrimSpace(*req.TargetMemberID)
+		if tid == "" {
+			return CronJob{}, fmt.Errorf("%w: targetMemberId cannot be empty", ErrInvalid)
+		}
+		normalizedTargetID = &tid
+	}
+	var normalizedDeliveryMode *string
+	if req.DeliveryMode != nil {
+		mode, modeErr := NormalizeCronDeliveryMode(*req.DeliveryMode)
+		if modeErr != nil {
+			return CronJob{}, modeErr
+		}
+		normalizedDeliveryMode = &mode
+	}
 	now := s.nowTime()
 	nowMS := now.UnixMilli()
 
@@ -1980,11 +2004,13 @@ func (s *Service) UpdateCron(ctx context.Context, swarmID, cronID string, req Up
 		var updErr error
 		updated, updErr = db.UpdateCronWith(cronID, func(cur CronJob) (CronPatch, error) {
 			patch := CronPatch{
-				Enabled:  req.Enabled,
-				Name:     req.Name,
-				Schedule: req.Schedule,
-				Timezone: req.Timezone,
-				Prompt:   req.Prompt,
+				Enabled:        req.Enabled,
+				Name:           req.Name,
+				TargetMemberID: normalizedTargetID,
+				Schedule:       req.Schedule,
+				Timezone:       req.Timezone,
+				Prompt:         req.Prompt,
+				DeliveryMode:   normalizedDeliveryMode,
 			}
 
 			newSchedule := cur.Schedule

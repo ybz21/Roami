@@ -1534,3 +1534,173 @@ func TestUpdateCronPersistence(t *testing.T) {
 		t.Fatalf("UpdateCron test: %v", err)
 	}
 }
+
+func TestSchemaMigrationV2ToV3CronDeliveryModeIdempotent(t *testing.T) {
+	store, _ := openTestStore(t)
+	sw, err := store.CreateSwarm(SwarmEntry{Name: "LegacyV2", ProjectDir: t.TempDir()}, nil)
+	if err != nil {
+		t.Fatalf("CreateSwarm: %v", err)
+	}
+	if err := store.CloseInstance(sw.ID); err != nil {
+		t.Fatalf("CloseInstance: %v", err)
+	}
+	dbPath, err := store.SwarmDBPath(sw.ID)
+	if err != nil {
+		t.Fatalf("SwarmDBPath: %v", err)
+	}
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		_ = os.Remove(dbPath + suffix)
+	}
+
+	rawDB, err := sql.Open("sqlite", filepath.ToSlash(dbPath))
+	if err != nil {
+		t.Fatalf("open raw legacy v2 db: %v", err)
+	}
+	legacyV2DDL := `
+	CREATE TABLE schema_meta (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL);
+	INSERT INTO schema_meta VALUES (1, 'swarm instance v1', '2026-01-01T00:00:00Z');
+	INSERT INTO schema_meta VALUES (2, 'swarm instance v2', '2026-01-02T00:00:00Z');
+	CREATE TABLE members (
+	  id TEXT PRIMARY KEY,
+	  name TEXT NOT NULL UNIQUE,
+	  role TEXT NOT NULL DEFAULT 'member' CHECK(role IN ('main','member')),
+	  mission TEXT NOT NULL DEFAULT '',
+	  mission_version INTEGER NOT NULL DEFAULT 1,
+	  executor TEXT NOT NULL,
+	  model TEXT NOT NULL DEFAULT '',
+	  session_id TEXT NOT NULL DEFAULT '',
+	  paused INTEGER NOT NULL DEFAULT 0,
+	  retired INTEGER NOT NULL DEFAULT 0,
+	  last_error TEXT NOT NULL DEFAULT '',
+	  pending_executor TEXT NOT NULL DEFAULT '',
+	  pending_model TEXT NOT NULL DEFAULT '',
+	  pending_switch_mode TEXT NOT NULL DEFAULT '',
+	  created_ms INTEGER NOT NULL,
+	  updated_ms INTEGER NOT NULL
+	);
+	CREATE TABLE tasks (
+	  id TEXT PRIMARY KEY,
+	  title TEXT NOT NULL,
+	  description TEXT NOT NULL DEFAULT '',
+	  assignee_member_id TEXT REFERENCES members(id),
+	  status TEXT NOT NULL DEFAULT 'todo' CHECK(status IN ('todo','doing','done','blocked')),
+	  need_human INTEGER NOT NULL DEFAULT 0,
+	  version INTEGER NOT NULL DEFAULT 1,
+	  created_by TEXT NOT NULL DEFAULT 'human',
+	  created_ms INTEGER NOT NULL,
+	  updated_ms INTEGER NOT NULL
+	);
+	CREATE TABLE messages (
+	  id INTEGER PRIMARY KEY AUTOINCREMENT,
+	  kind TEXT NOT NULL CHECK(kind IN ('group','direct','system','tick','cron')),
+	  author_kind TEXT NOT NULL CHECK(author_kind IN ('human','member','system')),
+	  author_member_id TEXT NOT NULL DEFAULT '',
+	  author_name TEXT NOT NULL,
+	  author_executor TEXT NOT NULL DEFAULT '',
+	  author_model TEXT NOT NULL DEFAULT '',
+	  recipient_member_id TEXT NOT NULL DEFAULT '',
+	  body TEXT NOT NULL,
+	  mentions_json TEXT NOT NULL DEFAULT '[]',
+	  hop_count INTEGER NOT NULL DEFAULT 0,
+	  created_ms INTEGER NOT NULL
+	);
+	CREATE TABLE member_reads (
+	  member_id TEXT PRIMARY KEY REFERENCES members(id),
+	  last_delivered_msg_id INTEGER NOT NULL DEFAULT 0,
+	  last_read_msg_id INTEGER NOT NULL DEFAULT 0,
+	  updated_ms INTEGER NOT NULL
+	);
+	CREATE TABLE artifacts (
+	  id TEXT PRIMARY KEY,
+	  task_id TEXT NOT NULL DEFAULT '',
+	  member_id TEXT NOT NULL DEFAULT '',
+	  member_name TEXT NOT NULL,
+	  path TEXT NOT NULL,
+	  summary TEXT NOT NULL DEFAULT '',
+	  sha256 TEXT NOT NULL DEFAULT '',
+	  bytes INTEGER NOT NULL DEFAULT 0,
+	  created_ms INTEGER NOT NULL
+	);
+	CREATE TABLE crons (
+	  id TEXT PRIMARY KEY,
+	  name TEXT NOT NULL DEFAULT '',
+	  target_member_id TEXT NOT NULL REFERENCES members(id),
+	  schedule TEXT NOT NULL DEFAULT '',
+	  timezone TEXT NOT NULL DEFAULT '',
+	  run_at_ms INTEGER NOT NULL DEFAULT 0,
+	  prompt TEXT NOT NULL,
+	  enabled INTEGER NOT NULL DEFAULT 1,
+	  last_run_ms INTEGER NOT NULL DEFAULT 0,
+	  next_run_ms INTEGER NOT NULL DEFAULT 0,
+	  created_by TEXT NOT NULL DEFAULT 'human',
+	  created_ms INTEGER NOT NULL
+	);
+	CREATE TABLE tick_state (
+	  member_id TEXT PRIMARY KEY REFERENCES members(id),
+	  last_cursor TEXT NOT NULL DEFAULT '',
+	  repeated_count INTEGER NOT NULL DEFAULT 0,
+	  last_tick_ms INTEGER NOT NULL DEFAULT 0,
+	  revive_count INTEGER NOT NULL DEFAULT 0,
+	  next_revive_ms INTEGER NOT NULL DEFAULT 0
+	);
+	INSERT INTO members(id, name, role, mission, mission_version, executor, model, created_ms, updated_ms)
+	VALUES('mem-a', 'Alpha', 'main', 'Primary', 1, 'claude', 'claude-sonnet-4', 1000, 1000);
+	INSERT INTO members(id, name, role, mission, mission_version, executor, model, created_ms, updated_ms)
+	VALUES('mem-b', 'Beta', 'member', 'Secondary', 1, 'codex', 'gpt-5.4', 1000, 1000);
+	INSERT INTO crons(id, name, target_member_id, schedule, timezone, run_at_ms, prompt, enabled, last_run_ms, next_run_ms, created_by, created_ms)
+	VALUES('crn-legacy', 'Legacy Cron', 'mem-a', '0 9 * * *', 'UTC', 0, 'Morning check', 1, 0, 5000, 'human', 1002);
+	`
+	if _, err := rawDB.Exec(legacyV2DDL); err != nil {
+		_ = rawDB.Close()
+		t.Fatalf("seed legacy v2 db: %v", err)
+	}
+	_ = rawDB.Close()
+
+	err = store.WithInstance(sw.ID, func(db *InstanceDB) error {
+		// Re-running EnsureInstanceSchema must remain idempotent.
+		if err := EnsureInstanceSchema(db.db); err != nil {
+			return fmt.Errorf("repeat EnsureInstanceSchema: %w", err)
+		}
+
+		legacy, err := db.GetCron("crn-legacy")
+		if err != nil {
+			return err
+		}
+		if legacy.DeliveryMode != CronDeliveryDirect {
+			t.Fatalf("expected migrated deliveryMode=%q, got %+v", CronDeliveryDirect, legacy)
+		}
+
+		groupMode := CronDeliveryGroup
+		targetB := "mem-b"
+		updated, err := db.UpdateCron("crn-legacy", CronPatch{
+			TargetMemberID: &targetB,
+			DeliveryMode:   &groupMode,
+		})
+		if err != nil {
+			return err
+		}
+		if updated.TargetMemberID != targetB || updated.DeliveryMode != CronDeliveryGroup {
+			t.Fatalf("unexpected updated migrated cron: %+v", updated)
+		}
+
+		badMode := "broadcast"
+		if _, err := db.UpdateCron("crn-legacy", CronPatch{DeliveryMode: &badMode}); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("expected ErrInvalid for bad deliveryMode, got %v", err)
+		}
+		missingTarget := "mem-missing"
+		if _, err := db.UpdateCron("crn-legacy", CronPatch{TargetMemberID: &missingTarget}); !errors.Is(err, ErrMemberMissing) {
+			t.Fatalf("expected ErrMemberMissing for unknown targetMemberId, got %v", err)
+		}
+		if _, err := db.RetireMember("mem-a"); err != nil {
+			return err
+		}
+		retiredTarget := "mem-a"
+		if _, err := db.UpdateCron("crn-legacy", CronPatch{TargetMemberID: &retiredTarget}); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("expected ErrInvalid for retired targetMemberId inside applyCronPatchTx, got %v", err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("WithInstance after v2->v3 migration: %v", err)
+	}
+}

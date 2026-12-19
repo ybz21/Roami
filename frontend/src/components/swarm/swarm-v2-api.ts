@@ -20,6 +20,7 @@ export type SwarmV2TaskStatus = 'todo' | 'doing' | 'done' | 'blocked'
 export type SwarmV2MessageKind = 'group' | 'direct' | 'system' | 'tick' | 'cron'
 export type SwarmV2AuthorKind = 'human' | 'member' | 'system'
 export type SwarmV2SessionAction = 'start' | 'restart' | 'stop'
+export type SwarmV2CronDeliveryMode = 'direct' | 'group'
 
 export type SwarmV2Summary = {
   id: string
@@ -105,6 +106,7 @@ export type SwarmV2Cron = {
   timezone: string
   runAtMs: number
   prompt: string
+  deliveryMode?: SwarmV2CronDeliveryMode
   enabled: boolean
   lastRunMs: number
   nextRunMs: number
@@ -221,14 +223,17 @@ export type CreateSwarmV2CronRequest = {
   afterSeconds?: number
   timezone?: string
   prompt: string
+  deliveryMode?: SwarmV2CronDeliveryMode
 }
 
 export type UpdateSwarmV2CronRequest = {
   enabled?: boolean
   name?: string
+  targetMemberId?: string
   schedule?: string
   timezone?: string
   prompt?: string
+  deliveryMode?: SwarmV2CronDeliveryMode
 }
 
 type RawRecord = Record<string, unknown>
@@ -390,7 +395,10 @@ export function normalizeSwarmV2Artifact(value: unknown): SwarmV2Artifact {
 
 export function normalizeSwarmV2Cron(value: unknown): SwarmV2Cron {
   const raw = asRecord(value)
-  return {
+  const rawDelivery = asString(raw.deliveryMode ?? raw.delivery_mode)
+  const deliveryMode: SwarmV2CronDeliveryMode | undefined =
+    rawDelivery === 'group' ? 'group' : rawDelivery === 'direct' ? 'direct' : undefined
+  const cron: SwarmV2Cron = {
     id: asString(raw.id),
     name: asString(raw.name),
     targetMemberId: asString(raw.targetMemberId ?? raw.target_member_id),
@@ -404,6 +412,8 @@ export function normalizeSwarmV2Cron(value: unknown): SwarmV2Cron {
     createdBy: asString(raw.createdBy ?? raw.created_by, 'human'),
     createdMs: asNumber(raw.createdMs ?? raw.created_ms),
   }
+  if (deliveryMode) cron.deliveryMode = deliveryMode
+  return cron
 }
 
 export function normalizeSwarmV2Snapshot(value: unknown): SwarmV2Snapshot {
