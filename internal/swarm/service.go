@@ -2001,15 +2001,6 @@ func (s *Service) UpdateCron(ctx context.Context, swarmID, cronID string, req Up
 
 	var updated CronJob
 	err := s.store.WithInstance(swarmID, func(db *InstanceDB) error {
-		if normalizedTargetID != nil {
-			target, mErr := db.GetMember(*normalizedTargetID)
-			if mErr != nil {
-				return mErr
-			}
-			if target.Retired {
-				return fmt.Errorf("%w: target member %s is retired", ErrInvalid, *normalizedTargetID)
-			}
-		}
 		var updErr error
 		updated, updErr = db.UpdateCronWith(cronID, func(cur CronJob) (CronPatch, error) {
 			patch := CronPatch{

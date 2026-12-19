@@ -333,7 +333,7 @@ func (s *Service) fireCronJob(ctx context.Context, entry SwarmEntry, job CronJob
 					AuthorKind:        AuthorSystem,
 					AuthorName:        authorName,
 					RecipientMemberID: "",
-					Body:              formatGroupCronBody(cur.Prompt, target.Name),
+					Body:              formatGroupCronBody(cur.Prompt, target),
 					Mentions:          []string{target.ID},
 					HopCount:          0,
 					CreatedMS:         nowMS,
@@ -365,17 +365,19 @@ func (s *Service) fireCronJob(ctx context.Context, entry SwarmEntry, job CronJob
 	s.deliverOrWakeMember(ctx, entry, updatedJob.TargetMemberID, createdMsg.ID)
 }
 
-func formatGroupCronBody(prompt, targetName string) string {
+func formatGroupCronBody(prompt string, target Member) string {
 	prompt = strings.TrimSpace(prompt)
-	targetName = strings.TrimSpace(targetName)
+	targetName := strings.TrimSpace(target.Name)
 	if targetName == "" {
 		return prompt
 	}
-	mention := "@" + targetName
-	if strings.Contains(strings.ToLower(prompt), strings.ToLower(mention)) {
-		return prompt
+	parsed := ParseMentions(prompt, []Member{target}, "")
+	for _, tok := range parsed.Tokens {
+		if target.ID != "" && tok == target.ID {
+			return prompt
+		}
 	}
-	return mention + " " + prompt
+	return "@" + targetName + " " + prompt
 }
 
 // RunIdleTicksOnce runs cursor-deduplicated Idle Ticks for idle members and crash-revive

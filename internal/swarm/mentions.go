@@ -254,7 +254,8 @@ func shouldDeliverMessageToMember(msg Message, memberID string, maxHops int) boo
 // latestConversationHop returns the hop_count of the most recent conversational or cron
 // message relevant to authorMemberID so member-to-member replies increment hop_count
 // continuously across both group @mentions and direct messages.
-// Human messages and Cron messages have hop_count=0, naturally resetting the counter.
+// Human messages, direct Cron messages, and system group cron messages mentioning the
+// member have hop_count=0, naturally resetting the counter.
 func latestConversationHop(db *InstanceDB, authorMemberID, recipientMemberID string) (int, error) {
 	var hop int
 	var err error
@@ -264,6 +265,10 @@ func latestConversationHop(db *InstanceDB, authorMemberID, recipientMemberID str
 			`SELECT hop_count FROM messages
 			 WHERE (kind = 'group' AND (
 			         author_kind = 'human'
+			         OR (author_kind = 'system' AND hop_count = 0 AND (
+			              instr(mentions_json, ?) > 0
+			              OR instr(mentions_json, '"all"') > 0
+			         ))
 			         OR (hop_count > 0 AND (
 			              author_member_id = ?
 			              OR author_member_id = ?
@@ -278,6 +283,7 @@ func latestConversationHop(db *InstanceDB, authorMemberID, recipientMemberID str
 			       ))
 			 ORDER BY id DESC
 			 LIMIT 1`,
+			authorQuoted,
 			authorMemberID, recipientMemberID, authorQuoted,
 			authorMemberID,
 			authorMemberID, authorMemberID, recipientMemberID,
@@ -285,12 +291,19 @@ func latestConversationHop(db *InstanceDB, authorMemberID, recipientMemberID str
 	} else {
 		err = db.db.QueryRow(
 			`SELECT hop_count FROM messages
-			 WHERE (kind = 'group' AND (author_kind = 'human' OR hop_count > 0))
+			 WHERE (kind = 'group' AND (
+			         author_kind = 'human'
+			         OR (author_kind = 'system' AND hop_count = 0 AND (
+			              instr(mentions_json, ?) > 0
+			              OR instr(mentions_json, '"all"') > 0
+			         ))
+			         OR hop_count > 0
+			       ))
 			    OR (kind = 'cron' AND recipient_member_id = ?)
 			    OR (kind = 'direct' AND recipient_member_id = ?)
 			 ORDER BY id DESC
 			 LIMIT 1`,
-			authorMemberID, authorMemberID,
+			authorQuoted, authorMemberID, authorMemberID,
 		).Scan(&hop)
 	}
 	if errors.Is(err, sql.ErrNoRows) {

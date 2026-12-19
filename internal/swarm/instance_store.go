@@ -1644,6 +1644,16 @@ func applyCronPatchTx(tx *sql.Tx, cur CronJob, patch CronPatch) (CronJob, error)
 		if targetID == "" {
 			return CronJob{}, fmt.Errorf("%w: targetMemberId cannot be empty", ErrInvalid)
 		}
+		var retired int
+		if err := tx.QueryRow(`SELECT retired FROM members WHERE id = ?`, targetID).Scan(&retired); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return CronJob{}, fmt.Errorf("%w: target member %q", ErrMemberMissing, targetID)
+			}
+			return CronJob{}, err
+		}
+		if retired != 0 {
+			return CronJob{}, fmt.Errorf("%w: target member %s is retired", ErrInvalid, targetID)
+		}
 		cur.TargetMemberID = targetID
 	}
 	if patch.Schedule != nil {

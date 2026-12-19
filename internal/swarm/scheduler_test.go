@@ -955,3 +955,145 @@ func TestFireCronJobDeliveryModesAndTargetUpdate(t *testing.T) {
 		t.Fatalf("expected terminal deliveries for fired cron jobs")
 	}
 }
+
+func TestFormatGroupCronBodyWordBoundary(t *testing.T) {
+	ann := Member{ID: "mem-ann", Name: "Ann", Role: RoleMember}
+
+	cases := []struct {
+		name   string
+		prompt string
+		want   string
+	}{
+		{
+			name:   "prefix collision @Anna must still prepend @Ann",
+			prompt: "@Anna 请检查进度",
+			want:   "@Ann @Anna 请检查进度",
+		},
+		{
+			name:   "email address must still prepend @Ann",
+			prompt: "通知 user@Ann.com 同步状态",
+			want:   "@Ann 通知 user@Ann.com 同步状态",
+		},
+		{
+			name:   "exact mention does not duplicate",
+			prompt: "请 @Ann 检查进度",
+			want:   "请 @Ann 检查进度",
+		},
+		{
+			name:   "case-insensitive mention with punctuation does not duplicate",
+			prompt: "@ann, check build",
+			want:   "@ann, check build",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := formatGroupCronBody(tc.prompt, ann); got != tc.want {
+				t.Fatalf("formatGroupCronBody(%q) = %q, want %q", tc.prompt, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestGroupCronResetsConversationHopCount(t *testing.T) {
+	ctx := context.Background()
+	svc, driver, clock, projectDir := openTestServiceEnv(t, nil)
+
+	snap, err := svc.CreateSwarm(ctx, CreateSwarmRequest{
+		Name:       "Group Cron Hop Reset",
+		ProjectDir: projectDir,
+		Members: []AddMemberRequest{
+			{Name: "Main", Role: RoleMain, Executor: "claude", StartNow: true},
+			{Name: "Worker", Role: RoleMember, Executor: "codex", StartNow: true},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateSwarm: %v", err)
+	}
+	swarmID := snap.Swarm.ID
+	mainID := snap.Members[0].ID
+	workerID := snap.Members[1].ID
+
+	// Drive member-to-member group @mentions to maxMentionHops so the chain is saturated.
+	for i := 0; i < DefaultMaxMentionHops; i++ {
+		sender, targetName := mainID, "Worker"
+		if i%2 == 1 {
+			sender, targetName = workerID, "Main"
+		}
+		msg, sendErr := svc.SendMessage(ctx, swarmID, SendMessageRequest{
+			AuthorMemberID: sender,
+			Body:           "@" + targetName + " bounce",
+		})
+		if sendErr != nil {
+			t.Fatalf("bounce %d: %v", i, sendErr)
+		}
+		if msg.HopCount != i+1 {
+			t.Fatalf("bounce %d hopCount=%d, want %d", i, msg.HopCount, i+1)
+		}
+	}
+
+	// Fire a group cron targeting Main -> must reset hop chain to 0.
+	job, err := svc.AddCron(ctx, swarmID, AddCronRequest{
+		Name:           "群聊重置",
+		TargetMemberID: mainID,
+		Schedule:       "*/5 * * * *",
+		Prompt:         "开始新一轮检查",
+		DeliveryMode:   CronDeliveryGroup,
+	})
+	if err != nil {
+		t.Fatalf("AddCron group: %v", err)
+	}
+	fireAt := time.UnixMilli(job.NextRunMS + 1000)
+	clock.Advance(fireAt.Sub(clock.Now()))
+	svc.RunDueCronsOnce(ctx)
+
+	sentBefore := len(driver.allSent())
+
+	// Main replies in group chat mentioning Worker: hopCount must reset to 1 and deliver.
+	replyGroup, err := svc.SendMessage(ctx, swarmID, SendMessageRequest{
+		AuthorMemberID: mainID,
+		Body:           "@Worker 收到定时任务，请开始处理",
+	})
+	if err != nil {
+		t.Fatalf("SendMessage group reply after group cron: %v", err)
+	}
+	if replyGroup.HopCount != 1 {
+		t.Fatalf("expected group reply hopCount=1 after group cron reset, got %d", replyGroup.HopCount)
+	}
+	if len(driver.allSent()) <= sentBefore {
+		t.Fatalf("expected Worker to receive delivery after hop reset")
+	}
+
+	// Saturate again, fire group cron, and verify direct reply also resets to hopCount=1.
+	for i := 1; i < DefaultMaxMentionHops; i++ {
+		sender, targetName := workerID, "Main"
+		if i%2 == 0 {
+			sender, targetName = mainID, "Worker"
+		}
+		if _, sendErr := svc.SendMessage(ctx, swarmID, SendMessageRequest{
+			AuthorMemberID: sender,
+			Body:           "@" + targetName + " bounce2",
+		}); sendErr != nil {
+			t.Fatalf("bounce2 %d: %v", i, sendErr)
+		}
+	}
+
+	clock.Advance(5*time.Minute + time.Second)
+	svc.RunDueCronsOnce(ctx)
+
+	sentBeforeDirect := len(driver.allSent())
+	replyDirect, err := svc.SendMessage(ctx, swarmID, SendMessageRequest{
+		AuthorMemberID:    mainID,
+		RecipientMemberID: workerID,
+		Body:              "私信跟进新一轮任务",
+	})
+	if err != nil {
+		t.Fatalf("SendMessage direct reply after group cron: %v", err)
+	}
+	if replyDirect.HopCount != 1 {
+		t.Fatalf("expected direct reply hopCount=1 after group cron reset, got %d", replyDirect.HopCount)
+	}
+	if len(driver.allSent()) <= sentBeforeDirect {
+		t.Fatalf("expected Worker to receive direct delivery after hop reset")
+	}
+}

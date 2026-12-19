@@ -1691,6 +1691,13 @@ func TestSchemaMigrationV2ToV3CronDeliveryModeIdempotent(t *testing.T) {
 		if _, err := db.UpdateCron("crn-legacy", CronPatch{TargetMemberID: &missingTarget}); !errors.Is(err, ErrMemberMissing) {
 			t.Fatalf("expected ErrMemberMissing for unknown targetMemberId, got %v", err)
 		}
+		if _, err := db.RetireMember("mem-a"); err != nil {
+			return err
+		}
+		retiredTarget := "mem-a"
+		if _, err := db.UpdateCron("crn-legacy", CronPatch{TargetMemberID: &retiredTarget}); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("expected ErrInvalid for retired targetMemberId inside applyCronPatchTx, got %v", err)
+		}
 		return nil
 	})
 	if err != nil {
