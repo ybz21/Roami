@@ -80,7 +80,16 @@ def create_app(
 
     @app.exception_handler(RequestValidationError)
     async def invalid_payload(request, exc):
-        return JSONResponse({"error": {"code": "INVALID_REQUEST"}}, status_code=422)
+        parts = []
+        for item in exc.errors()[:5]:
+            loc = ".".join(str(p) for p in item.get("loc", ()))
+            msg = str(item.get("msg", "")).strip()
+            parts.append(f"{loc}: {msg}" if loc and msg else (loc or msg))
+        detail = "; ".join(p for p in parts if p)[:500]
+        error = {"code": "INVALID_REQUEST"}
+        if detail:
+            error["message"] = detail
+        return JSONResponse({"error": error}, status_code=422)
 
     @app.get("/v1/status")
     async def status(owner: Owner):
