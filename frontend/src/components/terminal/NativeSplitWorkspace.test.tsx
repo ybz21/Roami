@@ -174,7 +174,7 @@ describe('NativeSplitWorkspace', () => {
     expect(queryByTestId('mock-term-p-1')).toBeTruthy()
   })
 
-  it('keeps inactive native windows hidden and inherits visibility on the active window so hidden tabs cannot bleed through', () => {
+  it('mounts only the active native window and inherits visibility so hidden tabs cannot bleed through', () => {
     const layoutState = {
       backend: 'native' as const,
       activeWindowId: 'w-1',
@@ -185,20 +185,18 @@ describe('NativeSplitWorkspace', () => {
         { id: 'w-2', index: 2, name: 'logs', active: false, panes: 1, activePaneId: 'p-2', version: 1, layout: { id: 'n-2', kind: 'pane' as const, paneId: 'p-2' } },
       ],
     }
-    const { getByTestId, container, rerender } = render(
+    const { getByTestId, queryByTestId, container, rerender } = render(
       <I18nProvider>
         <NativeSplitWorkspace name="dev" fontSize={13} active layoutState={layoutState} />
       </I18nProvider>,
     )
 
     expect(getByTestId('mock-term-p-1').getAttribute('data-focused')).toBe('true')
-    expect(getByTestId('mock-term-p-2').getAttribute('data-focused')).toBe('false')
+    expect(queryByTestId('mock-term-p-2')).toBeNull()
     const w1 = container.querySelector('[data-window-id="w-1"]') as HTMLElement
-    const w2 = container.querySelector('[data-window-id="w-2"]') as HTMLElement
+    expect(container.querySelector('[data-window-id="w-2"]')).toBeNull()
     expect(w1.style.visibility).toBe('inherit')
     expect(w1.style.pointerEvents).toBe('inherit')
-    expect(w2.style.visibility).toBe('hidden')
-    expect(w2.style.pointerEvents).toBe('none')
 
     rerender(
       <I18nProvider>
@@ -208,7 +206,14 @@ describe('NativeSplitWorkspace', () => {
 
     expect(w1.style.visibility).toBe('hidden')
     expect(w1.style.pointerEvents).toBe('none')
-    expect(w2.style.visibility).toBe('hidden')
-    expect(w2.style.pointerEvents).toBe('none')
+
+    // Switching active window mounts w-2 and unmounts w-1.
+    rerender(
+      <I18nProvider>
+        <NativeSplitWorkspace name="dev" fontSize={13} active layoutState={{ ...layoutState, activeWindowId: 'w-2', activePaneId: 'p-2' }} />
+      </I18nProvider>,
+    )
+    expect(queryByTestId('mock-term-p-1')).toBeNull()
+    expect(getByTestId('mock-term-p-2').getAttribute('data-focused')).toBe('true')
   })
 })

@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, render, waitFor } from '@testing-library/react'
+import { act, cleanup, render, waitFor } from '@testing-library/react'
 import { App as AntApp } from 'antd'
 import { forwardRef, useEffect, useImperativeHandle } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { I18nProvider } from '../../i18n'
 import { WorkspaceStateProvider } from '../../view-state'
-import TerminalPane from './TerminalPane'
+import TerminalPane, { BACKGROUND_TAB_IDLE_MS } from './TerminalPane'
 
 const mocks = vi.hoisted(() => ({
   api: vi.fn(),
@@ -92,7 +92,7 @@ function layoutFor(paneId: string) {
   }
 }
 
-function paneEl(props: { terms: string[]; active: string; agentKinds?: Record<string, any> }) {
+function paneEl(props: { terms: string[]; active: string; agentKinds?: Record<string, any>; claudeMap?: Record<string, any>; activityMap?: Record<string, any> }) {
   return (
     <I18nProvider>
       <WorkspaceStateProvider>
@@ -106,9 +106,10 @@ function paneEl(props: { terms: string[]; active: string; agentKinds?: Record<st
             setFontSize={vi.fn()}
             statusMap={{}}
             setStatus={vi.fn()}
+            activityMap={props.activityMap}
             termRefs={{ current: {} }}
             sendKey={vi.fn()}
-            claudeMap={{}}
+            claudeMap={props.claudeMap || {}}
             codexMap={{}}
             openCodeMap={{}}
             agentKinds={props.agentKinds || {}}
@@ -142,22 +143,26 @@ afterEach(() => {
 })
 
 describe('TerminalPane tab preloading and banner isolation', () => {
-  it('prefetches layouts for all open tabs and switches without unmounting or mounting a fallback Term', async () => {
-    const { getByTestId, rerender } = render(paneEl({ terms: ['tab-a', 'tab-b'], active: 'tab-a', agentKinds: { 'tab-a': 'antigravity' } }))
+  it('mounts only visited tabs up to desktop LRU cap, lazily fetches layouts, and isolates banners', async () => {
+    const terms = ['tab-a', 'tab-b', 'tab-c', 'tab-d']
+    const { getByTestId, queryByTestId, rerender } = render(paneEl({ terms, active: 'tab-a', agentKinds: { 'tab-a': 'antigravity' } }))
 
     await waitFor(() => {
       expect(getByTestId('term-tab-a-p-a')).toBeTruthy()
-      expect(getByTestId('term-tab-b-p-b')).toBeTruthy()
     })
 
-    // Neither tab ever mounted the doomed legacy single-pane fallback before /windows resolved.
-    expect(mocks.termMounts).toEqual([
-      { name: 'tab-a', paneId: 'p-a' },
-      { name: 'tab-b', paneId: 'p-b' },
-    ])
-    expect(mocks.termUnmounts).toEqual([])
-    expect(getByTestId('term-tab-a-p-a').getAttribute('data-viewport-active')).toBe('true')
-    expect(getByTestId('term-tab-b-p-b').getAttribute('data-viewport-active')).toBe('false')
+    // Unvisited background tabs are not mounted or layout-prefetched upfront.
+    expect(queryByTestId('term-tab-b-p-b')).toBeNull()
+    expect(queryByTestId('term-tab-c-p-c')).toBeNull()
+    expect(mocks.termMounts).toEqual([{ name: 'tab-a', paneId: 'p-a' }])
+    expect(mocks.api).not.toHaveBeenCalledWith('GET', '/sessions/tab-b/windows')
+
+    // Switching to tab-b mounts tab-b while retaining tab-a in the LRU working set.
+    rerender(paneEl({ terms, active: 'tab-b', agentKinds: { 'tab-a': 'antigravity' } }))
+    await waitFor(() => expect(getByTestId('term-tab-b-p-b')).toBeTruthy())
+    expect(getByTestId('term-tab-a-p-a')).toBeTruthy()
+    expect(getByTestId('term-tab-a-p-a').getAttribute('data-viewport-active')).toBe('false')
+    expect(getByTestId('term-tab-b-p-b').getAttribute('data-viewport-active')).toBe('true')
 
     // Antigravity notice lives inside tab-a's own flex layer, not shared above tab-b.
     const tabALayer = getByTestId('term-tab-a-p-a').closest('[aria-hidden]')!
@@ -165,11 +170,57 @@ describe('TerminalPane tab preloading and banner isolation', () => {
     expect(tabALayer.querySelector('.tt-terminal-only-bar')).toBeTruthy()
     expect(tabBLayer.querySelector('.tt-terminal-only-bar')).toBeNull()
 
-    // Switching to tab-b keeps both Term instances mounted with zero unmounts/remounts.
-    rerender(paneEl({ terms: ['tab-a', 'tab-b'], active: 'tab-b', agentKinds: { 'tab-a': 'antigravity' } }))
-    expect(mocks.termUnmounts).toEqual([])
-    expect(getByTestId('term-tab-a-p-a').getAttribute('data-viewport-active')).toBe('false')
-    expect(getByTestId('term-tab-b-p-b').getAttribute('data-viewport-active')).toBe('true')
+    // Visiting tab-c and tab-d evicts LRU tab-a once the 3-tab desktop cap is exceeded.
+    rerender(paneEl({ terms, active: 'tab-c', agentKinds: { 'tab-a': 'antigravity' } }))
+    await waitFor(() => expect(getByTestId('term-tab-c-p-c')).toBeTruthy())
+    rerender(paneEl({ terms, active: 'tab-d', agentKinds: { 'tab-a': 'antigravity' } }))
+    await waitFor(() => expect(getByTestId('term-tab-d-p-d')).toBeTruthy())
+    expect(queryByTestId('term-tab-a-p-a')).toBeNull()
+    expect(getByTestId('term-tab-b-p-b')).toBeTruthy()
+    expect(getByTestId('term-tab-c-p-c')).toBeTruthy()
+  })
+
+  it('evicts idle background tabs after BACKGROUND_TAB_IDLE_MS', async () => {
+    vi.useFakeTimers()
+    try {
+      const terms = ['tab-a', 'tab-b']
+      const { queryByTestId, rerender } = render(paneEl({ terms, active: 'tab-a' }))
+      await act(async () => { await Promise.resolve(); await Promise.resolve() })
+      expect(queryByTestId('term-tab-a-p-a')).toBeTruthy()
+
+      rerender(paneEl({ terms, active: 'tab-b' }))
+      await act(async () => { await Promise.resolve(); await Promise.resolve() })
+      expect(queryByTestId('term-tab-a-p-a')).toBeTruthy()
+      expect(queryByTestId('term-tab-b-p-b')).toBeTruthy()
+
+      await act(async () => { vi.advanceTimersByTime(BACKGROUND_TAB_IDLE_MS + 50) })
+      expect(queryByTestId('term-tab-a-p-a')).toBeNull()
+      expect(queryByTestId('term-tab-b-p-b')).toBeTruthy()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('unmounts underlying terminal when rendered chat overlay is active', async () => {
+    localStorage.setItem('roami.session.viewMode', 'chat')
+    const { queryByTestId } = render(paneEl({
+      terms: ['tab-a'],
+      active: 'tab-a',
+      claudeMap: { 'tab-a': { running: true } },
+    }))
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    expect(queryByTestId('term-tab-a-p-a')).toBeNull()
+  })
+
+  it('keeps calm status dot from activityMap for unmounted live background tabs', async () => {
+    const { container } = render(paneEl({
+      terms: ['tab-a', 'tab-b'],
+      active: 'tab-a',
+      activityMap: { 'tab-a': { running: false, waiting: false }, 'tab-b': { running: false, waiting: false } },
+    }))
+    await waitFor(() => expect(container.querySelectorAll('.tt-tab-session')).toHaveLength(2))
+    const tabBDot = container.querySelectorAll('.tt-tab-session')[1].querySelector('i') as HTMLElement
+    expect(tabBDot.style.background).toBe('var(--text-dimmer)')
   })
 
   it('retains up to 3 recently visited tabs on mobile instead of destroying tabs on every switch', async () => {
@@ -216,12 +267,11 @@ describe('TerminalPane tab preloading and banner isolation', () => {
       },
     ]
 
-    const { getByTestId } = render(paneEl({ terms: ['tab-a', 'tab-b'], active: 'tab-b' }))
+    const { getByTestId, rerender } = render(paneEl({ terms: ['tab-a', 'tab-b'], active: 'tab-a' }))
+    await waitFor(() => expect(getByTestId('term-tab-a-p-a')).toBeTruthy())
 
-    await waitFor(() => {
-      expect(getByTestId('term-tab-a-p-a')).toBeTruthy()
-      expect(getByTestId('term-tab-b-p-b')).toBeTruthy()
-    })
+    rerender(paneEl({ terms: ['tab-a', 'tab-b'], active: 'tab-b' }))
+    await waitFor(() => expect(getByTestId('term-tab-b-p-b')).toBeTruthy())
 
     const hiddenWindow = getByTestId('term-tab-a-p-a').closest('[data-window-id]') as HTMLElement
     const activeWindow = getByTestId('term-tab-b-p-b').closest('[data-window-id]') as HTMLElement

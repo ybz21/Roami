@@ -1,4 +1,4 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
+import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import { useI18n } from '../../i18n'
 import { PlusIcon } from '../../icons'
 import Term, { type TermHandle, type TermStatus } from './Terminal'
@@ -251,13 +251,11 @@ const NativeSplitWorkspace = forwardRef<NativeSplitWorkspaceHandle, NativeSplitW
           </div>
         )}
         <div className="tt-native-split-body">
-          {nativeWindows.map((win) => {
-            const isCurrent = win.id === nativeWindow.id
+          {(() => {
+            const win = nativeWindow
             const winPaneCount = collectPaneIds(win.layout).length
-            const effectiveWin: WindowLayout = isCurrent
-              ? { ...win, activePaneId: currentPaneId || win.activePaneId }
-              : win
-            const isWindowVisible = isCurrent && active
+            const effectiveWin: WindowLayout = { ...win, activePaneId: currentPaneId || win.activePaneId }
+            const isWindowVisible = active
             return (
               <div
                 key={win.id}
@@ -269,7 +267,7 @@ const NativeSplitWorkspace = forwardRef<NativeSplitWorkspaceHandle, NativeSplitW
                   // TerminalPane tab's visibility:hidden cannot be overridden by a child window.
                   visibility: isWindowVisible ? 'inherit' : 'hidden',
                   pointerEvents: isWindowVisible ? 'inherit' : 'none',
-                  zIndex: isCurrent ? 1 : 0,
+                  zIndex: 1,
                 }}
               >
                 <SplitTree
@@ -291,11 +289,11 @@ const NativeSplitWorkspace = forwardRef<NativeSplitWorkspaceHandle, NativeSplitW
                           name={name}
                           paneId={paneId}
                           fontSize={fontSize}
-                          active={active && isCurrent}
-                          viewportActive={(viewportActive ?? active) && isCurrent}
-                          focused={active && isCurrent && isFocused}
+                          active={active}
+                          viewportActive={viewportActive ?? active}
+                          focused={active && isFocused}
                           preferWebgl={preferWebgl}
-                          onStatus={isCurrent && isFocused ? onStatus : undefined}
+                          onStatus={isFocused ? onStatus : undefined}
                           onLayoutChange={scheduleLayoutRefresh}
                           onRevived={onRevived}
                           onContextMenu={(e) => {
@@ -321,11 +319,11 @@ const NativeSplitWorkspace = forwardRef<NativeSplitWorkspaceHandle, NativeSplitW
                 />
               </div>
             )
-          })}
+          })()}
         </div>
       </div>
     )
   },
 )
 
-export default NativeSplitWorkspace
+export default memo(NativeSplitWorkspace)
