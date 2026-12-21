@@ -456,3 +456,37 @@ it('forwards ?build=1&swarm=<id> to OkrBuildWorkspace and strips both params fro
   expect(builder.getAttribute('data-swarm')).toBe('sw-okr-99')
   await waitFor(() => expect(location.hash).toBe('#/projects/fresh-project/okr?node=remote'))
 })
+
+it('uses projectFiles.teamMemoryDir in the Memory tab and falls back to .roami/okr/memory for legacy projects', async () => {
+  state.api.mockImplementation(async (_method, path) => path === '/agent/swarms' ? { data: [projectSwarm] } : {
+    data: {
+      ...initial,
+      projectFiles: {
+        root: '.roami/okr',
+        schemaVersion: 1,
+        revision: 3,
+        teamMemoryDir: '.roami/teams/promo',
+      },
+    },
+  })
+  const first = mount(<ProjectOkr projectId="stable-project" projectDir="/project" />)
+  await screen.findByRole('button', { name: 'okr.edit' })
+  fireEvent.click(screen.getByRole('tab', { name: 'okr.teamMemory' }))
+  expect(await screen.findByTestId('project-files')).toHaveProperty('textContent', '/project/.roami/teams/promo')
+  first.unmount()
+
+  state.api.mockImplementation(async (_method, path) => path === '/agent/swarms' ? { data: [projectSwarm] } : {
+    data: {
+      ...initial,
+      projectFiles: {
+        root: '.roami/okr',
+        schemaVersion: 1,
+        revision: 3,
+      },
+    },
+  })
+  mount(<ProjectOkr projectId="legacy-project" projectDir="/legacy" />)
+  await screen.findByRole('button', { name: 'okr.edit' })
+  fireEvent.click(screen.getByRole('tab', { name: 'okr.teamMemory' }))
+  expect(await screen.findByTestId('project-files')).toHaveProperty('textContent', '/legacy/.roami/okr/memory')
+})

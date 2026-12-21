@@ -26,6 +26,7 @@ import {
   sendSwarmV2Message,
   type SwarmV2Member,
 } from './swarm-v2-api'
+import { joinProjectRelPath, resolveMemberGuideRelPath } from './swarm-v2-paths'
 import {
   formatMemberRuntimeLabel,
   useSwarmV2GatewayCatalog,
@@ -47,6 +48,7 @@ import './swarm-builder.css'
 const FileBrowser = lazy(() => import('../files/FileBrowser'))
 
 export { buildDefaultOpeningPrompt, type BuildRhythm, type SwarmBuilderPreset, type SwarmBuilderPromptContext }
+export { resolveMemberGuideRelPath }
 type StepStatus = 'done' | 'active' | 'pending'
 
 export type SwarmBuilderExtraStep = {
@@ -93,15 +95,6 @@ export type SwarmBuilderWorkspaceProps = {
   onEnterTeam?: (swarmId: string) => void
   onManualCreate?: () => void
   manualLabel?: string
-}
-
-function memberGuideSlug(member: SwarmV2Member): string {
-  const normalized = member.name
-    .trim()
-    .toLowerCase()
-    .replace(/\s+/g, '-')
-    .replace(/[^a-z0-9\u4e00-\u9fa5_-]/g, '')
-  return normalized || member.id
 }
 
 export default function SwarmBuilderWorkspace({
@@ -250,8 +243,8 @@ export default function SwarmBuilderWorkspace({
 
   const openMemberGuide = (member: SwarmV2Member) => {
     if (!effectiveProjectDir) return
-    const base = effectiveProjectDir.replace(/\/$/, '')
-    const path = `${base}/agents/${memberGuideSlug(member)}/AGENTS.md`
+    const relPath = resolveMemberGuideRelPath(swarm.data?.swarm, member)
+    const path = joinProjectRelPath(effectiveProjectDir, relPath)
     setFileRequest({ path, nonce: Date.now() })
     setActiveTab('files')
   }
@@ -508,7 +501,7 @@ export default function SwarmBuilderWorkspace({
                         {activeMembers.map(member => {
                           const logoKind = isAgentKind(member.executor) ? member.executor : 'native'
                           const runtimeLabel = formatMemberRuntimeLabel(member.executor, member.model, gateway.titleLookup)
-                          const slug = memberGuideSlug(member)
+                          const guideRelPath = resolveMemberGuideRelPath(swarm.data?.swarm, member)
                           return (
                             <div key={member.id} className="swarm-builder-member-row">
                               <span className="swarm-v2-av sm" data-state={member.state} aria-hidden="true">
@@ -535,11 +528,11 @@ export default function SwarmBuilderWorkspace({
                                     <button
                                       type="button"
                                       className="swarm-builder-guide-link"
-                                      aria-label={`${t('swarm.builder.openGuide')}: agents/${slug}/AGENTS.md`}
+                                      aria-label={`${t('swarm.builder.openGuide')}: ${guideRelPath}`}
                                       onClick={() => openMemberGuide(member)}
                                     >
                                       <FileTextIcon size={12} />
-                                      <span>{`agents/${slug}/AGENTS.md`}</span>
+                                      <span>{guideRelPath}</span>
                                     </button>
                                   </div>
                                 )}

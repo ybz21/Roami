@@ -171,20 +171,24 @@ function normalizeArtifactKey(artifact: SwarmV2Artifact, projectDir: string): st
 }
 
 /**
- * Deduplicates artifacts by normalized path, retaining only the newest entry per path.
+ * Deduplicates artifacts by (taskId, normalizedPath), retaining only the newest entry per pair
+ * so distinct tasks submitting the same path are never collapsed into one row.
  */
 export function dedupeArtifactsByPath(
   artifacts: SwarmV2Artifact[],
   projectDir = '',
 ): SwarmV2Artifact[] {
   const sorted = artifacts.slice().sort((a, b) => {
+    const aTime = a.updatedMs || a.createdMs
+    const bTime = b.updatedMs || b.createdMs
+    if (bTime !== aTime) return bTime - aTime
     if (b.createdMs !== a.createdMs) return b.createdMs - a.createdMs
     return b.id.localeCompare(a.id)
   })
   const seen = new Set<string>()
   const result: SwarmV2Artifact[] = []
   for (const artifact of sorted) {
-    const key = normalizeArtifactKey(artifact, projectDir)
+    const key = `${artifact.taskId || ''}::${normalizeArtifactKey(artifact, projectDir)}`
     if (seen.has(key)) continue
     seen.add(key)
     result.push(artifact)

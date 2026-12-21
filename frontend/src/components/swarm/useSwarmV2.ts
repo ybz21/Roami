@@ -163,11 +163,17 @@ export function applySwarmV2Event(current: SwarmV2Snapshot, event: SwarmV2Event)
       if (!taskId || !current.tasks.some(item => item.id === taskId)) return current
       return { ...current, tasks: current.tasks.filter(item => item.id !== taskId) }
     }
-    case 'artifact.created': {
+    case 'artifact.created':
+    case 'artifact.updated': {
       const artifact = normalizeSwarmV2Artifact(extractEntity(payload, 'artifact'))
       if (!artifact.id) return current
       const artifacts = upsertById(current.artifacts, artifact, (a, b) => b.createdMs - a.createdMs)
       return artifacts === current.artifacts ? current : { ...current, artifacts }
+    }
+    case 'artifact.deleted': {
+      const artifactId = String(payload.artifactId ?? payload.artifact_id ?? payload.id ?? '')
+      if (!artifactId || !current.artifacts.some(item => item.id === artifactId)) return current
+      return { ...current, artifacts: current.artifacts.filter(item => item.id !== artifactId) }
     }
     case 'cron.created':
     case 'cron.updated':
