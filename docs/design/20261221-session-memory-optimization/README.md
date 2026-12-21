@@ -112,7 +112,7 @@
 
 1. **按 Agent 底层运行时注入省内存环境变量**（在 Roami 启动 Agent 的环境准备层统一注入，允许用户配置覆盖）：
    - **Node.js 类 Agent（`minimax-code`、`claude` 等）**：
-     - 注入 `NODE_OPTIONS="--max-old-space-size=1024 --optimize-for-size"`（可配，默认 1024–1536 MiB）：限制 V8 老生代无节制膨胀并启用省内存 GC 模式；
+     - 注入 `NODE_OPTIONS="--max-old-space-size=1024"`（可配，默认 1024–1536 MiB）：限制 V8 老生代无节制膨胀；
      - 注入 `MALLOC_ARENA_MAX=2`：减少 glibc 多线程 malloc arena 碎片。
    - **Go 类 Agent（`agy` 等）及 `roami-term` / `roami` 自身**：
      - 注入 `GOGC=50` + `GOMEMLIMIT=384MiB`（`agy` 可配，如 384–512 MiB；`roami-term` 设 `128MiB`）：这是 Go 官方软内存上限，不会 OOM 杀进程，而是驱动 GC 在接近软顶时提前回收并更快通过 `madvise(MADV_DONTNEED)` 将空闲堆页归还 OS。
