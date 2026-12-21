@@ -11,6 +11,7 @@ type RequestFilter struct {
 	RouteIDs                          []string
 	Caller, Outcome, Reason, Switched string
 	IncludeLatestSwitch               bool
+	IncludeSamples                    bool
 }
 
 type RequestSummaryRange struct {
@@ -40,8 +41,49 @@ type RequestTokenSummary struct {
 }
 
 type RequestSummaryGroup struct {
-	ID     string        `json:"id"`
-	Totals RequestTotals `json:"totals"`
+	ID             string        `json:"id"`
+	Totals         RequestTotals `json:"totals"`
+	FirstTokenP50  *float64      `json:"firstTokenP50,omitempty"`
+	FirstTokenP95  *float64      `json:"firstTokenP95,omitempty"`
+	OutputSpeedP50 *float64      `json:"outputSpeedP50,omitempty"`
+	AvgInputTokens *float64      `json:"avgInputTokens,omitempty"`
+}
+
+type RequestCooldown struct {
+	SourceID  string `json:"sourceId"`
+	Model     string `json:"model,omitempty"`
+	Status    int    `json:"status"`
+	Until     int64  `json:"until"`
+	Exhausted bool   `json:"exhausted,omitempty"`
+}
+
+type RequestLiveState struct {
+	InFlight  int               `json:"inFlight"`
+	Cooldowns []RequestCooldown `json:"cooldowns,omitempty"`
+}
+
+type RequestSample struct {
+	RequestID    string   `json:"requestId"`
+	At           int64    `json:"at"`
+	RouteID      string   `json:"routeId"`
+	Model        string   `json:"model"`
+	SourceID     string   `json:"sourceId"`
+	Caller       string   `json:"caller"`
+	Outcome      string   `json:"outcome"`
+	Reason       string   `json:"reason,omitempty"`
+	Status       int      `json:"status"`
+	Error        string   `json:"error,omitempty"`
+	DurationMs   int64    `json:"durationMs"`
+	FirstTokenMs *float64 `json:"firstTokenMs,omitempty"`
+	InputTokens  int64    `json:"inputTokens,omitempty"`
+	Attempts     int      `json:"attempts,omitempty"`
+	Switch       string   `json:"switch,omitempty"`
+}
+
+type RequestSampleSets struct {
+	Failed   []RequestSample `json:"failed"`
+	Slow     []RequestSample `json:"slow"`
+	Switched []RequestSample `json:"switched"`
 }
 
 type RequestSwitchAttempt struct {
@@ -89,10 +131,31 @@ func requestSwitchPreview(rows []Record, request Record) *RequestSwitchPreview {
 	return preview
 }
 
-func requestSummaryGroups(groups map[string]*RequestTotals) []RequestSummaryGroup {
+type groupAccum struct {
+	totals       RequestTotals
+	first        []float64
+	speed        []float64
+	inputTotal   int64
+	inputSamples int
+}
+
+func requestSummaryGroups(groups map[string]*groupAccum) []RequestSummaryGroup {
 	result := make([]RequestSummaryGroup, 0, len(groups))
-	for id, totals := range groups {
-		result = append(result, RequestSummaryGroup{ID: id, Totals: *totals})
+	for id, acc := range groups {
+		item := RequestSummaryGroup{ID: id, Totals: acc.totals}
+		if p := summarizeRequestLatency(acc.first); p != nil {
+			p50, p95 := p.P50, p.P95
+			item.FirstTokenP50, item.FirstTokenP95 = &p50, &p95
+		}
+		if p := summarizeRequestLatency(acc.speed); p != nil {
+			p50 := p.P50
+			item.OutputSpeedP50 = &p50
+		}
+		if acc.inputSamples > 0 {
+			avg := float64(acc.inputTotal) / float64(acc.inputSamples)
+			item.AvgInputTokens = &avg
+		}
+		result = append(result, item)
 	}
 	sort.Slice(result, func(i, j int) bool {
 		a, b := result[i], result[j]
@@ -115,9 +178,13 @@ type RequestSummary struct {
 	FailureReasons map[string]int        `json:"failureReasons"`
 	FirstToken     *RequestPercentiles   `json:"firstToken"`
 	Duration       *RequestPercentiles   `json:"duration"`
+	OutputSpeed    *RequestPercentiles   `json:"outputSpeed,omitempty"`
 	Tokens         RequestTokenSummary   `json:"tokens"`
 	ByModel        []RequestSummaryGroup `json:"byModel"`
 	BySource       []RequestSummaryGroup `json:"bySource"`
+	ByCaller       []RequestSummaryGroup `json:"byCaller,omitempty"`
+	Live           *RequestLiveState     `json:"live,omitempty"`
+	Samples        *RequestSampleSets    `json:"samples,omitempty"`
 	LatestSwitch   *RequestSwitchPreview `json:"latestSwitch,omitempty"`
 }
 
@@ -133,21 +200,64 @@ func SummarizeRequests(rows []Record, points []RequestBucket, filter RequestFilt
 		attempt int
 	}
 	firstTokenByAttempt := map[attemptKey]float64{}
+	speedByAttempt := map[attemptKey]float64{}
 	for _, row := range rows {
-		if row.Outcome == "" && row.Success && row.RequestID != "" && row.FirstToken != nil {
-			firstTokenByAttempt[attemptKey{row.RequestID, row.Attempt}] = *row.FirstToken
+		if row.Outcome == "" && row.Success && row.RequestID != "" {
+			key := attemptKey{row.RequestID, row.Attempt}
+			if row.FirstToken != nil {
+				firstTokenByAttempt[key] = *row.FirstToken
+			}
+			if row.TokensPerSecond != nil && *row.TokensPerSecond > 0 {
+				speedByAttempt[key] = *row.TokensPerSecond
+			}
 		}
 	}
 
-	var first, duration []float64
-	latestSwitchIndex := -1
-	models, sources := map[string]*RequestTotals{}, map[string]*RequestTotals{}
-	addGroup := func(groups map[string]*RequestTotals, id string, row Record) {
-		if groups[id] == nil {
-			groups[id] = &RequestTotals{}
-		}
-		groups[id].add(row)
+	type bucketPerf struct {
+		first []float64
+		dur   []float64
+		speed []float64
 	}
+	bPerf := make([]bucketPerf, len(points))
+
+	var first, duration, speed []float64
+	var failedSamples, switchedSamples, slowCandidates []RequestSample
+	latestSwitchIndex := -1
+	models, sources, callers := map[string]*groupAccum{}, map[string]*groupAccum{}, map[string]*groupAccum{}
+	addGroup := func(groups map[string]*groupAccum, id string, row Record, ft *float64, sp *float64, ok bool) {
+		acc := groups[id]
+		if acc == nil {
+			acc = &groupAccum{}
+			groups[id] = acc
+		}
+		acc.totals.add(row)
+		if !ok {
+			return
+		}
+		if ft != nil {
+			acc.first = append(acc.first, *ft)
+		}
+		if sp != nil && *sp > 0 {
+			acc.speed = append(acc.speed, *sp)
+		}
+		if row.TokenUsage != nil {
+			acc.inputTotal += row.TokenUsage.Input
+			acc.inputSamples++
+		}
+	}
+	toSample := func(row Record, outcome, reason string, ft *float64) RequestSample {
+		var inTok int64
+		if row.TokenUsage != nil {
+			inTok = row.TokenUsage.Input
+		}
+		return RequestSample{
+			RequestID: row.RequestID, At: row.At, RouteID: row.RouteID, Model: row.Model,
+			SourceID: row.SourceID, Caller: row.Caller, Outcome: outcome, Reason: reason,
+			Status: row.Status, Error: row.Error, DurationMs: row.Duration, FirstTokenMs: ft,
+			InputTokens: inTok, Attempts: row.Attempts, Switch: row.Switch,
+		}
+	}
+
 	for index := len(rows) - 1; index >= 0; index-- {
 		row := rows[index]
 		if row.Outcome == "" {
@@ -173,7 +283,40 @@ func SummarizeRequests(rows []Record, points []RequestBucket, filter RequestFilt
 		if filter.Outcome != "" && Outcome != filter.Outcome || filter.Reason != "" && Reason != filter.Reason || !matchesRequestSwitch(row, filter.Switched, Reason) {
 			continue
 		}
-		points[(row.At-start-1)/span].Totals.add(row)
+		bucketIdx := int((row.At - start - 1) / span)
+		if bucketIdx < 0 {
+			bucketIdx = 0
+		} else if bucketIdx >= len(points) {
+			bucketIdx = len(points) - 1
+		}
+		points[bucketIdx].Totals.add(row)
+
+		isSuccess := Outcome == "success" || Outcome == "recovered"
+		var ftPtr, spPtr *float64
+		if isSuccess {
+			if row.FirstToken != nil {
+				v := *row.FirstToken
+				ftPtr = &v
+			} else if latency, found := firstTokenByAttempt[attemptKey{row.RequestID, row.Attempts}]; found {
+				v := latency
+				ftPtr = &v
+			}
+			if row.TokensPerSecond != nil && *row.TokensPerSecond > 0 {
+				v := *row.TokensPerSecond
+				spPtr = &v
+			} else if tps, found := speedByAttempt[attemptKey{row.RequestID, row.Attempts}]; found {
+				v := tps
+				spPtr = &v
+			}
+			bPerf[bucketIdx].dur = append(bPerf[bucketIdx].dur, float64(row.Duration))
+			if ftPtr != nil {
+				bPerf[bucketIdx].first = append(bPerf[bucketIdx].first, *ftPtr)
+			}
+			if spPtr != nil {
+				bPerf[bucketIdx].speed = append(bPerf[bucketIdx].speed, *spPtr)
+			}
+		}
+
 		if !inSample {
 			continue
 		}
@@ -181,25 +324,86 @@ func SummarizeRequests(rows []Record, points []RequestBucket, filter RequestFilt
 		if filter.IncludeLatestSwitch && latestSwitchIndex == -1 && row.RequestID != "" && (row.Switch == "source" || row.Switch == "model") {
 			latestSwitchIndex = index
 		}
-		addGroup(models, row.RouteID, row)
-		addGroup(sources, row.SourceID, row)
-		if Outcome != "success" && Outcome != "recovered" {
+		addGroup(models, row.RouteID, row, ftPtr, spPtr, isSuccess)
+		addGroup(sources, row.SourceID, row, ftPtr, spPtr, isSuccess)
+		addGroup(callers, row.Caller, row, ftPtr, spPtr, isSuccess)
+
+		if filter.IncludeSamples && row.RequestID != "" {
+			if Reason != "" && len(failedSamples) < 5 {
+				failedSamples = append(failedSamples, toSample(row, Outcome, Reason, ftPtr))
+			}
+			if row.Switch != "" && len(switchedSamples) < 5 {
+				switchedSamples = append(switchedSamples, toSample(row, Outcome, Reason, ftPtr))
+			}
+			if isSuccess {
+				slowCandidates = append(slowCandidates, toSample(row, Outcome, Reason, ftPtr))
+			}
+		}
+
+		if !isSuccess {
 			continue
 		}
 		duration = append(duration, float64(row.Duration))
-		if row.FirstToken != nil {
-			first = append(first, *row.FirstToken)
-		} else if latency, found := firstTokenByAttempt[attemptKey{row.RequestID, row.Attempts}]; found {
-			first = append(first, latency)
+		if ftPtr != nil {
+			first = append(first, *ftPtr)
+		}
+		if spPtr != nil {
+			speed = append(speed, *spPtr)
 		}
 		if usage := row.TokenUsage; usage != nil {
 			result.Tokens.Samples++
 			result.Tokens.Input += usage.Input
 			result.Tokens.Output += usage.Output
+			result.Tokens.Cached += usage.Cached
 		}
 	}
+
+	for i := range points {
+		if p := summarizeRequestLatency(bPerf[i].first); p != nil {
+			p50, p95 := p.P50, p.P95
+			points[i].FirstTokenP50, points[i].FirstTokenP95 = &p50, &p95
+		}
+		if p := summarizeRequestLatency(bPerf[i].dur); p != nil {
+			p95 := p.P95
+			points[i].DurationP95 = &p95
+		}
+		if p := summarizeRequestLatency(bPerf[i].speed); p != nil {
+			p50, p95 := p.P50, p.P95
+			points[i].OutputSpeedP50, points[i].OutputSpeedP95 = &p50, &p95
+		}
+	}
+
 	result.FirstToken, result.Duration = summarizeRequestLatency(first), summarizeRequestLatency(duration)
-	result.ByModel, result.BySource = requestSummaryGroups(models), requestSummaryGroups(sources)
+	result.OutputSpeed = summarizeRequestLatency(speed)
+	result.ByModel, result.BySource, result.ByCaller = requestSummaryGroups(models), requestSummaryGroups(sources), requestSummaryGroups(callers)
+	if filter.IncludeSamples {
+		sort.Slice(slowCandidates, func(i, j int) bool {
+			ai, aj := float64(slowCandidates[i].DurationMs), float64(slowCandidates[j].DurationMs)
+			if slowCandidates[i].FirstTokenMs != nil {
+				ai = *slowCandidates[i].FirstTokenMs
+			}
+			if slowCandidates[j].FirstTokenMs != nil {
+				aj = *slowCandidates[j].FirstTokenMs
+			}
+			if ai != aj {
+				return ai > aj
+			}
+			return slowCandidates[i].At > slowCandidates[j].At
+		})
+		if len(slowCandidates) > 5 {
+			slowCandidates = slowCandidates[:5]
+		}
+		if failedSamples == nil {
+			failedSamples = []RequestSample{}
+		}
+		if switchedSamples == nil {
+			switchedSamples = []RequestSample{}
+		}
+		if slowCandidates == nil {
+			slowCandidates = []RequestSample{}
+		}
+		result.Samples = &RequestSampleSets{Failed: failedSamples, Slow: slowCandidates, Switched: switchedSamples}
+	}
 	if latestSwitchIndex >= 0 {
 		result.LatestSwitch = requestSwitchPreview(rows, rows[latestSwitchIndex])
 	}

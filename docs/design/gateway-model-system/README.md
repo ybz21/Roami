@@ -4,6 +4,7 @@
 
 - [系统总览（HTML）](index.html)：入口与文档地图。
 - [模型工作台（HTML）](orchestration/index.html)：模型源、聚合、网关、用量、监控、审计、选模与语音。
+- [大模型监控重设计（HTML）](monitoring/index.html)：六维监控体系设计方案与[交互原型](monitoring/prototype.html)。
 - [发现与调度（HTML）](discovery/index.html)：OpenRouter 兼容发现、发布 ID、LAN 命名空间和路由策略。
 - [Agent 选模（HTML）](selection/index.html)：来源/能力选择器、角色默认模型、客户端动态发现方案。
 

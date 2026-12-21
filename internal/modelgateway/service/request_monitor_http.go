@@ -74,13 +74,30 @@ func (h *Handler) requestMonitorManagement(w http.ResponseWriter, r *http.Reques
 		}})
 		return true
 	}
-	hours := 24
+	windowDuration := 24 * time.Hour
 	if value := query.Get("hours"); value != "" {
-		if !slices.Contains([]string{"1", "6", "24"}, value) {
+		switch value {
+		case "0.25":
+			windowDuration = 15 * time.Minute
+		case "1":
+			windowDuration = time.Hour
+		case "6":
+			windowDuration = 6 * time.Hour
+		case "24":
+			windowDuration = 24 * time.Hour
+		default:
 			httpapi.Reject(w, 400, "INVALID_MONITOR_QUERY")
 			return true
 		}
-		hours, _ = strconv.Atoi(value)
+	}
+	bucketCount := 6
+	if value := query.Get("buckets"); value != "" {
+		parsed, err := strconv.Atoi(value)
+		if err != nil || parsed < 6 || parsed > 30 {
+			httpapi.Reject(w, 400, "INVALID_MONITOR_QUERY")
+			return true
+		}
+		bucketCount = parsed
 	}
 	caller, outcome, reason, switched := query.Get("caller"), query.Get("outcome"), query.Get("reason"), query.Get("switch")
 	if len(caller) > 120 || switched != "" && !slices.Contains([]string{"any", "failed"}, switched) ||
@@ -89,8 +106,9 @@ func (h *Handler) requestMonitorManagement(w http.ResponseWriter, r *http.Reques
 		httpapi.Reject(w, 400, "INVALID_MONITOR_QUERY")
 		return true
 	}
-	now := h.Monitor.Now().UnixMilli()
-	span := (time.Duration(hours) * time.Hour / 6).Milliseconds()
+	nowTime := h.Monitor.Now()
+	now := nowTime.UnixMilli()
+	span := (windowDuration / time.Duration(bucketCount)).Milliseconds()
 	end := now
 	if value := query.Get("end"); value != "" {
 		var err error
@@ -100,7 +118,7 @@ func (h *Handler) requestMonitorManagement(w http.ResponseWriter, r *http.Reques
 			return true
 		}
 	}
-	start := end - span*6
+	start := end - span*int64(bucketCount)
 	sampleFrom, sampleTo := start, end
 	if query.Has("from") || query.Has("to") {
 		var errFrom, errTo error
@@ -111,12 +129,26 @@ func (h *Handler) requestMonitorManagement(w http.ResponseWriter, r *http.Reques
 			return true
 		}
 	}
+	includes := strings.Split(query.Get("include"), ",")
 	filter := monitor.RequestFilter{From: sampleFrom, To: sampleTo, RouteIDs: routeIDs,
 		Caller: caller, Outcome: outcome, Reason: reason, Switched: switched,
-		IncludeLatestSwitch: route != "" && query.Get("include") == "latest-switch"}
-	points := monitor.RequestBuckets(start, span)
+		IncludeLatestSwitch: route != "" && slices.Contains(includes, "latest-switch"),
+		IncludeSamples:      slices.Contains(includes, "samples")}
+	points := monitor.RequestBucketsCount(start, span, bucketCount)
 	if view == "request-summary" {
-		httpapi.WriteJSON(w, 200, map[string]any{"data": monitor.SummarizeRequests(rows, points, filter)})
+		summary := monitor.SummarizeRequests(rows, points, filter)
+		h.mu.Lock()
+		inFlight := h.upgrade.inFlight
+		h.mu.Unlock()
+		rawCooldowns := h.routing.ActiveCooldowns(nowTime)
+		var cooldowns []monitor.RequestCooldown
+		for _, c := range rawCooldowns {
+			cooldowns = append(cooldowns, monitor.RequestCooldown{
+				SourceID: c.SourceID, Model: c.Model, Status: c.Status, Until: c.Until, Exhausted: c.Exhausted,
+			})
+		}
+		summary.Live = &monitor.RequestLiveState{InFlight: inFlight, Cooldowns: cooldowns}
+		httpapi.WriteJSON(w, 200, map[string]any{"data": summary})
 		return true
 	}
 	httpapi.WriteJSON(w, 200, map[string]any{"data": monitor.RequestReport(rows, storage, points, filter)})

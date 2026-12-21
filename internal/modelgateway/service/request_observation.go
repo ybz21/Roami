@@ -75,8 +75,9 @@ func (o *requestObservation) attempt(record monitor.Record, candidate ModelCandi
 	o.succeeded = delivered && record.Success
 	if o.succeeded {
 		o.FirstToken = record.FirstToken
+		o.TokensPerSecond = record.TokensPerSecond
 		if usage != nil {
-			o.TokenUsage = &monitor.TokenUsage{Input: usage.Input, Output: usage.Output}
+			o.TokenUsage = &monitor.TokenUsage{Input: usage.Input, Output: usage.Output, Cached: usage.Cached}
 		}
 	}
 	o.unknownSend = !notSent && record.Error == "MODEL_TRANSPORT_FAILED"

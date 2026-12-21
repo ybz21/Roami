@@ -30,14 +30,23 @@ beforeEach(() => {
     const aggregate = filtered ? totals(1, 1) : pinned ? totals(5, 2, 1, 1) : totals(10, 2, 1, 1)
     const data: RequestSummary = {
       now, totals: aggregate, range: { from: pinned ? from : now - 3600_000, to: now },
-      points: [{ from, to: now, totals: pinned ? aggregate : totals(5, 2, 1, 1) }],
+      points: [{ from, to: now, totals: pinned ? aggregate : totals(5, 2, 1, 1), firstTokenP50: filtered ? null : 120, firstTokenP95: filtered ? null : 250, outputSpeedP50: filtered ? null : 52, outputSpeedP95: filtered ? null : 28 }],
       routes: { coding: 'Code assistant' }, callers: { external: true },
       outcomes: { failed: 1, interrupted: 1 },
       failureReasons: { upstreamLimited: 1, interrupted: 1 },
       firstToken: filtered ? null : { samples: 2, p50: 120, p95: 250, p99: 300 },
       duration: filtered ? null : { samples: 2, p50: 700, p95: 900, p99: 1000 },
-      tokens: filtered ? { samples: 0, input: 0, output: 0 } : { samples: 1, input: 2400, output: 600 },
-      byModel: [{ id: 'coding', totals: aggregate }], bySource: [{ id: 'backup', totals: aggregate }],
+      outputSpeed: filtered ? null : { samples: 2, p50: 52, p95: 28, p99: 20 },
+      tokens: filtered ? { samples: 0, input: 0, output: 0 } : { samples: 1, input: 2400, output: 600, cached: 1200 },
+      byModel: [{ id: 'coding', totals: aggregate, firstTokenP50: filtered ? null : 120, firstTokenP95: filtered ? null : 250, outputSpeedP50: filtered ? null : 52, avgInputTokens: filtered ? null : 2400 }],
+      bySource: [{ id: 'backup', totals: aggregate, firstTokenP50: filtered ? null : 120, firstTokenP95: filtered ? null : 250, outputSpeedP50: filtered ? null : 52, avgInputTokens: filtered ? null : 2400 }],
+      byCaller: [{ id: 'external', totals: aggregate, firstTokenP50: filtered ? null : 120, firstTokenP95: filtered ? null : 250, outputSpeedP50: filtered ? null : 52, avgInputTokens: filtered ? null : 2400 }],
+      live: { inFlight: 2, cooldowns: [{ sourceId: 'backup', status: 429, until: now + 30_000 }] },
+      samples: {
+        failed: [{ requestId: 'req-fail-1', at: now - 30_000, routeId: 'coding', model: 'Code assistant', sourceId: 'backup', caller: 'external', outcome: 'failed', reason: 'upstreamLimited', status: 429, durationMs: 800 }],
+        slow: [],
+        switched: [],
+      },
     }
     return { data: { ...data, recent: [{ requestId: 'obsolete', model: 'Unrendered request', status: 429 }] } }
   })
@@ -49,14 +58,18 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
-it('shows aggregate metrics without request rows and applies the selected bucket and failure reason', async () => {
+it('shows six-dimension aggregate metrics and applies selected bucket, trend mode, and failure reason', async () => {
   const onAudit = vi.fn()
-  render(<GatewayRequestMonitor active catalog={null} onAudit={onAudit} />)
+  const onSelectSource = vi.fn()
+  render(<GatewayRequestMonitor active catalog={null} onAudit={onAudit} onSelectSource={onSelectSource} />)
   const trend = await screen.findByRole('group', { name: 'Request volume' })
   expect(screen.getByText('0.167 req/min')).toBeTruthy()
-  expect(screen.queryByRole('heading', { name: 'Recent requests' })).toBeNull()
-  expect(screen.queryByText(/Unrendered request|HTTP 429/)).toBeNull()
+  expect(screen.getByText('2 in-flight')).toBeTruthy()
+  expect(screen.getByText('Channels cooling down')).toBeTruthy()
+  expect(screen.queryByText(/Unrendered request/)).toBeNull()
   expect(latestQuery().get('view')).toBe('request-summary')
+  expect(latestQuery().get('buckets')).toBe('24')
+  expect(latestQuery().get('include')).toBe('samples')
 
   const bucket = within(trend).getByRole('button')
   fireEvent.click(bucket)
@@ -65,13 +78,24 @@ it('shows aggregate metrics without request rows and applies the selected bucket
   const latency = screen.getByRole('table', { name: 'Latency percentiles' })
   expect(within(latency).getByRole('cell', { name: '250 ms' })).toBeTruthy()
   expect(within(latency).getByRole('cell', { name: '900 ms' })).toBeTruthy()
+  expect(within(latency).getByRole('cell', { name: '52 tok/s' })).toBeTruthy()
   expect(screen.getByText('4 tokens/s')).toBeTruthy()
   expect(screen.getByText('1 tokens/s')).toBeTruthy()
+  expect(screen.getByText('Prompt cache hit rate')).toBeTruthy()
   expect(screen.getByText('Token counts are available for 1 of 2 successful requests.')).toBeTruthy()
-  expect(within(screen.getByRole('table', { name: 'By requested model' })).getByText('Code assistant')).toBeTruthy()
-  expect(within(screen.getByRole('table', { name: 'By final source' })).getByText('backup')).toBeTruthy()
-  expect(screen.getAllByText('40%')).toHaveLength(3)
 
+  // Switch ranking tabs: source -> model -> caller
+  expect(within(screen.getByRole('table', { name: 'By final source' })).getByText('backup')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'By requested model' }))
+  expect(within(screen.getByRole('table', { name: 'By requested model' })).getByText('Code assistant')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'By caller' }))
+  expect(within(screen.getByRole('table', { name: 'By caller' })).getByText('Other clients')).toBeTruthy()
+
+  // Switch trend mode to Latency
+  fireEvent.click(screen.getByRole('button', { name: 'Latency' }))
+  expect(screen.getByText('Latency trend')).toBeTruthy()
+
+  // Filter by failure reason
   const failure = screen.getByRole('button', { name: /Upstream rate limit/ })
   fireEvent.click(failure)
   await screen.findByText('0.1 req/min')
