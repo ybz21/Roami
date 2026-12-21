@@ -2,9 +2,9 @@
 
 每个 OKR 复用自己的 Main，与首页 Main 隔离。`agents/main.json` / main.md 是职责及技能入口，`agents/team.json` 是期望角色；`agents/swarm.json` 指向实际受管团队。配置角色不等于已登记成员，登记不等于已派工。
 
-## 成员工作目录
+## 角色手册与交付目录
 
-项目根目录供 Main 协调。每位长期成员使用 `workspaces/<成员目录键>/` 放自己的规则和草稿。团队共享 `materials/`，沿用日期与主题目录保存交付和证据。个人长期记忆仍在 `.roami/okr/memory/members/<稳定成员ID>/memory.md`。
+项目根目录保留业务总纲 `AGENTS.md`。团队所有协作资产统一收口在 `.roami/teams/<team-slug>/`：每位长期成员对应一份 `.roami/teams/<team-slug>/roles/<role-slug>/AGENTS.md`（静态 SOP + `## 实操经验沉淀`），团队共享记忆为 `.roami/teams/<team-slug>/MEMORY.md`（仅 Main 维护），正式交付与证据放 `.roami/teams/<team-slug>/deliverables/YYYY-MM-DD/<role-slug>-<topic>/`。不再新建 `workspaces/` 或 `.roami/okr/memory/members/<UUID>/memory.md`。
 
 1. Main 依据已确认的分工，在项目草稿中为每位成员从 OKR Skill 的 `parts/roles/workspace/` 复制规则模板，填好职责、可用输入和工具、交付、验收及异常上报。每位成员使用一个可读的固定目录键。相同职责的两个实例分别用两个目录键。
 2. 登记后用宿主回执把真实成员 ID 写入对应的 `AGENTS.md`，向成员说明规则路径。Claude Code 加一个只引用 `@AGENTS.md` 的 `CLAUDE.md`。更改行为规则由 Main 合并到原文件，成员通过群聊提交修订建议。
@@ -31,12 +31,11 @@ Main 通过当前宿主提供的 register/plan/steer 工具登记、派工与续
 
 ## 记忆位置
 
-- `memory/team.md`：团队可复用事实、指标映射与工作约定，由 Main 按当前哈希更新。
-- `memory/decisions.md`：重要决定、边界、未决项，注明来源、负责人和状态，保留变化历史。
-- `memory/members/<稳定成员ID>/memory.md`：成员个人长期记忆，跨轮次复用。
-- `materials/YYYY-MM-DD/<渠道或工作类型>/<简短主题>/`：真正的交付、证据、复盘与平台回执；不是记忆的替代品。
+- `.roami/teams/<team-slug>/MEMORY.md`：团队共享记忆（固定 3 段，仅 Main 通过 `roami swarm memory --scope team` 维护，成员只读；未迁移老项目回退读 `.roami/okr/memory/team.md`）。
+- `.roami/teams/<team-slug>/roles/<role-slug>/AGENTS.md`：角色操作手册与 `## 实操经验沉淀`，跨轮次复用。
+- `.roami/teams/<team-slug>/deliverables/YYYY-MM-DD/<role-slug>-<topic>/`：真正的交付、证据、复盘与平台回执；不是记忆的替代品。
 
-共享日索引由 Main 维护，成员写入本轮约定的 `materials/YYYY-MM-DD/<渠道或工作类型>/<简短主题>/`。任务/修订/运行身份写入 manifest 和宿主回执，不再层层建 UID 目录。已冻结、正在执行或历史交付的路径不移动、不覆盖；成员不得修改他人文件。
+共享日索引由 Main 维护，成员写入本轮约定的 `.roami/teams/<team-slug>/deliverables/YYYY-MM-DD/<role-slug>-<topic>/`。任务/修订/运行身份写入 manifest 和宿主回执，不再层层建 UID 目录。已冻结、正在执行或历史交付的路径不移动、不覆盖；成员不得修改他人文件。
 
 个人、团队、日/周/月/年记忆的完整规则见项目根 AGENTS.md 第 3–5 节与 [记忆手册](memory.md)。群聊中的记忆提议要注明实际作者、当前轮次和证据，Main 核实后落盘；发言不等于派工、记忆更新或验收。
 

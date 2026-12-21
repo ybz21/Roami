@@ -44,43 +44,25 @@ func (s *Store) seedWorkflow(root *os.Root, projectID string) error {
 }
 
 func (s *Store) seedProjectWorkspaceLayout(projectID string) error {
-	project, err := os.OpenRoot(s.projects()[projectID])
-	if err != nil {
-		return err
-	}
-	defer project.Close()
-	for _, directory := range []string{"workspaces", "materials"} {
-		info, err := project.Lstat(directory)
-		if err == nil && !info.IsDir() {
-			continue
-		}
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
-		name := path.Join(directory, "README.md")
-		if _, err := project.Lstat(name); err == nil {
-			continue
-		} else if !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
-		body, err := okrtemplate.Files.ReadFile("okr-development/assets/" + name)
-		if err != nil {
-			return err
-		}
-		if err := seedGuidance(project, name, body); err != nil {
-			return err
-		}
-	}
+	// New projects use .roami/teams/<team-slug>/ instead of root workspaces/ and materials/.
+	// Keep existing legacy directories untouched without creating or overwriting README files.
 	return nil
 }
 
 func seedProjectCapabilities(root *os.Root) error {
+	return seedProjectCapabilitiesForLayout(root, false)
+}
+
+func seedProjectCapabilitiesForLayout(root *os.Root, skipLegacyMain bool) error {
 	const prefix = projectTemplate
 	return fs.WalkDir(okrtemplate.Files, strings.TrimSuffix(prefix, "/"), func(name string, item fs.DirEntry, err error) error {
 		if err != nil || item.IsDir() {
 			return err
 		}
 		relative := strings.TrimPrefix(name, prefix)
+		if skipLegacyMain && relative == "agents/main.md" {
+			return nil
+		}
 		if relative != "README.md" && relative != "agents/main.md" && relative != "agents/main.json" && relative != "schedules/daily.json" && relative != "data/.gitignore" && !strings.HasPrefix(relative, "manuals/") && !strings.HasPrefix(relative, "skills/") {
 			return nil
 		}

@@ -238,21 +238,22 @@ describe('swarm-v2-acceptance', () => {
     expect(waiting[0].text).toBe('@你 latest question')
   })
 
-  it('deduplicates artifacts by normalized path keeping newest and partitions today vs earlier', () => {
+  it('deduplicates artifacts by (taskId, normalizedPath) keeping newest per task and preserving cross-task duplicates', () => {
     const now = new Date(2026, 11, 18, 15, 0, 0).getTime()
     const todayMorning = new Date(2026, 11, 18, 9, 30, 0).getTime()
     const yesterday = new Date(2026, 11, 17, 22, 0, 0).getTime()
     const list: SwarmV2Artifact[] = [
-      { ...artifact, id: 'a-old', path: '/workspace/proj/materials/launch-post.md', createdMs: yesterday },
-      { ...artifact, id: 'a-new', path: 'materials/launch-post.md', createdMs: todayMorning },
-      { ...artifact, id: 'a-slash', path: '/docs/report.md/', createdMs: yesterday },
-      { ...artifact, id: 'a-slash-dup', path: 'docs/report.md', createdMs: yesterday - 1000 },
+      { ...artifact, id: 'a-old', taskId: 'task-1', path: '/workspace/proj/materials/launch-post.md', createdMs: yesterday },
+      { ...artifact, id: 'a-new', taskId: 'task-1', path: 'materials/launch-post.md', createdMs: todayMorning },
+      { ...artifact, id: 'a-other-task', taskId: 'task-2', path: 'materials/launch-post.md', createdMs: todayMorning - 1000 },
+      { ...artifact, id: 'a-slash', taskId: '', path: '/docs/report.md/', createdMs: yesterday },
+      { ...artifact, id: 'a-slash-dup', taskId: '', path: 'docs/report.md', createdMs: yesterday - 1000 },
     ]
     const deduped = dedupeArtifactsByPath(list, '/workspace/proj')
-    expect(deduped.map(a => a.id)).toEqual(['a-new', 'a-slash'])
+    expect(deduped.map(a => a.id)).toEqual(['a-new', 'a-other-task', 'a-slash'])
 
     const { today, earlier } = partitionArtifactsByRecency(deduped, now)
-    expect(today.map(a => a.id)).toEqual(['a-new'])
+    expect(today.map(a => a.id)).toEqual(['a-new', 'a-other-task'])
     expect(earlier.map(a => a.id)).toEqual(['a-slash'])
   })
 

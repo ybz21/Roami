@@ -501,6 +501,7 @@ func workingConfig(root *os.Root, snapshot *confirmedSnapshot) (Config, error) {
 	var swarm struct {
 		SchemaVersion int    `json:"schemaVersion"`
 		SwarmID       string `json:"swarmId"`
+		TeamSlug      string `json:"teamSlug,omitempty"`
 	}
 	if err := decodeFile(root, "agents/swarm.json", &swarm); err != nil {
 		return c, err
@@ -560,25 +561,55 @@ func (s *Store) decorate(root *os.Root, w *Workspace) error {
 }
 
 func (s *Store) decorateConfirmed(root *os.Root, w *Workspace, snapshot *confirmedSnapshot) error {
-	metadata := &ProjectFiles{OperationReceiptsSupported: true, MemoryEditsSupported: true, ConnectorBatchProtocol: connectorBatchProtocol, ConnectorSkillBatches: true, TeamRoleBindings: true, Root: bundleRoot, SchemaVersion: 1, Revision: w.Revision, MainInstructionsFile: "agents/main.md", TeamMemoryFile: "memory/team.md"}
+	layout, err := s.resolveTeamLayout(w.ProjectID, root, w.Swarm)
+	if err != nil {
+		return err
+	}
+	metadata := &ProjectFiles{
+		OperationReceiptsSupported: true,
+		MemoryEditsSupported:       true,
+		ConnectorBatchProtocol:     connectorBatchProtocol,
+		ConnectorSkillBatches:      true,
+		TeamRoleBindings:           true,
+		Root:                       bundleRoot,
+		SchemaVersion:              1,
+		Revision:                   w.Revision,
+		MainInstructionsFile:       layout.MainInstructionsFile,
+		TeamMemoryDir:              layout.TeamMemoryDir,
+		TeamMemoryFile:             layout.TeamMemoryFile,
+	}
 	workflow, err := readTextFile(root, "AGENTS.md", maxProjectGuidanceBytes)
 	if err != nil {
 		return err
 	}
 	metadata.WorkflowFile, metadata.Workflow = "AGENTS.md", string(workflow)
-	for _, item := range []struct {
-		name   string
-		target *string
-		limit  int64
-	}{{metadata.MainInstructionsFile, &metadata.MainInstructions, maxProjectGuidanceBytes}, {metadata.TeamMemoryFile, &metadata.TeamMemory, maxMemory}} {
-		b, err := readTextFile(root, item.name, item.limit)
+	if layout.active() {
+		mainBody, err := s.readTeamOrLegacyText(w.ProjectID, root, layout.MainInstructionsFile, "agents/main.md", maxProjectGuidanceBytes)
 		if err != nil {
 			return err
 		}
-		*item.target = string(b)
-		if item.name == metadata.TeamMemoryFile {
-			metadata.TeamMemorySha256 = hashText(b)
+		metadata.MainInstructions = string(mainBody)
+		memBody, err := s.readTeamOrLegacyText(w.ProjectID, root, layout.TeamMemoryFile, "memory/team.md", maxMemory)
+		if err != nil {
+			return err
 		}
+		metadata.TeamMemory = string(memBody)
+		metadata.TeamMemorySha256 = hashText(memBody)
+	} else {
+		mainBody, err := readTextFile(root, metadata.MainInstructionsFile, maxProjectGuidanceBytes)
+		if err != nil {
+			if !(isSwarmV2ID(w.Swarm) && errors.Is(err, fs.ErrNotExist)) {
+				return err
+			}
+		} else {
+			metadata.MainInstructions = string(mainBody)
+		}
+		memBody, err := readTextFile(root, metadata.TeamMemoryFile, maxMemory)
+		if err != nil {
+			return err
+		}
+		metadata.TeamMemory = string(memBody)
+		metadata.TeamMemorySha256 = hashText(memBody)
 	}
 	c, err := workingConfig(root, snapshot)
 	if err != nil {
@@ -641,7 +672,7 @@ func builtinReferenceNames(metric Metric) []string {
 	return []string{"store.go"}
 }
 
-func definitions(root *os.Root, w *Workspace, references map[string][]byte, previousDigests map[string]string) error {
+func definitions(root *os.Root, w *Workspace, references map[string][]byte, previousDigests map[string]string, layout teamLayout) error {
 	config := w.Config
 	config.Dashboard = nil
 	config.Team = nil
@@ -683,13 +714,27 @@ func definitions(root *os.Root, w *Workspace, references map[string][]byte, prev
 			return err
 		}
 	}
-	if err := writeJSON(root, "agents/swarm.json", map[string]any{"schemaVersion": 1, "swarmId": w.Swarm}); err != nil {
+	swarmMeta := map[string]any{"schemaVersion": 1, "swarmId": w.Swarm}
+	if layout.active() {
+		swarmMeta["teamSlug"] = layout.Slug
+	}
+	if err := writeJSON(root, "agents/swarm.json", swarmMeta); err != nil {
 		return err
 	}
-	if err := seedProjectCapabilities(root); err != nil {
+	skipLegacyMain := layout.active()
+	if !skipLegacyMain && isSwarmV2ID(w.Swarm) {
+		if _, err := root.Lstat("agents/main.md"); errors.Is(err, fs.ErrNotExist) {
+			skipLegacyMain = true
+		}
+	}
+	if err := seedProjectCapabilitiesForLayout(root, skipLegacyMain); err != nil {
 		return err
 	}
-	for _, name := range []string{"memory/team.md", "memory/decisions.md", "memory/decisions.jsonl"} {
+	memoryFiles := []string{"memory/decisions.md", "memory/decisions.jsonl"}
+	if !layout.active() {
+		memoryFiles = append([]string{"memory/team.md"}, memoryFiles...)
+	}
+	for _, name := range memoryFiles {
 		if _, err := root.Lstat(name); errors.Is(err, fs.ErrNotExist) {
 			if err := atomicFile(root, name, nil); err != nil {
 				return err
@@ -867,7 +912,12 @@ func (s *Store) updateMemory(projectID, content, expectedSha256 string, appendCo
 	if err := checkMemoryRevision(root, revision); err != nil {
 		return nil, err
 	}
-	current, err := readTextFile(root, "memory/team.md", maxMemory)
+	target, err := s.openMemoryTarget(projectID, root)
+	if err != nil {
+		return nil, err
+	}
+	defer target.Close()
+	current, err := target.readCurrent(root)
 	if err != nil {
 		return nil, err
 	}
@@ -887,14 +937,14 @@ func (s *Store) updateMemory(projectID, content, expectedSha256 string, appendCo
 	if len(result) > maxMemory {
 		return nil, memoryCapacity(len(current), len(result))
 	}
-	if err := writeMemoryArchive(root, expectedSha256, archive); err != nil {
+	if err := target.writeArchive(expectedSha256, archive); err != nil {
 		return nil, err
 	}
 	if !bytes.Equal(current, result) {
 		if err := atomicFile(root, "memory/history/"+expectedSha256+".md", current); err != nil {
 			return nil, err
 		}
-		if err := atomicFile(root, "memory/team.md", result); err != nil {
+		if err := target.writeMemory(result); err != nil {
 			return nil, err
 		}
 	}

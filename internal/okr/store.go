@@ -17,11 +17,17 @@ import (
 )
 
 type Store struct {
-	db       *storage.DB
-	now      func() time.Time
-	retryMu  sync.Mutex
-	retries  map[string]collectionRetry
-	projects func() map[string]string
+	db                *storage.DB
+	now               func() time.Time
+	retryMu           sync.Mutex
+	retries           map[string]collectionRetry
+	projects          func() map[string]string
+	SwarmSlugResolver func(swarmID string) string
+}
+
+// SetSwarmSlugResolver configures an optional lookup from Swarm ID to team slug.
+func (s *Store) SetSwarmSlugResolver(resolver func(swarmID string) string) {
+	s.SwarmSlugResolver = resolver
 }
 
 func Open(paths storage.Paths) (*Store, error) {

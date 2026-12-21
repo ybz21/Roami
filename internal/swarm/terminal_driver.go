@@ -277,7 +277,7 @@ func (d *TerminalDriver) Launch(ctx context.Context, req LaunchRequest) (string,
 		env = append(env, "ROAMI_SWARM_API="+d.apiBaseURL)
 	}
 
-	sessionID := newSwarmSessionID(swarmID, memberID)
+	sessionID := newSwarmSessionID(req.SwarmSlug, req.Member.Slug, swarmID, memberID)
 	spec := sessionbackend.CreateSpec{
 		SessionID: sessionID,
 		Label:     buildSessionLabel(req.SwarmName, req.Member.Name, memberID),
@@ -779,8 +779,31 @@ func swarmMemberSessionPrefix(swarmID, memberID string) string {
 	return fmt.Sprintf("swarm-%s-%s-", sanitizeIDPart(swarmID, 12), sanitizeIDPart(memberID, 12))
 }
 
-func newSwarmSessionID(swarmID, memberID string) string {
-	return swarmMemberSessionPrefix(swarmID, memberID) + randomHex(4)
+func newSwarmSessionID(teamSlug, roleSlug, swarmID, memberID string) string {
+	teamPart := strings.TrimSpace(teamSlug)
+	if teamPart == "" {
+		teamPart = sanitizeIDPart(swarmID, 12)
+	} else {
+		teamPart = sanitizeIDPart(teamPart, 16)
+	}
+	rolePart := strings.TrimSpace(roleSlug)
+	if rolePart == "" {
+		rolePart = sanitizeIDPart(memberID, 12)
+	} else {
+		rolePart = sanitizeIDPart(rolePart, 16)
+	}
+	return fmt.Sprintf("sw-%s-%s-%s", teamPart, rolePart, randomHex(2))
+}
+
+func activeSwarmSlugSessionPrefix(activeSessionID string) string {
+	if !strings.HasPrefix(activeSessionID, "sw-") {
+		return ""
+	}
+	idx := strings.LastIndex(activeSessionID, "-")
+	if idx <= 3 {
+		return ""
+	}
+	return activeSessionID[:idx+1]
 }
 
 // CleanupStaleMemberSessions closes superseded live sessions belonging to the same
@@ -790,14 +813,20 @@ func (d *TerminalDriver) CleanupStaleMemberSessions(ctx context.Context, swarmID
 	if d.backend == nil || strings.TrimSpace(swarmID) == "" || strings.TrimSpace(memberID) == "" || strings.TrimSpace(activeSessionID) == "" {
 		return 0
 	}
-	prefix := swarmMemberSessionPrefix(swarmID, memberID)
+	legacyPrefix := swarmMemberSessionPrefix(swarmID, memberID)
+	slugPrefix := activeSwarmSlugSessionPrefix(activeSessionID)
 	rows, err := d.backend.List(ctx)
 	if err != nil {
 		return 0
 	}
 	cleaned := 0
 	for _, row := range rows {
-		if row.Status != sessionbackend.StatusAlive || row.ID == activeSessionID || !strings.HasPrefix(row.ID, prefix) {
+		if row.Status != sessionbackend.StatusAlive || row.ID == activeSessionID {
+			continue
+		}
+		matchesLegacy := strings.HasPrefix(row.ID, legacyPrefix)
+		matchesSlug := slugPrefix != "" && strings.HasPrefix(row.ID, slugPrefix)
+		if !matchesLegacy && !matchesSlug {
 			continue
 		}
 		if err := d.Stop(ctx, row.ID); err == nil {

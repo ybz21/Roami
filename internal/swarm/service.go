@@ -9,6 +9,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"path"
 	"strings"
 	"sync"
 	"time"
@@ -63,6 +64,7 @@ type ServiceOptions struct {
 type CreateSwarmRequest struct {
 	ID         string             `json:"id,omitempty"`
 	Name       string             `json:"name"`
+	Slug       string             `json:"slug,omitempty"`
 	ProjectID  string             `json:"projectId,omitempty"`
 	ProjectDir string             `json:"projectDir"`
 	Members    []AddMemberRequest `json:"members,omitempty"`
@@ -89,6 +91,7 @@ type SwarmSnapshot struct {
 type AddMemberRequest struct {
 	ID       string     `json:"id,omitempty"`
 	Name     string     `json:"name"`
+	Slug     string     `json:"slug,omitempty"`
 	Role     MemberRole `json:"role,omitempty"`
 	Mission  string     `json:"mission,omitempty"`
 	Executor string     `json:"executor"`
@@ -100,6 +103,7 @@ type AddMemberRequest struct {
 // UpdateMemberRequest mutates a member's durable fields and optionally restarts/switches runtime.
 type UpdateMemberRequest struct {
 	Name       *string     `json:"name,omitempty"`
+	Slug       *string     `json:"slug,omitempty"`
 	Role       *MemberRole `json:"role,omitempty"`
 	Mission    *string     `json:"mission,omitempty"`
 	Executor   *string     `json:"executor,omitempty"`
@@ -155,13 +159,14 @@ type SendMessageRequest struct {
 	AuthorName        string     `json:"authorName,omitempty"`
 }
 
-// SubmitArtifactRequest registers a file inside project_dir as a Swarm deliverable.
+// SubmitArtifactRequest registers a file inside project_dir as a Swarm deliverable or evidence.
 type SubmitArtifactRequest struct {
 	TaskID     string `json:"taskId,omitempty"`
 	MemberID   string `json:"memberId,omitempty"`
 	MemberName string `json:"memberName,omitempty"`
 	Path       string `json:"path"`
 	Summary    string `json:"summary,omitempty"`
+	Kind       string `json:"kind,omitempty"`
 }
 
 // AddCronRequest creates a periodic 5-field cron job or one-shot reminder alarm.
@@ -295,6 +300,10 @@ func (s *Service) memberLock(swarmID, memberID string) *sync.Mutex {
 	return mu
 }
 
+func (s *Service) governanceLock(swarmID string) *sync.Mutex {
+	return s.memberLock(swarmID, "__governance__")
+}
+
 func (s *Service) purgeMemberLocks(swarmID string) {
 	prefix := swarmID + "\x00"
 	s.lockMu.Lock()
@@ -368,6 +377,7 @@ func (s *Service) CreateSwarm(ctx context.Context, req CreateSwarmRequest) (Swar
 		initial = append(initial, Member{
 			ID:       strings.TrimSpace(m.ID),
 			Name:     strings.TrimSpace(m.Name),
+			Slug:     strings.TrimSpace(m.Slug),
 			Role:     role,
 			Mission:  m.Mission,
 			Executor: exec,
@@ -380,6 +390,7 @@ func (s *Service) CreateSwarm(ctx context.Context, req CreateSwarmRequest) (Swar
 	entry, err := s.store.CreateSwarm(SwarmEntry{
 		ID:         strings.TrimSpace(req.ID),
 		Name:       req.Name,
+		Slug:       strings.TrimSpace(req.Slug),
 		ProjectID:  req.ProjectID,
 		ProjectDir: req.ProjectDir,
 	}, initial)
@@ -486,7 +497,7 @@ func (s *Service) GetSwarmSnapshot(ctx context.Context, swarmID string) (SwarmSn
 		if listErr != nil {
 			return listErr
 		}
-		snap.Artifacts, listErr = db.ListArtifacts("", defaultListLimit)
+		snap.Artifacts, listErr = db.ListArtifacts(ArtifactFilter{Limit: defaultListLimit})
 		if listErr != nil {
 			return listErr
 		}
@@ -517,6 +528,101 @@ func (s *Service) UpdateSwarm(ctx context.Context, swarmID string, patch SwarmPa
 	}
 	s.events.Publish(swarmID, EventSwarmUpdated, updated)
 	return updated, nil
+}
+
+// RenameSwarmSlug atomically renames a Swarm's slug and its .roami/teams/<slug>/ directory,
+// updates memory_digests paths, and enforces that only main or human may rename a team slug.
+func (s *Service) RenameSwarmSlug(ctx context.Context, swarmID, newSlug, actorMemberID string) (SwarmEntry, error) {
+	govMu := s.governanceLock(swarmID)
+	govMu.Lock()
+	defer govMu.Unlock()
+
+	prev, err := s.store.GetSwarm(swarmID)
+	if err != nil {
+		return SwarmEntry{}, err
+	}
+	if actorRef := strings.TrimSpace(actorMemberID); actorRef != "" {
+		if err := s.store.WithInstance(swarmID, func(db *InstanceDB) error {
+			actor, mErr := db.ResolveMember(actorRef, false)
+			if mErr != nil {
+				return mErr
+			}
+			if actor.Role != RoleMain {
+				return fmt.Errorf("%w: only main or human may rename team slug (caller %q is %s)", ErrMemoryForbidden, actor.Slug, actor.Role)
+			}
+			return nil
+		}); err != nil {
+			return SwarmEntry{}, err
+		}
+	}
+
+	updated, err := s.store.RenameSwarmSlug(swarmID, newSlug)
+	if err != nil {
+		return SwarmEntry{}, err
+	}
+	if prev.Slug != "" && prev.Slug != updated.Slug && !updated.Archived {
+		_ = s.store.WithInstance(swarmID, func(db *InstanceDB) error {
+			return db.RewriteMemoryDigestTeamPrefix(prev.Slug, updated.Slug)
+		})
+	}
+	s.events.Publish(swarmID, EventSwarmUpdated, updated)
+	return updated, nil
+}
+
+// RenameMemberSlug atomically renames a member's slug and its .roami/teams/<team>/roles/<slug>/
+// directory under the Swarm governance lock (mutually exclusive with memory writes and team slug
+// renames), migrates memory_digests in the same transaction, and enforces that only self, main,
+// or human may rename a member's slug.
+func (s *Service) RenameMemberSlug(ctx context.Context, swarmID, memberRef, newSlug, actorMemberID string) (MemberView, error) {
+	govMu := s.governanceLock(swarmID)
+	govMu.Lock()
+	defer govMu.Unlock()
+
+	// Re-read catalog entry INSIDE governanceLock so team slug is never stale.
+	entry, err := s.store.GetSwarm(swarmID)
+	if err != nil {
+		return MemberView{}, err
+	}
+	resolvedID, err := s.resolveMemberID(swarmID, memberRef)
+	if err != nil {
+		return MemberView{}, err
+	}
+	if actorRef := strings.TrimSpace(actorMemberID); actorRef != "" {
+		if err := s.store.WithInstance(swarmID, func(db *InstanceDB) error {
+			actor, mErr := db.ResolveMember(actorRef, false)
+			if mErr != nil {
+				return mErr
+			}
+			if actor.Role != RoleMain && actor.ID != resolvedID {
+				return fmt.Errorf("%w: member %q cannot rename another member's slug", ErrMemoryForbidden, actor.Slug)
+			}
+			return nil
+		}); err != nil {
+			return MemberView{}, err
+		}
+	}
+
+	mu := s.memberLock(swarmID, resolvedID)
+	mu.Lock()
+	defer mu.Unlock()
+
+	var updated Member
+	var unread int
+	err = s.store.WithInstance(swarmID, func(db *InstanceDB) error {
+		var renameErr error
+		updated, renameErr = db.RenameMemberSlug(resolvedID, newSlug, entry.ProjectDir, entry.Slug)
+		if renameErr != nil {
+			return renameErr
+		}
+		unread, _ = db.CountUnreadMessages(updated.ID)
+		return nil
+	})
+	if err != nil {
+		return MemberView{}, err
+	}
+	view := s.buildMemberViewForSwarm(swarmID, updated, s.observeMember(ctx, updated), unread)
+	s.events.Publish(swarmID, EventMemberUpdated, view)
+	return view, nil
 }
 
 // DeleteSwarm stops all active member sessions, deletes the isolated Swarm directory and DB,
@@ -595,22 +701,14 @@ func (s *Service) ListMembers(ctx context.Context, swarmID string, includeRetire
 	return out, nil
 }
 
-func lookupMemberByRef(db *InstanceDB, ref string) (Member, error) {
-	ref = strings.TrimSpace(ref)
-	if ref == "" {
-		return Member{}, ErrMemberMissing
-	}
-	m, err := db.GetMember(ref)
-	if err == nil || !errors.Is(err, ErrMemberMissing) {
-		return m, err
-	}
-	return db.GetMemberByName(ref)
+func lookupMemberByRef(db *InstanceDB, ref string, includeRetired bool) (Member, error) {
+	return db.ResolveMember(ref, includeRetired)
 }
 
 func (s *Service) resolveMemberID(swarmID, ref string) (string, error) {
 	var id string
 	err := s.store.WithInstance(swarmID, func(db *InstanceDB) error {
-		m, err := lookupMemberByRef(db, ref)
+		m, err := db.ResolveMember(ref, false)
 		if err != nil {
 			return err
 		}
@@ -629,7 +727,7 @@ func (s *Service) GetMember(ctx context.Context, swarmID, memberID string) (Memb
 	var unread int
 	err := s.store.WithInstance(swarmID, func(db *InstanceDB) error {
 		var getErr error
-		m, getErr = lookupMemberByRef(db, memberID)
+		m, getErr = lookupMemberByRef(db, memberID, true)
 		if getErr != nil {
 			return getErr
 		}
@@ -663,6 +761,7 @@ func (s *Service) AddMember(ctx context.Context, swarmID string, req AddMemberRe
 		created, createErr = db.CreateMember(Member{
 			ID:       strings.TrimSpace(req.ID),
 			Name:     strings.TrimSpace(req.Name),
+			Slug:     strings.TrimSpace(req.Slug),
 			Role:     role,
 			Mission:  req.Mission,
 			Executor: exec,
@@ -729,6 +828,12 @@ func (s *Service) UpdateMember(ctx context.Context, swarmID, memberID string, re
 		if cur.Retired {
 			return fmt.Errorf("%w: member %s is retired", ErrInvalid, memberID)
 		}
+		if req.Slug != nil {
+			reqSlug := strings.TrimSpace(*req.Slug)
+			if cur.Slug != "" && reqSlug != cur.Slug {
+				return fmt.Errorf("%w: member slug %q cannot be modified via UpdateMember; use RenameMemberSlug", ErrSlugImmutable, cur.Slug)
+			}
+		}
 		return nil
 	})
 	if err != nil {
@@ -776,6 +881,7 @@ func (s *Service) UpdateMember(ctx context.Context, swarmID, memberID string, re
 	err = s.store.WithInstance(swarmID, func(db *InstanceDB) error {
 		patch := MemberPatch{
 			Name:     req.Name,
+			Slug:     req.Slug,
 			Role:     req.Role,
 			Mission:  req.Mission,
 			Executor: req.Executor,
@@ -1171,6 +1277,7 @@ func (s *Service) launchMemberSessionLocked(ctx context.Context, entry SwarmEntr
 	req := LaunchRequest{
 		SwarmID:    entry.ID,
 		SwarmName:  entry.Name,
+		SwarmSlug:  entry.Slug,
 		ProjectID:  entry.ProjectID,
 		ProjectDir: entry.ProjectDir,
 		Member:     member,
@@ -1341,6 +1448,13 @@ func (s *Service) ListTasks(ctx context.Context, swarmID string, filter TaskFilt
 	}
 	var out []Task
 	err := s.store.WithInstance(swarmID, func(db *InstanceDB) error {
+		if ref := strings.TrimSpace(filter.AssigneeMemberID); ref != "" {
+			if m, mErr := db.ResolveMember(ref, true); mErr == nil {
+				filter.AssigneeMemberID = m.ID
+			} else if !errors.Is(mErr, ErrMemberMissing) {
+				return mErr
+			}
+		}
 		var listErr error
 		out, listErr = db.ListTasks(filter)
 		return listErr
@@ -1359,21 +1473,26 @@ func (s *Service) CreateTask(ctx context.Context, swarmID string, req CreateTask
 	var created Task
 	var assigneeName string
 	err = s.store.WithInstance(swarmID, func(db *InstanceDB) error {
-		if assigneeID := strings.TrimSpace(req.AssigneeMemberID); assigneeID != "" {
-			m, getErr := db.GetMember(assigneeID)
+		assigneeID := strings.TrimSpace(req.AssigneeMemberID)
+		if assigneeID != "" {
+			m, getErr := db.ResolveMember(assigneeID, false)
 			if getErr != nil {
+				if errors.Is(getErr, ErrMemberMissing) {
+					// Distinguish retired exact-ID match for clear error message.
+					if retired, rErr := db.GetMember(assigneeID); rErr == nil && retired.Retired {
+						return fmt.Errorf("%w: assignee %s is retired", ErrInvalid, assigneeID)
+					}
+				}
 				return getErr
 			}
-			if m.Retired {
-				return fmt.Errorf("%w: assignee %s is retired", ErrInvalid, assigneeID)
-			}
+			assigneeID = m.ID
 			assigneeName = m.Name
 		}
 		var createErr error
 		created, createErr = db.CreateTask(Task{
 			Title:            req.Title,
 			Description:      req.Description,
-			AssigneeMemberID: strings.TrimSpace(req.AssigneeMemberID),
+			AssigneeMemberID: assigneeID,
 			Status:           req.Status,
 			NeedHuman:        req.NeedHuman,
 			CreatedBy:        req.CreatedBy,
@@ -1418,22 +1537,30 @@ func (s *Service) UpdateTask(ctx context.Context, swarmID, taskID string, req Up
 		if getErr != nil {
 			return getErr
 		}
+		var resolvedAssignee *string
 		if req.AssigneeMemberID != nil {
 			aid := strings.TrimSpace(*req.AssigneeMemberID)
 			if aid != "" {
-				m, mErr := db.GetMember(aid)
+				m, mErr := db.ResolveMember(aid, false)
 				if mErr != nil {
+					if errors.Is(mErr, ErrMemberMissing) {
+						if retired, rErr := db.GetMember(aid); rErr == nil && retired.Retired {
+							return fmt.Errorf("%w: assignee %s is retired", ErrInvalid, aid)
+						}
+					}
 					return mErr
 				}
-				if m.Retired {
-					return fmt.Errorf("%w: assignee %s is retired", ErrInvalid, aid)
-				}
+				resolved := m.ID
+				resolvedAssignee = &resolved
+			} else {
+				empty := ""
+				resolvedAssignee = &empty
 			}
 		}
 		updated, getErr = db.UpdateTask(taskID, TaskPatch{
 			Title:            req.Title,
 			Description:      req.Description,
-			AssigneeMemberID: req.AssigneeMemberID,
+			AssigneeMemberID: resolvedAssignee,
 			Status:           req.Status,
 			NeedHuman:        req.NeedHuman,
 		})
@@ -1499,6 +1626,13 @@ func (s *Service) ListMessages(ctx context.Context, swarmID string, req ListMess
 	err := s.store.WithInstance(swarmID, func(db *InstanceDB) error {
 		var listErr error
 		recipient := strings.TrimSpace(req.RecipientMemberID)
+		if recipient != "" {
+			if m, mErr := db.ResolveMember(recipient, true); mErr == nil {
+				recipient = m.ID
+			} else if !errors.Is(mErr, ErrMemberMissing) {
+				return mErr
+			}
+		}
 		switch {
 		case recipient != "":
 			out, listErr = db.ListDirectMessagesWithKinds(recipient, kinds, req.AfterID, req.BeforeID, req.Limit)
@@ -1549,10 +1683,11 @@ func (s *Service) SendMessage(ctx context.Context, swarmID string, req SendMessa
 		authorExecutor := ""
 		authorModel := ""
 		if authorMemberID != "" {
-			author, getErr := db.GetMember(authorMemberID)
+			author, getErr := db.ResolveMember(authorMemberID, false)
 			if getErr != nil {
 				return getErr
 			}
+			authorMemberID = author.ID
 			authorKind = AuthorMember
 			if authorName == "" {
 				authorName = author.Name
@@ -1573,13 +1708,16 @@ func (s *Service) SendMessage(ctx context.Context, swarmID string, req SendMessa
 		kind := MsgGroup
 		if recipientID != "" {
 			kind = MsgDirect
-			recipient, getErr := db.GetMember(recipientID)
+			recipient, getErr := db.ResolveMember(recipientID, false)
 			if getErr != nil {
+				if errors.Is(getErr, ErrMemberMissing) {
+					if retired, rErr := db.GetMember(recipientID); rErr == nil && retired.Retired {
+						return fmt.Errorf("%w: recipient member %s is retired", ErrInvalid, recipientID)
+					}
+				}
 				return getErr
 			}
-			if recipient.Retired {
-				return fmt.Errorf("%w: recipient member %s is retired", ErrInvalid, recipientID)
-			}
+			recipientID = recipient.ID
 			parsed = ParseMentions(body, activeMembers, authorMemberID)
 			if recipient.ID != authorMemberID {
 				targetIDs = []string{recipient.ID}
@@ -1749,6 +1887,11 @@ func (s *Service) PullInbox(ctx context.Context, swarmID, memberID string, unrea
 	}
 	var out []Message
 	err := s.store.WithInstance(swarmID, func(db *InstanceDB) error {
+		m, mErr := db.ResolveMember(memberID, true)
+		if mErr != nil {
+			return mErr
+		}
+		memberID = m.ID
 		read, readErr := db.GetMemberRead(memberID)
 		if readErr != nil {
 			return readErr
@@ -1774,36 +1917,47 @@ func (s *Service) PullInbox(ctx context.Context, swarmID, memberID string, unrea
 
 // ==================== 5. Artifact Registry ====================
 
-// ListArtifacts returns submitted deliverables in reverse chronological order.
-func (s *Service) ListArtifacts(ctx context.Context, swarmID, taskID string, limit int) ([]Artifact, error) {
+// ListArtifacts returns submitted deliverables/evidence matching filter in reverse chronological order.
+func (s *Service) ListArtifacts(ctx context.Context, swarmID string, filter ArtifactFilter) ([]Artifact, error) {
 	if _, err := s.store.GetSwarm(swarmID); err != nil {
 		return nil, err
 	}
 	var out []Artifact
 	err := s.store.WithInstance(swarmID, func(db *InstanceDB) error {
 		var listErr error
-		out, listErr = db.ListArtifacts(taskID, limit)
+		out, listErr = db.ListArtifacts(filter)
 		return listErr
 	})
 	return out, err
 }
 
-// SubmitArtifact validates that path stays within project_dir (even after resolving symlinks),
-// hashes the real file with SHA256, persists the artifact record, and posts a concise system
-// announcement into group chat for conversational review.
-func (s *Service) SubmitArtifact(ctx context.Context, swarmID string, req SubmitArtifactRequest) (Artifact, error) {
+// SubmitArtifact validates path governance redlines and symlink safety within project_dir,
+// hashes the real file with SHA256, atomically upserts the artifact record, and posts a concise
+// system announcement into group chat for conversational review.
+func (s *Service) SubmitArtifact(ctx context.Context, swarmID string, req SubmitArtifactRequest) (SubmitArtifactResult, error) {
 	entry, err := s.store.GetSwarm(swarmID)
 	if err != nil {
-		return Artifact{}, err
+		return SubmitArtifactResult{}, err
+	}
+	kind, err := NormalizeArtifactKind(req.Kind)
+	if err != nil {
+		return SubmitArtifactResult{}, err
 	}
 	cleanRel, err := validateArtifactRelPath(req.Path)
 	if err != nil {
-		return Artifact{}, err
+		return SubmitArtifactResult{}, err
+	}
+	warnings, err := validateArtifactGovernance(cleanRel, entry.Slug)
+	if err != nil {
+		return SubmitArtifactResult{}, err
 	}
 
 	size, digest, err := verifyAndHashArtifactFile(entry.ProjectDir, cleanRel)
 	if err != nil {
-		return Artifact{}, err
+		return SubmitArtifactResult{}, err
+	}
+	if size == 0 {
+		warnings = append(warnings, fmt.Sprintf("artifact %q is empty (0 bytes)", cleanRel))
 	}
 
 	var created Artifact
@@ -1812,10 +1966,11 @@ func (s *Service) SubmitArtifact(ctx context.Context, swarmID string, req Submit
 		memberID := strings.TrimSpace(req.MemberID)
 		memberName := strings.TrimSpace(req.MemberName)
 		if memberID != "" {
-			m, mErr := db.GetMember(memberID)
+			m, mErr := db.ResolveMember(memberID, false)
 			if mErr != nil {
 				return mErr
 			}
+			memberID = m.ID
 			if memberName == "" {
 				memberName = m.Name
 			}
@@ -1824,22 +1979,57 @@ func (s *Service) SubmitArtifact(ctx context.Context, swarmID string, req Submit
 			memberName = authorFallback(AuthorHuman)
 		}
 
+		taskID := strings.TrimSpace(req.TaskID)
+		if taskID != "" {
+			if _, tErr := db.GetTask(taskID); tErr != nil {
+				return tErr
+			}
+		} else if memberID != "" {
+			doing, tErr := db.ListTasks(TaskFilter{
+				AssigneeMemberID: memberID,
+				Statuses:         []TaskStatus{TaskDoing},
+			})
+			if tErr == nil && len(doing) == 1 {
+				taskID = doing[0].ID
+			}
+		}
+
+		nowMS := s.nowTime().UnixMilli()
 		var artErr error
 		created, artErr = db.CreateArtifact(Artifact{
-			TaskID:     strings.TrimSpace(req.TaskID),
-			MemberID:   memberID,
-			MemberName: memberName,
-			Path:       cleanRel,
-			Summary:    strings.TrimSpace(req.Summary),
-			SHA256:     digest,
-			Bytes:      size,
-			CreatedMS:  s.nowTime().UnixMilli(),
+			TaskID:              taskID,
+			MemberID:            memberID,
+			MemberName:          memberName,
+			Path:                cleanRel,
+			Summary:             strings.TrimSpace(req.Summary),
+			SHA256:              digest,
+			Bytes:               size,
+			Kind:                kind,
+			CreatedMS:           nowMS,
+			UpdatedMS:           nowMS,
+			UpdatedByMemberID:   memberID,
+			UpdatedByMemberName: memberName,
 		})
 		if artErr != nil {
 			return artErr
 		}
 
-		body := fmt.Sprintf("%s 提交了产物：`%s`", created.MemberName, created.Path)
+		actorName := memberName
+		if created.Revision > 1 {
+			body := fmt.Sprintf("%s 更新了产物（v%d）：`%s`", actorName, created.Revision, created.Path)
+			if created.Summary != "" {
+				body += " — " + created.Summary
+			}
+			broadcast, artErr = db.CreateMessage(Message{
+				Kind:       MsgSystem,
+				AuthorKind: AuthorSystem,
+				AuthorName: authorFallback(AuthorSystem),
+				Body:       body,
+				CreatedMS:  nowMS,
+			})
+			return artErr
+		}
+		body := fmt.Sprintf("%s 提交了产物：`%s`", actorName, created.Path)
 		if created.Summary != "" {
 			body += " — " + created.Summary
 		}
@@ -1848,17 +2038,116 @@ func (s *Service) SubmitArtifact(ctx context.Context, swarmID string, req Submit
 			AuthorKind: AuthorSystem,
 			AuthorName: authorFallback(AuthorSystem),
 			Body:       body,
-			CreatedMS:  s.nowTime().UnixMilli(),
+			CreatedMS:  nowMS,
 		})
 		return artErr
 	})
 	if err != nil {
-		return Artifact{}, err
+		return SubmitArtifactResult{}, err
 	}
 
 	s.events.Publish(swarmID, EventArtifactCreated, created)
 	s.events.Publish(swarmID, EventMessageCreated, broadcast)
-	return created, nil
+	return SubmitArtifactResult{
+		Artifact: created,
+		Warnings: warnings,
+	}, nil
+}
+
+// ArchiveArtifact toggles the archived flag on an artifact record (without touching disk files).
+func (s *Service) ArchiveArtifact(ctx context.Context, swarmID, artifactID string, archived bool) (Artifact, error) {
+	if _, err := s.store.GetSwarm(swarmID); err != nil {
+		return Artifact{}, err
+	}
+	var updated Artifact
+	err := s.store.WithInstance(swarmID, func(db *InstanceDB) error {
+		var updErr error
+		updated, updErr = db.ArchiveArtifact(artifactID, archived)
+		return updErr
+	})
+	if err != nil {
+		return Artifact{}, err
+	}
+	s.events.Publish(swarmID, EventArtifactUpdated, updated)
+	return updated, nil
+}
+
+// DeleteArtifact removes an artifact record from the Swarm DB without deleting the file on disk.
+func (s *Service) DeleteArtifact(ctx context.Context, swarmID, artifactID string) error {
+	if _, err := s.store.GetSwarm(swarmID); err != nil {
+		return err
+	}
+	err := s.store.WithInstance(swarmID, func(db *InstanceDB) error {
+		return db.DeleteArtifact(artifactID)
+	})
+	if err != nil {
+		return err
+	}
+	s.events.Publish(swarmID, EventArtifactDeleted, map[string]any{"artifactId": artifactID, "id": artifactID})
+	return nil
+}
+
+// validateArtifactGovernance enforces business-neutral artifact redlines and returns
+// non-blocking warnings for paths outside .roami/teams/<teamSlug>/deliverables/.
+func validateArtifactGovernance(cleanRel, teamSlug string) ([]string, error) {
+	// 1. Host internal directories
+	for _, forbiddenPrefix := range []string{".roami/okr", ".roami/tmp", ".roami/archive", ".roami/cache"} {
+		if cleanRel == forbiddenPrefix || strings.HasPrefix(cleanRel, forbiddenPrefix+"/") {
+			return nil, fmt.Errorf("%w: artifact path %q is inside host internal directory %s", ErrInvalid, cleanRel, forbiddenPrefix)
+		}
+	}
+
+	// 2. .roami/teams/... cross-team and non-deliverables isolation
+	if cleanRel == ".roami/teams" || strings.HasPrefix(cleanRel, ".roami/teams/") {
+		rest := strings.TrimPrefix(cleanRel, ".roami/teams/")
+		parts := strings.SplitN(rest, "/", 2)
+		if len(parts) < 2 || parts[0] == "" {
+			return nil, fmt.Errorf("%w: artifact path %q is not a deliverable file", ErrInvalid, cleanRel)
+		}
+		segTeam := parts[0]
+		sub := parts[1]
+		if teamSlug == "" || segTeam != teamSlug {
+			return nil, fmt.Errorf("%w: artifact path %q belongs to another team (%s)", ErrInvalid, cleanRel, segTeam)
+		}
+		if sub != "deliverables" && !strings.HasPrefix(sub, "deliverables/") {
+			return nil, fmt.Errorf("%w: artifact path %q is inside non-deliverable team area (.roami/teams/%s/%s)", ErrInvalid, cleanRel, teamSlug, sub)
+		}
+	}
+
+	// 3. .git/ and build/runtime cache directory segments
+	segments := strings.Split(cleanRel, "/")
+	for _, seg := range segments {
+		switch seg {
+		case ".git":
+			return nil, fmt.Errorf("%w: artifact path %q is inside .git directory", ErrInvalid, cleanRel)
+		case "__pycache__", "node_modules", ".pytest_cache":
+			return nil, fmt.Errorf("%w: artifact path %q is inside build/cache directory %s", ErrInvalid, cleanRel, seg)
+		}
+	}
+
+	// 4. Explicit secrets / credentials and temp/backup files
+	base := path.Base(cleanRel)
+	lowBase := strings.ToLower(base)
+	switch lowBase {
+	case ".env", ".env.local", ".env.production", "id_rsa", "id_ed25519", "credentials.json":
+		return nil, fmt.Errorf("%w: artifact path %q is a forbidden secret/credential file", ErrInvalid, cleanRel)
+	}
+	if strings.HasSuffix(lowBase, ".pem") || strings.HasSuffix(lowBase, ".key") {
+		return nil, fmt.Errorf("%w: artifact path %q is a forbidden key/certificate file", ErrInvalid, cleanRel)
+	}
+	if strings.HasSuffix(lowBase, ".tmp") || strings.HasSuffix(lowBase, ".swp") || strings.HasSuffix(lowBase, ".bak") || strings.HasSuffix(base, "~") {
+		return nil, fmt.Errorf("%w: artifact path %q is a temporary/backup file", ErrInvalid, cleanRel)
+	}
+
+	// Non-blocking warning if outside .roami/teams/<teamSlug>/deliverables/
+	var warnings []string
+	if teamSlug != "" {
+		deliverablesPrefix := ".roami/teams/" + teamSlug + "/deliverables/"
+		if !strings.HasPrefix(cleanRel, deliverablesPrefix) {
+			warnings = append(warnings, fmt.Sprintf("artifact %q is outside team deliverables directory (%s)", cleanRel, deliverablesPrefix))
+		}
+	}
+	return warnings, nil
 }
 
 // verifyAndHashArtifactFile pins projectDir with os.OpenRoot and opens cleanRel atomically
@@ -1951,17 +2240,19 @@ func (s *Service) AddCron(ctx context.Context, swarmID string, req AddCronReques
 
 	var created CronJob
 	err = s.store.WithInstance(swarmID, func(db *InstanceDB) error {
-		targetID := strings.TrimSpace(req.TargetMemberID)
-		target, getErr := db.GetMember(targetID)
+		targetRef := strings.TrimSpace(req.TargetMemberID)
+		target, getErr := db.ResolveMember(targetRef, false)
 		if getErr != nil {
+			if errors.Is(getErr, ErrMemberMissing) {
+				if retired, rErr := db.GetMember(targetRef); rErr == nil && retired.Retired {
+					return fmt.Errorf("%w: target member %s is retired", ErrInvalid, targetRef)
+				}
+			}
 			return getErr
-		}
-		if target.Retired {
-			return fmt.Errorf("%w: target member %s is retired", ErrInvalid, targetID)
 		}
 		created, getErr = db.CreateCron(CronJob{
 			Name:           strings.TrimSpace(req.Name),
-			TargetMemberID: targetID,
+			TargetMemberID: target.ID,
 			Schedule:       schedule,
 			Timezone:       tz,
 			RunAtMS:        runAtMS,
@@ -2011,6 +2302,19 @@ func (s *Service) UpdateCron(ctx context.Context, swarmID, cronID string, req Up
 
 	var updated CronJob
 	err := s.store.WithInstance(swarmID, func(db *InstanceDB) error {
+		if normalizedTargetID != nil {
+			target, mErr := db.ResolveMember(*normalizedTargetID, false)
+			if mErr != nil {
+				if errors.Is(mErr, ErrMemberMissing) {
+					if retired, rErr := db.GetMember(*normalizedTargetID); rErr == nil && retired.Retired {
+						return fmt.Errorf("%w: target member %s is retired", ErrInvalid, *normalizedTargetID)
+					}
+				}
+				return mErr
+			}
+			tid := target.ID
+			normalizedTargetID = &tid
+		}
 		var updErr error
 		updated, updErr = db.UpdateCronWith(cronID, func(cur CronJob) (CronPatch, error) {
 			patch := CronPatch{

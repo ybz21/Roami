@@ -64,6 +64,7 @@ type InstanceDB struct {
 // MemberPatch mutates fields on a Swarm member.
 type MemberPatch struct {
 	Name              *string
+	Slug              *string
 	Role              *MemberRole
 	Mission           *string
 	Executor          *string
@@ -481,12 +482,38 @@ func (d *InstanceDB) CreateMember(m Member) (Member, error) {
 	return created, err
 }
 
-const memberSelectCols = `id, name, role, mission, mission_version, executor, model,
+const memberSelectCols = `id, name, slug, role, mission, mission_version, executor, model,
 	session_id, paused, retired, last_error, pending_executor, pending_model, pending_switch_mode,
 	created_ms, updated_ms`
 
+func activeMemberSlugsTx(tx *sql.Tx, excludeID string) (map[string]bool, error) {
+	used := make(map[string]bool)
+	query := `SELECT slug FROM members WHERE retired = 0`
+	var args []any
+	if excludeID != "" {
+		query += ` AND id != ?`
+		args = append(args, excludeID)
+	}
+	rows, err := tx.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var slug string
+		if err := rows.Scan(&slug); err != nil {
+			return nil, err
+		}
+		if slug != "" {
+			used[slug] = true
+		}
+	}
+	return used, rows.Err()
+}
+
 func insertMemberTx(tx *sql.Tx, m Member, now int64) (Member, error) {
 	m.Name = strings.TrimSpace(m.Name)
+	m.Slug = strings.TrimSpace(m.Slug)
 	m.Executor = strings.TrimSpace(m.Executor)
 	m.Model = strings.TrimSpace(m.Model)
 	m.SessionID = strings.TrimSpace(m.SessionID)
@@ -504,6 +531,21 @@ func insertMemberTx(tx *sql.Tx, m Member, now int64) (Member, error) {
 	}
 	if m.Role != RoleMain && m.Role != RoleMember {
 		return Member{}, fmt.Errorf("%w: invalid member role %q", ErrInvalid, m.Role)
+	}
+	if m.Slug != "" {
+		if err := ValidateSlug(m.Slug); err != nil {
+			return Member{}, err
+		}
+	} else {
+		used, err := activeMemberSlugsTx(tx, "")
+		if err != nil {
+			return Member{}, err
+		}
+		if m.Role == RoleMain && !used["main"] {
+			m.Slug = "main"
+		} else {
+			m.Slug = GenerateUniqueSlug(m.Name, "role", used)
+		}
 	}
 	if m.ID == "" {
 		var err error
@@ -524,19 +566,19 @@ func insertMemberTx(tx *sql.Tx, m Member, now int64) (Member, error) {
 
 	_, err := tx.Exec(
 		`INSERT INTO members(
-			id, name, role, mission, mission_version, executor, model,
+			id, name, slug, role, mission, mission_version, executor, model,
 			session_id, paused, retired, last_error,
 			pending_executor, pending_model, pending_switch_mode,
 			created_ms, updated_ms
-		) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		m.ID, m.Name, string(m.Role), m.Mission, m.MissionVersion, m.Executor, m.Model,
+		) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		m.ID, m.Name, m.Slug, string(m.Role), m.Mission, m.MissionVersion, m.Executor, m.Model,
 		m.SessionID, boolToInt(m.Paused), boolToInt(m.Retired), m.LastError,
 		m.PendingExecutor, m.PendingModel, m.PendingSwitchMode,
 		m.CreatedMS, m.UpdatedMS,
 	)
 	if err != nil {
 		if isUniqueViolation(err) {
-			return Member{}, fmt.Errorf("%w: member %q already exists", ErrConflict, m.Name)
+			return Member{}, fmt.Errorf("%w: member %q (slug %q) already exists", ErrConflict, m.Name, m.Slug)
 		}
 		return Member{}, err
 	}
@@ -551,13 +593,98 @@ func (d *InstanceDB) GetMember(memberID string) (Member, error) {
 }
 
 func (d *InstanceDB) GetMemberByName(name string) (Member, error) {
-	return scanMember(d.db.QueryRow(
-		`SELECT `+memberSelectCols+`
-		 FROM members WHERE name = ?
-		 ORDER BY retired ASC, updated_ms DESC, id ASC
-		 LIMIT 1`,
-		strings.TrimSpace(name),
-	))
+	return d.ResolveMember(name, true)
+}
+
+// ResolveMember resolves a member reference by exact id -> exact slug -> case-insensitive name.
+// Active members (retired = 0) are always searched first. Only when includeRetired is true and no
+// active member matches will retired members be searched; multiple retired matches return ErrAmbiguousMember.
+func (d *InstanceDB) ResolveMember(ref string, includeRetired bool) (Member, error) {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return Member{}, ErrMemberMissing
+	}
+
+	// 1. Active members: exact id -> exact slug -> LOWER(name) = LOWER(?)
+	if m, err := scanMember(d.db.QueryRow(
+		`SELECT `+memberSelectCols+` FROM members WHERE retired = 0 AND id = ?`, ref,
+	)); err == nil {
+		return m, nil
+	} else if !errors.Is(err, ErrMemberMissing) {
+		return Member{}, err
+	}
+	if m, err := scanMember(d.db.QueryRow(
+		`SELECT `+memberSelectCols+` FROM members WHERE retired = 0 AND slug = ?`, ref,
+	)); err == nil {
+		return m, nil
+	} else if !errors.Is(err, ErrMemberMissing) {
+		return Member{}, err
+	}
+	if m, err := scanMember(d.db.QueryRow(
+		`SELECT `+memberSelectCols+` FROM members WHERE retired = 0 AND LOWER(name) = LOWER(?)`, ref,
+	)); err == nil {
+		return m, nil
+	} else if !errors.Is(err, ErrMemberMissing) {
+		return Member{}, err
+	}
+
+	if !includeRetired {
+		return Member{}, ErrMemberMissing
+	}
+
+	// 2. Retired members: exact id -> exact slug (ambiguity check) -> LOWER(name) (ambiguity check)
+	if m, err := scanMember(d.db.QueryRow(
+		`SELECT `+memberSelectCols+` FROM members WHERE retired = 1 AND id = ?`, ref,
+	)); err == nil {
+		return m, nil
+	} else if !errors.Is(err, ErrMemberMissing) {
+		return Member{}, err
+	}
+
+	if m, found, err := d.queryUniqueRetiredMember(
+		`SELECT `+memberSelectCols+` FROM members WHERE retired = 1 AND slug = ?`, ref,
+	); err != nil {
+		return Member{}, err
+	} else if found {
+		return m, nil
+	}
+
+	if m, found, err := d.queryUniqueRetiredMember(
+		`SELECT `+memberSelectCols+` FROM members WHERE retired = 1 AND LOWER(name) = LOWER(?)`, ref,
+	); err != nil {
+		return Member{}, err
+	} else if found {
+		return m, nil
+	}
+
+	return Member{}, ErrMemberMissing
+}
+
+func (d *InstanceDB) queryUniqueRetiredMember(query, ref string) (Member, bool, error) {
+	rows, err := d.db.Query(query, ref)
+	if err != nil {
+		return Member{}, false, err
+	}
+	defer rows.Close()
+	var matches []Member
+	for rows.Next() {
+		m, scanErr := scanMember(rows)
+		if scanErr != nil {
+			return Member{}, false, scanErr
+		}
+		matches = append(matches, m)
+	}
+	if err := rows.Err(); err != nil {
+		return Member{}, false, err
+	}
+	switch len(matches) {
+	case 0:
+		return Member{}, false, nil
+	case 1:
+		return matches[0], true, nil
+	default:
+		return Member{}, false, fmt.Errorf("%w: multiple retired members match %q; specify exact member id", ErrAmbiguousMember, ref)
+	}
 }
 
 func (d *InstanceDB) ListMembers(includeRetired bool) ([]Member, error) {
@@ -596,6 +723,18 @@ func (d *InstanceDB) UpdateMember(memberID string, patch MemberPatch) (Member, e
 			return err
 		}
 
+		if patch.Slug != nil {
+			reqSlug := strings.TrimSpace(*patch.Slug)
+			if cur.Slug != "" && reqSlug != cur.Slug {
+				return fmt.Errorf("%w: member slug %q cannot be modified via UpdateMember; use RenameMemberSlug", ErrSlugImmutable, cur.Slug)
+			}
+			if cur.Slug == "" && reqSlug != "" {
+				if err := ValidateSlug(reqSlug); err != nil {
+					return err
+				}
+				cur.Slug = reqSlug
+			}
+		}
 		if patch.Name != nil {
 			name := strings.TrimSpace(*patch.Name)
 			if name == "" {
@@ -648,19 +787,19 @@ func (d *InstanceDB) UpdateMember(memberID string, patch MemberPatch) (Member, e
 
 		_, err = tx.Exec(
 			`UPDATE members
-			 SET name = ?, role = ?, mission = ?, mission_version = ?, executor = ?,
+			 SET name = ?, slug = ?, role = ?, mission = ?, mission_version = ?, executor = ?,
 			     model = ?, session_id = ?, paused = ?, retired = ?, last_error = ?,
 			     pending_executor = ?, pending_model = ?, pending_switch_mode = ?,
 			     updated_ms = ?
 			 WHERE id = ?`,
-			cur.Name, string(cur.Role), cur.Mission, cur.MissionVersion, cur.Executor,
+			cur.Name, cur.Slug, string(cur.Role), cur.Mission, cur.MissionVersion, cur.Executor,
 			cur.Model, cur.SessionID, boolToInt(cur.Paused), boolToInt(cur.Retired), cur.LastError,
 			cur.PendingExecutor, cur.PendingModel, cur.PendingSwitchMode,
 			cur.UpdatedMS, cur.ID,
 		)
 		if err != nil {
 			if isUniqueViolation(err) {
-				return fmt.Errorf("%w: member %q already exists", ErrConflict, cur.Name)
+				return fmt.Errorf("%w: member %q (slug %q) already exists", ErrConflict, cur.Name, cur.Slug)
 			}
 			return err
 		}
@@ -709,12 +848,153 @@ func (d *InstanceDB) RetireMember(memberID string) (Member, error) {
 	})
 }
 
+// RenameMemberSlug atomically validates newSlug uniqueness, unconditionally rejects any
+// existing target role directory, renames .roami/teams/<teamSlug>/roles/<old>/ when present,
+// migrates memory_digests (scope_key and path) in the same transaction, and rolls back the
+// directory rename if either SQL execution or transaction commit fails.
+func (d *InstanceDB) RenameMemberSlug(memberID, newSlug, projectDir, teamSlug string) (Member, error) {
+	newSlug = strings.TrimSpace(newSlug)
+	if err := ValidateSlug(newSlug); err != nil {
+		return Member{}, err
+	}
+	var updated Member
+	var oldDir, newDir string
+	var renamed bool
+	err := d.Tx(func(tx *sql.Tx) error {
+		cur, err := scanMember(tx.QueryRow(
+			`SELECT `+memberSelectCols+` FROM members WHERE id = ?`,
+			memberID,
+		))
+		if err != nil {
+			return err
+		}
+		if cur.Slug == newSlug {
+			updated = cur
+			return nil
+		}
+		if !cur.Retired {
+			used, usedErr := activeMemberSlugsTx(tx, cur.ID)
+			if usedErr != nil {
+				return usedErr
+			}
+			if used[newSlug] {
+				return fmt.Errorf("%w: member slug %q is already in use", ErrConflict, newSlug)
+			}
+		}
+
+		oldSlug := cur.Slug
+		if projectDir != "" && teamSlug != "" {
+			newRelDir := filepath.ToSlash(filepath.Join(".roami", "teams", teamSlug, "roles", newSlug))
+			if err := verifyNoSymlinkComponents(projectDir, newRelDir); err != nil {
+				return err
+			}
+			newDir = filepath.Join(projectDir, ".roami", "teams", teamSlug, "roles", newSlug)
+			if _, dstErr := os.Lstat(newDir); dstErr == nil {
+				return fmt.Errorf("%w: target directory %s already exists", ErrConflict, newDir)
+			} else if !errors.Is(dstErr, os.ErrNotExist) {
+				return fmt.Errorf("stat target role directory %s: %w", newDir, dstErr)
+			}
+			if oldSlug != "" {
+				oldRelDir := filepath.ToSlash(filepath.Join(".roami", "teams", teamSlug, "roles", oldSlug))
+				if err := verifyNoSymlinkComponents(projectDir, oldRelDir); err != nil {
+					return err
+				}
+				oldDir = filepath.Join(projectDir, ".roami", "teams", teamSlug, "roles", oldSlug)
+				if _, statErr := os.Lstat(oldDir); statErr == nil {
+					if err := os.Rename(oldDir, newDir); err != nil {
+						return fmt.Errorf("rename role directory %s -> %s: %w", oldDir, newDir, err)
+					}
+					renamed = true
+				} else if !errors.Is(statErr, os.ErrNotExist) {
+					return fmt.Errorf("stat role directory %s: %w", oldDir, statErr)
+				}
+			}
+		}
+
+		cur.Slug = newSlug
+		cur.UpdatedMS = d.nowMS()
+		if _, err := tx.Exec(
+			`UPDATE members SET slug = ?, updated_ms = ? WHERE id = ?`,
+			cur.Slug, cur.UpdatedMS, cur.ID,
+		); err != nil {
+			if isUniqueViolation(err) {
+				return fmt.Errorf("%w: member slug %q is already in use", ErrConflict, newSlug)
+			}
+			return err
+		}
+		if oldSlug != "" {
+			oldKey := "member:" + oldSlug
+			newKey := "member:" + newSlug
+			newPath := filepath.ToSlash(filepath.Join(".roami", "teams", teamSlug, "roles", newSlug, "AGENTS.md"))
+			if _, err := tx.Exec(
+				`UPDATE memory_digests SET scope_key = ?, path = ?, updated_ms = ? WHERE scope_key = ?`,
+				newKey, newPath, cur.UpdatedMS, oldKey,
+			); err != nil {
+				return err
+			}
+		}
+		updated = cur
+		return nil
+	})
+	if err != nil {
+		if renamed {
+			_ = os.Rename(newDir, oldDir)
+		}
+		return Member{}, err
+	}
+	return updated, nil
+}
+
+// RewriteMemoryDigestTeamPrefix updates stored memory_digests paths after a team slug rename.
+func (d *InstanceDB) RewriteMemoryDigestTeamPrefix(oldTeamSlug, newTeamSlug string) error {
+	if oldTeamSlug == "" || newTeamSlug == "" || oldTeamSlug == newTeamSlug {
+		return nil
+	}
+	oldPrefix := ".roami/teams/" + oldTeamSlug + "/"
+	newPrefix := ".roami/teams/" + newTeamSlug + "/"
+	return d.Tx(func(tx *sql.Tx) error {
+		rows, err := tx.Query(`SELECT scope_key, path FROM memory_digests`)
+		if err != nil {
+			return err
+		}
+		type item struct{ key, path string }
+		var updates []item
+		for rows.Next() {
+			var k, p string
+			if err := rows.Scan(&k, &p); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			if rest, ok := strings.CutPrefix(p, oldPrefix); ok {
+				updates = append(updates, item{key: k, path: newPrefix + rest})
+			}
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		nowMS := d.nowMS()
+		for _, u := range updates {
+			if _, err := tx.Exec(
+				`UPDATE memory_digests SET path = ?, updated_ms = ? WHERE scope_key = ?`,
+				u.path, nowMS, u.key,
+			); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 func scanMember(r rowScanner) (Member, error) {
 	var m Member
 	var role string
 	var paused, retired int
 	err := r.Scan(
-		&m.ID, &m.Name, &role, &m.Mission, &m.MissionVersion, &m.Executor, &m.Model,
+		&m.ID, &m.Name, &m.Slug, &role, &m.Mission, &m.MissionVersion, &m.Executor, &m.Model,
 		&m.SessionID, &paused, &retired, &m.LastError,
 		&m.PendingExecutor, &m.PendingModel, &m.PendingSwitchMode,
 		&m.CreatedMS, &m.UpdatedMS,
@@ -1362,6 +1642,9 @@ func (d *InstanceDB) ListMemberReads() ([]MemberRead, error) {
 
 // ==================== 5. Artifacts ====================
 
+const artifactSelectCols = `id, task_id, member_id, member_name, path, summary, sha256, bytes,
+	kind, revision, archived, created_ms, updated_ms, updated_by_member_id, updated_by_member_name`
+
 func (d *InstanceDB) CreateArtifact(a Artifact) (Artifact, error) {
 	a.MemberName = strings.TrimSpace(a.MemberName)
 	if a.MemberName == "" {
@@ -1375,6 +1658,13 @@ func (d *InstanceDB) CreateArtifact(a Artifact) (Artifact, error) {
 	if a.Bytes < 0 {
 		return Artifact{}, fmt.Errorf("%w: artifact bytes cannot be negative", ErrInvalid)
 	}
+	kind, err := NormalizeArtifactKind(a.Kind)
+	if err != nil {
+		return Artifact{}, err
+	}
+	a.Kind = kind
+	a.TaskID = strings.TrimSpace(a.TaskID)
+	a.MemberID = strings.TrimSpace(a.MemberID)
 	if a.ID == "" {
 		a.ID, err = randomPrefixedID("art-", 12)
 		if err != nil {
@@ -1384,42 +1674,92 @@ func (d *InstanceDB) CreateArtifact(a Artifact) (Artifact, error) {
 	if a.CreatedMS <= 0 {
 		a.CreatedMS = d.nowMS()
 	}
+	if a.UpdatedMS <= 0 {
+		a.UpdatedMS = a.CreatedMS
+	}
+	if a.UpdatedByMemberID == "" {
+		a.UpdatedByMemberID = a.MemberID
+	}
+	if a.UpdatedByMemberName == "" {
+		a.UpdatedByMemberName = a.MemberName
+	}
 
+	var saved Artifact
 	err = d.Tx(func(tx *sql.Tx) error {
 		_, execErr := tx.Exec(
 			`INSERT INTO artifacts(
-				id, task_id, member_id, member_name, path, summary, sha256, bytes, created_ms
-			) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			a.ID, a.TaskID, a.MemberID, a.MemberName, a.Path, a.Summary, a.SHA256, a.Bytes, a.CreatedMS,
+				id, task_id, member_id, member_name, path, summary, sha256, bytes,
+				kind, revision, archived, created_ms, updated_ms, updated_by_member_id, updated_by_member_name
+			) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?)
+			ON CONFLICT(task_id, path) WHERE archived = 0 DO UPDATE SET
+				sha256 = excluded.sha256,
+				bytes = excluded.bytes,
+				summary = excluded.summary,
+				kind = excluded.kind,
+				updated_ms = excluded.updated_ms,
+				updated_by_member_id = excluded.member_id,
+				updated_by_member_name = excluded.member_name,
+				revision = artifacts.revision + 1`,
+			a.ID, a.TaskID, a.MemberID, a.MemberName, a.Path, a.Summary, a.SHA256, a.Bytes,
+			a.Kind, a.CreatedMS, a.UpdatedMS, a.UpdatedByMemberID, a.UpdatedByMemberName,
 		)
+		if execErr != nil {
+			return execErr
+		}
+		saved, execErr = scanArtifact(tx.QueryRow(
+			`SELECT `+artifactSelectCols+` FROM artifacts WHERE task_id = ? AND path = ? AND archived = 0`,
+			a.TaskID, a.Path,
+		))
 		return execErr
 	})
-	return a, err
+	return saved, err
 }
 
 func (d *InstanceDB) GetArtifact(artifactID string) (Artifact, error) {
 	return scanArtifact(d.db.QueryRow(
-		`SELECT id, task_id, member_id, member_name, path, summary, sha256, bytes, created_ms
-		 FROM artifacts WHERE id = ?`,
+		`SELECT `+artifactSelectCols+` FROM artifacts WHERE id = ?`,
 		artifactID,
 	))
 }
 
-func (d *InstanceDB) ListArtifacts(taskID string, limit int) ([]Artifact, error) {
+func (d *InstanceDB) ListArtifacts(filter ArtifactFilter) ([]Artifact, error) {
+	limit := filter.Limit
 	if limit <= 0 {
 		limit = defaultListLimit
 	}
-	var query string
+	var where []string
 	var args []any
-	if tid := strings.TrimSpace(taskID); tid != "" {
-		query = `SELECT id, task_id, member_id, member_name, path, summary, sha256, bytes, created_ms
-		         FROM artifacts WHERE task_id = ? ORDER BY created_ms DESC, id DESC LIMIT ?`
-		args = []any{tid, limit}
-	} else {
-		query = `SELECT id, task_id, member_id, member_name, path, summary, sha256, bytes, created_ms
-		         FROM artifacts ORDER BY created_ms DESC, id DESC LIMIT ?`
-		args = []any{limit}
+
+	if tid := strings.TrimSpace(filter.TaskID); tid != "" {
+		where = append(where, "task_id = ?")
+		args = append(args, tid)
 	}
+	kind := strings.ToLower(strings.TrimSpace(filter.Kind))
+	switch kind {
+	case "", "all":
+	case ArtifactKindDeliverable, ArtifactKindEvidence:
+		where = append(where, "kind = ?")
+		args = append(args, kind)
+	default:
+		return nil, fmt.Errorf("%w: invalid artifact kind filter %q (want all|deliverable|evidence)", ErrInvalid, filter.Kind)
+	}
+	arch := strings.ToLower(strings.TrimSpace(filter.Archived))
+	switch arch {
+	case "", ArtifactArchivedActive:
+		where = append(where, "archived = 0")
+	case ArtifactArchivedArchived:
+		where = append(where, "archived = 1")
+	case ArtifactArchivedAll:
+	default:
+		return nil, fmt.Errorf("%w: invalid artifact archived filter %q (want active|archived|all)", ErrInvalid, filter.Archived)
+	}
+
+	query := `SELECT ` + artifactSelectCols + ` FROM artifacts`
+	if len(where) > 0 {
+		query += ` WHERE ` + strings.Join(where, " AND ")
+	}
+	query += ` ORDER BY updated_ms DESC, created_ms DESC, id DESC LIMIT ?`
+	args = append(args, limit)
 
 	rows, err := d.db.Query(query, args...)
 	if err != nil {
@@ -1438,16 +1778,127 @@ func (d *InstanceDB) ListArtifacts(taskID string, limit int) ([]Artifact, error)
 	return out, rows.Err()
 }
 
+func (d *InstanceDB) ArchiveArtifact(artifactID string, archived bool) (Artifact, error) {
+	var updated Artifact
+	err := d.Tx(func(tx *sql.Tx) error {
+		cur, err := scanArtifact(tx.QueryRow(
+			`SELECT `+artifactSelectCols+` FROM artifacts WHERE id = ?`,
+			artifactID,
+		))
+		if err != nil {
+			return err
+		}
+		cur.Archived = archived
+		cur.UpdatedMS = d.nowMS()
+		if _, err := tx.Exec(
+			`UPDATE artifacts SET archived = ?, updated_ms = ? WHERE id = ?`,
+			boolToInt(cur.Archived), cur.UpdatedMS, cur.ID,
+		); err != nil {
+			if isUniqueViolation(err) {
+				return fmt.Errorf("%w: active artifact already exists for task %q and path %q", ErrConflict, cur.TaskID, cur.Path)
+			}
+			return err
+		}
+		updated = cur
+		return nil
+	})
+	return updated, err
+}
+
+func (d *InstanceDB) DeleteArtifact(artifactID string) error {
+	return d.Tx(func(tx *sql.Tx) error {
+		res, err := tx.Exec(`DELETE FROM artifacts WHERE id = ?`, artifactID)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
+}
+
 func scanArtifact(r rowScanner) (Artifact, error) {
 	var a Artifact
+	var archived int
 	err := r.Scan(
 		&a.ID, &a.TaskID, &a.MemberID, &a.MemberName, &a.Path,
-		&a.Summary, &a.SHA256, &a.Bytes, &a.CreatedMS,
+		&a.Summary, &a.SHA256, &a.Bytes,
+		&a.Kind, &a.Revision, &archived, &a.CreatedMS, &a.UpdatedMS,
+		&a.UpdatedByMemberID, &a.UpdatedByMemberName,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Artifact{}, ErrNotFound
 	}
-	return a, err
+	if err != nil {
+		return Artifact{}, err
+	}
+	if a.Kind == "" {
+		a.Kind = ArtifactKindDeliverable
+	}
+	if a.Revision <= 0 {
+		a.Revision = 1
+	}
+	a.Archived = archived != 0
+	return a, nil
+}
+
+// ==================== 5b. Memory Digests ====================
+
+func (d *InstanceDB) GetMemoryDigest(scopeKey string) (MemoryDigest, error) {
+	var md MemoryDigest
+	err := d.db.QueryRow(
+		`SELECT scope_key, path, sha256, bytes, lines, updated_ms FROM memory_digests WHERE scope_key = ?`,
+		scopeKey,
+	).Scan(&md.ScopeKey, &md.Path, &md.SHA256, &md.Bytes, &md.Lines, &md.UpdatedMS)
+	if errors.Is(err, sql.ErrNoRows) {
+		return MemoryDigest{}, ErrNotFound
+	}
+	return md, err
+}
+
+func (d *InstanceDB) UpsertMemoryDigest(md MemoryDigest) (MemoryDigest, error) {
+	if md.UpdatedMS <= 0 {
+		md.UpdatedMS = d.nowMS()
+	}
+	err := d.Tx(func(tx *sql.Tx) error {
+		_, execErr := tx.Exec(
+			`INSERT INTO memory_digests(scope_key, path, sha256, bytes, lines, updated_ms)
+			 VALUES(?, ?, ?, ?, ?, ?)
+			 ON CONFLICT(scope_key) DO UPDATE SET
+			   path = excluded.path,
+			   sha256 = excluded.sha256,
+			   bytes = excluded.bytes,
+			   lines = excluded.lines,
+			   updated_ms = excluded.updated_ms`,
+			md.ScopeKey, md.Path, md.SHA256, md.Bytes, md.Lines, md.UpdatedMS,
+		)
+		return execErr
+	})
+	return md, err
+}
+
+func (d *InstanceDB) ListMemoryDigests() ([]MemoryDigest, error) {
+	rows, err := d.db.Query(
+		`SELECT scope_key, path, sha256, bytes, lines, updated_ms FROM memory_digests ORDER BY scope_key ASC`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []MemoryDigest{}
+	for rows.Next() {
+		var md MemoryDigest
+		if err := rows.Scan(&md.ScopeKey, &md.Path, &md.SHA256, &md.Bytes, &md.Lines, &md.UpdatedMS); err != nil {
+			return nil, err
+		}
+		out = append(out, md)
+	}
+	return out, rows.Err()
 }
 
 func validateArtifactRelPath(raw string) (string, error) {

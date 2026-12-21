@@ -78,10 +78,16 @@ func ValidateSwarmID(id string) error {
 // and atomically inserts any initialMembers.
 func (s *Store) CreateSwarm(entry SwarmEntry, initialMembers []Member) (SwarmEntry, error) {
 	entry.Name = strings.TrimSpace(entry.Name)
+	entry.Slug = strings.TrimSpace(entry.Slug)
 	entry.ProjectID = strings.TrimSpace(entry.ProjectID)
 	entry.ProjectDir = strings.TrimSpace(entry.ProjectDir)
 	if entry.Name == "" {
 		return SwarmEntry{}, fmt.Errorf("%w: swarm name is required", ErrInvalid)
+	}
+	if entry.Slug != "" {
+		if err := ValidateSlug(entry.Slug); err != nil {
+			return SwarmEntry{}, err
+		}
 	}
 	if entry.ProjectDir == "" || !filepath.IsAbs(entry.ProjectDir) {
 		return SwarmEntry{}, fmt.Errorf("%w: projectDir must be an absolute path", ErrInvalid)
@@ -135,11 +141,27 @@ func (s *Store) CreateSwarm(entry SwarmEntry, initialMembers []Member) (SwarmEnt
 	}
 
 	err = s.catalog.Tx(func(tx *sql.Tx) error {
+		if entry.Slug == "" {
+			used, usedErr := activeSwarmSlugsTx(tx, entry.ProjectDir, entry.ProjectID, "")
+			if usedErr != nil {
+				return usedErr
+			}
+			// Avoid colliding with any existing .roami/teams/<dir> on disk (e.g. archived teams).
+			for k := range existingTeamDirs(entry.ProjectDir) {
+				used[k] = true
+			}
+			entry.Slug = GenerateUniqueSlug(entry.Name, "team", used)
+		} else {
+			if dirErr := ensureTargetTeamDirAvailable(entry.ProjectDir, entry.Slug); dirErr != nil {
+				return dirErr
+			}
+		}
 		_, execErr := tx.Exec(
-			`INSERT INTO swarm_catalog(id, name, project_id, project_dir, paused, archived, created_ms, updated_ms)
-			 VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO swarm_catalog(id, name, slug, project_id, project_dir, paused, archived, created_ms, updated_ms)
+			 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			entry.ID,
 			entry.Name,
+			entry.Slug,
 			entry.ProjectID,
 			entry.ProjectDir,
 			boolToInt(entry.Paused),
@@ -149,7 +171,7 @@ func (s *Store) CreateSwarm(entry SwarmEntry, initialMembers []Member) (SwarmEnt
 		)
 		if execErr != nil {
 			if isUniqueViolation(execErr) {
-				return fmt.Errorf("%w: swarm %s already exists", ErrConflict, entry.ID)
+				return fmt.Errorf("%w: swarm %s or slug %q already exists", ErrConflict, entry.ID, entry.Slug)
 			}
 			return execErr
 		}
@@ -206,14 +228,45 @@ func (s *Store) rollbackCatalogCreationLocked(swarmID string, slot *swarmSlot, d
 	_, _ = s.catalog.Exec(`DELETE FROM swarm_catalog WHERE id = ?`, swarmID)
 }
 
+const catalogSelectCols = `id, name, slug, project_id, project_dir, paused, archived, created_ms, updated_ms`
+
+func activeSwarmSlugsTx(tx *sql.Tx, projectDir, projectID, excludeID string) (map[string]bool, error) {
+	used := make(map[string]bool)
+	query := `SELECT slug FROM swarm_catalog WHERE archived = 0 AND (project_dir = ?`
+	args := []any{projectDir}
+	if projectID != "" {
+		query += ` OR project_id = ?`
+		args = append(args, projectID)
+	}
+	query += `)`
+	if excludeID != "" {
+		query += ` AND id != ?`
+		args = append(args, excludeID)
+	}
+	rows, err := tx.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var slug string
+		if err := rows.Scan(&slug); err != nil {
+			return nil, err
+		}
+		if slug != "" {
+			used[slug] = true
+		}
+	}
+	return used, rows.Err()
+}
+
 // GetSwarm fetches a single Swarm entry from the global catalog.
 func (s *Store) GetSwarm(swarmID string) (SwarmEntry, error) {
 	if err := ValidateSwarmID(swarmID); err != nil {
 		return SwarmEntry{}, err
 	}
 	return scanSwarmEntry(s.catalog.QueryRow(
-		`SELECT id, name, project_id, project_dir, paused, archived, created_ms, updated_ms
-		 FROM swarm_catalog WHERE id = ?`,
+		`SELECT `+catalogSelectCols+` FROM swarm_catalog WHERE id = ?`,
 		swarmID,
 	))
 }
@@ -230,7 +283,7 @@ func (s *Store) ListSwarms(filter SwarmFilter) ([]SwarmEntry, error) {
 		where = append(where, "archived = 0")
 	}
 
-	query := `SELECT id, name, project_id, project_dir, paused, archived, created_ms, updated_ms FROM swarm_catalog`
+	query := `SELECT ` + catalogSelectCols + ` FROM swarm_catalog`
 	if len(where) > 0 {
 		query += " WHERE " + strings.Join(where, " AND ")
 	}
@@ -274,12 +327,23 @@ func (s *Store) UpdateSwarm(swarmID string, patch SwarmPatch) (SwarmEntry, error
 	var updated SwarmEntry
 	err = s.catalog.Tx(func(tx *sql.Tx) error {
 		cur, err := scanSwarmEntry(tx.QueryRow(
-			`SELECT id, name, project_id, project_dir, paused, archived, created_ms, updated_ms
-			 FROM swarm_catalog WHERE id = ?`,
+			`SELECT `+catalogSelectCols+` FROM swarm_catalog WHERE id = ?`,
 			swarmID,
 		))
 		if err != nil {
 			return err
+		}
+		if patch.Slug != nil {
+			reqSlug := strings.TrimSpace(*patch.Slug)
+			if cur.Slug != "" && reqSlug != cur.Slug {
+				return fmt.Errorf("%w: swarm slug %q cannot be modified via UpdateSwarm; use RenameSwarmSlug", ErrSlugImmutable, cur.Slug)
+			}
+			if cur.Slug == "" && reqSlug != "" {
+				if err := ValidateSlug(reqSlug); err != nil {
+					return err
+				}
+				cur.Slug = reqSlug
+			}
 		}
 		if patch.Name != nil {
 			name := strings.TrimSpace(*patch.Name)
@@ -297,14 +361,18 @@ func (s *Store) UpdateSwarm(swarmID string, patch SwarmPatch) (SwarmEntry, error
 		cur.UpdatedMS = s.nowMS()
 
 		_, err = tx.Exec(
-			`UPDATE swarm_catalog SET name = ?, paused = ?, archived = ?, updated_ms = ? WHERE id = ?`,
+			`UPDATE swarm_catalog SET name = ?, slug = ?, paused = ?, archived = ?, updated_ms = ? WHERE id = ?`,
 			cur.Name,
+			cur.Slug,
 			boolToInt(cur.Paused),
 			boolToInt(cur.Archived),
 			cur.UpdatedMS,
 			cur.ID,
 		)
 		if err != nil {
+			if isUniqueViolation(err) {
+				return fmt.Errorf("%w: swarm slug %q already exists", ErrConflict, cur.Slug)
+			}
 			return err
 		}
 		updated = cur
@@ -388,10 +456,140 @@ type rowScanner interface {
 	Scan(dest ...any) error
 }
 
+// existingTeamDirs returns directory/entry names already present under <projectDir>/.roami/teams/.
+func existingTeamDirs(projectDir string) map[string]bool {
+	out := make(map[string]bool)
+	entries, err := os.ReadDir(filepath.Join(projectDir, ".roami", "teams"))
+	if err != nil {
+		return out
+	}
+	for _, e := range entries {
+		if name := strings.TrimSpace(e.Name()); name != "" {
+			out[name] = true
+		}
+	}
+	return out
+}
+
+// ensureTargetTeamDirAvailable unconditionally checks via Lstat that .roami/teams/<slug>
+// does not already exist on disk (preventing reuse of archived/orphaned team directories)
+// and that parent components are not symlinks.
+func ensureTargetTeamDirAvailable(projectDir, slug string) error {
+	if projectDir == "" || slug == "" {
+		return nil
+	}
+	if err := verifyNoSymlinkComponents(projectDir, filepath.ToSlash(filepath.Join(".roami", "teams", slug))); err != nil {
+		return err
+	}
+	targetDir := filepath.Join(projectDir, ".roami", "teams", slug)
+	if _, err := os.Lstat(targetDir); err == nil {
+		return fmt.Errorf("%w: target team directory %s already exists", ErrConflict, targetDir)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("stat target team directory %s: %w", targetDir, err)
+	}
+	return nil
+}
+
+// RenameSwarmSlug atomically validates newSlug uniqueness, unconditionally rejects any
+// existing target directory .roami/teams/<new>/, renames .roami/teams/<old>/ when present,
+// and rolls back the directory rename if either SQL UPDATE or transaction commit fails.
+func (s *Store) RenameSwarmSlug(swarmID, newSlug string) (SwarmEntry, error) {
+	if err := ValidateSwarmID(swarmID); err != nil {
+		return SwarmEntry{}, err
+	}
+	newSlug = strings.TrimSpace(newSlug)
+	if err := ValidateSlug(newSlug); err != nil {
+		return SwarmEntry{}, err
+	}
+
+	slot, err := s.getOrCreateSlot(swarmID)
+	if err != nil {
+		return SwarmEntry{}, err
+	}
+	slot.mu.Lock()
+	defer slot.mu.Unlock()
+	if slot.deleted {
+		return SwarmEntry{}, fmt.Errorf("%w: %s", ErrNotFound, swarmID)
+	}
+
+	var updated SwarmEntry
+	var oldDir, newDir string
+	var renamed bool
+	err = s.catalog.Tx(func(tx *sql.Tx) error {
+		cur, err := scanSwarmEntry(tx.QueryRow(
+			`SELECT `+catalogSelectCols+` FROM swarm_catalog WHERE id = ?`,
+			swarmID,
+		))
+		if err != nil {
+			return err
+		}
+		if cur.Slug == newSlug {
+			updated = cur
+			return nil
+		}
+		if !cur.Archived {
+			used, usedErr := activeSwarmSlugsTx(tx, cur.ProjectDir, cur.ProjectID, cur.ID)
+			if usedErr != nil {
+				return usedErr
+			}
+			if used[newSlug] {
+				return fmt.Errorf("%w: swarm slug %q is already in use", ErrConflict, newSlug)
+			}
+		}
+
+		// Unconditionally verify target directory does not exist (even if oldDir doesn't exist yet).
+		if err := ensureTargetTeamDirAvailable(cur.ProjectDir, newSlug); err != nil {
+			return err
+		}
+
+		if cur.Slug != "" && cur.ProjectDir != "" {
+			if err := verifyNoSymlinkComponents(cur.ProjectDir, filepath.ToSlash(filepath.Join(".roami", "teams", cur.Slug))); err != nil {
+				return err
+			}
+			oldDir = filepath.Join(cur.ProjectDir, ".roami", "teams", cur.Slug)
+			newDir = filepath.Join(cur.ProjectDir, ".roami", "teams", newSlug)
+			if _, statErr := os.Lstat(oldDir); statErr == nil {
+				if err := os.Rename(oldDir, newDir); err != nil {
+					return fmt.Errorf("rename team directory %s -> %s: %w", oldDir, newDir, err)
+				}
+				renamed = true
+			} else if !errors.Is(statErr, os.ErrNotExist) {
+				return fmt.Errorf("stat team directory %s: %w", oldDir, statErr)
+			}
+		}
+
+		cur.Slug = newSlug
+		cur.UpdatedMS = s.nowMS()
+		if _, err := tx.Exec(
+			`UPDATE swarm_catalog SET slug = ?, updated_ms = ? WHERE id = ?`,
+			cur.Slug, cur.UpdatedMS, cur.ID,
+		); err != nil {
+			if isUniqueViolation(err) {
+				return fmt.Errorf("%w: swarm slug %q is already in use", ErrConflict, newSlug)
+			}
+			return err
+		}
+		updated = cur
+		return nil
+	})
+	if err != nil {
+		// Compensate directory rename on ANY failure, including tx.Commit() failure.
+		if renamed {
+			_ = os.Rename(newDir, oldDir)
+		}
+		if errors.Is(err, ErrNotFound) {
+			slot.deleted = true
+			s.removeSlotIfMatch(swarmID, slot)
+		}
+		return SwarmEntry{}, err
+	}
+	return updated, nil
+}
+
 func scanSwarmEntry(r rowScanner) (SwarmEntry, error) {
 	var e SwarmEntry
 	var paused, archived int
-	err := r.Scan(&e.ID, &e.Name, &e.ProjectID, &e.ProjectDir, &paused, &archived, &e.CreatedMS, &e.UpdatedMS)
+	err := r.Scan(&e.ID, &e.Name, &e.Slug, &e.ProjectID, &e.ProjectDir, &paused, &archived, &e.CreatedMS, &e.UpdatedMS)
 	if errors.Is(err, sql.ErrNoRows) {
 		return SwarmEntry{}, ErrNotFound
 	}

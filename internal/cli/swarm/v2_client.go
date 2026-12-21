@@ -98,6 +98,7 @@ func (s *V2SwarmSnapshot) UnmarshalJSON(data []byte) error {
 // V2CreateSwarmRequest is the payload for POST /api/v2/swarms.
 type V2CreateSwarmRequest struct {
 	Name       string               `json:"name"`
+	Slug       string               `json:"slug,omitempty"`
 	ProjectID  string               `json:"projectId,omitempty"`
 	ProjectDir string               `json:"projectDir"`
 	Members    []V2AddMemberRequest `json:"members,omitempty"`
@@ -106,6 +107,7 @@ type V2CreateSwarmRequest struct {
 // V2AddMemberRequest is the payload for POST /api/v2/swarms/:id/members.
 type V2AddMemberRequest struct {
 	Name     string               `json:"name"`
+	Slug     string               `json:"slug,omitempty"`
 	Role     swarmcore.MemberRole `json:"role,omitempty"`
 	Mission  string               `json:"mission,omitempty"`
 	Executor string               `json:"executor"`
@@ -234,8 +236,10 @@ func (r *V2InboxResponse) UnmarshalJSON(data []byte) error {
 
 // V2ArtifactFilter scopes GET /api/v2/swarms/:id/artifacts.
 type V2ArtifactFilter struct {
-	TaskID string
-	Limit  int
+	TaskID   string
+	Kind     string
+	Archived string
+	Limit    int
 }
 
 // V2SubmitArtifactRequest is the payload for POST /api/v2/swarms/:id/artifacts.
@@ -244,6 +248,7 @@ type V2SubmitArtifactRequest struct {
 	MemberID string `json:"memberId,omitempty"`
 	Path     string `json:"path"`
 	Summary  string `json:"summary"`
+	Kind     string `json:"kind,omitempty"`
 }
 
 // V2CreateCronRequest is the payload for POST /api/v2/swarms/:id/crons.
@@ -798,11 +803,43 @@ func (c *V2Client) PullInbox(ctx context.Context, swarmID, memberID string, unre
 	return out, raw, nil
 }
 
+// RenameSwarmSlug calls POST /api/v2/swarms/:id/slug-rename.
+func (c *V2Client) RenameSwarmSlug(ctx context.Context, swarmID, newSlug string) (swarmcore.SwarmEntry, json.RawMessage, error) {
+	raw, err := c.do(ctx, http.MethodPost, v2SwarmURL(swarmID, "slug-rename"), map[string]string{"slug": newSlug})
+	if err != nil {
+		return swarmcore.SwarmEntry{}, nil, err
+	}
+	var out swarmcore.SwarmEntry
+	if err := decodeV2Data(raw, &out); err != nil {
+		return swarmcore.SwarmEntry{}, raw, err
+	}
+	return out, raw, nil
+}
+
+// RenameMemberSlug calls POST /api/v2/swarms/:id/members/:mid/slug-rename.
+func (c *V2Client) RenameMemberSlug(ctx context.Context, swarmID, memberRef, newSlug string) (swarmcore.MemberView, json.RawMessage, error) {
+	raw, err := c.do(ctx, http.MethodPost, v2SwarmURL(swarmID, "members", url.PathEscape(memberRef), "slug-rename"), map[string]string{"slug": newSlug})
+	if err != nil {
+		return swarmcore.MemberView{}, nil, err
+	}
+	var out swarmcore.MemberView
+	if err := decodeV2Data(raw, &out); err != nil {
+		return swarmcore.MemberView{}, raw, err
+	}
+	return out, raw, nil
+}
+
 // ListArtifacts calls GET /api/v2/swarms/:id/artifacts.
 func (c *V2Client) ListArtifacts(ctx context.Context, swarmID string, filter V2ArtifactFilter) ([]swarmcore.Artifact, json.RawMessage, error) {
 	q := url.Values{}
 	if strings.TrimSpace(filter.TaskID) != "" {
 		q.Set("taskId", strings.TrimSpace(filter.TaskID))
+	}
+	if strings.TrimSpace(filter.Kind) != "" {
+		q.Set("kind", strings.TrimSpace(filter.Kind))
+	}
+	if strings.TrimSpace(filter.Archived) != "" {
+		q.Set("archived", strings.TrimSpace(filter.Archived))
 	}
 	if filter.Limit > 0 {
 		q.Set("limit", strconv.Itoa(filter.Limit))
@@ -823,14 +860,108 @@ func (c *V2Client) ListArtifacts(ctx context.Context, swarmID string, filter V2A
 }
 
 // SubmitArtifact calls POST /api/v2/swarms/:id/artifacts.
-func (c *V2Client) SubmitArtifact(ctx context.Context, swarmID string, req V2SubmitArtifactRequest) (swarmcore.Artifact, json.RawMessage, error) {
+func (c *V2Client) SubmitArtifact(ctx context.Context, swarmID string, req V2SubmitArtifactRequest) (swarmcore.SubmitArtifactResult, json.RawMessage, error) {
 	raw, err := c.do(ctx, http.MethodPost, v2SwarmURL(swarmID, "artifacts"), req)
+	if err != nil {
+		return swarmcore.SubmitArtifactResult{}, nil, err
+	}
+	var out swarmcore.SubmitArtifactResult
+	if err := decodeV2Data(raw, &out); err != nil {
+		return swarmcore.SubmitArtifactResult{}, raw, err
+	}
+	return out, raw, nil
+}
+
+// ArchiveArtifact calls PATCH /api/v2/swarms/:id/artifacts/:aid.
+func (c *V2Client) ArchiveArtifact(ctx context.Context, swarmID, artifactID string, archived bool) (swarmcore.Artifact, json.RawMessage, error) {
+	raw, err := c.do(ctx, http.MethodPatch, v2SwarmURL(swarmID, "artifacts", url.PathEscape(artifactID)), map[string]bool{"archived": archived})
 	if err != nil {
 		return swarmcore.Artifact{}, nil, err
 	}
 	var out swarmcore.Artifact
 	if err := decodeV2Data(raw, &out); err != nil {
 		return swarmcore.Artifact{}, raw, err
+	}
+	return out, raw, nil
+}
+
+// DeleteArtifact calls DELETE /api/v2/swarms/:id/artifacts/:aid.
+func (c *V2Client) DeleteArtifact(ctx context.Context, swarmID, artifactID string) (json.RawMessage, error) {
+	return c.do(ctx, http.MethodDelete, v2SwarmURL(swarmID, "artifacts", url.PathEscape(artifactID)), nil)
+}
+
+// ReadMemory calls GET /api/v2/swarms/:id/memory.
+func (c *V2Client) ReadMemory(ctx context.Context, swarmID, scope, memberRef string) (swarmcore.MemoryDocument, json.RawMessage, error) {
+	q := url.Values{}
+	if strings.TrimSpace(scope) != "" {
+		q.Set("scope", strings.TrimSpace(scope))
+	}
+	if strings.TrimSpace(memberRef) != "" {
+		q.Set("member", strings.TrimSpace(memberRef))
+	}
+	path := v2SwarmURL(swarmID, "memory")
+	if enc := q.Encode(); enc != "" {
+		path += "?" + enc
+	}
+	raw, err := c.do(ctx, http.MethodGet, path, nil)
+	if err != nil {
+		return swarmcore.MemoryDocument{}, nil, err
+	}
+	var out swarmcore.MemoryDocument
+	if err := decodeV2Data(raw, &out); err != nil {
+		return swarmcore.MemoryDocument{}, raw, err
+	}
+	return out, raw, nil
+}
+
+// WriteMemory calls PUT /api/v2/swarms/:id/memory.
+func (c *V2Client) WriteMemory(ctx context.Context, swarmID string, req swarmcore.WriteMemoryRequest) (swarmcore.MemoryDocument, json.RawMessage, error) {
+	raw, err := c.do(ctx, http.MethodPut, v2SwarmURL(swarmID, "memory"), req)
+	if err != nil {
+		return swarmcore.MemoryDocument{}, nil, err
+	}
+	var out swarmcore.MemoryDocument
+	if err := decodeV2Data(raw, &out); err != nil {
+		return swarmcore.MemoryDocument{}, raw, err
+	}
+	return out, raw, nil
+}
+
+// AppendMemory calls POST /api/v2/swarms/:id/memory/append.
+func (c *V2Client) AppendMemory(ctx context.Context, swarmID string, req swarmcore.AppendMemoryRequest) (swarmcore.MemoryDocument, json.RawMessage, error) {
+	raw, err := c.do(ctx, http.MethodPost, v2SwarmURL(swarmID, "memory", "append"), req)
+	if err != nil {
+		return swarmcore.MemoryDocument{}, nil, err
+	}
+	var out swarmcore.MemoryDocument
+	if err := decodeV2Data(raw, &out); err != nil {
+		return swarmcore.MemoryDocument{}, raw, err
+	}
+	return out, raw, nil
+}
+
+// CompactMemory calls POST /api/v2/swarms/:id/memory/compact.
+func (c *V2Client) CompactMemory(ctx context.Context, swarmID string, req swarmcore.CompactMemoryRequest) (swarmcore.MemoryCompactResult, json.RawMessage, error) {
+	raw, err := c.do(ctx, http.MethodPost, v2SwarmURL(swarmID, "memory", "compact"), req)
+	if err != nil {
+		return swarmcore.MemoryCompactResult{}, nil, err
+	}
+	var out swarmcore.MemoryCompactResult
+	if err := decodeV2Data(raw, &out); err != nil {
+		return swarmcore.MemoryCompactResult{}, raw, err
+	}
+	return out, raw, nil
+}
+
+// MemoryStatus calls GET /api/v2/swarms/:id/memory/status.
+func (c *V2Client) MemoryStatus(ctx context.Context, swarmID string) (swarmcore.MemoryStatusReport, json.RawMessage, error) {
+	raw, err := c.do(ctx, http.MethodGet, v2SwarmURL(swarmID, "memory", "status"), nil)
+	if err != nil {
+		return swarmcore.MemoryStatusReport{}, nil, err
+	}
+	var out swarmcore.MemoryStatusReport
+	if err := decodeV2Data(raw, &out); err != nil {
+		return swarmcore.MemoryStatusReport{}, raw, err
 	}
 	return out, raw, nil
 }

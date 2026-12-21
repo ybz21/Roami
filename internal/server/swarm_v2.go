@@ -67,6 +67,15 @@ func startSwarmV2(ctx context.Context, cfg Config, h *api.API) (*swarmV2Runtime,
 		close(done)
 		return nil, done
 	}
+	if h != nil && h.ProjectOKR != nil {
+		h.ProjectOKR.SetSwarmSlugResolver(func(swarmID string) string {
+			entry, getErr := store.GetSwarm(swarmID)
+			if getErr != nil {
+				return ""
+			}
+			return entry.Slug
+		})
+	}
 
 	sockPath := resolveSwarmV2SocketPath(paths)
 	var gateway swarm.GatewaySyncer
@@ -106,6 +115,9 @@ func startSwarmV2(ctx context.Context, cfg Config, h *api.API) (*swarmV2Runtime,
 		streams.CloseAndWait()
 		<-sockDone
 		<-schedDone
+		if h != nil && h.ProjectOKR != nil {
+			h.ProjectOKR.SetSwarmSlugResolver(nil)
+		}
 		if closeErr := store.Close(); closeErr != nil {
 			log.Printf("swarm v2: close store: %v", closeErr)
 		}

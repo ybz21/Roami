@@ -1,10 +1,11 @@
-import { Suspense, useCallback, useEffect, useMemo, useState } from 'react'
-import { Spin } from 'antd'
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Spin, message } from 'antd'
 import {
   AgentLogo,
   CloseIcon,
   GearIcon,
   HashIcon,
+  NotebookIcon,
   PanelRightIcon,
   PauseIcon,
   PencilIcon,
@@ -30,8 +31,11 @@ import {
   type SwarmV2WaitingReplyItem,
 } from './swarm-v2-acceptance'
 import {
+  compactSwarmV2Memory,
+  getSwarmV2MemoryStatus,
   type SwarmV2Artifact,
   type SwarmV2Member,
+  type SwarmV2MemoryStatusItem,
 } from './swarm-v2-api'
 import {
   artifactBaseName,
@@ -48,6 +52,7 @@ import SwarmV2ArtifactPreview from './SwarmV2ArtifactPreview'
 import SwarmV2ConfigModal from './SwarmV2ConfigModal'
 import SwarmV2GroupChat, { type SwarmV2ChatFilter } from './SwarmV2GroupChat'
 import SwarmV2InboxTab from './SwarmV2InboxTab'
+import SwarmV2MemoryDrawer from './SwarmV2MemoryDrawer'
 import SwarmV2MemberPane from './SwarmV2MemberPane'
 import SwarmV2ScheduleTab from './SwarmV2ScheduleTab'
 import SwarmV2Stage from './SwarmV2Stage'
@@ -113,8 +118,15 @@ export default function SwarmV2Workspace({
   const [pauseBusy, setPauseBusy] = useState(false)
   const [workspaceError, setWorkspaceError] = useState('')
   const [adjusting, setAdjusting] = useState(false)
+  const [memoryOpen, setMemoryOpen] = useState(false)
+  const [memoryStatusItems, setMemoryStatusItems] = useState<SwarmV2MemoryStatusItem[]>([])
+  const [memoryCompacting, setMemoryCompacting] = useState(false)
+  const activeSwarmIdRef = useRef(swarmId)
+  activeSwarmIdRef.current = swarmId
+  const memoryReqSeqRef = useRef(0)
 
   useEffect(() => {
+    memoryReqSeqRef.current += 1
     setGroupDraft('')
     setGroupAttachments([])
     setGroupReplyTarget(null)
@@ -124,7 +136,50 @@ export default function SwarmV2Workspace({
     setMobileTab('chat')
     setMobileMembersOpen(false)
     setAdjusting(false)
+    setMemoryOpen(false)
+    setMemoryStatusItems([])
   }, [swarmId])
+
+  const loadMemoryStatus = useCallback(async () => {
+    if (!swarmId) return
+    const reqSwarmId = swarmId
+    const reqSeq = ++memoryReqSeqRef.current
+    try {
+      const status = await getSwarmV2MemoryStatus(reqSwarmId)
+      if (activeSwarmIdRef.current !== reqSwarmId || memoryReqSeqRef.current !== reqSeq) return
+      setMemoryStatusItems(status.items)
+    } catch {
+      if (activeSwarmIdRef.current !== reqSwarmId || memoryReqSeqRef.current !== reqSeq) return
+      // Silently degrade when older backend does not expose /memory/status (e.g. 404).
+      setMemoryStatusItems([])
+    }
+  }, [swarmId])
+
+  useEffect(() => {
+    void loadMemoryStatus()
+  }, [loadMemoryStatus])
+
+  const flaggedMemoryItems = useMemo(
+    () => memoryStatusItems.filter(item => item.overLimit || item.drifted),
+    [memoryStatusItems],
+  )
+
+  const handleCompactFlaggedMemory = useCallback(async () => {
+    if (memoryCompacting || flaggedMemoryItems.length === 0) return
+    setMemoryCompacting(true)
+    try {
+      for (const item of flaggedMemoryItems) {
+        await compactSwarmV2Memory(swarmId, item.scope, item.memberSlug)
+      }
+      message.success(t('swarm.v2.memory.compactDone'))
+      await loadMemoryStatus()
+    } catch (cause) {
+      const reason = cause instanceof Error ? cause.message : String(cause)
+      message.error(t('swarm.v2.memory.compactFailed', { reason }))
+    } finally {
+      setMemoryCompacting(false)
+    }
+  }, [memoryCompacting, flaggedMemoryItems, swarmId, loadMemoryStatus, t])
 
   // Preload audit stream when entering Stage tab so DM/tick handoffs appear on stage;
   // intentionally keyed on stageVisible/swarmId so transient failures do not trigger a retry loop.
@@ -186,7 +241,7 @@ export default function SwarmV2Workspace({
 
   const dedupedArtifacts = useMemo(
     () => dedupeArtifactsByPath(
-      swarm.data?.artifacts || [],
+      (swarm.data?.artifacts || []).filter(item => !item.archived && item.kind !== 'evidence'),
       swarm.data?.swarm.projectDir || '',
     ),
     [swarm.data?.artifacts, swarm.data?.swarm.projectDir],
@@ -376,6 +431,31 @@ export default function SwarmV2Workspace({
     <span className="swarm-v2-st-pill warn" role="status">{t('swarm.v2.reconnecting')}</span>
   ) : null
 
+  const memoryEntryBtn = summary.projectDir ? (
+    <button
+      type="button"
+      className="tt-act ghost"
+      aria-label={t('swarm.v2.memory.entry')}
+      onClick={() => setMemoryOpen(true)}
+    >
+      <NotebookIcon size={13} />
+      <span>{t('swarm.v2.memory.entry')}</span>
+      {flaggedMemoryItems.length > 0 && <span className="swarm-v2-memory-dot" aria-hidden="true" />}
+    </button>
+  ) : null
+
+  const mobileMemoryBtn = summary.projectDir ? (
+    <button
+      type="button"
+      className="tt-act ico ghost"
+      aria-label={t('swarm.v2.memory.entry')}
+      onClick={() => setMemoryOpen(true)}
+    >
+      <NotebookIcon size={16} />
+      {flaggedMemoryItems.length > 0 && <span className="swarm-v2-memory-dot" aria-hidden="true" />}
+    </button>
+  ) : null
+
   const chatAdjustBtn = !embedded && !phone ? (
     <button
       type="button"
@@ -558,6 +638,7 @@ export default function SwarmV2Workspace({
     if (tab === 'artifact') {
       return (
         <SwarmV2ArtifactPreview
+          swarmId={swarmId}
           artifacts={artifacts}
           selectedArtifactId={selectedArtifactId}
           onSelectArtifact={artifact => setSelectedArtifactId(artifact?.id || null)}
@@ -566,6 +647,7 @@ export default function SwarmV2Workspace({
           projectDir={summary.projectDir}
           onRequestChanges={handleRequestArtifactChanges}
           onOpenFile={handleOpenFile}
+          onArtifactsChanged={() => swarm.refresh()}
         />
       )
     }
@@ -636,6 +718,7 @@ export default function SwarmV2Workspace({
               </div>
               <div className="swarm-v2-mobile-head-right">
                 {reconnectingBadge}
+                {mobileMemoryBtn}
                 <button
                   type="button"
                   className="tt-act ico ghost"
@@ -690,11 +773,38 @@ export default function SwarmV2Workspace({
                 </button>
               ))}
             </nav>
-            {!selectedMember && reconnectingBadge && (
-              <div className="swarm-v2-mobile-bar-status">{reconnectingBadge}</div>
+            {!selectedMember && (reconnectingBadge || mobileMemoryBtn) && (
+              <div className="swarm-v2-mobile-bar-status">
+                {reconnectingBadge}
+                {mobileMemoryBtn}
+              </div>
             )}
           </div>
         </>
+      )}
+
+      {flaggedMemoryItems.length > 0 && (
+        <div className="swarm-v2-memory-alert" role="status">
+          <WarnIcon size={14} />
+          <span className="swarm-v2-memory-alert-text">
+            {t('swarm.v2.memory.driftSummary', { count: flaggedMemoryItems.length })}
+          </span>
+          <button
+            type="button"
+            className="tt-act"
+            onClick={() => setMemoryOpen(true)}
+          >
+            {t('swarm.v2.memory.preview')}
+          </button>
+          <button
+            type="button"
+            className="tt-act"
+            disabled={memoryCompacting}
+            onClick={() => void handleCompactFlaggedMemory()}
+          >
+            {t('swarm.v2.memory.compact')}
+          </button>
+        </div>
       )}
 
       <div className="swarm-v2-body">
@@ -718,7 +828,7 @@ export default function SwarmV2Workspace({
                 onControlSession={swarm.controlMemberSession}
                 onSendDirect={(memberId, body) => swarm.sendMessage({ body, recipientMemberId: memberId })}
                 onOpenConfig={member => setConfigTarget({ open: true, member })}
-                headerExtra={<>{reconnectingBadge}{chatAdjustBtn}{reopenRightBtn}</>}
+                headerExtra={<>{reconnectingBadge}{memoryEntryBtn}{chatAdjustBtn}{reopenRightBtn}</>}
               />
             ) : (
               <SwarmV2GroupChat
@@ -754,7 +864,7 @@ export default function SwarmV2Workspace({
                 onSendMessage={swarm.sendMessage}
                 onLoadEarlier={() => swarm.loadEarlierMessages()}
                 jumpToMessage={jumpToMessage}
-                headerActions={<>{reconnectingBadge}{chatAdjustBtn}{reopenRightBtn}</>}
+                headerActions={<>{reconnectingBadge}{memoryEntryBtn}{chatAdjustBtn}{reopenRightBtn}</>}
               />
             )}
           </main>
@@ -815,6 +925,17 @@ export default function SwarmV2Workspace({
           </div>
         </MobileSubPage>
       )}
+
+      <SwarmV2MemoryDrawer
+        open={memoryOpen}
+        swarmId={swarmId}
+        summary={summary}
+        members={activeMembers}
+        statusItems={memoryStatusItems}
+        onRefreshStatus={loadMemoryStatus}
+        onClose={() => setMemoryOpen(false)}
+        onOpenFile={handleOpenFile}
+      />
 
       <SwarmV2ConfigModal
         open={configTarget.open}

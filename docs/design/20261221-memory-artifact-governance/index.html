@@ -1,0 +1,919 @@
+<!DOCTYPE html>
+<!--
+  Standalone static design specification document (not a runtime web app screen).
+  Exempt from runtime antd/theme token bundling; typography/hover/icon hygiene still kept clean.
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>团队记忆、交付产物与目录 ID 治理方案（v3 工程可执行版）— Roami</title>
+<style>
+  :root {
+    --bg-base: #0d1117;
+    --bg-container: #161b22;
+    --bg-elevated: #1c222b;
+    --border-subtle: #2b323c;
+    --text-primary: #e6edf3;
+    --text-secondary: #9aa5b1;
+    --text-muted: #6e7781;
+    --accent: #58a6ff;
+    --accent-soft: rgba(88, 166, 255, 0.12);
+    --accent-border: rgba(88, 166, 255, 0.35);
+    --ok: #3fb950;
+    --ok-soft: rgba(63, 185, 80, 0.12);
+    --ok-border: rgba(63, 185, 80, 0.35);
+    --warn: #d29922;
+    --warn-soft: rgba(210, 153, 34, 0.12);
+    --warn-border: rgba(210, 153, 34, 0.35);
+    --danger: #f85149;
+    --danger-soft: rgba(248, 81, 73, 0.12);
+    --danger-border: rgba(248, 81, 73, 0.35);
+    --r-xs: 4px;
+    --r-sm: 6px;
+    --r-card: 10px;
+    --r-pill: 999px;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg-base);
+    color: var(--text-primary);
+    font-family: var(--sans);
+    font-size: 14px;
+    line-height: 1.6;
+  }
+
+  .wrap {
+    max-width: 1240px;
+    margin: 0 auto;
+    padding: 28px 24px 64px;
+  }
+
+  header {
+    border-bottom: 1px solid var(--border-subtle);
+    padding-bottom: 20px;
+    margin-bottom: 24px;
+  }
+
+  .eyebrow {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--accent);
+    font-weight: 600;
+    margin-bottom: 6px;
+  }
+
+  h1 {
+    margin: 0 0 8px;
+    font-size: 24px;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+  }
+
+  .subtitle {
+    margin: 0;
+    color: var(--text-secondary);
+    max-width: 920px;
+  }
+
+  .doc-note {
+    margin-top: 8px;
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+
+  .meta-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 14px;
+  }
+
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 10px;
+    border-radius: var(--r-pill);
+    font-size: 12px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-container);
+    color: var(--text-secondary);
+    text-decoration: none;
+  }
+  .pill code { color: var(--text-primary); font-family: var(--mono); font-size: 12px; }
+  .pill.danger { border-color: var(--danger-border); background: var(--danger-soft); color: var(--danger); }
+  .pill.ok { border-color: var(--ok-border); background: var(--ok-soft); color: var(--ok); }
+  .pill.warn { border-color: var(--warn-border); background: var(--warn-soft); color: var(--warn); }
+  .pill.accent { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent); }
+
+  @media (hover: hover) and (pointer: fine) {
+    a.pill.accent:hover { background: rgba(88, 166, 255, 0.2); }
+    nav.tabs button:hover { color: var(--text-primary); background: var(--bg-container); }
+  }
+
+  .rule-banner {
+    margin: 20px 0 28px;
+    padding: 14px 18px;
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-border);
+    border-radius: var(--r-card);
+    border-left: 3px solid var(--accent);
+  }
+  .rule-banner strong { color: var(--text-primary); }
+
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 14px;
+    margin-bottom: 28px;
+  }
+
+  .kpi {
+    background: var(--bg-container);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-card);
+    padding: 16px;
+  }
+  .kpi .label { font-size: 12px; color: var(--text-secondary); margin-bottom: 6px; }
+  .kpi .val { font-size: 26px; font-weight: 700; font-family: var(--mono); line-height: 1.2; }
+  .kpi .val.danger { color: var(--danger); }
+  .kpi .val.warn { color: var(--warn); }
+  .kpi .val.accent { color: var(--accent); }
+  .kpi .val.ok { color: var(--ok); }
+  .kpi .desc { font-size: 12px; color: var(--text-muted); margin-top: 6px; }
+
+  nav.tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    border-bottom: 1px solid var(--border-subtle);
+    margin-bottom: 24px;
+    padding-bottom: 10px;
+  }
+  nav.tabs button {
+    background: transparent;
+    color: var(--text-secondary);
+    border: 1px solid transparent;
+    border-radius: var(--r-sm);
+    padding: 7px 14px;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s, border-color 0.15s;
+  }
+  nav.tabs button.active {
+    background: var(--accent-soft);
+    border-color: var(--accent-border);
+    color: var(--accent);
+  }
+
+  .panel { display: none; }
+  .panel.active { display: block; }
+
+  h2 {
+    font-size: 18px;
+    font-weight: 650;
+    margin: 24px 0 12px;
+  }
+  h2:first-child { margin-top: 0; }
+  h3 { font-size: 15px; font-weight: 600; margin: 18px 0 8px; color: var(--text-primary); }
+
+  .card {
+    background: var(--bg-container);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-card);
+    padding: 18px;
+    margin-bottom: 16px;
+  }
+
+  .split {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
+    gap: 16px;
+  }
+
+  .layer-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 14px;
+    margin-bottom: 16px;
+  }
+  .layer-box {
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-sm);
+    padding: 14px;
+  }
+  .layer-box.accent { border-top: 3px solid var(--accent); }
+  .layer-box.ok { border-top: 3px solid var(--ok); }
+  .layer-box.warn { border-top: 3px solid var(--warn); }
+  .layer-title {
+    font-size: 14px;
+    font-weight: 650;
+    margin-bottom: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .layer-desc {
+    font-size: 12.5px;
+    color: var(--text-secondary);
+    margin: 0 0 8px;
+  }
+
+  .flow-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 14px;
+  }
+  .flow-card {
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-sm);
+    padding: 14px;
+  }
+  .flow-card h3 {
+    margin: 0 0 10px;
+    font-size: 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .flow-steps {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .flow-steps li {
+    position: relative;
+    padding-left: 18px;
+    padding-bottom: 10px;
+    font-size: 12.5px;
+    color: var(--text-secondary);
+    border-left: 1px solid var(--border-subtle);
+    margin-left: 6px;
+  }
+  .flow-steps li:last-child {
+    padding-bottom: 0;
+    border-left-color: transparent;
+  }
+  .flow-steps li::before {
+    content: "";
+    position: absolute;
+    left: -4px;
+    top: 6px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+  .flow-steps li.ok::before { background: var(--ok); }
+  .flow-steps li strong { color: var(--text-primary); }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+  th, td {
+    text-align: left;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border-subtle);
+    vertical-align: top;
+  }
+  th {
+    color: var(--text-secondary);
+    font-weight: 600;
+    font-size: 12px;
+    background: var(--bg-elevated);
+  }
+  tr:last-child td { border-bottom: none; }
+  code {
+    font-family: var(--mono);
+    font-size: 12px;
+    background: rgba(110, 118, 129, 0.16);
+    padding: 1px 5px;
+    border-radius: var(--r-xs);
+    word-break: break-all;
+  }
+
+  pre.tree {
+    margin: 0;
+    padding: 14px 16px;
+    background: #090d12;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-sm);
+    font-family: var(--mono);
+    font-size: 12px;
+    line-height: 1.65;
+    overflow-x: auto;
+    color: var(--text-secondary);
+  }
+  .t-bad { color: var(--danger); }
+  .t-warn { color: var(--warn); }
+  .t-ok { color: var(--ok); }
+  .t-hi { color: var(--accent); font-weight: 600; }
+  .t-dim { color: var(--text-muted); }
+
+  .badge {
+    display: inline-block;
+    padding: 1px 7px;
+    border-radius: var(--r-pill);
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .b-danger { background: var(--danger-soft); color: var(--danger); border: 1px solid var(--danger-border); }
+  .b-warn { background: var(--warn-soft); color: var(--warn); border: 1px solid var(--warn-border); }
+  .b-ok { background: var(--ok-soft); color: var(--ok); border: 1px solid var(--ok-border); }
+  .b-accent { background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border); }
+
+  .bar-wrap {
+    margin-top: 8px;
+    height: 8px;
+    border-radius: var(--r-pill);
+    background: var(--bg-elevated);
+    overflow: hidden;
+  }
+  .bar-fill { height: 100%; border-radius: var(--r-pill); }
+
+  .decision-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+    gap: 16px;
+  }
+  .decision {
+    background: var(--bg-container);
+    border: 1px solid var(--ok-border);
+    border-radius: var(--r-card);
+    padding: 16px;
+  }
+  .decision h3 {
+    margin: 0 0 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  ul.clean { margin: 8px 0 0; padding-left: 18px; }
+  ul.clean li { margin-bottom: 6px; color: var(--text-secondary); }
+  ul.clean li strong { color: var(--text-primary); }
+
+  @media (max-width: 720px) {
+    .split { grid-template-columns: 1fr; }
+    .wrap { padding: 18px 14px 48px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="eyebrow">Roami Architecture Spec · 2026-12-21 v4（终版定稿）</div>
+    <h1>团队记忆、交付产物与目录 ID 治理方案</h1>
+    <p class="subtitle">
+      基于 <code>/home/ai/codes/roami-promotion</code> 实地取证与 <code>origin/main</code> 源码逐行复核，给出改造后的统一目录结构、四层架构分工、端到端运行闭环、OKR 兼容与无损迁移方案。
+    </p>
+    <div class="doc-note">说明：本页为离线静态设计规范总览文档，非前端运行态交付界面（豁免运行时 antd 集成要求）；权威条文以同目录 README.md 为准。</div>
+    <div class="meta-row">
+      <span class="pill">取证项目 <code>2026-1103-1155-3q0c</code></span>
+      <span class="pill">现役 Swarm <code>sw-63020cb635af47eeb76d1025a865aa56</code></span>
+      <span class="pill ok">13 项代码级评审意见已闭环</span>
+      <a class="pill accent" href="README.md">详细规范文档：README.md</a>
+    </div>
+  </header>
+
+  <div class="rule-banner">
+    <strong>改造后核心形态：.roami/teams/&lt;team-slug&gt;/ 统一收口 + 团队 1 份 MEMORY.md + 每角色 1 份 AGENTS.md + 宿主受管守卫。</strong>
+    项目根目录只留 <code>AGENTS.md</code> 与项目自身文件，一行 <code>.gitignore</code> 零污染业务代码库；同项目多 Swarm 按 <code>&lt;team-slug&gt;</code> 天然物理隔离；记忆走 <code>roami swarm memory</code>（Owner 守卫 + CAS 原子写 + 80% 自动按月滚动归档 + 漂移检测）；产物放行本团队 <code>deliverables/</code> 与业务路径，硬拦其他团队与内部状态，按 <code>(task_id, path)</code> 唯一索引 Upsert。
+  </div>
+
+  <div class="kpi-grid">
+    <div class="kpi">
+      <div class="label">项目内随机 ID 目录</div>
+      <div class="val ok">8 套 → 0</div>
+      <div class="desc">项目工作区彻底消除 32 位 UUID、mem-* 与 64 位 SHA256 文件/文件夹</div>
+    </div>
+    <div class="kpi">
+      <div class="label">团队与角色记忆体系</div>
+      <div class="val ok">5 套 → 1 套</div>
+      <div class="desc">统一 teams/&lt;team&gt;/MEMORY.md + roles/&lt;role&gt;/MEMORY.md，≤150行/16KB 自动滚动</div>
+    </div>
+    <div class="kpi">
+      <div class="label">同任务重复产物</div>
+      <div class="val ok">3 次 → 1 条</div>
+      <div class="desc">UNIQUE(task_id, path) WHERE archived=0 事务 Upsert，跨任务保留独立记录</div>
+    </div>
+    <div class="kpi">
+      <div class="label">历史产物噪音可见量</div>
+      <div class="val accent">51 → 16</div>
+      <div class="desc">35 条旧中间件标 archived=1；UI 默认只展示未归档 deliverable 并可一键切换</div>
+    </div>
+    <div class="kpi">
+      <div class="label">OKR 与在线会话中断</div>
+      <div class="val ok">0 中断</div>
+      <div class="desc">OKR 运行时先双路径兼容再迁移；存量 session_id 与历史 evidence 原地保护</div>
+    </div>
+  </div>
+
+  <nav class="tabs" role="tablist">
+    <button type="button" class="active" data-tab="solution">1. 改造后完整方案（总览）</button>
+    <button type="button" data-tab="audit">2. 改造前现场取证</button>
+    <button type="button" data-tab="id-chaos">3. Slug、唯一索引与解析</button>
+    <button type="button" data-tab="rules">4. 受管记忆、OKR 与产物契约</button>
+    <button type="button" data-tab="migration">5. 代码清单与安全迁移</button>
+  </nav>
+
+  <!-- TAB 1: COMPLETE POST-REFACTOR SOLUTION -->
+  <section class="panel active" id="tab-solution">
+    <div class="card">
+      <h2>改造后四层架构分工（各守边界，不再互相污染）</h2>
+      <div class="layer-grid">
+        <div class="layer-box ok">
+          <div class="layer-title"><span>① 项目工作区（人眼可读）</span><span class="badge b-ok">零随机 ID</span></div>
+          <p class="layer-desc">只放人类可读 ASCII Slug 与日期路径，Git/文件浏览器打开即懂。</p>
+          <ul class="clean">
+            <li><code>AGENTS.md</code>：项目级唯一总纲</li>
+            <li><code>teams/&lt;team&gt;/MEMORY.md</code>：团队共享记忆</li>
+            <li><code>teams/&lt;team&gt;/roles/&lt;role&gt;/{AGENTS,MEMORY}.md</code>：单角色 SOP + 动态记忆</li>
+            <li><code>teams/&lt;team&gt;/deliverables/YYYY-MM-DD/&lt;role&gt;-&lt;topic&gt;/</code>：正式交付区</li>
+          </ul>
+        </div>
+
+        <div class="layer-box accent">
+          <div class="layer-title"><span>② 宿主 SQLite 内核</span><span class="badge b-accent">强一致约束</span></div>
+          <p class="layer-desc">所有机器随机 ID（<code>sw-*</code>/<code>mem-*</code>/<code>tsk-*</code>/<code>art-*</code>）与强约束全部收敛在 <code>~/.roami/</code>。</p>
+          <ul class="clean">
+            <li><code>swarm_catalog</code>：<code>(project_dir, slug)</code> 与 <code>(project_id, slug)</code> 局部唯一</li>
+            <li><code>members</code>：现役 <code>slug</code> 与 <code>LOWER(name)</code> 双局部唯一，退役即释放</li>
+            <li><code>artifacts</code>：<code>UNIQUE(task_id, path) WHERE archived=0</code> + <code>kind</code>/<code>revision</code>/<code>updated_by</code></li>
+            <li><code>memory_digests</code> + 3 版循环回滚点：检测旁路改写、支持回滚</li>
+          </ul>
+        </div>
+
+        <div class="layer-box warn">
+          <div class="layer-title"><span>③ CLI / API / Prompt 守卫</span><span class="badge b-warn">硬校验 + 引导</span></div>
+          <p class="layer-desc">把口头规矩下沉为标准命令与启动精准注入。</p>
+          <ul class="clean">
+            <li>全线 <code>--to</code> 走 <code>ResolveMember</code>（支持 id/slug/name，无歧义）</li>
+            <li><code>roami swarm memory</code>：Owner 权限校验 + CAS + 80% 自动滚动归档</li>
+            <li><code>roami swarm submit --kind</code>：收窄通用红线 + 事务 Upsert + 非约定路径 Warning</li>
+            <li><code>prompt_bootstrap.go</code>：按 slug 注入精准路径与只读边界</li>
+          </ul>
+        </div>
+
+        <div class="layer-box accent">
+          <div class="layer-title"><span>④ Web UI 与 OKR 视图</span><span class="badge b-ok">直读统一源</span></div>
+          <p class="layer-desc">前端零自造路径、零隐藏跨任务产物、OKR 无缝切换。</p>
+          <ul class="clean">
+            <li><code>SwarmBuilderWorkspace</code>：直读后端 <code>swarm.slug</code> / <code>member.slug</code></li>
+            <li><code>SwarmV2ArtifactPreview</code>：<code>(taskId, path)</code> 联合去重，默认仅看未归档 <code>deliverable</code>，支持归档与查看修订者</li>
+            <li><code>SwarmV2Workspace</code>：复用 <code>FileView</code> 预览团队/成员 <code>MEMORY.md</code> 与漂移告警</li>
+            <li><code>ProjectOkr</code>：记忆 Tab 直连解析目录，双路径兼容老项目</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>改造后四条端到端运行闭环</h2>
+      <div class="flow-grid">
+        <div class="flow-card">
+          <h3><span>A. 建团队、加成员与派单</span><span class="badge b-accent">Slug 闭环</span></h3>
+          <ol class="flow-steps">
+            <li><strong>建团队</strong>：<code>roami swarm new "Roami宣传执行" --slug promo</code>（校验同目录/同项目活跃 slug 唯一；纯中文未传则 <code>team-1</code>，绝不回退随机 ID）。</li>
+            <li><strong>加成员</strong>：<code>roami swarm member add "B站维护" --slug bilibili</code>（若同角色此前退役，自动释放并复用 <code>bilibili</code>，无缝继承原目录手册与记忆）。</li>
+            <li><strong>启会话</strong>：新会话命名 <code>sw-promo-bilibili-&lt;4位&gt;</code>（存量 <code>session_id</code> 不动）；Prompt 精确注入 <code>teams/promo/roles/bilibili/{AGENTS,MEMORY}.md</code>。</li>
+            <li class="ok"><strong>派单协作</strong>：<code>roami swarm task add "..." --to bilibili</code>（或传 <code>B站维护</code> / <code>mem-*</code>），彻底告别手抄 32 位乱码 ID。</li>
+          </ol>
+        </div>
+
+        <div class="flow-card">
+          <h3><span>B. 记忆写入、防膨胀与防越权</span><span class="badge b-ok">受管闭环</span></h3>
+          <ol class="flow-steps">
+            <li><strong>读记忆</strong>：启动先读项目根 <code>AGENTS.md</code>、<code>teams/promo/MEMORY.md</code>（成员只读）、本角色 <code>AGENTS.md</code> 与 <code>MEMORY.md</code>。</li>
+            <li><strong>受管写</strong>：<code>roami swarm memory write/append --scope member</code>；若普通成员尝试写 <code>--scope team</code>，宿主直接拒接 <code>ERR_MEMORY_FORBIDDEN</code>。</li>
+            <li><strong>原子与滚动</strong>：带 <code>expectedSha256</code> 原子 rename，宿主机留 3 版循环回滚点；超 80%（12.8KB/120行）自动滚入 <code>archive/YYYY-MM.md</code>；仍超 16KB/200行报 <code>ERR_MEMORY_CAPACITY</code>。</li>
+            <li class="ok"><strong>旁路兜底</strong>：即使外部 Agent 直接 shell 改文件，<code>memory_digests</code> 核对立刻在 <code>status</code>/UI 标红告警，可一键 <code>memory compact</code> 修复。</li>
+          </ol>
+        </div>
+
+        <div class="flow-card">
+          <h3><span>C. 产物交付、修订与验收</span><span class="badge b-accent">交付闭环</span></h3>
+          <ol class="flow-steps">
+            <li><strong>落盘分工</strong>：过程截图/视频/原始 JSON 放 <code>deliverables/YYYY-MM-DD/&lt;role&gt;-&lt;topic&gt;/assets/</code>；排障脚本放 <code>.roami/tmp/</code>。</li>
+            <li><strong>提交登记</strong>：<code>roami swarm submit --file .../index.html --summary "..." [--kind deliverable|evidence]</code>；未传 <code>--task</code> 自动绑定唯一 <code>doing</code> 任务；硬拦 <code>.roami/</code>/<code>.git/</code>/密钥/缓存，不禁用 <code>.py/.sh</code>。</li>
+            <li><strong>修订 Upsert</strong>：同任务修订同文件触发 <code>ON CONFLICT(task_id, path)</code>，<code>revision + 1</code> 并记录 <code>updated_by</code>；不同任务提交同路径保留各自记录。</li>
+            <li class="ok"><strong>前端验收</strong>：UI 按 <code>(taskId, path)</code> 展示未归档 <code>deliverable</code>，支持切换 <code>evidence</code>/已归档与 <code>roami swarm artifacts archive/rm</code>。</li>
+          </ol>
+        </div>
+
+        <div class="flow-card">
+          <h3><span>D. OKR 融合与无损演进</span><span class="badge b-ok">兼容闭环</span></h3>
+          <ol class="flow-steps">
+            <li><strong>纯 Swarm 零负担</strong>：非 OKR 项目不建 <code>.roami/okr/</code>，目录里只有 <code>AGENTS.md</code> 与 <code>teams/&lt;slug&gt;/</code>。</li>
+            <li><strong>OKR 双路径读取</strong>：绑定 Swarm v2 时，<code>internal/okr</code> 与 <code>ProjectOkr.tsx</code> 优先读 <code>teams/&lt;slug&gt;/MEMORY.md</code>，缺失时温和回退或空态加载，绝不抛 <code>fs.ErrNotExist</code>。</li>
+            <li><strong>停种旧目录</strong>：保存 OKR 不再重新种回 <code>workspaces/</code>、<code>materials/</code> 与 <code>.roami/okr/agents/main.md</code>。</li>
+            <li class="ok"><strong>证据零断链</strong>：迁移前自动脚本扫描全量 DB/JSONL 引用，历史 <code>materials/</code> 原地冻结，<code>roami okr validate --strict</code> 100% 通过。</li>
+          </ol>
+        </div>
+      </div>
+    </div>
+
+    <div class="split">
+      <div class="card">
+        <h2>改造前（Before）：<code>roami-promotion</code> 现状</h2>
+        <pre class="tree">roami-promotion/
+├── <span class="t-bad">]*</span>                                 <span class="t-dim"># 误操作 0B 垃圾文件</span>
+├── AGENTS.md                          <span class="t-dim"># 根总纲 (12-19)</span>
+├── agents/                            <span class="t-warn"># 规则+经验混写 (45KB)</span>
+│   ├── bilibili/AGENTS.md             <span class="t-dim"># 与旧 memory.md 双重写入</span>
+│   └── data/AGENTS.md
+├── <span class="t-bad">workspaces/</span>                        <span class="t-dim"># 冲突旧手册残留 (12-18)</span>
+│   ├── <span class="t-bad">bili-maintenance/{AGENTS,CLAUDE}.md</span>
+│   └── <span class="t-bad">data-analysis/{AGENTS,CLAUDE}.md</span>   <span class="t-dim"># 还在教 submit 两文件</span>
+├── materials/                         <span class="t-warn"># 663 文件 / 34MB</span>
+│   ├── 2026-12-19/bilibili/swarm-v2-video/
+│   ├── <span class="t-warn">2026-12-20/bilibili-draft/</span>     <span class="t-dim"># 命名飘移</span>
+│   ├── <span class="t-warn">metrics/2026-12-19/</span>            <span class="t-dim"># 混入 8 个一次性 inspect*.py</span>
+│   └── tracking/
+└── .roami/okr/
+    ├── <span class="t-bad">AGENTS.md</span> + <span class="t-bad">agents/{main.md,team.json}</span> <span class="t-dim"># 绑着已退役 ID</span>
+    └── memory/
+        ├── <span class="t-bad">team.md</span>                    <span class="t-dim"># 65,525/65,536B 滚动锁死</span>
+        ├── <span class="t-bad">history/&lt;64位SHA&gt;.md × 87</span>  <span class="t-dim"># 87 个哈希散落文件</span>
+        └── members/
+            ├── <span class="t-bad">7b87658e704b...da72/memory.md</span>  <span class="t-dim"># 25.3KB 双写中</span>
+            ├── <span class="t-bad">mem-1t93ztyt6w7y/memory.md</span>     <span class="t-dim"># 18.3KB 双写中</span>
+            └── <span class="t-bad">cf820c5f.../ (等 3 个僵尸目录)</span></pre>
+      </div>
+
+      <div class="card">
+        <h2>改造后（After）：<code>roami-promotion</code> 最终形态</h2>
+        <pre class="tree">roami-promotion/
+├── <span class="t-ok">AGENTS.md</span>                          <span class="t-dim"># 【放外面】唯一项目总纲（所有 Agent 原生可读）</span>
+├── docs/                              <span class="t-dim"># 【项目自身】产品事实与参考文档</span>
+├── <span class="t-dim">materials/</span>                         <span class="t-dim"># 【历史冻结】保护既有 OKR evidence SHA</span>
+└── <span class="t-hi">.roami/</span>                            <span class="t-dim"># 【Roami 协作空间，一行 .gitignore 零污染代码库】</span>
+    ├── <span class="t-hi">teams/</span>                         <span class="t-dim"># 天然支持同项目多 Swarm（promo / website / qa）</span>
+    │   └── <span class="t-hi">promo/</span>                     <span class="t-dim"># swarm.slug（人眼可读，非 sw-乱码）</span>
+    │       ├── <span class="t-ok">MEMORY.md</span>              <span class="t-dim"># 团队共享记忆（仅 Main 受管写，固定3段，≤150行）</span>
+    │       ├── archive/               <span class="t-dim"># 80% 触发自动按月滚动 YYYY-MM.md</span>
+    │       ├── <span class="t-hi">roles/</span>                 <span class="t-dim"># 每角色仅 1 份文件（SOP + 实操经验沉淀合一）</span>
+    │       │   ├── main/AGENTS.md
+    │       │   ├── data/AGENTS.md
+    │       │   ├── ops/AGENTS.md
+    │       │   ├── x/AGENTS.md
+    │       │   └── bilibili/AGENTS.md
+    │       └── <span class="t-hi">deliverables/</span>          <span class="t-dim"># 本团队正式交付区（允许 submit）</span>
+    │           ├── 2026-12-22/
+    │           │   ├── <span class="t-ok">x-agents-on-schedule/</span>
+    │           │   │   ├── <span class="t-ok">index.html</span> <span class="t-dim"># kind=deliverable</span>
+    │           │   │   └── assets/    <span class="t-dim"># 截图/视频/raw，必要时 --kind evidence</span>
+    │           │   └── <span class="t-ok">data-daily-metrics/</span>
+    │           └── tracking/          <span class="t-dim"># 跨日样本（跨任务不覆盖）</span>
+    ├── okr/                           <span class="t-dim"># 可选：仅 OKR 项目（配置/看板/scripts/data/state）</span>
+    ├── archive/legacy-202612/         <span class="t-dim"># 旧 workspaces/memory/87 SHA 只读归档</span>
+    └── tmp/                           <span class="t-dim"># 排障脚本与缓存（硬拦截 submit，随时可清）</span></pre>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>8 项痛点改造前后对照一览</h2>
+      <table>
+        <thead>
+          <tr><th>治理维度</th><th>改造前（现状）</th><th>改造后（目标态）</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>项目内目录 ID</strong></td>
+            <td>32 位 hex + <code>mem-*</code> + 64 位 SHA256 + 3 套角色目录名混存</td>
+            <td>全量 ASCII Slug（<code>teams/promo/roles/bilibili/</code>），零随机 ID 目录</td>
+          </tr>
+          <tr>
+            <td><strong>派单与查人</strong></td>
+            <td><code>task add --to</code> 只认原始 ID，Main 手抄 32 位乱码；<code>LIMIT 1</code> 静默歧义</td>
+            <td>全线 <code>ResolveMember</code> 优先现役 <code>id → slug → LOWER(name)</code>，多匹配报错</td>
+          </tr>
+          <tr>
+            <td><strong>角色退役与重建</strong></td>
+            <td><code>name UNIQUE</code> 跨退役锁死，重建同名报错且记忆目录断链</td>
+            <td><code>slug</code> 与 <code>LOWER(name)</code> 均 <code>WHERE retired=0</code>，重建复用 slug 继承记忆</td>
+          </tr>
+          <tr>
+            <td><strong>团队/个人记忆</strong></td>
+            <td>5 套并存、双重写入、<code>team.md</code> 锁死 65.5KB + 87 个 SHA 文件</td>
+            <td>固定 3 段 <code>MEMORY.md</code> + <code>roami swarm memory</code>（Owner 守卫/CAS/80% 滚动/3 版回滚/漂移检测）</td>
+          </tr>
+          <tr>
+            <td><strong>OKR 运行时联动</strong></td>
+            <td>强读 <code>.roami/okr/agents/main.md</code> 与 <code>memory/team.md</code>，缺失即崩</td>
+            <td>双路径兼容读取 + 停止回种旧目录 + <code>ProjectOkr</code> 记忆页直指新目录</td>
+          </tr>
+          <tr>
+            <td><strong>产物去重与归属</strong></td>
+            <td>无唯一索引致同文件登记 3 次；前端纯路径去重会吞跨任务记录</td>
+            <td><code>UNIQUE(task_id, path) WHERE archived=0</code> 事务 Upsert + <code>updated_by</code> + 前端联合去重</td>
+          </tr>
+          <tr>
+            <td><strong>产物过滤与清理</strong></td>
+            <td>无 <code>kind</code>/<code>archived</code> 字段，35 条噪音永远挂右侧且删不掉</td>
+            <td><code>submit --kind</code> + <code>artifacts [ls|archive|unarchive|rm]</code> + UI 默认只看未归档 <code>deliverable</code></td>
+          </tr>
+          <tr>
+            <td><strong>校验通用性</strong></td>
+            <td>缺乏硬校验或误伤研发脚本/点文件</td>
+            <td>仅硬拦 <code>.roami/</code>、<code>.git/</code>、明确密钥与缓存；放行 <code>.py/.sh</code> 与 <code>.gitignore</code>，非约定路径给 Warning</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- TAB 2: AUDIT -->
+  <section class="panel" id="tab-audit">
+    <div class="split">
+      <div class="card">
+        <h2>记忆系统实测：双重写日记 + 滚动保护卡死</h2>
+        <table>
+          <thead>
+            <tr><th>角色</th><th>agents/&lt;role&gt;/AGENTS.md</th><th>.roami/okr/memory/members/&lt;ID&gt;/memory.md</th><th>状态</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Main</strong></td>
+              <td><code>agents/main/AGENTS.md</code><br><span class="t-dim">6.6 KB · 12-21 14:51</span></td>
+              <td><code>mem-3893yjcucw2b/memory.md</code><br><span class="t-dim">1.3 KB · 12-18 00:12</span></td>
+              <td><span class="badge b-ok">基本迁完</span></td>
+            </tr>
+            <tr>
+              <td><strong>数据分析</strong></td>
+              <td><code>agents/data/AGENTS.md</code><br><span class="t-dim">6.1 KB · 12-21 14:56</span></td>
+              <td><code>7b87658e704b...da72/memory.md</code><br><span class="t-bad">25.3 KB · 12-21 15:07</span></td>
+              <td><span class="badge b-danger">双重写入</span></td>
+            </tr>
+            <tr>
+              <td><strong>运营</strong></td>
+              <td><code>agents/ops/AGENTS.md</code><br><span class="t-dim">9.2 KB · 12-21 14:56</span></td>
+              <td><code>24bc0c31db2b...7073/memory.md</code><br><span class="t-bad">25.1 KB · 12-21 15:07</span></td>
+              <td><span class="badge b-danger">双重写入</span></td>
+            </tr>
+            <tr>
+              <td><strong>X维护</strong></td>
+              <td><code>agents/x/AGENTS.md</code><br><span class="t-dim">10.8 KB · 12-21 15:01</span></td>
+              <td><code>mem-dkg6szrvs1zf/memory.md</code><br><span class="t-bad">15.1 KB · 12-21 14:30</span></td>
+              <td><span class="badge b-danger">双重写入</span></td>
+            </tr>
+            <tr>
+              <td><strong>B站维护</strong></td>
+              <td><code>agents/bilibili/AGENTS.md</code><br><span class="t-dim">12.4 KB · 12-21 15:06</span></td>
+              <td><code>mem-1t93ztyt6w7y/memory.md</code><br><span class="t-bad">18.3 KB · 12-21 15:14</span></td>
+              <td><span class="badge b-danger">双重写入</span></td>
+            </tr>
+            <tr>
+              <td><strong>3 个已退役成员</strong></td>
+              <td><span class="t-dim">无</span></td>
+              <td><code>cf820c5f...</code> / <code>30e39491...</code> / <code>53fc3770...</code><br><span class="t-dim">10.4 KB · 11-08~11-18</span></td>
+              <td><span class="badge b-warn">僵尸孤儿</span></td>
+            </tr>
+          </tbody>
+        </table>
+        <div style="margin-top:14px">
+          <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--text-secondary)">
+            <span><code>.roami/okr/memory/team.md</code>（80% 触发 <code>rollMemory</code>，但前部章节命中 <code>memoryCurrentHeading</code> 锁死）</span>
+            <strong style="color:var(--danger)">65,525 / 65,536 B</strong>
+          </div>
+          <div class="bar-wrap"><div class="bar-fill" style="width:99.98%;background:var(--danger)"></div></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>产物与代码阻断项现场复核</h2>
+        <table>
+          <thead>
+            <tr><th>成员</th><th>总登记</th><th>HTML</th><th>MD</th><th>JSON</th><th>其他</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>B站维护</td><td>18</td><td>3</td><td>7</td><td>1</td><td>7（.mp4/.srt/.log/.png）</td></tr>
+            <tr><td>运营</td><td>13</td><td>6</td><td>4</td><td>3</td><td>0</td></tr>
+            <tr><td>X维护</td><td>12</td><td>3</td><td>2</td><td>3</td><td>4（.png/.txt）</td></tr>
+            <tr><td>数据分析</td><td>8</td><td>4</td><td>2</td><td>2</td><td>0</td></tr>
+          </tbody>
+        </table>
+        <ul class="clean" style="margin-top:14px">
+          <li><strong>OKR 运行时硬依赖</strong>：<code>project_files.go:563-580</code> 强读 <code>agents/main.md</code> 与 <code>memory/team.md</code>，缺失即抛 <code>fs.ErrNotExist</code> 致项目无法打开；<code>project_capabilities.go:84</code> 会回种旧文件；<code>ProjectOkr.tsx:305</code> 硬编码 <code>.roami/okr/memory</code>。</li>
+          <li><strong>同路径重复与无唯一索引</strong>：<code>README.md</code> 登记 3 次、<code>script.md</code> / <code>subtitles.srt</code> 各 2 次；15 条（29%）无 <code>task_id</code>；前端 <code>dedupeArtifactsByPath</code> 仅按路径去重会吞跨任务记录。</li>
+          <li><strong>Skill 三副本一致性门禁</strong>：<code>TestEmbeddedSkillsMatchRepoSources</code> 强校验 <code>builtin</code>、<code>skills/</code> 与 <code>agent-runtime/src/roami_agent/skills/</code> 三处逐字节一致。</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 3: SLUG & UNIQUE INDEXES -->
+  <section class="panel" id="tab-id-chaos">
+    <div class="card">
+      <h2>Slug 唯一范围、成员 <code>name</code> 索引重构与改名闭环</h2>
+      <table>
+        <thead>
+          <tr><th>约束项</th><th>精确 DB / Service 实现</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Slug 格式与生成</strong></td>
+            <td>严格 <code>^[a-z0-9][a-z0-9-]{0,31}$</code>；显式 <code>--slug</code> 优先；未传时 Main 固定 <code>main</code>、含 ASCII 自动 slugify、纯中文递增 <code>role-1</code>/<code>team-1</code>，冲突加 <code>-2</code>，<strong>绝不回退随机 ID</strong>。</td>
+          </tr>
+          <tr>
+            <td><strong>团队 Slug 唯一索引（含空 <code>project_id</code>）</strong></td>
+            <td>1) <code>CREATE UNIQUE INDEX idx_swarm_catalog_active_dir_slug ON swarm_catalog(project_dir, slug) WHERE archived = 0</code>（核心防护：同目录多团队零冲突，即使 <code>project_id = ''</code>）；<br>2) <code>CREATE UNIQUE INDEX idx_swarm_catalog_active_proj_slug ON swarm_catalog(project_id, slug) WHERE archived = 0 AND project_id != ''</code>。</td>
+          </tr>
+          <tr>
+            <td><strong>成员 <code>name</code> 与 <code>slug</code> 双局部唯一</strong></td>
+            <td>重建 <code>members</code> 表移除跨退役成员的表级 <code>name UNIQUE</code>（<code>schema.go:49</code>），改为：<br>• <code>idx_members_active_slug ON members(slug) WHERE retired = 0</code><br>• <code>idx_members_active_name ON members(LOWER(name)) WHERE retired = 0</code><br>退役同时释放 <code>name</code> 与 <code>slug</code>，重建同名同角色无缝继承 <code>roles/&lt;slug&gt;/</code> 记忆。</td>
+          </tr>
+          <tr>
+            <td><strong><code>ResolveMember(ref)</code> 无歧义解析</strong></td>
+            <td>取消静默 <code>LIMIT 1</code>：写操作仅查 <code>retired = 0</code>（exact <code>id</code> → exact <code>slug</code> → <code>LOWER(name)</code>）；历史只读回查 <code>retired = 1</code> 若命中多条返回 <code>ErrAmbiguousMember</code>。</td>
+          </tr>
+          <tr>
+            <td><strong>Slug 改名闭环</strong></td>
+            <td>默认不可变（常规 <code>PATCH</code> 改非空 slug 返回 <code>ERR_SLUG_IMMUTABLE</code>）；仅允许显式 <code>roami swarm slug rename</code> / <code>member slug-rename</code>，校验目标目录不存在后原子 <code>os.Rename</code> + 更新 DB。</td>
+          </tr>
+          <tr>
+            <td><strong>存量回填与会话保护</strong></td>
+            <td><code>schema.go</code> migration 幂等回填存量 <code>slug</code>；短会话名 <code>sw-&lt;team&gt;-&lt;role&gt;-&lt;4位&gt;</code> <strong>仅对新建会话生效</strong>，存量 <code>members.session_id</code> 不变不断线。</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- TAB 4: MEMORY, OKR & ARTIFACT CONTRACTS -->
+  <section class="panel" id="tab-rules">
+    <div class="split">
+      <div class="card">
+        <h2>宿主受管记忆 + OKR 运行时兼容</h2>
+        <ul class="clean">
+          <li><strong>受管命令</strong>：<code>roami swarm memory read|write|append|compact --scope team|member</code>。</li>
+          <li><strong>Owner 权限硬校验</strong>：<code>team</code> 记忆仅 <code>main</code>/<code>human</code> 可写，普通成员返回 <code>ERR_MEMORY_FORBIDDEN</code>；<code>member</code> 记忆仅本人/<code>main</code>/<code>human</code> 可写。</li>
+          <li><strong>原子写 + CAS + 滚动归档</strong>：<code>expectedSha256</code> 防覆盖 + 临时文件原子 rename + 宿主侧保留最近 3 版循环回滚点（不污染项目目录）；达 80%（12.8 KB / 120 行）自动滚入 <code>archive/YYYY-MM.md</code>，仍超 16 KB / 200 行返回 <code>ERR_MEMORY_CAPACITY</code>。</li>
+          <li><strong>外部 Agent 旁路检测</strong>：在 <code>swarm.db</code> 登记 <code>memory_digests</code>；<code>status/doctor</code> 与 UI 检测越界或旁路改写并告警。</li>
+          <li><strong>OKR 双路径兼容</strong>：<code>internal/okr/project_files.go:563-580</code> 与 <code>ProjectOkr.tsx:305</code> 优先读 <code>teams/&lt;slug&gt;/MEMORY.md</code>，空态不抛 <code>fs.ErrNotExist</code>；<code>project_capabilities.go</code> 停止回种 <code>workspaces/</code> 与 <code>agents/main.md</code>。</li>
+        </ul>
+        <h3><code>MEMORY.md</code> 固定 3 段模板</h3>
+        <pre class="tree"><span class="t-hi"># &lt;团队名 / 角色名&gt; 记忆</span>
+
+<span class="t-ok">## 现行口径与约束</span> <span class="t-dim">（长期保留，变化时就地改写）</span>
+- [YYYY-MM-DD] 仍在生效的口径裁定 / 边界约定
+
+<span class="t-ok">## 实操避坑与有效命令</span> <span class="t-dim">（跨会话复用，淘汰失效项）</span>
+- [YYYY-MM-DD] 实测跑通的命令 / 踩坑与规避方法
+
+<span class="t-warn">## 当前交接上下文</span> <span class="t-dim">（滚动覆盖，结单即清）</span>
+- 进行中任务：&lt;TASK_ID / 简述 / 下一步&gt;
+- 外部阻塞 / 待拍板：&lt;阻塞点与依赖方&gt;</pre>
+      </div>
+
+      <div class="card">
+        <h2>产物契约：收窄红线 + 唯一索引 + 全链路查询</h2>
+        <table>
+          <thead>
+            <tr><th>#</th><th>宿主规则</th><th>落点</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>1</td>
+              <td><strong>通用红线收窄（真正业务中立）</strong><br><span class="t-dim">仅硬拦 <code>.roami/</code>、<code>.git/</code>、明确密钥（<code>.env</code>/<code>*.pem</code>/<code>*.key</code>/<code>credentials.json</code>）与缓存（<code>__pycache__</code>/<code>node_modules</code>/<code>*.tmp</code>）；<strong>放行</strong> <code>.py</code>/<code>.sh</code>、<code>.gitignore</code>/<code>.gitkeep</code>/<code>.env.example</code>；0B 文件与非 <code>deliverables/</code> 路径给非阻塞 <code>warnings</code></span></td>
+              <td><code>service.go</code></td>
+            </tr>
+            <tr>
+              <td>2</td>
+              <td><strong>唯一索引 + 事务 Upsert + 作者归属</strong><br><span class="t-dim"><code>UNIQUE(task_id, path) WHERE archived = 0</code>；冲突更新 <code>sha256/bytes/summary/kind/updated_ms/revision+1</code> 并写入 <code>updated_by_member_id/name</code>，保留首次作者与 <code>created_ms</code></span></td>
+              <td><code>schema.go</code><br><code>instance_store.go</code></td>
+            </tr>
+            <tr>
+              <td>3</td>
+              <td><strong>全链路 <code>kind</code> / <code>archived</code> 输入与筛选</strong><br><span class="t-dim"><code>submit --kind deliverable|evidence</code>；<code>artifacts [ls] --task --kind --archived active|archived|all --limit</code>；UI 默认 <code>archived=active&amp;kind=deliverable</code> 可切换</span></td>
+              <td><code>service.go</code><br><code>v2_client.go</code><br><code>v2_commands.go</code></td>
+            </tr>
+            <tr>
+              <td>4</td>
+              <td><strong>复数 CLI 统一 + 别名</strong><br><span class="t-dim"><code>roami swarm artifacts [ls|archive|unarchive|rm]</code>（保留裸命令兼容 + <code>artifact</code> 别名）</span></td>
+              <td><code>v2_commands.go</code></td>
+            </tr>
+            <tr>
+              <td>5</td>
+              <td><strong>前端联合去重键</strong><br><span class="t-dim"><code>swarm-v2-acceptance.ts:176-193</code> 改为 <code>(taskId, normalizedPath)</code>，跨任务同路径不再被 UI 吞掉</span></td>
+              <td><code>swarm-v2-acceptance.ts</code></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 5: IMPACT & SAFE MIGRATION -->
+  <section class="panel" id="tab-migration">
+    <div class="card">
+      <h2>Phase 1 全量代码与 Skill 影响面</h2>
+      <table>
+        <thead>
+          <tr><th>模块</th><th>涉及文件</th><th>核心改动</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Swarm 内核</td>
+            <td><code>internal/swarm/{schema,types,catalog,instance_store,service,prompt_bootstrap,terminal_driver}.go</code></td>
+            <td>团队/成员 <code>slug</code> 与局部唯一索引、成员 <code>LOWER(name)</code> 重建、<code>ResolveMember</code>、<code>artifacts</code> 唯一索引 Upsert + <code>kind/archived/updated_by</code>、<code>MemoryService</code>、精准 Prompt 注入</td>
+          </tr>
+          <tr>
+            <td>OKR 运行时</td>
+            <td><code>internal/okr/{project_files,confirmed_publish,project_capabilities,memory_archive}.go</code>、<code>skills/okr_template.go</code>、<code>package.files</code></td>
+            <td>双路径兼容读取、空态不阻断加载、停止回种 <code>workspaces/</code> 与 <code>agents/main.md</code>、同步 <code>go:embed</code> 与集成测试</td>
+          </tr>
+          <tr>
+            <td>API &amp; CLI</td>
+            <td><code>internal/api/swarm/routes.go</code>、<code>internal/cli/swarm/{v2_client,v2_commands}.go</code></td>
+            <td><code>--slug</code>、<code>--kind</code>、<code>--archived</code>、<code>warnings</code>、<code>artifacts archive|unarchive|rm</code>、<code>memory read|write|append|compact</code></td>
+          </tr>
+          <tr>
+            <td>前端 UI</td>
+            <td><code>SwarmBuilderWorkspace.tsx</code>、<code>swarm-v2-acceptance.ts</code>、<code>SwarmV2ArtifactPreview.tsx</code>、<code>SwarmV2Workspace.tsx</code>、<code>ProjectOkr.tsx:305</code></td>
+            <td>改读后端 <code>slug</code>、联合去重键、<code>kind/archived</code> 过滤与归档、<code>FileView</code> 记忆预览与漂移告警、OKR 记忆 Tab 改指</td>
+          </tr>
+          <tr>
+            <td>Skill 三副本同步</td>
+            <td><code>internal/cli/skill/builtin/roami/references/swarm.md:56</code>、<code>skills/roami/references/swarm.md:56</code>、<code>agent-runtime/src/roami_agent/skills/roami/references/swarm.md:56</code>、<code>skills/swarm/SKILL.md</code></td>
+            <td>确保 <code>TestEmbeddedSkillsMatchRepoSources</code> 逐字节一致，同步运行时 <code>~/.gemini/config/skills/</code></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <h2>Phase 2：<code>roami-promotion</code> 四步无损迁移（自动化引用门禁）</h2>
+      <table>
+        <thead>
+          <tr><th>步骤</th><th>执行动作</th><th>硬门禁 / 安全边界</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Step 0 · 备份</strong></td>
+            <td>整包只读 tar 备份项目目录 + 备份 <code>swarm.db</code> / <code>swarm-catalog.db</code></td>
+            <td>备份完成并校验压缩包可读后才允许进入下一步</td>
+          </tr>
+          <tr>
+            <td><strong>Step 1 · 自动引用扫描</strong></td>
+            <td>脚本只读扫描 <code>swarm.db.artifacts</code>、<code>.roami/okr/data/*.jsonl</code>、<code>evidence/*.json</code>、<code>state/confirmed-revisions/*.json</code> 与 <code>project-okr.db</code>，生成 <code>referenced-paths.txt</code></td>
+            <td><span class="badge b-danger">硬门禁</span> 任一待移动/删除文件命中引用清单或解析失败，自动中止该项并原地冻结</td>
+          </tr>
+          <tr>
+            <td><strong>Step 2 · 受控迁移</strong></td>
+            <td>仅在 Phase 1 上线后执行：设定 <code>promo</code> + 5 角色 slug；合流拆分为 3 段 <code>MEMORY.md</code>；经扫描确认无引用项归档至 <code>.roami/archive/</code> 与 <code>.roami/tmp/</code>；35 条历史噪音标 <code>archived=1</code></td>
+            <td><strong>历史 <code>materials/</code> 原地冻结</strong>；<strong>存量 <code>session_id</code> 不改写</strong>；新产出切到 <code>teams/promo/deliverables/</code></td>
+          </tr>
+          <tr>
+            <td><strong>Step 3 · 验收</strong></td>
+            <td><code>roami okr validate --strict</code> + <code>roami okr show</code> + <code>roami swarm status</code> + Web UI 核验 OKR 看板/记忆页/群聊/产物预览</td>
+            <td>确认旧 <code>agents/main.md</code> / <code>workspaces/</code> 未被重新种回，所有在线会话可正常恢复</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2>已定稿的 3 项核心决策</h2>
+    <div class="decision-grid">
+      <div class="decision">
+        <h3><span>1. 团队目录层级</span><span class="badge b-ok">定稿 · 方案 A</span></h3>
+        <div style="font-size:13px;color:var(--text-secondary)">统一 <code>teams/&lt;team-slug&gt;/</code>，配合 <code>(project_dir, slug)</code> 与 <code>(project_id, slug)</code> 局部唯一索引，单/多团队零冲突。</div>
+      </div>
+      <div class="decision">
+        <h3><span>2. 手册与记忆体系</span><span class="badge b-ok">定稿 · 宿主受管版</span></h3>
+        <div style="font-size:13px;color:var(--text-secondary)"><code>AGENTS.md</code> + 固定 3 段 <code>MEMORY.md</code> + <code>roami swarm memory</code>（Owner 守卫 / CAS / 滚动归档）+ OKR 运行时双路径兼容。</div>
+      </div>
+      <div class="decision">
+        <h3><span>3. 产物治理边界</span><span class="badge b-ok">定稿 · 业务中立版</span></h3>
+        <div style="font-size:13px;color:var(--text-secondary)">仅硬拦宿主/Git/密钥/缓存红线，<code>(task_id, path)</code> 唯一索引 Upsert + <code>kind/archived</code> 全链路 + 前端联合去重。</div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+  document.querySelectorAll('nav.tabs button').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.tab;
+      document.querySelectorAll('nav.tabs button').forEach(b => b.classList.toggle('active', b === btn));
+      document.querySelectorAll('.panel').forEach(p => p.classList.toggle('active', p.id === 'tab-' + id));
+    });
+  });
+</script>
+</body>
+</html>

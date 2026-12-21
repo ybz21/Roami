@@ -10,14 +10,18 @@ import (
 )
 
 var (
-	ErrInvalid       = errors.New("SWARM_INVALID_INPUT")
-	ErrNotFound      = errors.New("SWARM_NOT_FOUND")
-	ErrMemberMissing = errors.New("MEMBER_NOT_FOUND")
-	ErrTaskMissing   = errors.New("TASK_NOT_FOUND")
-	ErrCronMissing   = errors.New("CRON_NOT_FOUND")
-	ErrConflict      = errors.New("MEMBER_NAME_TAKEN")
-	ErrScopeMismatch = errors.New("SWARM_SCOPE_MISMATCH")
-	ErrLaunchFailed  = errors.New("RUNTIME_LAUNCH_FAILED")
+	ErrInvalid         = errors.New("SWARM_INVALID_INPUT")
+	ErrNotFound        = errors.New("SWARM_NOT_FOUND")
+	ErrMemberMissing   = errors.New("MEMBER_NOT_FOUND")
+	ErrTaskMissing     = errors.New("TASK_NOT_FOUND")
+	ErrCronMissing     = errors.New("CRON_NOT_FOUND")
+	ErrConflict        = errors.New("MEMBER_NAME_TAKEN")
+	ErrScopeMismatch   = errors.New("SWARM_SCOPE_MISMATCH")
+	ErrLaunchFailed    = errors.New("RUNTIME_LAUNCH_FAILED")
+	ErrSlugImmutable   = errors.New("ERR_SLUG_IMMUTABLE")
+	ErrAmbiguousMember = errors.New("ERR_AMBIGUOUS_MEMBER")
+	ErrMemoryForbidden = errors.New("ERR_MEMORY_FORBIDDEN")
+	ErrMemoryCapacity  = errors.New("ERR_MEMORY_CAPACITY")
 )
 
 type RuntimeState string
@@ -73,7 +77,27 @@ const (
 const (
 	CronDeliveryDirect = "direct"
 	CronDeliveryGroup  = "group"
+
+	ArtifactKindDeliverable = "deliverable"
+	ArtifactKindEvidence    = "evidence"
+
+	ArtifactArchivedActive   = "active"
+	ArtifactArchivedArchived = "archived"
+	ArtifactArchivedAll      = "all"
 )
+
+// NormalizeArtifactKind normalizes an artifact kind, defaulting empty to "deliverable".
+func NormalizeArtifactKind(raw string) (string, error) {
+	kind := strings.ToLower(strings.TrimSpace(raw))
+	switch kind {
+	case "", ArtifactKindDeliverable:
+		return ArtifactKindDeliverable, nil
+	case ArtifactKindEvidence:
+		return ArtifactKindEvidence, nil
+	default:
+		return "", fmt.Errorf("%w: invalid artifact kind %q (want deliverable|evidence)", ErrInvalid, raw)
+	}
+}
 
 // NormalizeCronDeliveryMode normalizes a cron delivery mode, defaulting empty to "direct".
 func NormalizeCronDeliveryMode(raw string) (string, error) {
@@ -92,6 +116,7 @@ func NormalizeCronDeliveryMode(raw string) (string, error) {
 type SwarmEntry struct {
 	ID         string `json:"id"`
 	Name       string `json:"name"`
+	Slug       string `json:"slug,omitempty"`
 	ProjectID  string `json:"projectId,omitempty"`
 	ProjectDir string `json:"projectDir"`
 	Paused     bool   `json:"paused"`
@@ -109,6 +134,7 @@ type SwarmFilter struct {
 // SwarmPatch mutates catalog metadata.
 type SwarmPatch struct {
 	Name     *string `json:"name,omitempty"`
+	Slug     *string `json:"slug,omitempty"`
 	Paused   *bool   `json:"paused,omitempty"`
 	Archived *bool   `json:"archived,omitempty"`
 }
@@ -117,6 +143,7 @@ type SwarmPatch struct {
 type Member struct {
 	ID                string     `json:"id"`
 	Name              string     `json:"name"`
+	Slug              string     `json:"slug,omitempty"`
 	Role              MemberRole `json:"role"`
 	Mission           string     `json:"mission"`
 	MissionVersion    int        `json:"missionVersion"`
@@ -180,18 +207,49 @@ type MemberRead struct {
 	UpdatedMS          int64  `json:"updatedMs"`
 }
 
-// Artifact records a submitted deliverable file in the Swarm registry.
+// Artifact records a submitted deliverable or evidence file in the Swarm registry.
 // Acceptance and feedback happen conversationally in group/direct chat.
 type Artifact struct {
-	ID         string `json:"id"`
-	TaskID     string `json:"taskId,omitempty"`
-	MemberID   string `json:"memberId,omitempty"`
-	MemberName string `json:"memberName"`
-	Path       string `json:"path"`
-	Summary    string `json:"summary,omitempty"`
-	SHA256     string `json:"sha256,omitempty"`
-	Bytes      int64  `json:"bytes"`
-	CreatedMS  int64  `json:"createdMs"`
+	ID                  string `json:"id"`
+	TaskID              string `json:"taskId,omitempty"`
+	MemberID            string `json:"memberId,omitempty"`
+	MemberName          string `json:"memberName"`
+	Path                string `json:"path"`
+	Summary             string `json:"summary,omitempty"`
+	SHA256              string `json:"sha256,omitempty"`
+	Bytes               int64  `json:"bytes"`
+	Kind                string `json:"kind,omitempty"`
+	Revision            int    `json:"revision,omitempty"`
+	Archived            bool   `json:"archived,omitempty"`
+	CreatedMS           int64  `json:"createdMs"`
+	UpdatedMS           int64  `json:"updatedMs,omitempty"`
+	UpdatedByMemberID   string `json:"updatedByMemberId,omitempty"`
+	UpdatedByMemberName string `json:"updatedByMemberName,omitempty"`
+}
+
+// SubmitArtifactResult embeds Artifact so JSON stays flat and backwards-compatible
+// while attaching optional non-blocking governance warnings.
+type SubmitArtifactResult struct {
+	Artifact
+	Warnings []string `json:"warnings,omitempty"`
+}
+
+// ArtifactFilter narrows artifact registry queries.
+type ArtifactFilter struct {
+	TaskID   string
+	Kind     string // "", "all", "deliverable", "evidence"
+	Archived string // "", "active", "archived", "all"
+	Limit    int
+}
+
+// MemoryDigest tracks the last host-managed write digest for drift detection.
+type MemoryDigest struct {
+	ScopeKey  string `json:"scopeKey"`
+	Path      string `json:"path"`
+	SHA256    string `json:"sha256"`
+	Bytes     int64  `json:"bytes"`
+	Lines     int    `json:"lines"`
+	UpdatedMS int64  `json:"updatedMs"`
 }
 
 // CronJob is a periodic cron schedule or one-shot reminder targeting a member.

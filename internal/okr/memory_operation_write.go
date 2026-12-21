@@ -74,7 +74,7 @@ func settleMemoryWrite(root *os.Root, currentSHA256 string) error {
 	}
 }
 
-func (s *Store) applyMemoryOperation(root *os.Root, projectID string, op *projectOperation, current []byte, previousSHA256, resultSHA256 string, result []byte, archive *memoryRoll) (*Workspace, error) {
+func (s *Store) applyMemoryOperation(root *os.Root, target *memoryTarget, projectID string, op *projectOperation, current []byte, previousSHA256, resultSHA256 string, result []byte, archive *memoryRoll) (*Workspace, error) {
 	change := memoryWrite{op.Key, op.RequestSHA256, previousSHA256, resultSHA256}
 	proof := "memory/operations/" + change.proofName()
 	var applied memoryWrite
@@ -99,14 +99,14 @@ func (s *Store) applyMemoryOperation(root *os.Root, projectID string, op *projec
 				return nil, err
 			}
 		}
-		if err := writeMemoryArchive(root, previousSHA256, archive); err != nil {
+		if err := target.writeArchive(previousSHA256, archive); err != nil {
 			return nil, err
 		}
 		if err := writeJSON(root, pendingMemoryWrite, change); err != nil {
 			return nil, err
 		}
 		if !bytes.Equal(current, result) {
-			if err := atomicFile(root, "memory/team.md", result); err != nil {
+			if err := target.writeMemory(result); err != nil {
 				return nil, err
 			}
 		}

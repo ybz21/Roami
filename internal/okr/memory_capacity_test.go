@@ -137,3 +137,153 @@ func TestMemoryArchiveAlreadyDurableWhenPreparedAppendRetries(t *testing.T) {
 		})
 	}
 }
+
+func TestRollMemoryFallbackBreaksDatedCurrentHeadingDeadlock(t *testing.T) {
+	t.Parallel()
+	s, project := fileStore(t)
+	if _, err := s.Save("project", testConfig()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Build a ~65 KB team.md where every H2 section is dated AND matches memoryCurrentHeading
+	// ("口径更正" / "协作机制"), which previously caused memoryHistory() to return empty and deadlock.
+	var b strings.Builder
+	b.WriteString("# 团队记忆\n\n")
+	payload := strings.Repeat("核验口径记录。", 300) // ~6.3 KB per section
+	dates := []string{
+		"2026-11-01", "2026-11-02", "2026-11-03", "2026-11-04", "2026-11-05",
+		"2026-11-06", "2026-11-07", "2026-11-08", "2026-11-09", "2026-11-10",
+	}
+	for i, d := range dates {
+		heading := "口径更正"
+		if i%2 == 1 {
+			heading = "协作机制更正"
+		}
+		b.WriteString("## " + d + " " + heading + "\n\n")
+		b.WriteString(payload + "\n\n")
+	}
+	original := b.String()
+	if len(original) <= memoryArchiveThreshold || len(original) > maxMemory {
+		t.Fatalf("unexpected fixture size: %d (threshold=%d, max=%d)", len(original), memoryArchiveThreshold, maxMemory)
+	}
+	if err := os.WriteFile(filepath.Join(project, bundleRoot, "memory/team.md"), []byte(original), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	before := hashText([]byte(original))
+	addition := "## 2026-12-21 新增结论\n\n" + strings.Repeat("最新验证结果。", 200)
+	w, err := s.AppendMemoryOnce("project", "unblock-deadlock", addition, before)
+	if err != nil {
+		t.Fatalf("AppendMemoryOnce deadlocked on dated current headings: %v", err)
+	}
+	if len(w.ProjectFiles.TeamMemory) > maxMemory {
+		t.Fatalf("rolled memory still exceeds maxMemory: %d", len(w.ProjectFiles.TeamMemory))
+	}
+	// The 3 most recent dated H2 sections and the new addition must be retained.
+	for _, kept := range []string{"## 2026-11-08", "## 2026-11-09", "## 2026-11-10", addition} {
+		if !strings.Contains(w.ProjectFiles.TeamMemory, kept) {
+			t.Fatalf("expected %q to be retained in active team.md", kept)
+		}
+	}
+	// The oldest dated H2 section must have been rolled into memory/archive/YYYY-MM.md.
+	if strings.Contains(w.ProjectFiles.TeamMemory, "## 2026-11-01") {
+		t.Fatalf("oldest dated section was not rolled out of team.md")
+	}
+	archive, err := os.ReadFile(filepath.Join(project, bundleRoot, "memory/archive", currentArchiveMonth()+".md"))
+	if err != nil || !strings.Contains(string(archive), "## 2026-11-01 口径更正") {
+		t.Fatalf("oldest dated section missing from archive: err=%v", err)
+	}
+	history, err := os.ReadFile(filepath.Join(project, bundleRoot, "memory/history", before+".md"))
+	if err != nil || string(history) != original {
+		t.Fatalf("prior history snapshot missing or altered: err=%v", err)
+	}
+}
+
+func TestRollMemoryMixedDocumentAndProtectedEditFallback(t *testing.T) {
+	t.Parallel()
+
+	t.Run("mixed document with small normal history and large protected dated H2 rolls without deadlock", func(t *testing.T) {
+		s, project := fileStore(t)
+		if _, err := s.Save("project", testConfig()); err != nil {
+			t.Fatal(err)
+		}
+		var b strings.Builder
+		b.WriteString("# 团队记忆\n\n")
+		b.WriteString("## 2026-10-01 普通历史记录\n\n")
+		b.WriteString(strings.Repeat("普通历史。", 80) + "\n\n") // ~1.2 KB normal history
+		payload := strings.Repeat("核验口径记录。", 300)           // ~6.3 KB per section
+		for i := 1; i <= 10; i++ {
+			date := "2026-11-" + string([]byte{'0' + byte(i/10), '0' + byte(i%10)})
+			b.WriteString("## " + date + " 口径更正\n\n")
+			b.WriteString(payload + "\n\n")
+		}
+		original := b.String()
+		if len(original) <= memoryArchiveThreshold || len(original) > maxMemory {
+			t.Fatalf("unexpected fixture size: %d", len(original))
+		}
+		if err := os.WriteFile(filepath.Join(project, bundleRoot, "memory/team.md"), []byte(original), 0600); err != nil {
+			t.Fatal(err)
+		}
+		before := hashText([]byte(original))
+		addition := "## 2026-12-21 新增结论\n\n" + strings.Repeat("最新验证结果。", 150) // > 3 KB, exceeds maxMemory after 1.2 KB normal roll
+		w, err := s.AppendMemoryOnce("project", "mixed-roll", addition, before)
+		if err != nil {
+			t.Fatalf("mixed document deadlocked: %v", err)
+		}
+		if len(w.ProjectFiles.TeamMemory) > maxMemory {
+			t.Fatalf("rolled memory still exceeds maxMemory: %d", len(w.ProjectFiles.TeamMemory))
+		}
+		for _, kept := range []string{"## 2026-11-08", "## 2026-11-09", "## 2026-11-10", addition} {
+			if !strings.Contains(w.ProjectFiles.TeamMemory, kept) {
+				t.Fatalf("expected %q to stay in active memory", kept)
+			}
+		}
+		archive, err := os.ReadFile(filepath.Join(project, bundleRoot, "memory/archive", currentArchiveMonth()+".md"))
+		if err != nil {
+			t.Fatalf("missing archive file: %v", err)
+		}
+		if !strings.Contains(string(archive), "## 2026-10-01 普通历史记录") || !strings.Contains(string(archive), "## 2026-11-01 口径更正") {
+			t.Fatalf("archive should contain both normal history and rolled dated H2 sections")
+		}
+		history, err := os.ReadFile(filepath.Join(project, bundleRoot, "memory/history", before+".md"))
+		if err != nil || string(history) != original {
+			t.Fatalf("prior history snapshot missing or altered: err=%v", err)
+		}
+	})
+
+	t.Run("protected edit range is never rolled by fallback", func(t *testing.T) {
+		s, project := fileStore(t)
+		if _, err := s.Save("project", testConfig()); err != nil {
+			t.Fatal(err)
+		}
+		var b strings.Builder
+		b.WriteString("# 团队记忆\n\n")
+		b.WriteString("## 2026-10-01 普通历史记录\n\n")
+		b.WriteString(strings.Repeat("普通历史。", 80) + "\n\n")
+		payload := strings.Repeat("核验口径记录。", 300)
+		b.WriteString("## 2026-11-01 口径更正\n\nEDIT_TARGET_MARKER\n" + payload + "\n\n")
+		for i := 2; i <= 10; i++ {
+			date := "2026-11-" + string([]byte{'0' + byte(i/10), '0' + byte(i%10)})
+			b.WriteString("## " + date + " 协作机制更正\n\n")
+			b.WriteString(payload + "\n\n")
+		}
+		original := b.String()
+		if err := os.WriteFile(filepath.Join(project, bundleRoot, "memory/team.md"), []byte(original), 0600); err != nil {
+			t.Fatal(err)
+		}
+		before := hashText([]byte(original))
+		replacement := "UPDATED_PROTECTED_RULE\n" + strings.Repeat("新口径补充。", 150)
+		w, err := s.EditMemoryOnce("project", "edit-protected-fallback", before, []MemoryEdit{
+			{OldText: "EDIT_TARGET_MARKER", NewText: replacement},
+		})
+		if err != nil {
+			t.Fatalf("EditMemoryOnce with mixed fallback failed: %v", err)
+		}
+		if !strings.Contains(w.ProjectFiles.TeamMemory, "UPDATED_PROTECTED_RULE") {
+			t.Fatalf("protected edited section was wrongly archived by fallback")
+		}
+		if strings.Contains(w.ProjectFiles.TeamMemory, "## 2026-11-02 协作机制更正") {
+			t.Fatalf("expected unprotected older dated H2 section to be rolled")
+		}
+	})
+}

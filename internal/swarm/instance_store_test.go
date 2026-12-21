@@ -347,7 +347,7 @@ func TestPhysicalIsolationBetweenSwarms(t *testing.T) {
 		if err != nil || len(msgs) != 1 || msgs[0].Body != "Hello B" {
 			return fmt.Errorf("unexpected messages B: %+v, err=%v", msgs, err)
 		}
-		arts, err := db.ListArtifacts("", 10)
+		arts, err := db.ListArtifacts(ArtifactFilter{Limit: 10})
 		if err != nil || len(arts) != 1 || arts[0].Summary != "Summary B" {
 			return fmt.Errorf("unexpected artifacts B: %+v, err=%v", arts, err)
 		}
@@ -738,7 +738,7 @@ func TestArtifactsCronsAndTickState(t *testing.T) {
 			return err
 		}
 
-		taskArts, err := db.ListArtifacts("tsk-1", 10)
+		taskArts, err := db.ListArtifacts(ArtifactFilter{TaskID: "tsk-1", Limit: 10})
 		if err != nil || len(taskArts) != 2 || taskArts[0].ID != a2.ID || taskArts[1].ID != a1.ID {
 			t.Fatalf("expected artifacts ordered newest-first for tsk-1, got %+v, err=%v", taskArts, err)
 		}
