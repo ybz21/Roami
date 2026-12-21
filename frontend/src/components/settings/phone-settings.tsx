@@ -1,4 +1,5 @@
 import { usePageEffect } from '../../page-activity'
+import { pollWhileVisible } from '../../visible-poll'
 import { useSettingsRead } from './settings-read'
 // 手机/Android 后端配置：本机模拟器(AVD) / 远程设备 / 本机真机 三选一 + 设备列表(点一下换目标)。
 // 三档的分界线是「谁能起停它」：模拟器能起能停能新建，远程只能连断，真机只能连。
@@ -41,10 +42,14 @@ export function PhoneSettings() {
     await Promise.all([loadStatus(), loadDevices('android'), loadDevices('ios')])
   })
   usePageEffect(() => {
-    const iv = setInterval(loadStatus, 3000) // 状态灯后台自动刷新
-    // 设备列表也自动刷：插上 USB 真机 / 起了模拟器之后不该还要人去点「刷新设备」。
-    const dv = setInterval(() => { void loadDevices('android').catch(() => {}); void loadDevices('ios').catch(() => {}) }, 6000)
-    return () => { clearInterval(iv); clearInterval(dv) }
+    const status = pollWhileVisible(async signal => {
+      const r = await api('GET', '/phone/status', undefined, { signal })
+      if (r?.data) setStatus(r.data)
+    }, 3000)
+    const devices = pollWhileVisible(async () => {
+      await Promise.all([loadDevices('android'), loadDevices('ios')])
+    }, 6000)
+    return () => { status.stop(); devices.stop() }
   }, [])
 
   const persist = (next: PhoneCfg) => { setCfg(next); cfgRef.current = next; return api('PUT', '/phone/config', next).then(loadStatus).catch((e: any) => message.error(e.message)) }
