@@ -96,7 +96,17 @@ func (f *fakeSessionBackend) Observe(_ context.Context, sessionID string) (sessi
 }
 
 func (f *fakeSessionBackend) List(_ context.Context) ([]sessionbackend.SessionSummary, error) {
-	return nil, nil
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]sessionbackend.SessionSummary, 0, len(f.states))
+	for id, st := range f.states {
+		out = append(out, sessionbackend.SessionSummary{
+			ID:             id,
+			Status:         st.Status,
+			LastActivityAt: st.LastActivityAt,
+		})
+	}
+	return out, nil
 }
 
 func (f *fakeSessionBackend) Close(_ context.Context, sessionID string) error {
@@ -1724,4 +1734,31 @@ func TestObserveCaptureTimeoutAndConcurrencyEpochGuard(t *testing.T) {
 			t.Fatalf("final Stop left stale state: hasScreen=%v hasEpoch=%v hasLock=%v", hasScreen, hasEpoch, hasLock)
 		}
 	})
+}
+
+func TestCleanupStaleMemberSessions(t *testing.T) {
+	backend := newFakeSessionBackend()
+	drv := NewTerminalDriver(TerminalDriverConfig{
+		Backend:   backend,
+		PromptDir: t.TempDir(),
+	})
+	ctx := context.Background()
+
+	staleA := swarmMemberSessionPrefix("sw-63020cb63", "mem-dkg6szrv") + "a662a7c0"
+	active := swarmMemberSessionPrefix("sw-63020cb63", "mem-dkg6szrv") + "b8eeb6a9"
+	otherMember := swarmMemberSessionPrefix("sw-63020cb63", "mem-other001") + "11223344"
+	exited := swarmMemberSessionPrefix("sw-63020cb63", "mem-dkg6szrv") + "deadbeef"
+
+	backend.setState(staleA, sessionbackend.SessionState{SessionID: staleA, Status: sessionbackend.StatusAlive})
+	backend.setState(active, sessionbackend.SessionState{SessionID: active, Status: sessionbackend.StatusAlive})
+	backend.setState(otherMember, sessionbackend.SessionState{SessionID: otherMember, Status: sessionbackend.StatusAlive})
+	backend.setState(exited, sessionbackend.SessionState{SessionID: exited, Status: sessionbackend.StatusExited})
+
+	cleaned := drv.CleanupStaleMemberSessions(ctx, "sw-63020cb63", "mem-dkg6szrv", active)
+	if cleaned != 1 {
+		t.Fatalf("expected 1 stale duplicate session cleaned, got %d", cleaned)
+	}
+	if len(backend.closed) != 1 || backend.closed[0] != staleA {
+		t.Fatalf("expected only %s closed, got %v", staleA, backend.closed)
+	}
 }

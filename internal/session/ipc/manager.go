@@ -208,6 +208,63 @@ func (m *Manager) UpgradeHost(ctx context.Context) (HostUpgradeResult, error) {
 	}, nil
 }
 
+// UpgradeHostIfBinaryChanged checks whether the running current_host process was started
+// from a different roami-term binary than m.termBin (for example after an atomic release
+// symlink switch) and, if so, calls UpgradeHost so new sessions land on the new binary
+// while existing sessions continue running undisturbed on the draining host.
+func (m *Manager) UpgradeHostIfBinaryChanged(ctx context.Context) (HostUpgradeResult, bool, error) {
+	if runtime.GOOS != "linux" || strings.TrimSpace(m.termBin) == "" {
+		return HostUpgradeResult{}, false, nil
+	}
+	wantBin, err := filepath.EvalSymlinks(m.termBin)
+	if err != nil || wantBin == "" {
+		return HostUpgradeResult{}, false, nil
+	}
+	dbPath := filepath.Join(m.instanceRoot, "session-host.db")
+	if _, err := os.Stat(dbPath); err != nil {
+		return HostUpgradeResult{}, false, nil
+	}
+	coord, err := sessioncoord.OpenContext(ctx, dbPath)
+	if err != nil {
+		return HostUpgradeResult{}, false, err
+	}
+	ptr, err := coord.Pointer()
+	if err != nil || ptr.CurrentHost == "" {
+		_ = coord.Close()
+		return HostUpgradeResult{}, false, err
+	}
+	rec, err := coord.Host(ptr.CurrentHost)
+	if err != nil || rec.PID <= 0 {
+		_ = coord.Close()
+		return HostUpgradeResult{}, false, nil
+	}
+	draining := 0
+	if hosts, listErr := coord.ListHosts(); listErr == nil {
+		for _, h := range hosts {
+			if h.HostID != ptr.CurrentHost && h.State == sessioncoord.HostStateDraining {
+				draining++
+			}
+		}
+	}
+	_ = coord.Close()
+
+	if draining >= sessioncoord.DefaultMaxDrainingHosts {
+		return HostUpgradeResult{}, false, nil
+	}
+	runningExe, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", rec.PID))
+	if err != nil || runningExe == "" {
+		return HostUpgradeResult{}, false, nil
+	}
+	if runningExe == wantBin {
+		return HostUpgradeResult{}, false, nil
+	}
+	res, err := m.UpgradeHost(ctx)
+	if err != nil {
+		return HostUpgradeResult{}, false, err
+	}
+	return res, true, nil
+}
+
 // HostStatus inspects the active pointer and all non-retired roami-term processes.
 func (m *Manager) HostStatus(ctx context.Context) (HostStatusReport, error) {
 	dbPath := filepath.Join(m.instanceRoot, "session-host.db")

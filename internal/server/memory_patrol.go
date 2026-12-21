@@ -18,7 +18,14 @@ const (
 	memoryPatrolInterval        = 60 * time.Second
 	memoryPatrolTickTimeout     = 30 * time.Second
 	memoryPatrolMaxIdleReclaims = 2
+	memoryPatrolMaxBackoff      = 60 * time.Minute
 )
+
+type reclaimBackoffEntry struct {
+	lastBefore int64
+	lastAt     time.Time
+	cooldown   time.Duration
+}
 
 type scopeSample struct {
 	scope  string
@@ -47,6 +54,7 @@ type memoryPatrol struct {
 	reliefState     func(sessionID string) memrelief.State
 	resumeGrace     func(sessionID string) bool
 	stalledLogged   bool
+	reclaimBackoff  map[string]reclaimBackoffEntry
 }
 
 func startMemoryPatrol(ctx context.Context, cfg Config) <-chan struct{} {
@@ -201,23 +209,27 @@ func (p *memoryPatrol) runOnce(ctx context.Context) {
 		p.stalledLogged = false
 	}
 
-	// 2) Proactive idle zram reclaim for detached sessions idle > 15m and > 128MiB.
+	// 2) Proactive idle zram reclaim for detached sessions (idle > 15m and > 200MiB,
+	// or large detached sessions >= 384MiB whose TUI redraws keep Idle near 0).
 	if p.reclaimEnabled() && host.SwapFree > 0 {
 		idleCandidates := make([]memrelief.Sample, 0, len(reliefSamples))
 		for _, s := range reliefSamples {
-			if !touchedReclaim[s.Name] {
-				idleCandidates = append(idleCandidates, s)
+			if touchedReclaim[s.Name] || p.reclaimBackedOff(s.Name, s.Current, now) {
+				continue
 			}
+			idleCandidates = append(idleCandidates, s)
 		}
 		for _, id := range memrelief.IdleReclaimTargets(idleCandidates, host.SwapFree, now, p.maxIdleReclaims) {
 			if ctx.Err() != nil {
 				return
 			}
+			before := currentByID(reliefSamples, id)
 			res, err := p.reclaimSession(stateByID[id])
 			if err != nil {
 				log.Printf("memory-patrol: idle reclaim session=%s err=%v", id, err)
 				continue
 			}
+			p.recordReclaimOutcome(id, before, res, now)
 			if res.ReclaimStatus == "done" {
 				log.Printf("memory-patrol: idle reclaim session=%s reclaimed=%d swapDelta=%d", id, res.Reclaimed, res.SwapDelta)
 			}
@@ -318,6 +330,57 @@ func sessionIdleDuration(state sessionbackend.SessionState, now time.Time) time.
 		return 0
 	}
 	return now.Sub(last)
+}
+
+func currentByID(samples []memrelief.Sample, id string) int64 {
+	for _, s := range samples {
+		if s.Name == id {
+			return s.Current
+		}
+	}
+	return 0
+}
+
+// reclaimBackedOff prevents thrashing when a session's working set keeps bouncing back
+// right after reclaim: if RSS rebounded to >=95% of the previous pre-reclaim level,
+// extend cooldown exponentially up to memoryPatrolMaxBackoff.
+func (p *memoryPatrol) reclaimBackedOff(id string, current int64, now time.Time) bool {
+	if len(p.reclaimBackoff) == 0 {
+		return false
+	}
+	entry, ok := p.reclaimBackoff[id]
+	if !ok || entry.cooldown <= memrelief.IdleReclaimCooldown {
+		return false
+	}
+	// If RSS dropped significantly since last attempt, clear the backoff so further cold pages can be reclaimed.
+	if entry.lastBefore > 0 && current < entry.lastBefore*90/100 {
+		delete(p.reclaimBackoff, id)
+		return false
+	}
+	return now.Sub(entry.lastAt) < entry.cooldown
+}
+
+func (p *memoryPatrol) recordReclaimOutcome(id string, before int64, res memrelief.State, now time.Time) {
+	if p.reclaimBackoff == nil {
+		p.reclaimBackoff = make(map[string]reclaimBackoffEntry)
+	}
+	prev := p.reclaimBackoff[id]
+	nextCooldown := memrelief.IdleReclaimCooldown
+	if res.ReclaimStatus != "done" || (prev.lastBefore > 0 && before >= prev.lastBefore*95/100) {
+		if prev.cooldown <= memrelief.IdleReclaimCooldown {
+			nextCooldown = 15 * time.Minute
+		} else {
+			nextCooldown = prev.cooldown * 2
+		}
+		if nextCooldown > memoryPatrolMaxBackoff {
+			nextCooldown = memoryPatrolMaxBackoff
+		}
+	}
+	p.reclaimBackoff[id] = reclaimBackoffEntry{
+		lastBefore: before,
+		lastAt:     now,
+		cooldown:   nextCooldown,
+	}
 }
 
 func probeHostMemory() memthrottle.Host {

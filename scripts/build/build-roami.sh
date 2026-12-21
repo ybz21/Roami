@@ -42,7 +42,7 @@ case "$CHANNEL" in release|development) ;; *) echo "Unknown build channel: $CHAN
 CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" \
   go build -ldflags "-X main.version=${VER} -X main.buildChannel=${CHANNEL}" -o "$ROOT/$OUT" ./cmd/roami
 CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" \
-  go build -o "$ROOT/$TERM_OUT" ./cmd/roami-term
+  go build -ldflags "-X main.version=${VER}" -o "$ROOT/$TERM_OUT" ./cmd/roami-term
 
 echo "built $OUT ($(du -h "$OUT" | cut -f1))"
 echo "built $TERM_OUT ($(du -h "$TERM_OUT" | cut -f1))"

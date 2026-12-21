@@ -6,7 +6,7 @@ import (
 )
 
 const (
-	DefaultNodeOldSpaceSizeFlag = "--max-old-space-size=1024"
+	DefaultNodeOldSpaceSizeFlag = "--max-old-space-size=768"
 	DefaultNodeOptions          = DefaultNodeOldSpaceSizeFlag
 	DefaultMallocArenaMax       = "2"
 	DefaultGoGC                 = "50"

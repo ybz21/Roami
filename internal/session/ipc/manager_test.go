@@ -424,6 +424,51 @@ func TestManagerDrainingHostWaitsForPendingOperationThenSelfRetires(t *testing.T
 	}
 }
 
+func TestUpgradeHostIfBinaryChanged(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("linux-only /proc/<pid>/exe binary check")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	root := t.TempDir()
+	binA := buildManagerHost(t, ctx)
+
+	// Start initial host from binA.
+	mgrA := NewManager(root, binA, "")
+	defer mgrA.Close()
+	cliA, ptrA, err := mgrA.ConnectActive(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { stopFixtureHost(cliA.desc.PID) })
+
+	// Same binary path -> no upgrade.
+	if _, upgraded, err := mgrA.UpgradeHostIfBinaryChanged(ctx); err != nil || upgraded {
+		t.Fatalf("expected no upgrade when binary unchanged, got upgraded=%v err=%v", upgraded, err)
+	}
+
+	// Copy binary to a distinct release path (simulating a new release directory) -> upgrades smoothly.
+	binB := filepath.Join(t.TempDir(), "roami-term")
+	raw, err := os.ReadFile(binA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(binB, raw, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mgrB := NewManager(root, binB, "")
+	defer mgrB.Close()
+	up, upgraded, err := mgrB.UpgradeHostIfBinaryChanged(ctx)
+	if err != nil {
+		t.Fatalf("UpgradeHostIfBinaryChanged failed: %v", err)
+	}
+	t.Cleanup(func() { stopFixtureHost(up.PID) })
+	if !upgraded || up.PreviousHost != ptrA.CurrentHost || up.CurrentHost == ptrA.CurrentHost {
+		t.Fatalf("unexpected upgrade result: upgraded=%v res=%+v prev=%s", upgraded, up, ptrA.CurrentHost)
+	}
+}
+
 var (
 	managerHostOnce sync.Once
 	managerHostBin  string

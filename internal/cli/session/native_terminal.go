@@ -25,6 +25,12 @@ func ConnectNativeTerminal(roamiBin, instanceRoot string) (sessionbackend.Sessio
 	if _, ptr, err := mgr.ConnectActive(ctx); err != nil {
 		log.Printf("原生终端宿主未就绪: %v", err)
 	} else {
+		if up, upgraded, upErr := mgr.UpgradeHostIfBinaryChanged(ctx); upErr != nil {
+			log.Printf("原生终端宿主自动切换新版失败（继续沿用当前宿主）: %v", upErr)
+		} else if upgraded {
+			log.Printf("原生终端宿主已平滑切换至新版（old=%s new=%s pid=%d）", up.PreviousHost, up.CurrentHost, up.PID)
+			ptr.CurrentHost = up.CurrentHost
+		}
 		log.Printf("原生终端已启用（roami-term=%s）", termBin)
 		if ptr.CurrentHost != "" {
 			liveHosts = map[string]bool{ptr.CurrentHost: true}
