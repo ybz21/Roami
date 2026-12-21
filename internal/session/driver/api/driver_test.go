@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -168,5 +169,89 @@ func TestAPIDriverHoldAndReconcileLifecycle(t *testing.T) {
 	reused, err := d.Reconcile(context.Background(), spec2.Key, proof)
 	if err != nil || !reused.Reused {
 		t.Fatalf("idempotent Reconcile failed: %+v %v", reused, err)
+	}
+}
+
+func TestRuntimeClientCreateSessionRetriesWithoutEnvOnLegacy422(t *testing.T) {
+	home, data := t.TempDir(), t.TempDir()
+	paths, err := storage.ResolvePaths(home, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := paths.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	client := NewRuntimeClient(home, data)
+	bridge, err := client.driver.ResolveRuntime()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(bridge.Paths.Socket), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("unix", bridge.Paths.Socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	var attempts []map[string]any
+	alwaysFail := false
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		attempts = append(attempts, body)
+		if alwaysFail {
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"code": "INVALID_REQUEST", "message": "body.task: too long"}})
+			return
+		}
+		if _, hasEnv := body["env"]; hasEnv {
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"code": "INVALID_REQUEST"}})
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": map[string]any{"nativeSessionId": "ns-legacy-1", "taskId": "task-legacy-1"},
+		})
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	defer srv.Close()
+
+	created, err := client.CreateSession(context.Background(), CreateSessionInput{
+		RequestKey: "lifecycle:legacy-env-test",
+		Title:      "codes",
+		Directory:  "/tmp/work",
+		Env:        map[string]string{"ROAMI_SESSION": "2026-1220-1905-zpow"},
+	})
+	if err != nil {
+		t.Fatalf("CreateSession failed on legacy 422 fallback: %v", err)
+	}
+	if created.AgentUUID != "ns-legacy-1" || created.TaskID != "task-legacy-1" {
+		t.Fatalf("unexpected created session: %+v", created)
+	}
+	if len(attempts) != 2 {
+		t.Fatalf("expected 2 attempts (with env, then without env), got %d", len(attempts))
+	}
+	if _, hasEnv := attempts[0]["env"]; !hasEnv {
+		t.Fatalf("first attempt should include env: %+v", attempts[0])
+	}
+	if _, hasEnv := attempts[1]["env"]; hasEnv {
+		t.Fatalf("retry attempt must omit env: %+v", attempts[1])
+	}
+
+	alwaysFail = true
+	_, err = client.CreateSession(context.Background(), CreateSessionInput{
+		RequestKey: "lifecycle:real-422-test",
+		Title:      "codes",
+		Env:        map[string]string{"ROAMI_SESSION": "2026-1220-1905-zpow"},
+	})
+	var apiErr *RuntimeAPIError
+	if !errors.As(err, &apiErr) || apiErr.Code != "INVALID_REQUEST" || !strings.Contains(apiErr.Message, "body.task") {
+		t.Fatalf("expected structured 422 error when non-env validation fails, got %v", err)
 	}
 }

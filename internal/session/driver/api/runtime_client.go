@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -189,7 +190,17 @@ func (c *RuntimeClient) CreateSession(ctx context.Context, in CreateSessionInput
 		} `json:"data"`
 	}
 	if err := c.do(ctx, http.MethodPost, "/v1/native-sessions", payload, &created); err != nil {
-		return CreatedRuntimeSession{}, err
+		// Older agent-runtime builds reject unknown "env" with 422 INVALID_REQUEST (extra="forbid").
+		var apiErr *RuntimeAPIError
+		if len(in.Env) > 0 && errors.As(err, &apiErr) && apiErr.Status == http.StatusUnprocessableEntity && apiErr.Code == "INVALID_REQUEST" {
+			log.Printf("agent-runtime rejected env on /v1/native-sessions (%v); retrying without env — upgrade agent-runtime", apiErr)
+			delete(payload, "env")
+			if retryErr := c.do(ctx, http.MethodPost, "/v1/native-sessions", payload, &created); retryErr != nil {
+				return CreatedRuntimeSession{}, retryErr
+			}
+		} else {
+			return CreatedRuntimeSession{}, err
+		}
 	}
 	agentUUID := strings.TrimSpace(created.Data.NativeSessionID)
 	if agentUUID == "" {

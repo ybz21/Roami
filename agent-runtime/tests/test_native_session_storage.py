@@ -771,6 +771,9 @@ async def test_native_session_forwards_host_env_without_reserved_override(store,
                 headers={"X-Roami-Owner": "alice"},
             )
             assert rejected.status_code == 422
+            rejected_err = rejected.json()["error"]
+            assert rejected_err["code"] == "INVALID_REQUEST"
+            assert "projectId" in rejected_err.get("message", "")
 
         tools = Tools()
         register_shell(
