@@ -183,6 +183,7 @@ func runCLITerminal(path string, observeUntil time.Time, command string) (CLIOut
 		output.release()
 		_ = writeCLIOutcome(path, CLIOutcome{State: "alive"})
 		handedOff.Store(true)
+		releaseRelayMemory()
 		if exit.at.IsZero() {
 			select {
 			case exit = <-exited:

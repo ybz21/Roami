@@ -3,11 +3,14 @@ package sessionhost
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/ybz21/Roami/internal/session/backend"
 )
@@ -206,9 +209,9 @@ func TestEmulatorColonSGRColorsSurviveSnapshot(t *testing.T) {
 		}
 		row := vt.cur.grid[0]
 		want := []vtCell{
-			{ch: 'A', width: 1, bold: true, gray: true, fg: "38;5;244", bg: "48;2;11;12;13"},
-			{ch: 'B', width: 1, bold: true, fg: "38;2;20;30;40", bg: "48;5;125"},
-			{ch: 'C', width: 1, bold: true, fg: "38;2;20;30;40", bg: "48;5;125"},
+			{ch: 'A', width: 1, flags: vtFlagBold | vtFlagGray, fg: make256Color(244), bg: makeRGBColor(11, 12, 13)},
+			{ch: 'B', width: 1, flags: vtFlagBold, fg: makeRGBColor(20, 30, 40), bg: make256Color(125)},
+			{ch: 'C', width: 1, flags: vtFlagBold, fg: makeRGBColor(20, 30, 40), bg: make256Color(125)},
 			{ch: 'D', width: 1},
 		}
 		for i, cell := range want {
@@ -557,8 +560,8 @@ func TestEmulatorResizeWindowFollowsCursorAndPreservesStyledRows(t *testing.T) {
 		em.Feed([]byte("\x1b[3;1H\x1b[41m      \x1b[0m\x1b[1;1H"))
 		em.Resize(6, 5)
 		for x := 0; x < 6; x++ {
-			if got := em.normal.grid[2][x].bg; got != "41" {
-				t.Fatalf("row 2 col %d bg = %q, want 41", x, got)
+			if got := em.normal.grid[2][x].bg; got != makeANSIColor(41) {
+				t.Fatalf("row 2 col %d bg = %#x, want ANSI 41 (%#x)", x, got, makeANSIColor(41))
 			}
 		}
 		if !strings.Contains(string(em.SnapshotANSI()), "41m") {
@@ -723,5 +726,179 @@ func TestHostRejectsAdHocCreateAfterPointerSwitch(t *testing.T) {
 
 	if _, err := h.Create(ctx, sessionbackend.CreateSpec{Exe: "/bin/sh", Args: []string{"-c", "sleep 5"}}); !errors.Is(err, sessionbackend.ErrStaleGeneration) {
 		t.Fatalf("demoted host accepted ad-hoc Create: err=%v, want ErrStaleGeneration", err)
+	}
+}
+
+func TestVTCellLayoutAndScrollbackRing(t *testing.T) {
+	if DefaultScrollback != 2000 {
+		t.Fatalf("DefaultScrollback = %d, want 2000", DefaultScrollback)
+	}
+	if got := unsafe.Sizeof(vtCell{}); got != 16 {
+		t.Fatalf("sizeof(vtCell) = %d, want 16", got)
+	}
+	typ := reflect.TypeOf(vtCell{})
+	for i := 0; i < typ.NumField(); i++ {
+		kind := typ.Field(i).Type.Kind()
+		if kind == reflect.Pointer || kind == reflect.String || kind == reflect.Slice || kind == reflect.Interface || kind == reflect.Map {
+			t.Fatalf("vtCell field %s has pointer-containing kind %s", typ.Field(i).Name, kind)
+		}
+	}
+
+	// Verify scrollback ring bounds capacity and preserves chronological order across wraparound.
+	em := NewEmulator(20, 2, 5)
+	for i := 0; i < 20; i++ {
+		em.Feed([]byte(fmt.Sprintf("line-%02d\r\n", i)))
+	}
+	if got := em.ScrollbackLen(); got != 5 {
+		t.Fatalf("ScrollbackLen = %d, want 5", got)
+	}
+	if cap(em.normal.scrollback.rows) > 5 {
+		t.Fatalf("scrollback backing cap = %d, want <= 5", cap(em.normal.scrollback.rows))
+	}
+	txt := em.CaptureText(20, true)
+	if strings.Contains(txt, "line-00") || !strings.Contains(txt, "line-14") || !strings.Contains(txt, "line-19") {
+		t.Fatalf("unexpected wrapped scrollback text:\n%s", txt)
+	}
+
+	// Snapshot round-trip preserves scrolled ring lines and TrueColor SGR.
+	em.Feed([]byte("\x1b[38;2;12;34;56;48;2;78;90;123mRGB\x1b[0m"))
+	snap := em.SnapshotANSI()
+	replayed := NewEmulator(20, 2, 5)
+	replayed.Feed(snap)
+	if !strings.Contains(string(snap), "38;2;12;34;56;48;2;78;90;123mRGB") {
+		t.Fatalf("snapshot missing RGB SGR: %q", snap)
+	}
+	if !strings.Contains(replayed.CaptureText(20, true), "RGB") {
+		t.Fatalf("replayed snapshot missing RGB text")
+	}
+}
+
+func TestReplayRingClearsEvictedSlotsAndIdleShrinksBuffers(t *testing.T) {
+	var ring replayRing
+	for i := uint64(1); i <= 40; i++ {
+		ring.append(i, make([]byte, 1024), 4096)
+	}
+	if ring.bytes > 4096 {
+		t.Fatalf("replayRing bytes = %d, want <= 4096", ring.bytes)
+	}
+	if ring.len() != 4 {
+		t.Fatalf("replayRing len = %d, want 4", ring.len())
+	}
+	if ring.at(0).seq != 37 || ring.at(3).seq != 40 {
+		t.Fatalf("replayRing seq range = [%d..%d], want [37..40]", ring.at(0).seq, ring.at(3).seq)
+	}
+	// Every unused slot in the ring backing slice must be cleared (data == nil).
+	used := make(map[int]bool, ring.count)
+	for i := 0; i < ring.count; i++ {
+		used[(ring.head+i)%len(ring.chunks)] = true
+	}
+	for i, c := range ring.chunks {
+		if !used[i] && c.data != nil {
+			t.Fatalf("evicted replay slot %d still retains data pointer", i)
+		}
+	}
+
+	// Idle buffer shrinking on detached pane after 10 minutes.
+	base := time.Now().Add(-20 * time.Minute)
+	pane := &managedPane{
+		id:             "pane-idle",
+		paneGen:        1,
+		vt:             NewEmulator(40, 4, DefaultScrollback),
+		maxReplay:      defaultReplayBytes,
+		subs:           make(map[*paneSub]struct{}),
+		lastInputAt:    base,
+		lastOutputAt:   base,
+		lastDetachedAt: base,
+	}
+	for i := 0; i < 900; i++ {
+		chunk := []byte(fmt.Sprintf("line-%04d %s\r\n", i, strings.Repeat("x", 200)))
+		pane.handleOutput(chunk)
+	}
+	// Rewind timestamps to simulate 11 minutes of inactivity.
+	pane.mu.Lock()
+	pane.lastOutputAt = time.Now().Add(-11 * time.Minute)
+	pane.lastInputAt = pane.lastOutputAt
+	pane.lastDetachedAt = pane.lastOutputAt
+	pane.mu.Unlock()
+
+	// Attached viewer prevents shrinking.
+	viewer := pane.attach(sessionbackend.AttachOpts{ClientID: "viewer-1"})
+	if pane.shrinkIdleBuffers(time.Now(), idleShrinkAfter, idleReplayBytes, idleScrollbackLines) {
+		t.Fatal("shrinkIdleBuffers shrunk a pane with an active viewer")
+	}
+	_ = viewer.Close()
+
+	// Just detached (< 10m ago) must not shrink yet.
+	if pane.shrinkIdleBuffers(time.Now(), idleShrinkAfter, idleReplayBytes, idleScrollbackLines) {
+		t.Fatal("shrinkIdleBuffers shrunk immediately after detach")
+	}
+
+	// 10+ minutes after detach with no activity: shrinks replay to <= 64 KiB and scrollback to <= 500 lines.
+	if !pane.shrinkIdleBuffers(time.Now().Add(idleShrinkAfter+time.Second), idleShrinkAfter, idleReplayBytes, idleScrollbackLines) {
+		t.Fatal("expected shrinkIdleBuffers to shrink idle detached pane")
+	}
+	pane.mu.Lock()
+	gotReplayBytes := pane.replay.bytes
+	gotScrollback := pane.vt.ScrollbackLen()
+	pane.mu.Unlock()
+	if gotReplayBytes > idleReplayBytes {
+		t.Fatalf("after idle shrink, replay bytes = %d, want <= %d", gotReplayBytes, idleReplayBytes)
+	}
+	if gotScrollback > idleScrollbackLines {
+		t.Fatalf("after idle shrink, scrollback lines = %d, want <= %d", gotScrollback, idleScrollbackLines)
+	}
+	// Repeat sweep is a no-op until new output arrives.
+	if pane.shrinkIdleBuffers(time.Now().Add(2*idleShrinkAfter), idleShrinkAfter, idleReplayBytes, idleScrollbackLines) {
+		t.Fatal("expected second shrinkIdleBuffers sweep to be a no-op")
+	}
+}
+
+func TestRetireIfIdleHandlesAlreadyRetiringAndRetiredDrainingHosts(t *testing.T) {
+	coord, err := OpenCoordDB(filepath.Join(t.TempDir(), "session-host.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer coord.Close()
+
+	hOld := NewHost(Config{HostID: "h-old", LogsDir: t.TempDir(), Coord: coord})
+	if err := coord.RegisterHost(HostRecord{HostID: "h-old", State: HostStateReady}); err != nil {
+		t.Fatal(err)
+	}
+	if err := coord.RegisterHost(HostRecord{HostID: "h-new", State: HostStateReady}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := coord.SwitchHost("h-old", "", 0, 2); err != nil {
+		t.Fatal(err)
+	}
+
+	// Active host must not retire.
+	if retiring, err := hOld.RetireIfIdle(); err != nil || retiring {
+		t.Fatalf("active host RetireIfIdle = (%v, %v), want (false, nil)", retiring, err)
+	}
+
+	// Switch pointer to h-new -> h-old becomes draining.
+	if _, err := coord.SwitchHost("h-new", "h-old", 1, 2); err != nil {
+		t.Fatal(err)
+	}
+	// First RetireIfIdle marks retiring and returns true.
+	if retiring, err := hOld.RetireIfIdle(); err != nil || !retiring {
+		t.Fatalf("draining host first RetireIfIdle = (%v, %v), want (true, nil)", retiring, err)
+	}
+	// Subsequent RetireIfIdle (e.g. main loop polling after IPC retire-idle) must still return true.
+	if retiring, err := hOld.RetireIfIdle(); err != nil || !retiring {
+		t.Fatalf("already-retiring host RetireIfIdle = (%v, %v), want (true, nil)", retiring, err)
+	}
+
+	// Even if a fresh Host object observes state=retiring or state=retired in coord DB, it must retire cleanly.
+	hMirror := NewHost(Config{HostID: "h-old", LogsDir: t.TempDir(), Coord: coord})
+	if retiring, err := hMirror.RetireIfIdle(); err != nil || !retiring {
+		t.Fatalf("DB-retiring host RetireIfIdle = (%v, %v), want (true, nil)", retiring, err)
+	}
+	if err := coord.MarkRetired("h-old"); err != nil {
+		t.Fatal(err)
+	}
+	hRetired := NewHost(Config{HostID: "h-old", LogsDir: t.TempDir(), Coord: coord})
+	if retiring, err := hRetired.RetireIfIdle(); err != nil || !retiring {
+		t.Fatalf("DB-retired idle host RetireIfIdle = (%v, %v), want (true, nil)", retiring, err)
 	}
 }

@@ -8,7 +8,7 @@ import (
 func TestClaudeOneShot(t *testing.T) {
 	ac := AgentConfig{ClaudeBin: "claude", Kind: "claude", Permission: "dangerously-skip-permissions", Workdir: "/work"}
 	got := ac.Command("do the thing")
-	want := "cd '/work' && claude -p --dangerously-skip-permissions --output-format text <<'TTMUX_TASK_EOF'\ndo the thing\nTTMUX_TASK_EOF"
+	want := "cd '/work' && " + RuntimeMemoryEnvShellPrefix("claude") + "claude -p --dangerously-skip-permissions --output-format text <<'TTMUX_TASK_EOF'\ndo the thing\nTTMUX_TASK_EOF"
 	if got != want {
 		t.Fatalf("claude one-shot mismatch:\n got=%q\nwant=%q", got, want)
 	}
@@ -17,7 +17,7 @@ func TestClaudeOneShot(t *testing.T) {
 func TestClaudeInteractiveWithModelAndPerm(t *testing.T) {
 	ac := AgentConfig{ClaudeBin: "claude", Kind: "claude", Interactive: true, Permission: "auto", Model: "opus", Workdir: "/w"}
 	got := ac.Command("hi")
-	want := "cd '/w' && claude --model opus --permission-mode auto 'hi'"
+	want := "cd '/w' && " + RuntimeMemoryEnvShellPrefix("claude") + "claude --model opus --permission-mode auto 'hi'"
 	if got != want {
 		t.Fatalf("claude interactive mismatch:\n got=%q\nwant=%q", got, want)
 	}

@@ -164,6 +164,9 @@ func (c AgentConfig) prefixStrict(interactive bool) (string, error) {
 		}
 	}
 	b := "cd " + shellQuote(c.Workdir) + " && "
+	if a != nil {
+		b += RuntimeMemoryEnvShellPrefix(a.Kind())
+	}
 	if interactive {
 		env, err := c.interactiveEnvVars()
 		if err != nil {

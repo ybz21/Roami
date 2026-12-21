@@ -30,7 +30,7 @@ func TestAntigravityPromptsUseVendorFlags(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("PATH", t.TempDir())
 	config := AgentConfig{Kind: "antigravity", Workdir: "/tmp", Interactive: true, Model: "example-model", Permission: "auto", SessionUUID: "a1b2c3d4-1234-5678-9abc-0123456789ab"}
-	launch := "cd '/tmp' && agy --model example-model --mode accept-edits"
+	launch := "cd '/tmp' && " + RuntimeMemoryEnvShellPrefix("antigravity") + "agy --model example-model --mode accept-edits"
 	if got := config.InteractiveFromPromptFile("/tmp/agent prompt"); got != launch+` --prompt-interactive "$(cat '/tmp/agent prompt')"` {
 		t.Fatalf("interactive launch: %s", got)
 	}

@@ -173,7 +173,13 @@ func runAntigravityTerminal(ctx context.Context, path string, observeUntil time.
 	log := openAntigravityConversationLog(ctx, path, binary, args)
 	started := false
 	defer func() { log.close(started) }()
-	term, err := terminal.NewBackend().Start(ctx, terminal.LaunchSpec{Exe: binary, Args: log.args(args), Cols: cols, Rows: rows})
+	term, err := terminal.NewBackend().Start(ctx, terminal.LaunchSpec{
+		Exe:  binary,
+		Args: log.args(args),
+		Env:  agent.RuntimeMemoryEnvOverrides("antigravity", nil),
+		Cols: cols,
+		Rows: rows,
+	})
 	if err != nil {
 		if proof && antigravityChildrenStopped() {
 			return StartFailed
@@ -215,16 +221,52 @@ func runAntigravityTerminal(ctx context.Context, path string, observeUntil time.
 	readCtx, cancelRead := context.WithCancel(ctx)
 	defer cancelRead()
 	output := make(chan []byte)
+	outputDone := make(chan struct{})
+	directOutput := make(chan struct{})
+	directWriteErr := make(chan error, 1)
 	go func() {
-		defer close(output)
+		defer close(outputDone)
 		buf := make([]byte, 32*1024)
+		direct := false
+		writeDirect := func(data []byte) bool {
+			if _, werr := os.Stdout.Write(data); werr != nil {
+				select {
+				case directWriteErr <- werr:
+				default:
+				}
+				return false
+			}
+			return true
+		}
 		for {
 			n, err := term.Read(buf)
 			if n > 0 {
-				select {
-				case output <- append([]byte(nil), buf[:n]...):
-				case <-readCtx.Done():
-					return
+				if direct {
+					if !writeDirect(buf[:n]) {
+						return
+					}
+				} else {
+					select {
+					case <-directOutput:
+						direct = true
+						if !writeDirect(buf[:n]) {
+							return
+						}
+						buf = make([]byte, 4*1024)
+					default:
+						chunk := append([]byte(nil), buf[:n]...)
+						select {
+						case output <- chunk:
+						case <-directOutput:
+							direct = true
+							if !writeDirect(chunk) {
+								return
+							}
+							buf = make([]byte, 4*1024)
+						case <-readCtx.Done():
+							return
+						}
+					}
 				}
 			}
 			if err != nil {
@@ -259,6 +301,7 @@ func runAntigravityTerminal(ctx context.Context, path string, observeUntil time.
 		}
 	}
 	defer closeAuthorizationInput()
+	directClosed := false
 	finishObservation := func(outcome Outcome) error {
 		if err := writeOutcome(path, outcome); err != nil {
 			return err
@@ -268,11 +311,22 @@ func runAntigravityTerminal(ctx context.Context, path string, observeUntil time.
 			disarmAntigravityStopProof()
 			proof = false
 		}
+		timer.Stop()
+		quiet.Stop()
 		vt, deadline, tick = nil, nil, nil
+		screen = antigravityScreen{}
+		output = nil
+		if !directClosed {
+			close(directOutput)
+			directClosed = true
+		}
 		handedOff.Store(true)
+		// Drop startup VT/buffer allocations and return freed pages to the OS while
+		// keeping the nested PTY, --log-file observer, and escape relay intact.
+		releaseRelayMemory()
 		return nil
 	}
-	for output != nil || observed != nil {
+	for outputDone != nil || observed != nil {
 		select {
 		case <-ctx.Done():
 			if vt == nil {
@@ -290,11 +344,17 @@ func runAntigravityTerminal(ctx context.Context, path string, observeUntil time.
 			outcome := stopAntigravityTerminal(term, StartFailed, proof)
 			writeTerminalOutput("\r\n")
 			return outcome
+		case <-directWriteErr:
+			return stopAntigravityTerminal(term, Unknown, proof)
 		case exit = <-observed:
 			observed = nil
 			// A descendant holding the PTY must not delay the shell's exit receipt.
 			drain = time.After(250 * time.Millisecond)
 		case <-drain:
+			outputDone = nil
+			output = nil
+		case <-outputDone:
+			outputDone = nil
 			output = nil
 		case next := <-resized:
 			if vt != nil {

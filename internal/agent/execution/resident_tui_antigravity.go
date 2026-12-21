@@ -155,6 +155,11 @@ func buildAntigravityCommand(ac spawn.AgentConfig, conversation, promptFile stri
 		return raw
 	}
 	middle := strings.TrimSuffix(strings.TrimPrefix(raw, cdPrefix), promptSuffix)
+	envPrefix := spawn.RuntimeMemoryEnvShellPrefix("antigravity")
+	hasEnvPrefix := envPrefix != "" && strings.HasPrefix(middle, envPrefix)
+	if hasEnvPrefix {
+		middle = strings.TrimPrefix(middle, envPrefix)
+	}
 	before, after, found := strings.Cut(middle, " --prompt-interactive")
 	if !found {
 		return raw
@@ -170,10 +175,17 @@ func buildAntigravityCommand(ac spawn.AgentConfig, conversation, promptFile stri
 		firstShellTokenBase(before) == "agy" {
 		if outcomePath, ok := prepareAntigravityOutcomePath(meta.LockDir); ok {
 			deadline := strconv.FormatInt(time.Now().Add(agentstartup.StartupWait).UnixMilli(), 10)
-			return cdPrefix + "if [ -t 0 ]; then exec " + quote(meta.Executable) + " " +
+			exportPrefix := ""
+			if hasEnvPrefix {
+				exportPrefix = spawn.RuntimeMemoryEnvExport("antigravity")
+			}
+			return cdPrefix + exportPrefix + "if [ -t 0 ]; then exec " + quote(meta.Executable) + " " +
 				agentstartup.CommandName + " " + quote(outcomePath) + " " + deadline + " " + invocation +
 				"; else exec " + invocation + "; fi"
 		}
+	}
+	if hasEnvPrefix {
+		return cdPrefix + envPrefix + invocation
 	}
 	return cdPrefix + invocation
 }

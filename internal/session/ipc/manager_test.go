@@ -462,5 +462,25 @@ func buildManagerHost(t *testing.T, ctx context.Context) string {
 }
 
 func stopFixtureHost(pid int) {
+	if pid <= 0 {
+		return
+	}
 	_ = syscall.Kill(pid, syscall.SIGTERM)
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		if err := syscall.Kill(pid, 0); err != nil {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	// Second SIGTERM triggers immediate host.Shutdown even if panes are still active.
+	_ = syscall.Kill(pid, syscall.SIGTERM)
+	deadline = time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		if err := syscall.Kill(pid, 0); err != nil {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	_ = syscall.Kill(pid, syscall.SIGKILL)
 }

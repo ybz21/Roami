@@ -3,14 +3,33 @@ package sessionhost
 import (
 	"bytes"
 	"fmt"
+	"strconv"
 	"strings"
 )
 
+type vtStyle struct {
+	flags vtCellFlags
+	fg    vtColor
+	bg    vtColor
+}
+
+func cellStyleOf(c vtCell) vtStyle {
+	return vtStyle{
+		flags: c.flags & vtStyleFlagMask,
+		fg:    c.fg,
+		bg:    c.bg,
+	}
+}
+
 // CaptureText returns trimmed plain text lines from the current screen (and optional scrollback).
 func (e *Emulator) CaptureText(lines int, includeHistory bool) string {
-	var all [][]vtCell
-	if includeHistory && !e.altOn && len(e.normal.scrollback) > 0 {
-		all = append(all, e.normal.scrollback...)
+	sbLen := 0
+	if includeHistory && !e.altOn {
+		sbLen = e.normal.scrollback.len()
+	}
+	all := make([][]vtCell, 0, sbLen+len(e.cur.grid))
+	for i := 0; i < sbLen; i++ {
+		all = append(all, e.normal.scrollback.at(i).cells)
 	}
 	all = append(all, e.cur.grid...)
 	out := make([]string, 0, len(all))
@@ -29,9 +48,13 @@ func (e *Emulator) CaptureText(lines int, includeHistory bool) string {
 
 // CaptureStyledText returns the visible screen (and optional scrollback) with ANSI SGR styles preserved.
 func (e *Emulator) CaptureStyledText(lines int, includeHistory bool) string {
-	var all [][]vtCell
-	if includeHistory && !e.altOn && len(e.normal.scrollback) > 0 {
-		all = append(all, e.normal.scrollback...)
+	sbLen := 0
+	if includeHistory && !e.altOn {
+		sbLen = e.normal.scrollback.len()
+	}
+	all := make([][]vtCell, 0, sbLen+len(e.cur.grid))
+	for i := 0; i < sbLen; i++ {
+		all = append(all, e.normal.scrollback.at(i).cells)
 	}
 	all = append(all, e.cur.grid...)
 	for len(all) > 0 && rowPlainText(all[len(all)-1]) == "" {
@@ -58,7 +81,7 @@ func (e *Emulator) RenderRowFixed(rowIdx int) string {
 	}
 	row := e.cur.grid[rowIdx]
 	var b bytes.Buffer
-	var lastStyle string
+	var lastStyle vtStyle
 	written := 0
 	for x := 0; x < len(row); x++ {
 		c := row[x]
@@ -72,15 +95,9 @@ func (e *Emulator) RenderRowFixed(rowIdx int) string {
 		if written+w > e.cur.cols {
 			break
 		}
-		style := cellStyle(c)
+		style := cellStyleOf(c)
 		if style != lastStyle {
-			if style == "" {
-				b.WriteString("\x1b[0m")
-			} else {
-				b.WriteString("\x1b[0;")
-				b.WriteString(style)
-				b.WriteByte('m')
-			}
+			writeStyleANSI(&b, style)
 			lastStyle = style
 		}
 		if c.ch == 0 {
@@ -90,7 +107,7 @@ func (e *Emulator) RenderRowFixed(rowIdx int) string {
 		}
 		written += w
 	}
-	if lastStyle != "" {
+	if lastStyle != (vtStyle{}) {
 		b.WriteString("\x1b[0m")
 	}
 	for written < e.cur.cols {
@@ -111,8 +128,8 @@ func (e *Emulator) SnapshotANSI() []byte {
 		writeGridANSI(&b, e.alt.grid)
 	} else {
 		b.WriteString("\x1b[?1049l\x1b[?7l\x1b[3J\x1b[2J\x1b[H")
-		for _, row := range e.normal.scrollback {
-			writeRowANSI(&b, row)
+		for i := 0; i < e.normal.scrollback.len(); i++ {
+			writeRowANSI(&b, e.normal.scrollback.at(i).cells)
 			b.WriteString("\r\n")
 		}
 		writeGridANSI(&b, e.normal.grid)
@@ -152,10 +169,8 @@ func (e *Emulator) SnapshotANSI() []byte {
 		}
 		c := row[col]
 		fmt.Fprintf(&b, "\x1b[%d;%dH", e.cur.cy+1, col+1)
-		if style := cellStyle(c); style != "" {
-			b.WriteString("\x1b[0;")
-			b.WriteString(style)
-			b.WriteByte('m')
+		if style := cellStyleOf(c); style != (vtStyle{}) {
+			writeStyleANSI(&b, style)
 		}
 		if c.ch == 0 {
 			b.WriteByte(' ')
@@ -166,10 +181,8 @@ func (e *Emulator) SnapshotANSI() []byte {
 	} else {
 		fmt.Fprintf(&b, "\x1b[%d;%dH", e.cur.cy+1, e.cur.cx+1)
 	}
-	if activeStyle := cellStyle(vtCell{bold: e.bold, dim: e.dim, inv: e.inv, fg: e.fg, bg: e.bg}); activeStyle != "" {
-		b.WriteString("\x1b[0;")
-		b.WriteString(activeStyle)
-		b.WriteByte('m')
+	if activeStyle := (vtStyle{flags: e.penFlags & vtStyleFlagMask, fg: e.fg, bg: e.bg}); activeStyle != (vtStyle{}) {
+		writeStyleANSI(&b, activeStyle)
 	}
 	return b.Bytes()
 }
@@ -188,21 +201,15 @@ func writeRowANSI(b *bytes.Buffer, row []vtCell) {
 	for end >= 0 && isPlainBlank(row[end]) {
 		end--
 	}
-	var lastStyle string
+	var lastStyle vtStyle
 	for x := 0; x <= end; x++ {
 		c := row[x]
 		if c.width == 0 {
 			continue
 		}
-		style := cellStyle(c)
+		style := cellStyleOf(c)
 		if style != lastStyle {
-			if style == "" {
-				b.WriteString("\x1b[0m")
-			} else {
-				b.WriteString("\x1b[0;")
-				b.WriteString(style)
-				b.WriteByte('m')
-			}
+			writeStyleANSI(b, style)
 			lastStyle = style
 		}
 		if c.ch == 0 {
@@ -211,29 +218,61 @@ func writeRowANSI(b *bytes.Buffer, row []vtCell) {
 			b.WriteRune(c.ch)
 		}
 	}
-	if lastStyle != "" {
+	if lastStyle != (vtStyle{}) {
 		b.WriteString("\x1b[0m")
 	}
 }
 
-func cellStyle(c vtCell) string {
-	var parts []string
-	if c.bold {
-		parts = append(parts, "1")
+func writeStyleANSI(b *bytes.Buffer, s vtStyle) {
+	if s == (vtStyle{}) {
+		b.WriteString("\x1b[0m")
+		return
 	}
-	if c.dim {
-		parts = append(parts, "2")
+	b.WriteString("\x1b[0")
+	if s.flags&vtFlagBold != 0 {
+		b.WriteString(";1")
 	}
-	if c.inv {
-		parts = append(parts, "7")
+	if s.flags&vtFlagDim != 0 {
+		b.WriteString(";2")
 	}
-	if c.fg != "" {
-		parts = append(parts, c.fg)
+	if s.flags&vtFlagInv != 0 {
+		b.WriteString(";7")
 	}
-	if c.bg != "" {
-		parts = append(parts, c.bg)
+	if s.fg != vtColorDefault {
+		b.WriteByte(';')
+		writeColorANSI(b, s.fg, false)
 	}
-	return strings.Join(parts, ";")
+	if s.bg != vtColorDefault {
+		b.WriteByte(';')
+		writeColorANSI(b, s.bg, true)
+	}
+	b.WriteByte('m')
+}
+
+func writeColorANSI(b *bytes.Buffer, c vtColor, bg bool) {
+	var numBuf [16]byte
+	switch c & vtColorKindMask {
+	case vtColorANSI:
+		b.Write(strconv.AppendInt(numBuf[:0], int64(c&0xff), 10))
+	case vtColor256:
+		if bg {
+			b.WriteString("48;5;")
+		} else {
+			b.WriteString("38;5;")
+		}
+		b.Write(strconv.AppendInt(numBuf[:0], int64(c&0xff), 10))
+	case vtColorRGB:
+		if bg {
+			b.WriteString("48;2;")
+		} else {
+			b.WriteString("38;2;")
+		}
+		b.Write(strconv.AppendInt(numBuf[:0], int64((c>>16)&0xff), 10))
+		b.WriteByte(';')
+		b.Write(strconv.AppendInt(numBuf[:0], int64((c>>8)&0xff), 10))
+		b.WriteByte(';')
+		b.Write(strconv.AppendInt(numBuf[:0], int64(c&0xff), 10))
+	}
 }
 
 func rowPlainText(row []vtCell) string {

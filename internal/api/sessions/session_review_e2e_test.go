@@ -189,6 +189,19 @@ func TestSessionReviewIsolatedE2E(t *testing.T) {
 	defer cancel()
 	manager := sessionipc.NewManager(rt.DataDir, filepath.Join(fixture, "roami-term"), os.Getenv("ROAMI_CONFIG"))
 	defer manager.Close()
+	t.Cleanup(func() {
+		statusCtx, statusCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer statusCancel()
+		if report, err := manager.HostStatus(statusCtx); err == nil {
+			for _, h := range report.Hosts {
+				if h.PID > 0 {
+					if proc, err := os.FindProcess(h.PID); err == nil {
+						_ = proc.Kill()
+					}
+				}
+			}
+		}
+	})
 	host, err := manager.Router(ctx)
 	if err != nil {
 		t.Fatal(err)

@@ -6,10 +6,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
+	"testing"
 )
+
+const envTestParentDeath = "ROAMI_TERM_PDEATHSIG"
 
 // SpawnDetached launches roami-term in its own session so parent exit never kills PTYs.
 func SpawnDetached(binary string, args ...string) (int, error) {
@@ -79,10 +84,52 @@ func sanitizeSystemdUnitToken(value string) string {
 	return out
 }
 
+type lockedStartReq struct {
+	cmd  *exec.Cmd
+	done chan error
+}
+
+var (
+	lockedStartOnce sync.Once
+	lockedStartCh   chan lockedStartReq
+)
+
+// startOnLockedThread runs cmd.Start on a single OS thread pinned for the
+// lifetime of the process so Linux PR_SET_PDEATHSIG only fires when the test
+// process itself exits, never when a transient Go worker thread terminates.
+func startOnLockedThread(cmd *exec.Cmd) error {
+	lockedStartOnce.Do(func() {
+		lockedStartCh = make(chan lockedStartReq)
+		go func() {
+			runtime.LockOSThread()
+			for req := range lockedStartCh {
+				req.done <- req.cmd.Start()
+			}
+		}()
+	})
+	done := make(chan error, 1)
+	lockedStartCh <- lockedStartReq{cmd: cmd, done: done}
+	return <-done
+}
+
+func shouldBindTestParentDeath() bool {
+	return testing.Testing() || os.Getenv(envTestParentDeath) == "1"
+}
+
 func startDetached(cmd *exec.Cmd) error {
 	cmd.Stdin = nil
 	cmd.Stdout = nil
 	cmd.Stderr = nil
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	attr := &syscall.SysProcAttr{Setsid: true}
+	if shouldBindTestParentDeath() {
+		attr.Pdeathsig = syscall.SIGHUP
+		if cmd.Env == nil {
+			cmd.Env = os.Environ()
+		}
+		cmd.Env = append(cmd.Env, envTestParentDeath+"=1")
+		cmd.SysProcAttr = attr
+		return startOnLockedThread(cmd)
+	}
+	cmd.SysProcAttr = attr
 	return cmd.Start()
 }

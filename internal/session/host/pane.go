@@ -13,13 +13,99 @@ import (
 )
 
 const (
-	defaultReplayBytes = 2 << 20 // 2 MiB bounded output history per pane
-	subChannelSize     = 128
+	defaultReplayBytes  = 2 << 20          // 2 MiB bounded output history per pane
+	idleShrinkAfter     = 10 * time.Minute // shrink buffers after 10m with no viewers & no activity
+	idleReplayBytes     = 64 << 10         // 64 KiB replay cap while idle/detached
+	idleScrollbackLines = 500              // 500 scrollback lines while idle/detached
+	subChannelSize      = 128
 )
 
 type outputChunk struct {
 	seq  uint64
 	data []byte
+}
+
+// replayRing is a bounded circular queue of output chunks that clears evicted slots
+// immediately so evicted byte slices are never pinned in a resliced backing array.
+type replayRing struct {
+	chunks []outputChunk
+	head   int
+	count  int
+	bytes  int
+}
+
+func (r *replayRing) len() int { return r.count }
+
+func (r *replayRing) at(i int) outputChunk {
+	return r.chunks[(r.head+i)%len(r.chunks)]
+}
+
+func (r *replayRing) append(seq uint64, data []byte, maxBytes int) {
+	if r.count == len(r.chunks) {
+		newCap := len(r.chunks) * 2
+		if newCap < 16 {
+			newCap = 16
+		}
+		next := make([]outputChunk, newCap)
+		for i := 0; i < r.count; i++ {
+			next[i] = r.at(i)
+		}
+		r.chunks = next
+		r.head = 0
+	}
+	idx := (r.head + r.count) % len(r.chunks)
+	r.chunks[idx] = outputChunk{seq: seq, data: data}
+	r.count++
+	r.bytes += len(data)
+	r.evict(maxBytes, false)
+}
+
+func (r *replayRing) evict(maxBytes int, keepZero bool) {
+	minKeep := 1
+	if keepZero {
+		minKeep = 0
+	}
+	for r.bytes > maxBytes && r.count > minKeep {
+		r.bytes -= len(r.chunks[r.head].data)
+		r.chunks[r.head] = outputChunk{}
+		r.head = (r.head + 1) % len(r.chunks)
+		r.count--
+	}
+	if r.count == 0 {
+		r.chunks = nil
+		r.head = 0
+		return
+	}
+	if len(r.chunks) >= 256 && r.count*4 < len(r.chunks) {
+		r.compact(len(r.chunks) / 2)
+	}
+}
+
+func (r *replayRing) compact(capHint int) {
+	if r.count == 0 {
+		r.chunks = nil
+		r.head = 0
+		return
+	}
+	if capHint < r.count {
+		capHint = r.count
+	}
+	next := make([]outputChunk, capHint)
+	for i := 0; i < r.count; i++ {
+		next[i] = r.at(i)
+	}
+	r.chunks = next
+	r.head = 0
+}
+
+func (r *replayRing) shrink(maxBytes int) {
+	r.evict(maxBytes, maxBytes <= 0)
+	if r.count == 0 {
+		return
+	}
+	if len(r.chunks) > r.count {
+		r.compact(r.count)
+	}
 }
 
 type paneSub struct {
@@ -54,17 +140,18 @@ type managedPane struct {
 	initialDir string
 	createdAt  time.Time
 
-	mu           sync.Mutex
-	vt           *Emulator
-	seq          uint64
-	replay       []outputChunk
-	replayBytes  int
-	maxReplay    int
-	subs         map[*paneSub]struct{}
-	controller   string
-	controlGen   uint64
-	lastInputAt  time.Time
-	lastOutputAt time.Time
+	mu             sync.Mutex
+	vt             *Emulator
+	seq            uint64
+	replay         replayRing
+	maxReplay      int
+	subs           map[*paneSub]struct{}
+	controller     string
+	controlGen     uint64
+	lastInputAt    time.Time
+	lastOutputAt   time.Time
+	lastDetachedAt time.Time
+	buffersShrunk  bool
 
 	exited        bool
 	outputDrained bool
@@ -84,22 +171,23 @@ type managedPane struct {
 func newManagedPane(sessionID, paneID string, paneGen int64, term terminal.Terminal, processID, initialDir string, outputLog io.WriteCloser, cols, rows uint16, onExit func()) *managedPane {
 	now := time.Now()
 	p := &managedPane{
-		id:           paneID,
-		sessionID:    sessionID,
-		paneGen:      paneGen,
-		term:         term,
-		processID:    processID,
-		initialDir:   initialDir,
-		createdAt:    now,
-		vt:           NewEmulator(cols, rows, DefaultScrollback),
-		maxReplay:    defaultReplayBytes,
-		subs:         make(map[*paneSub]struct{}),
-		lastInputAt:  now,
-		lastOutputAt: now,
-		doneCh:       make(chan struct{}),
-		receipts:     make(map[string]sessionbackend.SubmitReceipt),
-		outputLog:    outputLog,
-		onExit:       onExit,
+		id:             paneID,
+		sessionID:      sessionID,
+		paneGen:        paneGen,
+		term:           term,
+		processID:      processID,
+		initialDir:     initialDir,
+		createdAt:      now,
+		vt:             NewEmulator(cols, rows, DefaultScrollback),
+		maxReplay:      defaultReplayBytes,
+		subs:           make(map[*paneSub]struct{}),
+		lastInputAt:    now,
+		lastOutputAt:   now,
+		lastDetachedAt: now,
+		doneCh:         make(chan struct{}),
+		receipts:       make(map[string]sessionbackend.SubmitReceipt),
+		outputLog:      outputLog,
+		onExit:         onExit,
 	}
 	go p.readLoop()
 	go p.waitLoop()
@@ -193,6 +281,7 @@ func (p *managedPane) handleOutput(chunk []byte) {
 	p.mu.Lock()
 	replies, modeChanged := p.vt.Feed(chunk)
 	p.lastOutputAt = time.Now()
+	p.buffersShrunk = false
 	// Clients can send input as soon as they see this output.
 	if modeChanged {
 		mode := p.vt.Mode()
@@ -231,12 +320,43 @@ func (p *managedPane) handleOutput(chunk []byte) {
 }
 
 func (p *managedPane) appendReplayLocked(seq uint64, data []byte) {
-	p.replay = append(p.replay, outputChunk{seq: seq, data: data})
-	p.replayBytes += len(data)
-	for p.replayBytes > p.maxReplay && len(p.replay) > 1 {
-		p.replayBytes -= len(p.replay[0].data)
-		p.replay = p.replay[1:]
+	maxReplay := p.maxReplay
+	if maxReplay <= 0 {
+		maxReplay = defaultReplayBytes
 	}
+	p.replay.append(seq, data, maxReplay)
+}
+
+func (p *managedPane) attachedViewersLocked() int {
+	attached := 0
+	for sub := range p.subs {
+		if !sub.exitOnly {
+			attached++
+		}
+	}
+	return attached
+}
+
+func (p *managedPane) shrinkIdleBuffers(now time.Time, idleAfter time.Duration, maxReplayBytes, maxScrollback int) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.buffersShrunk || p.attachedViewersLocked() > 0 {
+		return false
+	}
+	idleSince := p.lastOutputAt
+	if p.lastInputAt.After(idleSince) {
+		idleSince = p.lastInputAt
+	}
+	if p.lastDetachedAt.After(idleSince) {
+		idleSince = p.lastDetachedAt
+	}
+	if now.Sub(idleSince) < idleAfter {
+		return false
+	}
+	p.replay.shrink(maxReplayBytes)
+	p.vt.ShrinkScrollback(maxScrollback)
+	p.buffersShrunk = true
+	return true
 }
 
 func (p *managedPane) closeLogLocked() {
@@ -300,10 +420,11 @@ func (p *managedPane) attach(opts sessionbackend.AttachOpts) sessionbackend.Pane
 
 	// Decide incremental replay vs full snapshot at an exact sequence boundary.
 	replayed := false
-	if !opts.ExitOnly && opts.LastSeq > 0 && opts.LastSeq <= p.seq && len(p.replay) > 0 {
-		firstSeq := p.replay[0].seq
+	if !opts.ExitOnly && opts.LastSeq > 0 && opts.LastSeq <= p.seq && p.replay.len() > 0 {
+		firstSeq := p.replay.at(0).seq
 		if opts.LastSeq+1 >= firstSeq {
-			for _, c := range p.replay {
+			for i := 0; i < p.replay.len(); i++ {
+				c := p.replay.at(i)
 				if c.seq > opts.LastSeq {
 					sub.ch <- sessionbackend.StreamEvent{
 						Seq:     c.seq,
@@ -361,6 +482,9 @@ func (p *managedPane) detach(sub *paneSub) {
 		sub.closed = true
 		delete(p.subs, sub)
 		close(sub.ch)
+		if !sub.exitOnly && p.attachedViewersLocked() == 0 {
+			p.lastDetachedAt = time.Now()
+		}
 	}
 	// Release control automatically when the controlling client disconnects, keeping current size.
 	if sub.id != "" && p.controller == sub.id {

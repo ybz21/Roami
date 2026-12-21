@@ -4,7 +4,7 @@ import (
 	"github.com/ybz21/Roami/internal/session/backend"
 )
 
-const DefaultScrollback = 5000
+const DefaultScrollback = 2000
 
 // Emulator is a server-side VT100/xterm terminal state machine that tracks normal/alt screens,
 // scrollback, SGR dim/gray attributes, DEC private modes, OSC 7 cwd, and answers DA/DSR queries.
@@ -23,12 +23,9 @@ type Emulator struct {
 	cwd            string
 
 	// Current pen style.
-	dim  bool
-	gray bool
-	bold bool
-	inv  bool
-	fg   string
-	bg   string
+	penFlags vtCellFlags
+	fg       vtColor
+	bg       vtColor
 
 	// Incremental parser state (handles UTF-8 and escape sequences split across reads).
 	state   vtParseState
@@ -85,13 +82,23 @@ func (e *Emulator) Resize(cols, rows uint16) {
 	}
 }
 
+func (e *Emulator) ScrollbackLen() int {
+	return e.normal.scrollback.len()
+}
+
+// ShrinkScrollback trims retained normal-screen scrollback to at most maxLines
+// and compacts the backing slice without lowering the emulator's maxScroll cap.
+func (e *Emulator) ShrinkScrollback(maxLines int) {
+	e.normal.scrollback.shrink(maxLines)
+}
+
 func (e *Emulator) reset() {
 	cols, rows, maxScroll := e.normal.cols, e.normal.rows, e.normal.maxScroll
 	e.normal = newVTScreen(cols, rows, maxScroll)
 	e.alt = newVTScreen(cols, rows, 0)
 	e.cur = e.normal
 	e.altOn, e.autoWrap, e.mouseOn, e.mouseSGR, e.decckm, e.bracketedPaste, e.syncOutput = false, true, false, false, false, false, false
-	e.dim, e.gray, e.bold, e.inv, e.fg, e.bg = false, false, false, false, "", ""
+	e.penFlags, e.fg, e.bg = 0, vtColorDefault, vtColorDefault
 }
 
 func (e *Emulator) lineFeed() {
@@ -124,7 +131,7 @@ func (e *Emulator) putRune(r rune) {
 			if e.cur.cy >= 0 && e.cur.cy < len(e.cur.grid) {
 				clearWideBoundary(e.cur.grid[e.cur.cy], e.cur.cx, e.cur.cols)
 				for p := e.cur.cx; p < e.cur.cols; p++ {
-					e.cur.grid[e.cur.cy][p] = vtCell{ch: ' ', width: 1, wrapPad: true}
+					e.cur.grid[e.cur.cy][p] = vtCell{ch: ' ', width: 1, flags: vtFlagWrapPad}
 				}
 			}
 			if e.cur.cy >= 0 && e.cur.cy < len(e.cur.gridWrapped) {
@@ -139,10 +146,10 @@ func (e *Emulator) putRune(r rune) {
 	if e.cur.cy >= 0 && e.cur.cy < e.cur.rows && e.cur.cx >= 0 && e.cur.cx < e.cur.cols {
 		clearWideBoundary(e.cur.grid[e.cur.cy], e.cur.cx, min(e.cur.cols, e.cur.cx+w))
 		e.cur.grid[e.cur.cy][e.cur.cx] = vtCell{
-			ch: r, width: uint8(w), dim: e.dim, gray: e.gray, bold: e.bold, inv: e.inv, fg: e.fg, bg: e.bg,
+			ch: r, width: uint8(w), flags: e.penFlags, fg: e.fg, bg: e.bg,
 		}
 		if w == 2 && e.cur.cx+1 < e.cur.cols {
-			e.cur.grid[e.cur.cy][e.cur.cx+1] = vtCell{ch: 0, width: 0, dim: e.dim, gray: e.gray, bold: e.bold, inv: e.inv, fg: e.fg, bg: e.bg}
+			e.cur.grid[e.cur.cy][e.cur.cx+1] = vtCell{ch: 0, width: 0, flags: e.penFlags, fg: e.fg, bg: e.bg}
 		}
 	}
 	if e.cur.cx+w >= e.cur.cols {
@@ -163,7 +170,7 @@ func (e *Emulator) LastRealCol(row int) int {
 	line := e.cur.grid[row]
 	for col := 0; col < len(line); col++ {
 		c := line[col]
-		if c.width == 0 || c.ch == 0 || c.ch == ' ' || c.dim || c.gray {
+		if c.width == 0 || c.ch == 0 || c.ch == ' ' || c.flags&(vtFlagDim|vtFlagGray) != 0 {
 			continue
 		}
 		last = col + int(c.width) - 1
