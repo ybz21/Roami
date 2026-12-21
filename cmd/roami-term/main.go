@@ -171,6 +171,21 @@ func main() {
 		}
 	}()
 
+	if os.Getenv("ROAMI_TERM_PDEATHSIG") == "1" {
+		pdeathCh := make(chan os.Signal, 1)
+		signal.Notify(pdeathCh, syscall.SIGHUP)
+		go func() {
+			select {
+			case <-ctx.Done():
+				return
+			case <-pdeathCh:
+				log.Printf("roami-term (%s): parent exited, shutting down (%d active panes)", id, host.ActivePaneCount())
+				host.Shutdown(context.Background())
+				cancel()
+			}
+		}()
+	}
+
 	sigCh := make(chan os.Signal, 2)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 	go func() {

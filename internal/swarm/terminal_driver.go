@@ -749,6 +749,7 @@ func buildInteractiveLaunchCommand(ac spawn.AgentConfig, promptFile string) stri
 	b.WriteString("cd ")
 	b.WriteString(posixSingleQuote(ac.Workdir))
 	b.WriteString(" && ")
+	b.WriteString(spawn.RuntimeMemoryEnvShellPrefix("mcode"))
 	b.WriteString(shellToken(bin))
 	for _, arg := range args {
 		b.WriteByte(' ')

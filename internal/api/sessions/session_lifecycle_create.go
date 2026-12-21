@@ -498,6 +498,9 @@ func (a *Handler) lifecycleLaunch(ctx context.Context, o life.Operation) (any, e
 	if launch.Agent == "claude" && o.Intent.Worktree && prepared.Owned && prepared.Path != "" {
 		a.inheritClaudeWorktreeTrust(ctx, o, prepared.Path)
 	}
+	if launch.Agent == "claude" {
+		command = spawn.PrependRuntimeMemoryEnv(launch.Agent, command)
+	}
 	if bin != "" {
 		return a.lifecycleLaunchAntigravity(ctx, o, pane, bin, args, deferred)
 	}

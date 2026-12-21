@@ -24,18 +24,18 @@ func TestLaunchCommandGolden(t *testing.T) {
 		{
 			name: "claude/一次性/跳过权限/带 max-turns",
 			ac:   AgentConfig{ClaudeBin: "claude", Kind: "claude", Permission: "dangerously-skip-permissions", Workdir: "/w", MaxTurns: "5"},
-			wantCommand: "cd '/w' && claude -p --dangerously-skip-permissions --max-turns 5 --output-format text " +
+			wantCommand: "cd '/w' && " + RuntimeMemoryEnvShellPrefix("claude") + "claude -p --dangerously-skip-permissions --max-turns 5 --output-format text " +
 				"<<'TTMUX_TASK_EOF'\nT\nTTMUX_TASK_EOF",
-			wantFromFn:  "cd '/w' && claude -p --dangerously-skip-permissions --max-turns 5 --output-format text < '/p.txt'",
-			wantInterFn: "cd '/w' && claude --dangerously-skip-permissions \"$(cat '/p.txt')\"",
+			wantFromFn:  "cd '/w' && " + RuntimeMemoryEnvShellPrefix("claude") + "claude -p --dangerously-skip-permissions --max-turns 5 --output-format text < '/p.txt'",
+			wantInterFn: "cd '/w' && " + RuntimeMemoryEnvShellPrefix("claude") + "claude --dangerously-skip-permissions \"$(cat '/p.txt')\"",
 		},
 		{
 			name:        "claude/交互/模型+权限档/带对话 id",
 			ac:          AgentConfig{ClaudeBin: "claude", Kind: "claude", Interactive: true, Permission: "auto", Model: "opus", Workdir: "/w", SessionUUID: "UU-1"},
-			wantCommand: "cd '/w' && claude --model opus --permission-mode auto --session-id UU-1 'T'",
+			wantCommand: "cd '/w' && " + RuntimeMemoryEnvShellPrefix("claude") + "claude --model opus --permission-mode auto --session-id UU-1 'T'",
 			// 注意：一次性形态**不带** --session-id —— 它只在交互式那条路上注入。
-			wantFromFn:  "cd '/w' && claude -p --model opus --permission-mode auto --output-format text < '/p.txt'",
-			wantInterFn: "cd '/w' && claude --model opus --permission-mode auto --session-id UU-1 \"$(cat '/p.txt')\"",
+			wantFromFn:  "cd '/w' && " + RuntimeMemoryEnvShellPrefix("claude") + "claude -p --model opus --permission-mode auto --output-format text < '/p.txt'",
+			wantInterFn: "cd '/w' && " + RuntimeMemoryEnvShellPrefix("claude") + "claude --model opus --permission-mode auto --session-id UU-1 \"$(cat '/p.txt')\"",
 		},
 		{
 			name:        "codex/一次性/auto 权限也要 bypass",
@@ -73,7 +73,8 @@ func TestLaunchCommandGolden(t *testing.T) {
 // 重构时最容易漏掉的就是这个覆盖，因为默认值恰好等于二进制名，测不出来。
 func TestBinOverrideHonored(t *testing.T) {
 	ac := AgentConfig{ClaudeBin: "/opt/cc/claude", Kind: "claude", Permission: "auto", Workdir: "/w"}
-	if got := ac.Command("T"); got[:len("cd '/w' && /opt/cc/claude")] != "cd '/w' && /opt/cc/claude" {
+	wantPrefix := "cd '/w' && " + RuntimeMemoryEnvShellPrefix("claude") + "/opt/cc/claude"
+	if got := ac.Command("T"); len(got) < len(wantPrefix) || got[:len(wantPrefix)] != wantPrefix {
 		t.Errorf("claude bin 覆盖没生效: %q", got)
 	}
 	cx := AgentConfig{CodexBin: "/opt/cx/codex", Kind: "codex", Interactive: true, Workdir: "/w"}
