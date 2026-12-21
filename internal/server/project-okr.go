@@ -26,6 +26,7 @@ func startBackgroundWorkers(engine *gin.Engine, handler *api.API, cfg Config) (*
 	backgroundWorkers.Store(engine, worker)
 	cronService, cronDone := startCron(ctx, cfg)
 	swarmV2, swarmV2Done := startSwarmV2(ctx, cfg, handler)
+	memoryPatrolDone := startMemoryPatrol(ctx, cfg)
 	stopSessions := handler.StartSessionLifecycle(ctx)
 	collectorDone := make(chan struct{})
 	go func() {
@@ -37,6 +38,7 @@ func startBackgroundWorkers(engine *gin.Engine, handler *api.API, cfg Config) (*
 		cancel()
 		stopSessions()
 		<-collectorDone
+		<-memoryPatrolDone
 		<-swarmV2Done
 		<-cronDone
 		close(worker.done)
