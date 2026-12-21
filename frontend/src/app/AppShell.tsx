@@ -8,7 +8,7 @@ import { useAgentInbox } from '../components/agent/workspace/useAgentInbox'
 import { hubReasonText } from '../components/cluster/hub-health'
 import { useCurrentNodeId } from '../components/cluster/node-url'
 import { NodeMark, nodeDotColor } from '../components/cluster/NodeMark'
-import { projectPath, projectSwarmPath } from '../components/projects/okr/okr-workspace'
+import { projectOkrBuildPath, projectPath, projectSwarmPath, projectTeamBuildPath } from '../components/projects/okr/okr-workspace'
 import '../components/projects/okr/okr-agent-plugins'
 import MobilePullRefresh from '../components/mobile/MobilePullRefresh'
 import { ICONS } from '../components/nav-icons'
@@ -127,7 +127,7 @@ function AppShellContent({ routing, logout }: AppShellProps) {
   openTermRef.current = (n) => openTerm(n)
   const page = <AppRoutes visible={workspace.pageVisible} openPages={pageTabsState.pageTabs} hasDock={terms.length > 0} routing={routing} isMobile={isMobile} active={active} projects={treeSrc.projects}
     projectDirectory={{ loaded: directory.projectsLoaded, error: directory.projectsError, retry: directory.refresh,
-      projectSwarms: directory.projectSwarms, projectSwarmsError: directory.projectSwarmsError, managedSwarmSessions: directory.managedSwarmSessions }}
+      projectSwarms: directory.projectSwarms, projectSwarmsError: directory.projectSwarmsError, projectOkrIds: directory.projectOkrIds, projectV2Swarms: directory.projectV2Swarms, managedSwarmSessions: directory.managedSwarmSessions }}
     actions={{ openTerm, closeTerm, newTerminalAt, logout, newTask: projectActions.newTask, openProject: (p) => { const project = treeSrc.projects.find(item => item.dir === p.dir); if (project) { setMobileProject(null); go(projectPath(project.key)) } else { setMobileProject({ ...p, at: Date.now() }); go('projects') } } }}
     mobileProject={mobileProject} mobileSearchNonce={mobileSearchNonce} mobileActionsHost={mobileActionsHost}
     fullscreen={isMobile && fsSupported ? { active: isFs, toggle: toggleFs } : undefined}
@@ -224,8 +224,14 @@ function AppShellContent({ routing, logout }: AppShellProps) {
               onSearch={openPalette}
               searchHint={keys.search.label}
               tree={<ProjectTree tree={tree} activeTask={activeTask} activeSession={active}
-                projectSwarms={directory.projectSwarms} managedSwarmSessions={directory.managedSwarmSessions} activeSwarmProject={routing.projectSwarm ? routing.projectSub : undefined}
+                projectSwarms={directory.projectSwarms} projectOkrIds={directory.projectOkrIds} projectV2Swarms={directory.projectV2Swarms} managedSwarmSessions={directory.managedSwarmSessions}
+                activeSwarmProject={routing.projectSwarm ? routing.projectSub : undefined}
+                activeSwarmId={tab === 'swarm' ? routing.swarmSub : undefined}
+                activeOkrProject={tab === 'projects' && routing.projectView === 'okr' && !routing.projectSwarm ? routing.projectSub : undefined}
                 onSwarm={project => go(projectSwarmPath(project))}
+                onOpenSwarm={swarmId => go('swarm/' + encodeURIComponent(swarmId))}
+                onNewTeam={project => go(projectTeamBuildPath(project))}
+                onOpenOkr={(project, build) => go(build ? projectOkrBuildPath(project) : projectPath(project, true))}
                 onProject={onTreeProject} onSession={(key, name) => openTerm(name, key)}
                 onAddProject={projectActions.addProject}
                 onRename={projectActions.renameSession}

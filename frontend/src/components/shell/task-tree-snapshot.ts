@@ -10,6 +10,7 @@
 // 负责这 1~2 秒的空窗；扫完照旧整份替换，所以项目没了、worktree 没了都会自己收敛。
 import { currentNodeId } from '../cluster/node-url'
 import type { ProjectSwarm } from '../projects/okr/okr-directory'
+import type { SwarmV2Summary } from '../swarm/swarm-v2-api'
 import type { SessionAgent } from '../sessions/session-record'
 import type { SessionProject } from '../sessions/session-project'
 import type { SessionReview } from '../../session-overview'
@@ -38,6 +39,10 @@ export type TreeSrc = {
   sessions?: TreeSessionSnapshot[]
   /** 上一轮已绑定的项目蜂群入口 */
   projectSwarms?: ProjectSwarm[]
+  /** 上一轮已配置 OKR 的项目 ID */
+  projectOkrIds?: string[]
+  /** 上一轮项目下的活跃 Swarm v2 团队 */
+  projectV2Swarms?: SwarmV2Summary[]
   /** 上一轮已收敛的蜂群受管会话名单 */
   managedSwarmSessions?: string[]
 }
@@ -74,6 +79,8 @@ export function loadTreeSrc(nodeId: string | null = currentNodeId()): TreeSrc {
   if (e.placement && typeof e.placement === 'object') out.placement = e.placement
   if (Array.isArray(e.sessions)) out.sessions = e.sessions
   if (Array.isArray(e.projectSwarms)) out.projectSwarms = e.projectSwarms
+  if (Array.isArray(e.projectOkrIds)) out.projectOkrIds = e.projectOkrIds.filter((x): x is string => typeof x === 'string')
+  if (Array.isArray(e.projectV2Swarms)) out.projectV2Swarms = e.projectV2Swarms
   if (Array.isArray(e.managedSwarmSessions)) out.managedSwarmSessions = e.managedSwarmSessions.filter((x): x is string => typeof x === 'string')
   return out
 }
@@ -86,6 +93,8 @@ export function saveTreeSrc(src: TreeSrc, nodeId: string | null = currentNodeId(
   if (src.placement !== undefined) entry.placement = src.placement
   if (src.sessions !== undefined) entry.sessions = src.sessions
   if (src.projectSwarms !== undefined) entry.projectSwarms = src.projectSwarms
+  if (src.projectOkrIds !== undefined) entry.projectOkrIds = src.projectOkrIds
+  if (src.projectV2Swarms !== undefined) entry.projectV2Swarms = src.projectV2Swarms
   if (src.managedSwarmSessions !== undefined) entry.managedSwarmSessions = src.managedSwarmSessions
   all[cur] = entry
   // 刚写的这台永远留着，只在**其余**里淘汰

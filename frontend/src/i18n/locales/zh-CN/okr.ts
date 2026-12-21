@@ -71,6 +71,8 @@ export default {
   'okr.adoptUpdate': '使用最新目标',
   'okr.dayChange': '日变化',
   'okr.create': "新建 OKR",
+  'okr.open': "打开 OKR",
+  'okr.teamBadge': "OKR 团队",
   'okr.startBuilding': "开始搭建",
   'okr.selectProject': "为哪个项目建立目标？",
   'okr.allConfigured': "这些项目都已有 OKR，可从首页继续。",

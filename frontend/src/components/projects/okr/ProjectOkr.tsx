@@ -11,7 +11,7 @@ import MobileSubPage from '../../MobileSubPage'
 import { clearOkrMessageReference, readOkrMessageReference } from './okr-agent-plugins'
 import { getHashParams } from '../../../route-hash'
 import { useViewScope, useViewState } from '../../../view-state'
-import { loadSwarmDirectory } from '../../swarm/swarm-directory'
+import { loadSwarmDirectory, SWARM_PROFILE_CHANGED } from '../../swarm/swarm-directory'
 import { listSwarmsV2, probeSwarmV2 } from '../../swarm/swarm-v2-api'
 import OkrConfiguration, { type SwarmOption } from './OkrConfiguration'
 import { configurationOf, emptyConfiguration, projectPath, workspaceUpdated, type Configuration, type Workspace } from './okr-workspace'
@@ -46,7 +46,7 @@ export default function ProjectOkr({ projectId, projectName, projectDir, fromOve
   }, [draft, editing, projectId, viewScope])
   const [workspace, setWorkspace] = useState<Workspace | null>(null)
   const [loaded, setLoaded] = useState(false)
-  const [building, setBuilding] = useState(false)
+  const [building, setBuilding] = useState(() => getHashParams().get('build') === '1')
   const [manual, setManual] = useState(false)
   const [fileRequest, setFileRequest] = useState<{ path: string; nonce: number }>()
   const reference = readOkrMessageReference()
@@ -127,6 +127,14 @@ export default function ProjectOkr({ projectId, projectName, projectDir, fromOve
       setWorkspace(response.data)
       const initialDraft = response.data ? configurationOf(response.data) : emptyConfiguration(); builderSeed.current = JSON.stringify(initialDraft)
       if (!editing && !response.data) { setDraft(initialDraft); setEditing(true) }
+      if (getHashParams().get('build') === '1') {
+        if (!response.data) setBuilding(true)
+        const params = getHashParams()
+        params.delete('build')
+        const [hashPath] = location.hash.split('?')
+        const qs = params.toString()
+        history.replaceState(history.state, '', hashPath + (qs ? '?' + qs : ''))
+      }
       initialPollSkipped.current = !document.hidden
       setLoaded(true)
     }).catch(e => { if (!controller.signal.aborted) { setError('okr.loadFailed'); setErrorDetail(e.message) } })
@@ -166,6 +174,7 @@ export default function ProjectOkr({ projectId, projectName, projectDir, fromOve
     try {
       const response = await api(method, rootPath + suffix, { ...body, revision: workspace?.revision || 0 })
       setWorkspace(response.data)
+      window.dispatchEvent(new Event(SWARM_PROFILE_CHANGED))
       success?.()
     } catch (e) {
       const err = e as Error & { status?: number; apiError?: { code?: string } }
@@ -261,6 +270,7 @@ export default function ProjectOkr({ projectId, projectName, projectDir, fromOve
           onUpdated={() => { void refreshDiscussion() }}
           onClose={() => setBuilding(false)}
           onSwarmCreated={() => {
+            window.dispatchEvent(new Event(SWARM_PROFILE_CHANGED))
             void loadSwarms()
             void refreshDiscussion()
           }}

@@ -5,7 +5,9 @@ import SessionLocation from '../sessions/SessionLocation'
 import SessionHierarchy from '../sessions/SessionHierarchy'
 import { nodeApi, useCurrentNodeId } from '../cluster/node-url'
 import '../swarm/swarm.css'
-import { loadSwarmDirectory } from '../swarm/swarm-directory'
+import { loadSwarmDirectory, SWARM_PROFILE_CHANGED } from '../swarm/swarm-directory'
+import { listSwarmsV2, type SwarmV2Summary } from '../swarm/swarm-v2-api'
+import SwarmMark from '../swarm/SwarmMark'
 import { isManagedSwarmSession, isSwarmV2SessionId } from '../swarm/swarm-session-membership'
 import { swarmStateToken, type SwarmSnapshot } from '../swarm/swarm-protocol'
 import { pollWhileVisible } from '../../visible-poll'
@@ -58,10 +60,10 @@ import { ActivityRail, useRecentActivity, RAIL_CSS } from './project-list/activi
 import { SessionActivity, SESSION_ACTIVITY_CSS } from './project-list/session-activity'
 import { ProjectCard, CARD_CSS } from './project-list/project-card'
 import FileBrowser from '../files/FileBrowser'
-import { AgentLogo, ArchiveIcon, ArrowDown, ArrowUp, CheckIcon, ChevronDown, CloseIcon, DiffIcon, ForkIcon, MergeIcon, PlayIcon, PlusIcon, PushIcon, SwarmIcon, TerminalIcon, TrashIcon, WarnIcon, WindowsIcon } from '../../icons'
+import { AgentLogo, ArchiveIcon, ArrowDown, ArrowRight, ArrowUp, CheckIcon, ChevronDown, CloseIcon, DiffIcon, ForkIcon, MergeIcon, PlayIcon, PlusIcon, PushIcon, SwarmIcon, TargetIcon, TerminalIcon, TrashIcon, WarnIcon, WindowsIcon } from '../../icons'
 import { BranchIcon } from '../git/parts'
 import { getHashParams } from '../../route-hash'
-import { projectPath, projectSwarmPath } from './okr/okr-workspace'
+import { projectOkrBuildPath, projectPath, projectSwarmPath, projectTeamBuildPath } from './okr/okr-workspace'
 import type { ProjectSwarm } from './okr/okr-directory'
 import { lazyRetry } from '../lazy-retry'
 import { canCleanupMergedWorktree, MergedWorktreeCleanupButton, useMergedWorktreeCleanup } from './merged-worktree-cleanup'
@@ -71,7 +73,6 @@ const WorktreePanel = lazyRetry(() => import('../git/WorktreePanel'))
 const GitPanel = lazyRetry(() => import('../git/GitPanel'))
 const RaceCreateModal = lazyRetry(() => import('../swarm/Race').then((m) => ({ default: m.RaceCreateModal })))
 const RaceComparePanel = lazyRetry(() => import('../swarm/Race').then((m) => ({ default: m.RaceComparePanel })))
-const NewSwarmModal = lazyRetry(() => import('../swarm/Swarm').then((m) => ({ default: m.NewSwarmModal })))
 
 // 项目列表排序模式（置顶恒在最前；选择持久化）。
 // 「需要你」是默认档——概览并进来之后，首屏第一问是「该做什么」，不是「按名字排一排」。
@@ -154,6 +155,32 @@ const PRJ_CSS = `
 .prj-tab.on{color:var(--text-bright);border-bottom-color:var(--accent);font-weight:600}
 .prj-tab .n{font-size:var(--fs-meta);font-family:ui-monospace,monospace;color:var(--text-dimmer);
   background:var(--sel-bg);border-radius:var(--r-pill);padding:0 var(--sp-2)}
+.prj-tab-dot{width:6px;height:6px;border-radius:50%;background:var(--ok);display:inline-block;flex:0 0 6px}
+.prj-teams-head{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-2);margin:var(--sp-3) 0 var(--sp-2)}
+.prj-teams-head .title{display:inline-flex;align-items:center;gap:var(--sp-2);font-size:var(--fs-sm);font-weight:600;color:var(--text-bright)}
+.prj-teams-head .count{font-family:ui-monospace,monospace;font-size:var(--fs-micro);color:var(--text-dim)}
+.prj-team-list{background:var(--bg-container);border:1px solid var(--border-subtle);border-radius:var(--r-card);overflow:hidden}
+.prj-team-row{display:flex;align-items:center;gap:var(--sp-3);padding:var(--sp-3) var(--sp-4);cursor:pointer;transition:background .15s}
+.prj-team-row+.prj-team-row{border-top:1px solid var(--border-subtle)}
+:where(html[data-pointer="fine"]) .prj-team-row:hover{background:var(--list-hover)}
+.prj-team-info{flex:1;min-width:0;display:flex;flex-direction:column;gap:var(--sp-1)}
+.prj-team-top{display:flex;align-items:center;gap:var(--sp-2);flex-wrap:wrap}
+.prj-team-name{font-size:var(--fs-body);font-weight:600;color:var(--text-bright);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.prj-team-badge{font-size:var(--fs-micro);padding:0 var(--sp-2);border-radius:var(--r-pill);line-height:18px;border:1px solid var(--border);color:var(--text-dim);background:var(--sel-bg)}
+.prj-team-badge.okr{color:var(--accent);border-color:var(--accent-border);background:var(--accent-soft)}
+.prj-team-meta{display:flex;align-items:center;gap:var(--sp-2);flex-wrap:wrap;font-size:var(--fs-meta);color:var(--text-dimmer)}
+.prj-team-state{display:inline-flex;align-items:center;gap:var(--sp-1);font-size:var(--fs-meta)}
+.prj-team-state.working{color:var(--ok)}
+.prj-team-state.paused{color:var(--warn)}
+.prj-team-state.idle{color:var(--text-dimmer)}
+.prj-team-dot{width:6px;height:6px;border-radius:50%;background:currentColor;display:inline-block}
+.prj-team-enter{display:inline-flex;align-items:center;gap:var(--sp-1);flex:0 0 auto}
+.prj-teams-empty{background:var(--bg-container);border:1px solid var(--border-subtle);border-radius:var(--r-card);
+  padding:var(--sp-5) var(--sp-4);display:flex;flex-direction:column;align-items:center;gap:var(--sp-3);text-align:center}
+.prj-teams-empty .ic{width:36px;height:36px;border-radius:var(--r-card);background:var(--accent-soft);color:var(--accent);
+  display:inline-flex;align-items:center;justify-content:center}
+.prj-teams-empty p{margin:0;max-width:420px;font-size:var(--fs-sm);color:var(--text-dim);line-height:1.6}
+.prj-teams-empty .actions{display:flex;align-items:center;gap:var(--sp-2);flex-wrap:wrap;justify-content:center}
 
 .prj-sect{display:flex;align-items:center;gap:var(--sp-2);margin:var(--sp-4) 0 var(--sp-2);
   font-size:var(--fs-sm);color:var(--text-bright);font-weight:600}
@@ -313,7 +340,7 @@ export function Lifec({ done, cur }: { done: number; cur?: number }) {
   )
 }
 
-export default function Projects({ openTerm, closeTerm, initialKey, activeTerm, projectSwarms, managedSwarmSessions }: { openTerm: (n: string) => void; closeTerm: (n: string) => void; initialKey?: string; activeTerm?: string | null; projectSwarms?: ProjectSwarm[] | null; managedSwarmSessions?: ReadonlySet<string> }) {
+export default function Projects({ openTerm, closeTerm, initialKey, activeTerm, projectSwarms, projectOkrIds, projectV2Swarms, managedSwarmSessions }: { openTerm: (n: string) => void; closeTerm: (n: string) => void; initialKey?: string; activeTerm?: string | null; projectSwarms?: ProjectSwarm[] | null; projectOkrIds?: ReadonlySet<string>; projectV2Swarms?: SwarmV2Summary[]; managedSwarmSessions?: ReadonlySet<string> }) {
   const node = useCurrentNodeId()
   const [data, setData] = useState<{ projects: Proj[]; loose: ProjSession[] }>({ projects: [], loose: [] })
   const [loaded, setLoaded] = useState(false)
@@ -346,7 +373,7 @@ export default function Projects({ openTerm, closeTerm, initialKey, activeTerm, 
     <>
       <style>{PRJ_CSS + NEEDS_CSS + CARD_CSS + RAIL_CSS + SESSION_ACTIVITY_CSS}</style>
       {initialKey
-        ? <ProjectHome key={JSON.stringify([node, initialKey])} proj={displayed.projects.find((x) => x.key === initialKey)} allProjects={displayed.projects} loaded={loaded} openTerm={openTerm} closeTerm={closeTerm} refresh={load} activeTerm={activeTerm} swarm={projectSwarms?.find(team => team.projectId === initialKey)} swarmDirectoryReady={projectSwarms != null} managedSwarmSessions={managedSwarmSessions} />
+        ? <ProjectHome key={JSON.stringify([node, initialKey])} proj={displayed.projects.find((x) => x.key === initialKey)} allProjects={displayed.projects} loaded={loaded} openTerm={openTerm} closeTerm={closeTerm} refresh={load} activeTerm={activeTerm} swarm={projectSwarms?.find(team => team.projectId === initialKey)} hasOkr={!!projectOkrIds?.has(initialKey)} projectV2Swarms={projectV2Swarms} managedSwarmSessions={managedSwarmSessions} />
         : <ProjectList data={displayed} loaded={loaded} openTerm={openTerm} refresh={load} projectSwarms={projectSwarms} managedSwarmSessions={managedSwarmSessions} />}
     </>
   )
@@ -739,18 +766,19 @@ function ProjectList({ data: source, loaded, openTerm, refresh, projectSwarms, m
   )
 }
 
-// ── P2 项目主页：头部 + composer(hero) + 任务流/Worktree/编队/活动 ──
-function ProjectHome({ proj, allProjects, loaded, openTerm, closeTerm, refresh, activeTerm, swarm, swarmDirectoryReady, managedSwarmSessions }: {
+// ── P2 项目主页：头部 + composer(hero) + 会话/团队/OKR/Worktree/活动/文件 ──
+function ProjectHome({ proj, allProjects, loaded, openTerm, closeTerm, refresh, activeTerm, swarm, hasOkr = false, projectV2Swarms, managedSwarmSessions }: {
   activeTerm?: string | null
   swarm?: ProjectSwarm
-  swarmDirectoryReady: boolean
+  hasOkr?: boolean
+  projectV2Swarms?: SwarmV2Summary[]
   managedSwarmSessions?: ReadonlySet<string>
   proj?: Proj; allProjects: Proj[]; loaded: boolean; openTerm: (n: string) => void; closeTerm: (n: string) => void; refresh: () => void
 }) {
   const { t } = useI18n()
   const { message } = AntApp.useApp()
   const [prefs] = usePreferences()
-  const [tab, setTab] = useState<'tasks' | 'wt' | 'race' | 'act' | 'files'>('tasks')
+  const [tab, setTab] = useState<'tasks' | 'teams' | 'wt' | 'act' | 'files'>('tasks')
   const native = useNativeSessionList()
   const [rawWorktrees, setWtsAll] = useState<any[]>([])
   const [worktreeRevision, setWorktreeRevision] = useState(0)
@@ -766,9 +794,15 @@ function ProjectHome({ proj, allProjects, loaded, openTerm, closeTerm, refresh, 
   const [races, setRaces] = useState<any[]>([])
   const swarmScope = nodeApi('/agent/swarms')
   const [unboundGroups, setUnboundGroups] = useState<SwarmSnapshot[]>([])
+  const [fetchedV2Teams, setFetchedV2Teams] = useState<SwarmV2Summary[] | null>(null)
   const swarms = useMemo(() => swarm ? [] : unboundGroups.filter(group => group.target.projectId === proj?.key), [swarm, unboundGroups, proj?.key])
-  const canCreateSwarm = swarmDirectoryReady && !swarm
-  const [swarmOpen, setSwarmOpen] = useState(false)
+  const v2Teams = useMemo(() => {
+    const source = fetchedV2Teams ?? (projectV2Swarms?.filter(team => team.projectId === proj?.key) ?? [])
+    return source.filter(team => !team.archived)
+  }, [fetchedV2Teams, projectV2Swarms, proj?.key])
+  const legacyOkrSwarm = useMemo(() => (swarm && !v2Teams.some(team => team.id === swarm.id) ? swarm : undefined), [swarm, v2Teams])
+  const legacyUnboundSwarms = useMemo(() => swarms.filter(group => !v2Teams.some(team => team.id === group.id)), [swarms, v2Teams])
+  const teamTabCount = v2Teams.length + (legacyOkrSwarm ? 1 : 0) + legacyUnboundSwarms.length + (proj?.git ? races.length : 0)
   // 「＋ 开始」的主动作：回到 composer 并聚焦——这一页最主要的事就是在这儿描述需求
   const composerRef = useRef<HTMLDivElement>(null)
   const composerApi = useRef<TaskComposerHandle>(null)
@@ -888,6 +922,23 @@ function ProjectHome({ proj, allProjects, loaded, openTerm, closeTerm, refresh, 
     return { ...record, last_activity: record.lastActivity }
   })].filter(session => !isManagedSwarmSession(session.name, managedSwarmSessions))
     .sort((a, b) => (b.last_activity || 0) - (a.last_activity || 0) || a.name.localeCompare(b.name)), [cliMine, native.value, proj?.key, swarm, managedSwarmSessions])
+  usePageEffect(() => {
+    if (!proj?.key) { setFetchedV2Teams(null); return }
+    const poll = pollWhileVisible(async signal => {
+      try {
+        const list = await listSwarmsV2({ projectId: proj.key })
+        if (!signal.aborted) setFetchedV2Teams(list)
+      } catch {
+        // Keep previously loaded list or directory snapshot on transient errors.
+      }
+    }, 10000)
+    const onChanged = () => { void poll.refresh() }
+    window.addEventListener(SWARM_PROFILE_CHANGED, onChanged)
+    return () => {
+      window.removeEventListener(SWARM_PROFILE_CHANGED, onChanged)
+      poll.stop()
+    }
+  }, [proj?.key, swarmScope])
   usePageEffect(() => {
     if (!isGit || swarm || !proj?.key) return
     return pollWhileVisible(async signal => {
@@ -1202,7 +1253,22 @@ function ProjectHome({ proj, allProjects, loaded, openTerm, closeTerm, refresh, 
       {label}{n !== undefined && n > 0 && <span className="n">{n}</span>}
     </button>
   )
-  const projectQuery = getHashParams().toString()
+  const buildHash = (path: string) => {
+    const [base, extra] = path.split('?')
+    const params = new URLSearchParams(getHashParams().toString())
+    if (extra) {
+      for (const [key, value] of new URLSearchParams(extra)) params.set(key, value)
+    } else {
+      params.delete('build')
+    }
+    const qs = params.toString()
+    return '#/' + base + (qs ? '?' + qs : '')
+  }
+  const openNewTeam = () => { location.hash = buildHash(projectTeamBuildPath(proj.key)) }
+  const openOkr = () => { location.hash = buildHash(hasOkr ? projectPath(proj.key, true) : projectOkrBuildPath(proj.key)) }
+  const openTeam = (teamId: string, isOkrBound: boolean) => {
+    location.hash = buildHash(isOkrBound ? projectSwarmPath(proj.key) : 'swarm/' + encodeURIComponent(teamId))
+  }
 
   return (
     // 这里**不能**加 overflow:auto——任何非 visible 的祖先都会成为 sticky 的
@@ -1241,9 +1307,11 @@ function ProjectHome({ proj, allProjects, loaded, openTerm, closeTerm, refresh, 
           <Dropdown.Button size="small" type="primary" trigger={['click']}
             onClick={focusComposer}
             menu={{ items: [
-              { key: 'shell', label: t('project.shell'), onClick: newShell },
+              { key: 'shell', icon: <TerminalIcon size={13} />, label: t('project.shell'), onClick: newShell },
+              { key: 'team', icon: <SwarmIcon size={13} />, label: t('tree.menu.newTeam'), onClick: openNewTeam },
+              { key: 'okr', icon: <TargetIcon size={13} />, label: t(hasOkr ? 'okr.open' : 'okr.create'), onClick: openOkr },
               ...(isGit ? [
-                ...(canCreateSwarm ? [{ key: 'swarm', label: t('project.newSwarm'), onClick: () => setSwarmOpen(true) }] : []),
+                { type: 'divider' as const },
                 { key: 'race', label: t('project.newRace'), onClick: () => setRaceOpen(true) },
               ] : []),
             ] }}>
@@ -1257,15 +1325,17 @@ function ProjectHome({ proj, allProjects, loaded, openTerm, closeTerm, refresh, 
           <TaskComposer ref={composerApi} dir={dir} projectId={proj.key} isGit={isGit} openTerm={openTerm} onCreated={() => refresh()} />
         </div>
 
-        {/* Tabs：任务 | Worktree | 编队 | 活动（非 git 只有任务）。同样 sticky，贴在项目头下面 */}
+        {/* Tabs：会话 | 团队 | OKR | Worktree(git) | 活动(git) | 文件。同样 sticky，贴在项目头下面 */}
         <div className="prj-tabs prj-in" style={{ animationDelay: '110ms' }}>
           {tabBtn('tasks', t('nav.sessions'), mine.length)}
-          {swarm && <a className="prj-tab" href={'#/' + projectSwarmPath(proj.key) + (projectQuery ? '?' + projectQuery : '')}>{swarm.name}</a>}
+          {tabBtn('teams', t('project.tab.teams'), teamTabCount)}
+          <button type="button" className="prj-tab" onClick={openOkr}>
+            {t('okr.title')}
+            {hasOkr && <span className="prj-tab-dot" aria-hidden="true" />}
+          </button>
           {isGit && tabBtn('wt', 'Worktree', wts.length)}
-          {isGit && tabBtn('race', t('project.tab.race'), races.length + swarms.length)}
           {isGit && tabBtn('act', t('project.tab.activity'))}
           {tabBtn('files', t('project.tab.files'))}
-          <button type="button" className="prj-tab" onClick={() => { const query = getHashParams().toString(); location.hash = '#/' + projectPath(proj.key, true) + (query ? '?' + query : '') }}>{t('okr.title')}</button>
         </div>
 
         {/* ── 任务流 ── */}
@@ -1550,29 +1620,139 @@ function ProjectHome({ proj, allProjects, loaded, openTerm, closeTerm, refresh, 
           </div>
         )}
 
-        {/* ── 编队 tab：竞赛 + 蜂群（只列组，编排去对比台/蜂群页）── */}
-        {tab === 'race' && (<>
-          {races.map((r: any) => (
-            <div key={r.id} className="prj-panel prj-in" style={{ padding: '13px 16px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <Tag color="gold" style={{ margin: 0 }}>RACE</Tag>
-                <b>{r.name}</b>
-                <span style={{ fontSize: 'var(--fs-meta)', color: 'var(--text-dimmer)' }}>{t('project.race.meta', { count: (r.contestants || []).length, base: r.base })}</span>
-                <span style={{ flex: 1 }} />
-                <Button size="small" type="primary" onClick={() => setCompareRace(r)}>{t('project.race.compare')} →</Button>
-              </div>
+        {/* ── 团队 tab：项目全部团队（OKR 团队 + 普通 Swarm v2 团队 + 历史编队/竞赛）── */}
+        {tab === 'teams' && (
+          <div className="prj-in">
+            <div className="prj-teams-head">
+              <span className="title">
+                {t('project.teams.heading')}
+                {teamTabCount > 0 && <span className="count">{teamTabCount}</span>}
+              </span>
+              <Button size="small" type="primary" icon={<PlusIcon size={12} />} onClick={openNewTeam}>
+                {t('tree.menu.newTeam')}
+              </Button>
             </div>
-          ))}
-          {swarms.map(group => <div key={group.id} className="prj-panel swarm-project-card">
-            <div className="swarm-project-heading"><b>{group.name}</b><span style={{ color: `var(${swarmStateToken(group.state)})` }}>{t(`swarm.managed.state.${group.state}`)}</span><button type="button" className="tt-act" onClick={() => { location.hash = '#/swarm/' + encodeURIComponent(group.id) }}>{t('project.swarm.board')}</button></div>
-            <p>{group.goal}</p>
-            <small>Roami Main</small>
-          </div>)}
-          {races.length === 0 && swarms.length === 0 && <div className="prj-empty">{t('project.formation.empty')}</div>}
-          <div style={{ marginTop: 10, display: 'flex', gap: 8 }}>
-            {/* 新建入口统一收在页头的「＋ 开始」里，这里不再重复（14 §6.2） */}
+
+            {(v2Teams.length > 0 || legacyOkrSwarm || legacyUnboundSwarms.length > 0) && (
+              <div className="prj-team-list">
+                {v2Teams.map(team => {
+                  const isOkrTeam = !!swarm && team.id === swarm.id
+                  const working = team.workingCount ?? 0
+                  const stateKind = team.paused ? 'paused' : working > 0 ? 'working' : 'idle'
+                  const stateLabel = team.paused
+                    ? t('swarm.v2.pausedBadge')
+                    : working > 0
+                      ? t('project.teams.workingCount', { count: working })
+                      : t('swarm.v2.state.idle')
+                  return (
+                    <div key={team.id} className="prj-team-row" onClick={() => openTeam(team.id, isOkrTeam)}>
+                      <SwarmMark name={team.name} logo={isOkrTeam ? 'target' : 'swarm'} compact />
+                      <div className="prj-team-info">
+                        <div className="prj-team-top">
+                          <span className="prj-team-name">{team.name}</span>
+                          <span className={`prj-team-badge${isOkrTeam ? ' okr' : ''}`}>
+                            {t(isOkrTeam ? 'okr.teamBadge' : 'project.teams.plainBadge')}
+                          </span>
+                        </div>
+                        <div className="prj-team-meta">
+                          <span>{t('project.teams.memberCount', { count: team.memberCount ?? 0 })}</span>
+                          <span className={`prj-team-state ${stateKind}`}>
+                            <span className="prj-team-dot" aria-hidden="true" />
+                            {stateLabel}
+                          </span>
+                          {team.updatedMs > 0 && <span>{relTime(Math.floor(team.updatedMs / 1000), t)}</span>}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className="tt-act prj-team-enter"
+                        onClick={e => { e.stopPropagation(); openTeam(team.id, isOkrTeam) }}
+                      >
+                        {t('project.enter')}
+                        <ArrowRight size={12} />
+                      </button>
+                    </div>
+                  )
+                })}
+                {legacyOkrSwarm && (
+                  <div key={legacyOkrSwarm.id} className="prj-team-row" onClick={() => openTeam(legacyOkrSwarm.id, true)}>
+                    <SwarmMark name={legacyOkrSwarm.name} logo="target" compact />
+                    <div className="prj-team-info">
+                      <div className="prj-team-top">
+                        <span className="prj-team-name">{legacyOkrSwarm.name}</span>
+                        <span className="prj-team-badge okr">{t('okr.teamBadge')}</span>
+                      </div>
+                      <div className="prj-team-meta">
+                        <span style={{ color: `var(${swarmStateToken(legacyOkrSwarm.state)})` }}>{t(`swarm.managed.state.${legacyOkrSwarm.state}`)}</span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="tt-act prj-team-enter"
+                      onClick={e => { e.stopPropagation(); openTeam(legacyOkrSwarm.id, true) }}
+                    >
+                      {t('project.enter')}
+                      <ArrowRight size={12} />
+                    </button>
+                  </div>
+                )}
+                {legacyUnboundSwarms.map(group => (
+                  <div key={group.id} className="prj-team-row" onClick={() => openTeam(group.id, false)}>
+                    <SwarmMark name={group.name} logo="swarm" compact />
+                    <div className="prj-team-info">
+                      <div className="prj-team-top">
+                        <span className="prj-team-name">{group.name}</span>
+                        <span className="prj-team-badge">{t('project.teams.plainBadge')}</span>
+                        <span style={{ fontSize: 'var(--fs-meta)', color: `var(${swarmStateToken(group.state)})` }}>{t(`swarm.managed.state.${group.state}`)}</span>
+                      </div>
+                      {group.goal && <div className="prj-team-meta"><span>{group.goal}</span></div>}
+                    </div>
+                    <button
+                      type="button"
+                      className="tt-act prj-team-enter"
+                      onClick={e => { e.stopPropagation(); openTeam(group.id, false) }}
+                    >
+                      {t('project.enter')}
+                      <ArrowRight size={12} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {isGit && races.length > 0 && (<>
+              {sect(t('project.teams.racesHeading'), races.length)}
+              {races.map((r: any) => (
+                <div key={r.id} className="prj-panel prj-in" style={{ padding: '13px 16px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <Tag color="gold" style={{ margin: 0 }}>RACE</Tag>
+                    <b>{r.name}</b>
+                    <span style={{ fontSize: 'var(--fs-meta)', color: 'var(--text-dimmer)' }}>{t('project.race.meta', { count: (r.contestants || []).length, base: r.base })}</span>
+                    <span style={{ flex: 1 }} />
+                    <Button size="small" type="primary" iconPosition="end" icon={<ArrowRight size={12} />} onClick={() => setCompareRace(r)}>{t('project.race.compare')}</Button>
+                  </div>
+                </div>
+              ))}
+            </>)}
+
+            {v2Teams.length === 0 && !legacyOkrSwarm && legacyUnboundSwarms.length === 0 && (!isGit || races.length === 0) && (
+              <div className="prj-teams-empty">
+                <span className="ic" aria-hidden="true"><SwarmIcon size={18} /></span>
+                <p>{t('project.teams.empty')}</p>
+                <div className="actions">
+                  <Button type="primary" size="small" icon={<PlusIcon size={12} />} onClick={openNewTeam}>
+                    {t('tree.menu.newTeam')}
+                  </Button>
+                  {!hasOkr && (
+                    <Button size="small" icon={<TargetIcon size={12} />} onClick={openOkr}>
+                      {t('okr.create')}
+                    </Button>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
-        </>)}
+        )}
 
         {/* ── 活动 tab：全部分支近 30 天提交 ── */}
         {tab === 'act' && (
@@ -1623,11 +1803,6 @@ function ProjectHome({ proj, allProjects, loaded, openTerm, closeTerm, refresh, 
               onClose={() => { setGitOpen(false); setGitAt(null) }} />
           </AdaptivePanel>
           {raceOpen && <RaceCreateModal open={raceOpen} onClose={() => setRaceOpen(false)} onDone={() => { setRaceOpen(false); refresh() }} />}
-          {swarmOpen && canCreateSwarm && (
-            <NewSwarmModal open={swarmOpen} initialDir={dir} projectId={proj.key}
-              onClose={() => setSwarmOpen(false)}
-              onDone={(n) => { setSwarmOpen(false); refresh(); if (n) location.hash = '#/swarm/' + encodeURIComponent(n) }} />
-          )}
           {compareRace && <RaceComparePanel race={compareRace} onClose={() => setCompareRace(null)} openTerm={openTerm} onChanged={refresh} />}
         </Suspense>
         {/* 弹窗只剩「派生」在用（parent 固定）：新建的全部字段已经在 composer 里就地填完；

@@ -14,13 +14,18 @@ export function useAppRoute() {
   const projectSub = tab === 'projects' && route.includes('/') ? decodeURIComponent(route.split('/')[1]) : '' // 深链选中的项目
   const projectView = tab === 'projects' ? route.split('/')[2] || '' : ''
   const projectSwarm = projectView === 'okr' && route.split('/')[3] === 'swarm'
+  const projectNewTeam = projectView === 'team' && route.split('/')[3] === 'new'
   const pluginSub = tab === 'capabilities' ? route.slice('capabilities/'.length) : ''
   const inboxSub = tab === 'inbox' && route.includes('/') ? decodeURIComponent(route.slice(route.indexOf('/') + 1)) : '' // 从推送通知点进来要开的会话
   const settingsSub = tab === 'settings' && route.includes('/') ? route.slice(route.indexOf('/') + 1) : '' // 设置的哪一类（node/browser）
   const go = (k: string) => {
-    const qi = location.hash.indexOf('?')
-    const qs = qi >= 0 ? location.hash.slice(qi) : ''
-    location.hash = '#/' + k + qs
+    const [path, extraQuery] = k.split('?')
+    const params = getHashParams()
+    if (extraQuery) {
+      for (const [pk, pv] of new URLSearchParams(extraQuery).entries()) params.set(pk, pv)
+    }
+    const qs = params.toString()
+    location.hash = '#/' + path + (qs ? '?' + qs : '')
   }
   const selectAgent = useCallback((cid: string, branch?: string, message?: string) => {
     const params = getHashParams().toString()
@@ -44,6 +49,6 @@ export function useAppRoute() {
   }, [])
 
   const soloName = tab === 'term' && route.includes('/') ? decodeURIComponent(route.slice(route.indexOf('/') + 1)) : ''
-  return { route, setRoute, tab, go, selectAgent, agentPage, agentParts, agentCID, agentBranch, agentMessage, swarmSub, projectSub, projectView, projectSwarm, pluginSub, inboxSub, settingsSub, soloName }
+  return { route, setRoute, tab, go, selectAgent, agentPage, agentParts, agentCID, agentBranch, agentMessage, swarmSub, projectSub, projectView, projectSwarm, projectNewTeam, pluginSub, inboxSub, settingsSub, soloName }
 }
 export type AppRoute = ReturnType<typeof useAppRoute>

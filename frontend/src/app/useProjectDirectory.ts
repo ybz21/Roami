@@ -5,6 +5,7 @@ import { useCurrentNodeId } from '../components/cluster/node-url'
 import { loadOkrDirectory, projectSwarmDirectory, type ProjectSwarm } from '../components/projects/okr/okr-directory'
 import { type OkrOverview } from '../components/projects/okr/okr-workspace'
 import { loadSwarmDirectory, standaloneSwarms, SWARM_PROFILE_CHANGED } from '../components/swarm/swarm-directory'
+import { listSwarmsV2, type SwarmV2Summary } from '../components/swarm/swarm-v2-api'
 import { isSwarmV2SessionId, managedSessionLabelMap, navigationSessionIds } from '../components/swarm/swarm-session-membership'
 import { setManagedSessionLabels } from '../components/sessions/session-label'
 import { pollWhileVisible } from '../visible-poll'
@@ -97,6 +98,12 @@ export function useProjectDirectory(hasSider: boolean, gitDir: string, sessions:
   const [swarmIndex, setSwarmIndex] = useState<{ node: string | null; teams: ProjectSwarm[] | 'failed' } | undefined>(() =>
     treeSrc.projectSwarms ? { node, teams: treeSrc.projectSwarms } : undefined,
   )
+  const [okrIndex, setOkrIndex] = useState<{ node: string | null; ids: ReadonlySet<string> } | undefined>(() =>
+    treeSrc.projectOkrIds ? { node, ids: new Set(treeSrc.projectOkrIds) } : undefined,
+  )
+  const [v2SwarmIndex, setV2SwarmIndex] = useState<{ node: string | null; teams: SwarmV2Summary[] } | undefined>(() =>
+    treeSrc.projectV2Swarms ? { node, teams: treeSrc.projectV2Swarms } : undefined,
+  )
   const [sessionIndex, setSessionIndex] = useState<{ node: string | null; ids: ReadonlySet<string> } | undefined>(() =>
     treeSrc.managedSwarmSessions ? { node, ids: new Set(treeSrc.managedSwarmSessions) } : undefined,
   )
@@ -114,9 +121,15 @@ export function useProjectDirectory(hasSider: boolean, gitDir: string, sessions:
   const teams = swarmIndex?.node === node ? swarmIndex.teams : undefined
   const projectSwarms = Array.isArray(teams) ? teams : null
   const projectSwarmsError = teams === 'failed'
+  const projectOkrIds = okrIndex?.node === node ? okrIndex.ids : undefined
+  const projectV2Swarms = v2SwarmIndex?.node === node ? v2SwarmIndex.teams : undefined
   const projectSwarmsRef = useRef(projectSwarms)
+  const projectOkrIdsRef = useRef(projectOkrIds)
+  const projectV2SwarmsRef = useRef(projectV2Swarms)
   const managedSwarmSessionsRef = useRef(managedSwarmSessions)
   projectSwarmsRef.current = projectSwarms
+  projectOkrIdsRef.current = projectOkrIds
+  projectV2SwarmsRef.current = projectV2Swarms
   managedSwarmSessionsRef.current = managedSwarmSessions
   const persistSnapshot = (projects: any[], worktrees: Record<string, any[]>, placement: Record<string, SessionProject>) => {
     saveTreeSrc({
@@ -125,13 +138,15 @@ export function useProjectDirectory(hasSider: boolean, gitDir: string, sessions:
       placement,
       sessions: sessionsLoadedRef.current ? toSessionSnapshots(sessionsRef.current) : treeSrcRef.current.sessions,
       projectSwarms: projectSwarmsRef.current ?? treeSrcRef.current.projectSwarms,
+      projectOkrIds: projectOkrIdsRef.current ? [...projectOkrIdsRef.current] : treeSrcRef.current.projectOkrIds,
+      projectV2Swarms: projectV2SwarmsRef.current ?? treeSrcRef.current.projectV2Swarms,
       managedSwarmSessions: managedSwarmSessionsRef.current ? [...managedSwarmSessionsRef.current] : treeSrcRef.current.managedSwarmSessions,
     })
   }
   useEffect(() => {
     if (!hasSider || !worktreesReadyRef.current || !sessionsLoaded || !treeSrc.projects.length) return
     persistSnapshot(treeSrc.projects, treeSrc.worktrees, placementRef.current)
-  }, [hasSider, sessionsLoaded, sessions, projectSwarms, managedSwarmSessions])
+  }, [hasSider, sessionsLoaded, sessions, projectSwarms, projectOkrIds, projectV2Swarms, managedSwarmSessions])
   const [git, setGit] = useState<{ branch: string; ahead: number; behind: number; files: number; state: string; conflicts: number } | null>(null)
   const gitDirRef = useRef(gitDir)
   gitDirRef.current = gitDir
@@ -196,6 +211,7 @@ export function useProjectDirectory(hasSider: boolean, gitDir: string, sessions:
         const prP = api('GET', '/projects')
         const anP = loadAnnotations()
         const swP = loadSwarmDirectory().catch((): SwarmSnapshot[] | null => null)
+        const v2P = listSwarmsV2().catch((): SwarmV2Summary[] | null => null)
         void swP.then(sw => {
           if (stop || !sw) return
           const count = standaloneSwarms(sw).length
@@ -204,18 +220,34 @@ export function useProjectDirectory(hasSider: boolean, gitDir: string, sessions:
           const ids = new Set(sw.filter(group => !group.archived).flatMap(navigationSessionIds))
           setSessionIndex(prior => prior?.node === node && prior.ids.size === ids.size && [...ids].every(id => prior.ids.has(id)) ? prior : { node, ids })
         })
-        void Promise.all([swP, loadOkrDirectory().catch(() => null)]).then(([sw, okrs]) => {
+        void v2P.then(v2 => {
+          if (stop || !v2) return
+          const activeV2 = v2
+            .filter(item => !item.archived && Boolean(item.projectId))
+            .sort((a, b) => (b.updatedMs || b.createdMs) - (a.updatedMs || a.createdMs))
+          setV2SwarmIndex(prior => {
+            if (prior?.node === node && sameJson(prior.teams, activeV2)) return prior
+            return { node, teams: activeV2 }
+          })
+        })
+        void Promise.all([swP, loadOkrDirectory().catch(() => null), v2P]).then(([sw, okrs, v2]) => {
           if (stop) return
-          if (!sw) {
+          if (okrs) {
+            const ids = new Set<string>(okrs.map(item => item.projectId).filter((id): id is string => Boolean(id)))
+            setOkrIndex(prior => prior?.node === node && prior.ids.size === ids.size && [...ids].every(id => prior.ids.has(id)) ? prior : { node, ids })
+          }
+          if (!sw && !v2) {
             setSwarmIndex(prior => prior?.node === node && prior.teams === 'failed' ? prior : { node, teams: 'failed' })
             return
           }
+          const legacyList = sw ?? []
+          const v2List = v2 ?? []
           // OKR summaries are optional: a bound team still knows its project from its own snapshot.
-          const rows = okrs ?? sw.flatMap(team => {
+          const rows = okrs ?? legacyList.flatMap(team => {
             const projectId = team.target.projectId
             return !team.archived && projectId && matchesSwarmProject(team, projectId) ? [{ projectId, swarm: team.id } as OkrOverview] : []
           })
-          const linked = projectSwarmDirectory(rows, sw)
+          const linked = projectSwarmDirectory(rows, legacyList, v2List)
           setSwarmIndex(prior => {
             if (prior?.node === node && JSON.stringify(prior.teams) === JSON.stringify(linked)) return prior
             return { node, teams: linked }
@@ -272,6 +304,6 @@ export function useProjectDirectory(hasSider: boolean, gitDir: string, sessions:
     }
   }, [hasSider, node])
 
-  return { treeSrc, setTreeSrc, treeSrcRef, projectsLoaded, projectsError, unfinished, swarmCount, projectSwarms, projectSwarmsError, managedSwarmSessions, git, refresh: () => treeReload.current?.() }
+  return { treeSrc, setTreeSrc, treeSrcRef, projectsLoaded, projectsError, unfinished, swarmCount, projectSwarms, projectSwarmsError, projectOkrIds, projectV2Swarms, managedSwarmSessions, git, refresh: () => treeReload.current?.() }
 }
 export type ProjectDirectory = ReturnType<typeof useProjectDirectory>

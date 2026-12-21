@@ -97,6 +97,14 @@ export function projectPath(projectId: string, okr = false): string {
   return 'projects/' + encodeURIComponent(projectId) + (okr ? '/okr' : '')
 }
 
+export function projectOkrBuildPath(projectId: string): string {
+  return projectPath(projectId, true) + '?build=1'
+}
+
+export function projectTeamBuildPath(projectId: string): string {
+  return 'projects/' + encodeURIComponent(projectId) + '/team/new'
+}
+
 export function projectSwarmPath(projectId: string): string {
   return projectPath(projectId, true) + '/swarm'
 }

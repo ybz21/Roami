@@ -2,6 +2,7 @@ import { api } from '../../../api'
 import { nodeApi } from '../../cluster/node-url'
 import { matchesSwarmProject, type SwarmLogo, type SwarmSnapshot, type SwarmState } from '../../swarm/swarm-protocol'
 import { SWARM_PROFILE_CHANGED as profileChanged } from '../../swarm/swarm-directory'
+import type { SwarmV2Summary } from '../../swarm/swarm-v2-api'
 import type { OkrOverview } from './okr-workspace'
 export { profileChanged as SWARM_PROFILE_CHANGED }
 
@@ -24,10 +25,17 @@ export function loadOkrDirectory(): Promise<OkrOverview[]> {
   return request
 }
 
-export function projectSwarmDirectory(okrs: OkrOverview[], swarms: SwarmSnapshot[]): ProjectSwarm[] {
+export function projectSwarmDirectory(okrs: OkrOverview[], swarms: SwarmSnapshot[], v2Swarms: SwarmV2Summary[] = []): ProjectSwarm[] {
   const teams = new Map(swarms.filter(team => !team.archived).map(team => [team.id, team]))
-  return okrs.flatMap(okr => {
-    const team = okr.swarm && teams.get(okr.swarm)
+  const v2Teams = new Map(v2Swarms.filter(team => !team.archived).map(team => [team.id, team]))
+  return okrs.flatMap<ProjectSwarm>(okr => {
+    if (!okr.swarm) return []
+    const v2 = v2Teams.get(okr.swarm)
+    if (v2 && (!v2.projectId || v2.projectId === okr.projectId)) {
+      const state: SwarmState = v2.paused ? 'interrupted' : 'running'
+      return [{ projectId: okr.projectId, id: v2.id, name: v2.name, state, pending: 0 }]
+    }
+    const team = teams.get(okr.swarm)
     if (!team || !matchesSwarmProject(team, okr.projectId)) return []
     const current = team.currentWorkIds === undefined ? undefined : new Set(team.currentWorkIds)
     const pending = team.work.filter(item =>

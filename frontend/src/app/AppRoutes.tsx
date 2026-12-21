@@ -1,12 +1,14 @@
 import { Spin } from 'antd'
-import { Suspense, useEffect, useMemo, useRef } from 'react'
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { type AgentKind } from '../agent-kind'
 import { useAgentInbox } from '../components/agent/workspace/useAgentInbox'
 import { lazyRetry } from '../components/lazy-retry'
 import MobileSubPage from '../components/MobileSubPage'
 import Projects from '../components/projects/Projects'
 import type { ProjectSwarm } from '../components/projects/okr/okr-directory'
-import { projectSwarmPath } from '../components/projects/okr/okr-workspace'
+import { projectPath, projectSwarmPath } from '../components/projects/okr/okr-workspace'
+import { SWARM_PROFILE_CHANGED } from '../components/swarm/swarm-directory'
+import type { SwarmV2Summary } from '../components/swarm/swarm-v2-api'
 import { type TreeSrc } from '../components/shell/task-tree-snapshot'
 import { useI18n } from '../i18n'
 import ViewBoundary from './ViewBoundary'
@@ -30,6 +32,8 @@ const PhoneView = lazyRetry(() => import('../components/mirror/PhoneView'))
 const ProjectOkr = lazyRetry(() => import('../components/projects/okr/ProjectOkr'))
 const OkrProjects = lazyRetry(() => import('../components/projects/okr/OkrProjects'))
 const Swarm = lazyRetry(() => import('../components/swarm/Swarm'))
+const SwarmBuilderWorkspace = lazyRetry(() => import('../components/swarm/SwarmBuilderWorkspace'))
+const NewSwarmV2Modal = lazyRetry(() => import('../components/swarm/NewSwarmV2Modal').then(m => ({ default: m.NewSwarmV2Modal })))
 const HubPage = lazyRetry(() => import('../components/cluster/HubPage'))
 const AgentHomePage = lazyRetry(() => import('../components/agent/workspace/AgentHomePage'))
 const AgentChat = lazyRetry(() => import('../components/agent/chat/AgentChat'))
@@ -53,7 +57,7 @@ type AppRoutesProps = {
   isMobile: boolean
   active: string | null
   projects: TreeSrc['projects']
-  projectDirectory?: { loaded: boolean; error: boolean; retry: () => void; projectSwarms?: ProjectSwarm[] | null; projectSwarmsError?: boolean; managedSwarmSessions?: ReadonlySet<string> }
+  projectDirectory?: { loaded: boolean; error: boolean; retry: () => void; projectSwarms?: ProjectSwarm[] | null; projectSwarmsError?: boolean; projectOkrIds?: ReadonlySet<string>; projectV2Swarms?: SwarmV2Summary[]; managedSwarmSessions?: ReadonlySet<string> }
   actions: RouteActions
   mobileProject: MobileProject
   mobileSearchNonce: number
@@ -81,15 +85,59 @@ function RetainedRoutes(props: AppRoutesProps) {
   })}</>
 }
 
+function ProjectNewTeamView({ projectId, projectName, projectDir, onBack, onEnterTeam }: {
+  projectId: string
+  projectName?: string
+  projectDir?: string
+  onBack: () => void
+  onEnterTeam: (swarmId: string) => void
+}) {
+  const [manualOpen, setManualOpen] = useState(false)
+  const notifyChanged = () => { window.dispatchEvent(new Event(SWARM_PROFILE_CHANGED)) }
+  return (
+    <>
+      <SwarmBuilderWorkspace
+        projectId={projectId}
+        projectName={projectName}
+        projectDir={projectDir}
+        onBack={onBack}
+        onCreated={notifyChanged}
+        onManualCreate={() => setManualOpen(true)}
+        onEnterTeam={swarmId => {
+          notifyChanged()
+          onEnterTeam(swarmId)
+        }}
+      />
+      {manualOpen && (
+        <Suspense fallback={null}>
+          <NewSwarmV2Modal
+            open={manualOpen}
+            initialDir={projectDir}
+            projectId={projectId}
+            onClose={() => setManualOpen(false)}
+            onDone={swarmId => {
+              setManualOpen(false)
+              notifyChanged()
+              if (swarmId) onEnterTeam(swarmId)
+            }}
+          />
+        </Suspense>
+      )}
+    </>
+  )
+}
+
 function AppRouteContent({ foreground, routing, isMobile, hasDock, active, projects, projectDirectory, actions, mobileProject, mobileSearchNonce, mobileActionsHost, fullscreen, agent }: AppRoutesProps & { foreground: boolean }) {
   const store = useWorkspaceStateStore()
   const scope = useMemo(() => store.node(agent.node).child('page', routing.tab), [store, agent.node, routing.tab])
-  const { route, tab, go, selectAgent, agentPage, agentParts, agentCID, agentBranch, agentMessage, swarmSub, projectSub, projectView, projectSwarm, pluginSub, settingsSub } = routing
+  const { route, tab, go, selectAgent, agentPage, agentParts, agentCID, agentBranch, agentMessage, swarmSub, projectSub, projectView, projectSwarm, projectNewTeam, pluginSub, settingsSub } = routing
   const { openTerm, closeTerm, newTerminalAt, logout } = actions
   const { node: curNodeId, inbox: agentInbox, open: agentInboxOpen } = agent
   const { t } = useI18n()
   const okrProject = tab === 'okr' && route.includes('/') ? decodeURIComponent(route.split('/')[1]) : ''
   const projectSwarms = projectDirectory?.projectSwarms
+  const projectOkrIds = projectDirectory?.projectOkrIds
+  const projectV2Swarms = projectDirectory?.projectV2Swarms
   const managedSwarmSessions = projectDirectory?.managedSwarmSessions
   const linkedProject = swarmSub ? projectSwarms?.find(swarm => swarm.id === swarmSub)?.projectId : undefined
   useEffect(() => {
@@ -101,17 +149,29 @@ function AppRouteContent({ foreground, routing, isMobile, hasDock, active, proje
     location.hash = n ? '#/swarm/' + encodeURIComponent(n) : '#/swarm'
   }} />
   const mobileSessions = (
-    <MobileSessions initialProjectKey={projectSub || undefined} projectSwarms={projectSwarms} managedSwarmSessions={managedSwarmSessions} onOpen={(n) => openTerm(n)} openProject={mobileProject} searchNonce={mobileSearchNonce}
+    <MobileSessions initialProjectKey={projectSub || undefined} projectSwarms={projectSwarms} projectOkrIds={projectOkrIds} projectV2Swarms={projectV2Swarms} managedSwarmSessions={managedSwarmSessions} onOpen={(n) => openTerm(n)} openProject={mobileProject} searchNonce={mobileSearchNonce}
       onNewTask={actions.newTask}
       onNewInWorktree={(kind, path) => { void newTerminalAt(kind, path) }} />
   )
+  const targetProject = projectSub ? projects.find(p => p.key === projectSub) : undefined
   const pages = {
     okr: definePage(okrProject ? <ProjectOkr key={`${curNodeId || 'local'}:${okrProject}`} projectId={okrProject} projectName={projects.find(p => p.key === okrProject)?.name} projectDir={projects.find(p => p.key === okrProject)?.dir} onSession={openTerm} fromOverview />
       : <OkrProjects projects={projects} loaded={projectDirectory?.loaded ?? true} error={projectDirectory?.error ?? false} retry={projectDirectory?.retry || (() => {})} />),
     swarm: definePage(swarmPage, { lifetime: 'retain' }),
-    projects: definePage(projectSub && projectView === 'okr' ? <ProjectOkr key={`${curNodeId || 'local'}:${projectSub}`} projectId={projectSub} projectName={projects.find(p => p.key === projectSub)?.name} projectDir={projects.find(p => p.key === projectSub)?.dir} openSwarm={projectSwarm} onSession={openTerm} /> : isMobile
-      ? mobileSessions
-      : <Projects openTerm={openTerm} closeTerm={closeTerm} initialKey={projectSub || undefined} activeTerm={active} projectSwarms={projectSwarms} managedSwarmSessions={managedSwarmSessions} />),
+    projects: definePage(projectSub && projectView === 'okr'
+      ? <ProjectOkr key={`${curNodeId || 'local'}:${projectSub}`} projectId={projectSub} projectName={targetProject?.name} projectDir={targetProject?.dir} openSwarm={projectSwarm} onSession={openTerm} />
+      : projectSub && projectNewTeam
+        ? <ProjectNewTeamView
+            key={`${curNodeId || 'local'}:${projectSub}:new-team`}
+            projectId={projectSub}
+            projectName={targetProject?.name}
+            projectDir={targetProject?.dir}
+            onBack={() => go(projectPath(projectSub))}
+            onEnterTeam={id => go('swarm/' + encodeURIComponent(id))}
+          />
+        : isMobile
+          ? mobileSessions
+          : <Projects openTerm={openTerm} closeTerm={closeTerm} initialKey={projectSub || undefined} activeTerm={active} projectSwarms={projectSwarms} projectOkrIds={projectOkrIds} projectV2Swarms={projectV2Swarms} managedSwarmSessions={managedSwarmSessions} />),
     sessions: definePage(isMobile
       ? mobileSessions
       : <Sessions openTerm={openTerm} closeTerm={closeTerm} activeTerm={active} />),

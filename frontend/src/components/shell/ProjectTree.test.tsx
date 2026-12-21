@@ -206,3 +206,87 @@ it('drags a session row as a session reference for the conversation area', () =>
   fireEvent.dragStart(row, { dataTransfer: { setData: (k: string, v: string) => { data[k] = v }, effectAllowed: '' } })
   expect(JSON.parse(data['application/x-tt-session'])).toMatchObject({ id: 'worker', label: 'Worker', project: 'Roami', dir: '/repo/.wt/a', agent: 'codex' })
 })
+
+it('opens the Scheme A create menu from the project plus button and routes session, team, and OKR actions', async () => {
+  const onNewTask = vi.fn()
+  const onNewTeam = vi.fn()
+  const onOpenOkr = vi.fn()
+  render(<I18nProvider><ProjectTree
+    tree={{
+      projects: [
+        { key: 'p-plain', name: 'Plain Project', dir: '/plain', needs: 0, tasks: [] },
+        { key: 'p-okr', name: 'OKR Project', dir: '/okr', needs: 0, tasks: [] },
+      ],
+      loose: [],
+    }}
+    projectOkrIds={new Set(['p-okr'])}
+    activeTask={null}
+    activeSession={null}
+    onProject={vi.fn()}
+    onSession={vi.fn()}
+    onNewTask={onNewTask}
+    onNewTeam={onNewTeam}
+    onOpenOkr={onOpenOkr}
+  /></I18nProvider>)
+
+  const addButtons = screen.getAllByRole('button', { name: /新建|New/ })
+  fireEvent.click(addButtons[0])
+  fireEvent.click(await screen.findByRole('menuitem', { name: /新建团队|New team/ }))
+  expect(onNewTeam).toHaveBeenCalledWith('p-plain')
+
+  fireEvent.click(addButtons[0])
+  fireEvent.click(await screen.findByRole('menuitem', { name: /新建 OKR|New OKR/ }))
+  expect(onOpenOkr).toHaveBeenCalledWith('p-plain', true)
+
+  fireEvent.click(addButtons[0])
+  fireEvent.click(await screen.findByRole('menuitem', { name: /新建会话|New session/ }))
+  expect(onNewTask).toHaveBeenCalledWith('/plain')
+
+  fireEvent.click(addButtons[1])
+  fireEvent.click(await screen.findByRole('menuitem', { name: /打开 OKR|Open OKR/ }))
+  expect(onOpenOkr).toHaveBeenCalledWith('p-okr', false)
+})
+
+it('renders merged OKR team rows, standalone OKR rows, and independent project Swarm v2 teams without duplicates', () => {
+  const onSwarm = vi.fn()
+  const onOpenSwarm = vi.fn()
+  const onOpenOkr = vi.fn()
+  render(<I18nProvider><ProjectTree
+    tree={{
+      projects: [
+        { key: 'promo', name: 'Promo', dir: '/promo', needs: 0, tasks: [] },
+        { key: 'solo-okr', name: 'Solo OKR', dir: '/solo', needs: 0, tasks: [] },
+      ],
+      loose: [],
+    }}
+    projectSwarms={[{ projectId: 'promo', id: 'sw-okr', name: 'Promo Growth Team', state: 'running', pending: 0 }]}
+    projectOkrIds={new Set(['promo', 'solo-okr'])}
+    projectV2Swarms={[
+      { id: 'sw-okr', name: 'Promo Growth Team', projectId: 'promo', projectDir: '/promo', paused: false, archived: false, createdMs: 1, updatedMs: 2, memberCount: 4, workingCount: 2 },
+      { id: 'sw-dev', name: 'Docs Squad', projectId: 'promo', projectDir: '/promo', paused: false, archived: false, createdMs: 1, updatedMs: 3, memberCount: 3, workingCount: 1 },
+      { id: 'sw-arch', name: 'Archived Squad', projectId: 'promo', projectDir: '/promo', paused: false, archived: true, createdMs: 1, updatedMs: 1, memberCount: 2, workingCount: 0 },
+    ]}
+    activeTask={null}
+    activeSession={null}
+    onProject={vi.fn()}
+    onSession={vi.fn()}
+    onSwarm={onSwarm}
+    onOpenSwarm={onOpenSwarm}
+    onOpenOkr={onOpenOkr}
+  /></I18nProvider>)
+
+  // Bound OKR team appears once (merged) and opens OKR swarm
+  expect(screen.getAllByText('Promo Growth Team')).toHaveLength(1)
+  expect(screen.queryByText('Archived Squad')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: /Promo Growth Team/ }))
+  expect(onSwarm).toHaveBeenCalledWith('promo')
+
+  // Independent Swarm v2 team opens standalone swarm workspace
+  fireEvent.click(screen.getByRole('button', { name: /Docs Squad/ }))
+  expect(onOpenSwarm).toHaveBeenCalledWith('sw-dev')
+
+  // Project with OKR but no bound team shows standalone OKR row
+  const soloOkrBtn = screen.getByRole('button', { name: 'OKR' })
+  fireEvent.click(soloOkrBtn)
+  expect(onOpenOkr).toHaveBeenCalledWith('solo-okr', false)
+})

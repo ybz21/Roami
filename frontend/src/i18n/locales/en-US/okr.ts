@@ -71,6 +71,8 @@ export default {
   'okr.adoptUpdate': 'Use updated objective',
   'okr.dayChange': 'Daily change',
   'okr.create': "New OKR",
+  'okr.open': "Open OKR",
+  'okr.teamBadge': "OKR team",
   'okr.startBuilding': "Set up OKR",
   'okr.selectProject': "Which project is this objective for?",
   'okr.allConfigured': "These projects already have OKRs. Open one from the overview.",
