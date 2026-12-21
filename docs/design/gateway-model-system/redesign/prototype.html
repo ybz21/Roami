@@ -1,0 +1,1279 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark" data-pointer="fine">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>大模型网关 2.0 · 全链路交互原型 · Roami</title>
+<style>
+  :root, html[data-theme="dark"] {
+    --bg-base: #0d1117;
+    --bg-container: #161b22;
+    --bg-elevated: #1b222b;
+    --border: #30363d;
+    --border-subtle: #21262d;
+    --text-bright: #e6edf3;
+    --text-dim: #8b949e;
+    --text-dimmer: #6e7681;
+    --sel-bg: rgba(255, 255, 255, 0.065);
+    --list-hover: rgba(255, 255, 255, 0.025);
+    --accent: #58a6ff;
+    --accent-solid: #1f6feb;
+    --on-accent: #ffffff;
+    --accent-soft: rgba(88, 166, 255, 0.14);
+    --accent-border: rgba(88, 166, 255, 0.42);
+    --ok: #3fb950;
+    --ok-soft: rgba(63, 185, 80, 0.14);
+    --ok-border: rgba(63, 185, 80, 0.38);
+    --warn: #d29922;
+    --warn-soft: rgba(210, 153, 34, 0.14);
+    --warn-border: rgba(210, 153, 34, 0.4);
+    --danger: #f85149;
+    --danger-soft: rgba(248, 81, 73, 0.14);
+    --danger-border: rgba(248, 81, 73, 0.4);
+  }
+  html[data-theme="light"] {
+    --bg-base: #f6f8fa;
+    --bg-container: #ffffff;
+    --bg-elevated: #ffffff;
+    --border: #d0d7de;
+    --border-subtle: #e6e9ec;
+    --text-bright: #1f2328;
+    --text-dim: #57606a;
+    --text-dimmer: #8c959f;
+    --sel-bg: rgba(27, 31, 36, 0.055);
+    --list-hover: rgba(27, 31, 36, 0.04);
+    --accent: #0969da;
+    --accent-solid: #0969da;
+    --on-accent: #ffffff;
+    --accent-soft: rgba(9, 105, 218, 0.1);
+    --accent-border: rgba(9, 105, 218, 0.35);
+    --ok: #1a7f37;
+    --ok-soft: rgba(26, 127, 55, 0.1);
+    --ok-border: rgba(26, 127, 55, 0.35);
+    --warn: #9a6700;
+    --warn-soft: rgba(154, 103, 0, 0.12);
+    --warn-border: rgba(154, 103, 0, 0.35);
+    --danger: #cf222e;
+    --danger-soft: rgba(207, 34, 46, 0.1);
+    --danger-border: rgba(207, 34, 46, 0.35);
+  }
+  :root {
+    --fs-micro: 11px; --fs-meta: 12px; --fs-sm: 13px; --fs-body: 14px; --fs-lg: 16px; --fs-title: 22px;
+    --r-xs: 6px; --r-sm: 10px; --r-card: 14px; --r-pill: 999px;
+    --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px;
+    --ctl-h: 32px;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    height: 100%; margin: 0; overflow: hidden;
+    background: var(--bg-base); color: var(--text-bright);
+    font: 400 var(--fs-body)/1.5 Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+  svg { display: block; flex-shrink: 0; }
+
+  .proto-bar {
+    display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap;
+    min-height: 36px; padding: var(--sp-1) var(--sp-4);
+    background: var(--bg-container); border-bottom: 1px solid var(--border-subtle);
+    font-size: var(--fs-meta);
+  }
+  .proto-badge {
+    padding: 2px var(--sp-2); border-radius: var(--r-pill);
+    background: var(--accent-soft); color: var(--accent);
+    font-size: var(--fs-micro); font-weight: 600;
+  }
+  .proto-btn {
+    height: 24px; padding: 0 var(--sp-2);
+    border: 1px solid var(--border); border-radius: var(--r-xs);
+    background: var(--bg-base); color: var(--text-dim);
+    font-size: var(--fs-meta); cursor: pointer;
+  }
+  .proto-spacer { flex: 1; }
+  .proto-link { color: var(--accent); text-decoration: none; font-size: var(--fs-meta); }
+  .proto-link:hover { text-decoration: underline; }
+
+  .app-root { display: flex; flex-direction: column; height: calc(100% - 36px); min-height: 0; }
+  .cap-head {
+    flex: none; padding: var(--sp-3) var(--sp-4) 0;
+    background: var(--bg-base); border-bottom: 1px solid var(--border-subtle);
+  }
+  .cap-head h1 { margin: 0 0 var(--sp-2); font-size: var(--fs-lg); font-weight: 650; }
+  .cap-tabs { display: flex; gap: var(--sp-4); overflow-x: auto; }
+  .cap-tab {
+    position: relative; padding: var(--sp-2) 0; background: none; border: 0;
+    color: var(--text-dim); font-size: var(--fs-sm); cursor: pointer; white-space: nowrap;
+  }
+  .cap-tab.is-active { color: var(--accent); font-weight: 500; }
+  .cap-tab.is-active::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--accent); }
+
+  .cap-body { flex: 1; min-height: 0; display: flex; }
+  .sub-nav {
+    flex: none; width: 176px;
+    padding: var(--sp-3) var(--sp-2);
+    border-right: 1px solid var(--border-subtle);
+    display: flex; flex-direction: column; gap: 2px;
+    overflow-y: auto;
+  }
+  .nav-group-label {
+    padding: var(--sp-3) var(--sp-3) var(--sp-1);
+    font-size: var(--fs-micro); color: var(--text-dimmer);
+    text-transform: uppercase; letter-spacing: 0.05em; font-weight: 600;
+  }
+  .nav-group-label:first-child { padding-top: var(--sp-1); }
+  .sub-nav-item {
+    display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2);
+    height: 34px; padding: 0 var(--sp-3);
+    border: 0; border-radius: var(--r-sm);
+    background: none; color: var(--text-dim);
+    font-size: var(--fs-sm); text-align: left; cursor: pointer;
+  }
+  .sub-nav-item.is-active { background: var(--sel-bg); color: var(--accent); font-weight: 500; }
+  :where(html[data-pointer="fine"]) .sub-nav-item:hover:not(.is-active) { background: var(--list-hover); color: var(--text-bright); }
+  .nav-pill {
+    padding: 0 6px; border-radius: var(--r-pill);
+    font-size: var(--fs-micro); font-variant-numeric: tabular-nums;
+    background: var(--warn-soft); color: var(--warn);
+  }
+
+  .workspace { flex: 1; min-width: 0; min-height: 0; display: flex; }
+  .main-scroll { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; padding: var(--sp-4) var(--sp-5) var(--sp-5); }
+
+  .tt-pagehead {
+    display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); flex-wrap: wrap;
+    margin-bottom: var(--sp-3);
+  }
+  .tt-pagehead h2 { margin: 0; font-size: var(--fs-title); font-weight: 650; }
+  .head-acts { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
+
+  .tt-btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-1);
+    height: var(--ctl-h); padding: 0 var(--sp-3);
+    border: 1px solid var(--border); border-radius: var(--r-xs);
+    background: var(--bg-container); color: var(--text-bright);
+    font-size: var(--fs-sm); cursor: pointer; white-space: nowrap;
+  }
+  .tt-btn.primary { background: var(--accent-solid); border-color: var(--accent-border); color: var(--on-accent); }
+  .tt-btn.sm { height: 26px; padding: 0 var(--sp-2); font-size: var(--fs-meta); }
+  .tt-act {
+    display: inline-flex; align-items: center; gap: var(--sp-1);
+    height: 28px; padding: 0 var(--sp-2);
+    border: 1px solid transparent; border-radius: var(--r-xs);
+    background: none; color: var(--text-dim); font-size: var(--fs-meta); cursor: pointer; white-space: nowrap;
+  }
+  :where(html[data-pointer="fine"]) .tt-act:hover { background: var(--list-hover); border-color: var(--border-subtle); color: var(--text-bright); }
+  .tt-input, .tt-select, .tt-textarea {
+    border: 1px solid var(--border); border-radius: var(--r-xs);
+    background: var(--bg-container); color: var(--text-bright); font-size: var(--fs-sm);
+  }
+  .tt-input, .tt-select { height: var(--ctl-h); padding: 0 var(--sp-3); }
+  .tt-textarea { width: 100%; padding: var(--sp-2) var(--sp-3); resize: vertical; }
+
+  .seg {
+    display: inline-flex; padding: 2px; border-radius: var(--r-xs);
+    background: var(--bg-container); border: 1px solid var(--border-subtle);
+  }
+  .seg button {
+    height: 26px; padding: 0 var(--sp-3); border: 0; border-radius: 4px;
+    background: none; color: var(--text-dim); font-size: var(--fs-meta); cursor: pointer; white-space: nowrap;
+  }
+  .seg button.is-active { background: var(--sel-bg); color: var(--text-bright); font-weight: 500; }
+
+  .toolbar {
+    display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap;
+    padding-bottom: var(--sp-3); border-bottom: 1px solid var(--border-subtle);
+  }
+  .status-strip {
+    display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap;
+    padding: var(--sp-2) 0; border-block: 1px solid var(--border-subtle);
+    font-size: var(--fs-meta); color: var(--text-dim);
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--ok); }
+  .dot.warn { background: var(--warn); }
+  .dot.danger { background: var(--danger); }
+  .dot.dim { background: var(--text-dimmer); }
+  .sep { width: 1px; height: 14px; background: var(--border-subtle); }
+  .inline-item { display: inline-flex; align-items: center; gap: var(--sp-2); }
+  .budget-bar { width: 96px; height: 5px; border-radius: var(--r-pill); background: var(--border-subtle); overflow: hidden; display: inline-block; vertical-align: middle; }
+  .budget-bar i { display: block; height: 100%; background: var(--accent-solid); }
+  .budget-bar.ok i { background: var(--ok); }
+  .budget-bar.warn i { background: var(--warn); }
+
+  .section { padding: var(--sp-4) 0; border-bottom: 1px solid var(--border-subtle); }
+  .section:last-child { border-bottom: 0; }
+  .sec-head {
+    display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); flex-wrap: wrap;
+    margin-bottom: var(--sp-3);
+  }
+  .sec-head h3 { margin: 0; font-size: var(--fs-body); font-weight: 600; display: flex; align-items: center; gap: var(--sp-2); }
+  .hint { font-size: var(--fs-meta); color: var(--text-dim); margin: 0; }
+
+  .split-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border-bottom: 1px solid var(--border-subtle); }
+  .split-2-1 { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); border-bottom: 1px solid var(--border-subtle); }
+  .pane { min-width: 0; padding: var(--sp-4) 0; }
+  .split-2 > .pane:first-child, .split-2-1 > .pane:first-child { padding-right: var(--sp-5); }
+  .split-2 > .pane:last-child, .split-2-1 > .pane:last-child { border-left: 1px solid var(--border-subtle); padding-left: var(--sp-5); }
+  @media (max-width: 960px) {
+    .split-2, .split-2-1 { grid-template-columns: 1fr; }
+    .split-2 > .pane:first-child, .split-2-1 > .pane:first-child { padding-right: 0; }
+    .split-2 > .pane:last-child, .split-2-1 > .pane:last-child { border-left: 0; border-top: 1px solid var(--border-subtle); padding-left: 0; }
+  }
+
+  .code-box {
+    margin: var(--sp-2) 0 0; padding: var(--sp-3);
+    border: 1px solid var(--border-subtle); border-radius: var(--r-sm);
+    background: var(--bg-container); color: var(--text-bright);
+    font-size: var(--fs-meta); line-height: 1.55; overflow-x: auto; white-space: pre;
+  }
+
+  .table-wrap { overflow-x: auto; }
+  table.g-table {
+    width: 100%; border-collapse: collapse; font-size: var(--fs-sm);
+    font-variant-numeric: tabular-nums; min-width: 720px;
+  }
+  table.g-table th, table.g-table td {
+    padding: var(--sp-2); text-align: left; border-bottom: 1px solid var(--border-subtle);
+  }
+  table.g-table thead th { color: var(--text-dim); font-weight: 500; font-size: var(--fs-meta); }
+  table.g-table th:first-child, table.g-table td:first-child { padding-left: 0; }
+  table.g-table th:last-child, table.g-table td:last-child { padding-right: 0; text-align: right; }
+  table.g-table tr.clickable { cursor: pointer; }
+  :where(html[data-pointer="fine"]) table.g-table tr.clickable:hover { background: var(--list-hover); }
+
+  .badge {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 1px 7px; border-radius: var(--r-pill); font-size: var(--fs-micro); font-weight: 500; white-space: nowrap;
+  }
+  .badge.ok { background: var(--ok-soft); color: var(--ok); }
+  .badge.warn { background: var(--warn-soft); color: var(--warn); }
+  .badge.danger { background: var(--danger-soft); color: var(--danger); }
+  .badge.accent { background: var(--accent-soft); color: var(--accent); }
+  .badge.dim { background: var(--sel-bg); color: var(--text-dim); }
+  .caps-wrap { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+
+  .kpi-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-4); padding: var(--sp-3) 0; border-bottom: 1px solid var(--border-subtle); margin: 0; }
+  .kpi-row.cols-6 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  @media (max-width: 1180px) { .kpi-row.cols-6 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  .kpi dt { font-size: var(--fs-meta); color: var(--text-dim); }
+  .kpi dd { margin: 2px 0 0; font-size: var(--fs-title); font-weight: 650; font-variant-numeric: tabular-nums; }
+  .kpi small { display: block; font-size: var(--fs-meta); color: var(--text-dim); font-weight: 400; }
+
+  /* Charts */
+  .bar-chart { display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: var(--sp-2); align-items: stretch; }
+  .y-col { display: flex; flex-direction: column; justify-content: space-between; align-items: flex-end; height: 140px; font-size: var(--fs-micro); color: var(--text-dim); font-variant-numeric: tabular-nums; }
+  .bars { display: grid; gap: 3px; height: 140px; border-block: 1px solid var(--border-subtle); padding-top: 4px; }
+  .b-col { display: flex; flex-direction: column-reverse; height: 100%; background: none; border: 1px solid transparent; padding: 0; cursor: pointer; border-radius: 3px; }
+  .b-col.is-sel { background: var(--sel-bg); border-color: var(--accent-border); }
+  .b-seg { display: block; width: 100%; border-radius: 1px; }
+  .b-seg.ok { background: var(--accent-solid); }
+  .b-seg.rec { background: var(--ok); }
+  .b-seg.fail { background: var(--danger); }
+  .b-seg.warn { background: var(--warn); }
+  .x-row { display: flex; justify-content: space-between; padding-left: 44px; margin-top: 4px; font-size: var(--fs-micro); color: var(--text-dim); font-variant-numeric: tabular-nums; }
+  .legend { display: flex; gap: var(--sp-4); flex-wrap: wrap; margin-bottom: var(--sp-2); font-size: var(--fs-meta); color: var(--text-dim); }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .sw { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
+
+  .attr-list { list-style: none; margin: 0; padding: 0; display: grid; }
+  .attr-list li + li { border-top: 1px solid var(--border-subtle); }
+  .attr-btn {
+    width: 100%; min-height: 42px; display: grid; grid-template-columns: minmax(0, 1fr) auto;
+    align-content: center; gap: 4px var(--sp-3); padding: var(--sp-2);
+    background: none; border: 1px solid transparent; border-radius: var(--r-xs); text-align: left; cursor: pointer;
+  }
+  .attr-btn.is-sel { background: var(--sel-bg); border-color: var(--accent-border); }
+  .track { grid-column: 1 / -1; height: 4px; background: var(--border-subtle); border-radius: var(--r-pill); overflow: hidden; }
+  .track i { display: block; height: 100%; border-radius: inherit; }
+
+  /* Pool Cards */
+  .card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: var(--sp-3); }
+  .pool-card {
+    background: var(--bg-container); border: 1px solid var(--border-subtle);
+    border-radius: var(--r-card); padding: var(--sp-4);
+    display: flex; flex-direction: column; gap: var(--sp-3);
+  }
+  .pool-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); }
+  .pool-head strong { font-size: var(--fs-body); }
+  .pool-metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--sp-2); font-size: var(--fs-meta); }
+  .pool-metrics span { display: block; color: var(--text-dim); }
+  .pool-metrics strong { font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+  .member-list { display: grid; gap: 6px; padding-top: var(--sp-2); border-top: 1px solid var(--border-subtle); }
+  .member-row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); font-size: var(--fs-meta); }
+
+  /* Budget / Quota cards */
+  .quota-list { display: grid; gap: var(--sp-3); }
+  .quota-row { display: grid; gap: 6px; font-size: var(--fs-sm); }
+  .quota-head { display: flex; justify-content: space-between; align-items: baseline; }
+  .quota-track { height: 6px; border-radius: var(--r-pill); background: var(--border-subtle); overflow: hidden; }
+  .quota-track i { display: block; height: 100%; border-radius: inherit; }
+
+  .chips { display: flex; gap: var(--sp-2); flex-wrap: wrap; margin: var(--sp-2) 0 var(--sp-3); }
+  .chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    height: 26px; padding: 0 var(--sp-2); border-radius: var(--r-xs);
+    background: var(--accent-soft); border: 1px solid var(--accent-border);
+    color: var(--text-bright); font-size: var(--fs-meta); cursor: pointer;
+  }
+
+  /* Drawer */
+  .drawer {
+    flex: none; width: 440px; max-width: 100%;
+    border-left: 1px solid var(--border-subtle); background: var(--bg-base);
+    display: flex; flex-direction: column; min-height: 0;
+  }
+  .drawer[hidden] { display: none; }
+  .drawer-head {
+    display: flex; align-items: center; gap: var(--sp-2);
+    padding: var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--border-subtle);
+  }
+  .drawer-head h3 { margin: 0; font-size: var(--fs-body); font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .drawer-body { flex: 1; min-height: 0; overflow-y: auto; padding: var(--sp-4); display: flex; flex-direction: column; gap: var(--sp-3); }
+  .field-col { display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-meta); color: var(--text-dim); }
+  .box {
+    padding: var(--sp-3); border-radius: var(--r-sm);
+    background: var(--bg-container); border: 1px solid var(--border-subtle);
+    display: flex; flex-direction: column; gap: var(--sp-2); font-size: var(--fs-sm);
+  }
+  .tl { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-3); }
+  .tl li { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; gap: var(--sp-2); align-items: start; font-size: var(--fs-sm); }
+  .tl-dot { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: var(--fs-micro); font-weight: 600; }
+  .tl-dot.ok { background: var(--ok-soft); color: var(--ok); }
+  .tl-dot.danger { background: var(--danger-soft); color: var(--danger); }
+  .mini-bar { width: 52px; height: 4px; background: var(--border-subtle); border-radius: var(--r-pill); overflow: hidden; display: inline-block; vertical-align: middle; margin-left: 6px; }
+  .mini-bar i { display: block; height: 100%; background: var(--accent-solid); }
+
+  .toast {
+    position: fixed; bottom: var(--sp-4); right: var(--sp-4); z-index: 50;
+    padding: var(--sp-2) var(--sp-3); border-radius: var(--r-xs);
+    background: var(--bg-elevated); border: 1px solid var(--border);
+    color: var(--text-bright); font-size: var(--fs-sm);
+  }
+  .toast[hidden] { display: none; }
+</style>
+</head>
+<body>
+
+<div class="proto-bar">
+  <span class="proto-badge">Gateway 2.0 完整交互原型</span>
+  <span style="color:var(--text-dim)">全部 7 个页面均为高保真可交互实现（支持抽屉编排、在线试跑、路由试算、监控→审计联动）</span>
+  <span class="proto-spacer"></span>
+  <button type="button" class="proto-btn" id="themeBtn">切换浅色</button>
+  <a class="proto-link" href="index.html">返回设计方案</a>
+</div>
+
+<div class="app-root">
+  <header class="cap-head">
+    <h1>能力</h1>
+    <nav class="cap-tabs">
+      <button type="button" class="cap-tab is-active">大模型</button>
+      <button type="button" class="cap-tab">智能体</button>
+      <button type="button" class="cap-tab">插件</button>
+      <button type="button" class="cap-tab">Skill</button>
+      <button type="button" class="cap-tab">MCP</button>
+      <button type="button" class="cap-tab">CLI</button>
+      <button type="button" class="cap-tab">基础工具</button>
+    </nav>
+  </header>
+
+  <div class="cap-body">
+    <nav class="sub-nav" id="subNav" aria-label="大模型网关导航">
+      <div class="nav-group-label">接入与路由</div>
+      <button type="button" class="sub-nav-item is-active" data-page="gateway"><span>网关接入</span></button>
+      <button type="button" class="sub-nav-item" data-page="sources"><span>模型源</span><span class="nav-pill">1 冷却</span></button>
+      <button type="button" class="sub-nav-item" data-page="pools"><span>路由聚合</span></button>
+      <button type="button" class="sub-nav-item" data-page="directory"><span>模型目录与试跑</span></button>
+      <div class="nav-group-label">观测与排障</div>
+      <button type="button" class="sub-nav-item" data-page="monitor"><span>运行监控</span></button>
+      <button type="button" class="sub-nav-item" data-page="audit"><span>请求审计</span></button>
+      <button type="button" class="sub-nav-item" data-page="usage"><span>用量与费用</span></button>
+    </nav>
+
+    <section class="workspace">
+      <main class="main-scroll" id="mainView"></main>
+      <aside class="drawer" id="drawer" hidden>
+        <div class="drawer-head">
+          <button type="button" class="tt-act" id="drawerClose" aria-label="关闭">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+          </button>
+          <h3 id="drawerTitle">详情</h3>
+        </div>
+        <div class="drawer-body" id="drawerBody"></div>
+      </aside>
+    </section>
+  </div>
+</div>
+
+<div class="toast" id="toast" hidden></div>
+
+<script>
+const appState = {
+  page: 'gateway',
+  lanEnabled: true,
+  clientTab: 'claude',
+  clientModel: 'coding-pool',
+  srcQuery: '',
+  srcProto: '',
+  dirFilter: 'configured',
+  dirCap: '',
+  dirPrice: '',
+  dirQuery: '',
+  monRange: '1h',
+  monTrend: 'volume',
+  monBucket: null,
+  monReason: null,
+  auditQuery: '',
+  auditOutcome: '',
+  auditSource: '',
+  auditFilters: [],
+  usageRange: '7d',
+  usageGroup: 'model',
+  dailyBudget: 50,
+  keys: [
+    { id: 'k1', name: '本机 Claude Code', suffix: '8f2a', scope: '全部模型', limit: '无上限 · 60 RPM', lastUsed: '1 分钟前', req24h: 540, cost24h: '¥8.40', enabled: true },
+    { id: 'k2', name: '局域网测试机（仅本地）', suffix: '3c91', scope: '仅 22-qwen', limit: '¥0/日 · 20 RPM', lastUsed: '14 分钟前', req24h: 218, cost24h: '¥0.00', enabled: true },
+    { id: 'k3', name: 'CI 自动化脚本', suffix: 'b704', scope: 'coding-pool', limit: '¥15/日 · 30 RPM', lastUsed: '3 小时前', req24h: 86, cost24h: '¥2.10', enabled: true },
+    { id: 'k4', name: '旧版手机端调试', suffix: '19e0', scope: 'local-fast', limit: '¥5/日 · 10 RPM', lastUsed: '5 天前', req24h: 0, cost24h: '¥0.00', enabled: false }
+  ],
+  sources: [
+    { id: '22-qwen', name: '22-qwen（本机 vLLM）', kind: '本机私有', proto: 'openai', protoLabel: 'OpenAI 兼容', url: 'http://192.168.1.22:8000/v1', health: 'ok', status: '健康在线', enabledCount: 2, totalCount: 2, ttft: '840ms', otps: '62.4 tok/s', req24h: 524, cost24h: '¥0.00', multiplier: '1.0x（零成本）',
+      models: [{ id: 'Qwen4-35B-A3B-FP8', on: true, ctx: '256K', inP: '$0', outP: '$0' }, { id: 'Qwen3-Coder-32B', on: true, ctx: '128K', inP: '$0', outP: '$0' }] },
+    { id: 'openrouter', name: 'OpenRouter 主通道', kind: '云端聚合', proto: 'openai', protoLabel: 'OpenAI 兼容', url: 'https://openrouter.ai/api/v1', health: 'warn', status: 'HTTP 429 冷却 38s', enabledCount: 3, totalCount: 120, ttft: '1.8s', otps: '44.1 tok/s', req24h: 412, cost24h: '¥8.10', multiplier: '1.0x',
+      models: [{ id: 'anthropic/claude-sonnet-4', on: true, ctx: '200K', inP: '$3', outP: '$15' }, { id: 'openai/gpt-5-codex', on: true, ctx: '256K', inP: '$2.5', outP: '$10' }, { id: 'deepseek/deepseek-r1-0528', on: false, ctx: '128K', inP: '$0.55', outP: '$2.19' }] },
+    { id: 'anthropic', name: 'Anthropic 备用源', kind: '官方直连', proto: 'anthropic', protoLabel: 'Anthropic 原生', url: 'https://api.anthropic.com', health: 'ok', status: '健康在线', enabledCount: 2, totalCount: 5, ttft: '1.5s', otps: '51.2 tok/s', req24h: 238, cost24h: '¥5.40', multiplier: '1.0x',
+      models: [{ id: 'claude-sonnet-4-20250514', on: true, ctx: '200K', inP: '$3', outP: '$15' }, { id: 'claude-opus-4', on: true, ctx: '200K', inP: '$15', outP: '$75' }] },
+    { id: 'minimax', name: 'MiniMax 国内', kind: '插件账号池', proto: 'openai', protoLabel: 'OpenAI 兼容', url: 'https://api.minimaxi.com/v1', health: 'ok', status: '健康在线（2 账号）', enabledCount: 1, totalCount: 3, ttft: '960ms', otps: '74.5 tok/s', req24h: 110, cost24h: '¥0.70', multiplier: '1.0x',
+      models: [{ id: 'MiniMax-M2.5', on: true, ctx: '200K', inP: '¥1', outP: '¥4' }] }
+  ],
+  pools: [
+    { id: 'coding-pool', name: '日常编码聚合池', strategy: '智能容灾', healthText: '2 / 3 健康 · 1 冷却', tone: 'warn', req1h: 756, sr: '97.9%', ttft: '1.6s', switches: 52, cooldown: '60s',
+      members: [
+        { source: 'OpenRouter 主通道', model: 'anthropic/claude-sonnet-4', weight: 60, status: 'cooldown', ctx: '200K', price: '$3/$15' },
+        { source: 'Anthropic 备用源', model: 'claude-sonnet-4-20250514', weight: 30, status: 'ok', ctx: '200K', price: '$3/$15' },
+        { source: '22-qwen（本机 vLLM）', model: 'Qwen4-35B-A3B-FP8', weight: 10, status: 'ok', ctx: '256K', price: '免费' }
+      ] },
+    { id: 'local-fast', name: '本机低延迟池', strategy: '最低延迟优先', healthText: '2 / 2 健康', tone: 'ok', req1h: 418, sr: '100%', ttft: '820ms', switches: 0, cooldown: '30s',
+      members: [
+        { source: '22-qwen（本机 vLLM）', model: 'Qwen4-35B-A3B-FP8', weight: 70, status: 'ok', ctx: '256K', price: '免费' },
+        { source: '22-qwen（本机 vLLM）', model: 'Qwen3-Coder-32B', weight: 30, status: 'ok', ctx: '128K', price: '免费' }
+      ] },
+    { id: 'free-only', name: '零成本免费池', strategy: '仅免费策略', healthText: '2 / 2 健康', tone: 'ok', req1h: 110, sr: '100%', ttft: '940ms', switches: 4, cooldown: '45s',
+      members: [
+        { source: '22-qwen（本机 vLLM）', model: 'Qwen4-35B-A3B-FP8', weight: 50, status: 'ok', ctx: '256K', price: '免费' },
+        { source: 'OpenRouter 主通道', model: 'qwen3-coder-480b:free', weight: 50, status: 'ok', ctx: '256K', price: '已确认免费' }
+      ] }
+  ],
+  models: [
+    { id: 'coding-pool', name: '日常编码聚合池', kind: 'pool', source: '聚合（3 成员）', caps: ['Tools', 'Reasoning', '200K'], price: '随成员', priceKind: 'paid', users: 'Claude Code, Roami Main', enabled: true },
+    { id: 'Qwen4-35B-A3B-FP8', name: 'Qwen4-35B-A3B-FP8', kind: 'native', source: '22-qwen', caps: ['Tools', '256K'], price: '免费', priceKind: 'free', users: 'Roami Main, 局域网测试机', enabled: true },
+    { id: 'claude-sonnet-4', name: 'claude-sonnet-4', kind: 'native', source: 'Anthropic 备用源', caps: ['Tools', 'Vision', '200K'], price: '$3 / $15', priceKind: 'paid', users: 'Claude Code', enabled: true },
+    { id: 'gpt-5-codex', name: 'gpt-5-codex', kind: 'native', source: 'OpenRouter 主通道', caps: ['Tools', 'Reasoning', '256K'], price: '$2.5 / $10', priceKind: 'paid', users: 'Codex CLI', enabled: true },
+    { id: 'MiniMax-M2.5', name: 'MiniMax-M2.5', kind: 'native', source: 'MiniMax 国内', caps: ['Tools', '200K'], price: '¥1 / ¥4', priceKind: 'paid', users: '外部客户端', enabled: true },
+    { id: 'deepseek-r1-0528', name: 'deepseek-r1-0528', kind: 'upstream', source: 'OpenRouter 主通道', caps: ['Reasoning', '128K'], price: '$0.55 / $2.19', priceKind: 'paid', users: '—', enabled: false },
+    { id: 'qwen3-coder-480b', name: 'qwen3-coder-480b:free', kind: 'upstream', source: 'OpenRouter 主通道', caps: ['Tools', '256K'], price: '已确认免费', priceKind: 'free', users: '—', enabled: false }
+  ],
+  monBuckets: Array.from({ length: 24 }, (_, i) => {
+    const spike = i >= 16 && i <= 21;
+    return {
+      label: `${String(10 + Math.floor((24 + i * 2.5) / 60)).padStart(2,'0')}:${String(Math.floor((24 + i * 2.5) % 60)).padStart(2,'0')}`,
+      ok: spike ? 32 + (i % 4) * 5 : 46 + (i % 5) * 4,
+      rec: spike ? 6 + (i % 3) * 3 : (i % 4 === 0 ? 1 : 0),
+      fail: spike ? (i === 19 || i === 20 ? 5 : 2) : 0,
+      ttft50: spike ? 2200 + (i - 16) * 260 : 1080 + (i % 4) * 140,
+      ttft95: spike ? 9400 + (i === 19 ? 6200 : 1200) : 3400 + (i % 3) * 500
+    };
+  }),
+  requests: [
+    { id: 'req-9f2a1c', at: '11:22:14', model: 'coding-pool', source: 'OpenRouter 主通道', caller: 'Claude Code', outcome: 'failed', outcomeLabel: '失败', tone: 'danger', status: 429, ttft: '—', dur: '18.4s', inTok: '42.1K', outTok: '0', cache: '0%', cost: '¥0.00', reason: '上游限流 (429)',
+      attempts: [{ n: 1, src: 'OpenRouter 主通道', m: 'anthropic/claude-sonnet-4', status: 429, ok: false, dur: '620ms', note: 'RATE_LIMIT_EXCEEDED · 触发 60s 冷却' }, { n: 2, src: 'Anthropic 备用源', m: 'claude-sonnet-4-20250514', status: 504, ok: false, dur: '17.8s', note: 'UPSTREAM_GATEWAY_TIMEOUT' }] },
+    { id: 'req-a11f08', at: '11:21:05', model: 'coding-pool', source: 'Anthropic 备用源', caller: 'Claude Code', outcome: 'recovered', outcomeLabel: '切源恢复', tone: 'ok', status: 200, ttft: '1.8s', dur: '14.2s', inTok: '36.4K', outTok: '1.2K', cache: '72%', cost: '¥0.38', reason: 'OpenRouter 429 → Anthropic',
+      attempts: [{ n: 1, src: 'OpenRouter 主通道', m: 'anthropic/claude-sonnet-4', status: 429, ok: false, dur: '410ms', note: 'HTTP 429 限流，自动切源' }, { n: 2, src: 'Anthropic 备用源', m: 'claude-sonnet-4-20250514', status: 200, ok: true, dur: '13.8s', note: 'TTFT 1.4s · 51.2 tok/s · 已结算' }] },
+    { id: 'req-qwen-01', at: '11:20:18', model: 'Qwen4-35B-A3B-FP8', source: '22-qwen', caller: 'Roami Main', outcome: 'success', outcomeLabel: '直接成功', tone: 'accent', status: 200, ttft: '9.1s', dur: '12.7s', inTok: '302K', outTok: '980', cache: '8%', cost: '¥0.00', reason: '大上下文 Prefill',
+      attempts: [{ n: 1, src: '22-qwen（本机 vLLM）', m: 'Qwen4-35B-A3B-FP8', status: 200, ok: true, dur: '12.7s', note: 'TTFT 9.1s · 27.4 tok/s · 本机免费' }] },
+    { id: 'req-8c10e4', at: '11:19:47', model: 'gpt-5-codex', source: 'OpenRouter 主通道', caller: 'Codex CLI', outcome: 'failed', outcomeLabel: '失败', tone: 'danger', status: 504, ttft: '—', dur: '30.1s', inTok: '28.4K', outTok: '0', cache: '0%', cost: '¥0.00', reason: '上游超时 (504)',
+      attempts: [{ n: 1, src: 'OpenRouter 主通道', m: 'openai/gpt-5-codex', status: 504, ok: false, dur: '30.1s', note: 'UPSTREAM_TIMEOUT' }] },
+    { id: 'req-3c71a0', at: '11:18:22', model: 'coding-pool', source: 'Anthropic 备用源', caller: 'Roami Main', outcome: 'success', outcomeLabel: '直接成功', tone: 'accent', status: 200, ttft: '1.1s', dur: '6.4s', inTok: '14.2K', outTok: '640', cache: '81%', cost: '¥0.16', reason: '—',
+      attempts: [{ n: 1, src: 'Anthropic 备用源', m: 'claude-sonnet-4-20250514', status: 200, ok: true, dur: '6.4s', note: 'TTFT 1.1s · 56.8 tok/s · 已结算' }] },
+    { id: 'req-2b55d1', at: '11:15:09', model: 'MiniMax-M2.5', source: 'MiniMax 国内', caller: 'CI 自动化脚本', outcome: 'success', outcomeLabel: '直接成功', tone: 'accent', status: 200, ttft: '890ms', dur: '3.9s', inTok: '6.4K', outTok: '410', cache: '64%', cost: '¥0.02', reason: '—',
+      attempts: [{ n: 1, src: 'MiniMax 国内', m: 'MiniMax-M2.5', status: 200, ok: true, dur: '3.9s', note: 'TTFT 890ms · 74.5 tok/s · 已结算' }] }
+  ]
+};
+
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg; el.hidden = false;
+  clearTimeout(toast._t); toast._t = setTimeout(() => { el.hidden = true; }, 2200);
+}
+function openDrawer(title, html) {
+  document.getElementById('drawerTitle').textContent = title;
+  document.getElementById('drawerBody').innerHTML = html;
+  document.getElementById('drawer').hidden = false;
+}
+function closeDrawer() { document.getElementById('drawer').hidden = true; }
+
+function clientSnippet(kind, model) {
+  const host = appState.lanEnabled ? 'https://192.168.1.22:13579' : 'http://127.0.0.1:13579';
+  if (kind === 'claude') return `export ANTHROPIC_BASE_URL="${host}/api/gateway/anthropic"\nexport ANTHROPIC_AUTH_TOKEN="$ROAMI_GATEWAY_KEY"\nexport ANTHROPIC_MODEL="${model}"\nclaude`;
+  if (kind === 'codex') return `export OPENAI_BASE_URL="${host}/api/gateway/v1"\nexport OPENAI_API_KEY="$ROAMI_GATEWAY_KEY"\ncodex --model "${model}"`;
+  if (kind === 'opencode') return `roami agent gateway inject opencode --model "${model}"`;
+  if (kind === 'curl') return `curl -s ${host}/api/gateway/v1/chat/completions \\\n  -H "Authorization: Bearer $ROAMI_GATEWAY_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${model}","messages":[{"role":"user","content":"ping"}]}'`;
+  return `from openai import OpenAI\nclient = OpenAI(base_url="${host}/api/gateway/v1", api_key=os.environ["ROAMI_GATEWAY_KEY"])\nresp = client.chat.completions.create(model="${model}", messages=[{"role":"user","content":"ping"}])`;
+}
+
+/* 1. GATEWAY HUB */
+function renderGateway() {
+  const host = appState.lanEnabled ? 'https://192.168.1.22:13579/api/gateway/v1' : 'http://127.0.0.1:13579/api/gateway/v1';
+  const enabledModels = appState.models.filter(m => m.enabled);
+  const pct = Math.min(100, Math.round(14.2 / appState.dailyBudget * 100));
+  return `
+    <header class="tt-pagehead">
+      <h2>网关接入</h2>
+      <div class="head-acts">
+        <button type="button" class="tt-btn" id="goDirBtn">浏览模型目录</button>
+        <button type="button" class="tt-btn primary" id="openNewKeyBtn">新建访问密钥</button>
+      </div>
+    </header>
+    <div class="status-strip">
+      <span class="inline-item"><span class="dot"></span>网关在线 · <code>${host}</code></span>
+      <span class="sep"></span>
+      <label class="inline-item" style="cursor:pointer"><input type="checkbox" id="lanSwitch" ${appState.lanEnabled ? 'checked' : ''}><span>允许局域网访问</span></label>
+      <span class="sep"></span>
+      <span class="inline-item">今日预算 <strong style="color:var(--text-bright)">¥14.20 / ¥${appState.dailyBudget}.00</strong> <span class="budget-bar"><i style="width:${pct}%"></i></span></span>
+      <span class="sep"></span>
+      <span class="inline-item">活跃密钥 <strong style="color:var(--text-bright)">${appState.keys.filter(k => k.enabled).length}</strong></span>
+    </div>
+    <section class="section">
+      <div class="sec-head">
+        <h3>一键接入客户端</h3>
+        <div class="seg" id="clientSeg">
+          ${[['claude','Claude Code'],['codex','Codex CLI'],['opencode','OpenCode'],['curl','curl'],['python','Python']].map(([k,l]) =>
+            `<button type="button" class="${appState.clientTab === k ? 'is-active' : ''}" data-ctab="${k}">${l}</button>`).join('')}
+        </div>
+      </div>
+      <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+        <label class="inline-item" style="font-size:var(--fs-meta);color:var(--text-dim)">
+          <span>调用模型</span>
+          <select class="tt-select" id="clientModelSel">
+            ${enabledModels.map(m => `<option value="${m.id}" ${m.id === appState.clientModel ? 'selected' : ''}>${m.name} (${m.id})</option>`).join('')}
+          </select>
+        </label>
+        <button type="button" class="tt-btn primary" id="injectClientBtn">一键写入本机配置</button>
+        <button type="button" class="tt-btn" id="copySnippetBtn">复制命令</button>
+        <button type="button" class="tt-act" id="tryPlaygroundBtn">在 Playground 试跑</button>
+      </div>
+      <pre class="code-box">${clientSnippet(appState.clientTab, appState.clientModel)}</pre>
+    </section>
+    <section class="section">
+      <div class="sec-head">
+        <h3>访问密钥（Scoped Access Keys）</h3>
+        <span class="hint">按密钥限定可用模型白名单、日预算与速率上限，支持按密钥直接下钻审计</span>
+      </div>
+      <div class="table-wrap">
+        <table class="g-table">
+          <thead><tr><th>名称</th><th>尾号</th><th>允许范围</th><th>限流 / 日限额</th><th>最后活跃</th><th>24h 用量 / 费用</th><th>状态</th><th>操作</th></tr></thead>
+          <tbody>
+            ${appState.keys.map(k => `<tr>
+              <td><strong>${k.name}</strong></td>
+              <td><code>****${k.suffix}</code></td>
+              <td><span class="badge accent">${k.scope}</span></td>
+              <td style="color:var(--text-dim)">${k.limit}</td>
+              <td style="color:var(--text-dim)">${k.lastUsed}</td>
+              <td>${k.req24h} 次 · ${k.cost24h}</td>
+              <td><span class="badge ${k.enabled ? 'ok' : 'dim'}">${k.enabled ? '启用' : '已禁用'}</span></td>
+              <td>
+                <button type="button" class="tt-act" data-toggle-key="${k.id}">${k.enabled ? '禁用' : '启用'}</button>
+                <button type="button" class="tt-act" data-audit-key="${k.name}">看审计</button>
+              </td>
+            </tr>`).join('')}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  `;
+}
+
+/* 2. SOURCES */
+function renderSources() {
+  const list = appState.sources.filter(s =>
+    (!appState.srcProto || s.proto === appState.srcProto) &&
+    (!appState.srcQuery || (s.name + s.url + s.kind).toLowerCase().includes(appState.srcQuery.toLowerCase()))
+  );
+  const totalEnabled = appState.sources.reduce((n, s) => n + s.models.filter(m => m.on).length, 0);
+  return `
+    <header class="tt-pagehead">
+      <h2>模型源</h2>
+      <div class="head-acts">
+        <button type="button" class="tt-btn" id="probeAllBtn">全部连通性抽检</button>
+        <button type="button" class="tt-btn primary" id="addSrcBtn">添加模型源</button>
+      </div>
+    </header>
+    <dl class="kpi-row">
+      <div class="kpi"><dt>已接入模型源</dt><dd>${appState.sources.length}</dd><small>本机 1 · 云端 2 · 插件池 1</small></div>
+      <div class="kpi"><dt>实时健康态</dt><dd style="color:var(--ok)">3 / ${appState.sources.length}</dd><small style="color:var(--warn)">1 个通道 HTTP 429 冷却中</small></div>
+      <div class="kpi"><dt>已启用上游模型</dt><dd>${totalEnabled}</dd><small>跨 4 个源共发现 130 个目录项</small></div>
+      <div class="kpi"><dt>今日总消耗</dt><dd>¥14.20</dd><small>本机免费分担 524 次请求</small></div>
+    </dl>
+    <div class="toolbar" style="margin-top:var(--sp-3)">
+      <input class="tt-input" id="srcSearch" placeholder="搜索模型源名称或 Base URL..." value="${appState.srcQuery}" style="width:260px">
+      <div class="seg" id="srcProtoSeg">
+        <button type="button" class="${appState.srcProto === '' ? 'is-active' : ''}" data-sp="">全部协议</button>
+        <button type="button" class="${appState.srcProto === 'openai' ? 'is-active' : ''}" data-sp="openai">OpenAI 兼容</button>
+        <button type="button" class="${appState.srcProto === 'anthropic' ? 'is-active' : ''}" data-sp="anthropic">Anthropic 原生</button>
+      </div>
+    </div>
+    <div class="table-wrap" style="margin-top:var(--sp-2)">
+      <table class="g-table">
+        <thead><tr><th>模型源 / 类型</th><th>协议 / 地址</th><th>实时健康</th><th>已启用模型</th><th>TTFT / OTPS</th><th>24h 请求与费用</th><th>操作</th></tr></thead>
+        <tbody>
+          ${list.map(s => `<tr class="clickable" data-open-src="${s.id}">
+            <td><span class="inline-item"><span class="dot ${s.health === 'warn' ? 'warn' : ''}"></span><strong>${s.name}</strong><span class="badge dim">${s.kind}</span></span></td>
+            <td><div>${s.protoLabel}</div><div class="hint"><code>${s.url}</code></div></td>
+            <td><span class="badge ${s.health === 'warn' ? 'warn' : 'ok'}">${s.status}</span></td>
+            <td>${s.models.filter(m => m.on).length} / ${s.totalCount}</td>
+            <td>${s.ttft} <span style="color:var(--text-dim)">/</span> ${s.otps}</td>
+            <td>${s.req24h} 次 · ${s.cost24h}</td>
+            <td>
+              <button type="button" class="tt-act" data-src-tab="${s.id}:models">模型开关</button>
+              <button type="button" class="tt-act" data-src-tab="${s.id}:pricing">定价</button>
+              <button type="button" class="tt-act" data-src-tab="${s.id}:probe">抽检</button>
+            </td>
+          </tr>`).join('')}
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
+/* 3. POOLS & ROUTING */
+function renderPools() {
+  return `
+    <header class="tt-pagehead">
+      <h2>路由聚合</h2>
+      <div class="head-acts">
+        <button type="button" class="tt-btn" id="openSimBtn">路由模拟试算</button>
+        <button type="button" class="tt-btn primary" id="newPoolBtn">新建聚合池</button>
+      </div>
+    </header>
+    <dl class="kpi-row">
+      <div class="kpi"><dt>聚合池</dt><dd>${appState.pools.length}</dd><small>覆盖编码、低延迟与免费策略</small></div>
+      <div class="kpi"><dt>活跃健康成员</dt><dd>6 / 7</dd><small style="color:var(--warn)">1 个成员冷却退避中</small></div>
+      <div class="kpi"><dt>1h 自动切源恢复</dt><dd style="color:var(--ok)">56</dd><small>全部在 500ms 内完成回退</small></div>
+      <div class="kpi"><dt>聚合承载流量占比</dt><dd>91.4%</dd><small>1,174 / 1,284 次请求走聚合池</small></div>
+    </dl>
+    <section class="section">
+      <div class="card-grid">
+        ${appState.pools.map(p => `<article class="pool-card">
+          <div class="pool-head">
+            <div><strong>${p.name}</strong><div class="hint">调用 ID: <code>${p.id}</code> · ${p.strategy} · 冷却 ${p.cooldown}</div></div>
+            <span class="badge ${p.tone}">${p.healthText}</span>
+          </div>
+          <div class="pool-metrics">
+            <div><span>1h 请求</span><strong>${p.req1h}</strong></div>
+            <div><span>成功率</span><strong style="color:var(--${p.tone})">${p.sr}</strong></div>
+            <div><span>TTFT P50</span><strong>${p.ttft}</strong></div>
+            <div><span>切源恢复</span><strong style="color:var(--ok)">${p.switches}</strong></div>
+          </div>
+          <div class="member-list">
+            ${p.members.map((m, idx) => `<div class="member-row">
+              <span class="inline-item"><span class="dot ${m.status === 'cooldown' ? 'warn' : ''}"></span><span>#${idx+1} ${m.source}</span><code style="color:var(--text-dim)">${m.model}</code></span>
+              <span class="inline-item"><span class="badge dim">权重 ${m.weight}</span><span class="badge ${m.status === 'cooldown' ? 'warn' : 'dim'}">${m.status === 'cooldown' ? '冷却中' : m.price}</span></span>
+            </div>`).join('')}
+          </div>
+          <div style="display:flex;gap:8px;padding-top:4px">
+            <button type="button" class="tt-btn sm" data-edit-pool="${p.id}">编排成员与权重</button>
+            <button type="button" class="tt-btn sm" data-sim-pool="${p.id}">路由试算</button>
+            <button type="button" class="tt-act" data-mon-pool="${p.id}">看监控</button>
+          </div>
+        </article>`).join('')}
+      </div>
+    </section>
+  `;
+}
+
+/* 4. DIRECTORY & PLAYGROUND */
+function renderDirectory() {
+  const list = appState.models.filter(m => {
+    if (appState.dirFilter === 'configured' && !m.enabled) return false;
+    if (appState.dirFilter === 'pool' && m.kind !== 'pool') return false;
+    if (appState.dirFilter === 'upstream' && m.enabled) return false;
+    if (appState.dirCap && !m.caps.includes(appState.dirCap)) return false;
+    if (appState.dirPrice && m.priceKind !== appState.dirPrice) return false;
+    if (appState.dirQuery && !(m.name + m.id + m.source).toLowerCase().includes(appState.dirQuery.toLowerCase())) return false;
+    return true;
+  });
+  return `
+    <header class="tt-pagehead">
+      <h2>模型目录与试跑</h2>
+      <div class="head-acts"><button type="button" class="tt-btn primary" id="openPgHeader">打开在线试跑台</button></div>
+    </header>
+    <div class="toolbar">
+      <input class="tt-input" id="dirSearch" placeholder="搜索模型名、调用 ID 或模型源..." value="${appState.dirQuery}" style="width:240px">
+      <div class="seg" id="dirSeg">
+        <button type="button" class="${appState.dirFilter === 'configured' ? 'is-active' : ''}" data-df="configured">已启用 (${appState.models.filter(m=>m.enabled).length})</button>
+        <button type="button" class="${appState.dirFilter === 'pool' ? 'is-active' : ''}" data-df="pool">聚合池</button>
+        <button type="button" class="${appState.dirFilter === 'upstream' ? 'is-active' : ''}" data-df="upstream">未启用上游 (${appState.models.filter(m=>!m.enabled).length})</button>
+      </div>
+      <select class="tt-select" id="dirCapSel">
+        <option value="">全部能力</option>
+        ${['Tools','Reasoning','Vision','256K','200K'].map(c => `<option value="${c}" ${appState.dirCap === c ? 'selected' : ''}>${c}</option>`).join('')}
+      </select>
+      <select class="tt-select" id="dirPriceSel">
+        <option value="">全部价格</option>
+        <option value="free" ${appState.dirPrice === 'free' ? 'selected' : ''}>免费 / 本机</option>
+        <option value="paid" ${appState.dirPrice === 'paid' ? 'selected' : ''}>付费</option>
+      </select>
+    </div>
+    <div class="table-wrap" style="margin-top:var(--sp-2)">
+      <table class="g-table">
+        <thead><tr><th>模型 / 调用 ID</th><th>来源</th><th>能力标签</th><th>标价 (In/Out 1M)</th><th>使用方</th><th>状态</th><th>操作</th></tr></thead>
+        <tbody>
+          ${list.map(m => `<tr>
+            <td><strong>${m.name}</strong><div class="hint"><code>${m.id}</code></div></td>
+            <td style="color:var(--text-dim)">${m.source}</td>
+            <td><span class="caps-wrap">${m.caps.map(c => `<span class="badge dim">${c}</span>`).join('')}</span></td>
+            <td><span class="badge ${m.priceKind === 'free' ? 'ok' : 'dim'}">${m.price}</span></td>
+            <td style="color:var(--text-dim)">${m.users}</td>
+            <td><span class="badge ${m.enabled ? 'ok' : 'dim'}">${m.enabled ? '可调用' : '未启用'}</span></td>
+            <td>
+              ${m.enabled
+                ? `<button type="button" class="tt-act" data-pg-model="${m.id}">在线试跑</button><button type="button" class="tt-act" data-copy-id="${m.id}">复制 ID</button>`
+                : `<button type="button" class="tt-btn primary sm" data-enable-model="${m.id}">一键启用</button>`}
+            </td>
+          </tr>`).join('')}
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
+/* 5. MONITORING (FULL 6-DIMENSION) */
+function renderMonitor() {
+  const bks = appState.monBuckets;
+  const peakVol = Math.max(1, ...bks.map(b => b.ok + b.rec + b.fail));
+  const peakLat = Math.max(1, ...bks.map(b => b.ttft95));
+  const reasons = [
+    { k: '上游限流 (429)', n: 9, pct: 50, c: 'var(--danger)' },
+    { k: '上游超时 (504)', n: 5, pct: 27.8, c: 'var(--danger)' },
+    { k: '冷却跳过拦截', n: 3, pct: 16.7, c: 'var(--warn)' },
+    { k: '连接失败', n: 1, pct: 5.6, c: 'var(--danger)' }
+  ];
+  return `
+    <header class="tt-pagehead">
+      <h2>运行监控</h2>
+      <div class="head-acts">
+        <div class="seg" id="monRangeSeg">
+          ${['15m','1h','6h','24h'].map(r => `<button type="button" class="${appState.monRange === r ? 'is-active' : ''}" data-mr="${r}">${r}</button>`).join('')}
+        </div>
+        <button type="button" class="tt-btn primary" id="drillAuditBtn">带当前筛选查看审计</button>
+      </div>
+    </header>
+    <div class="status-strip">
+      <span class="inline-item"><span class="dot warn"></span>部分通道降级</span>
+      <span class="sep"></span>
+      <span class="inline-item">当前在途 <strong style="color:var(--text-bright)">7</strong> 并发</span>
+      <span class="sep"></span>
+      <button type="button" class="badge warn" style="border:1px solid var(--warn-border);cursor:pointer" id="jumpCooldownSrc">OpenRouter 主通道 · HTTP 429 冷却剩余 38s</button>
+    </div>
+    ${(appState.monBucket !== null || appState.monReason) ? `<div class="chips">
+      ${appState.monBucket !== null ? `<button type="button" class="chip" id="clrMonB">时段 ${bks[appState.monBucket].label} ×</button>` : ''}
+      ${appState.monReason ? `<button type="button" class="chip" id="clrMonR">原因: ${appState.monReason} ×</button>` : ''}
+    </div>` : ''}
+    <dl class="kpi-row cols-6">
+      <div class="kpi"><dt>请求量</dt><dd>1,284</dd><small>21.4 次/分钟</small></div>
+      <div class="kpi"><dt>最终成功率</dt><dd style="color:var(--warn)">98.6%</dd><small>一次直通 94.2%</small></div>
+      <div class="kpi"><dt>失败 / 切源恢复</dt><dd><span style="color:var(--danger)">18</span> / <span style="color:var(--ok)">56</span></dd><small>跨源 42 · 同源 14</small></div>
+      <div class="kpi"><dt>首字延迟 TTFT</dt><dd style="color:var(--warn)">1.4s</dd><small>P95 8.2s</small></div>
+      <div class="kpi"><dt>生成速度 OTPS</dt><dd>48.6</dd><small>P95 21.3 tok/s</small></div>
+      <div class="kpi"><dt>平均上下文 / 缓存</dt><dd>18.7K</dd><small style="color:var(--ok)">Cache 命中 68%</small></div>
+    </dl>
+    <div class="split-2-1">
+      <section class="pane">
+        <div class="sec-head">
+          <h3>${appState.monTrend === 'volume' ? '请求结果趋势' : '首字延迟分位趋势'}</h3>
+          <div class="seg" id="monTrendSeg">
+            <button type="button" class="${appState.monTrend === 'volume' ? 'is-active' : ''}" data-mt="volume">请求结果</button>
+            <button type="button" class="${appState.monTrend === 'latency' ? 'is-active' : ''}" data-mt="latency">延迟分位</button>
+          </div>
+        </div>
+        <div class="legend">
+          ${appState.monTrend === 'volume'
+            ? `<span><i class="sw" style="background:var(--accent-solid)"></i>直接成功</span><span><i class="sw" style="background:var(--ok)"></i>切换恢复</span><span><i class="sw" style="background:var(--danger)"></i>最终失败</span>`
+            : `<span><i class="sw" style="background:var(--accent-solid)"></i>TTFT P50</span><span><i class="sw" style="background:var(--warn)"></i>TTFT P95</span>`}
+        </div>
+        <div class="bar-chart">
+          <div class="y-col"><span>${appState.monTrend === 'volume' ? peakVol : (peakLat/1000).toFixed(1)+'s'}</span><span>0</span></div>
+          <div class="bars" style="grid-template-columns:repeat(${bks.length},minmax(0,1fr))">
+            ${bks.map((b, i) => `<button type="button" class="b-col ${appState.monBucket === i ? 'is-sel' : ''}" data-mb="${i}" title="${b.label}">
+              ${appState.monTrend === 'volume'
+                ? `<i class="b-seg ok" style="height:${(b.ok/peakVol*100).toFixed(1)}%"></i><i class="b-seg rec" style="height:${(b.rec/peakVol*100).toFixed(1)}%"></i><i class="b-seg fail" style="height:${(b.fail/peakVol*100).toFixed(1)}%"></i>`
+                : `<i class="b-seg warn" style="height:${(b.ttft95/peakLat*100).toFixed(1)}%"></i>`}
+            </button>`).join('')}
+          </div>
+        </div>
+        <div class="x-row"><span>${bks[0].label}</span><span>${bks[12].label}</span><span>${bks[23].label}</span></div>
+      </section>
+      <section class="pane">
+        <div class="sec-head"><h3>失败与拦截原因</h3><span class="hint">点击过滤并可带条件进审计</span></div>
+        <ul class="attr-list">
+          ${reasons.map(r => `<li><button type="button" class="attr-btn ${appState.monReason === r.k ? 'is-sel' : ''}" data-mrk="${r.k}">
+            <span>${r.k}</span><strong style="color:var(--text-dim);font-size:var(--fs-meta)">${r.n} · ${r.pct}%</strong>
+            <span class="track"><i style="width:${r.pct}%;background:${r.c}"></i></span>
+          </button></li>`).join('')}
+        </ul>
+      </section>
+    </div>
+    <section class="section">
+      <div class="sec-head"><h3>按模型源健康排行</h3><span class="hint">点击任意行直达源详情与抽检</span></div>
+      <div class="table-wrap">
+        <table class="g-table">
+          <thead><tr><th>模型源</th><th>请求占比</th><th>成功率</th><th>TTFT P50 / P95</th><th>OTPS</th><th>状态</th></tr></thead>
+          <tbody>
+            ${appState.sources.map(s => `<tr class="clickable" data-open-src="${s.id}">
+              <td><span class="inline-item"><span class="dot ${s.health === 'warn' ? 'warn' : ''}"></span><strong>${s.name}</strong></span></td>
+              <td>${s.req24h}<span class="mini-bar"><i style="width:${Math.round(s.req24h/5.3)}%"></i></span></td>
+              <td style="color:${s.health === 'warn' ? 'var(--warn)' : 'var(--ok)'}">${s.health === 'warn' ? '96.1%' : '100%'}</td>
+              <td>${s.ttft} / ${s.health === 'warn' ? '11.4s' : '3.8s'}</td>
+              <td>${s.otps}</td>
+              <td><span class="badge ${s.health === 'warn' ? 'warn' : 'ok'}">${s.status}</span></td>
+            </tr>`).join('')}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  `;
+}
+
+/* 6. UNIFIED AUDIT */
+function renderAudit() {
+  const rows = appState.requests.filter(r => {
+    if (appState.auditOutcome && r.outcome !== appState.auditOutcome) return false;
+    if (appState.auditSource && !r.source.includes(appState.auditSource)) return false;
+    if (appState.auditQuery && !(r.id + r.model + r.source + r.caller + r.reason).toLowerCase().includes(appState.auditQuery.toLowerCase())) return false;
+    return appState.auditFilters.every(f => {
+      if (f.k === 'model') return r.model === f.v;
+      if (f.k === 'caller') return r.caller.includes(f.v);
+      if (f.k === 'reason') return r.reason.includes(f.v);
+      return true;
+    });
+  });
+  return `
+    <header class="tt-pagehead">
+      <h2>请求审计</h2>
+      <div class="head-acts"><span class="hint">链路回放 + 账本计费统一视图 · 共命中 ${rows.length} 条</span></div>
+    </header>
+    <div class="toolbar">
+      <input class="tt-input" id="auditSearch" placeholder="搜索 Request ID、模型、调用方或错误原因..." value="${appState.auditQuery}" style="width:280px">
+      <select class="tt-select" id="auditOutSel">
+        <option value="">全部终态</option>
+        <option value="success" ${appState.auditOutcome === 'success' ? 'selected' : ''}>直接成功</option>
+        <option value="recovered" ${appState.auditOutcome === 'recovered' ? 'selected' : ''}>切源恢复</option>
+        <option value="failed" ${appState.auditOutcome === 'failed' ? 'selected' : ''}>最终失败</option>
+      </select>
+      <select class="tt-select" id="auditSrcSel">
+        <option value="">全部模型源</option>
+        <option value="OpenRouter" ${appState.auditSource === 'OpenRouter' ? 'selected' : ''}>OpenRouter 主通道</option>
+        <option value="Anthropic" ${appState.auditSource === 'Anthropic' ? 'selected' : ''}>Anthropic 备用源</option>
+        <option value="22-qwen" ${appState.auditSource === '22-qwen' ? 'selected' : ''}>22-qwen</option>
+      </select>
+    </div>
+    ${appState.auditFilters.length ? `<div class="chips">${appState.auditFilters.map((f,i) => `<button type="button" class="chip" data-rm-af="${i}">${f.label} ×</button>`).join('')}<button type="button" class="tt-act" id="clearAf">清除全部</button></div>` : ''}
+    <div class="table-wrap" style="margin-top:var(--sp-2)">
+      <table class="g-table">
+        <thead><tr><th>时间</th><th>Request ID</th><th>模型 / 最终源</th><th>调用方</th><th>终态</th><th>TTFT / 总耗时</th><th>Token (缓存)</th><th>计费</th><th>操作</th></tr></thead>
+        <tbody>
+          ${rows.map(r => `<tr class="clickable" data-open-req="${r.id}">
+            <td>${r.at}</td>
+            <td><code>${r.id}</code></td>
+            <td><strong>${r.model}</strong><div class="hint">${r.source}</div></td>
+            <td>${r.caller}</td>
+            <td><span class="badge ${r.tone}">${r.outcomeLabel} · ${r.status}</span></td>
+            <td>${r.ttft} / ${r.dur}</td>
+            <td>${r.inTok} / ${r.outTok} <span class="hint">(${r.cache})</span></td>
+            <td>${r.cost}</td>
+            <td><button type="button" class="tt-act">看链路与计费</button></td>
+          </tr>`).join('')}
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
+/* 7. USAGE & COST */
+function renderUsage() {
+  const days = [
+    { d: '12/15', paid: 26, free: 18 }, { d: '12/16', paid: 34, free: 22 }, { d: '12/17', paid: 41, free: 25 },
+    { d: '12/18', paid: 29, free: 28 }, { d: '12/19', paid: 48, free: 31 }, { d: '12/20', paid: 38, free: 35 }, { d: '12/21', paid: 14.2, free: 24 }
+  ];
+  const maxD = 85;
+  const groups = {
+    model: [
+      { name: 'claude-sonnet-4', req: 1840, inT: '42.8M', outT: '2.1M', cacheSave: '¥38.40', cost: '¥142.60', pct: 57 },
+      { name: 'gpt-5-codex', req: 920, inT: '18.4M', outT: '1.3M', cacheSave: '¥14.20', cost: '¥84.20', pct: 34 },
+      { name: 'MiniMax-M2.5', req: 640, inT: '9.1M', outT: '0.8M', cacheSave: '¥3.10', cost: '¥21.80', pct: 9 },
+      { name: 'Qwen4-35B-A3B-FP8（本机）', req: 2410, inT: '58.6M', outT: '3.4M', cacheSave: '本机免费', cost: '¥0.00', pct: 0 }
+    ],
+    source: [
+      { name: 'OpenRouter 主通道', req: 1620, inT: '38.2M', outT: '1.9M', cacheSave: '¥29.10', cost: '¥138.40', pct: 56 },
+      { name: 'Anthropic 备用源', req: 1140, inT: '23.0M', outT: '1.5M', cacheSave: '¥23.50', cost: '¥88.40', pct: 35 },
+      { name: 'MiniMax 国内', req: 640, inT: '9.1M', outT: '0.8M', cacheSave: '¥3.10', cost: '¥21.80', pct: 9 },
+      { name: '22-qwen（本机 vLLM）', req: 2410, inT: '58.6M', outT: '3.4M', cacheSave: '本机免费', cost: '¥0.00', pct: 0 }
+    ],
+    key: [
+      { name: '本机 Claude Code (****8f2a)', req: 2840, inT: '64.2M', outT: '3.2M', cacheSave: '¥41.20', cost: '¥178.40', pct: 72 },
+      { name: 'CI 自动化脚本 (****b704)', req: 780, inT: '14.8M', outT: '1.1M', cacheSave: '¥11.40', cost: '¥52.10', pct: 21 },
+      { name: '其他客户端', req: 410, inT: '6.2M', outT: '0.5M', cacheSave: '¥3.10', cost: '¥18.10', pct: 7 },
+      { name: '局域网测试机 (****3c91)', req: 1780, inT: '43.7M', outT: '2.8M', cacheSave: '本机免费', cost: '¥0.00', pct: 0 }
+    ]
+  }[appState.usageGroup];
+
+  return `
+    <header class="tt-pagehead">
+      <h2>用量与费用</h2>
+      <div class="head-acts">
+        <div class="seg" id="usageRangeSeg">
+          ${[['1d','今日'],['7d','最近 7 天'],['30d','最近 30 天']].map(([k,l]) => `<button type="button" class="${appState.usageRange === k ? 'is-active' : ''}" data-ur="${k}">${l}</button>`).join('')}
+        </div>
+        <button type="button" class="tt-btn" id="editBudgetBtn">调整预算限额</button>
+      </div>
+    </header>
+    <dl class="kpi-row">
+      <div class="kpi"><dt>今日费用</dt><dd>¥14.20</dd><small>日限额 ¥${appState.dailyBudget}.00（已用 ${Math.round(14.2/appState.dailyBudget*100)}%）</small></div>
+      <div class="kpi"><dt>近 7 天累计费用</dt><dd>¥248.60</dd><small>月预算 ¥600.00（已用 41.4%）</small></div>
+      <div class="kpi"><dt>总 Token 消耗</dt><dd>136.5M</dd><small style="color:var(--ok)">Prompt Cache 累计节省 ¥55.70</small></div>
+      <div class="kpi"><dt>本机免费分担率</dt><dd style="color:var(--ok)">41.5%</dd><small>2,410 / 5,810 次请求零费用</small></div>
+    </dl>
+    <div class="split-2">
+      <section class="pane">
+        <div class="sec-head"><h3>近 7 天费用与免费负载趋势</h3><span class="hint">按自然日 · 蓝=付费金额(¥) · 绿=本机免费折算量</span></div>
+        <div class="bar-chart">
+          <div class="y-col"><span>¥85</span><span>¥42</span><span>0</span></div>
+          <div class="bars" style="grid-template-columns:repeat(7,minmax(0,1fr));gap:12px">
+            ${days.map(x => `<div class="b-col" style="cursor:default">
+              <i class="b-seg ok" style="height:${(x.paid/maxD*100).toFixed(1)}%"></i>
+              <i class="b-seg rec" style="height:${(x.free/maxD*100).toFixed(1)}%"></i>
+            </div>`).join('')}
+          </div>
+        </div>
+        <div class="x-row">${days.map(x => `<span>${x.d}</span>`).join('')}</div>
+      </section>
+      <section class="pane">
+        <div class="sec-head"><h3>预算水位与渠道配额余量</h3></div>
+        <div class="quota-list">
+          <div class="quota-row">
+            <div class="quota-head"><span>网关每日总预算</span><strong>¥14.20 / ¥${appState.dailyBudget}.00</strong></div>
+            <div class="quota-track"><i style="width:${Math.min(100,14.2/appState.dailyBudget*100)}%;background:var(--accent-solid)"></i></div>
+          </div>
+          <div class="quota-row">
+            <div class="quota-head"><span>OpenRouter 账户余额</span><strong style="color:var(--warn)">剩余 $12.40 / $50.00</strong></div>
+            <div class="quota-track"><i style="width:75%;background:var(--warn)"></i></div>
+          </div>
+          <div class="quota-row">
+            <div class="quota-head"><span>Anthropic 本月消费</span><strong>$18.20 / $100.00</strong></div>
+            <div class="quota-track"><i style="width:18%;background:var(--ok)"></i></div>
+          </div>
+          <div class="quota-row">
+            <div class="quota-head"><span>MiniMax 资源包余量</span><strong style="color:var(--ok)">剩余 84%（12 天后重置）</strong></div>
+            <div class="quota-track"><i style="width:16%;background:var(--ok)"></i></div>
+          </div>
+        </div>
+      </section>
+    </div>
+    <section class="section">
+      <div class="sec-head">
+        <h3>费用与 Token 明细</h3>
+        <div class="seg" id="usageGrpSeg">
+          <button type="button" class="${appState.usageGroup === 'model' ? 'is-active' : ''}" data-ug="model">按模型</button>
+          <button type="button" class="${appState.usageGroup === 'source' ? 'is-active' : ''}" data-ug="source">按模型源</button>
+          <button type="button" class="${appState.usageGroup === 'key' ? 'is-active' : ''}" data-ug="key">按访问密钥</button>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table class="g-table">
+          <thead><tr><th>维度</th><th>请求数</th><th>输入 Token</th><th>输出 Token</th><th>Cache 节省</th><th>总费用（占比）</th></tr></thead>
+          <tbody>
+            ${groups.map(g => `<tr>
+              <td><strong>${g.name}</strong></td>
+              <td>${g.req.toLocaleString()}</td>
+              <td>${g.inT}</td>
+              <td>${g.outT}</td>
+              <td style="color:var(--ok)">${g.cacheSave}</td>
+              <td><strong>${g.cost}</strong><span class="mini-bar"><i style="width:${g.pct}%"></i></span></td>
+            </tr>`).join('')}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  `;
+}
+
+/* DRAWERS */
+function openSourceDrawer(srcId, tab = 'models') {
+  const s = appState.sources.find(x => x.id === srcId);
+  if (!s) return;
+  const renderBody = (activeTab) => {
+    openDrawer(`模型源 · ${s.name}`, `
+      <div class="seg" id="sdSeg">
+        <button type="button" class="${activeTab === 'models' ? 'is-active' : ''}" data-sdt="models">连接与模型</button>
+        <button type="button" class="${activeTab === 'pricing' ? 'is-active' : ''}" data-sdt="pricing">源级定价</button>
+        <button type="button" class="${activeTab === 'probe' ? 'is-active' : ''}" data-sdt="probe">健康与抽检</button>
+      </div>
+      ${activeTab === 'models' ? `
+        <div class="box">
+          <div class="hint">Base URL: <code>${s.url}</code></div>
+          <div class="hint">协议: ${s.protoLabel} · 状态: ${s.status}</div>
+        </div>
+        <strong style="font-size:var(--fs-sm)">目录模型开关（即时生效）</strong>
+        ${s.models.map((m, idx) => `<div class="box" style="flex-direction:row;align-items:center;justify-content:space-between">
+          <div><strong>${m.id}</strong><div class="hint">上下文 ${m.ctx} · 标价 ${m.inP}/${m.outP}</div></div>
+          <input type="checkbox" data-src-m="${idx}" ${m.on ? 'checked' : ''}>
+        </div>`).join('')}
+      ` : activeTab === 'pricing' ? `
+        <div class="box">
+          <strong>源级价格倍率</strong>
+          <div class="hint">当前生效倍率：${s.multiplier}（用于折扣渠道或中转站自定义汇率）</div>
+          <label class="field-col"><span>自定义倍率</span><input class="tt-input" value="1.0"></label>
+          <button type="button" class="tt-btn primary sm" id="savePriceBtn">保存定价覆盖</button>
+        </div>
+      ` : `
+        <div class="box">
+          <strong>主动质量抽检</strong>
+          <div class="hint">发送轻量请求验证首字延迟与结构化输出协议。</div>
+          <label class="field-col"><span>校验规则</span><select class="tt-select"><option>基础应答</option><option>JSON 严格格式</option><option>Tool Call 协议</option></select></label>
+          <button type="button" class="tt-btn primary" id="runSrcProbe">立即抽检</button>
+          <div id="srcProbeOut"></div>
+        </div>
+      `}
+    `);
+    document.querySelectorAll('[data-sdt]').forEach(b => b.onclick = () => renderBody(b.dataset.sdt));
+    document.querySelectorAll('[data-src-m]').forEach(cb => cb.onchange = e => {
+      s.models[Number(cb.dataset.srcM)].on = e.target.checked;
+      toast(`已${e.target.checked ? '启用' : '停用'} ${s.models[Number(cb.dataset.srcM)].id}`);
+      render();
+    });
+    const sp = document.getElementById('savePriceBtn');
+    if (sp) sp.onclick = () => toast('源级定价覆盖已保存');
+    const rp = document.getElementById('runSrcProbe');
+    if (rp) rp.onclick = () => {
+      document.getElementById('srcProbeOut').innerHTML = `<span class="badge ok">抽检通过 · TTFT 690ms · 58.2 tok/s</span>`;
+    };
+  };
+  renderBody(tab);
+}
+
+function openPoolDrawer(poolId, mode = 'sim') {
+  const p = appState.pools.find(x => x.id === poolId) || appState.pools[0];
+  const draw = (tab) => {
+    openDrawer(`聚合池 · ${p.name}`, `
+      <div class="seg">
+        <button type="button" class="${tab === 'members' ? 'is-active' : ''}" data-pt="members">成员与权重</button>
+        <button type="button" class="${tab === 'sim' ? 'is-active' : ''}" data-pt="sim">路由模拟试算</button>
+      </div>
+      ${tab === 'members' ? `
+        <div class="hint">策略：${p.strategy} · 429 冷却 ${p.cooldown}</div>
+        ${p.members.map((m, idx) => `<div class="box">
+          <div style="display:flex;justify-content:space-between"><strong>#${idx+1} ${m.source}</strong><span class="badge ${m.status === 'cooldown' ? 'warn' : 'ok'}">${m.status === 'cooldown' ? '冷却中' : '健康'}</span></div>
+          <div class="hint"><code>${m.model}</code> · 上下文 ${m.ctx} · ${m.price}</div>
+          <label class="inline-item" style="font-size:var(--fs-meta)"><span>权重</span><input type="range" min="5" max="100" value="${m.weight}" data-pw="${idx}"><strong>${m.weight}</strong></label>
+        </div>`).join('')}
+        <button type="button" class="tt-btn primary" id="savePoolBtn">保存编排</button>
+      ` : `
+        <p class="hint">无需真实消耗 Token，模拟不同故障与能力约束下的即时选路结果：</p>
+        <label class="inline-item"><input type="checkbox" id="sim429" checked><span>主源 OpenRouter 处于 429 冷却</span></label>
+        <label class="inline-item"><input type="checkbox" id="simCtx"><span>请求上下文 220K（超过 200K 上限）</span></label>
+        <label class="inline-item"><input type="checkbox" id="simFree"><span>仅允许免费渠道（日预算已满）</span></label>
+        <div class="box" id="simRes"></div>
+      `}
+    `);
+    document.querySelectorAll('[data-pt]').forEach(b => b.onclick = () => draw(b.dataset.pt));
+    document.querySelectorAll('[data-pw]').forEach(r => r.oninput = e => {
+      p.members[Number(r.dataset.pw)].weight = Number(e.target.value);
+      r.nextElementSibling.textContent = e.target.value;
+    });
+    const sb = document.getElementById('savePoolBtn');
+    if (sb) sb.onclick = () => { toast(`已保存 ${p.name} 成员权重`); render(); };
+    if (tab === 'sim') {
+      const upd = () => {
+        const c429 = document.getElementById('sim429').checked;
+        const cCtx = document.getElementById('simCtx').checked;
+        const cFree = document.getElementById('simFree').checked;
+        const out = document.getElementById('simRes');
+        if (cFree || cCtx) out.innerHTML = `<span class="badge ok">命中：22-qwen（Qwen4-35B-A3B-FP8）</span><div class="hint">${cFree ? '预算保护生效，跳过所有付费云端源。' : '跳过 200K 上限源，自动路由至 256K 本机模型。'}</div>`;
+        else if (c429) out.innerHTML = `<span class="badge ok">命中：Anthropic 备用源（claude-sonnet-4）</span><div class="hint">跳过冷却中的 OpenRouter（剩余 38s），无缝切换至第 2 优先级健康成员。</div>`;
+        else out.innerHTML = `<span class="badge accent">命中：OpenRouter 主通道（claude-sonnet-4）</span><div class="hint">所有成员健康，按最高权重命中主源。</div>`;
+      };
+      ['sim429','simCtx','simFree'].forEach(id => document.getElementById(id).onchange = upd);
+      upd();
+    }
+  };
+  draw(mode);
+}
+
+function openPlayground(modelId) {
+  openDrawer(`在线试跑 · ${modelId}`, `
+    <label class="field-col"><span>目标模型 / 聚合池</span><input class="tt-input" id="pgModel" value="${modelId}"></label>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+      <label class="field-col"><span>协议</span><select class="tt-select" id="pgProto"><option value="openai">OpenAI Chat</option><option value="anthropic">Anthropic Messages</option></select></label>
+      <label class="field-col"><span>校验场景</span><select class="tt-select" id="pgPreset"><option value="text">基础流式应答</option><option value="json">JSON 结构化</option><option value="tool">Tool Call 协议</option></select></label>
+    </div>
+    <label class="field-col"><span>测试提示词</span><textarea class="tt-textarea" id="pgPrompt" rows="3">用一句话介绍当前路由命中的模型与延迟表现。</textarea></label>
+    <button type="button" class="tt-btn primary" id="pgRun">发送试跑请求</button>
+    <div id="pgOut"></div>
+  `);
+  document.getElementById('pgPreset').onchange = e => {
+    const map = { text: '用一句话介绍当前路由命中的模型与延迟表现。', json: '请仅返回合法 JSON：{"status":"ok","model":"..."}', tool: '调用 get_weather(city="Shanghai") 工具并返回结果。' };
+    document.getElementById('pgPrompt').value = map[e.target.value];
+  };
+  document.getElementById('pgRun').onclick = () => {
+    const out = document.getElementById('pgOut');
+    const preset = document.getElementById('pgPreset').value;
+    out.innerHTML = `<div class="hint">正在通过网关路由并流式请求上游...</div>`;
+    setTimeout(() => {
+      const reply = preset === 'json' ? '{"status":"ok","model":"claude-sonnet-4-20250514"}' : preset === 'tool' ? 'tool_call: get_weather({"city": "Shanghai"}) — 协议校验通过' : '你好！本次请求经由 Roami 网关自动避开限流通道，首字延迟 0.92s，流式输出稳定。';
+      out.innerHTML = `<div class="box">
+        <div style="display:flex;justify-content:space-between;align-items:center"><span class="badge ok">HTTP 200 · 试跑成功</span><span class="hint">TTFT 920ms · 58.4 tok/s</span></div>
+        <div class="hint">路由瀑布：<code>${document.getElementById('pgModel').value}</code> → 跳过 OpenRouter(冷却) → 命中 <code>Anthropic 备用源</code></div>
+        <pre class="code-box" style="margin:0;white-space:pre-wrap">${reply}</pre>
+        <div class="hint">Token: 34 in / 42 out · Cache 命中 0% · 估算费用 ¥0.002</div>
+      </div>`;
+    }, 420);
+  };
+}
+
+function openNewKeyDrawer() {
+  openDrawer('新建访问密钥（Scoped Key）', `
+    <label class="field-col"><span>备注名称</span><input class="tt-input" id="nkName" placeholder="例如：测试机 Cursor"></label>
+    <label class="field-col"><span>允许访问的模型范围</span><select class="tt-select" id="nkScope"><option>全部模型</option><option>仅 22-qwen</option><option>coding-pool</option></select></label>
+    <label class="field-col"><span>每日费用上限与速率</span><select class="tt-select" id="nkBudget"><option>¥10/日 · 30 RPM</option><option>¥0/日（仅免费）· 20 RPM</option><option>无上限 · 60 RPM</option></select></label>
+    <button type="button" class="tt-btn primary" id="nkSave">生成密钥</button>
+  `);
+  document.getElementById('nkSave').onclick = () => {
+    const name = document.getElementById('nkName').value.trim() || '新建客户端密钥';
+    appState.keys.unshift({ id: 'k'+Date.now(), name, suffix: Math.random().toString(16).slice(2,6), scope: document.getElementById('nkScope').value, limit: document.getElementById('nkBudget').value, lastUsed: '刚刚创建', req24h: 0, cost24h: '¥0.00', enabled: true });
+    closeDrawer(); toast(`已生成密钥「${name}」`); render();
+  };
+}
+
+function openRequestDrawer(reqId) {
+  const r = appState.requests.find(x => x.id === reqId);
+  if (!r) return;
+  openDrawer(`请求链路与计费 · ${r.id}`, `
+    <div class="box">
+      <div style="display:flex;justify-content:space-between;align-items:center"><strong>${r.model}</strong><span class="badge ${r.tone}">${r.outcomeLabel} · HTTP ${r.status}</span></div>
+      <div class="hint">调用方: ${r.caller} · 最终源: ${r.source} · 时间: ${r.at}</div>
+      <div class="hint">TTFT ${r.ttft} · 总耗时 ${r.dur} · Token ${r.inTok} in / ${r.outTok} out (Cache ${r.cache}) · 费用 <strong>${r.cost}</strong></div>
+    </div>
+    <strong style="font-size:var(--fs-sm)">上游尝试瀑布（Attempts）</strong>
+    <ol class="tl">
+      ${r.attempts.map(a => `<li>
+        <span class="tl-dot ${a.ok ? 'ok' : 'danger'}">${a.n}</span>
+        <div><strong>${a.src}</strong><div class="hint"><code>${a.m}</code></div><div class="hint" style="color:${a.ok ? 'var(--ok)' : 'var(--danger)'}">${a.note}</div></div>
+        <span class="hint">${a.dur}</span>
+      </li>`).join('')}
+    </ol>
+  `);
+}
+
+function render() {
+  document.querySelectorAll('#subNav .sub-nav-item').forEach(btn => btn.classList.toggle('is-active', btn.dataset.page === appState.page));
+  const view = document.getElementById('mainView');
+  if (appState.page === 'gateway') view.innerHTML = renderGateway();
+  else if (appState.page === 'sources') view.innerHTML = renderSources();
+  else if (appState.page === 'pools') view.innerHTML = renderPools();
+  else if (appState.page === 'directory') view.innerHTML = renderDirectory();
+  else if (appState.page === 'monitor') view.innerHTML = renderMonitor();
+  else if (appState.page === 'audit') view.innerHTML = renderAudit();
+  else view.innerHTML = renderUsage();
+
+  const bind = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
+  bind('goDirBtn', () => { appState.page = 'directory'; render(); });
+  bind('openNewKeyBtn', openNewKeyDrawer);
+  bind('injectClientBtn', () => toast(`已自动写入本机 ${appState.clientTab} 网关配置`));
+  bind('copySnippetBtn', () => toast('已复制接入命令'));
+  bind('tryPlaygroundBtn', () => openPlayground(appState.clientModel));
+  const lan = document.getElementById('lanSwitch');
+  if (lan) lan.onchange = e => { appState.lanEnabled = e.target.checked; render(); };
+  const csel = document.getElementById('clientModelSel');
+  if (csel) csel.onchange = e => { appState.clientModel = e.target.value; render(); };
+  document.querySelectorAll('[data-ctab]').forEach(b => b.onclick = () => { appState.clientTab = b.dataset.ctab; render(); });
+  document.querySelectorAll('[data-toggle-key]').forEach(b => b.onclick = () => { const k = appState.keys.find(x => x.id === b.dataset.toggleKey); if (k) { k.enabled = !k.enabled; render(); } });
+  document.querySelectorAll('[data-audit-key]').forEach(b => b.onclick = () => { appState.auditFilters = [{ k: 'caller', v: b.dataset.auditKey.replace('本机 ', ''), label: `调用方: ${b.dataset.auditKey}` }]; appState.page = 'audit'; render(); });
+
+  // Sources
+  bind('probeAllBtn', () => toast('已完成全部 4 个模型源连通性抽检（3 正常 / 1 冷却）'));
+  bind('addSrcBtn', () => toast('打开添加模型源向导（OpenRouter / 自定义 API / 插件）'));
+  const ss = document.getElementById('srcSearch'); if (ss) ss.oninput = e => { appState.srcQuery = e.target.value; render(); };
+  document.querySelectorAll('[data-sp]').forEach(b => b.onclick = () => { appState.srcProto = b.dataset.sp; render(); });
+  document.querySelectorAll('[data-open-src]').forEach(tr => tr.onclick = () => openSourceDrawer(tr.dataset.openSrc, 'models'));
+  document.querySelectorAll('[data-src-tab]').forEach(b => b.onclick = e => { e.stopPropagation(); const [id, tab] = b.dataset.srcTab.split(':'); openSourceDrawer(id, tab); });
+
+  // Pools
+  bind('openSimBtn', () => openPoolDrawer('coding-pool', 'sim'));
+  bind('newPoolBtn', () => toast('打开新建聚合池编辑器'));
+  document.querySelectorAll('[data-edit-pool]').forEach(b => b.onclick = () => openPoolDrawer(b.dataset.editPool, 'members'));
+  document.querySelectorAll('[data-sim-pool]').forEach(b => b.onclick = () => openPoolDrawer(b.dataset.simPool, 'sim'));
+  document.querySelectorAll('[data-mon-pool]').forEach(b => b.onclick = () => { appState.page = 'monitor'; render(); });
+
+  // Directory
+  bind('openPgHeader', () => openPlayground('coding-pool'));
+  const ds = document.getElementById('dirSearch'); if (ds) ds.oninput = e => { appState.dirQuery = e.target.value; render(); };
+  const dc = document.getElementById('dirCapSel'); if (dc) dc.onchange = e => { appState.dirCap = e.target.value; render(); };
+  const dp = document.getElementById('dirPriceSel'); if (dp) dp.onchange = e => { appState.dirPrice = e.target.value; render(); };
+  document.querySelectorAll('[data-df]').forEach(b => b.onclick = () => { appState.dirFilter = b.dataset.df; render(); });
+  document.querySelectorAll('[data-pg-model]').forEach(b => b.onclick = () => openPlayground(b.dataset.pgModel));
+  document.querySelectorAll('[data-copy-id]').forEach(b => b.onclick = () => toast(`已复制调用 ID: ${b.dataset.copyId}`));
+  document.querySelectorAll('[data-enable-model]').forEach(b => b.onclick = () => { const m = appState.models.find(x => x.id === b.dataset.enableModel); if (m) { m.enabled = true; m.kind = 'native'; toast(`已行内一键启用 ${m.name}`); appState.dirFilter = 'configured'; render(); } });
+
+  // Monitor
+  document.querySelectorAll('[data-mr]').forEach(b => b.onclick = () => { appState.monRange = b.dataset.mr; render(); });
+  document.querySelectorAll('[data-mt]').forEach(b => b.onclick = () => { appState.monTrend = b.dataset.mt; render(); });
+  document.querySelectorAll('[data-mb]').forEach(b => b.onclick = () => { const i = Number(b.dataset.mb); appState.monBucket = appState.monBucket === i ? null : i; render(); });
+  document.querySelectorAll('[data-mrk]').forEach(b => b.onclick = () => { const k = b.dataset.mrk; appState.monReason = appState.monReason === k ? null : k; render(); });
+  bind('clrMonB', () => { appState.monBucket = null; render(); });
+  bind('clrMonR', () => { appState.monReason = null; render(); });
+  bind('jumpCooldownSrc', () => { appState.page = 'sources'; render(); openSourceDrawer('openrouter', 'probe'); });
+  bind('drillAuditBtn', () => {
+    appState.auditFilters = appState.monReason ? [{ k: 'reason', v: '429', label: `原因: ${appState.monReason}` }] : [{ k: 'model', v: 'coding-pool', label: '模型: coding-pool' }];
+    appState.page = 'audit'; toast('已携带监控筛选条件进入统一请求审计'); render();
+  });
+
+  // Audit
+  const as = document.getElementById('auditSearch'); if (as) as.oninput = e => { appState.auditQuery = e.target.value; render(); };
+  const ao = document.getElementById('auditOutSel'); if (ao) ao.onchange = e => { appState.auditOutcome = e.target.value; render(); };
+  const asrc = document.getElementById('auditSrcSel'); if (asrc) asrc.onchange = e => { appState.auditSource = e.target.value; render(); };
+  document.querySelectorAll('[data-rm-af]').forEach(b => b.onclick = () => { appState.auditFilters.splice(Number(b.dataset.rmAf), 1); render(); });
+  bind('clearAf', () => { appState.auditFilters = []; render(); });
+  document.querySelectorAll('[data-open-req]').forEach(tr => tr.onclick = () => openRequestDrawer(tr.dataset.openReq));
+
+  // Usage
+  document.querySelectorAll('[data-ur]').forEach(b => b.onclick = () => { appState.usageRange = b.dataset.ur; render(); });
+  document.querySelectorAll('[data-ug]').forEach(b => b.onclick = () => { appState.usageGroup = b.dataset.ug; render(); });
+  bind('editBudgetBtn', () => {
+    openDrawer('调整网关日预算上限', `
+      <p class="hint">达到每日预算上限后，付费云端通道自动熔断，本机免费模型仍可继续调用。</p>
+      <label class="field-col"><span>每日总预算（¥）</span><input class="tt-input" type="number" id="newBudgetInput" value="${appState.dailyBudget}"></label>
+      <button type="button" class="tt-btn primary" id="saveBudgetBtn">保存限额</button>
+    `);
+    document.getElementById('saveBudgetBtn').onclick = () => {
+      appState.dailyBudget = Math.max(10, Number(document.getElementById('newBudgetInput').value) || 50);
+      closeDrawer(); toast(`已更新每日预算上限为 ¥${appState.dailyBudget}`); render();
+    };
+  });
+}
+
+document.querySelectorAll('#subNav .sub-nav-item').forEach(btn => btn.onclick = () => { appState.page = btn.dataset.page; closeDrawer(); render(); });
+document.getElementById('drawerClose').onclick = closeDrawer;
+document.getElementById('themeBtn').onclick = () => {
+  const html = document.documentElement;
+  const next = html.dataset.theme === 'dark' ? 'light' : 'dark';
+  html.dataset.theme = next;
+  document.getElementById('themeBtn').textContent = next === 'dark' ? '切换浅色' : '切换深色';
+};
+
+// Support URL hash ?page=pools/sources/directory/monitor/audit/usage for direct inspection
+const initPage = new URLSearchParams(location.search).get('page');
+if (initPage && ['gateway','sources','pools','directory','monitor','audit','usage'].includes(initPage)) appState.page = initPage;
+render();
+</script>
+</body>
+</html>

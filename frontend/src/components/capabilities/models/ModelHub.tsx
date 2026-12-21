@@ -4,6 +4,7 @@ import ModelAggregationWorkspace from '../aggregation/ModelAggregationWorkspace'
 import ModelMonitoringWorkspace from './ModelMonitoringWorkspace'
 import GatewayRequestDetail from '../gateway/GatewayRequestDetail'
 import GatewayRequestAudit from '../gateway/GatewayRequestAudit'
+import type { RequestAuditPreset } from '../gateway/gateway-request-api'
 import { api } from '../../../api'
 import SourcePricingSettings, { sourcePriceDraftChanged, type SourcePriceDraft } from './SourcePricingSettings'
 import BackButton from '../../BackButton'
@@ -28,7 +29,7 @@ import { gatewayAliasError, gatewayModelNameTaken, openRouterConnection, sourceM
 import '../../settings/agent-settings.css'
 import './model-hub.css'
 
-const tabs = ['catalog', 'aggregate', 'usage', 'monitor', 'audit', 'gateway', 'speech']
+const tabs = ['catalog', 'aggregate', 'gateway', 'monitor', 'audit', 'usage', 'speech']
 const sourceCreation = [
   { key: 'source/new/openrouter', label: 'hub.openRouter.name', hint: 'hub.create.openRouter' },
   { key: 'source/new', label: 'hub.addSource', hint: 'hub.create.api' },
@@ -54,13 +55,33 @@ export default function ModelHub({ sub = '', onNav, embedded = false }: { sub?: 
   const [returnSource, setReturnSource] = useState('')
   const [priceReturn, setPriceReturn] = useState('catalog')
   const [sourceQuery, setSourceQuery] = useState(''), [sourceType, setSourceType] = useState('')
+  const [auditPreset, setAuditPreset] = useState<RequestAuditPreset | null>(null)
   const [addingAccount,setAddingAccount]=useState(''),[accountError,setAccountError]=useState(''),[accountToAuthorize,setAccountToAuthorize]=useState('')
   const visited = useRef({ usage: false, aggregate: false, monitor: false, requestAudit: false, gateway: false })
   const draftNotice = useSettingsDraft('onboarding-model-hub', { sourceDrafts, modelDrafts }, { sourceDrafts: {}, modelDrafts: {} }, draft => { setSourceDrafts(draft.sourceDrafts); setModelDrafts(draft.modelDrafts) }, embedded)
   const navigate = (path: string) => onNav('capabilities/models/' + path)
   const openPool = (pool: string, section?: string, requestId?: string) => navigate('aggregate/' + encodeURIComponent(pool) + (section ? '/' + section : '') + (requestId ? '/' + encodeURIComponent(requestId) : ''))
   const openRequest = (id: string, from: 'aggregate' | 'requests', pool?: string) => navigate('audit/request/' + encodeURIComponent(id) + '/' + from + (pool ? '/' + encodeURIComponent(pool) : ''))
-  const openRequestAudit = () => navigate('audit/requests')
+  const openRequestAudit = (preset?: RequestAuditPreset) => {
+    setAuditPreset(preset ? { ...preset } : null)
+    navigate('audit/requests')
+  }
+  const enableUpstreamModel = async (sourceId: string, upstreamModel: string, displayName: string) => {
+    if (!loaded || controller.busy) return
+    const upstreamSource = sources.find(item => item.id === sourceId)
+    if (!upstreamSource) return
+    const nextModel: CatalogModel = {
+      id: newID(),
+      name: displayName.trim() || upstreamModel,
+      protocol: upstreamSource.protocol,
+      strategy: 'fixed',
+      enabled: true,
+      candidates: [{ sourceId, model: upstreamModel }],
+    }
+    if (await controller.save({ ...value, models: [...models, nextModel] })) {
+      message.success(t('hub.modelSaved'))
+    }
+  }
   const backFromRequest = () => {
     if (auditOrigin === 'monitor') navigate('monitor')
     else if (auditOrigin === 'aggregate' && originPool) navigate('aggregate/' + encodeURIComponent(originPool))
@@ -221,12 +242,12 @@ export default function ModelHub({ sub = '', onNav, embedded = false }: { sub?: 
     {<div className="tt-model-hub-main" hidden={catalogDetail && layout.phone}>
       <Tabs tabPosition={layout.phone ? 'top' : 'left'} className="tt-model-hub-tabs" activeKey={tab} onChange={key => navigate(key)} items={tabs.map(key => ({ key, label: t('hub.tab.' + key + (layout.phone ? '.compact' : '')) }))} />
       <div className="tt-model-catalog-detail" hidden={!fullDetail || layout.phone}><header className="tt-pagehead"><BackButton onClick={back}/><h2>{editorTitle}</h2></header>{fullDetail && !layout.phone && editor}</div>
-      {visited.current.usage && <ModelUsageWorkspace active={usageActive} mode={tab === 'audit' ? 'audit' : 'overview'} controller={billing} sources={sources} onAudit={query => navigate('audit?'+query)} onOverview={()=>navigate('usage')} onRequestAudit={openRequestAudit} />}
+      {visited.current.usage && <ModelUsageWorkspace active={usageActive} mode={tab === 'audit' ? 'audit' : 'overview'} controller={billing} sources={sources} onAudit={query => navigate('audit?'+query)} onOverview={()=>navigate('usage')} onRequestAudit={() => openRequestAudit()} />}
       {visited.current.aggregate && <ModelAggregationWorkspace active={aggregateActive} catalog={loaded} busy={controller.busy} error={controller.error} save={controller.save} retry={controller.retry} onSource={source=>navigate('catalog/source/'+source)} onRequest={(id, pool) => openRequest(id, 'aggregate', pool)} onRequestLimits={() => navigate('usage')} requestedPool={aggregateActive ? detail : ''} requestedSection={id} requestedRequest={section} onOpenRequested={openPool} onCloseRequested={() => navigate('aggregate')}/>}
       {visited.current.monitor && <ModelMonitoringWorkspace active={monitorActive} catalog={loaded} onAudit={openRequestAudit}/>}
-      {visited.current.requestAudit && <GatewayRequestAudit active={requestAudit} catalog={value} onBack={() => navigate('audit')} onRequest={id => openRequest(id, 'requests')} />}
+      {visited.current.requestAudit && <GatewayRequestAudit active={requestAudit} catalog={value} initialFilter={auditPreset} onBack={() => navigate('audit')} onRequest={id => openRequest(id, 'requests')} />}
       {requestDetail && <GatewayRequestDetail key={requestDetail} id={requestDetail} catalog={value} onBack={backFromRequest} onSource={source => navigate('catalog/source/' + source)} onPool={pool => navigate('aggregate/' + encodeURIComponent(pool))} onLimits={() => navigate('usage')} />}
-      {visited.current.gateway && <ModelGatewayWorkspace active={gatewayActive} catalog={value} onChanged={controller.retry} onSource={source=>navigate('catalog/source/'+source)} onPool={pool=>navigate('aggregate/'+encodeURIComponent(pool)+'/members')} onConfigure={route => navigate(models.find(model => model.id === route)?.aggregate ? 'aggregate/' + encodeURIComponent(route) + '/members' : 'catalog/model/' + route)}/>}
+      {visited.current.gateway && <ModelGatewayWorkspace active={gatewayActive} catalog={value} onChanged={controller.retry} onSource={source=>navigate('catalog/source/'+source)} onPool={pool=>navigate('aggregate/'+encodeURIComponent(pool)+'/members')} onConfigure={route => navigate(models.find(model => model.id === route)?.aggregate ? 'aggregate/' + encodeURIComponent(route) + '/members' : 'catalog/model/' + route)} onEnableUpstream={enableUpstreamModel} />}
       {tab==='aggregate'||tab==='monitor'||tab==='gateway'?null:fullDetail ? null : tab === 'usage' || tab === 'audit' ? <GatewayReconciliation controller={billing} /> : <div className="tt-model-hub-scroll">
       {tab !== 'speech' && error}{accountError&&<Alert type="error" role="alert" message={t(accountError)} action={<Button onClick={()=>{setAccountError('');controller.retry()}}>{t('capabilities.models.reread')}</Button>}/>}
       {tab === 'speech' ? <section className="tt-model-hub-speech" aria-label={t('hub.speechTitle')}><header className="tt-pagehead"><h2>{t('hub.tab.speech')}</h2></header><SpeechSettings /></section>

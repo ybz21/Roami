@@ -27,11 +27,13 @@ function routeTestResultLabel(outcome: RouteTest) {
 const rowKey = (row: ModelDirectoryEntry) => (row.configured ? 'configured' : row.candidates?.[0]?.sourceId) + ':' + row.id
 const kindOf = (row: ModelDirectoryEntry) => row.configured ? row.kind === 'aggregate' ? 'pool' : 'native' : 'upstream'
 const stateOf = (row: ModelDirectoryEntry) => !row.configured ? 'gatewayWorkspace.upstream' : row.enabled ? 'modelInteraction.configured' : 'hub.gateway.disabled'
-function ModelRow({ row, users, sources, active, revision, onSelect }: {
+function ModelRow({ row, users, sources, active, revision, onSelect, onEnableUpstream }: {
   row: Entry; users: string[]; sources: ModelCatalog['sources']; active: boolean; revision: string; onSelect: (row: Entry, opener: HTMLElement) => void
+  onEnableUpstream?: (sourceId: string, upstreamModel: string, displayName: string) => Promise<void>
 }) {
   const { t, locale } = useI18n(), { message } = App.useApp()
   const [check, setCheck] = useState<RouteTest | RouteTestUnavailable | 'running'>()
+  const [enabling, setEnabling] = useState(false)
   const pending = useRef<AbortController | null>(null)
   const gatewayName = row.gatewayName, title = directoryModelTitle(row)
   const callable = row.configured && row.enabled && !row.unavailable
@@ -64,6 +66,23 @@ function ModelRow({ row, users, sources, active, revision, onSelect }: {
     <span className="tt-directory-model-source">{t('hub.source')}: {row.sourceName}</span>
     <ModelCapabilities model={row} />
     <div className="tt-directory-model-actions">
+      {!row.configured && row.sourceId && !row.unavailable && onEnableUpstream && (
+        <button
+          type="button"
+          className="tt-act"
+          disabled={enabling}
+          onClick={async () => {
+            setEnabling(true)
+            try {
+              await onEnableUpstream(row.sourceId!, row.candidates?.[0]?.model || row.id, row.name || title)
+            } finally {
+              setEnabling(false)
+            }
+          }}
+        >
+          {t(enabling ? 'gatewayWorkspace.enablingUpstream' : 'gatewayWorkspace.enableUpstream')}
+        </button>
+      )}
       {callable && <button type="button" className="tt-act" aria-label={t('directory.testModel', { model: title })} aria-busy={check === 'running' || undefined} disabled={check === 'running'} onClick={() => void test()}>{t(check === 'running' ? 'directory.testing' : 'directory.test')}</button>}
       <Button type="text" icon={callable ? <CopyIcon /> : <ChevronRight />} aria-label={t(callable ? 'gatewayWorkspace.copyModel' : 'gatewayWorkspace.modelDetails', { model: gatewayName })} onClick={async event => { if (!callable) { onSelect(row, event.currentTarget); return } try { await navigator.clipboard.writeText(gatewayName); message.success(t('common.copied')) } catch { message.error(t('gatewayWorkspace.copyFailed')) } }} />
     </div>
@@ -78,13 +97,13 @@ function ModelRow({ row, users, sources, active, revision, onSelect }: {
     </div>
   </article>
 }
-function ModelGroup({ rows, title, catalog, active, onSelect, action }: { rows: Entry[]; title: string; catalog: ModelCatalog; active: boolean; onSelect: (row: Entry, opener: HTMLElement) => void; action?: React.ReactNode }) {
+function ModelGroup({ rows, title, catalog, active, onSelect, onEnableUpstream, action }: { rows: Entry[]; title: string; catalog: ModelCatalog; active: boolean; onSelect: (row: Entry, opener: HTMLElement) => void; onEnableUpstream?: (sourceId: string, upstreamModel: string, displayName: string) => Promise<void>; action?: React.ReactNode }) {
   const { t } = useI18n(), [page, setPage] = useState(1)
   if (!rows.length) return null
   const current = Math.min(page, Math.max(1, Math.ceil(rows.length / 30)))
-  return <section className="tt-gateway-directory-source" aria-label={title}><div className="tt-directory-source-head"><h3>{title}</h3><span>{t('directory.count', { count: rows.length })}</span>{action}</div><div className="tt-gateway-model-list">{rows.slice((current - 1) * 30, current * 30).map(row => <ModelRow key={rowKey(row)} row={row} users={row.configured ? catalog.uses[row.id] || [] : []} sources={catalog.sources} active={active} revision={catalog.revision} onSelect={onSelect} />)}</div>{rows.length > 30 && <Pagination size="small" current={current} total={rows.length} pageSize={30} showSizeChanger={false} onChange={setPage} />}</section>
+  return <section className="tt-gateway-directory-source" aria-label={title}><div className="tt-directory-source-head"><h3>{title}</h3><span>{t('directory.count', { count: rows.length })}</span>{action}</div><div className="tt-gateway-model-list">{rows.slice((current - 1) * 30, current * 30).map(row => <ModelRow key={rowKey(row)} row={row} users={row.configured ? catalog.uses[row.id] || [] : []} sources={catalog.sources} active={active} revision={catalog.revision} onSelect={onSelect} onEnableUpstream={onEnableUpstream} />)}</div>{rows.length > 30 && <Pagination size="small" current={current} total={rows.length} pageSize={30} showSizeChanger={false} onChange={setPage} />}</section>
 }
-export default function GatewayModelDirectory({ active = true, catalog, onSource, onPool, onConfigure }: { active?: boolean; catalog: ModelCatalog; onSource: (id: string) => void; onPool?: (id: string) => void; onConfigure?: (id: string) => void }) {
+export default function GatewayModelDirectory({ active = true, catalog, onSource, onPool, onConfigure, onEnableUpstream }: { active?: boolean; catalog: ModelCatalog; onSource: (id: string) => void; onPool?: (id: string) => void; onConfigure?: (id: string) => void; onEnableUpstream?: (sourceId: string, upstreamModel: string, displayName: string) => Promise<void> }) {
   const { t, locale } = useI18n(), { message } = App.useApp(), directory = useGatewayModelCatalog(catalog.revision, active)
   const [source, setSource] = useState(''), [query, setQuery] = useState(''), [capability, setCapability] = useState(''), [price, setPrice] = useState(''), [kind, setKind] = useState('configured'), [selectedKey, setSelectedKey] = useState('')
   const opener = useRef<HTMLElement | null>(null)
@@ -118,7 +137,7 @@ export default function GatewayModelDirectory({ active = true, catalog, onSource
     {(directory.failed || failedSources.length > 0) && <Alert type="warning" message={directory.failed ? t('directory.loadFailed') : t('directory.partialRefresh', { sources: new Intl.ListFormat(locale).format(failedSources) })} action={<Button onClick={directory.refresh}>{t('agent.retry')}</Button>} />}
     {directory.loading && <Spin size="small" />}
     <ModelGroup key={'pools/' + filterKey} rows={pools} title={t('gatewayWorkspace.kind.pool')} catalog={catalog} active={active} onSelect={select} />
-    {catalog.sources.map(source => <ModelGroup key={source.id + '/' + filterKey} rows={rows.filter(row => row.kind !== 'aggregate' && row.sourceId === source.id)} title={t('hub.source') + ': ' + source.name} catalog={catalog} active={active} onSelect={select} action={<Button type="text" onClick={() => onSource(source.id)}>{t('gatewayWorkspace.viewSource')}</Button>} />)}
+    {catalog.sources.map(source => <ModelGroup key={source.id + '/' + filterKey} rows={rows.filter(row => row.kind !== 'aggregate' && row.sourceId === source.id)} title={t('hub.source') + ': ' + source.name} catalog={catalog} active={active} onSelect={select} onEnableUpstream={onEnableUpstream} action={<Button type="text" onClick={() => onSource(source.id)}>{t('gatewayWorkspace.viewSource')}</Button>} />)}
     {!rows.length && !directory.loading && <p className="tt-gateway-empty">{t(catalog.sources.length || catalog.models.length ? 'directory.noMatches' : 'hub.empty.connections')}</p>}
   </section>{active && selected && <GatewayInspector title={t('gatewayWorkspace.modelDetails', { model: directoryModelTitle(selected) })} onClose={close}><div className="tt-gateway-editor-scroll"><h3 className="tt-gateway-model-title">{directoryModelTitle(selected)}</h3><span className={'tt-gateway-status' + (canCopy ? ' is-enabled' : '')}>{t(stateOf(selected))}</span><ModelCapabilities model={selected} /><dl className="tt-gateway-model-facts"><div><dt>{t('hub.source')}</dt><dd>{selected.sourceName}</dd></div><div><dt>{t('gatewayWorkspace.kind')}</dt><dd>{t('gatewayWorkspace.kind.' + kindOf(selected))}</dd></div>{selected.configured && <div><dt>{t('gatewayWorkspace.gatewayName')}</dt><dd><code>{selectedGatewayName}</code></dd></div>}{!!users(selected).length && <div><dt>{t('gatewayOptions.usedBy')}</dt><dd>{[...new Set(users(selected))].join(', ')}</dd></div>}{gateway?.aggregate ? <><div><dt>{t('pool.strategy')}</dt><dd>{t('pool.strategy.' + gateway.strategy)}</dd></div><div><dt>{t('pool.members')}</dt><dd>{t('pool.memberCount', { count: gateway.candidates.length })}</dd></div></> : <div><dt>{t('gatewayWorkspace.upstreamId')}</dt><dd><code>{selected.candidates?.[0]?.model || selected.id}</code></dd></div>}<div><dt>{t('directory.context')}</dt><dd>{selected.contextWindow ? new Intl.NumberFormat(locale).format(selected.contextWindow) : t('directory.unknown')}</dd></div><div><dt>{t('directory.output')}</dt><dd>{selected.maxOutputTokens ? new Intl.NumberFormat(locale).format(selected.maxOutputTokens) : t('directory.unknown')}</dd></div></dl>{selected.kind !== 'aggregate' && <details className="tt-gateway-published-price"><summary>{t('gatewayWorkspace.publishedPrice')}</summary><p>{t('gatewayWorkspace.publishedPriceHint')}</p><dl className="tt-gateway-model-facts"><div><dt>{t('directory.price')}</dt><dd>{selected.inputPrice === undefined ? t('directory.unknown') : new Intl.NumberFormat(locale, { maximumFractionDigits: 6 }).format(selected.inputPrice)} / {selected.outputPrice === undefined ? t('directory.unknown') : new Intl.NumberFormat(locale, { maximumFractionDigits: 6 }).format(selected.outputPrice)}</dd></div></dl></details>}{!selected.configured && <p className="tt-gateway-notice">{t('gatewayWorkspace.upstreamHint')}</p>}</div><footer className="tt-gateway-editor-footer">{(selected.sourceId || onPool) && <Button onClick={() => { close(); if (selected.sourceId) onSource(selected.sourceId); else onPool?.(selected.id) }}>{t(selected.sourceId ? 'gatewayWorkspace.viewSource' : 'gatewayWorkspace.viewPool')}</Button>}{selected.configured && onConfigure && <Button onClick={() => { close(); onConfigure(selected.id) }}>{t('gatewayWorkspace.configureModel')}</Button>}{canCopy && <Button type="primary" icon={<CopyIcon />} onClick={async () => { try { await navigator.clipboard.writeText(selectedGatewayName); message.success(t('common.copied')) } catch { message.error(t('gatewayWorkspace.copyFailed')) } }}>{t('gatewayWorkspace.copyModel', { model: selectedGatewayName })}</Button>}</footer></GatewayInspector>}</div>
 }
