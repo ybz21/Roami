@@ -1,10 +1,9 @@
 import { ClockIcon } from '../icons'
 import { Layout } from 'antd'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { useAgentKindInventory } from '../agent-kind'
 import '../components/agent/chat/agent-chat.css'
 import { openAgentPage } from '../components/agent/workspace/agent-page-route'
-import AgentNotifications from '../components/agent/workspace/AgentNotifications'
 import { useAgentInbox } from '../components/agent/workspace/useAgentInbox'
 import { hubReasonText } from '../components/cluster/hub-health'
 import { useCurrentNodeId } from '../components/cluster/node-url'
@@ -17,9 +16,8 @@ import { sessionDisplay, sessionLabel } from '../components/sessions/session-lab
 import { SessionMemoryAlerts } from '../components/sessions/SessionMemoryControl'
 import { useSessionProject } from '../components/sessions/session-project'
 import { isLooseTask } from '../components/sessions/task-key'
-import { InspectorPanels } from '../components/shell/InspectorPanels'
 import { Navigation } from '../components/shell/Navigation'
-import { GlobalSearch, openPalette, type PaletteActions, type PaletteItem } from '../components/shell/palette'
+import type { PaletteActions, PaletteItem } from '../components/shell/palette/types'
 import { ProjectTree } from '../components/shell/ProjectTree'
 import type { StatusAction } from '../components/shell/status-cells'
 import { systemCells } from '../components/shell/status-system'
@@ -55,6 +53,9 @@ import { useWorkspaceShortcuts } from './useWorkspaceShortcuts'
 import WorkspaceTerminals from './WorkspaceTerminals'
 
 const { Sider, Content } = Layout
+const AgentNotifications = lazy(() => import('../components/agent/workspace/AgentNotifications'))
+const InspectorPanels = lazy(() => import('../components/shell/InspectorPanels').then(m => ({ default: m.InspectorPanels })))
+const GlobalSearch = lazy(() => import('../components/shell/palette/GlobalSearch').then(m => ({ default: m.GlobalSearch })))
 
 type AppShellProps = { routing: AppRoute; logout: () => void }
 export default function AppShell(props: AppShellProps) {
@@ -65,6 +66,9 @@ function AppShellContent({ routing, logout }: AppShellProps) {
   const inventory = useAgentKindInventory()
   const agentKinds = inventory.value.kinds
   const [agentInboxOpen, setAgentInboxOpen] = useState(false)
+  const [paletteMounted, setPaletteMounted] = useState(false)
+  const openPalette = () => setPaletteMounted(true)
+  useEffect(() => { if (paletteMounted) window.dispatchEvent(new Event('tt-open-palette')) }, [paletteMounted])
   const notifications = () => { agentInbox.refresh(); if (isMobile) openAgentPage('notifications'); else setAgentInboxOpen(true) }
   const { mode } = useThemeMode()
   const { t } = useI18n()
@@ -285,18 +289,18 @@ function AppShellContent({ routing, logout }: AppShellProps) {
           const dir = activeTask && !loose ? activeTask : (activeProject?.dir || '')
           const scope = owner && task ? `${owner.name} · ${task.name}` : (active ? sessionLabel(active) || active : '')
           return (
-            <InspectorPanels open={taskView && (space.large || !space.inspectorCollapsed)} panel={panel} onPanel={pickPanel} dir={dir} scope={scope}
+            taskView && (space.large || !space.inspectorCollapsed) ? <Suspense fallback={null}><InspectorPanels open panel={panel} onPanel={pickPanel} dir={dir} scope={scope}
               openTerm={openTerm}
               onOpenFile={(p) => openFileTab(p)} selectedPath={curFile}
               searchNonce={searchNonce} onOpenLine={(p, line) => openFileTab(p, line)}
-              onClose={() => { if (!space.inspectorCollapsed) toggleInspector() }} />
+              onClose={() => { if (!space.inspectorCollapsed) toggleInspector() }} /></Suspense> : null
           )
         })()}
 
         {isMobile && <MobileBottomBar tab={tab} route={routing.route} go={selectPage} offline={offline} />}
 
-        <AgentNotifications node={curNodeId} open={agentInboxOpen} close={() => setAgentInboxOpen(false)} inbox={agentInbox} select={selectAgent} />
-        <GlobalSearch items={paletteItems} actions={paletteActions} dir={activeProject?.worktree || activeProject?.dir} />
+        {agentInboxOpen && <Suspense fallback={null}><AgentNotifications node={curNodeId} open={agentInboxOpen} close={() => setAgentInboxOpen(false)} inbox={agentInbox} select={selectAgent} /></Suspense>}
+        {paletteMounted && <Suspense fallback={null}><GlobalSearch items={paletteItems} actions={paletteActions} dir={activeProject?.worktree || activeProject?.dir} /></Suspense>}
 
         {isMobile && overlay && (
           <div style={{ position: 'fixed', inset: 0, zIndex: 'var(--z-session)' as unknown as number, background: 'var(--bg-term)', display: 'flex', flexDirection: 'column' }}>
