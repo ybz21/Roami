@@ -715,9 +715,7 @@ func definitions(root *os.Root, w *Workspace, references map[string][]byte, prev
 		}
 	}
 	swarmMeta := map[string]any{"schemaVersion": 1, "swarmId": w.Swarm}
-	if slug := readSwarmTeamSlug(root); slug != "" {
-		swarmMeta["teamSlug"] = slug
-	} else if layout.active() {
+	if layout.active() {
 		swarmMeta["teamSlug"] = layout.Slug
 	}
 	if err := writeJSON(root, "agents/swarm.json", swarmMeta); err != nil {
@@ -914,7 +912,12 @@ func (s *Store) updateMemory(projectID, content, expectedSha256 string, appendCo
 	if err := checkMemoryRevision(root, revision); err != nil {
 		return nil, err
 	}
-	current, err := readTextFile(root, "memory/team.md", maxMemory)
+	target, err := s.openMemoryTarget(projectID, root)
+	if err != nil {
+		return nil, err
+	}
+	defer target.Close()
+	current, err := target.readCurrent(root)
 	if err != nil {
 		return nil, err
 	}
@@ -934,14 +937,14 @@ func (s *Store) updateMemory(projectID, content, expectedSha256 string, appendCo
 	if len(result) > maxMemory {
 		return nil, memoryCapacity(len(current), len(result))
 	}
-	if err := writeMemoryArchive(root, expectedSha256, archive); err != nil {
+	if err := target.writeArchive(expectedSha256, archive); err != nil {
 		return nil, err
 	}
 	if !bytes.Equal(current, result) {
 		if err := atomicFile(root, "memory/history/"+expectedSha256+".md", current); err != nil {
 			return nil, err
 		}
-		if err := atomicFile(root, "memory/team.md", result); err != nil {
+		if err := target.writeMemory(result); err != nil {
 			return nil, err
 		}
 	}

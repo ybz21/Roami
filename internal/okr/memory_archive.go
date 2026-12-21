@@ -98,8 +98,9 @@ func memoryHistory(content []byte) []memoryRange {
 	return history
 }
 
-// Fallback when dated H2 sections all match memoryCurrentHeading and block normal rolling.
-// Returns all dated H2 sections except the 3 most recent ones.
+// Capacity-first fallback when dated H2 sections match memoryCurrentHeading and
+// block normal rolling (archives rather than deletes). Returns all dated H2
+// sections except the 3 most recent ones.
 func memoryDatedH2Fallback(content []byte) []memoryRange {
 	var sections []memoryRange
 	start, offset := 0, 0
@@ -149,8 +150,9 @@ func memoryDatedH2Fallback(content []byte) []memoryRange {
 	return sections[:len(sections)-3]
 }
 
-func rollMemoryRanges(result []byte, candidates []memoryRange, target int, protected []memoryRange) ([]byte, []byte) {
+func rollMemoryRanges(result []byte, candidates []memoryRange, target int, protected []memoryRange) ([]byte, []byte, []memoryRange) {
 	var current, archived bytes.Buffer
+	var removed []memoryRange
 	keptFrom, released := 0, 0
 	for _, entry := range candidates {
 		// Keep the latest section when this write supplies no later content.
@@ -169,6 +171,7 @@ func rollMemoryRanges(result []byte, candidates []memoryRange, target int, prote
 		}
 		current.Write(result[keptFrom:entry.start])
 		archived.Write(result[entry.start:entry.end])
+		removed = append(removed, entry)
 		keptFrom = entry.end
 		released += entry.end - entry.start
 		if len(result)-released <= target {
@@ -176,10 +179,27 @@ func rollMemoryRanges(result []byte, candidates []memoryRange, target int, prote
 		}
 	}
 	if archived.Len() == 0 {
-		return result, nil
+		return result, nil, nil
 	}
 	current.Write(result[keptFrom:])
-	return current.Bytes(), archived.Bytes()
+	return current.Bytes(), archived.Bytes(), removed
+}
+
+func shiftProtectedRanges(protected, removed []memoryRange) []memoryRange {
+	if len(protected) == 0 || len(removed) == 0 {
+		return protected
+	}
+	shifted := make([]memoryRange, len(protected))
+	for i, p := range protected {
+		delta := 0
+		for _, r := range removed {
+			if r.end <= p.start {
+				delta += r.end - r.start
+			}
+		}
+		shifted[i] = memoryRange{p.start - delta, p.end - delta}
+	}
+	return shifted
 }
 
 func rollMemory(result []byte, oldestBytes int, month string, protected ...memoryRange) ([]byte, *memoryRoll) {
@@ -187,9 +207,17 @@ func rollMemory(result []byte, oldestBytes int, month string, protected ...memor
 		return result, nil
 	}
 	target := maxMemory * 3 / 5
-	next, archived := rollMemoryRanges(result, memoryHistory(result[:oldestBytes]), target, protected)
-	if len(archived) == 0 {
-		next, archived = rollMemoryRanges(result, memoryDatedH2Fallback(result[:oldestBytes]), target, protected)
+	next, archived, removed := rollMemoryRanges(result, memoryHistory(result[:oldestBytes]), target, protected)
+	if len(archived) == 0 || len(next) > maxMemory {
+		nextOldest := oldestBytes - len(archived)
+		if nextOldest > 0 {
+			nextProtected := shiftProtectedRanges(protected, removed)
+			fallbackNext, fallbackArchived, _ := rollMemoryRanges(next, memoryDatedH2Fallback(next[:nextOldest]), target, nextProtected)
+			if len(fallbackArchived) > 0 {
+				next = fallbackNext
+				archived = append(archived, fallbackArchived...)
+			}
+		}
 	}
 	if len(archived) == 0 {
 		return result, nil
@@ -197,11 +225,11 @@ func rollMemory(result []byte, oldestBytes int, month string, protected ...memor
 	return next, &memoryRoll{Month: month, History: string(archived)}
 }
 
-func readMemoryArchive(root *os.Root, roll *memoryRoll) (string, []byte, error) {
+func readMemoryArchiveIn(root *os.Root, archiveDir string, roll *memoryRoll) (string, []byte, error) {
 	if roll == nil || !archiveMonth.MatchString(roll.Month) || roll.History == "" || !utf8.ValidString(roll.History) {
 		return "", nil, ErrInvalid
 	}
-	name := "memory/archive/" + roll.Month + ".md"
+	name := archiveDir + "/" + roll.Month + ".md"
 	f, err := openNoFollowRead(root, name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return name, nil, nil
@@ -226,10 +254,14 @@ func archiveRecord(previous string, roll *memoryRoll) []byte {
 }
 
 func writeMemoryArchive(root *os.Root, previous string, roll *memoryRoll) error {
+	return writeMemoryArchiveIn(root, "memory/archive", previous, roll)
+}
+
+func writeMemoryArchiveIn(root *os.Root, archiveDir, previous string, roll *memoryRoll) error {
 	if roll == nil {
 		return nil
 	}
-	name, old, err := readMemoryArchive(root, roll)
+	name, old, err := readMemoryArchiveIn(root, archiveDir, roll)
 	if err != nil {
 		return err
 	}

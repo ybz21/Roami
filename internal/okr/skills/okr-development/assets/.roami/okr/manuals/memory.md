@@ -22,7 +22,7 @@ Main 每次更新前读取完整文件和当前 SHA/版本。team.md 使用当�
 
 ## 时间：事实在日目录，结论按周期提炼
 
-1. 日交付：`materials/YYYY-MM-DD/<渠道或工作类型>/<简短主题>/`。Main 在日 README/manifest 中登记相对路径、所属 KR/方法、所有者、轮次、产出时间、字节数、SHA、来源和验收状态。跨天任务不移动原目录。
+1. 日交付：`.roami/teams/<team-slug>/deliverables/YYYY-MM-DD/<role-slug>-<topic>/`（未迁移老项目保留历史 `materials/` 只读不动）。Main 在日 README/manifest 中登记相对路径、所属 KR/方法、所有者、轮次、产出时间、字节数、SHA、来源和验收状态。跨天任务不移动原目录。
 2. 日复盘：当天 `reflection/` 中引用实际回执，写结果、数据截至/采集时间、未知、失败与下一实验，不用计划充作完成。
 3. 周复盘：`YYYY/reflection/weeks/YYYY-Www.md`，YYYY/周号按项目时区对应日期的 ISO 周年计算。例如 2027-01-01 属于 2026-W53，应放 `2026/reflection/weeks/2026-W53.md`，并链接 2027 的实际日目录。
 4. 月复盘：`YYYY/YYYYMM/reflection/month.md`。年复盘：`YYYY/reflection/year.md`。依据实际公历月/年，跨周期的同一文件保留一个原件，用链接引用。
@@ -32,9 +32,11 @@ Main 每次更新前读取完整文件和当前 SHA/版本。team.md 使用当�
 归档不是删除：旧决定、失败回执、原始素材和哈希都保留。任何凭据和登录态都不得进入记忆与产物索引。
 
 
-## Main 的团队记忆追加入口
+## Main 的团队记忆读写入口
 
-先发现 project_okr_context/project_okr_memory_append，读取 context 的 projectFiles.teamMemorySha256，再以 expectedSha256 和仅新增的 content 调 append。这是 team.md 的受管追加入口，不要求通用文件写入权限，也不写其他个人文件。冲突重读合并，成功后回读；同一事实不重复追加，身份核对不能写成登录或发布成功。
+Swarm v2 团队优先使用 `roami swarm memory read|write|append|compact --scope team` 维护 `.roami/teams/<team-slug>/MEMORY.md`（支持 `--expected-sha256` CAS 与超 80% 自动滚动归档至 `.roami/teams/<team-slug>/archive/YYYY-MM.md`）；成员维护自己角色手册的 `## 实操经验沉淀` 使用 `roami swarm memory append --scope member`。
+
+通过 OKR 工具接口时，先发现 `project_okr_context` / `project_okr_memory_append`，读取 `projectFiles.teamMemorySha256`，再以 `expectedSha256` 和仅新增的 `content` 调 append（宿主自动路由到当前生效的 `.roami/teams/<team-slug>/MEMORY.md`，未迁移老项目回退 `.roami/okr/memory/team.md`）。冲突重读合并，成功后回读；同一事实不重复追加，身份核对不能写成登录或发布成功。
 
 ## 协调回合的工具入口
 
@@ -47,7 +49,7 @@ Main 每次更新前读取完整文件和当前 SHA/版本。team.md 使用当�
 
 ## 更正当前规则：局部修改，不用追加冒充替换
 
-追加只新增知识，不能让顶部旧规则自动失效。需要改现行规则时，先读取真实 team.md 全文与最新 SHA，定位唯一的旧片段；普通 Main 使用 `project_okr_memory_edit`，协调 Main 使用 `swarm_memory_edit`。先检查项目上下文的 `projectFiles.memoryEditsSupported=true`；旧宿主不支持时如实报告，不能假称修改成功。
+追加只新增知识，不能让顶部旧规则自动失效。需要改现行规则时，Swarm v2 团队先用 `roami swarm memory read --scope team` 读取全文与 SHA，再用 `roami swarm memory write --scope team --expected-sha256 <SHA>` 就地修订；通过 OKR 记忆编辑入口时，确认 `projectFiles.memoryEditsSupported=true`，使用 `project_okr_memory_edit` 或 `swarm_memory_edit` 对当前团队记忆文件提交 `expectedSha256` 与 `edits` 数组（宿主双路径兼容 `.roami/teams/<team-slug>/MEMORY.md` 与旧 `.roami/okr/memory/team.md`）。
 
 提交 `expectedSha256` 与 `edits` 数组，每项包含精确的 `oldText` 和 `newText`。最多 16 项，旧片段必须各自唯一且互不重叠；不要上传全文、路径、正则或 SQL。新规则注明来源和日期，必要时在同一替换片段内保留旧规则的“已替代”说明。宿主保存原文件历史，历史事实与失败证据不得抹掉。
 
@@ -57,8 +59,8 @@ Main 每次更新前读取完整文件和当前 SHA/版本。team.md 使用当�
 
 ## 容量与归档
 
-`memory/team.md` 是当前可复用知识摘要，UTF-8 上限为 65536 字节；中文按字节计算。读取回执中的 sizeBytes/limitBytes，追加前留出空间。`OKR_MEMORY_CAPACITY` 不表示登录失效，也不应通过换调用或反复追加重试。
+团队共享记忆（`.roami/teams/<team-slug>/MEMORY.md`，旧项目回退 `.roami/okr/memory/team.md`）是当前可复用知识摘要：Swarm v2 建议保持 ≤ 150 行 / 16 KB（80% 触发自动按月滚动归档至同级 `archive/YYYY-MM.md`）；OKR 受管写入口 UTF-8 硬上限为 65536 字节（80% 触发自动滚动归档）。中文按字节计算，追加前留出空间。`OKR_MEMORY_CAPACITY` / `ERR_MEMORY_CAPACITY` 不表示登录失效，也不应通过换调用或反复追加重试。
 
-重新读取全文及当前 SHA，用实际受管的 `swarm_memory_edit` 对唯一旧片段做摘要整理：保留当前规则、未决事项、来源路径与原作者，将重复逐次执行记录缩为日期范围和证据索引。编辑会把修改前的精确全文保存到 `.roami/okr/memory/history/<旧SHA>.md`；摘要中保留该引用，不能删除原始证据。先回读整理结果与历史，再追加新知识。CAS 冲突必须重读，不能覆盖别人修改。一个协调批次只有一个稳定编辑身份，先规划有界的全部编辑再提交，不循环改同一操作身份。
+超限时优先执行 `roami swarm memory compact --scope team` 或重新读取全文及当前 SHA 做摘要整理：保留当前现行规则、未决事项、来源路径与原作者，将重复逐次执行记录缩为日期范围和证据索引。历史归档保留在同级 `archive/YYYY-MM.md`，不能删除原始证据。先回读整理结果，再追加新知识；CAS 冲突必须重读，不能覆盖别人修改。
 
 整理前对比全部 oldText/newText 的 UTF-8 字节数，整理后回读实际总量；容量恢复必须确实减少当前摘要并为后续复盘留出空间，增加字节的编辑不算压缩成功。触发类型、日期与批次身份是历史事实：只更正已核对的具体 batch/job/turn，不因“刚才的复盘”等含糊指代把其他自然定时记录改成人工触发。

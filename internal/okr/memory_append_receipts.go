@@ -43,7 +43,12 @@ func (s *Store) AppendMemoryOnce(projectID, key, content, expectedSHA256 string,
 			return nil, err
 		}
 	}
-	current, err := readTextFile(root, "memory/team.md", maxMemory)
+	target, err := s.openMemoryTarget(projectID, root)
+	if err != nil {
+		return nil, err
+	}
+	defer target.Close()
+	current, err := target.readCurrent(root)
 	if err != nil {
 		return nil, err
 	}
@@ -77,5 +82,5 @@ func (s *Store) AppendMemoryOnce(projectID, key, content, expectedSHA256 string,
 	if intent.ArchiveMonth != "" && hashText(current) == intent.PreviousSHA256 {
 		result, archive = rollMemory(result, len(result)-len(intent.Content), intent.ArchiveMonth)
 	}
-	return s.applyMemoryOperation(root, projectID, op, current, intent.PreviousSHA256, intent.ResultSHA256, result, archive)
+	return s.applyMemoryOperation(root, target, projectID, op, current, intent.PreviousSHA256, intent.ResultSHA256, result, archive)
 }

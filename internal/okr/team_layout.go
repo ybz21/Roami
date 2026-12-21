@@ -183,3 +183,85 @@ func (s *Store) readTeamOrLegacyText(projectID string, bundle *os.Root, teamPath
 func isSwarmV2ID(swarmID string) bool {
 	return strings.HasPrefix(swarmID, "sw-")
 }
+
+type memoryTarget struct {
+	root       *os.Root
+	closeRoot  bool
+	memoryFile string
+	archiveDir string
+	activeTeam bool
+}
+
+func (t *memoryTarget) Close() {
+	if t != nil && t.closeRoot && t.root != nil {
+		_ = t.root.Close()
+	}
+}
+
+func readSwarmID(bundle *os.Root) string {
+	var swarm struct {
+		SchemaVersion int    `json:"schemaVersion"`
+		SwarmID       string `json:"swarmId"`
+		TeamSlug      string `json:"teamSlug,omitempty"`
+	}
+	if err := decodeFile(bundle, "agents/swarm.json", &swarm); err != nil {
+		return ""
+	}
+	return swarm.SwarmID
+}
+
+func (s *Store) openMemoryTarget(projectID string, bundle *os.Root) (*memoryTarget, error) {
+	swarmID := readSwarmID(bundle)
+	layout, err := s.resolveTeamLayout(projectID, bundle, swarmID)
+	if err != nil {
+		return nil, err
+	}
+	if !layout.active() {
+		return &memoryTarget{
+			root:       bundle,
+			memoryFile: "memory/team.md",
+			archiveDir: "memory/archive",
+		}, nil
+	}
+	dir, ok := s.projects()[projectID]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	project, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	return &memoryTarget{
+		root:       project,
+		closeRoot:  true,
+		memoryFile: layout.TeamMemoryFile,
+		archiveDir: path.Join(layout.TeamMemoryDir, "archive"),
+		activeTeam: true,
+	}, nil
+}
+
+func (t *memoryTarget) readCurrent(bundle *os.Root) ([]byte, error) {
+	body, err := readTextFile(t.root, t.memoryFile, maxMemory)
+	if err == nil {
+		return body, nil
+	}
+	if !t.activeTeam || !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	fallback, err := readTextFile(bundle, "memory/team.md", maxMemory)
+	if err == nil {
+		return fallback, nil
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	return nil, err
+}
+
+func (t *memoryTarget) writeMemory(result []byte) error {
+	return atomicFile(t.root, t.memoryFile, result)
+}
+
+func (t *memoryTarget) writeArchive(previous string, roll *memoryRoll) error {
+	return writeMemoryArchiveIn(t.root, t.archiveDir, previous, roll)
+}

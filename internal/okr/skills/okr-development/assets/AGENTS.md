@@ -66,12 +66,12 @@ OKR 操作手册：`.roami/okr/manuals/README.md`；按当前任务选择看板�
 ### 4. 团队共享记忆
 
 - `.roami/teams/<team-slug>/MEMORY.md` 固定 3 段（现行口径与约束 / 实操避坑与有效命令 / 当前交接上下文），由 Main 通过 `roami swarm memory --scope team`（支持 CAS 与自动按月滚动归档至同级 `archive/YYYY-MM.md`）维护，成员只读参考；未迁移的老项目仍兼容读取 `.roami/okr/memory/team.md`。
-- 群聊交接使用“本轮任务与结果、产物路径、证据、阻塞、建议的记忆更新”；Main 先核实，再按支持的项目记忆或 Swarm 记忆操作读取全文/版本并 CAS 写入。当前项目 memory 操作写 team.md；decisions.md 和个人文件按各自实际文件权限维护，修改前读原文并核对未被他人更改，不伪造通用 memory API。项目记忆与 Swarm 记忆如为不同存储，要明确各自路径及同步回执，不能假定自动同步。
+- 群聊交接使用“本轮任务与结果、产物路径、证据、阻塞、建议的记忆更新”；Main 先核实，再按 `roami swarm memory --scope team`（或支持双路径的 `project_okr_memory_append` / `project_okr_memory_edit`，自动路由至 `.roami/teams/<team-slug>/MEMORY.md`，未迁移老项目回退 `.roami/okr/memory/team.md`）读取全文/版本并 CAS 写入。角色实操经验由各角色通过 `roami swarm memory append --scope member` 追加到各自 `roles/<role-slug>/AGENTS.md` 末尾。
 - 更新保留已有知识与历史，冲突后重读合并；更正旧结论要追加来源和更正说明，不抹掉失败。记忆不保存密码、Cookie、Token，不代替交付文件、发布回执或独立验收。
 
-- Main 使用 `project_okr_context` 读取当前 `projectFiles.teamMemorySha256`，再用 `project_okr_memory_append` 的 expectedSha256 和仅新增的 content 追加已核验知识。工具未加载时先按 project/okr/memory 查询；缺少通用 file_write 不代表不能更新团队记忆。写后回读，冲突重读合并，已有事实不重复追加。
+- Main 使用 `roami swarm memory read|write|append --scope team` 或 `project_okr_context` + `project_okr_memory_append`（带 `expectedSha256`）维护团队共享记忆。写后回读，冲突重读合并，已有事实不重复追加。
 
-- 更正现行规则不能仅在末尾追加后声称原位置已改。确认 `projectFiles.memoryEditsSupported` 后，普通 Main 用 `project_okr_memory_edit`、协调 Main 用 `swarm_memory_edit`，提交最新 SHA 与唯一、互不重叠的 oldText/newText 片段；宿主保留历史和重试身份。写后回读真实段落及当前 SHA，保留无关知识与后续追加。详见记忆手册。
+- 更正现行规则不能仅在末尾追加后声称原位置已改。Swarm v2 团队用 `roami swarm memory write --scope team --expected-sha256 <SHA>` 就地修订；OKR 记忆编辑入口（确认 `projectFiles.memoryEditsSupported` 后）支持 `project_okr_memory_edit` / `swarm_memory_edit` 局部替换，宿主双路径兼容并保留历史。写后回读真实段落及当前 SHA，详见记忆手册。
 
 ### 5. 按日、周、月、年组织产物与记忆
 
