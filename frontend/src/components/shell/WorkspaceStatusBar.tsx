@@ -6,7 +6,7 @@
 // 第一帧就有值），插件格由 manifest 的 contributes.statusItems 注册（按 refresh 拉，
 // 只能落两个尾段）。两类格共用同一套渲染器、阈值判定和折叠规则——条上看不出区别，
 // 设置里才分得开。
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, memo, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../api'
 import { useI18n } from '../../i18n'
 import { usePreferences } from '../../preferences'
@@ -20,7 +20,7 @@ import { usePluginValues } from './status-poll'
 
 export type SystemCell = { spec: CellSpec; val: CellValue }
 
-export function WorkspaceStatusBar({ system, onAction }: {
+function WorkspaceStatusBarInner({ system, onAction }: {
   /** 系统格：由 App 从它已经有的 state 算出来，**不发新请求** */
   system: SystemCell[]
   onAction: (a: StatusAction) => void
@@ -116,6 +116,8 @@ export function WorkspaceStatusBar({ system, onAction }: {
     </div>
   )
 }
+
+export const WorkspaceStatusBar = memo(WorkspaceStatusBarInner)
 
 function CellButton({ cell, onAction }: { cell: Cell; onAction: (a: StatusAction) => void }) {
   const { t } = useI18n()
