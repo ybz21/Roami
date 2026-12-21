@@ -220,7 +220,55 @@ func (c *Client) Submit(ctx context.Context, target sessionbackend.Target, req s
 		method = "submit_foreground"
 	}
 	err := c.call(ctx, method, submitReq{Target: target, Req: req}, &rec)
+	if err == nil && !rec.Duplicate && !rec.SubmitVerified && req.SubmitEnter && req.BracketedPaste && len(req.Payload) > 0 && !req.RequireForegroundApplication {
+		c.confirmLegacySubmitEnter(ctx, target, req.Payload)
+	}
 	return rec, err
+}
+
+// confirmLegacySubmitEnter protects live sessions still hosted by older roami-term daemons
+// whose submit() slept only 15ms before sending Enter. It only sends a guarded follow-up Enter
+// if the captured screen confirms the pasted draft is still unsubmitted and no newer input arrived.
+func (c *Client) confirmLegacySubmitEnter(ctx context.Context, target sessionbackend.Target, payload string) {
+	waits := []time.Duration{250 * time.Millisecond, 350 * time.Millisecond}
+	var prevText string
+	for i, wait := range waits {
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+		capRes, err := c.Capture(ctx, target, sessionbackend.CaptureOpts{
+			Lines:               24,
+			IncludeInputVersion: true,
+		})
+		if err != nil || !capRes.Mode.BracketedPaste {
+			return
+		}
+		var pending bool
+		if i == 0 {
+			pending = sessionbackend.LegacySubmitDraftPending(capRes.Text, payload)
+		} else {
+			pending = sessionbackend.SubmitDraftStillPending(prevText, capRes.Text, payload)
+		}
+		if !pending {
+			return
+		}
+		prevText = capRes.Text
+		var followRec sessionbackend.SubmitReceipt
+		if err := c.call(ctx, "submit", submitReq{
+			Target: target,
+			Req: sessionbackend.SubmitReq{
+				Payload:              "",
+				SubmitEnter:          true,
+				ExpectedInputVersion: capRes.InputVersion,
+			},
+		}, &followRec); err != nil {
+			return
+		}
+	}
 }
 
 func (c *Client) Resize(ctx context.Context, target sessionbackend.Target, controlGen uint64, cols, rows uint16) error {

@@ -463,22 +463,17 @@ func (p *managedPane) submit(req sessionbackend.SubmitReq) (sessionbackend.Submi
 
 	payload := []byte(req.Payload)
 	p.mu.Lock()
-	if req.BracketedPaste && p.vt.Mode().BracketedPaste {
+	usedBracketedPaste := req.BracketedPaste && p.vt.Mode().BracketedPaste
+	if usedBracketedPaste {
 		wrapped := make([]byte, 0, len(payload)+12)
 		wrapped = append(wrapped, "\x1b[200~"...)
 		wrapped = append(wrapped, payload...)
 		wrapped = append(wrapped, "\x1b[201~"...)
 		payload = wrapped
 	}
-	if req.RequireForegroundApplication {
-		// Deliver guarded text and Enter together, without a settle interval.
-		if req.SubmitEnter {
-			payload = append(payload, '\r')
-		}
-		if !terminal.HasForegroundApplication(p.term.PID(), p.processID) {
-			p.mu.Unlock()
-			return sessionbackend.SubmitReceipt{}, sessionbackend.ErrForegroundApplicationRequired
-		}
+	if req.RequireForegroundApplication && !terminal.HasForegroundApplication(p.term.PID(), p.processID) {
+		p.mu.Unlock()
+		return sessionbackend.SubmitReceipt{}, sessionbackend.ErrForegroundApplicationRequired
 	}
 	p.lastInputAt = time.Now()
 	p.mu.Unlock()
@@ -490,23 +485,107 @@ func (p *managedPane) submit(req sessionbackend.SubmitReq) (sessionbackend.Submi
 			return sessionbackend.SubmitReceipt{}, err
 		}
 	}
-	if req.SubmitEnter && !req.RequireForegroundApplication {
-		// Brief settle so bracketed-paste TUI apps commit the pasted text before Enter submits.
-		time.Sleep(15 * time.Millisecond)
+	if req.SubmitEnter {
+		if settle := sessionbackend.PasteSettleDelay(req.Payload, usedBracketedPaste); settle > 0 {
+			if p.sleepUntilExited(settle) {
+				return sessionbackend.SubmitReceipt{}, io.EOF
+			}
+		}
+		if req.RequireForegroundApplication && !terminal.HasForegroundApplication(p.term.PID(), p.processID) {
+			return sessionbackend.SubmitReceipt{}, sessionbackend.ErrForegroundApplicationRequired
+		}
+		var beforeScreen string
+		verifyEnter := usedBracketedPaste && len(req.Payload) > 0
+		if verifyEnter {
+			beforeScreen = p.captureVisibleText(24)
+		}
 		if _, err := p.term.Write([]byte{'\r'}); err != nil {
 			return sessionbackend.SubmitReceipt{}, err
+		}
+		if verifyEnter {
+			p.confirmBracketedSubmitEnter(req, beforeScreen)
 		}
 	}
 
 	receipt := sessionbackend.SubmitReceipt{
-		RequestID: req.RequestID,
-		Accepted:  true,
-		At:        time.Now(),
+		RequestID:      req.RequestID,
+		Accepted:       true,
+		SubmitVerified: true,
+		At:             time.Now(),
 	}
 	if req.RequestID != "" {
 		p.receipts[req.RequestID] = receipt
 	}
 	return receipt, nil
+}
+
+func (p *managedPane) captureVisibleText(lines int) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.vt.CaptureText(lines, false)
+}
+
+func (p *managedPane) isExited() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.exited
+}
+
+func (p *managedPane) sleepUntilExited(d time.Duration) bool {
+	if d <= 0 {
+		return p.isExited()
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-p.doneCh:
+		return true
+	case <-timer.C:
+		return p.isExited()
+	}
+}
+
+// confirmBracketedSubmitEnter waits briefly after Enter for bracketed-paste TUI apps
+// (Claude Code, Codex, MiniMax Code, Ink). Only if the pasted draft is still visibly
+// unsubmitted in the input box does it send a follow-up Enter (up to 2 retries).
+func (p *managedPane) confirmBracketedSubmitEnter(req sessionbackend.SubmitReq, beforeScreen string) {
+	retryWaits := []time.Duration{250 * time.Millisecond, 350 * time.Millisecond}
+	prevScreen := beforeScreen
+	for _, wait := range retryWaits {
+		deadline := time.Now().Add(wait)
+		stillPending := false
+		for {
+			step := 50 * time.Millisecond
+			if rem := time.Until(deadline); rem < step {
+				step = rem
+			}
+			if step > 0 && p.sleepUntilExited(step) {
+				return
+			}
+			if req.RequireForegroundApplication && !terminal.HasForegroundApplication(p.term.PID(), p.processID) {
+				return
+			}
+			afterScreen := p.captureVisibleText(24)
+			stillPending = sessionbackend.SubmitDraftStillPending(prevScreen, afterScreen, req.Payload)
+			if !stillPending {
+				return
+			}
+			if !time.Now().Before(deadline) {
+				prevScreen = afterScreen
+				break
+			}
+		}
+		if !stillPending {
+			return
+		}
+		if _, err := p.term.Write([]byte{'\r'}); err != nil {
+			return
+		}
+		p.inputVersion++
+		p.mu.Lock()
+		p.lastInputAt = time.Now()
+		p.mu.Unlock()
+	}
 }
 
 func (p *managedPane) resize(controlGen uint64, cols, rows uint16) error {
