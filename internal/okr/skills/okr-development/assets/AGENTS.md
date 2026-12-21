@@ -1,17 +1,16 @@
 # Project instructions
 
 Before OKR work read .roami/okr/AGENTS.md and the current confirmed project context.
-Team memory: .roami/okr/memory/team.md.
+Team memory: .roami/teams/<team-slug>/MEMORY.md (maintained by Main via `roami swarm memory --scope team`; legacy projects fall back to .roami/okr/memory/team.md).
 
 Main 调用受管 CLI 时使用 tool_list/help 的准确命令与 schema，作为单独一次 bash 调用，
 不加 cd、管道、重定向、env 或 shell 包装；宿主提供真实 turn/call，不能猜填。原成员追加任务
 使用 task_steer 或支持的 swarm say，不直接 session send。Main 当前目录不等于原成员机器
 能力；Chrome/ADB 等入口按实际安装和最新授权核对。时间取实际时钟/事件，发布未知先对账
 同一对象，不换键重发。详见 [日常运行](.roami/okr/manuals/daily.md)。
-Important decisions: .roami/okr/memory/decisions.md.
-Member notes: .roami/okr/memory/members/<stable-member-id>/memory.md.
+Role playbook & member notes: .roami/teams/<team-slug>/roles/<role-slug>/AGENTS.md (static SOP + `## 实操经验沉淀`; do not create workspaces/ or .roami/okr/memory/members/<UUID>/memory.md).
 Keep the original project Main and member/provider conversations across rounds.
-Deliverables and reviews go under materials/YYYY-MM-DD/<channel>/<short-topic>/.
+Deliverables and reviews go under .roami/teams/<team-slug>/deliverables/YYYY-MM-DD/<role-slug>-<topic>/.
 Keep execution IDs in manifests; evidence is not memory.
 Keep existing project rules when merging this entry into an existing project.
 
@@ -39,7 +38,7 @@ OKR 操作手册：`.roami/okr/manuals/README.md`；按当前任务选择看板�
 ### 1. Main、成员、单聊与群聊
 
 - 每个 OKR 使用自己的原 Main，与首页 Main 隔离。开工先读确认 O/KR、`agents/main.json`、`agents/team.json`、实际 Swarm 绑定、当前任务和团队记忆；不要仅凭显示名或聊天中的实例引用选人。
-- Main 为每位长期成员维护 `workspaces/<成员目录键>/AGENTS.md`，写清职责、输入、产出、验收与升级路径。成员开工读项目根规则和自己的规则，在自己的目录整理草稿，向 `materials/` 约定路径交付。共享规则和各成员目录的操作见[团队手册](.roami/okr/manuals/team.md#成员工作目录)。
+- Main 为每位长期成员维护 `.roami/teams/<team-slug>/roles/<role-slug>/AGENTS.md`（静态 SOP + 末尾 `## 实操经验沉淀`），写清职责、输入、产出、验收与升级路径，不再新建 `workspaces/` 目录。成员开工读项目根规则、自己的角色手册与团队共享记忆 `.roami/teams/<team-slug>/MEMORY.md`，向 `.roami/teams/<team-slug>/deliverables/YYYY-MM-DD/<role-slug>-<topic>/` 交付。详见[团队手册](.roami/okr/manuals/team.md#角色手册与交付目录)。
 - 用户主要与 Main 对话，由 Main 拆解任务、指挥成员、协调依赖和验收。群聊用于共享进展、问题、交接与决定；@Main/@leader 要对应本项目真实 Main，成员单聊与原生入口要对应同一稳定成员及其真实会话。
 - 群聊发言、提及或投递成功不等于已派工或已完成。Main 用宿主受管 register/plan/steer 入口登记、派工和续派，检查当前 task/revision/run；用自己的 `swarm_post` 身份回报，不能用人的 `swarm say` 给自己下指令。
 - 回复交接时先核对收件人的真实职责，不能把回复作者自动当成下一阶段执行人。群聊明确点名职责，不用含混的“由你执行”跨越任务范围。Main 完整读取本轮留存 artifact 后通过 `swarm_verify` 正式验收；群聊写“接受”不是宿主验收。下游执行另用受管续派，并核对新 revision/run。
@@ -58,15 +57,15 @@ OKR 操作手册：`.roami/okr/manuals/README.md`；按当前任务选择看板�
 - 修改定义前读最新 revision。未编辑文件时用 `save` 提交完整配置；文件已改时用 `sync` 校验确认，不能反复 save 或删状态绕过 pending changes。冲突保留草稿并重新合并。
 - 完成必须逐段核对：确认指标 → 展示引用 → 同口径确认观测 → 看板数据接口 → 实际卡片。取到数、候选文件存在或请求已提交都不代表看板更新。操作见 [看板](.roami/okr/manuals/dashboard.md) 和 [取数](.roami/okr/manuals/data.md)。
 
-### 3. 每个子智能体的个人长期记忆
+### 3. 每个子智能体的角色手册与实操经验沉淀
 
-- 固定位置是 `.roami/okr/memory/members/<稳定成员ID>/memory.md`；不要用显示名、日期或执行轮次代替成员身份。成员跨天、跨轮次继续同一份个人记忆与原 provider 对话。
-- 开工读自己的记忆、团队记忆、当前任务与最近复盘；收工记录已验证的做法、来源/证据路径、失败及恢复方法、尚未完成事项和下一步。保留日期、适用范围和状态；不要粘贴整段聊天或把“打算做”写成“做完”。
-- 个人文件由该成员按实际文件权限维护；共享知识通过群聊提议，由 Main 核验并合入团队记忆。宿主只开放 Main 写共享记忆时不能绕过权限；仅支持 team.md 的接口不能当作任意个人文件的写入口。个人经验不会自动成为团队规则。
+- 固定位置是 `.roami/teams/<team-slug>/roles/<role-slug>/AGENTS.md`（每角色单文件：静态 SOP + 末尾 `## 实操经验沉淀`）；不要用 UUID、随机串、显示名或执行轮次建目录，也不再新建 `.roami/okr/memory/members/<UUID>/memory.md`。成员跨天、跨轮次继续同一份角色手册与原 provider 对话。
+- 开工读项目根 `AGENTS.md`、自己的角色手册、团队共享记忆 `.roami/teams/<team-slug>/MEMORY.md` 与当前任务；收工将已验证的做法、有效命令、失败及恢复方法通过 `roami swarm memory append --scope member` 追加到 `## 实操经验沉淀`。不要粘贴整段聊天或把“打算做”写成“做完”。
+- 成员只维护自己角色手册的 `## 实操经验沉淀`；团队共享知识通过群聊向 `@Main` 提议，由 Main 核验后通过 `roami swarm memory --scope team` 合入 `.roami/teams/<team-slug>/MEMORY.md`。个人经验不会自动成为团队规则。
 
-### 4. 团队记忆与重要决定
+### 4. 团队共享记忆
 
-- `.roami/okr/memory/team.md` 放可复用事实、职责约定、指标/来源映射、已验证流程及当前有效经验；Main 负责合并。`.roami/okr/memory/decisions.md` 放用户决定、授权边界、重要变更和未决问题，注明日期、来源、负责人、状态及替代关系。
+- `.roami/teams/<team-slug>/MEMORY.md` 固定 3 段（现行口径与约束 / 实操避坑与有效命令 / 当前交接上下文），由 Main 通过 `roami swarm memory --scope team`（支持 CAS 与自动按月滚动归档至同级 `archive/YYYY-MM.md`）维护，成员只读参考；未迁移的老项目仍兼容读取 `.roami/okr/memory/team.md`。
 - 群聊交接使用“本轮任务与结果、产物路径、证据、阻塞、建议的记忆更新”；Main 先核实，再按支持的项目记忆或 Swarm 记忆操作读取全文/版本并 CAS 写入。当前项目 memory 操作写 team.md；decisions.md 和个人文件按各自实际文件权限维护，修改前读原文并核对未被他人更改，不伪造通用 memory API。项目记忆与 Swarm 记忆如为不同存储，要明确各自路径及同步回执，不能假定自动同步。
 - 更新保留已有知识与历史，冲突后重读合并；更正旧结论要追加来源和更正说明，不抹掉失败。记忆不保存密码、Cookie、Token，不代替交付文件、发布回执或独立验收。
 
@@ -76,15 +75,15 @@ OKR 操作手册：`.roami/okr/manuals/README.md`；按当前任务选择看板�
 
 ### 5. 按日、周、月、年组织产物与记忆
 
-新物料用 `materials/YYYY-MM-DD/<渠道或工作类型>/<简短主题>/`。目录名不用任务或运行 UID；taskId/revision/runId 写入 manifest 和宿主回执。修改使用版本化文件名，不按每轮执行再套一层目录，不覆盖已交付字节。Main 负责每日 README 与清单，无直接写权限时交原数据成员整理再核对。采用项目时区和真实产出日期。保留历史和当前正在执行这一轮的原路径；同一长期 task 的后续轮次仍使用上述可读目录，Main 续派时明确新物料位置，不再套 task/revision/run 子目录。已冻结或正在执行的文件不移动，历史通过索引引用。
+新物料用 `.roami/teams/<team-slug>/deliverables/YYYY-MM-DD/<role-slug>-<topic>/`。目录名不用任务或运行 UID；taskId/revision/runId 写入 manifest 和宿主回执。修改使用版本化文件名，不按每轮执行再套一层目录，不覆盖已交付字节。Main 负责每日 README 与清单，无直接写权限时交原数据成员整理再核对。采用项目时区和真实产出日期。保留历史和当前正在执行这一轮的原路径；同一长期 task 的后续轮次仍使用上述可读目录，Main 续派时明确新物料位置，不再套 task/revision/run 子目录。已冻结或正在执行的文件不移动，历史通过索引引用。
 
 | 层次 | 位置 | 写什么、谁维护 |
 | --- | --- | --- |
-| 日交付与日复盘 | `materials/YYYY-MM-DD/`，复盘在 `reflection/` | 成员交本轮文件和原始证据；Main 写当日结果、未知、阻塞、验收和下一实验 |
+| 日交付与日复盘 | `.roami/teams/<team-slug>/deliverables/YYYY-MM-DD/<role-slug>-<topic>/` | 成员交本轮文件和原始证据；Main 写当日结果、未知、阻塞、验收和下一实验 |
 | 周记忆 | `YYYY/reflection/weeks/YYYY-Www.md` | Main 按 ISO 周年/周号聚合实际日期与来源链接；跨月周不重复算，跨年周放对应 ISO 周年 |
 | 月记忆 | `YYYY/YYYYMM/reflection/month.md` | Main 汇总本月已验证结果、趋势、实验、失败与下月选择 |
 | 年记忆 | `YYYY/reflection/year.md` | Main 汇总全年目标变化、有效方法、长期结论与下一年建议 |
-| 长期记忆 | `.roami/okr/memory/` | 将经核实仍适用的结论提炼到个人、团队和决定文件，引用上述证据 |
+| 长期记忆 | `.roami/teams/<team-slug>/MEMORY.md` 与 `roles/<role-slug>/AGENTS.md` | 团队共享口径由 Main 提炼进 `MEMORY.md`，角色实操经验沉淀在各自 `AGENTS.md` 末尾 |
 
 周期文件在实际复盘时创建；只汇总有来源的工作。区分累计量与增量，记录覆盖日期、数据缺口、来源修订和验收者，不相加重复快照。大素材、原始日志留在真实交付目录，周/月/年文件以结论与链接为主。详见 [记忆手册](.roami/okr/manuals/memory.md)。
 

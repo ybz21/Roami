@@ -98,14 +98,61 @@ func memoryHistory(content []byte) []memoryRange {
 	return history
 }
 
-func rollMemory(result []byte, oldestBytes int, month string, protected ...memoryRange) ([]byte, *memoryRoll) {
-	if len(result) < memoryArchiveThreshold || !utf8.Valid(result) || oldestBytes <= 0 {
-		return result, nil
+// Fallback when dated H2 sections all match memoryCurrentHeading and block normal rolling.
+// Returns all dated H2 sections except the 3 most recent ones.
+func memoryDatedH2Fallback(content []byte) []memoryRange {
+	var sections []memoryRange
+	start, offset := 0, 0
+	inDatedH2 := false
+	var fence byte
+	fenceLength := 0
+	closeSection := func(end int) {
+		if inDatedH2 && end > start {
+			sections = append(sections, memoryRange{start, end})
+		}
+		inDatedH2 = false
 	}
-	target := maxMemory * 3 / 5
+	for _, line := range bytes.SplitAfter(content, []byte("\n")) {
+		mark := bytes.TrimSpace(line)
+		position := offset
+		offset += len(line)
+		if len(mark) > 0 && (mark[0] == '`' || mark[0] == '~') {
+			count := len(mark) - len(bytes.TrimLeft(mark, string(mark[0])))
+			if fence == 0 && count >= 3 {
+				fence, fenceLength = mark[0], count
+				continue
+			}
+			if mark[0] == fence && count >= fenceLength && len(mark) == count {
+				fence = 0
+				continue
+			}
+		}
+		if fence != 0 {
+			continue
+		}
+		text := string(mark)
+		title := strings.TrimLeft(text, "#")
+		level := len(text) - len(title)
+		atHeading := level >= 1 && level <= 6 && strings.HasPrefix(title, " ") && len(line) > 0 && line[0] == '#'
+		if atHeading && level <= 2 {
+			closeSection(position)
+			if level == 2 && memoryDatedEntry.MatchString(strings.TrimSpace(title)) {
+				start = position
+				inDatedH2 = true
+			}
+		}
+	}
+	closeSection(len(content))
+	if len(sections) <= 3 {
+		return nil
+	}
+	return sections[:len(sections)-3]
+}
+
+func rollMemoryRanges(result []byte, candidates []memoryRange, target int, protected []memoryRange) ([]byte, []byte) {
 	var current, archived bytes.Buffer
 	keptFrom, released := 0, 0
-	for _, entry := range memoryHistory(result[:oldestBytes]) {
+	for _, entry := range candidates {
 		// Keep the latest section when this write supplies no later content.
 		if entry.end == len(result) {
 			break
@@ -132,7 +179,22 @@ func rollMemory(result []byte, oldestBytes int, month string, protected ...memor
 		return result, nil
 	}
 	current.Write(result[keptFrom:])
-	return current.Bytes(), &memoryRoll{Month: month, History: archived.String()}
+	return current.Bytes(), archived.Bytes()
+}
+
+func rollMemory(result []byte, oldestBytes int, month string, protected ...memoryRange) ([]byte, *memoryRoll) {
+	if len(result) < memoryArchiveThreshold || !utf8.Valid(result) || oldestBytes <= 0 {
+		return result, nil
+	}
+	target := maxMemory * 3 / 5
+	next, archived := rollMemoryRanges(result, memoryHistory(result[:oldestBytes]), target, protected)
+	if len(archived) == 0 {
+		next, archived = rollMemoryRanges(result, memoryDatedH2Fallback(result[:oldestBytes]), target, protected)
+	}
+	if len(archived) == 0 {
+		return result, nil
+	}
+	return next, &memoryRoll{Month: month, History: string(archived)}
 }
 
 func readMemoryArchive(root *os.Root, roll *memoryRoll) (string, []byte, error) {

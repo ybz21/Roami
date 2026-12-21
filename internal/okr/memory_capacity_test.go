@@ -137,3 +137,64 @@ func TestMemoryArchiveAlreadyDurableWhenPreparedAppendRetries(t *testing.T) {
 		})
 	}
 }
+
+func TestRollMemoryFallbackBreaksDatedCurrentHeadingDeadlock(t *testing.T) {
+	t.Parallel()
+	s, project := fileStore(t)
+	if _, err := s.Save("project", testConfig()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Build a ~65 KB team.md where every H2 section is dated AND matches memoryCurrentHeading
+	// ("口径更正" / "协作机制"), which previously caused memoryHistory() to return empty and deadlock.
+	var b strings.Builder
+	b.WriteString("# 团队记忆\n\n")
+	payload := strings.Repeat("核验口径记录。", 300) // ~6.3 KB per section
+	dates := []string{
+		"2026-11-01", "2026-11-02", "2026-11-03", "2026-11-04", "2026-11-05",
+		"2026-11-06", "2026-11-07", "2026-11-08", "2026-11-09", "2026-11-10",
+	}
+	for i, d := range dates {
+		heading := "口径更正"
+		if i%2 == 1 {
+			heading = "协作机制更正"
+		}
+		b.WriteString("## " + d + " " + heading + "\n\n")
+		b.WriteString(payload + "\n\n")
+	}
+	original := b.String()
+	if len(original) <= memoryArchiveThreshold || len(original) > maxMemory {
+		t.Fatalf("unexpected fixture size: %d (threshold=%d, max=%d)", len(original), memoryArchiveThreshold, maxMemory)
+	}
+	if err := os.WriteFile(filepath.Join(project, bundleRoot, "memory/team.md"), []byte(original), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	before := hashText([]byte(original))
+	addition := "## 2026-12-21 新增结论\n\n" + strings.Repeat("最新验证结果。", 200)
+	w, err := s.AppendMemoryOnce("project", "unblock-deadlock", addition, before)
+	if err != nil {
+		t.Fatalf("AppendMemoryOnce deadlocked on dated current headings: %v", err)
+	}
+	if len(w.ProjectFiles.TeamMemory) > maxMemory {
+		t.Fatalf("rolled memory still exceeds maxMemory: %d", len(w.ProjectFiles.TeamMemory))
+	}
+	// The 3 most recent dated H2 sections and the new addition must be retained.
+	for _, kept := range []string{"## 2026-11-08", "## 2026-11-09", "## 2026-11-10", addition} {
+		if !strings.Contains(w.ProjectFiles.TeamMemory, kept) {
+			t.Fatalf("expected %q to be retained in active team.md", kept)
+		}
+	}
+	// The oldest dated H2 section must have been rolled into memory/archive/YYYY-MM.md.
+	if strings.Contains(w.ProjectFiles.TeamMemory, "## 2026-11-01") {
+		t.Fatalf("oldest dated section was not rolled out of team.md")
+	}
+	archive, err := os.ReadFile(filepath.Join(project, bundleRoot, "memory/archive", currentArchiveMonth()+".md"))
+	if err != nil || !strings.Contains(string(archive), "## 2026-11-01 口径更正") {
+		t.Fatalf("oldest dated section missing from archive: err=%v", err)
+	}
+	history, err := os.ReadFile(filepath.Join(project, bundleRoot, "memory/history", before+".md"))
+	if err != nil || string(history) != original {
+		t.Fatalf("prior history snapshot missing or altered: err=%v", err)
+	}
+}

@@ -233,18 +233,10 @@ func TestSavedProjectGetsExecutableCanonicalResourcesWithoutInventedState(t *tes
 	if w.Config.Objective != testConfig().Objective || len(w.Observations) != 0 {
 		t.Fatal("template changed the user's objective or invented facts")
 	}
-	for _, name := range []string{"workspaces/README.md", "materials/README.md"} {
-		want, err := okrtemplate.Files.ReadFile("okr-development/assets/" + name)
-		if err != nil {
-			t.Fatal(err)
+	for _, name := range []string{"workspaces", "materials"} {
+		if _, err := os.Stat(filepath.Join(project, name)); !os.IsNotExist(err) {
+			t.Fatalf("new project unexpectedly created legacy scaffold directory: %s: %v", name, err)
 		}
-		got, err := os.ReadFile(filepath.Join(project, name))
-		if err != nil || !bytes.Equal(got, want) {
-			t.Fatalf("project workspace scaffold missing or changed: %s: %v", name, err)
-		}
-	}
-	if files, err := os.ReadDir(filepath.Join(project, "workspaces")); err != nil || len(files) != 1 {
-		t.Fatal("template fabricated a member workspace", files, err)
 	}
 	root := filepath.Join(project, bundleRoot)
 	for _, name := range []string{
@@ -293,6 +285,9 @@ func TestSavedProjectGetsExecutableCanonicalResourcesWithoutInventedState(t *tes
 	}
 	w.Config.Revision = w.Revision
 	workspaceReadme := filepath.Join(project, "workspaces", "README.md")
+	if err := os.MkdirAll(filepath.Dir(workspaceReadme), 0700); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(workspaceReadme, []byte(custom), 0600); err != nil {
 		t.Fatal(err)
 	}

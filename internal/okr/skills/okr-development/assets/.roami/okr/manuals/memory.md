@@ -2,9 +2,9 @@
 
 共同规则见项目根 AGENTS.md 第 3–5 节。下列路径均相对项目根目录。
 
-## 个人：保持一份跨轮次记忆
+## 角色：单文件手册 + 实操经验沉淀
 
-成员先从真实团队/任务读取稳定 memberId，再读取 `.roami/okr/memory/members/<memberId>/memory.md`。首次实际需要时创建，不按 r1/r2 或日期重开记忆。接新任务时读取适用条目、团队约束与最近一次复盘，检查旧知识是否仍适用。
+成员使用人类可读的 ASCII `<role-slug>`，固定维护 `.roami/teams/<team-slug>/roles/<role-slug>/AGENTS.md`（静态 SOP + 末尾 `## 实操经验沉淀`），不再使用 UUID 目录或 `.roami/okr/memory/members/<UUID>/memory.md`。首次实际需要时由 Main 建立角色手册，不按 r1/r2 或日期重开记忆。接新任务时读取项目根 `AGENTS.md`、自己的角色手册、团队共享记忆 `.roami/teams/<team-slug>/MEMORY.md` 与最近一次复盘，检查旧知识是否仍适用。
 
 每条候选用以下信息描述：日期/时区、具体结论、适用账号/来源/方法、证据相对路径与本轮 task/revision/run、验证者、状态（待验证/有效/已替代）、下一步。脚本参数或查数方法可以简要记录，原始响应和完整日志仍放交付目录。
 
@@ -14,8 +14,8 @@
 
 Main 每次更新前读取完整文件和当前 SHA/版本。team.md 使用当前项目 memory 的 CAS 操作；decisions.md 和个人文件走各自实际文件权限与单一写入者约定，写前复核原字节，发现变化就合并。Swarm 记忆按其自身 CAS 协议。不能将其中一个接口当作任意路径的写入口，不能拿旧全文覆盖他人刚补的内容。
 
-- `memory/team.md`（位于 `.roami/okr/`）：来源口径、指标映射、职责/交接约定、验证有效的方法及有用的失败恢复方法。
-- `memory/decisions.md`：谁在什么时候基于什么来源作出什么决定，范围/负责人、未决项与状态；决定变化时链接被替代条目。
+- `.roami/teams/<team-slug>/MEMORY.md`（团队共享记忆，固定 3 段，仅 Main 通过 `roami swarm memory --scope team` 维护，成员只读参考；未迁移的老项目回退读 `.roami/okr/memory/team.md`）：来源口径、指标映射、职责/交接约定、验证有效的方法及当前交接上下文。
+- `.roami/teams/<team-slug>/roles/<role-slug>/AGENTS.md`（每角色单文件，末尾 `## 实操经验沉淀` 供该角色通过 `roami swarm memory append --scope member` 追加避坑与有效命令）。
 - Swarm 记忆由其自身受支持接口管理。只有实际回读证明同步，才能说与项目文件一致；不凭同名判断同一存储。
 
 群聊提议可按“结论；本轮证据路径；适用范围；待 Main 验证；建议放入哪个文件”写一条短消息。Main 独立检查证据，将验证状态和真实作者写清，再更新长期知识。成员命名为 `main-acceptance` 的文件仍是成员交付，不代表 Main 已验收。

@@ -360,3 +360,123 @@ func TestProjectFilesBuiltinReferenceUpgrade(t *testing.T) {
 		t.Fatal("reference was not upgraded", err)
 	}
 }
+
+func TestTeamLayoutDualPathLoadSavePublishWithoutLegacyFiles(t *testing.T) {
+	t.Parallel()
+	s, project := fileStore(t)
+	teamDir := filepath.Join(project, ".roami", "teams", "promo")
+	if err := os.MkdirAll(teamDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+
+	// Save & Publish on a new-layout project where MEMORY.md and roles/main/AGENTS.md do not exist yet.
+	c := testConfig()
+	c.Swarm = "sw-promo12345"
+	w, err := s.Save("project", c)
+	if err != nil {
+		t.Fatalf("save with .roami/teams/promo failed: %v", err)
+	}
+	if w.ProjectFiles == nil ||
+		w.ProjectFiles.TeamMemoryDir != ".roami/teams/promo" ||
+		w.ProjectFiles.TeamMemoryFile != ".roami/teams/promo/MEMORY.md" ||
+		w.ProjectFiles.MainInstructionsFile != ".roami/teams/promo/roles/main/AGENTS.md" ||
+		w.ProjectFiles.TeamMemory != "" ||
+		w.ProjectFiles.MainInstructions != "" ||
+		w.ProjectFiles.TeamMemorySha256 != hashText(nil) {
+		t.Fatalf("unexpected team layout metadata: %+v", w.ProjectFiles)
+	}
+
+	// Ensure legacy files and workspaces/ were NOT seeded onto disk.
+	for _, legacyPath := range []string{
+		filepath.Join(project, ".roami", "okr", "agents", "main.md"),
+		filepath.Join(project, ".roami", "okr", "memory", "team.md"),
+		filepath.Join(project, "workspaces"),
+		filepath.Join(project, "materials"),
+	} {
+		if _, err := os.Stat(legacyPath); !os.IsNotExist(err) {
+			t.Fatalf("legacy path should not be created for team layout: %s (err=%v)", legacyPath, err)
+		}
+	}
+
+	// Load (Get) and Sync succeed without legacy files.
+	loaded, err := s.Get("project")
+	if err != nil || loaded.ProjectFiles.TeamMemoryDir != ".roami/teams/promo" || loaded.ProjectFiles.PendingChanges {
+		t.Fatalf("load failed on team layout: %+v err=%v", loaded, err)
+	}
+
+	// Populate new-layout MEMORY.md and roles/main/AGENTS.md and verify Load + Save + Sync.
+	teamMem := "# Promo 记忆\n\n## 现行口径与约束\n- [2026-12-21] 口径已统一。\n"
+	mainSOP := "# Main 角色手册\n\n负责团队调度与复盘。\n"
+	if err := os.WriteFile(filepath.Join(teamDir, "MEMORY.md"), []byte(teamMem), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(teamDir, "roles", "main"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(teamDir, "roles", "main", "AGENTS.md"), []byte(mainSOP), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	loaded, err = s.Get("project")
+	if err != nil ||
+		loaded.ProjectFiles.TeamMemory != teamMem ||
+		loaded.ProjectFiles.TeamMemorySha256 != hashText([]byte(teamMem)) ||
+		loaded.ProjectFiles.MainInstructions != mainSOP {
+		t.Fatalf("failed reading team layout files: %+v err=%v", loaded.ProjectFiles, err)
+	}
+
+	// Edit okr.json and Sync (Publish) again; verify legacy files still do not reappear.
+	editJSON(t, filepath.Join(project, ".roami", "okr", "okr.json"), func(v map[string]any) {
+		v["objective"] = "Updated promo objective"
+	})
+	synced, err := s.Sync("project", loaded.Revision)
+	if err != nil || synced.Objective != "Updated promo objective" || synced.ProjectFiles.TeamMemoryDir != ".roami/teams/promo" {
+		t.Fatalf("sync failed on team layout: %+v err=%v", synced, err)
+	}
+	if _, err := os.Stat(filepath.Join(project, ".roami", "okr", "agents", "main.md")); !os.IsNotExist(err) {
+		t.Fatalf("sync re-seeded legacy agents/main.md: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(project, "workspaces")); !os.IsNotExist(err) {
+		t.Fatalf("sync re-seeded legacy workspaces/: %v", err)
+	}
+
+	// Multi-team disambiguation via SwarmSlugResolver.
+	otherDir := filepath.Join(project, ".roami", "teams", "website")
+	if err := os.MkdirAll(otherDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(otherDir, "MEMORY.md"), []byte("# Website memory\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s.SetSwarmSlugResolver(func(swarmID string) string {
+		if swarmID == "sw-promo12345" {
+			return "website"
+		}
+		return ""
+	})
+	resolved, err := s.Get("project")
+	if err != nil || resolved.ProjectFiles.TeamMemoryDir != ".roami/teams/website" || resolved.ProjectFiles.TeamMemory != "# Website memory\n" {
+		t.Fatalf("SwarmSlugResolver did not select bound team: %+v err=%v", resolved.ProjectFiles, err)
+	}
+}
+
+func TestLegacyOKRLayoutRemainsCompatible(t *testing.T) {
+	t.Parallel()
+	s, project := fileStore(t)
+	w, err := s.Save("project", testConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w.ProjectFiles == nil ||
+		w.ProjectFiles.TeamMemoryDir != ".roami/okr/memory" ||
+		w.ProjectFiles.TeamMemoryFile != "memory/team.md" ||
+		w.ProjectFiles.MainInstructionsFile != "agents/main.md" {
+		t.Fatalf("legacy layout metadata regressed: %+v", w.ProjectFiles)
+	}
+	if _, err := os.Stat(filepath.Join(project, ".roami", "okr", "agents", "main.md")); err != nil {
+		t.Fatalf("legacy agents/main.md missing: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(project, ".roami", "okr", "memory", "team.md")); err != nil {
+		t.Fatalf("legacy memory/team.md missing: %v", err)
+	}
+}
