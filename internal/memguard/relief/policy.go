@@ -8,14 +8,15 @@ import (
 )
 
 const (
-	ReclaimCooldown     = time.Minute
-	CompactCooldown     = 10 * time.Minute
-	IdleReclaimMinIdle  = 15 * time.Minute
-	IdleReclaimMinBytes = 128 << 20
-	IdleReclaimCooldown = 5 * time.Minute
-	IdleCompactMinIdle  = 15 * time.Minute
-	IdleCompactMinBytes = 128 << 20
-	IdleCompactCooldown = 30 * time.Minute
+	ReclaimCooldown              = time.Minute
+	CompactCooldown              = 10 * time.Minute
+	IdleReclaimMinIdle           = 15 * time.Minute
+	IdleReclaimMinBytes          = 200 << 20
+	DetachedLargeReclaimMinBytes = 384 << 20
+	IdleReclaimCooldown          = 5 * time.Minute
+	IdleCompactMinIdle           = 15 * time.Minute
+	IdleCompactMinBytes          = 200 << 20
+	IdleCompactCooldown          = 30 * time.Minute
 )
 
 type State struct {
@@ -56,14 +57,22 @@ func Target(samples []Sample, pressure bool, now time.Time) string {
 	return best.Name
 }
 
-// IdleReclaimTargets selects detached, idle sessions above the memory floor for gentle zram reclaim.
+// IdleReclaimTargets selects detached sessions for gentle zram reclaim:
+//   - idle >= 15m and current > 200 MiB, OR
+//   - detached large sessions (>= 384 MiB) even if TUI redraws keep Idle near 0
+//     (kernel memory.reclaim only targets cold LRU pages and never exits the process).
 func IdleReclaimTargets(samples []Sample, swapFree int64, now time.Time, limit int) []string {
 	if limit <= 0 || swapFree <= 0 {
 		return nil
 	}
 	candidates := make([]Sample, 0, len(samples))
 	for _, s := range samples {
-		if s.Paused || s.Grace || s.Attached > 0 || s.Idle < IdleReclaimMinIdle || s.Current <= IdleReclaimMinBytes {
+		if s.Paused || s.Grace || s.Attached > 0 {
+			continue
+		}
+		idleEligible := s.Idle >= IdleReclaimMinIdle && s.Current > IdleReclaimMinBytes
+		largeDetachedEligible := s.Current >= DetachedLargeReclaimMinBytes
+		if !idleEligible && !largeDetachedEligible {
 			continue
 		}
 		if now.Unix()-s.State.ReclaimAt < int64(IdleReclaimCooldown/time.Second) {

@@ -775,8 +775,36 @@ func hasActiveSubprocess(st sessionbackend.SessionState) bool {
 	return false
 }
 
+func swarmMemberSessionPrefix(swarmID, memberID string) string {
+	return fmt.Sprintf("swarm-%s-%s-", sanitizeIDPart(swarmID, 12), sanitizeIDPart(memberID, 12))
+}
+
 func newSwarmSessionID(swarmID, memberID string) string {
-	return fmt.Sprintf("swarm-%s-%s-%s", sanitizeIDPart(swarmID, 12), sanitizeIDPart(memberID, 12), randomHex(4))
+	return swarmMemberSessionPrefix(swarmID, memberID) + randomHex(4)
+}
+
+// CleanupStaleMemberSessions closes superseded live sessions belonging to the same
+// (swarmID, memberID) pair that differ from activeSessionID, preventing duplicate
+// agent processes when an earlier Stop timed out across draining hosts.
+func (d *TerminalDriver) CleanupStaleMemberSessions(ctx context.Context, swarmID, memberID, activeSessionID string) int {
+	if d.backend == nil || strings.TrimSpace(swarmID) == "" || strings.TrimSpace(memberID) == "" || strings.TrimSpace(activeSessionID) == "" {
+		return 0
+	}
+	prefix := swarmMemberSessionPrefix(swarmID, memberID)
+	rows, err := d.backend.List(ctx)
+	if err != nil {
+		return 0
+	}
+	cleaned := 0
+	for _, row := range rows {
+		if row.Status != sessionbackend.StatusAlive || row.ID == activeSessionID || !strings.HasPrefix(row.ID, prefix) {
+			continue
+		}
+		if err := d.Stop(ctx, row.ID); err == nil {
+			cleaned++
+		}
+	}
+	return cleaned
 }
 
 func sanitizeIDPart(value string, maxLen int) string {

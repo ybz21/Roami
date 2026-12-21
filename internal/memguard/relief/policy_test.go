@@ -53,8 +53,9 @@ func TestIdleReclaimTargetsFiltersAndBounds(t *testing.T) {
 	now := time.Unix(10_000, 0)
 	samples := []Sample{
 		{Name: "attached", Current: 512 << 20, Attached: 1, Idle: 20 * time.Minute},
-		{Name: "active", Current: 512 << 20, Attached: 0, Idle: 10 * time.Minute},
-		{Name: "small", Current: 128 << 20, Attached: 0, Idle: 30 * time.Minute},
+		{Name: "active-small", Current: 300 << 20, Attached: 0, Idle: 10 * time.Minute},
+		{Name: "active-large-tui", Current: 512 << 20, Attached: 0, Idle: 0},
+		{Name: "small", Current: 180 << 20, Attached: 0, Idle: 30 * time.Minute},
 		{Name: "paused", Current: 512 << 20, Attached: 0, Idle: 30 * time.Minute, Paused: true},
 		{Name: "grace", Current: 512 << 20, Attached: 0, Idle: 30 * time.Minute, Grace: true},
 		{Name: "cooldown", Current: 600 << 20, Attached: 0, Idle: 30 * time.Minute, State: State{ReclaimAt: now.Unix() - 60}},
@@ -63,8 +64,8 @@ func TestIdleReclaimTargetsFiltersAndBounds(t *testing.T) {
 		{Name: "huge", Current: 1024 << 20, Attached: 0, Idle: 25 * time.Minute},
 	}
 
-	got := IdleReclaimTargets(samples, 2<<30, now, 2)
-	want := []string{"huge", "big"}
+	got := IdleReclaimTargets(samples, 2<<30, now, 3)
+	want := []string{"huge", "big", "active-large-tui"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
@@ -75,8 +76,8 @@ func TestIdleReclaimTargetsFiltersAndBounds(t *testing.T) {
 	}
 
 	// Remaining swap budget shrinks across the batch: 160 MiB swapFree -> first gets 80 MiB (160/2),
-	// leaving 80 MiB -> second gets 40 MiB (80/2).
-	if got := IdleReclaimTargets(samples, 160<<20, now, 3); !slices.Equal(got, []string{"huge", "big", "mid"}) {
+	// leaving 80 MiB -> second gets 40 MiB (80/2), leaving 40 MiB -> third gets 20 MiB (40/2).
+	if got := IdleReclaimTargets(samples, 160<<20, now, 3); !slices.Equal(got, []string{"huge", "big", "active-large-tui"}) {
 		t.Fatalf("unexpected swap-budgeted batch: %v", got)
 	}
 	// 64 MiB swapFree -> first gets 32 MiB, leaving 32 MiB -> second gets 16 MiB, leaving 16 MiB -> third gets 0.
