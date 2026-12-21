@@ -3,10 +3,10 @@ package conversations
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -29,80 +29,172 @@ type mcodeConversationBinding struct {
 	Process mcode.PaneProcessProof
 }
 
+type mcodeSnapshotPool struct {
+	snaps map[string]*mcode.StoreSnapshot
+	errs  map[string]error
+}
+
+func newMCodeSnapshotPool() *mcodeSnapshotPool {
+	return &mcodeSnapshotPool{
+		snaps: map[string]*mcode.StoreSnapshot{},
+		errs:  map[string]error{},
+	}
+}
+
+func (p *mcodeSnapshotPool) get(home string) (*mcode.StoreSnapshot, error) {
+	if snap, ok := p.snaps[home]; ok {
+		return snap, nil
+	}
+	if err, ok := p.errs[home]; ok {
+		return nil, err
+	}
+	snap, err := mcode.OpenSnapshot(home)
+	if err != nil {
+		p.errs[home] = err
+		return nil, err
+	}
+	p.snaps[home] = snap
+	return snap, nil
+}
+
+func (p *mcodeSnapshotPool) close() {
+	for _, snap := range p.snaps {
+		_ = snap.Close()
+	}
+}
+
 func mcodeConversation(observed sessionbackend.SessionState, pid int) (mcodeConversationBinding, bool) {
+	binding, ok, _ := mcodeConversationWithPool(observed, pid, nil)
+	return binding, ok
+}
+
+func mcodeConversationWithPool(observed sessionbackend.SessionState, pid int, pool *mcodeSnapshotPool) (mcodeConversationBinding, bool, error) {
 	var result mcodeConversationBinding
 	if observed.Status != sessionbackend.StatusAlive || !filepath.IsAbs(observed.Cwd) || !mcode.InteractiveProcess(pid) {
-		return result, false
+		return result, false, nil
 	}
 	pane, ok := observed.ProcessForPane(observed.ActivePaneID)
 	rootToken, native := strings.CutPrefix(pane.ProcessID, "linux:"+strconv.Itoa(pane.PID)+":")
 	if !ok || !native || !mcode.WithinPane(pid, pane.PID, rootToken) {
-		return result, false
+		return result, false, nil
 	}
 	result.Token = mcode.StartToken(pid)
 	dir := processDirectory(pid)
 	if result.Token == "" || dir == "" {
-		return result, false
+		return result, false, nil
 	}
 	rt := runtime.NewReadOnly()
 	binding, managed, err := agentlifecycle.SessionTranscriptBinding(rt.DataDir, observed, "mcode")
 	if err != nil {
-		return result, false
+		return result, false, nil
 	}
 	home, id := binding.ProviderHome, binding.ProviderID
 	if managed {
 		result.Process = binding.MCodeProcess
 		if !result.Process.Matches(pid, home) {
-			return result, false
+			return result, false, nil
+		}
+		if home == "" || id == "" {
+			return result, false, nil
 		}
 	} else {
 		if mcodeManagedSessionName.MatchString(observed.SessionID) {
-			return result, false
+			return result, false, nil
 		}
 		meta := sessmeta.New(rt.HomeDir)
 		meta.DataDir = rt.DataDir
 		if row, ok := meta.Get(observed.SessionID); ok && row.CreatedBy == "agent-execution" {
-			return result, false
+			return result, false, nil
 		}
-		home, id = mcode.Discover(pid, dir, processStart(pid))
+		var resumeID string
+		var resolved bool
+		home, resumeID, resolved = mcode.ResolveHome(pid)
+		if !resolved || home == "" {
+			return result, false, nil
+		}
+		id = resumeID
 	}
-	if home == "" || id == "" {
-		return result, false
+
+	var snap *mcode.StoreSnapshot
+	var ownSnap bool
+	if pool != nil {
+		snap, err = pool.get(home)
+	} else {
+		snap, err = mcode.OpenSnapshot(home)
+		ownSnap = true
 	}
-	session, err := mcode.Lookup(home, id)
-	if err != nil || session.Directory != dir || mcode.StartToken(pid) != result.Token ||
+	if err != nil {
+		return result, false, err
+	}
+	if ownSnap {
+		defer snap.Close()
+	}
+
+	if id == "" {
+		started := processStart(pid)
+		if started.IsZero() {
+			return result, false, nil
+		}
+		id, err = snap.DiscoverID(pid, dir, started)
+		if err != nil || id == "" {
+			return result, false, nil
+		}
+	}
+	session, err := snap.Lookup(id)
+	if err != nil {
+		return result, false, nil
+	}
+	if ownSnap {
+		if verr := snap.Verify(); verr != nil {
+			return result, false, verr
+		}
+	}
+	if session.Directory != dir || mcode.StartToken(pid) != result.Token ||
 		!mcode.WithinPane(pid, pane.PID, rootToken) || !mcode.InteractiveProcess(pid) {
-		return result, false
+		return result, false, nil
 	}
 	result.Home, result.Session = home, session
-	return result, true
-}
-
-func sameMCodeConversation(a, b mcodeConversationBinding) bool {
-	return a.Home == b.Home && a.Session.ID == b.Session.ID && a.Session.Directory == b.Session.Directory &&
-		a.Token == b.Token && reflect.DeepEqual(a.Process, b.Process)
+	return result, true, nil
 }
 
 func recheckMCodeConversation(before mcodeConversationBinding, observed, latest sessionbackend.SessionState, pid int) bool {
 	if !sameMCodePane(observed, latest) {
 		return false
 	}
-	current, ok := mcodeConversation(latest, pid)
-	return ok && sameMCodeConversation(before, current)
+	pane, ok := latest.ProcessForPane(latest.ActivePaneID)
+	rootToken, native := strings.CutPrefix(pane.ProcessID, "linux:"+strconv.Itoa(pane.PID)+":")
+	if !ok || !native || !mcode.WithinPane(pid, pane.PID, rootToken) ||
+		!mcode.InteractiveProcess(pid) || mcode.StartToken(pid) != before.Token ||
+		processDirectory(pid) != before.Session.Directory {
+		return false
+	}
+	if before.Process.RootPID > 0 {
+		return before.Process.Matches(pid, before.Home)
+	}
+	return mcode.LiveStore(pid, before.Home)
 }
 
 func (a *Handler) mcodePaneConversation(ctx context.Context, name string) (sessionbackend.SessionState, int, mcodeConversationBinding, bool) {
-	observed, ok := a.Sessions.NativeSession(ctx, name)
-	if !ok {
-		return observed, 0, mcodeConversationBinding{}, false
-	}
-	_, pid, _ := a.paneToolProc(ctx, name, mcode.InteractiveProcess, nil)
-	conversation, ok := mcodeConversation(observed, pid)
+	observed, pid, conversation, ok, _ := a.mcodePaneConversationWithPool(ctx, name, nil)
 	return observed, pid, conversation, ok
 }
 
+func (a *Handler) mcodePaneConversationWithPool(ctx context.Context, name string, pool *mcodeSnapshotPool) (sessionbackend.SessionState, int, mcodeConversationBinding, bool, error) {
+	observed, ok := a.Sessions.NativeSession(ctx, name)
+	if !ok {
+		return observed, 0, mcodeConversationBinding{}, false, nil
+	}
+	_, pid, _ := a.paneToolProc(ctx, name, mcode.InteractiveProcess, nil)
+	conversation, ok, err := mcodeConversationWithPool(observed, pid, pool)
+	return observed, pid, conversation, ok, err
+}
+
 func (a *Handler) mcodeChatCapability(ctx context.Context, name string) string {
-	observed, pid, conversation, ok := a.mcodePaneConversation(ctx, name)
+	return a.mcodeChatCapabilityWithPool(ctx, name, nil)
+}
+
+func (a *Handler) mcodeChatCapabilityWithPool(ctx context.Context, name string, pool *mcodeSnapshotPool) string {
+	observed, pid, conversation, ok, _ := a.mcodePaneConversationWithPool(ctx, name, pool)
 	if !ok {
 		return ""
 	}
@@ -118,8 +210,13 @@ func (a *Handler) MCodeTranscript(c *gin.Context) {
 	ctx := c.Request.Context()
 	data := gin.H{"messages": []cMsg{}, "nextOffset": 0, "file": ""}
 	defer func() { c.JSON(http.StatusOK, gin.H{"data": data}) }()
-	observed, pid, binding, ok := a.mcodePaneConversation(ctx, name)
+	pool := newMCodeSnapshotPool()
+	defer pool.close()
+	observed, pid, binding, ok, convErr := a.mcodePaneConversationWithPool(ctx, name, pool)
 	if !ok {
+		if errors.Is(convErr, mcode.ErrStoreChanged) {
+			data["retry"] = true
+		}
 		return
 	}
 	home, session := binding.Home, binding.Session
@@ -140,9 +237,25 @@ func (a *Handler) MCodeTranscript(c *gin.Context) {
 	if limit == 0 {
 		limit = 200
 	}
-	rows, more, err := mcode.Display(home, session.ID, offset, before, limit)
+	snap, err := pool.get(home)
+	if err != nil {
+		if errors.Is(err, mcode.ErrStoreChanged) {
+			data["retry"] = true
+		}
+		return
+	}
+	rows, more, err := snap.Display(session.ID, offset, before, limit)
+	if err == nil {
+		err = snap.Verify()
+	}
 	latest, alive := a.Sessions.NativeSession(ctx, name)
-	if err != nil || !alive || !recheckMCodeConversation(binding, observed, latest, pid) {
+	if err != nil {
+		if errors.Is(err, mcode.ErrStoreChanged) && alive && recheckMCodeConversation(binding, observed, latest, pid) {
+			data["retry"] = true
+		}
+		return
+	}
+	if !alive || !recheckMCodeConversation(binding, observed, latest, pid) {
 		return
 	}
 	out := make([]cMsg, 0, len(rows))

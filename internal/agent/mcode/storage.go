@@ -23,7 +23,7 @@ import (
 
 const (
 	databasePath = "v2/sqlite/runtime-state.sqlite"
-	readTimeout  = 600 * time.Millisecond
+	readTimeout  = 1500 * time.Millisecond
 	maxStoreSize = 512 << 20
 	maxMessage   = 512 << 10
 	maxMsgID     = 160
@@ -178,45 +178,56 @@ func Display(home, id string, offset, before int64, limit int) (messages []Displ
 		return nil, false, os.ErrInvalid
 	}
 	err = withDB(home, func(ctx context.Context, db *sql.DB) error {
-		order := "ASC"
-		if offset == 0 {
-			order = "DESC"
-		}
-		rows, err := db.QueryContext(ctx, `SELECT
-			CASE WHEN typeof(id) = 'integer' THEN id END,
-			CASE WHEN typeof(msg_id) = 'text' AND length(CAST(msg_id AS BLOB)) <= ? THEN msg_id END,
-			CASE WHEN role IS NULL THEN '' WHEN typeof(role) = 'text' AND length(CAST(role AS BLOB)) <= ? THEN role END,
-			CASE WHEN turn_id IS NULL THEN '' WHEN typeof(turn_id) = 'text' AND length(CAST(turn_id AS BLOB)) <= ? THEN turn_id END,
-			CASE WHEN typeof(created_at_ms) = 'integer' THEN created_at_ms END,
-			CASE WHEN typeof(data_json) = 'text' AND length(CAST(data_json AS BLOB)) <= ? THEN data_json END
-			FROM local_runtime_message_rows WHERE session_id = ? AND id >= ? AND (? = 0 OR id < ?)
-			ORDER BY id `+order+" LIMIT ?", maxMsgID, maxRole, maxTurnID, maxMessage, id, offset, before, before, limit+1)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		total := 0
-		for rows.Next() {
-			var m DisplayMessage
-			var raw string
-			if err := rows.Scan(&m.Row, &m.ID, &m.Role, &m.Turn, &m.Time, &raw); err != nil {
-				return err
-			}
-			if !boundedText(m.ID, maxMsgID) || (m.Role != "" && !boundedText(m.Role, maxRole)) ||
-				m.Turn != "" && !ValidTurnID(m.Turn) || m.Row <= 0 || m.Time <= 0 || len(raw) > maxMessage {
-				return os.ErrInvalid
-			}
-			total += len(raw) + len(m.ID) + len(m.Role) + len(m.Turn) + 16
-			if len(messages) == limit || total > maxDisplay {
-				more = true
-				break
-			}
-			m.Data = json.RawMessage(raw)
-			messages = append(messages, m)
-		}
-		return rows.Err()
+		messages, more, err = displayRows(ctx, db, id, offset, before, limit)
+		return err
 	})
 	if err != nil {
+		return nil, false, err
+	}
+	return messages, more, nil
+}
+
+func displayRows(ctx context.Context, db *sql.DB, id string, offset, before int64, limit int) (messages []DisplayMessage, more bool, err error) {
+	if !ValidConversationID(id) || offset < 0 || before < 0 || limit < 1 || limit > 500 {
+		return nil, false, os.ErrInvalid
+	}
+	order := "ASC"
+	if offset == 0 {
+		order = "DESC"
+	}
+	rows, err := db.QueryContext(ctx, `SELECT
+		CASE WHEN typeof(id) = 'integer' THEN id END,
+		CASE WHEN typeof(msg_id) = 'text' AND length(CAST(msg_id AS BLOB)) <= ? THEN msg_id END,
+		CASE WHEN role IS NULL THEN '' WHEN typeof(role) = 'text' AND length(CAST(role AS BLOB)) <= ? THEN role END,
+		CASE WHEN turn_id IS NULL THEN '' WHEN typeof(turn_id) = 'text' AND length(CAST(turn_id AS BLOB)) <= ? THEN turn_id END,
+		CASE WHEN typeof(created_at_ms) = 'integer' THEN created_at_ms END,
+		CASE WHEN typeof(data_json) = 'text' AND length(CAST(data_json AS BLOB)) <= ? THEN data_json END
+		FROM local_runtime_message_rows WHERE session_id = ? AND id >= ? AND (? = 0 OR id < ?)
+		ORDER BY id `+order+" LIMIT ?", maxMsgID, maxRole, maxTurnID, maxMessage, id, offset, before, before, limit+1)
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	total := 0
+	for rows.Next() {
+		var m DisplayMessage
+		var raw string
+		if err := rows.Scan(&m.Row, &m.ID, &m.Role, &m.Turn, &m.Time, &raw); err != nil {
+			return nil, false, err
+		}
+		if !boundedText(m.ID, maxMsgID) || (m.Role != "" && !boundedText(m.Role, maxRole)) ||
+			m.Turn != "" && !ValidTurnID(m.Turn) || m.Row <= 0 || m.Time <= 0 || len(raw) > maxMessage {
+			return nil, false, os.ErrInvalid
+		}
+		total += len(raw) + len(m.ID) + len(m.Role) + len(m.Turn) + 16
+		if len(messages) == limit || total > maxDisplay {
+			more = true
+			break
+		}
+		m.Data = json.RawMessage(raw)
+		messages = append(messages, m)
+	}
+	if err := rows.Err(); err != nil {
 		return nil, false, err
 	}
 	if offset == 0 {
@@ -224,7 +235,7 @@ func Display(home, id string, offset, before int64, limit int) (messages []Displ
 			messages[i], messages[j] = messages[j], messages[i]
 		}
 	}
-	return messages, more, err
+	return messages, more, nil
 }
 
 type Turn struct {

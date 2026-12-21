@@ -1,4 +1,4 @@
-import { usePageEffect } from '../../page-activity'
+import { useRouteEffect } from '../../page-activity'
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { nodeWs } from '../cluster/node-url'
 import type { CSSProperties, TouchEvent as RTouchEvent } from 'react'
@@ -755,7 +755,7 @@ const Term = forwardRef<TermHandle, {
     beginVisualHandoff,
   }))
 
-  usePageEffect(() => {
+  useRouteEffect(() => {
     unmounted.current = false
     const term = new Terminal({
       fontSize,
@@ -1312,7 +1312,20 @@ const Term = forwardRef<TermHandle, {
       outputBatcherRef.current?.dispose()
       outputBatcherRef.current = undefined
       connectIfNeededRef.current = undefined
-      try { wsRef.current?.close() } catch {}
+      const ws = wsRef.current
+      wsRef.current = undefined
+      try { ws?.close() } catch {}
+      if (termRef.current === term) termRef.current = undefined
+      if (fitRef.current === fit) fitRef.current = undefined
+      hasServerFrame.current = false
+      lastSent.current = { cols: 0, rows: 0 }
+      lastAttach.current = null
+      forceRepaint.current = false
+      silentReconnect.current = false
+      retryDelay.current = RETRY_BASE_MS
+      resumeHealPending.current = 'none'
+      pendingFocusSync.current = false
+      hideVisualHandoff()
       // 拆终端务必吞异常：这里是 React 的 effect cleanup，抛出去会顺着卸载流程把整棵树炸掉
       // （整页黑屏，而不只是这一个标签坏掉）。xterm 的 WebGL addon 就踩过——它按新版内核的
       // 私有字段做卸载判断，配到旧内核上必抛 TypeError，于是「关一个会话/改一次名」就黑屏。
@@ -1387,6 +1400,12 @@ const Term = forwardRef<TermHandle, {
       const heal = resumeHealPending.current
       resumeHealPending.current = 'none'
       runResumeHeal(heal)
+    } else {
+      scheduleResize(0)
+      const t = termRef.current
+      if (t && t.rows > 0) {
+        try { t.refresh(0, t.rows - 1) } catch {}
+      }
     }
     if (coarse || !isFocused) return
     const raf = requestAnimationFrame(() => termRef.current?.focus())

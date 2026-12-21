@@ -224,10 +224,12 @@ func (a *Handler) SessionAgents(c *gin.Context) {
 	kinds := make(map[string]string, len(procs))
 	antigravityChat := map[string]string{}
 	mcodeChat := map[string]string{}
+	mcodePool := newMCodeSnapshotPool()
+	defer mcodePool.close()
 	for name, proc := range procs {
 		kinds[name] = proc.Kind
 		if proc.Kind == "mcode" || slices.Contains(alternatives[name], "mcode") {
-			if capability := a.mcodeChatCapability(ctx, name); capability != "" {
+			if capability := a.mcodeChatCapabilityWithPool(ctx, name, mcodePool); capability != "" {
 				mcodeChat[name] = capability
 			}
 		}

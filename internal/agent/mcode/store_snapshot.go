@@ -8,7 +8,13 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"time"
 )
+
+// ErrStoreChanged signals that a concurrent MCode WAL write modified the store while snapshotting.
+var ErrStoreChanged = fmt.Errorf("MCode store changed during snapshot: %w", os.ErrPermission)
+
+const snapshotCopyRetries = 3
 
 var storeSuffixes = [...]string{"", "-wal", "-shm", "-journal"}
 
@@ -94,52 +100,47 @@ func (files storeFiles) copy(ctx context.Context, dest string) error {
 	return nil
 }
 
-func withDB(home string, read func(context.Context, *sql.DB) error) error {
-	return withStore(home, func(ctx context.Context, db *sql.DB, _ *os.Root) error { return read(ctx, db) })
+// StoreSnapshot holds a verified private read-only copy of an MCode SQLite store
+// so multi-query callers (e.g. SessionAgents, MCodeTranscript) copy the store once.
+type StoreSnapshot struct {
+	home   string
+	ctx    context.Context
+	cancel context.CancelFunc
+	root   *os.Root
+	source *os.Root
+	files  storeFiles
+	temp   string
+	db     *sql.DB
 }
 
-func withStore(home string, read func(context.Context, *sql.DB, *os.Root) error) error {
-	ctx, cancel := context.WithTimeout(context.Background(), readTimeout)
-	defer cancel()
-	root, err := openHome(home)
-	if err != nil {
-		return err
+func (s *StoreSnapshot) Close() error {
+	if s == nil {
+		return nil
 	}
-	defer root.Close()
-	source, err := storeDirectory(root, filepath.Dir(databasePath))
-	if err != nil {
-		return err
+	var err error
+	if s.db != nil {
+		err = errors.Join(err, s.db.Close())
 	}
-	defer source.Close()
-	files, err := openStoreFiles(source)
-	if err != nil {
-		return err
+	if s.files != nil {
+		s.files.close()
 	}
-	defer files.close()
-	temp, err := os.MkdirTemp("", "roami-mcode-store-")
-	if err != nil {
-		return err
+	if s.source != nil {
+		err = errors.Join(err, s.source.Close())
 	}
-	defer os.RemoveAll(temp)
-	path := filepath.Join(temp, filepath.Base(databasePath))
-	if err := files.copy(ctx, path); err != nil {
-		return err
+	if s.root != nil {
+		err = errors.Join(err, s.root.Close())
 	}
-	if !files.unchanged(source) {
-		return fmt.Errorf("MCode store changed during snapshot: %w", os.ErrPermission)
+	if s.temp != "" {
+		err = errors.Join(err, os.RemoveAll(s.temp))
 	}
-	// Rebuild the WAL index locally. SQLite only opens paths inside the private snapshot.
-	u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro&_pragma=query_only(ON)&_pragma=trusted_schema(OFF)&_pragma=busy_timeout(150)"}
-	db, err := sql.Open("sqlite", u.String())
-	if err != nil {
-		return err
+	if s.cancel != nil {
+		s.cancel()
 	}
-	defer db.Close()
-	db.SetMaxOpenConns(1)
-	if err := read(ctx, db, root); err != nil {
-		return err
-	}
-	latest, err := openHome(home)
+	return err
+}
+
+func (s *StoreSnapshot) Verify() error {
+	latest, err := openHome(s.home)
 	if err != nil {
 		return err
 	}
@@ -149,10 +150,137 @@ func withStore(home string, read func(context.Context, *sql.DB, *os.Root) error)
 		return err
 	}
 	defer directory.Close()
-	original, err := source.Stat(".")
+	original, err := s.source.Stat(".")
 	current, latestErr := directory.Stat(".")
-	if err != nil || latestErr != nil || !os.SameFile(original, current) || !files.unchanged(directory) {
+	if err != nil || latestErr != nil || !os.SameFile(original, current) {
 		return fmt.Errorf("MCode store changed during query: %w", os.ErrPermission)
 	}
-	return ctx.Err()
+	if !s.files.unchanged(directory) {
+		return ErrStoreChanged
+	}
+	return s.ctx.Err()
+}
+
+func (s *StoreSnapshot) Lookup(id string) (Session, error) {
+	if !ValidConversationID(id) {
+		return Session{}, os.ErrInvalid
+	}
+	return lookup(s.ctx, s.db, id)
+}
+
+func (s *StoreSnapshot) Display(id string, offset, before int64, limit int) ([]DisplayMessage, bool, error) {
+	return displayRows(s.ctx, s.db, id, offset, before, limit)
+}
+
+func (s *StoreSnapshot) DiscoverID(pid int, directory string, started time.Time) (string, error) {
+	return discoverIDInDB(s.ctx, s.db, pid, directory, started)
+}
+
+func (files storeFiles) sameBaseFile(root *os.Root) bool {
+	original, found := files[""]
+	if !found {
+		return false
+	}
+	info, err := root.Lstat(filepath.Base(databasePath))
+	return err == nil && privateFile(info) && os.SameFile(original.info, info)
+}
+
+func OpenSnapshot(home string) (*StoreSnapshot, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), readTimeout)
+	for attempt := 0; attempt < snapshotCopyRetries; attempt++ {
+		snap, retryable, err := openSnapshotOnce(ctx, cancel, home)
+		if err == nil {
+			return snap, nil
+		}
+		if !retryable || attempt == snapshotCopyRetries-1 || ctx.Err() != nil {
+			cancel()
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			cancel()
+			return nil, ctx.Err()
+		case <-time.After(25 * time.Millisecond):
+		}
+	}
+	cancel()
+	return nil, ErrStoreChanged
+}
+
+func openSnapshotOnce(ctx context.Context, cancel context.CancelFunc, home string) (*StoreSnapshot, bool, error) {
+	root, err := openHome(home)
+	if err != nil {
+		return nil, false, err
+	}
+	source, err := storeDirectory(root, filepath.Dir(databasePath))
+	if err != nil {
+		root.Close()
+		return nil, false, err
+	}
+	files, err := openStoreFiles(source)
+	if err != nil {
+		source.Close()
+		root.Close()
+		return nil, false, err
+	}
+	temp, err := os.MkdirTemp("", "roami-mcode-store-")
+	if err != nil {
+		files.close()
+		source.Close()
+		root.Close()
+		return nil, false, err
+	}
+	path := filepath.Join(temp, filepath.Base(databasePath))
+	if err := files.copy(ctx, path); err != nil {
+		os.RemoveAll(temp)
+		files.close()
+		source.Close()
+		root.Close()
+		return nil, false, err
+	}
+	if !files.unchanged(source) {
+		retryable := files.sameBaseFile(source)
+		os.RemoveAll(temp)
+		files.close()
+		source.Close()
+		root.Close()
+		return nil, retryable, ErrStoreChanged
+	}
+	// Rebuild the WAL index locally. SQLite only opens paths inside the private snapshot.
+	u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro&_pragma=query_only(ON)&_pragma=trusted_schema(OFF)&_pragma=busy_timeout(150)"}
+	db, err := sql.Open("sqlite", u.String())
+	if err != nil {
+		os.RemoveAll(temp)
+		files.close()
+		source.Close()
+		root.Close()
+		return nil, false, err
+	}
+	db.SetMaxOpenConns(1)
+	return &StoreSnapshot{
+		home:   home,
+		ctx:    ctx,
+		cancel: cancel,
+		root:   root,
+		source: source,
+		files:  files,
+		temp:   temp,
+		db:     db,
+	}, false, nil
+}
+
+func withDB(home string, read func(context.Context, *sql.DB) error) error {
+	return withStore(home, func(ctx context.Context, db *sql.DB, _ *os.Root) error { return read(ctx, db) })
+}
+
+func withStore(home string, read func(context.Context, *sql.DB, *os.Root) error) error {
+	snap, err := OpenSnapshot(home)
+	if err != nil {
+		return err
+	}
+	defer snap.Close()
+	if err := read(snap.ctx, snap.db, snap.root); err != nil {
+		return err
+	}
+	return snap.Verify()
 }
