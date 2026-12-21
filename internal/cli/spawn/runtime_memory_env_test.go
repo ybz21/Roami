@@ -37,7 +37,7 @@ func TestSpawnRuntimeMemoryEnvInjection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("shell execution failed: %v (%s)", err, out)
 	}
-	if string(out) != "2|--max-old-space-size=1024 --optimize-for-size --trace-warnings" {
+	if string(out) != "2|--max-old-space-size=1024 --trace-warnings" {
 		t.Fatalf("unexpected env in shell: %q", string(out))
 	}
 }

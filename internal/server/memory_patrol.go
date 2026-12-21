@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/ybz21/Roami/internal/memguard"
@@ -231,7 +232,10 @@ func (p *memoryPatrol) runOnce(ctx context.Context) {
 			}
 			res, err := p.compactSession(ctx, stateByID[id])
 			if err != nil {
-				log.Printf("memory-patrol: idle compact session=%s err=%v", id, err)
+				if !strings.Contains(err.Error(), "MEMORY_COMPACT_UNSUPPORTED") &&
+					!strings.Contains(err.Error(), "MEMORY_COMPACT_DEFERRED") {
+					log.Printf("memory-patrol: idle compact session=%s err=%v", id, err)
+				}
 				continue
 			}
 			if res.CompactStatus == "requested" {

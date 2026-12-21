@@ -7,8 +7,7 @@ import (
 
 const (
 	DefaultNodeOldSpaceSizeFlag = "--max-old-space-size=1024"
-	DefaultNodeOptimizeSizeFlag = "--optimize-for-size"
-	DefaultNodeOptions          = DefaultNodeOldSpaceSizeFlag + " " + DefaultNodeOptimizeSizeFlag
+	DefaultNodeOptions          = DefaultNodeOldSpaceSizeFlag
 	DefaultMallocArenaMax       = "2"
 	DefaultGoGC                 = "50"
 	DefaultGoMemLimit           = "384MiB"
@@ -113,25 +112,10 @@ func MergeNodeOptions(existing string) string {
 		return DefaultNodeOptions
 	}
 	fields := strings.Fields(existing)
-	hasMaxOldSpace := false
-	hasOptimizeSize := false
 	for _, f := range fields {
 		if f == "--max-old-space-size" || strings.HasPrefix(f, "--max-old-space-size=") {
-			hasMaxOldSpace = true
-		}
-		if f == DefaultNodeOptimizeSizeFlag {
-			hasOptimizeSize = true
+			return existing
 		}
 	}
-	var defaults []string
-	if !hasMaxOldSpace {
-		defaults = append(defaults, DefaultNodeOldSpaceSizeFlag)
-	}
-	if !hasOptimizeSize {
-		defaults = append(defaults, DefaultNodeOptimizeSizeFlag)
-	}
-	if len(defaults) == 0 {
-		return existing
-	}
-	return strings.Join(defaults, " ") + " " + existing
+	return DefaultNodeOldSpaceSizeFlag + " " + existing
 }

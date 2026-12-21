@@ -13,10 +13,10 @@ func TestMergeNodeOptions(t *testing.T) {
 		existing string
 		want     string
 	}{
-		{name: "empty", existing: "", want: "--max-old-space-size=1024 --optimize-for-size"},
-		{name: "unrelated-flag", existing: "--inspect=9229", want: "--max-old-space-size=1024 --optimize-for-size --inspect=9229"},
-		{name: "override-heap-size", existing: "--max-old-space-size=2048", want: "--optimize-for-size --max-old-space-size=2048"},
-		{name: "override-both", existing: "--max-old-space-size=4096 --optimize-for-size --trace-warnings", want: "--max-old-space-size=4096 --optimize-for-size --trace-warnings"},
+		{name: "empty", existing: "", want: "--max-old-space-size=1024"},
+		{name: "unrelated-flag", existing: "--inspect=9229", want: "--max-old-space-size=1024 --inspect=9229"},
+		{name: "override-heap-size", existing: "--max-old-space-size=2048", want: "--max-old-space-size=2048"},
+		{name: "override-with-extra", existing: "--max-old-space-size=4096 --trace-warnings", want: "--max-old-space-size=4096 --trace-warnings"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -30,7 +30,7 @@ func TestMergeNodeOptions(t *testing.T) {
 func TestRuntimeMemoryEnvOverrides(t *testing.T) {
 	nodeDefaults := RuntimeMemoryEnvOverrides("mcode", []string{})
 	if !slices.Contains(nodeDefaults, "MALLOC_ARENA_MAX=2") ||
-		!slices.Contains(nodeDefaults, "NODE_OPTIONS=--max-old-space-size=1024 --optimize-for-size") {
+		!slices.Contains(nodeDefaults, "NODE_OPTIONS=--max-old-space-size=1024") {
 		t.Fatalf("unexpected mcode defaults: %v", nodeDefaults)
 	}
 
@@ -38,7 +38,7 @@ func TestRuntimeMemoryEnvOverrides(t *testing.T) {
 	if slices.Contains(nodeMerged, "MALLOC_ARENA_MAX=2") {
 		t.Fatalf("existing MALLOC_ARENA_MAX must not be overridden: %v", nodeMerged)
 	}
-	if !slices.Contains(nodeMerged, "NODE_OPTIONS=--max-old-space-size=1024 --optimize-for-size --inspect") {
+	if !slices.Contains(nodeMerged, "NODE_OPTIONS=--max-old-space-size=1024 --inspect") {
 		t.Fatalf("NODE_OPTIONS did not merge cleanly: %v", nodeMerged)
 	}
 
@@ -66,7 +66,7 @@ func TestRuntimeMemoryEnvShellPrefixPOSIXExecution(t *testing.T) {
 		if err != nil {
 			t.Fatalf("shell defaults failed: %v (%s)", err, out)
 		}
-		if string(out) != "2|--max-old-space-size=1024 --optimize-for-size" {
+		if string(out) != "2|--max-old-space-size=1024" {
 			t.Fatalf("unexpected default output: %q", string(out))
 		}
 
@@ -76,8 +76,20 @@ func TestRuntimeMemoryEnvShellPrefixPOSIXExecution(t *testing.T) {
 		if err != nil {
 			t.Fatalf("shell override failed: %v (%s)", err, out)
 		}
-		if string(out) != "8|--max-old-space-size=1024 --optimize-for-size --max-old-space-size=2048 --inspect" {
+		if string(out) != "8|--max-old-space-size=1024 --max-old-space-size=2048 --inspect" {
 			t.Fatalf("unexpected merged override output: %q", string(out))
+		}
+	})
+
+	t.Run("real-node-accepts-node-options", func(t *testing.T) {
+		nodeBin, err := exec.LookPath("node")
+		if err != nil {
+			t.Skip("node not installed")
+		}
+		cmd := exec.Command(nodeBin, "-e", "process.exit(0)")
+		cmd.Env = append([]string{"PATH=/usr/bin:/bin"}, RuntimeMemoryEnvOverrides("mcode", []string{})...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("real node rejected DefaultNodeOptions (%q): %v (%s)", DefaultNodeOptions, err, out)
 		}
 	})
 
