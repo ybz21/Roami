@@ -21,9 +21,14 @@ export type SwarmV2MessageKind = 'group' | 'direct' | 'system' | 'tick' | 'cron'
 export type SwarmV2AuthorKind = 'human' | 'member' | 'system'
 export type SwarmV2SessionAction = 'start' | 'restart' | 'stop'
 export type SwarmV2CronDeliveryMode = 'direct' | 'group'
+export type SwarmV2ArtifactKind = 'deliverable' | 'evidence'
+export type SwarmV2ArtifactKindFilter = 'all' | SwarmV2ArtifactKind
+export type SwarmV2ArtifactArchivedFilter = 'active' | 'archived' | 'all'
+export type SwarmV2MemoryScope = 'team' | 'member'
 
 export type SwarmV2Summary = {
   id: string
+  slug?: string
   name: string
   projectId: string
   projectDir: string
@@ -38,6 +43,7 @@ export type SwarmV2Summary = {
 
 export type SwarmV2Member = {
   id: string
+  slug?: string
   name: string
   role: SwarmV2MemberRole
   mission: string
@@ -96,6 +102,30 @@ export type SwarmV2Artifact = {
   sha256: string
   bytes: number
   createdMs: number
+  kind?: SwarmV2ArtifactKind
+  revision?: number
+  archived?: boolean
+  updatedMs?: number
+  updatedByMemberId?: string
+  updatedByMemberName?: string
+}
+
+export type SwarmV2MemoryStatusItem = {
+  scopeKey: string
+  scope: SwarmV2MemoryScope
+  memberSlug?: string
+  path: string
+  exists: boolean
+  bytes: number
+  lines: number
+  limitBytes: number
+  limitLines: number
+  drifted: boolean
+  overLimit: boolean
+}
+
+export type SwarmV2MemoryStatus = {
+  items: SwarmV2MemoryStatusItem[]
 }
 
 export type SwarmV2Cron = {
@@ -140,6 +170,8 @@ export type SwarmV2EventType =
   | 'task.updated'
   | 'task.deleted'
   | 'artifact.created'
+  | 'artifact.updated'
+  | 'artifact.deleted'
   | 'cron.created'
   | 'cron.updated'
   | 'cron.deleted'
@@ -214,6 +246,7 @@ export type SubmitSwarmV2ArtifactRequest = {
   memberId?: string
   path: string
   summary: string
+  kind?: SwarmV2ArtifactKind
 }
 
 export type CreateSwarmV2CronRequest = {
@@ -299,6 +332,8 @@ export function normalizeSwarmV2Summary(value: unknown): SwarmV2Summary {
     createdMs: asNumber(raw.createdMs ?? raw.created_ms),
     updatedMs: asNumber(raw.updatedMs ?? raw.updated_ms),
   }
+  const slug = asString(raw.slug)
+  if (slug) summary.slug = slug
   const memberCount = raw.memberCount ?? raw.member_count
   const onlineCount = raw.onlineCount ?? raw.online_count
   const workingCount = raw.workingCount ?? raw.working_count
@@ -328,9 +363,11 @@ export function normalizeSwarmV2Member(value: unknown): SwarmV2Member {
   }
   const unreadCount = raw.unreadCount ?? raw.unread_count
   const lastActivityMs = raw.lastActivityMs ?? raw.last_activity_ms
+  const slug = asString(raw.slug)
   const pendingExecutor = asString(raw.pendingExecutor ?? raw.pending_executor)
   const pendingModel = asString(raw.pendingModel ?? raw.pending_model)
   const switchStep = raw.switchStep ?? raw.switch_step
+  if (slug) member.slug = slug
   if (pendingExecutor) member.pendingExecutor = pendingExecutor
   if (pendingModel) member.pendingModel = pendingModel
   if (typeof switchStep === 'number' && Number.isFinite(switchStep) && switchStep > 0) {
@@ -380,7 +417,7 @@ export function normalizeSwarmV2Message(value: unknown): SwarmV2Message {
 
 export function normalizeSwarmV2Artifact(value: unknown): SwarmV2Artifact {
   const raw = asRecord(value)
-  return {
+  const artifact: SwarmV2Artifact = {
     id: asString(raw.id),
     taskId: asString(raw.taskId ?? raw.task_id),
     memberId: asString(raw.memberId ?? raw.member_id),
@@ -391,6 +428,41 @@ export function normalizeSwarmV2Artifact(value: unknown): SwarmV2Artifact {
     bytes: asNumber(raw.bytes),
     createdMs: asNumber(raw.createdMs ?? raw.created_ms),
   }
+  const rawKind = asString(raw.kind)
+  if (rawKind === 'deliverable' || rawKind === 'evidence') artifact.kind = rawKind
+  const revision = raw.revision
+  if (typeof revision === 'number' && Number.isFinite(revision) && revision > 0) {
+    artifact.revision = revision
+  }
+  if (raw.archived !== undefined) artifact.archived = asBool(raw.archived)
+  const updatedMs = raw.updatedMs ?? raw.updated_ms
+  if (typeof updatedMs === 'number' && Number.isFinite(updatedMs) && updatedMs > 0) {
+    artifact.updatedMs = updatedMs
+  }
+  const updatedByMemberId = asString(raw.updatedByMemberId ?? raw.updated_by_member_id)
+  if (updatedByMemberId) artifact.updatedByMemberId = updatedByMemberId
+  const updatedByMemberName = asString(raw.updatedByMemberName ?? raw.updated_by_member_name)
+  if (updatedByMemberName) artifact.updatedByMemberName = updatedByMemberName
+  return artifact
+}
+
+export function normalizeSwarmV2MemoryStatusItem(value: unknown): SwarmV2MemoryStatusItem {
+  const raw = asRecord(value)
+  const item: SwarmV2MemoryStatusItem = {
+    scopeKey: asString(raw.scopeKey ?? raw.scope_key),
+    scope: raw.scope === 'member' ? 'member' : 'team',
+    path: asString(raw.path),
+    exists: asBool(raw.exists),
+    bytes: asNumber(raw.bytes),
+    lines: asNumber(raw.lines),
+    limitBytes: asNumber(raw.limitBytes ?? raw.limit_bytes),
+    limitLines: asNumber(raw.limitLines ?? raw.limit_lines),
+    drifted: asBool(raw.drifted),
+    overLimit: asBool(raw.overLimit ?? raw.over_limit),
+  }
+  const memberSlug = asString(raw.memberSlug ?? raw.member_slug)
+  if (memberSlug) item.memberSlug = memberSlug
+  return item
 }
 
 export function normalizeSwarmV2Cron(value: unknown): SwarmV2Cron {
@@ -603,11 +675,18 @@ export async function pullSwarmV2Inbox(
 
 export async function listSwarmV2Artifacts(
   swarmId: string,
-  params?: { taskId?: string; limit?: number },
+  params?: {
+    taskId?: string
+    kind?: SwarmV2ArtifactKindFilter
+    archived?: SwarmV2ArtifactArchivedFilter
+    limit?: number
+  },
   signal?: AbortSignal,
 ): Promise<SwarmV2Artifact[]> {
   const path = withQuery(swarmPath(swarmId, '/artifacts'), {
-    taskId: params?.taskId,
+    task: params?.taskId,
+    kind: params?.kind,
+    archived: params?.archived,
     limit: params?.limit,
   })
   const res = await api('GET', path, undefined, signal ? { signal } : undefined)
@@ -621,6 +700,42 @@ export async function submitSwarmV2Artifact(
 ): Promise<SwarmV2Artifact> {
   const res = await api('POST', swarmPath(swarmId, '/artifacts'), req)
   return normalizeSwarmV2Artifact(res?.data)
+}
+
+export async function archiveSwarmV2Artifact(
+  swarmId: string,
+  artifactId: string,
+  archived: boolean,
+): Promise<SwarmV2Artifact> {
+  const res = await api('PATCH', swarmPath(swarmId, '/artifacts/' + encodeURIComponent(artifactId)), { archived })
+  return normalizeSwarmV2Artifact(res?.data)
+}
+
+export async function deleteSwarmV2Artifact(swarmId: string, artifactId: string): Promise<void> {
+  await api('DELETE', swarmPath(swarmId, '/artifacts/' + encodeURIComponent(artifactId)))
+}
+
+export async function getSwarmV2MemoryStatus(
+  swarmId: string,
+  signal?: AbortSignal,
+): Promise<SwarmV2MemoryStatus> {
+  const res = await api('GET', swarmPath(swarmId, '/memory/status'), undefined, signal ? { signal } : undefined)
+  const rawList = Array.isArray(res?.data?.items)
+    ? res.data.items
+    : Array.isArray(res?.data)
+      ? res.data
+      : []
+  return { items: rawList.map(normalizeSwarmV2MemoryStatusItem) }
+}
+
+export async function compactSwarmV2Memory(
+  swarmId: string,
+  scope: SwarmV2MemoryScope,
+  member?: string,
+): Promise<unknown> {
+  const body = member ? { scope, member } : { scope }
+  const res = await api('POST', swarmPath(swarmId, '/memory/compact'), body)
+  return res?.data
 }
 
 export async function listSwarmV2Crons(swarmId: string, signal?: AbortSignal): Promise<SwarmV2Cron[]> {
