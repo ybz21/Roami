@@ -146,7 +146,15 @@ func (s *Store) CreateSwarm(entry SwarmEntry, initialMembers []Member) (SwarmEnt
 			if usedErr != nil {
 				return usedErr
 			}
+			// Avoid colliding with any existing .roami/teams/<dir> on disk (e.g. archived teams).
+			for k := range existingTeamDirs(entry.ProjectDir) {
+				used[k] = true
+			}
 			entry.Slug = GenerateUniqueSlug(entry.Name, "team", used)
+		} else {
+			if dirErr := ensureTargetTeamDirAvailable(entry.ProjectDir, entry.Slug); dirErr != nil {
+				return dirErr
+			}
 		}
 		_, execErr := tx.Exec(
 			`INSERT INTO swarm_catalog(id, name, slug, project_id, project_dir, paused, archived, created_ms, updated_ms)
@@ -448,9 +456,43 @@ type rowScanner interface {
 	Scan(dest ...any) error
 }
 
-// RenameSwarmSlug atomically validates newSlug uniqueness, renames
-// .roami/teams/<old>/ to .roami/teams/<new>/ when present (refusing to overwrite an
-// existing target directory), and persists the updated slug in swarm_catalog.
+// existingTeamDirs returns directory/entry names already present under <projectDir>/.roami/teams/.
+func existingTeamDirs(projectDir string) map[string]bool {
+	out := make(map[string]bool)
+	entries, err := os.ReadDir(filepath.Join(projectDir, ".roami", "teams"))
+	if err != nil {
+		return out
+	}
+	for _, e := range entries {
+		if name := strings.TrimSpace(e.Name()); name != "" {
+			out[name] = true
+		}
+	}
+	return out
+}
+
+// ensureTargetTeamDirAvailable unconditionally checks via Lstat that .roami/teams/<slug>
+// does not already exist on disk (preventing reuse of archived/orphaned team directories)
+// and that parent components are not symlinks.
+func ensureTargetTeamDirAvailable(projectDir, slug string) error {
+	if projectDir == "" || slug == "" {
+		return nil
+	}
+	if err := verifyNoSymlinkComponents(projectDir, filepath.ToSlash(filepath.Join(".roami", "teams", slug))); err != nil {
+		return err
+	}
+	targetDir := filepath.Join(projectDir, ".roami", "teams", slug)
+	if _, err := os.Lstat(targetDir); err == nil {
+		return fmt.Errorf("%w: target team directory %s already exists", ErrConflict, targetDir)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("stat target team directory %s: %w", targetDir, err)
+	}
+	return nil
+}
+
+// RenameSwarmSlug atomically validates newSlug uniqueness, unconditionally rejects any
+// existing target directory .roami/teams/<new>/, renames .roami/teams/<old>/ when present,
+// and rolls back the directory rename if either SQL UPDATE or transaction commit fails.
 func (s *Store) RenameSwarmSlug(swarmID, newSlug string) (SwarmEntry, error) {
 	if err := ValidateSwarmID(swarmID); err != nil {
 		return SwarmEntry{}, err
@@ -471,6 +513,8 @@ func (s *Store) RenameSwarmSlug(swarmID, newSlug string) (SwarmEntry, error) {
 	}
 
 	var updated SwarmEntry
+	var oldDir, newDir string
+	var renamed bool
 	err = s.catalog.Tx(func(tx *sql.Tx) error {
 		cur, err := scanSwarmEntry(tx.QueryRow(
 			`SELECT `+catalogSelectCols+` FROM swarm_catalog WHERE id = ?`,
@@ -493,17 +537,18 @@ func (s *Store) RenameSwarmSlug(swarmID, newSlug string) (SwarmEntry, error) {
 			}
 		}
 
-		var oldDir, newDir string
-		renamed := false
+		// Unconditionally verify target directory does not exist (even if oldDir doesn't exist yet).
+		if err := ensureTargetTeamDirAvailable(cur.ProjectDir, newSlug); err != nil {
+			return err
+		}
+
 		if cur.Slug != "" && cur.ProjectDir != "" {
+			if err := verifyNoSymlinkComponents(cur.ProjectDir, filepath.ToSlash(filepath.Join(".roami", "teams", cur.Slug))); err != nil {
+				return err
+			}
 			oldDir = filepath.Join(cur.ProjectDir, ".roami", "teams", cur.Slug)
 			newDir = filepath.Join(cur.ProjectDir, ".roami", "teams", newSlug)
-			if _, statErr := os.Stat(oldDir); statErr == nil {
-				if _, dstErr := os.Stat(newDir); dstErr == nil {
-					return fmt.Errorf("%w: target directory %s already exists", ErrConflict, newDir)
-				} else if !errors.Is(dstErr, os.ErrNotExist) {
-					return fmt.Errorf("stat target team directory %s: %w", newDir, dstErr)
-				}
+			if _, statErr := os.Lstat(oldDir); statErr == nil {
 				if err := os.Rename(oldDir, newDir); err != nil {
 					return fmt.Errorf("rename team directory %s -> %s: %w", oldDir, newDir, err)
 				}
@@ -519,9 +564,6 @@ func (s *Store) RenameSwarmSlug(swarmID, newSlug string) (SwarmEntry, error) {
 			`UPDATE swarm_catalog SET slug = ?, updated_ms = ? WHERE id = ?`,
 			cur.Slug, cur.UpdatedMS, cur.ID,
 		); err != nil {
-			if renamed {
-				_ = os.Rename(newDir, oldDir)
-			}
 			if isUniqueViolation(err) {
 				return fmt.Errorf("%w: swarm slug %q is already in use", ErrConflict, newSlug)
 			}
@@ -531,6 +573,10 @@ func (s *Store) RenameSwarmSlug(swarmID, newSlug string) (SwarmEntry, error) {
 		return nil
 	})
 	if err != nil {
+		// Compensate directory rename on ANY failure, including tx.Commit() failure.
+		if renamed {
+			_ = os.Rename(newDir, oldDir)
+		}
 		if errors.Is(err, ErrNotFound) {
 			slot.deleted = true
 			s.removeSlotIfMatch(swarmID, slot)

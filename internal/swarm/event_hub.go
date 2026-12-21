@@ -11,6 +11,8 @@ const (
 	EventMemberUpdated   = "member.updated"
 	EventTaskUpdated     = "task.updated"
 	EventArtifactCreated = "artifact.created"
+	EventArtifactUpdated = "artifact.updated"
+	EventArtifactDeleted = "artifact.deleted"
 	EventCronFired       = "cron.fired"
 	EventCronUpdated     = "cron.updated"
 	EventSwarmUpdated    = "swarm.updated"

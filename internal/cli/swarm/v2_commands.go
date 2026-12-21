@@ -455,6 +455,13 @@ func runV2(ctx context.Context, injected *V2Client, rt runtime.Runtime, args []s
 }
 
 func openV2Client(injected *V2Client, rt runtime.Runtime, opts v2Options, swarmID, memberID string) (*V2Client, func(), error) {
+	if isMemberModeEnv() {
+		envMember := stripAtPrefix(strings.TrimSpace(os.Getenv(envMemberID)))
+		if asVal := stripAtPrefix(opts.value("as")); asVal != "" && !strings.EqualFold(asVal, envMember) {
+			return nil, nil, fmt.Errorf("%w: member session is bound to %s, cannot impersonate %s via --as", swarmcore.ErrScopeMismatch, envMember, asVal)
+		}
+		memberID = envMember
+	}
 	if injected != nil {
 		injected.WithIdentity(swarmID, memberID)
 		return injected, func() {}, nil
@@ -496,6 +503,9 @@ func resolveV2SwarmID(opts v2Options, positional string) (string, error) {
 }
 
 func resolveV2MemberID(opts v2Options) string {
+	if isMemberModeEnv() {
+		return stripAtPrefix(strings.TrimSpace(os.Getenv(envMemberID)))
+	}
 	if m := opts.value("as"); m != "" {
 		return stripAtPrefix(m)
 	}

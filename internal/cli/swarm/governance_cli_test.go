@@ -130,4 +130,15 @@ func TestGovernanceCLIEndToEnd(t *testing.T) {
 	if err != nil || !strings.Contains(out, "team") || !strings.Contains(out, "member:metrics") {
 		t.Fatalf("memory status: err=%v out=%s", err, out)
 	}
+
+	// 5. P1-5: In member mode (ROAMI_SWARM_ID + ROAMI_MEMBER_ID), --as impersonation is rejected.
+	t.Setenv(envSwarmID, swarmID)
+	t.Setenv(envMemberID, "metrics")
+	if _, err := run("memory", "write", "--scope", "team", "--content", "# forge", "--as", "main"); err == nil || !strings.Contains(err.Error(), "SWARM_SCOPE_MISMATCH") {
+		t.Fatalf("expected SWARM_SCOPE_MISMATCH when impersonating main via --as in member mode, got err=%v", err)
+	}
+	// Passing own identity in --as or omitting --as still works.
+	if _, err := run("memory", "append", "--scope", "member", "[2026-12-21] own tip"); err != nil {
+		t.Fatalf("member mode self memory append failed: %v", err)
+	}
 }

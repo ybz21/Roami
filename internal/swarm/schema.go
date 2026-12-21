@@ -90,33 +90,42 @@ func migrateCatalogV2Tx(tx *sql.Tx, _ storage.Options) error {
 	// Pass 1: register already-valid active slugs so backfill respects them.
 	for i := range all {
 		r := &all[i]
+		orig := r.slug
 		r.slug = strings.TrimSpace(r.slug)
 		if r.archived == 0 && r.slug != "" && ValidateSlug(r.slug) == nil {
 			dirConflict := usedByDir[r.projectDir] != nil && usedByDir[r.projectDir][r.slug]
 			projConflict := r.projectID != "" && usedByProj[r.projectID] != nil && usedByProj[r.projectID][r.slug]
 			if !dirConflict && !projConflict {
+				if r.slug != orig {
+					if _, err := tx.Exec(`UPDATE swarm_catalog SET slug = ? WHERE id = ?`, r.slug, r.id); err != nil {
+						return err
+					}
+				}
 				markUsed(r.projectDir, r.projectID, r.slug)
 				continue
 			}
 			// Existing duplicate active slug must be disambiguated.
 			r.slug = ""
+		} else if r.archived != 0 && r.slug != "" && ValidateSlug(r.slug) == nil && r.slug != orig {
+			if _, err := tx.Exec(`UPDATE swarm_catalog SET slug = ? WHERE id = ?`, r.slug, r.id); err != nil {
+				return err
+			}
 		}
 	}
 
 	// Pass 2: backfill empty/invalid slugs deterministically.
+	// Archived rows also avoid colliding with active slugs so unarchiving won't immediately conflict.
 	for _, r := range all {
 		if r.slug != "" && ValidateSlug(r.slug) == nil {
 			continue
 		}
 		used := make(map[string]bool)
-		if r.archived == 0 {
-			for k := range usedByDir[r.projectDir] {
+		for k := range usedByDir[r.projectDir] {
+			used[k] = true
+		}
+		if r.projectID != "" {
+			for k := range usedByProj[r.projectID] {
 				used[k] = true
-			}
-			if r.projectID != "" {
-				for k := range usedByProj[r.projectID] {
-					used[k] = true
-				}
 			}
 		}
 		slug := GenerateUniqueSlug(r.name, "team", used)
@@ -354,6 +363,47 @@ func migrateInstanceV4Tx(tx *sql.Tx) error {
 		return err
 	}
 
+	// Disambiguate active case-insensitive duplicate names before creating LOWER(name) unique index.
+	// Keep the earliest-created active member's name unchanged; suffix subsequent duplicates with -2, -3...
+	activeOrder := make([]int, 0, len(allMembers))
+	for i := range allMembers {
+		if allMembers[i].retired == 0 {
+			activeOrder = append(activeOrder, i)
+		}
+	}
+	// Sort activeOrder by created_ms ASC, id ASC so the earliest member keeps its original name.
+	for i := 1; i < len(activeOrder); i++ {
+		for j := i; j > 0; j-- {
+			a := allMembers[activeOrder[j-1]]
+			b := allMembers[activeOrder[j]]
+			if b.createdMS < a.createdMS || (b.createdMS == a.createdMS && b.id < a.id) {
+				activeOrder[j-1], activeOrder[j] = activeOrder[j], activeOrder[j-1]
+			} else {
+				break
+			}
+		}
+	}
+	usedActiveLowerNames := make(map[string]bool, len(activeOrder))
+	for _, idx := range activeOrder {
+		m := &allMembers[idx]
+		baseName := strings.TrimSpace(m.name)
+		lower := strings.ToLower(baseName)
+		if !usedActiveLowerNames[lower] {
+			m.name = baseName
+			usedActiveLowerNames[lower] = true
+			continue
+		}
+		for n := 2; ; n++ {
+			cand := fmt.Sprintf("%s-%d", baseName, n)
+			candLower := strings.ToLower(cand)
+			if !usedActiveLowerNames[candLower] {
+				m.name = cand
+				usedActiveLowerNames[candLower] = true
+				break
+			}
+		}
+	}
+
 	usedActive := make(map[string]bool)
 	usedRetired := make(map[string]bool)
 	for i := range allMembers {
@@ -585,11 +635,42 @@ func EnsureInstanceSchema(db *sql.DB) error {
 		err = applyInstanceStepConn(ctx, conn, step)
 		if step.disableForeignKeys {
 			_, _ = conn.ExecContext(ctx, `PRAGMA foreign_keys=ON`)
+			if err == nil {
+				if fkErr := checkForeignKeysConn(ctx, conn); fkErr != nil {
+					_ = conn.Close()
+					return fmt.Errorf("swarm schema fk check step %d: %w", step.version, fkErr)
+				}
+			}
 		}
 		_ = conn.Close()
 		if err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func checkForeignKeysConn(ctx context.Context, conn *sql.Conn) error {
+	rows, err := conn.QueryContext(ctx, `PRAGMA foreign_key_check`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var violations []string
+	for rows.Next() {
+		var tbl, parent string
+		var rowid sql.NullInt64
+		var fkid int
+		if err := rows.Scan(&tbl, &rowid, &parent, &fkid); err != nil {
+			return err
+		}
+		violations = append(violations, fmt.Sprintf("%s(rowid=%d)->%s(fk=%d)", tbl, rowid.Int64, parent, fkid))
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(violations) > 0 {
+		return fmt.Errorf("foreign key violations after migration: %s", strings.Join(violations, ", "))
 	}
 	return nil
 }

@@ -848,15 +848,18 @@ func (d *InstanceDB) RetireMember(memberID string) (Member, error) {
 	})
 }
 
-// RenameMemberSlug atomically validates newSlug uniqueness, renames
-// .roami/teams/<teamSlug>/roles/<old>/ to roles/<new>/ when present (refusing to overwrite),
-// and persists the updated slug.
+// RenameMemberSlug atomically validates newSlug uniqueness, unconditionally rejects any
+// existing target role directory, renames .roami/teams/<teamSlug>/roles/<old>/ when present,
+// migrates memory_digests (scope_key and path) in the same transaction, and rolls back the
+// directory rename if either SQL execution or transaction commit fails.
 func (d *InstanceDB) RenameMemberSlug(memberID, newSlug, projectDir, teamSlug string) (Member, error) {
 	newSlug = strings.TrimSpace(newSlug)
 	if err := ValidateSlug(newSlug); err != nil {
 		return Member{}, err
 	}
 	var updated Member
+	var oldDir, newDir string
+	var renamed bool
 	err := d.Tx(func(tx *sql.Tx) error {
 		cur, err := scanMember(tx.QueryRow(
 			`SELECT `+memberSelectCols+` FROM members WHERE id = ?`,
@@ -879,23 +882,32 @@ func (d *InstanceDB) RenameMemberSlug(memberID, newSlug, projectDir, teamSlug st
 			}
 		}
 
-		var oldDir, newDir string
-		renamed := false
-		if cur.Slug != "" && projectDir != "" && teamSlug != "" {
-			oldDir = filepath.Join(projectDir, ".roami", "teams", teamSlug, "roles", cur.Slug)
+		oldSlug := cur.Slug
+		if projectDir != "" && teamSlug != "" {
+			newRelDir := filepath.ToSlash(filepath.Join(".roami", "teams", teamSlug, "roles", newSlug))
+			if err := verifyNoSymlinkComponents(projectDir, newRelDir); err != nil {
+				return err
+			}
 			newDir = filepath.Join(projectDir, ".roami", "teams", teamSlug, "roles", newSlug)
-			if _, statErr := os.Stat(oldDir); statErr == nil {
-				if _, dstErr := os.Stat(newDir); dstErr == nil {
-					return fmt.Errorf("%w: target directory %s already exists", ErrConflict, newDir)
-				} else if !errors.Is(dstErr, os.ErrNotExist) {
-					return fmt.Errorf("stat target role directory %s: %w", newDir, dstErr)
+			if _, dstErr := os.Lstat(newDir); dstErr == nil {
+				return fmt.Errorf("%w: target directory %s already exists", ErrConflict, newDir)
+			} else if !errors.Is(dstErr, os.ErrNotExist) {
+				return fmt.Errorf("stat target role directory %s: %w", newDir, dstErr)
+			}
+			if oldSlug != "" {
+				oldRelDir := filepath.ToSlash(filepath.Join(".roami", "teams", teamSlug, "roles", oldSlug))
+				if err := verifyNoSymlinkComponents(projectDir, oldRelDir); err != nil {
+					return err
 				}
-				if err := os.Rename(oldDir, newDir); err != nil {
-					return fmt.Errorf("rename role directory %s -> %s: %w", oldDir, newDir, err)
+				oldDir = filepath.Join(projectDir, ".roami", "teams", teamSlug, "roles", oldSlug)
+				if _, statErr := os.Lstat(oldDir); statErr == nil {
+					if err := os.Rename(oldDir, newDir); err != nil {
+						return fmt.Errorf("rename role directory %s -> %s: %w", oldDir, newDir, err)
+					}
+					renamed = true
+				} else if !errors.Is(statErr, os.ErrNotExist) {
+					return fmt.Errorf("stat role directory %s: %w", oldDir, statErr)
 				}
-				renamed = true
-			} else if !errors.Is(statErr, os.ErrNotExist) {
-				return fmt.Errorf("stat role directory %s: %w", oldDir, statErr)
 			}
 		}
 
@@ -905,18 +917,76 @@ func (d *InstanceDB) RenameMemberSlug(memberID, newSlug, projectDir, teamSlug st
 			`UPDATE members SET slug = ?, updated_ms = ? WHERE id = ?`,
 			cur.Slug, cur.UpdatedMS, cur.ID,
 		); err != nil {
-			if renamed {
-				_ = os.Rename(newDir, oldDir)
-			}
 			if isUniqueViolation(err) {
 				return fmt.Errorf("%w: member slug %q is already in use", ErrConflict, newSlug)
 			}
 			return err
 		}
+		if oldSlug != "" {
+			oldKey := "member:" + oldSlug
+			newKey := "member:" + newSlug
+			newPath := filepath.ToSlash(filepath.Join(".roami", "teams", teamSlug, "roles", newSlug, "AGENTS.md"))
+			if _, err := tx.Exec(
+				`UPDATE memory_digests SET scope_key = ?, path = ?, updated_ms = ? WHERE scope_key = ?`,
+				newKey, newPath, cur.UpdatedMS, oldKey,
+			); err != nil {
+				return err
+			}
+		}
 		updated = cur
 		return nil
 	})
-	return updated, err
+	if err != nil {
+		if renamed {
+			_ = os.Rename(newDir, oldDir)
+		}
+		return Member{}, err
+	}
+	return updated, nil
+}
+
+// RewriteMemoryDigestTeamPrefix updates stored memory_digests paths after a team slug rename.
+func (d *InstanceDB) RewriteMemoryDigestTeamPrefix(oldTeamSlug, newTeamSlug string) error {
+	if oldTeamSlug == "" || newTeamSlug == "" || oldTeamSlug == newTeamSlug {
+		return nil
+	}
+	oldPrefix := ".roami/teams/" + oldTeamSlug + "/"
+	newPrefix := ".roami/teams/" + newTeamSlug + "/"
+	return d.Tx(func(tx *sql.Tx) error {
+		rows, err := tx.Query(`SELECT scope_key, path FROM memory_digests`)
+		if err != nil {
+			return err
+		}
+		type item struct{ key, path string }
+		var updates []item
+		for rows.Next() {
+			var k, p string
+			if err := rows.Scan(&k, &p); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			if rest, ok := strings.CutPrefix(p, oldPrefix); ok {
+				updates = append(updates, item{key: k, path: newPrefix + rest})
+			}
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		nowMS := d.nowMS()
+		for _, u := range updates {
+			if _, err := tx.Exec(
+				`UPDATE memory_digests SET path = ?, updated_ms = ? WHERE scope_key = ?`,
+				u.path, nowMS, u.key,
+			); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 func scanMember(r rowScanner) (Member, error) {

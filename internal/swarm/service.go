@@ -300,6 +300,10 @@ func (s *Service) memberLock(swarmID, memberID string) *sync.Mutex {
 	return mu
 }
 
+func (s *Service) governanceLock(swarmID string) *sync.Mutex {
+	return s.memberLock(swarmID, "__governance__")
+}
+
 func (s *Service) purgeMemberLocks(swarmID string) {
 	prefix := swarmID + "\x00"
 	s.lockMu.Lock()
@@ -526,18 +530,55 @@ func (s *Service) UpdateSwarm(ctx context.Context, swarmID string, patch SwarmPa
 	return updated, nil
 }
 
-// RenameSwarmSlug atomically renames a Swarm's slug and its .roami/teams/<slug>/ directory.
-func (s *Service) RenameSwarmSlug(ctx context.Context, swarmID, newSlug string) (SwarmEntry, error) {
+// RenameSwarmSlug atomically renames a Swarm's slug and its .roami/teams/<slug>/ directory,
+// updates memory_digests paths, and enforces that only main or human may rename a team slug.
+func (s *Service) RenameSwarmSlug(ctx context.Context, swarmID, newSlug, actorMemberID string) (SwarmEntry, error) {
+	govMu := s.governanceLock(swarmID)
+	govMu.Lock()
+	defer govMu.Unlock()
+
+	prev, err := s.store.GetSwarm(swarmID)
+	if err != nil {
+		return SwarmEntry{}, err
+	}
+	if actorRef := strings.TrimSpace(actorMemberID); actorRef != "" {
+		if err := s.store.WithInstance(swarmID, func(db *InstanceDB) error {
+			actor, mErr := db.ResolveMember(actorRef, false)
+			if mErr != nil {
+				return mErr
+			}
+			if actor.Role != RoleMain {
+				return fmt.Errorf("%w: only main or human may rename team slug (caller %q is %s)", ErrMemoryForbidden, actor.Slug, actor.Role)
+			}
+			return nil
+		}); err != nil {
+			return SwarmEntry{}, err
+		}
+	}
+
 	updated, err := s.store.RenameSwarmSlug(swarmID, newSlug)
 	if err != nil {
 		return SwarmEntry{}, err
+	}
+	if prev.Slug != "" && prev.Slug != updated.Slug && !updated.Archived {
+		_ = s.store.WithInstance(swarmID, func(db *InstanceDB) error {
+			return db.RewriteMemoryDigestTeamPrefix(prev.Slug, updated.Slug)
+		})
 	}
 	s.events.Publish(swarmID, EventSwarmUpdated, updated)
 	return updated, nil
 }
 
-// RenameMemberSlug atomically renames a member's slug and its .roami/teams/<team>/roles/<slug>/ directory.
-func (s *Service) RenameMemberSlug(ctx context.Context, swarmID, memberRef, newSlug string) (MemberView, error) {
+// RenameMemberSlug atomically renames a member's slug and its .roami/teams/<team>/roles/<slug>/
+// directory under the Swarm governance lock (mutually exclusive with memory writes and team slug
+// renames), migrates memory_digests in the same transaction, and enforces that only self, main,
+// or human may rename a member's slug.
+func (s *Service) RenameMemberSlug(ctx context.Context, swarmID, memberRef, newSlug, actorMemberID string) (MemberView, error) {
+	govMu := s.governanceLock(swarmID)
+	govMu.Lock()
+	defer govMu.Unlock()
+
+	// Re-read catalog entry INSIDE governanceLock so team slug is never stale.
 	entry, err := s.store.GetSwarm(swarmID)
 	if err != nil {
 		return MemberView{}, err
@@ -546,6 +587,21 @@ func (s *Service) RenameMemberSlug(ctx context.Context, swarmID, memberRef, newS
 	if err != nil {
 		return MemberView{}, err
 	}
+	if actorRef := strings.TrimSpace(actorMemberID); actorRef != "" {
+		if err := s.store.WithInstance(swarmID, func(db *InstanceDB) error {
+			actor, mErr := db.ResolveMember(actorRef, false)
+			if mErr != nil {
+				return mErr
+			}
+			if actor.Role != RoleMain && actor.ID != resolvedID {
+				return fmt.Errorf("%w: member %q cannot rename another member's slug", ErrMemoryForbidden, actor.Slug)
+			}
+			return nil
+		}); err != nil {
+			return MemberView{}, err
+		}
+	}
+
 	mu := s.memberLock(swarmID, resolvedID)
 	mu.Lock()
 	defer mu.Unlock()
@@ -2002,7 +2058,7 @@ func (s *Service) ArchiveArtifact(ctx context.Context, swarmID, artifactID strin
 	if err != nil {
 		return Artifact{}, err
 	}
-	s.events.Publish(swarmID, EventSwarmUpdated, map[string]any{"artifactArchived": updated.ID, "archived": updated.Archived})
+	s.events.Publish(swarmID, EventArtifactUpdated, updated)
 	return updated, nil
 }
 
@@ -2017,7 +2073,7 @@ func (s *Service) DeleteArtifact(ctx context.Context, swarmID, artifactID string
 	if err != nil {
 		return err
 	}
-	s.events.Publish(swarmID, EventSwarmUpdated, map[string]any{"artifactDeleted": artifactID})
+	s.events.Publish(swarmID, EventArtifactDeleted, map[string]any{"artifactId": artifactID, "id": artifactID})
 	return nil
 }
 

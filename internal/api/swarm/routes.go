@@ -140,6 +140,15 @@ func resolveCallerMemberHeader(c *gin.Context) (string, error) {
 	return alias, nil
 }
 
+func requireCallerMemberHeader(c *gin.Context) (string, bool) {
+	actor, err := resolveCallerMemberHeader(c)
+	if err != nil {
+		writeServiceError(c, err)
+		return "", false
+	}
+	return actor, true
+}
+
 func (h *handler) mount(g *gin.RouterGroup, localMode bool) {
 	g.Use(func(c *gin.Context) {
 		if h.svc == nil {
@@ -294,7 +303,11 @@ func (h *handler) renameSwarmSlug(c *gin.Context) {
 	if !decodeJSON(c, &body) {
 		return
 	}
-	updated, err := h.svc.RenameSwarmSlug(c.Request.Context(), c.Param("id"), body.Slug)
+	actor, ok := requireCallerMemberHeader(c)
+	if !ok {
+		return
+	}
+	updated, err := h.svc.RenameSwarmSlug(c.Request.Context(), c.Param("id"), body.Slug, actor)
 	if err != nil {
 		writeServiceError(c, err)
 		return
@@ -385,7 +398,11 @@ func (h *handler) renameMemberSlug(c *gin.Context) {
 	if !decodeJSON(c, &body) {
 		return
 	}
-	view, err := h.svc.RenameMemberSlug(c.Request.Context(), c.Param("id"), c.Param("mid"), body.Slug)
+	actor, ok := requireCallerMemberHeader(c)
+	if !ok {
+		return
+	}
+	view, err := h.svc.RenameMemberSlug(c.Request.Context(), c.Param("id"), c.Param("mid"), body.Slug, actor)
 	if err != nil {
 		writeServiceError(c, err)
 		return
@@ -623,7 +640,10 @@ func (h *handler) deleteArtifact(c *gin.Context) {
 }
 
 func (h *handler) readMemory(c *gin.Context) {
-	actor, _ := resolveCallerMemberHeader(c)
+	actor, ok := requireCallerMemberHeader(c)
+	if !ok {
+		return
+	}
 	doc, err := h.svc.ReadMemory(c.Request.Context(), c.Param("id"), swarm.ReadMemoryRequest{
 		Scope:         strings.TrimSpace(c.Query("scope")),
 		MemberRef:     strings.TrimSpace(c.Query("member")),
@@ -641,7 +661,10 @@ func (h *handler) writeMemory(c *gin.Context) {
 	if !decodeJSON(c, &req) {
 		return
 	}
-	actor, _ := resolveCallerMemberHeader(c)
+	actor, ok := requireCallerMemberHeader(c)
+	if !ok {
+		return
+	}
 	req.ActorMemberID = actor
 	doc, err := h.svc.WriteMemory(c.Request.Context(), c.Param("id"), req)
 	if err != nil {
@@ -656,7 +679,10 @@ func (h *handler) appendMemory(c *gin.Context) {
 	if !decodeJSON(c, &req) {
 		return
 	}
-	actor, _ := resolveCallerMemberHeader(c)
+	actor, ok := requireCallerMemberHeader(c)
+	if !ok {
+		return
+	}
 	req.ActorMemberID = actor
 	doc, err := h.svc.AppendMemory(c.Request.Context(), c.Param("id"), req)
 	if err != nil {
@@ -671,7 +697,10 @@ func (h *handler) compactMemory(c *gin.Context) {
 	if !decodeJSON(c, &req) {
 		return
 	}
-	actor, _ := resolveCallerMemberHeader(c)
+	actor, ok := requireCallerMemberHeader(c)
+	if !ok {
+		return
+	}
 	req.ActorMemberID = actor
 	res, err := h.svc.CompactMemory(c.Request.Context(), c.Param("id"), req)
 	if err != nil {
