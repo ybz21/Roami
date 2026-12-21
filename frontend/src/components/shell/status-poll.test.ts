@@ -1,7 +1,12 @@
+// @vitest-environment jsdom
 // 超时预算的账要算在插件头上，不能算在「上面刚渲染完」头上。
 // 这条正是六格主机监控经常整体消失的原因（budgetedAbort 的注释里有真机数据）。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { budgetedAbort } from './status-poll'
+import { budgetedAbort, usePluginValues } from './status-poll'
+import { act, renderHook } from '@testing-library/react'
+import { api } from '../../api'
+
+vi.mock('../../api', () => ({ api: vi.fn() }))
 
 /** 主线程被占住 ms 毫秒：钟往前走了，可挂着的定时器一个都没轮到执行 */
 function block(ms: number) {
@@ -45,5 +50,38 @@ describe('一次调用的超时预算', () => {
     clear()
     vi.advanceTimersByTime(10_000)
     expect(signal.aborted).toBe(false)
+  })
+})
+
+describe('插件格轮询', () => {
+  beforeEach(() => { vi.useFakeTimers(); vi.mocked(api).mockResolvedValue({ data: { cpu: 10 } }) })
+  afterEach(() => { vi.useRealTimers(); vi.mocked(api).mockReset() })
+
+  const sources = [{ cellId: 'p/cpu', pluginId: 'p', command: 'stats', refreshMs: 3000, path: 'cpu' }]
+
+  it('hidden 时停止取值与过期定时器，重新可见时立即刷新', async () => {
+    const hidden = Object.getOwnPropertyDescriptor(document, 'hidden')
+    Object.defineProperty(document, 'hidden', { configurable: true, value: false })
+    const { unmount } = renderHook(() => usePluginValues(sources))
+    await act(async () => { await Promise.resolve() })
+    expect(api).toHaveBeenCalledTimes(1)
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true })
+    act(() => { document.dispatchEvent(new Event('visibilitychange')) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+    expect(api).toHaveBeenCalledTimes(1)
+    Object.defineProperty(document, 'hidden', { configurable: true, value: false })
+    act(() => { document.dispatchEvent(new Event('visibilitychange')) })
+    await act(async () => { await Promise.resolve() })
+    expect(api).toHaveBeenCalledTimes(2)
+    unmount()
+    if (hidden) Object.defineProperty(document, 'hidden', hidden)
+  })
+
+  it('unchanged snapshots keep the same state reference', async () => {
+    const { result } = renderHook(() => usePluginValues(sources))
+    await act(async () => { await Promise.resolve() })
+    const first = result.current
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+    expect(result.current).toBe(first)
   })
 })

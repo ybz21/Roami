@@ -11,7 +11,7 @@
 // Menu 的默认结构，覆盖到最后剩下的只有它的键盘导航——不如自己写清楚。
 import { Dropdown, Tooltip } from 'antd'
 import type { MenuProps } from 'antd'
-import type { ReactNode } from 'react'
+import { memo, type ReactNode } from 'react'
 import { ExitFullscreenIcon, FullscreenIcon, PanelLeftIcon, SearchIcon } from '../../icons'
 import { useI18n } from '../../i18n'
 
@@ -27,7 +27,7 @@ export type NavEntry = {
 
 export type NavGroup = { label: string; items: NavEntry[] }
 
-export function Navigation({
+function NavigationInner({
   rail, active, groups, onGo, settings, hubAlarm,
   node, nodeMenu, onToggleRail, tree, onSearch, searchHint, fullscreen,
 }: {
@@ -129,6 +129,8 @@ export function Navigation({
     </div>
   )
 }
+
+export const Navigation = memo(NavigationInner)
 
 const stroke = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const }
 const svg = (children: ReactNode) => <svg viewBox="0 0 24 24" width={18} height={18} {...stroke}>{children}</svg>

@@ -1,6 +1,6 @@
 import { useRegisteredAgents } from '../../agent-registry'
 // 项目下按会话的派生关系组织导航，目录归属只用于打开目标。
-import { Fragment, useEffect, useReducer, useState, type ReactNode } from 'react'
+import { Fragment, memo, useEffect, useReducer, useState, type ReactNode } from 'react'
 import { Dropdown, Tooltip } from 'antd'
 import { useI18n } from '../../i18n'
 import { type AgentKind } from '../../agent-kind'
@@ -47,7 +47,7 @@ function dot(o: { running?: boolean; waiting?: boolean; lifecycle?: TreeSession[
   return tone ? <i className={`dot ${tone}`} role="img" aria-label={t(o.waiting ? 'mobile.st.waiting' : 'mobile.st.running')} /> : null
 }
 
-export function ProjectTree({ tree, activeTask, activeSession, projectSwarms, managedSwarmSessions, activeSwarmProject, onProject, onSession, onSwarm, onAddProject, onRename, onNewTask, onKill, onNewInTask, onRemoveProject }: {
+function ProjectTreeInner({ tree, activeTask, activeSession, projectSwarms, managedSwarmSessions, activeSwarmProject, onProject, onSession, onSwarm, onAddProject, onRename, onNewTask, onKill, onNewInTask, onRemoveProject }: {
   tree: TaskTree
   activeTask: TaskKey | null
   /** 当前会话用文字和选中线标识。 */
@@ -259,6 +259,8 @@ export function ProjectTree({ tree, activeTask, activeSession, projectSwarms, ma
     </div>
   )
 }
+
+export const ProjectTree = memo(ProjectTreeInner)
 
 /** 树里当前任务的第一个会话名（切任务时没有已开标签就打开它） */
 export function firstSessionOf(tree: TaskTree, key: TaskKey): string | null {
