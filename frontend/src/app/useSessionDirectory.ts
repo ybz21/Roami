@@ -6,6 +6,7 @@ import { api } from '../api'
 import { isInfraSession } from '../components/sessions/infra-session'
 import { setSessionLabels } from '../components/sessions/session-label'
 import { useSessionOverview } from '../session-overview'
+import { pollWhileVisible } from '../visible-poll'
 
 export function useSessionDirectory() {
   const [cliIds, setSessIds] = useState<{ byId: Record<string, string>; byName: Record<string, string> } | null>(null)
@@ -14,6 +15,7 @@ export function useSessionDirectory() {
   const [cliSessions, setSessList] = useState<{ name: string; label?: string; lastActivity?: number; agent?: SessionAgent; nativeSessionId?: string; parent?: string; createdBy?: string; projectKey?: string; cwd?: string; state?: string }[]>([])
   const [sessListLoaded, setSessListLoaded] = useState(false)
   const sessReload = useRef<(() => void) | null>(null)
+  const overviewNames = useRef<Set<string> | null>(null)
   useEffect(() => {
     let stop = false
     let inFlight: Promise<void> | null = null
@@ -57,12 +59,17 @@ export function useSessionDirectory() {
       return req
     }
     sessReload.current = () => { void run() }
-    void run()
     const onChanged = () => { void run() }
     window.addEventListener('roami:sessions-changed', onChanged)
-    const t = setInterval(() => { void run() }, 5000)
-    return () => { stop = true; clearInterval(t); window.removeEventListener('roami:sessions-changed', onChanged); sessReload.current = null }
+    const poll = pollWhileVisible(async () => { await run() }, 30_000)
+    return () => { stop = true; poll.stop(); window.removeEventListener('roami:sessions-changed', onChanged); sessReload.current = null }
   }, [])
+  useEffect(() => {
+    const current = new Set(overview.value.map(item => item.name))
+    const introduced = overviewNames.current && [...current].some(name => !overviewNames.current?.has(name) && !cliIds?.byName[name])
+    overviewNames.current = current
+    if (introduced) sessReload.current?.()
+  }, [overview.value, cliIds])
 
   const unmanagedNative = useMemo(() => unmanagedNativeSessions(native.value, [...cliSessions, ...overview.value]), [native.value, cliSessions, overview.value])
   const nativeNames = unmanagedNative.map(record => nativeSessionName(record.nativeSessionId)).sort().join('\n')

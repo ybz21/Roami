@@ -7,6 +7,7 @@ import { type OkrOverview } from '../components/projects/okr/okr-workspace'
 import { loadSwarmDirectory, standaloneSwarms, SWARM_PROFILE_CHANGED } from '../components/swarm/swarm-directory'
 import { isSwarmV2SessionId, managedSessionLabelMap, navigationSessionIds } from '../components/swarm/swarm-session-membership'
 import { setManagedSessionLabels } from '../components/sessions/session-label'
+import { pollWhileVisible } from '../visible-poll'
 import { matchesSwarmProject, type SwarmSnapshot } from '../components/swarm/swarm-protocol'
 import { buildSessionProjects, setSessionProjects, type SessionProject } from '../components/sessions/session-project'
 import { loadTreeSrc, saveTreeSrc, type TreeSessionSnapshot, type TreeSrc } from '../components/shell/task-tree-snapshot'
@@ -141,10 +142,11 @@ export function useProjectDirectory(hasSider: boolean, gitDir: string, sessions:
     try {
       const d = (await api('GET', `/git/status?dir=${encodeURIComponent(dir)}`))?.data
       const len = (v: unknown) => (Array.isArray(v) ? v.length : Number(v) || 0)
-      setGit(d?.repo ? {
+      const next = d?.repo ? {
         branch: d.branch || '', ahead: d.ahead || 0, behind: d.behind || 0,
         files: len(d.files), state: d.state || '', conflicts: len(d.conflicts),
-      } : null)
+      } : null
+      setGit(current => current && next && current.branch === next.branch && current.ahead === next.ahead && current.behind === next.behind && current.files === next.files && current.state === next.state && current.conflicts === next.conflicts ? current : next)
     } catch { /* 轮询失败保持上一轮，不清空 */ }
   }
   useEffect(() => { void loadGit() }, [gitDir])
@@ -196,7 +198,8 @@ export function useProjectDirectory(hasSider: boolean, gitDir: string, sessions:
         const swP = loadSwarmDirectory().catch((): SwarmSnapshot[] | null => null)
         void swP.then(sw => {
           if (stop || !sw) return
-          setSwarmCount(standaloneSwarms(sw).length)
+          const count = standaloneSwarms(sw).length
+          setSwarmCount(current => current === count ? current : count)
           setManagedSessionLabels(managedSessionLabelMap(sw))
           const ids = new Set(sw.filter(group => !group.archived).flatMap(navigationSessionIds))
           setSessionIndex(prior => prior?.node === node && prior.ids.size === ids.size && [...ids].every(id => prior.ids.has(id)) ? prior : { node, ids })
@@ -223,7 +226,8 @@ export function useProjectDirectory(hasSider: boolean, gitDir: string, sessions:
         const projects = pr?.data?.projects || []
         setProjectsLoaded(true)
         setProjectsError(false)
-        setUnfinished(projects.reduce((n: number, p: any) => n + (p.unfinished || 0), 0))
+        const unfinishedCount = projects.reduce((n: number, p: any) => n + (p.unfinished || 0), 0)
+        setUnfinished(current => current === unfinishedCount ? current : unfinishedCount)
         if (an?.data) {
           annotations.current = an.data
           annotationsLoaded.current = true
@@ -258,10 +262,10 @@ export function useProjectDirectory(hasSider: boolean, gitDir: string, sessions:
     const reloadOnSessionChange = () => { if (!stop && !document.hidden) void loadAnnotations(true) }
     window.addEventListener(SWARM_PROFILE_CHANGED, reloadProfile)
     window.addEventListener('roami:sessions-changed', reloadOnSessionChange)
-    const i = setInterval(load, 15000)
+    const poll = pollWhileVisible(async () => { await load() }, 30_000)
     return () => {
       stop = true
-      clearInterval(i)
+      poll.stop()
       window.removeEventListener(SWARM_PROFILE_CHANGED, reloadProfile)
       window.removeEventListener('roami:sessions-changed', reloadOnSessionChange)
       treeReload.current = null

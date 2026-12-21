@@ -1,4 +1,5 @@
 import { useAgentKinds, type AgentKind } from '../agent-kind'
+import { memo, useCallback, useMemo } from 'react'
 import { ICONS } from '../components/nav-icons'
 import { useKeybindings } from '../components/shell/keybindings'
 import TerminalPane from '../components/terminal/TerminalPane'
@@ -34,7 +35,7 @@ type WorkspaceTerminalsProps = {
   taskDir: string
   actions: TerminalActions
 }
-export default function WorkspaceTerminals({ workspace, runtime, inspector, pages, routing, hasSider, sessionVisible, agentKinds, antigravityChat, mcodeChat, activeTaskLabel, taskDir, actions }: WorkspaceTerminalsProps) {
+function WorkspaceTerminals({ workspace, runtime, inspector, pages, routing, hasSider, sessionVisible, agentKinds, antigravityChat, mcodeChat, activeTaskLabel, taskDir, actions }: WorkspaceTerminalsProps) {
   const { t } = useI18n()
   const keys = useKeybindings()
   const { terms, active, taskView, space, activateSession, setOverlay, fileTabs, curFile, closeFileTab, pinFileTab, setFileMode, reveal, openFileTab, reorderTerm } = workspace
@@ -43,10 +44,19 @@ export default function WorkspaceTerminals({ workspace, runtime, inspector, page
   const { openTerm, closeTerm, renameOpenTerm, newTerminalInTask } = actions
   const { toggleInspector, showInspector } = inspector
   const { tab, go } = routing
-  const sendKey = (seq: string) => active && termRefs.current[active]?.send(seq)
+  const sendKey = useCallback((seq: string) => active && termRefs.current[active]?.send(seq), [active, termRefs])
+  const onNew = useMemo(() => taskView ? { terminal: () => { void newTerminalInTask('shell') }, agent: (kind: AgentKind) => { void newTerminalInTask(kind) }, taskLabel: activeTaskLabel } : undefined, [taskView, newTerminalInTask, activeTaskLabel])
+  const terminalInspector = useMemo(() => taskView ? { open: !space.inspectorCollapsed, toggle: toggleInspector } : undefined, [taskView, space.inspectorCollapsed, toggleInspector])
+  const focus = useMemo(() => !hasSider || taskView ? undefined : { on: space.focus !== 'none', toggle: space.toggleFocus, hint: keys.focus.label }, [hasSider, taskView, space.focus, space.toggleFocus, keys.focus.label])
+  const setTerminalActive = useCallback((n: string) => { activateSession(n); if (hasSider) go(TASK_ROUTE) }, [activateSession, hasSider, go])
+  const openSession = useCallback((n: string) => openTerm(n), [openTerm])
+  const openFile = useCallback((path: string, line?: number) => openFileTab(path, line), [openFileTab])
+  const openGit = useCallback(() => showInspector('git'), [showInspector])
+  const collapse = useCallback(() => { setOverlay(false); space.setDockOpen(false) }, [setOverlay, space.setDockOpen])
+  const onFileTab = useCallback((path: string, session?: string) => { workspace.activateFile(path, session); if (hasSider) go(TASK_ROUTE) }, [workspace.activateFile, hasSider, go])
   return (
     <TerminalPane
-      terms={terms} active={active} setActive={(n) => { activateSession(n); if (hasSider) go(TASK_ROUTE) }} closeTerm={closeTerm}
+      terms={terms} active={active} setActive={setTerminalActive} closeTerm={closeTerm}
       pageTabs={hasSider ? pageTabs.map((key) => ({ key, label: t(key === 'hub' ? 'hub.title' : NAV.find((n) => n.key === key)?.labelKey || `nav.${key}`), icon: key === 'hub' ? <CloudIcon size={16} /> : ICONS[key] })) : undefined}
       activePage={hasSider && !taskView ? tab : undefined}
       onPageTab={selectPage} onClosePage={closePageTab} onClosePages={closePageTabs} tabBarHost={hasSider ? tabBarHost : null}
@@ -56,19 +66,32 @@ export default function WorkspaceTerminals({ workspace, runtime, inspector, page
       claudeMap={claudeMap} codexMap={codexMap} openCodeMap={openCodeMap}
       agentKinds={agentKinds} antigravityChat={antigravityChat} mcodeChat={mcodeChat}
       onRename={renameOpenTerm}
-      onCollapse={hasSider ? undefined : () => { setOverlay(false); space.setDockOpen(false) }}
+      onCollapse={hasSider ? undefined : collapse}
       onReorder={reorderTerm}
       sessionVisible={sessionVisible}
-      onOpenSession={(n) => openTerm(n)}
-      onNew={taskView ? { terminal: () => { void newTerminalInTask('shell') }, agent: (kind) => { void newTerminalInTask(kind) }, taskLabel: activeTaskLabel } : undefined}
-      onOpenFile={taskView || !hasSider ? (path, line) => openFileTab(path, line) : undefined}
-      onOpenGit={taskView ? () => showInspector('git') : undefined}
-      inspector={taskView ? { open: !space.inspectorCollapsed, toggle: toggleInspector } : undefined}
+      onOpenSession={openSession}
+      onNew={onNew}
+      onOpenFile={taskView || !hasSider ? openFile : undefined}
+      onOpenGit={taskView ? openGit : undefined}
+      inspector={terminalInspector}
       fileTabs={fileTabs} activeFile={curFile} sessionTask={workspace.keyOf}
       onReturnToSession={curFile && workspace.fileSession(curFile) ? workspace.returnToFileSession : undefined}
       taskDir={taskDir}
-      onFileTab={(path, session) => { workspace.activateFile(path, session); if (hasSider) go(TASK_ROUTE) }} onCloseFile={closeFileTab} onPinFile={pinFileTab} onFileMode={setFileMode} reveal={reveal}
-      focus={!hasSider || taskView ? undefined : { on: space.focus !== 'none', toggle: space.toggleFocus, hint: keys.focus.label }}
+      onFileTab={onFileTab} onCloseFile={closeFileTab} onPinFile={pinFileTab} onFileMode={setFileMode} reveal={reveal}
+      focus={focus}
     />
   )
 }
+function sameTerminalInputs(a: WorkspaceTerminalsProps, b: WorkspaceTerminalsProps) {
+  const aw = a.workspace, bw = b.workspace
+  const ar = a.runtime, br = b.runtime
+  const ap = a.pages, bp = b.pages
+  const as = aw.space, bs = bw.space
+  return aw.terms === bw.terms && aw.active === bw.active && aw.taskView === bw.taskView && aw.fileTabs === bw.fileTabs && aw.curFile === bw.curFile && aw.reveal === bw.reveal && aw.projTable === bw.projTable &&
+    as.mode === bs.mode && as.focus === bs.focus && as.inspectorCollapsed === bs.inspectorCollapsed &&
+    ar.fontSize === br.fontSize && ar.statusMap === br.statusMap && ar.activityMap === br.activityMap && ar.termRefs === br.termRefs && ar.claudeMap === br.claudeMap && ar.codexMap === br.codexMap && ar.openCodeMap === br.openCodeMap &&
+    ap.pageTabs === bp.pageTabs && ap.tabBarHost === bp.tabBarHost && a.routing.tab === b.routing.tab && a.routing.go === b.routing.go &&
+    a.hasSider === b.hasSider && a.sessionVisible === b.sessionVisible && a.agentKinds === b.agentKinds && a.antigravityChat === b.antigravityChat && a.mcodeChat === b.mcodeChat && a.activeTaskLabel === b.activeTaskLabel && a.taskDir === b.taskDir &&
+    a.actions === b.actions
+}
+export default memo(WorkspaceTerminals, sameTerminalInputs)

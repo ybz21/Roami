@@ -6,16 +6,30 @@ import { saveTreeSrc } from '../components/shell/task-tree-snapshot'
 import { useProjectDirectory } from './useProjectDirectory'
 
 const mock = vi.hoisted(() => ({ api: vi.fn() }))
+const polling = vi.hoisted(() => ({ intervals: [] as number[] }))
 vi.mock('../api', () => ({ api: mock.api }))
 vi.mock('../components/cluster/node-url', () => ({ useCurrentNodeId: () => null, currentNodeId: () => null }))
 vi.mock('../components/sessions/native-session-list', () => ({ useNativeSessionList: () => ({ value: [], loaded: true }) }))
 vi.mock('../components/projects/okr/okr-directory', () => ({ loadOkrDirectory: async () => [], projectSwarmDirectory: () => [] }))
 vi.mock('../components/swarm/swarm-directory', () => ({ loadSwarmDirectory: async () => [], standaloneSwarms: () => [], SWARM_PROFILE_CHANGED: 'roami:swarm-profile-changed' }))
+vi.mock('../visible-poll', () => ({ pollWhileVisible: (load: () => Promise<unknown>, interval: number) => { polling.intervals.push(interval); void load(); return { refresh: vi.fn(), stop: vi.fn() } } }))
 
 beforeEach(() => {
   localStorage.clear()
   setSessionProjects({})
   mock.api.mockReset()
+  polling.intervals = []
+})
+
+it('uses a 30 second visibility-aware project fallback', async () => {
+  mock.api.mockImplementation((_method: string, path: string) => {
+    if (path === '/projects/catalog') return Promise.resolve({ data: { projects: [] } })
+    if (path === '/projects') return Promise.resolve({ data: { projects: [] } })
+    if (path === '/sessions/annotations') return Promise.resolve({ data: {} })
+    return Promise.resolve({ data: [] })
+  })
+  renderHook(() => useProjectDirectory(false, '', []))
+  await waitFor(() => expect(polling.intervals).toEqual([30_000]))
 })
 afterEach(cleanup)
 

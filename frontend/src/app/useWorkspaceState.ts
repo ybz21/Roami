@@ -35,7 +35,7 @@ export function useWorkspaceState(nodeId: string | null, directory: SessionDirec
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot)
   useEffect(() => {
     if (!directory.sessListLoaded) return
-    const poll = pollWhileVisible(signal => store.refresh(signal), 5000)
+    const poll = pollWhileVisible(signal => store.refresh(signal), 30_000)
     return poll.stop
   }, [store, directory.sessListLoaded])
   useEffect(() => { if (snapshot.error) void message.error(t('workspace.syncFailed')) }, [snapshot.error, t])
