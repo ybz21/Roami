@@ -26,7 +26,7 @@ const claudeDefaultInjectScript = `#!/usr/bin/env bash
 set -euo pipefail
 
 # Query live gateway /v1/models to verify availability and list published models.
-MODELS_JSON="$(curl -fsS -H "Authorization: Bearer ${ROAMI_GATEWAY_API_KEY}" "${ROAMI_GATEWAY_MODELS_URL}")"
+MODELS_JSON="$(curl --noproxy '*' -fsS -H "Authorization: Bearer ${ROAMI_GATEWAY_API_KEY}" "${ROAMI_GATEWAY_MODELS_URL}")"
 
 python3 - "$ROAMI_AGENT_CONFIG_PATH" "$MODELS_JSON" <<'PY'
 import json, os, pathlib, sys
@@ -92,7 +92,7 @@ const codexDefaultInjectScript = `#!/usr/bin/env bash
 set -euo pipefail
 
 # Query live gateway /v1/models to verify availability before updating config.toml.
-MODELS_JSON="$(curl -fsS -H "Authorization: Bearer ${ROAMI_GATEWAY_API_KEY}" "${ROAMI_GATEWAY_MODELS_URL}")"
+MODELS_JSON="$(curl --noproxy '*' -fsS -H "Authorization: Bearer ${ROAMI_GATEWAY_API_KEY}" "${ROAMI_GATEWAY_MODELS_URL}")"
 
 python3 - "$ROAMI_AGENT_CONFIG_PATH" "$MODELS_JSON" <<'PY'
 import json, os, pathlib, re, sys
@@ -113,6 +113,52 @@ lines = raw.splitlines()
 
 def toml_str(val: str) -> str:
     return json.dumps(val, ensure_ascii=False)
+
+def toml_key(key: str) -> str:
+    if re.match(r"^[A-Za-z0-9_-]+$", key):
+        return key
+    return toml_str(key)
+
+def parse_toml_header(header: str):
+    inner = header.strip()
+    if not (inner.startswith("[") and inner.endswith("]") and not inner.startswith("[[")):
+        return None
+    inner = inner[1:-1].strip()
+    parts = []
+    i, n = 0, len(inner)
+    while i < n:
+        while i < n and inner[i].isspace():
+            i += 1
+        if i >= n:
+            break
+        if inner[i] == '"':
+            m = re.match(r'"(?:\\.|[^"\\])*"', inner[i:])
+            if not m:
+                return None
+            try:
+                parts.append(str(json.loads(m.group(0))))
+            except Exception:
+                parts.append(m.group(0)[1:-1])
+            i += m.end()
+        elif inner[i] == "'":
+            m = re.match(r"'[^']*'", inner[i:])
+            if not m:
+                return None
+            parts.append(m.group(0)[1:-1])
+            i += m.end()
+        else:
+            m = re.match(r"[A-Za-z0-9_-]+", inner[i:])
+            if not m:
+                return None
+            parts.append(m.group(0))
+            i += m.end()
+        while i < n and inner[i].isspace():
+            i += 1
+        if i < n:
+            if inner[i] != ".":
+                return None
+            i += 1
+    return parts or None
 
 # Split into top-level lines and [table] sections while preserving comments and formatting.
 top = []
@@ -136,7 +182,8 @@ else:
     sections.append((current_header, current_body))
 
 def upsert_key(block, key, rendered):
-    pat = re.compile(rf"^\s*{re.escape(key)}\s*=")
+    ek = re.escape(key)
+    pat = re.compile(rf"""^\s*(?:{ek}|"{ek}"|'{ek}')\s*=""")
     out = []
     replaced = False
     for ln in block:
@@ -156,7 +203,8 @@ top = upsert_key(top, "model_catalog_json", None)
 if effort:
     top = upsert_key(top, "model_reasoning_effort", toml_str(effort))
 
-section_header = f"[model_providers.{provider_id}]"
+target_path = ["model_providers", provider_id]
+section_header = f"[model_providers.{toml_key(provider_id)}]"
 provider_body = [
     f'name = {toml_str("Roami Gateway")}',
     f"base_url = {toml_str(base_url)}",
@@ -168,9 +216,10 @@ provider_body = [
 updated_sections = []
 found = False
 for hdr, body in sections:
-    if hdr == section_header:
-        updated_sections.append((hdr, provider_body))
-        found = True
+    if parse_toml_header(hdr) == target_path:
+        if not found:
+            updated_sections.append((section_header, provider_body))
+            found = True
     else:
         updated_sections.append((hdr, body))
 if not found:
@@ -198,7 +247,7 @@ const opencodeDefaultInjectScript = `#!/usr/bin/env bash
 set -euo pipefail
 
 # Dynamically fetch live models from Roami Gateway /v1/models.
-MODELS_JSON="$(curl -fsS -H "Authorization: Bearer ${ROAMI_GATEWAY_API_KEY}" "${ROAMI_GATEWAY_MODELS_URL}")"
+MODELS_JSON="$(curl --noproxy '*' -fsS -H "Authorization: Bearer ${ROAMI_GATEWAY_API_KEY}" "${ROAMI_GATEWAY_MODELS_URL}")"
 
 python3 - "$ROAMI_AGENT_CONFIG_PATH" "$MODELS_JSON" <<'PY'
 import json, os, pathlib, re, sys
@@ -278,6 +327,12 @@ if major == 1:
         "options": {"baseURL": base_url, "apiKey": api_key},
         "models": models,
     }
+    norm_base = base_url.rstrip("/")
+    for pid, pval in providers.items():
+        if pid != provider_id and isinstance(pval, dict):
+            opts = pval.get("options")
+            if isinstance(opts, dict) and str(opts.get("baseURL") or "").rstrip("/") == norm_base:
+                pval["models"] = models
 else:
     pkg_map = {
         "openai-responses": "@opencode/ai/providers/openai-compatible/responses",
@@ -294,6 +349,12 @@ else:
         "settings": {"baseURL": base_url, "apiKey": api_key},
         "models": models,
     }
+    norm_base = base_url.rstrip("/")
+    for pid, pval in providers.items():
+        if pid != provider_id and isinstance(pval, dict):
+            opts = pval.get("settings")
+            if isinstance(opts, dict) and str(opts.get("baseURL") or "").rstrip("/") == norm_base:
+                pval["models"] = models
 
 cfg_path.parent.mkdir(parents=True, exist_ok=True)
 cfg_path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -305,7 +366,7 @@ const piDefaultInjectScript = `#!/usr/bin/env bash
 set -euo pipefail
 
 # Dynamically fetch live models from Roami Gateway /v1/models.
-MODELS_JSON="$(curl -fsS -H "Authorization: Bearer ${ROAMI_GATEWAY_API_KEY}" "${ROAMI_GATEWAY_MODELS_URL}")"
+MODELS_JSON="$(curl --noproxy '*' -fsS -H "Authorization: Bearer ${ROAMI_GATEWAY_API_KEY}" "${ROAMI_GATEWAY_MODELS_URL}")"
 
 python3 - "$ROAMI_AGENT_CONFIG_PATH" "$ROAMI_AGENT_MODELS_PATH" "$MODELS_JSON" <<'PY'
 import json, os, pathlib, sys
@@ -356,6 +417,10 @@ providers[provider_id] = {
     "api": protocol,
     "models": model_list,
 }
+norm_base = base_url.rstrip("/")
+for pid, pval in providers.items():
+    if pid != provider_id and isinstance(pval, dict) and str(pval.get("baseUrl") or "").rstrip("/") == norm_base:
+        pval["models"] = model_list
 
 settings_path.parent.mkdir(parents=True, exist_ok=True)
 settings_path.write_text(json.dumps(settings, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -370,7 +435,7 @@ set -euo pipefail
 
 # Dynamically fetch live models from Roami Gateway /v1/models and merge into ~/.minimax/config.yaml
 # while preserving user settings (such as permissionMode, logLevel, memory, and provider.minimax).
-MODELS_JSON="$(curl -fsS -H "Authorization: Bearer ${ROAMI_GATEWAY_API_KEY}" "${ROAMI_GATEWAY_MODELS_URL}")"
+MODELS_JSON="$(curl --noproxy '*' -fsS -H "Authorization: Bearer ${ROAMI_GATEWAY_API_KEY}" "${ROAMI_GATEWAY_MODELS_URL}")"
 
 python3 - "$ROAMI_AGENT_CONFIG_PATH" "$MODELS_JSON" <<'PY'
 import json, os, pathlib, re, sys
@@ -465,9 +530,20 @@ def parse_yaml_map_key(line):
         return None
     return indent, m.group(1).strip(), (m.group(2) or "").strip()
 
-def build_provider_block(indent):
+def build_provider_block(indent, pid=None):
     pad = " " * indent
-    return [f"{pad}{yaml_key(provider_id)}:"] + dump_yaml_map(provider_entry, indent + 2)
+    return [f"{pad}{yaml_key(provider_id if pid is None else pid)}:"] + dump_yaml_map(provider_entry, indent + 2)
+
+def block_targets_gateway(block_lines, norm_base):
+    for bln in block_lines:
+        p = parse_yaml_map_key(bln)
+        if p and p[1] == "baseURL":
+            val = re.sub(r"\s+#.*$", "", p[2]).strip()
+            if len(val) >= 2 and val[0] == val[-1] and val[0] in ('"', "'"):
+                val = val[1:-1]
+            if val.rstrip("/") == norm_base:
+                return True
+    return False
 
 raw = cfg_path.read_text(encoding="utf-8") if cfg_path.exists() else ""
 
@@ -481,6 +557,7 @@ in_cp = False
 cp_found = False
 cp_child_indent = None
 provider_written = False
+norm_base = base_url.rstrip("/")
 
 while i < len(lines):
     ln = lines[i]
@@ -510,14 +587,20 @@ while i < len(lines):
         sub_indent, sub_key, _ = parsed
         if cp_child_indent is None:
             cp_child_indent = sub_indent
-        if sub_indent == cp_child_indent and sub_key == provider_id:
-            if not provider_written:
-                out.extend(build_provider_block(cp_child_indent))
-                provider_written = True
-            i += 1
-            while i < len(lines) and (lines[i].strip() == "" or (len(lines[i]) - len(lines[i].lstrip(" "))) > cp_child_indent):
-                i += 1
-            continue
+        if sub_indent == cp_child_indent:
+            end = i + 1
+            while end < len(lines) and (lines[end].strip() == "" or (len(lines[end]) - len(lines[end].lstrip(" "))) > cp_child_indent):
+                end += 1
+            if sub_key == provider_id:
+                if not provider_written:
+                    out.extend(build_provider_block(cp_child_indent))
+                    provider_written = True
+                i = end
+                continue
+            if block_targets_gateway(lines[i + 1:end], norm_base):
+                out.extend(build_provider_block(cp_child_indent, sub_key))
+                i = end
+                continue
     out.append(ln)
     i += 1
 

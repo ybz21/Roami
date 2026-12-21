@@ -204,3 +204,52 @@ func TestGatewayInjectMCodePreLaunchSyncsNewModelForSpacedProvider(t *testing.T)
 		t.Fatalf("expected exactly one Roami Gateway provider block, got:\n%s", written)
 	}
 }
+
+func TestGatewayInjectClaudePreLaunchUsesBearerAuthByDefault(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+
+	ledger := newLedger(t)
+	h := NewHandler(ledger)
+	catalog, err := openCatalog(ledger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog.value.Sources = []ModelSource{{ID: "src", Name: "Demo", BaseURL: "https://example.invalid/v1", Protocol: "openai-completions", AuthMode: "bearer", APIKey: "k"}}
+	catalog.value.Models = []CatalogModel{
+		{ID: "m1", Name: "Demo Model", Protocol: "openai-completions", Strategy: "fixed", Candidates: []ModelCandidate{{SourceID: "src", Model: "demo-1"}}},
+	}
+	h.Catalog = catalog
+
+	pub := httptest.NewServer(http.HandlerFunc(h.publicModels))
+	defer pub.Close()
+	catalog.baseURL = pub.URL
+
+	claudeDir := filepath.Join(home, ".claude")
+	if err := os.MkdirAll(claudeDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(claudeDir, "settings.json")
+	seed := `{"env":{"ANTHROPIC_BASE_URL":"` + pub.URL + `","ANTHROPIC_AUTH_TOKEN":"old-token"}}`
+	if err := os.WriteFile(cfgPath, []byte(seed), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	preRec := httptest.NewRecorder()
+	h.ServeHTTP(preRec, httptest.NewRequest(http.MethodPost, "/v1/model-gateway/inject-scripts/claude/pre-launch", nil))
+	if preRec.Code != http.StatusOK {
+		t.Fatalf("POST pre-launch(claude): %d %s", preRec.Code, preRec.Body.String())
+	}
+	written, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(written)
+	if !strings.Contains(text, `"ANTHROPIC_AUTH_TOKEN"`) || strings.Contains(text, `"ANTHROPIC_API_KEY"`) {
+		t.Fatalf("expected claude inject to keep bearer auth token, got:\n%s", text)
+	}
+	if !strings.Contains(text, `"CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY": "1"`) {
+		t.Fatalf("expected claude discovery flag, got:\n%s", text)
+	}
+}

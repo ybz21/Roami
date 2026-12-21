@@ -47,6 +47,10 @@ func (s *CatalogStore) resolveInjectContext(ctx context.Context, kind string) (a
 		modelsURL = baseOrigin + "/v1/models"
 	}
 
+	authMode := "api-key"
+	if kind == "claude" {
+		authMode = "bearer"
+	}
 	env := agentproviders.GatewayInjectEnv{
 		Origin:       baseOrigin,
 		BaseURL:      baseURL,
@@ -55,7 +59,7 @@ func (s *CatalogStore) resolveInjectContext(ctx context.Context, kind string) (a
 		ProviderID:   "roami_gateway",
 		DefaultModel: modelcatalog.DefaultModelID,
 		Protocol:     protocol,
-		AuthMode:     "api-key",
+		AuthMode:     authMode,
 	}
 	if kind == "opencode" {
 		env.OpenCodeMajor = 2

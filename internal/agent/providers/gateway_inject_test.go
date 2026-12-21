@@ -349,3 +349,218 @@ func TestGatewayInjectMCodeUpdatesQuotedAndSpacedProviderInPlace(t *testing.T) {
 		t.Fatalf("expected idempotent second run, got %+v", second)
 	}
 }
+
+func TestGatewayInjectCodexHandlesQuotedKeysAndSpacedProvider(t *testing.T) {
+	ctx := context.Background()
+	const secretKey = "roami-secret-codex-quoted"
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"object": "list",
+			"data": []map[string]any{
+				{"id": "roami-default", "name": "Roami Default"},
+				{"id": "roami.gateway/demo/new-model", "name": "New Model"},
+			},
+		})
+	}))
+	defer gateway.Close()
+
+	for _, tc := range []struct {
+		name       string
+		providerID string
+		initial    string
+		wantHeader string
+	}{
+		{
+			name:       "patchTOML quoted keys and table header",
+			providerID: "roami_abc123",
+			initial: strings.Join([]string{
+				`# keep comment`,
+				`approval_policy = "never"`,
+				`"model_provider" = "roami_abc123"`,
+				`"model" = "roami-default"`,
+				``,
+				`["model_providers"."roami_abc123"]`,
+				`"name" = "Roami Gateway"`,
+				`"base_url" = "` + gateway.URL + `/v1"`,
+				`"wire_api" = "responses"`,
+				`"experimental_bearer_token" = "old-key"`,
+				"",
+			}, "\n"),
+			wantHeader: `[model_providers.roami_abc123]`,
+		},
+		{
+			name:       "spaced provider ID",
+			providerID: "Roami Gateway",
+			initial: strings.Join([]string{
+				`model_provider = "Roami Gateway"`,
+				`model = "roami-default"`,
+				``,
+				`[model_providers."Roami Gateway"]`,
+				`name = "Roami Gateway"`,
+				`base_url = "` + gateway.URL + `/v1"`,
+				`wire_api = "responses"`,
+				`experimental_bearer_token = "old-key"`,
+				"",
+			}, "\n"),
+			wantHeader: `[model_providers."Roami Gateway"]`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			data := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("CODEX_HOME", "")
+
+			cfgPath := filepath.Join(home, ".codex", "config.toml")
+			if err := writePrivate(cfgPath, []byte(tc.initial)); err != nil {
+				t.Fatal(err)
+			}
+
+			store := NewStore(data)
+			env := GatewayInjectEnv{
+				Origin:       gateway.URL,
+				BaseURL:      gateway.URL + "/v1",
+				ModelsURL:    gateway.URL + "/v1/models",
+				APIKey:       secretKey,
+				ProviderID:   tc.providerID,
+				DefaultModel: "roami-default",
+				Protocol:     "openai-responses",
+			}
+
+			res, err := store.RunGatewayInject(ctx, "codex", env, GatewayInjectRunRequest{DryRun: false, Trigger: "gateway_refresh"})
+			if err != nil {
+				t.Fatalf("RunGatewayInject(codex): %v", err)
+			}
+			if res.ErrorCode != "" || !res.Applied || !res.Changed {
+				t.Fatalf("expected clean codex update, got %+v", res)
+			}
+			raw, err := os.ReadFile(cfgPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			values, err := tomlDocument(raw)
+			if err != nil {
+				t.Fatalf("invalid TOML after codex inject: %v\n%s", err, raw)
+			}
+			if got := textAt(values, "model_providers", tc.providerID, "model_catalog_url"); got != gateway.URL+"/v1/models" {
+				t.Fatalf("model_catalog_url = %q, want %q\n%s", got, gateway.URL+"/v1/models", raw)
+			}
+			if !strings.Contains(string(raw), tc.wantHeader) {
+				t.Fatalf("expected header %s in:\n%s", tc.wantHeader, raw)
+			}
+		})
+	}
+}
+
+func TestGatewayInjectSyncsSiblingGatewayProvidersForPiOpenCodeAndMCode(t *testing.T) {
+	ctx := context.Background()
+	const secretKey = "roami-secret-sibling"
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"object": "list",
+			"data": []map[string]any{
+				{"id": "roami-default", "name": "Roami Default"},
+				{"id": "roami.gateway/demo/fresh", "name": "Fresh Model"},
+			},
+		})
+	}))
+	defer gateway.Close()
+
+	home := t.TempDir()
+	if err := os.Chmod(home, 0700); err != nil {
+		t.Fatal(err)
+	}
+	data := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PI_CODING_AGENT_DIR", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("OPENCODE_CONFIG", "")
+	t.Setenv("OPENCODE_CONFIG_CONTENT", "")
+	t.Setenv("MINIMAX_DATA_DIR", "")
+
+	// Seed pi with two providers pointing to the same gateway plus one unrelated provider.
+	piModels := `{"providers":{"roami_old":{"name":"Roami Gateway","baseUrl":"` + gateway.URL + `/v1","api":"openai-completions","apiKey":"k","models":[{"id":"stale","name":"Stale"}]},"other":{"name":"Other","baseUrl":"https://other.invalid/v1","api":"openai-completions","apiKey":"k","models":[{"id":"keep","name":"Keep"}]}}}`
+	if err := writePrivate(filepath.Join(home, ".pi", "agent", "settings.json"), []byte(`{"defaultProvider":"Roami Gateway","defaultModel":"roami-default"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := writePrivate(filepath.Join(home, ".pi", "agent", "models.json"), []byte(piModels)); err != nil {
+		t.Fatal(err)
+	}
+
+	// Seed opencode v2 with a sibling gateway provider and an unrelated provider.
+	ocConfig := `{"model":"Roami Gateway/roami-default","providers":{"roami_old":{"name":"Roami Gateway","package":"@opencode/ai/providers/openai-compatible","settings":{"baseURL":"` + gateway.URL + `/v1","apiKey":"k"},"models":{"stale":{"name":"Stale"}}},"other":{"name":"Other","package":"@opencode/ai/providers/openai-compatible","settings":{"baseURL":"https://other.invalid/v1","apiKey":"k"},"models":{"keep":{"name":"Keep"}}}}}`
+	if err := writePrivate(filepath.Join(home, ".config", "opencode", "opencode.json"), []byte(ocConfig)); err != nil {
+		t.Fatal(err)
+	}
+
+	// Seed mcode with both roami_old (same gateway) and "Roami Gateway" (same gateway).
+	mcConfig := strings.Join([]string{
+		`defaultModel: "custom_provider:Roami Gateway/roami-default"`,
+		`custom_provider:`,
+		`  roami_old:`,
+		`    name: Roami Gateway`,
+		`    api: openai-completions`,
+		`    enabled: true`,
+		`    options:`,
+		`      baseURL: ` + gateway.URL + `/v1`,
+		`      apiKey: old-key`,
+		`    models:`,
+		`      stale:`,
+		`        name: Stale`,
+		`  "Roami Gateway":`,
+		`    name: Roami Gateway`,
+		`    api: openai-completions`,
+		`    enabled: true`,
+		`    options:`,
+		`      baseURL: "` + gateway.URL + `/v1"`,
+		`      apiKey: old-key`,
+		`    models:`,
+		`      stale:`,
+		`        name: Stale`,
+		"",
+	}, "\n")
+	if err := writePrivate(filepath.Join(home, ".minimax", "config.yaml"), []byte(mcConfig)); err != nil {
+		t.Fatal(err)
+	}
+
+	store := NewStore(data)
+	env := GatewayInjectEnv{
+		Origin:        gateway.URL,
+		BaseURL:       gateway.URL + "/v1",
+		ModelsURL:     gateway.URL + "/v1/models",
+		APIKey:        secretKey,
+		ProviderID:    "Roami Gateway",
+		DefaultModel:  "roami-default",
+		Protocol:      "openai-completions",
+		OpenCodeMajor: 2,
+	}
+
+	for _, kind := range []string{"pi", "opencode", "mcode"} {
+		res, err := store.RunGatewayInject(ctx, kind, env, GatewayInjectRunRequest{DryRun: false, Trigger: "gateway_refresh"})
+		if err != nil || res.ErrorCode != "" || !res.Applied {
+			t.Fatalf("RunGatewayInject(%s) failed: res=%+v err=%v", kind, res, err)
+		}
+	}
+
+	piRaw, _ := os.ReadFile(filepath.Join(home, ".pi", "agent", "models.json"))
+	if !strings.Contains(string(piRaw), `"roami.gateway/demo/fresh"`) || strings.Contains(string(piRaw), `"stale"`) || !strings.Contains(string(piRaw), `"keep"`) {
+		t.Fatalf("pi sibling sync mismatch:\n%s", piRaw)
+	}
+	ocRaw, _ := os.ReadFile(filepath.Join(home, ".config", "opencode", "opencode.json"))
+	if !strings.Contains(string(ocRaw), `"roami.gateway/demo/fresh"`) || strings.Contains(string(ocRaw), `"stale"`) || !strings.Contains(string(ocRaw), `"keep"`) {
+		t.Fatalf("opencode sibling sync mismatch:\n%s", ocRaw)
+	}
+	mcRaw, _ := os.ReadFile(filepath.Join(home, ".minimax", "config.yaml"))
+	mcVals, err := yamlDocument(mcRaw)
+	if err != nil {
+		t.Fatalf("mcode yaml invalid: %v\n%s", err, mcRaw)
+	}
+	if textAt(mcVals, "custom_provider", "roami_old", "models", "roami.gateway/demo/fresh", "name") != "Fresh Model" ||
+		textAt(mcVals, "custom_provider", "Roami Gateway", "models", "roami.gateway/demo/fresh", "name") != "Fresh Model" {
+		t.Fatalf("mcode sibling sync mismatch:\n%s", mcRaw)
+	}
+}
