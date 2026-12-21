@@ -36,8 +36,8 @@ it('keeps the last successful objective list when a visible refresh fails', asyn
   await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy())
   expect(screen.getByRole('link', { name: /Grow adoption/ })).toBeTruthy()
 })
-it('retains the OKR workspace tab and places phone OKR routes under Projects', () => {
-  expect(NAV_WORKSPACE).toContain('okr')
+it('removes OKR from top-level sidebar navigation while keeping OKR routes and tabs working', () => {
+  expect(NAV_WORKSPACE).not.toContain('okr')
   localStorage.setItem('roam.pageTabs', JSON.stringify(['home', 'okr']))
   expect(loadPageTabs()).toEqual(['home', 'okr'])
   expect(mobileNavRoot('okr', 'okr/project')).toBe('projects')
