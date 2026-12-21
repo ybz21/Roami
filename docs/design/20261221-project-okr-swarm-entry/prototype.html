@@ -1,0 +1,1841 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Roami · 项目内新建 OKR 与团队入口交互原型</title>
+<style>
+  :root, html[data-theme="dark"] {
+    --bg-base: #0d1117;
+    --bg-container: #161b22;
+    --bg-elevated: #1b222b;
+    --bg-term: #0b0f14;
+    --border: #30363d;
+    --border-subtle: #21262d;
+    --text-bright: #e6edf3;
+    --text-dim: #8b949e;
+    --text-dimmer: #6e7681;
+    --sel-bg: rgba(255, 255, 255, 0.065);
+    --list-hover: rgba(255, 255, 255, 0.035);
+    --accent: #58a6ff;
+    --accent-solid: #1f6feb;
+    --accent-soft: rgba(88, 166, 255, 0.14);
+    --accent-border: rgba(88, 166, 255, 0.35);
+    --on-accent: #ffffff;
+    --ok: #3fb950;
+    --ok-soft: rgba(63, 185, 80, 0.14);
+    --warn: #d29922;
+    --warn-soft: rgba(210, 153, 34, 0.14);
+    --danger: #f85149;
+    --swarm: #a371f7;
+    --swarm-soft: rgba(163, 113, 247, 0.14);
+    --swarm-border: rgba(163, 113, 247, 0.35);
+    --fs-micro: 11px;
+    --fs-meta: 12px;
+    --fs-sm: 13px;
+    --fs-body: 14px;
+    --fs-lg: 16px;
+    --fs-title: 22px;
+    --r-xs: 6px;
+    --r-sm: 10px;
+    --r-card: 14px;
+    --r-pill: 999px;
+    --sp-1: 4px;
+    --sp-2: 8px;
+    --sp-3: 12px;
+    --sp-4: 16px;
+    --sp-5: 24px;
+    --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.45);
+  }
+  html[data-theme="light"] {
+    --bg-base: #f6f8fa;
+    --bg-container: #ffffff;
+    --bg-elevated: #ffffff;
+    --bg-term: #ffffff;
+    --border: #d0d7de;
+    --border-subtle: #e6e9ec;
+    --text-bright: #1f2328;
+    --text-dim: #57606a;
+    --text-dimmer: #8c959f;
+    --sel-bg: rgba(27, 31, 36, 0.06);
+    --list-hover: rgba(27, 31, 36, 0.04);
+    --accent: #0969da;
+    --accent-solid: #0969da;
+    --accent-soft: rgba(9, 105, 218, 0.1);
+    --accent-border: rgba(9, 105, 218, 0.3);
+    --on-accent: #ffffff;
+    --ok: #1a7f37;
+    --ok-soft: rgba(26, 127, 55, 0.1);
+    --warn: #9a6700;
+    --warn-soft: rgba(154, 103, 0, 0.1);
+    --danger: #cf222e;
+    --swarm: #8250df;
+    --swarm-soft: rgba(130, 80, 223, 0.1);
+    --swarm-border: rgba(130, 80, 223, 0.3);
+    --shadow-pop: 0 8px 24px rgba(31, 35, 40, 0.14);
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    overflow: hidden;
+    background: var(--bg-base);
+    color: var(--text-bright);
+    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    font-size: var(--fs-body);
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button {
+    font: inherit;
+    color: inherit;
+    background: transparent;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+  }
+  button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+  .mono {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+
+  /* ── Prototype Top Control Ribbon ── */
+  .proto-shell {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    width: 100vw;
+    overflow: hidden;
+  }
+  .proto-bar {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: var(--sp-3);
+    flex-wrap: wrap;
+    padding: var(--sp-2) var(--sp-4);
+    background: var(--bg-container);
+    border-bottom: 1px solid var(--border-subtle);
+    font-size: var(--fs-meta);
+    z-index: 30;
+  }
+  .proto-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: 600;
+    color: var(--text-bright);
+    margin-right: var(--sp-2);
+  }
+  .proto-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+  .proto-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    background: var(--bg-base);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-xs);
+    padding: 2px;
+  }
+  .proto-seg {
+    padding: 4px 10px;
+    border-radius: 4px;
+    font-size: var(--fs-meta);
+    color: var(--text-dim);
+    transition: background 0.12s, color 0.12s;
+  }
+  .proto-seg:hover { color: var(--text-bright); }
+  .proto-seg.on {
+    background: var(--sel-bg);
+    color: var(--text-bright);
+    font-weight: 600;
+  }
+  .proto-hint {
+    margin-left: auto;
+    color: var(--text-dim);
+    font-size: var(--fs-meta);
+  }
+  .proto-hint strong { color: var(--accent); font-weight: 600; }
+
+  /* ── App Frame (Desktop & Phone Preview) ── */
+  .stage-wrap {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    justify-content: center;
+    background: var(--bg-base);
+    overflow: hidden;
+  }
+  .app-frame {
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    height: 100%;
+    background: var(--bg-base);
+    overflow: hidden;
+  }
+  .app-frame.phone-mode {
+    flex: 0 0 390px;
+    width: 390px;
+    height: calc(100% - 24px);
+    margin: 12px 0;
+    border: 1px solid var(--border);
+    border-radius: 22px;
+    box-shadow: var(--shadow-pop);
+    flex-direction: column;
+  }
+
+  /* ── Left Sidebar (Navigation + ProjectTree) ── */
+  .sider {
+    flex: 0 0 280px;
+    width: 280px;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-base);
+    border-right: 1px solid var(--border-subtle);
+    overflow: hidden;
+    user-select: none;
+  }
+  .app-frame.phone-mode .sider { display: none; }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 14px 10px;
+    flex: 0 0 auto;
+  }
+  .brand-mark {
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-border);
+    color: var(--accent);
+    display: grid;
+    place-items: center;
+    font-weight: 700;
+    font-size: 13px;
+  }
+  .brand strong { font-size: 15px; font-weight: 700; letter-spacing: -0.01em; }
+  .search-box {
+    margin: 0 10px 10px;
+    padding: 6px 10px;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-container);
+    color: var(--text-dimmer);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: var(--fs-meta);
+  }
+  .search-box kbd {
+    margin-left: auto;
+    font-size: var(--fs-micro);
+    padding: 1px 5px;
+    border-radius: 4px;
+    border: 1px solid var(--border);
+    color: var(--text-dim);
+  }
+
+  .nav-list {
+    padding: 0 8px 8px;
+    border-bottom: 1px solid var(--border-subtle);
+    flex: 0 0 auto;
+  }
+  .nav-item {
+    position: relative;
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: 34px;
+    padding: 0 10px;
+    border-radius: var(--r-sm);
+    font-size: var(--fs-sm);
+    color: var(--text-dim);
+    text-align: left;
+    transition: background 0.12s, color 0.12s;
+  }
+  .nav-item:hover { background: var(--list-hover); color: var(--text-bright); }
+  .nav-item.on {
+    background: var(--sel-bg);
+    color: var(--text-bright);
+    font-weight: 600;
+  }
+  .nav-item.on::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 7px;
+    bottom: 7px;
+    width: 3px;
+    border-radius: 2px;
+    background: var(--accent);
+  }
+  .nav-item .ic { display: inline-flex; width: 18px; justify-content: center; flex: 0 0 18px; color: inherit; }
+  .nav-item .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* ── ProjectTree ── */
+  .tree-wrap {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 10px 8px 16px;
+  }
+  .tree-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 8px 6px;
+    font-size: var(--fs-meta);
+    color: var(--text-dim);
+    font-weight: 500;
+  }
+  .icon-btn {
+    width: 24px;
+    height: 24px;
+    border-radius: var(--r-xs);
+    display: inline-grid;
+    place-items: center;
+    color: var(--text-dim);
+    transition: background 0.12s, color 0.12s;
+  }
+  .icon-btn:hover { background: var(--sel-bg); color: var(--text-bright); }
+  .icon-btn.highlight-pulse {
+    color: var(--accent);
+    background: var(--accent-soft);
+    box-shadow: 0 0 0 1px var(--accent-border);
+  }
+
+  .tree-proj { margin-bottom: 6px; }
+  .tree-proj-row {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 34px;
+    padding: 0 6px 0 8px;
+    border-radius: var(--r-sm);
+    font-size: var(--fs-sm);
+    color: var(--text-bright);
+    cursor: pointer;
+    transition: background 0.12s;
+  }
+  .tree-proj-row:hover { background: var(--list-hover); }
+  .tree-proj-row.active-proj { background: var(--sel-bg); }
+  .proj-av {
+    width: 20px;
+    height: 20px;
+    border-radius: 5px;
+    background: var(--bg-container);
+    border: 1px solid var(--border);
+    display: grid;
+    place-items: center;
+    font-size: var(--fs-micro);
+    font-weight: 700;
+    color: var(--text-dim);
+    flex: 0 0 20px;
+  }
+  .tree-proj-name {
+    flex: 1;
+    min-width: 0;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .tree-proj-acts {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    flex: 0 0 auto;
+  }
+  .tree-children {
+    margin-left: 14px;
+    padding-left: 8px;
+    border-left: 1px solid var(--border-subtle);
+    margin-top: 2px;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .tree-item {
+    position: relative;
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 30px;
+    padding: 0 8px;
+    border-radius: var(--r-xs);
+    font-size: var(--fs-sm);
+    color: var(--text-dim);
+    text-align: left;
+    transition: background 0.12s, color 0.12s;
+  }
+  .tree-item:hover { background: var(--list-hover); color: var(--text-bright); }
+  .tree-item.on { background: var(--sel-bg); color: var(--text-bright); font-weight: 500; }
+  .tree-item.on::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 6px;
+    bottom: 6px;
+    width: 2.5px;
+    border-radius: 2px;
+    background: var(--accent);
+  }
+  .tree-item .nm {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .tree-item .meta {
+    font-size: var(--fs-micro);
+    color: var(--text-dimmer);
+    flex: 0 0 auto;
+  }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 18px;
+    padding: 0 6px;
+    border-radius: var(--r-pill);
+    font-size: var(--fs-micro);
+    font-weight: 500;
+    white-space: nowrap;
+    flex: 0 0 auto;
+  }
+  .pill.okr { background: var(--accent-soft); color: var(--accent); }
+  .pill.swarm { background: var(--swarm-soft); color: var(--swarm); }
+  .pill.ok { background: var(--ok-soft); color: var(--ok); }
+  .pill.muted { background: var(--sel-bg); color: var(--text-dim); }
+  .dot-live {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--ok);
+    flex: 0 0 7px;
+  }
+  .dot-idle {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--text-dimmer);
+    flex: 0 0 7px;
+  }
+
+  /* ── Dropdown Popover ── */
+  .dropdown-menu {
+    position: fixed;
+    min-width: 188px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    box-shadow: var(--shadow-pop);
+    padding: 5px;
+    z-index: 100;
+    display: none;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .dropdown-menu.open { display: flex; }
+  .dd-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 7px 10px;
+    border-radius: var(--r-xs);
+    font-size: var(--fs-sm);
+    color: var(--text-bright);
+    text-align: left;
+    transition: background 0.1s;
+  }
+  .dd-item:hover { background: var(--sel-bg); }
+  .dd-item.danger { color: var(--danger); }
+  .dd-item .dd-ic { color: var(--text-dim); display: inline-flex; flex: 0 0 15px; }
+  .dd-item:hover .dd-ic { color: var(--text-bright); }
+  .dd-item.danger .dd-ic { color: var(--danger); }
+  .dd-item .dd-sub {
+    margin-left: auto;
+    font-size: var(--fs-micro);
+    color: var(--text-dimmer);
+  }
+  .dd-div {
+    height: 1px;
+    background: var(--border-subtle);
+    margin: 4px 2px;
+  }
+
+  /* ── Right Main Canvas ── */
+  .main-canvas {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: var(--bg-base);
+  }
+  .page-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+  }
+  .prj-wrap {
+    max-width: 960px;
+    margin: 0 auto;
+    padding: 0 var(--sp-5) var(--sp-5);
+  }
+  .app-frame.phone-mode .prj-wrap {
+    padding: 0 var(--sp-4) var(--sp-4);
+  }
+
+  /* Sticky Project Header (.tt-pagehead) */
+  .pagehead {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    gap: var(--sp-3);
+    padding: var(--sp-3) 0;
+    background: var(--bg-base);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .back-btn {
+    width: 32px;
+    height: 32px;
+    border-radius: var(--r-xs);
+    display: inline-grid;
+    place-items: center;
+    color: var(--text-dim);
+  }
+  .back-btn:hover { background: var(--sel-bg); color: var(--text-bright); }
+  .head-title-col { flex: 1; min-width: 0; }
+  .head-title {
+    margin: 0;
+    font-size: var(--fs-lg);
+    font-weight: 700;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .head-sub {
+    font-size: var(--fs-meta);
+    color: var(--text-dimmer);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Buttons */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 32px;
+    padding: 0 12px;
+    border-radius: var(--r-xs);
+    font-size: var(--fs-sm);
+    font-weight: 500;
+    border: 1px solid var(--border);
+    background: var(--bg-container);
+    color: var(--text-bright);
+    white-space: nowrap;
+    transition: background 0.12s, border-color 0.12s;
+  }
+  .btn:hover { background: var(--sel-bg); border-color: var(--text-dimmer); }
+  .btn.primary {
+    background: var(--accent-solid);
+    border-color: var(--accent-solid);
+    color: var(--on-accent);
+  }
+  .btn.primary:hover { filter: brightness(1.08); }
+  .btn.ghost {
+    background: transparent;
+    border-color: transparent;
+    color: var(--text-dim);
+  }
+  .btn.ghost:hover { background: var(--sel-bg); color: var(--text-bright); }
+
+  .split-btn {
+    display: inline-flex;
+    align-items: center;
+    flex: 0 0 auto;
+  }
+  .split-btn .split-main {
+    height: 32px;
+    padding: 0 12px;
+    border-radius: var(--r-xs) 0 0 var(--r-xs);
+    background: var(--accent-solid);
+    color: var(--on-accent);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--fs-sm);
+    font-weight: 500;
+  }
+  .split-btn .split-caret {
+    height: 32px;
+    width: 28px;
+    border-radius: 0 var(--r-xs) var(--r-xs) 0;
+    background: var(--accent-solid);
+    color: var(--on-accent);
+    border-left: 1px solid rgba(255, 255, 255, 0.22);
+    display: inline-grid;
+    place-items: center;
+  }
+  .split-btn .split-main:hover, .split-btn .split-caret:hover { filter: brightness(1.08); }
+
+  /* Composer (.tt-composer) */
+  .composer {
+    margin: var(--sp-4) 0;
+    background: var(--bg-container);
+    border: 1px solid var(--border);
+    border-radius: var(--r-card);
+    overflow: hidden;
+    transition: border-color 0.15s;
+  }
+  .composer:focus-within { border-color: var(--accent); }
+  .composer textarea {
+    width: 100%;
+    min-height: 62px;
+    padding: 12px 14px 6px;
+    background: transparent;
+    border: 0;
+    color: var(--text-bright);
+    font: inherit;
+    font-size: var(--fs-body);
+    resize: none;
+    outline: none;
+  }
+  .composer textarea::placeholder { color: var(--text-dimmer); }
+  .cbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 10px 10px;
+    gap: var(--sp-2);
+  }
+  .cgrp { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .cpill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 28px;
+    padding: 0 10px;
+    border-radius: var(--r-pill);
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-base);
+    color: var(--text-dim);
+    font-size: var(--fs-meta);
+  }
+  .cpill.on {
+    color: var(--accent);
+    border-color: var(--accent-border);
+    background: var(--accent-soft);
+  }
+  .send-circle {
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    background: var(--accent-solid);
+    color: var(--on-accent);
+    display: grid;
+    place-items: center;
+  }
+
+  /* Project Tabs */
+  .prj-tabs {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-1);
+    border-bottom: 1px solid var(--border-subtle);
+    margin-bottom: var(--sp-4);
+    overflow-x: auto;
+  }
+  .prj-tab {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 38px;
+    padding: 0 12px;
+    font-size: var(--fs-sm);
+    color: var(--text-dim);
+    white-space: nowrap;
+  }
+  .prj-tab:hover { color: var(--text-bright); }
+  .prj-tab.on { color: var(--text-bright); font-weight: 600; }
+  .prj-tab.on::after {
+    content: "";
+    position: absolute;
+    left: 10px;
+    right: 10px;
+    bottom: 0;
+    height: 2px;
+    background: var(--accent);
+    border-radius: 2px 2px 0 0;
+  }
+  .prj-tab .cnt {
+    font-size: var(--fs-micro);
+    color: var(--text-dimmer);
+    font-family: ui-monospace, monospace;
+  }
+  .prj-tab .tab-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--ok);
+  }
+
+  /* List Rows & Team Cards */
+  .sect-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin: 0 0 var(--sp-3);
+  }
+  .sect-title {
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    color: var(--text-bright);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .sect-title .cnt { color: var(--text-dimmer); font-weight: 400; font-size: var(--fs-meta); }
+
+  .team-list {
+    display: flex;
+    flex-direction: column;
+    border-top: 1px solid var(--border-subtle);
+  }
+  .team-row {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-3);
+    padding: 14px 8px;
+    border-bottom: 1px solid var(--border-subtle);
+    transition: background 0.12s;
+  }
+  .team-row:hover { background: var(--list-hover); }
+  .team-av {
+    width: 36px;
+    height: 36px;
+    border-radius: var(--r-sm);
+    background: var(--swarm-soft);
+    border: 1px solid var(--swarm-border);
+    color: var(--swarm);
+    display: grid;
+    place-items: center;
+    flex: 0 0 36px;
+  }
+  .team-av.okr {
+    background: var(--accent-soft);
+    border-color: var(--accent-border);
+    color: var(--accent);
+  }
+  .team-info { flex: 1; min-width: 0; }
+  .team-top {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .team-name { font-weight: 600; font-size: var(--fs-body); }
+  .team-desc {
+    margin-top: 2px;
+    font-size: var(--fs-meta);
+    color: var(--text-dim);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .team-meta {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 4px;
+    font-size: var(--fs-meta);
+    color: var(--text-dimmer);
+  }
+
+  .empty-box {
+    padding: 40px var(--sp-4);
+    text-align: center;
+    border: 1px dashed var(--border);
+    border-radius: var(--r-card);
+    background: var(--bg-container);
+  }
+  .empty-box p {
+    margin: 0 0 var(--sp-3);
+    color: var(--text-dim);
+    font-size: var(--fs-sm);
+  }
+
+  .session-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 11px 8px;
+    border-bottom: 1px solid var(--border-subtle);
+    font-size: var(--fs-sm);
+  }
+  .session-row:hover { background: var(--list-hover); }
+  .session-row .s-name { font-weight: 600; }
+  .session-row .s-meta { font-size: var(--fs-meta); color: var(--text-dimmer); margin-left: auto; }
+
+  /* ── Full-bleed Builder Workspace (SwarmBuilder / OkrBuildWorkspace) ── */
+  .builder-view {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .builder-head {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-3);
+    padding: var(--sp-3) var(--sp-4);
+    border-bottom: 1px solid var(--border-subtle);
+    background: var(--bg-base);
+    flex: 0 0 auto;
+  }
+  .builder-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: var(--sp-5);
+    display: flex;
+    justify-content: center;
+  }
+  .builder-card {
+    width: 100%;
+    max-width: 680px;
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-4);
+  }
+  .context-strip {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    border-radius: var(--r-sm);
+    background: var(--bg-container);
+    border: 1px solid var(--border-subtle);
+    font-size: var(--fs-meta);
+    color: var(--text-dim);
+  }
+  .context-strip strong { color: var(--text-bright); }
+  .field-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--sp-3);
+  }
+  .app-frame.phone-mode .field-row { grid-template-columns: 1fr; }
+  .field label {
+    display: block;
+    font-size: var(--fs-meta);
+    color: var(--text-dim);
+    margin-bottom: 6px;
+  }
+  .field select, .field input, .field textarea {
+    width: 100%;
+    padding: 8px 10px;
+    border-radius: var(--r-xs);
+    border: 1px solid var(--border);
+    background: var(--bg-container);
+    color: var(--text-bright);
+    font: inherit;
+    font-size: var(--fs-sm);
+  }
+  .preset-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .preset-chip {
+    padding: 5px 10px;
+    border-radius: var(--r-pill);
+    border: 1px solid var(--border);
+    background: var(--bg-container);
+    font-size: var(--fs-meta);
+    color: var(--text-dim);
+  }
+  .preset-chip:hover { color: var(--text-bright); border-color: var(--accent-border); }
+
+  /* OKR Workbench Preview */
+  .okr-tabs-bar {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0 var(--sp-4);
+    border-bottom: 1px solid var(--border-subtle);
+    background: var(--bg-base);
+  }
+  .okr-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: var(--sp-3);
+    margin-top: var(--sp-3);
+  }
+  .kr-card {
+    background: var(--bg-container);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-card);
+    padding: var(--sp-4);
+  }
+  .kr-card h4 { margin: 0 0 8px; font-size: var(--fs-sm); font-weight: 600; }
+  .kr-bar {
+    height: 6px;
+    border-radius: var(--r-pill);
+    background: var(--sel-bg);
+    overflow: hidden;
+    margin: 8px 0 6px;
+  }
+  .kr-bar > i {
+    display: block;
+    height: 100%;
+    background: var(--ok);
+    border-radius: var(--r-pill);
+  }
+
+  /* Phone Chrome */
+  .phone-topbar {
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    height: 54px;
+    padding: 0 var(--sp-3);
+    border-bottom: 1px solid var(--border-subtle);
+    background: var(--bg-base);
+    flex: 0 0 auto;
+  }
+  .phone-bottomnav {
+    display: none;
+    grid-template-columns: repeat(4, 1fr);
+    height: 56px;
+    border-top: 1px solid var(--border-subtle);
+    background: var(--bg-base);
+    flex: 0 0 auto;
+  }
+  .phone-nav-btn {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    font-size: var(--fs-micro);
+    color: var(--text-dim);
+  }
+  .phone-nav-btn.on { color: var(--accent); font-weight: 600; }
+  .app-frame.phone-mode .phone-topbar { display: flex; }
+  .app-frame.phone-mode .phone-bottomnav { display: grid; }
+  .app-frame.phone-mode .pagehead .desktop-only { display: none; }
+
+  /* Modal */
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.55);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 120;
+    padding: 16px;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal-card {
+    width: 100%;
+    max-width: 480px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
+    border-radius: var(--r-card);
+    box-shadow: var(--shadow-pop);
+    overflow: hidden;
+  }
+  .modal-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 16px;
+    border-bottom: 1px solid var(--border-subtle);
+    font-weight: 600;
+  }
+  .modal-body { padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+  .modal-foot {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 12px 16px;
+    border-top: 1px solid var(--border-subtle);
+  }
+
+  /* Toast */
+  .toast {
+    position: fixed;
+    bottom: 20px;
+    left: 50%;
+    transform: translateX(-50%) translateY(12px);
+    opacity: 0;
+    pointer-events: none;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
+    color: var(--text-bright);
+    padding: 8px 14px;
+    border-radius: var(--r-pill);
+    font-size: var(--fs-sm);
+    box-shadow: var(--shadow-pop);
+    transition: opacity 0.18s, transform 0.18s;
+    z-index: 200;
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  /* Callout banner inside prototype */
+  .proto-callout {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 12px;
+    margin-top: var(--sp-3);
+    border-radius: var(--r-sm);
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-border);
+    font-size: var(--fs-meta);
+    color: var(--text-bright);
+  }
+</style>
+</head>
+<body>
+<div class="proto-shell">
+  <!-- ── 原型控制条 ── -->
+  <div class="proto-bar">
+    <span class="proto-badge"><span class="proto-dot"></span>项目内新建 OKR / 团队 · 交互原型</span>
+
+    <div class="proto-group" role="group" aria-label="左树加号方案">
+      <button type="button" class="proto-seg on" id="btn-scheme-a" onclick="setScheme('A')">方案 A：左树 [+] 弹新建菜单（推荐）</button>
+      <button type="button" class="proto-seg" id="btn-scheme-b" onclick="setScheme('B')">方案 B：[+] 直接建会话，团队/OKR 放 [⋯]</button>
+    </div>
+
+    <div class="proto-group" role="group" aria-label="项目示例">
+      <button type="button" class="proto-seg on" id="btn-proj-promo" onclick="selectProject('roami-promotion')">roami-promotion（已有 OKR+2 团队）</button>
+      <button type="button" class="proto-seg" id="btn-proj-blade" onclick="selectProject('blade-agent')">blade-agent（空 OKR · 0 团队 · Git）</button>
+    </div>
+
+    <div class="proto-group" role="group" aria-label="视口与主题">
+      <button type="button" class="proto-seg on" id="btn-vp-desktop" onclick="setViewport('desktop')">桌面</button>
+      <button type="button" class="proto-seg" id="btn-vp-phone" onclick="setViewport('phone')">手机 390px</button>
+      <button type="button" class="proto-seg" id="btn-theme" onclick="toggleTheme()">浅色</button>
+    </div>
+
+    <span class="proto-hint">直接点左侧 <strong>+</strong> 或页头 <strong>+ 开始 ▾</strong> 体验完整建团/建 OKR 闭环</span>
+  </div>
+
+  <!-- ── 主应用预览框架 ── -->
+  <div class="stage-wrap">
+    <div class="app-frame" id="app-frame">
+      <!-- 手机顶栏 -->
+      <header class="phone-topbar">
+        <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+          <button type="button" class="back-btn" onclick="showToast('手机端：返回项目列表')" aria-label="返回">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+          </button>
+          <strong id="phone-title" style="font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">roami-promotion</strong>
+        </div>
+        <button type="button" class="icon-btn highlight-pulse" style="width:36px;height:36px;" onclick="openProjectPlusMenu(event, state.activeProjectId)" aria-label="新建">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        </button>
+      </header>
+
+      <!-- ── 左侧导航 + 项目树 ── -->
+      <aside class="sider" aria-label="侧栏导航">
+        <div class="brand">
+          <span class="brand-mark">R</span>
+          <strong>Roami</strong>
+        </div>
+        <div class="search-box">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.5" y2="16.5"/></svg>
+          <span>搜索项目、会话、命令…</span>
+          <kbd>⌘K</kbd>
+        </div>
+        <nav class="nav-list">
+          <button type="button" class="nav-item" onclick="showToast('导航：首页')">
+            <span class="ic"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg></span>
+            <span class="nm">首页</span>
+          </button>
+          <button type="button" class="nav-item on" id="nav-projects" onclick="openProjectDetail(state.activeProjectId, 'teams')">
+            <span class="ic"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>
+            <span class="nm">项目</span>
+          </button>
+          <button type="button" class="nav-item" id="nav-okr" onclick="openOkrView(state.activeProjectId, false)">
+            <span class="ic"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/></svg></span>
+            <span class="nm">OKR</span>
+          </button>
+          <button type="button" class="nav-item" id="nav-swarm" onclick="showToast('全局团队页：可查看跨项目全部团队')">
+            <span class="ic"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 21 7 21 17 12 22 3 17 3 7 12 2"/></svg></span>
+            <span class="nm">团队</span>
+          </button>
+        </nav>
+
+        <div class="tree-wrap">
+          <div class="tree-head">
+            <span>项目</span>
+            <button type="button" class="icon-btn" title="添加项目" onclick="showToast('弹出添加项目目录对话框')">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            </button>
+          </div>
+          <div id="project-tree-root"></div>
+        </div>
+      </aside>
+
+      <!-- ── 右侧主画布 ── -->
+      <main class="main-canvas" id="main-canvas"></main>
+
+      <!-- 手机底栏 -->
+      <nav class="phone-bottomnav" aria-label="手机底部导航">
+        <button type="button" class="phone-nav-btn" onclick="showToast('首页')">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg>
+          <span>首页</span>
+        </button>
+        <button type="button" class="phone-nav-btn on" onclick="openProjectDetail(state.activeProjectId, 'teams')">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+          <span>项目</span>
+        </button>
+        <button type="button" class="phone-nav-btn" onclick="showToast('工具')">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="8" y1="10" x2="16" y2="10"/><line x1="8" y1="14" x2="13" y2="14"/></svg>
+          <span>工具</span>
+        </button>
+        <button type="button" class="phone-nav-btn" onclick="showToast('设置')">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/></svg>
+          <span>设置</span>
+        </button>
+      </nav>
+    </div>
+  </div>
+</div>
+
+<!-- 通用浮层菜单 -->
+<div class="dropdown-menu" id="dropdown-menu" role="menu"></div>
+
+<!-- 新建会话弹窗 -->
+<div class="modal-backdrop" id="session-modal" onclick="if(event.target===this) closeSessionModal()">
+  <div class="modal-card" role="dialog" aria-label="新建会话">
+    <div class="modal-head">
+      <span id="session-modal-title">新建会话</span>
+      <button type="button" class="icon-btn" onclick="closeSessionModal()" aria-label="关闭">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <div class="context-strip" id="session-modal-ctx"></div>
+      <div class="field">
+        <label>任务说明</label>
+        <textarea id="session-prompt" rows="3" placeholder="一句话描述任务，自动在项目目录开干…"></textarea>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button type="button" class="btn" onclick="closeSessionModal()">取消</button>
+      <button type="button" class="btn primary" onclick="submitNewSession()">开始会话</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+const ICONS = {
+  plus: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>',
+  more: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="5" cy="12" r="1.3" fill="currentColor"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/><circle cx="19" cy="12" r="1.3" fill="currentColor"/></svg>',
+  chevDown: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>',
+  chevRight: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>',
+  back: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>',
+  term: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>',
+  swarm: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 21 7 21 17 12 22 3 17 3 7 12 2"/></svg>',
+  okr: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/></svg>',
+  home: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg>',
+  trash: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>',
+  branch: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M6 8.5v7"/><path d="M18 8.5c0 4-12 2-12 7"/></svg>',
+  arrowRight: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>',
+  send: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>',
+  flag: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>',
+}
+
+const state = {
+  scheme: 'A', // 'A' = + opens menu, 'B' = + opens session, ... holds team/okr
+  viewport: 'desktop',
+  activeProjectId: 'roami-promotion',
+  view: 'project', // 'project' | 'build-team' | 'okr' | 'build-okr'
+  projectTab: 'teams', // 'sessions' | 'teams' | 'wt' | 'act' | 'files'
+  closedProjects: new Set(),
+  selectedTreeKey: 'project:roami-promotion',
+  sessionModalProjectId: null,
+  projects: {
+    'roami-promotion': {
+      id: 'roami-promotion',
+      name: 'roami-promotion',
+      dir: '/home/ai/codes/roami-promotion',
+      isGit: false,
+      branch: '',
+      okr: {
+        objective: '2026 Q4 让 Roami 在开发者社区实现 3 倍自然增长',
+        period: '12月15日 – 12月31日',
+        swarmId: 'sw-promo-main',
+        krs: [
+          { title: 'B站技术视频累计播放 10,000', pct: 68, detail: '6,820 / 10,000' },
+          { title: 'X 平台发布 12 条产品演进实录', pct: 50, detail: '6 / 12 条' },
+          { title: 'GitHub Star 净增 500', pct: 42, detail: '210 / 500' },
+        ],
+      },
+      teams: [
+        {
+          id: 'sw-promo-main',
+          name: 'Roami宣传执行',
+          isOkr: true,
+          members: 5,
+          working: 1,
+          goal: '主控协调 B站、X、运营与数据分析 4 角色持续推进宣传 OKR',
+          updated: '刚刚',
+        },
+        {
+          id: 'sw-promo-site',
+          name: '官网落地页突击团',
+          isOkr: false,
+          members: 3,
+          working: 0,
+          goal: '独立普通团队：负责官网首屏改版与演示视频嵌入（不绑定 OKR）',
+          updated: '2h 前',
+        },
+      ],
+      sessions: [
+        { id: 'promo-draft-1', label: '首页文案打磨', running: true, ago: '3m' },
+        { id: 'promo-assets', label: '海报素材整理', running: false, ago: '1d' },
+      ],
+    },
+    'blade-agent': {
+      id: 'blade-agent',
+      name: 'blade-agent',
+      dir: '/home/ai/codes/blade-agent',
+      isGit: true,
+      branch: 'main @ 8a4f2c1',
+      okr: null,
+      teams: [],
+      sessions: [
+        { id: 'blade-oauth', label: 'OAuth 令牌交互分析', running: true, ago: '12m' },
+        { id: 'blade-tests', label: '回归测试补齐', running: false, ago: '4h' },
+      ],
+    },
+  },
+}
+
+let toastTimer
+function showToast(msg) {
+  const el = document.getElementById('toast')
+  el.textContent = msg
+  el.classList.add('show')
+  clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2600)
+}
+
+function closeDropdown() {
+  const menu = document.getElementById('dropdown-menu')
+  menu.classList.remove('open')
+  menu.innerHTML = ''
+}
+document.addEventListener('click', (e) => {
+  const menu = document.getElementById('dropdown-menu')
+  if (menu.classList.contains('open') && !menu.contains(e.target)) closeDropdown()
+})
+
+function openDropdownAt(anchorEl, items) {
+  const menu = document.getElementById('dropdown-menu')
+  menu.innerHTML = items.map((item, idx) => {
+    if (item.divider) return '<div class="dd-div"></div>'
+    return `<button type="button" class="dd-item${item.danger ? ' danger' : ''}" data-idx="${idx}">
+      <span class="dd-ic">${item.icon || ''}</span>
+      <span>${item.label}</span>
+      ${item.sub ? `<span class="dd-sub">${item.sub}</span>` : ''}
+    </button>`
+  }).join('')
+  menu.querySelectorAll('.dd-item').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      const idx = Number(btn.getAttribute('data-idx'))
+      closeDropdown()
+      items[idx]?.onClick?.()
+    })
+  })
+  const rect = anchorEl.getBoundingClientRect()
+  menu.classList.add('open')
+  const mw = menu.offsetWidth || 190
+  const mh = menu.offsetHeight || 140
+  let left = Math.min(rect.left, window.innerWidth - mw - 12)
+  if (left < 8) left = 8
+  let top = rect.bottom + 6
+  if (top + mh > window.innerHeight - 12) top = rect.top - mh - 6
+  menu.style.left = left + 'px'
+  menu.style.top = top + 'px'
+}
+
+function setScheme(next) {
+  state.scheme = next
+  document.getElementById('btn-scheme-a').classList.toggle('on', next === 'A')
+  document.getElementById('btn-scheme-b').classList.toggle('on', next === 'B')
+  render()
+  showToast(next === 'A'
+    ? '方案 A：点左侧项目行 [+] 弹出「新建会话 / 新建团队 / 新建 OKR」'
+    : '方案 B：左侧 [+] 直接建会话，「新建团队 / 新建 OKR」在 [⋯] 菜单')
+}
+
+function setViewport(vp) {
+  state.viewport = vp
+  document.getElementById('btn-vp-desktop').classList.toggle('on', vp === 'desktop')
+  document.getElementById('btn-vp-phone').classList.toggle('on', vp === 'phone')
+  document.getElementById('app-frame').classList.toggle('phone-mode', vp === 'phone')
+}
+
+function toggleTheme() {
+  const html = document.documentElement
+  const next = html.getAttribute('data-theme') === 'dark' ? 'light' : 'dark'
+  html.setAttribute('data-theme', next)
+  document.getElementById('btn-theme').textContent = next === 'dark' ? '浅色' : '深色'
+}
+
+function selectProject(id) {
+  state.activeProjectId = id
+  state.view = 'project'
+  state.projectTab = 'teams'
+  state.selectedTreeKey = 'project:' + id
+  state.closedProjects.delete(id)
+  document.getElementById('btn-proj-promo').classList.toggle('on', id === 'roami-promotion')
+  document.getElementById('btn-proj-blade').classList.toggle('on', id === 'blade-agent')
+  render()
+}
+
+function openProjectDetail(id, tab = 'teams') {
+  state.activeProjectId = id
+  state.view = 'project'
+  state.projectTab = tab
+  state.selectedTreeKey = 'project:' + id
+  document.getElementById('btn-proj-promo').classList.toggle('on', id === 'roami-promotion')
+  document.getElementById('btn-proj-blade').classList.toggle('on', id === 'blade-agent')
+  render()
+}
+
+function openBuildTeam(id) {
+  state.activeProjectId = id
+  state.view = 'build-team'
+  state.selectedTreeKey = 'build-team:' + id
+  render()
+}
+
+function openOkrView(id, preferBuild = false) {
+  state.activeProjectId = id
+  const proj = state.projects[id]
+  if (!proj.okr || preferBuild) {
+    state.view = 'build-okr'
+  } else {
+    state.view = 'okr'
+  }
+  state.selectedTreeKey = 'okr:' + id
+  render()
+}
+
+function openSessionModal(id) {
+  const proj = state.projects[id]
+  state.sessionModalProjectId = id
+  document.getElementById('session-modal-title').textContent = `新建会话 · ${proj.name}`
+  document.getElementById('session-modal-ctx').innerHTML = `项目目录：<strong class="mono">${proj.dir}</strong>${proj.isGit ? ' · 自动新建独立 Worktree' : ''}`
+  document.getElementById('session-prompt').value = ''
+  document.getElementById('session-modal').classList.add('open')
+  setTimeout(() => document.getElementById('session-prompt').focus(), 20)
+}
+
+function closeSessionModal() {
+  document.getElementById('session-modal').classList.remove('open')
+}
+
+function submitNewSession() {
+  const id = state.sessionModalProjectId
+  if (!id) return
+  const text = document.getElementById('session-prompt').value.trim() || '新任务会话'
+  state.projects[id].sessions.unshift({
+    id: 'sess-' + Date.now(),
+    label: text.slice(0, 18),
+    running: true,
+    ago: '刚刚',
+  })
+  closeSessionModal()
+  openProjectDetail(id, 'sessions')
+  showToast(`已在 ${state.projects[id].name} 创建新会话`)
+}
+
+function openProjectPlusMenu(e, projectId) {
+  e.stopPropagation()
+  const proj = state.projects[projectId]
+  if (state.scheme === 'B' && state.viewport === 'desktop') {
+    openSessionModal(projectId)
+    return
+  }
+  const hasOkr = Boolean(proj.okr)
+  openDropdownAt(e.currentTarget, [
+    { icon: ICONS.term, label: '新建会话', sub: '单任务', onClick: () => openSessionModal(projectId) },
+    { icon: ICONS.swarm, label: '新建团队', sub: 'Swarm v2', onClick: () => openBuildTeam(projectId) },
+    {
+      icon: ICONS.okr,
+      label: hasOkr ? '打开 OKR' : '新建 OKR',
+      sub: hasOkr ? '已配置' : '对话搭建',
+      onClick: () => openOkrView(projectId, !hasOkr),
+    },
+  ])
+}
+
+function openProjectMoreMenu(e, projectId) {
+  e.stopPropagation()
+  const proj = state.projects[projectId]
+  const hasOkr = Boolean(proj.okr)
+  const items = [
+    { icon: ICONS.home, label: '项目主页', onClick: () => openProjectDetail(projectId, 'teams') },
+  ]
+  if (state.scheme === 'B') {
+    items.push(
+      { divider: true },
+      { icon: ICONS.swarm, label: '新建团队', sub: 'Swarm v2', onClick: () => openBuildTeam(projectId) },
+      { icon: ICONS.okr, label: hasOkr ? '打开 OKR' : '新建 OKR', onClick: () => openOkrView(projectId, !hasOkr) },
+    )
+  }
+  items.push(
+    { divider: true },
+    { icon: ICONS.trash, label: '移除项目', danger: true, onClick: () => showToast('仅从台账移除，不删除目录与会话') },
+  )
+  openDropdownAt(e.currentTarget, items)
+}
+
+function openDetailStartMenu(e, projectId) {
+  e.stopPropagation()
+  const proj = state.projects[projectId]
+  const hasOkr = Boolean(proj.okr)
+  const items = [
+    { icon: ICONS.term, label: '新建命令行', onClick: () => showToast(`已在 ${proj.dir} 打开裸终端`) },
+    { icon: ICONS.swarm, label: '新建团队', sub: 'Swarm v2', onClick: () => openBuildTeam(projectId) },
+    {
+      icon: ICONS.okr,
+      label: hasOkr ? '打开 OKR' : '新建 OKR',
+      sub: hasOkr ? '已配置' : '直达构建器',
+      onClick: () => openOkrView(projectId, !hasOkr),
+    },
+  ]
+  if (proj.isGit) {
+    items.push({ divider: true }, { icon: ICONS.flag, label: '新建竞赛（Race）', onClick: () => showToast('打开 Git 竞赛对比创建弹窗') })
+  }
+  openDropdownAt(e.currentTarget, items)
+}
+
+function toggleProjectExpand(id) {
+  if (state.closedProjects.has(id)) state.closedProjects.delete(id)
+  else state.closedProjects.add(id)
+  renderTree()
+}
+
+function renderTree() {
+  const root = document.getElementById('project-tree-root')
+  root.innerHTML = Object.values(state.projects).map((proj) => {
+    const open = !state.closedProjects.has(proj.id)
+    const isActiveProj = state.activeProjectId === proj.id && state.view === 'project'
+    const okrTeam = proj.okr?.swarmId ? proj.teams.find(t => t.id === proj.okr.swarmId) : null
+    const standaloneTeams = proj.teams.filter(t => t.id !== proj.okr?.swarmId)
+
+    let childrenHtml = ''
+    if (open) {
+      const rows = []
+      // 1. OKR（已绑团队则合并 1 行，避免树里重复出现两行）
+      if (proj.okr) {
+        const label = okrTeam ? okrTeam.name : 'OKR'
+        const isOn = state.selectedTreeKey === 'okr:' + proj.id
+        rows.push(`<button type="button" class="tree-item${isOn ? ' on' : ''}" onclick="openOkrView('${proj.id}', false)">
+          <span style="color:var(--accent);display:inline-flex;">${okrTeam ? ICONS.swarm : ICONS.okr}</span>
+          <span class="nm">${label}</span>
+          <span class="pill okr">OKR</span>
+        </button>`)
+      }
+      // 2. 该项目下其他 Swarm v2 独立团队
+      standaloneTeams.forEach((team) => {
+        const isOn = state.selectedTreeKey === 'team:' + team.id
+        rows.push(`<button type="button" class="tree-item${isOn ? ' on' : ''}" onclick="state.selectedTreeKey='team:${team.id}'; openProjectDetail('${proj.id}', 'teams'); showToast('进入团队：${team.name}（#/swarm/${team.id}）')">
+          <span style="color:var(--swarm);display:inline-flex;">${ICONS.swarm}</span>
+          <span class="nm">${team.name}</span>
+          ${team.working > 0 ? `<span class="pill ok">${team.working} 工作中</span>` : `<span class="meta">${team.members}人</span>`}
+        </button>`)
+      })
+      // 3. 普通会话
+      proj.sessions.forEach((s) => {
+        rows.push(`<button type="button" class="tree-item" onclick="showToast('打开会话：${s.label}')">
+          <span class="${s.running ? 'dot-live' : 'dot-idle'}"></span>
+          <span class="nm">${s.label}</span>
+          <span class="meta">${s.ago}</span>
+        </button>`)
+      })
+      childrenHtml = `<div class="tree-children">${rows.join('')}</div>`
+    }
+
+    const plusTitle = state.scheme === 'A' ? '新建（会话 / 团队 / OKR）' : '新建会话'
+    return `<div class="tree-proj">
+      <div class="tree-proj-row${isActiveProj ? ' active-proj' : ''}" onclick="openProjectDetail('${proj.id}', 'teams')">
+        <span class="proj-av">${proj.name[0].toUpperCase()}</span>
+        <span class="tree-proj-name">${proj.name}</span>
+        <span class="tree-proj-acts">
+          <button type="button" class="icon-btn${state.scheme === 'B' ? ' highlight-pulse' : ''}" title="更多操作" aria-label="更多操作" onclick="openProjectMoreMenu(event, '${proj.id}')">${ICONS.more}</button>
+          <button type="button" class="icon-btn${state.scheme === 'A' ? ' highlight-pulse' : ''}" title="${plusTitle}" aria-label="${plusTitle}" onclick="openProjectPlusMenu(event, '${proj.id}')">${ICONS.plus}</button>
+          <button type="button" class="icon-btn" title="${open ? '收起' : '展开'}" aria-label="${open ? '收起' : '展开'}" onclick="event.stopPropagation(); toggleProjectExpand('${proj.id}')">${open ? ICONS.chevDown : ICONS.chevRight}</button>
+        </span>
+      </div>
+      ${childrenHtml}
+    </div>`
+  }).join('')
+}
+
+function renderMain() {
+  const proj = state.projects[state.activeProjectId]
+  document.getElementById('phone-title').textContent =
+    state.view === 'build-team' ? `新建团队 · ${proj.name}` :
+    state.view === 'build-okr' ? `新建 OKR · ${proj.name}` :
+    state.view === 'okr' ? `${proj.name} · OKR` : proj.name
+
+  const canvas = document.getElementById('main-canvas')
+
+  if (state.view === 'build-team') {
+    canvas.innerHTML = `
+      <div class="builder-view">
+        <header class="builder-head">
+          <button type="button" class="back-btn" onclick="openProjectDetail('${proj.id}', 'teams')" aria-label="返回项目">${ICONS.back}</button>
+          <h2 class="head-title" style="flex:1;">一句话新建团队</h2>
+          <span class="pill swarm">Swarm v2</span>
+        </header>
+        <div class="builder-body">
+          <div class="builder-card">
+            <div class="context-strip">
+              <span>已自动绑定当前项目：</span>
+              <strong>${proj.name}</strong>
+              <span class="mono" style="margin-left:auto;color:var(--text-dimmer);">${proj.dir}</span>
+            </div>
+
+            <div class="field-row">
+              <div class="field">
+                <label>主控执行器（Main）</label>
+                <select id="builder-exec">
+                  <option value="mcode">MiniMax Code</option>
+                  <option value="claude">Claude Code</option>
+                  <option value="codex">Codex</option>
+                  <option value="antigravity">Antigravity CLI</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>主控模型</label>
+                <select id="builder-model">
+                  <option value="qwen">Qwen4-35B-A3B-FP8（本地网关）</option>
+                  <option value="claude-opus">Claude Opus 4.6</option>
+                  <option value="minimax">MiniMax-M2.5</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="field">
+              <label>团队名称（可选，留空由 Main 自动命名）</label>
+              <input id="builder-name" placeholder="例如：自动化测试与发布团队" />
+            </div>
+
+            <div class="field">
+              <label>一句话描述团队目标与分工</label>
+              <textarea id="builder-goal" rows="3" placeholder="例如：搭建一个 3 人研发团队（架构、后端、测试），负责把 OAuth 令牌链路收口并补齐回归测试"></textarea>
+            </div>
+
+            <div class="preset-row">
+              <button type="button" class="preset-chip" onclick="fillTeamPreset('研发交付小队', '搭建 3 人研发小队（前端、后端、测试），并行推进功能迭代与自动化验收')">研发交付小队</button>
+              <button type="button" class="preset-chip" onclick="fillTeamPreset('内容增长团队', '搭建内容宣传与数据分析团队，定期拉取数据、输出选题并分发')">内容增长团队</button>
+              <button type="button" class="preset-chip" onclick="fillTeamPreset('值守运维团队', '搭建巡检与告警处置团队，每小时巡检服务与日志并在群里汇报')">值守运维团队</button>
+            </div>
+
+            <div style="display:flex;align-items:center;justify-content:space-between;padding-top:8px;">
+              <button type="button" class="btn ghost" onclick="openProjectDetail('${proj.id}', 'teams')">取消</button>
+              <button type="button" class="btn primary" onclick="createDemoTeam('${proj.id}')">启动 Main 并搭建团队 ${ICONS.arrowRight}</button>
+            </div>
+          </div>
+        </div>
+      </div>`
+    return
+  }
+
+  if (state.view === 'build-okr') {
+    canvas.innerHTML = `
+      <div class="builder-view">
+        <header class="builder-head">
+          <button type="button" class="back-btn" onclick="openProjectDetail('${proj.id}', 'teams')" aria-label="返回项目">${ICONS.back}</button>
+          <h2 class="head-title" style="flex:1;">${proj.name} · 新建 OKR</h2>
+          <span class="pill okr">直达构建器 (?build=1)</span>
+        </header>
+        <div class="builder-body">
+          <div class="builder-card">
+            <div class="context-strip">
+              <span>项目无 OKR 时从任何入口点击「新建 OKR」，<strong>直接进入对话构建器</strong>，无需在空态页二次点击。</span>
+            </div>
+
+            <div class="field-row">
+              <div class="field">
+                <label>Main 执行器</label>
+                <select><option>MiniMax Code</option><option>Claude Code</option><option>Antigravity CLI</option></select>
+              </div>
+              <div class="field">
+                <label>构建节奏</label>
+                <select><option>先给一页蓝图等我确认</option><option>按默认值直接落地</option></select>
+              </div>
+            </div>
+
+            <div class="field">
+              <label>核心目标（Objective）与期望结果</label>
+              <textarea id="okr-goal-input" rows="3" placeholder="例如：本季度将 blade-agent 的单测覆盖率提升至 85%，并完成 OAuth 统一鉴权迁移"></textarea>
+            </div>
+
+            <div style="display:flex;align-items:center;justify-content:space-between;padding-top:8px;">
+              <button type="button" class="btn" onclick="showToast('切换至手动表单配置 OKR')">改为手动配置</button>
+              <button type="button" class="btn primary" onclick="createDemoOkr('${proj.id}')">生成 OKR 与配套团队 ${ICONS.arrowRight}</button>
+            </div>
+          </div>
+        </div>
+      </div>`
+    return
+  }
+
+  if (state.view === 'okr') {
+    const okr = proj.okr
+    canvas.innerHTML = `
+      <div class="builder-view">
+        <header class="builder-head">
+          <button type="button" class="back-btn" onclick="openProjectDetail('${proj.id}', 'teams')" aria-label="返回项目">${ICONS.back}</button>
+          <h2 class="head-title" style="flex:1;">${proj.name} · OKR</h2>
+          <button type="button" class="btn" onclick="openOkrView('${proj.id}', true)">聊天调整</button>
+        </header>
+        <div class="okr-tabs-bar">
+          <button type="button" class="prj-tab on">OKR</button>
+          <button type="button" class="prj-tab" onclick="showToast('切换：数据看板 Tab')">数据看板</button>
+          <button type="button" class="prj-tab" onclick="showToast('切换：OKR 绑定团队（SwarmV2Workspace）')">团队</button>
+          <button type="button" class="prj-tab" onclick="showToast('切换：团队记忆')">团队记忆</button>
+          <button type="button" class="prj-tab" onclick="showToast('切换：项目文件')">项目文件</button>
+        </div>
+        <div class="page-scroll">
+          <div class="prj-wrap" style="padding-top:16px;">
+            <div style="font-size:var(--fs-meta);color:var(--text-dim);margin-bottom:6px;">周期：${okr.period}</div>
+            <h3 style="margin:0 0 12px;font-size:18px;">${okr.objective}</h3>
+            <div class="okr-grid">
+              ${okr.krs.map(kr => `<div class="kr-card">
+                <h4>${kr.title}</h4>
+                <div class="kr-bar"><i style="width:${kr.pct}%"></i></div>
+                <div style="display:flex;justify-content:space-between;font-size:var(--fs-meta);color:var(--text-dim);">
+                  <span>${kr.detail}</span><strong>${kr.pct}%</strong>
+                </div>
+              </div>`).join('')}
+            </div>
+          </div>
+        </div>
+      </div>`
+    return
+  }
+
+  // ── Project Detail View (#/projects/<key>) ──
+  const teamsContent = proj.teams.length > 0 ? `
+    <div class="sect-bar">
+      <div class="sect-title">项目团队 <span class="cnt">${proj.teams.length}</span></div>
+      <button type="button" class="btn" onclick="openBuildTeam('${proj.id}')">${ICONS.plus} 新建团队</button>
+    </div>
+    <div class="team-list">
+      ${proj.teams.map(team => `
+        <div class="team-row">
+          <span class="team-av${team.isOkr ? ' okr' : ''}">${ICONS.swarm}</span>
+          <div class="team-info">
+            <div class="team-top">
+              <span class="team-name">${team.name}</span>
+              ${team.isOkr ? '<span class="pill okr">OKR 团队</span>' : '<span class="pill swarm">普通团队</span>'}
+              ${team.working > 0 ? `<span class="pill ok">${team.working} 工作中</span>` : '<span class="pill muted">待命</span>'}
+            </div>
+            <div class="team-desc">${team.goal}</div>
+            <div class="team-meta">
+              <span>${team.members} 成员</span>
+              <span>·</span>
+              <span>最近活跃 ${team.updated}</span>
+            </div>
+          </div>
+          <button type="button" class="btn" onclick="${team.isOkr ? `openOkrView('${proj.id}', false)` : `showToast('进入团队：${team.name}（#/swarm/${team.id}）')`}">
+            进入 ${ICONS.arrowRight}
+          </button>
+        </div>
+      `).join('')}
+    </div>
+  ` : `
+    <div class="empty-box">
+      <p>该项目还没有协作团队。无论是日常研发小队还是 OKR 执行团队，都可以一句话快速搭建。</p>
+      <div style="display:inline-flex;gap:8px;flex-wrap:wrap;justify-content:center;">
+        <button type="button" class="btn primary" onclick="openBuildTeam('${proj.id}')">${ICONS.plus} 新建团队</button>
+        ${!proj.okr ? `<button type="button" class="btn" onclick="openOkrView('${proj.id}', true)">${ICONS.okr} 新建 OKR</button>` : ''}
+      </div>
+    </div>
+  `
+
+  const sessionsContent = `
+    <div class="sect-bar">
+      <div class="sect-title">活跃会话 <span class="cnt">${proj.sessions.length}</span></div>
+    </div>
+    <div class="team-list">
+      ${proj.sessions.map(s => `
+        <div class="session-row" onclick="showToast('打开会话：${s.label}')">
+          <span class="${s.running ? 'dot-live' : 'dot-idle'}"></span>
+          <span class="s-name">${s.label}</span>
+          <span class="s-meta">${s.ago}</span>
+        </div>
+      `).join('')}
+    </div>
+  `
+
+  const tabBody = state.projectTab === 'teams' ? teamsContent
+    : state.projectTab === 'sessions' ? sessionsContent
+    : `<div class="empty-box"><p>此处保持现有 ${state.projectTab.toUpperCase()} Tab 内容不变。</p></div>`
+
+  canvas.innerHTML = `
+    <div class="page-scroll">
+      <div class="prj-wrap">
+        <header class="pagehead">
+          <button type="button" class="back-btn desktop-only" onclick="showToast('返回项目工作台 #/projects')" aria-label="返回">${ICONS.back}</button>
+          <div class="head-title-col">
+            <h2 class="head-title">${proj.name}</h2>
+            <div class="head-sub mono">
+              ${proj.dir}
+              ${proj.isGit ? ` · <span style="display:inline-flex;align-items:center;gap:3px;vertical-align:middle;">${ICONS.branch}${proj.branch}</span>` : ' · 非 Git 目录（同样支持团队与 OKR）'}
+            </div>
+          </div>
+          ${proj.isGit ? '<button type="button" class="btn desktop-only" onclick="showToast(\'打开 Git 面板\')">Git</button>' : ''}
+          <div class="split-btn">
+            <button type="button" class="split-main" onclick="document.getElementById('hero-composer')?.focus()">
+              ${ICONS.plus}<span>开始</span>
+            </button>
+            <button type="button" class="split-caret" aria-label="更多新建方式" title="新建命令行 / 团队 / OKR" onclick="openDetailStartMenu(event, '${proj.id}')">
+              ${ICONS.chevDown}
+            </button>
+          </div>
+        </header>
+
+        <div class="composer">
+          <textarea id="hero-composer" placeholder="描述你想在 ${proj.name} 里完成的任务，按 Enter 开干…"></textarea>
+          <div class="cbar">
+            <div class="cgrp">
+              <button type="button" class="cpill on">Claude Code</button>
+              ${proj.isGit ? '<button type="button" class="cpill">新建 Worktree</button>' : ''}
+            </div>
+            <button type="button" class="send-circle" title="发送" onclick="showToast('提交任务并创建新会话')">${ICONS.send}</button>
+          </div>
+        </div>
+
+        <nav class="prj-tabs" role="tablist">
+          <button type="button" class="prj-tab${state.projectTab === 'sessions' ? ' on' : ''}" onclick="state.projectTab='sessions'; renderMain()">
+            <span>会话</span><span class="cnt">${proj.sessions.length}</span>
+          </button>
+          <button type="button" class="prj-tab${state.projectTab === 'teams' ? ' on' : ''}" onclick="state.projectTab='teams'; renderMain()">
+            <span>团队</span>${proj.teams.length > 0 ? `<span class="cnt">${proj.teams.length}</span>` : ''}
+          </button>
+          <button type="button" class="prj-tab" onclick="openOkrView('${proj.id}', ${!proj.okr})">
+            <span>OKR</span>${proj.okr ? '<span class="tab-dot" title="已配置 OKR"></span>' : ''}
+          </button>
+          ${proj.isGit ? `<button type="button" class="prj-tab${state.projectTab === 'wt' ? ' on' : ''}" onclick="state.projectTab='wt'; renderMain()"><span>Worktree</span><span class="cnt">2</span></button>` : ''}
+          ${proj.isGit ? `<button type="button" class="prj-tab${state.projectTab === 'act' ? ' on' : ''}" onclick="state.projectTab='act'; renderMain()"><span>活动</span></button>` : ''}
+          <button type="button" class="prj-tab${state.projectTab === 'files' ? ' on' : ''}" onclick="state.projectTab='files'; renderMain()"><span>文件</span></button>
+        </nav>
+
+        ${tabBody}
+
+        <div class="proto-callout">
+          <span style="color:var(--accent);display:inline-flex;">${ICONS.swarm}</span>
+          <span>${state.scheme === 'A'
+            ? '当前为 <strong>方案 A</strong>：左侧项目行 <strong>[+]</strong> 与详情页 <strong>[+ 开始 ▾]</strong> 收口为统一新建入口（会话 / 团队 / OKR），非 Git 项目也完整支持。'
+            : '当前为 <strong>方案 B</strong>：左侧项目行 <strong>[+]</strong> 保持一键新建会话，团队与 OKR 新建收进 <strong>[⋯]</strong> 菜单；详情页 <strong>[+ 开始 ▾]</strong> 与「团队」Tab 仍完整提供入口。'
+          }</span>
+        </div>
+      </div>
+    </div>`
+}
+
+function fillTeamPreset(name, goal) {
+  document.getElementById('builder-name').value = name
+  document.getElementById('builder-goal').value = goal
+}
+
+function createDemoTeam(projectId) {
+  const proj = state.projects[projectId]
+  const name = document.getElementById('builder-name').value.trim() || `${proj.name} 协作团队`
+  const goal = document.getElementById('builder-goal').value.trim() || '由 Main 统筹分工与产物交付的 Swarm v2 团队'
+  proj.teams.push({
+    id: 'sw-' + Date.now(),
+    name,
+    isOkr: false,
+    members: 3,
+    working: 1,
+    goal,
+    updated: '刚刚',
+  })
+  openProjectDetail(projectId, 'teams')
+  showToast(`已创建团队「${name}」，并同步出现在左侧项目树与「团队」Tab`)
+}
+
+function createDemoOkr(projectId) {
+  const proj = state.projects[projectId]
+  const goal = document.getElementById('okr-goal-input').value.trim() || `${proj.name} 季度核心工程质量与交付提速`
+  const teamId = 'sw-okr-' + Date.now()
+  proj.okr = {
+    objective: goal,
+    period: '12月21日 – 01月31日',
+    swarmId: teamId,
+    krs: [
+      { title: '核心模块单测覆盖率 ≥ 85%', pct: 20, detail: '初始化中' },
+      { title: '端到端自动化验收通过率 100%', pct: 10, detail: '初始化中' },
+    ],
+  }
+  proj.teams.unshift({
+    id: teamId,
+    name: `${proj.name} OKR 执行团`,
+    isOkr: true,
+    members: 4,
+    working: 1,
+    goal: '绑定项目 OKR，自动推进指标看板与阶段产出',
+    updated: '刚刚',
+  })
+  openOkrView(projectId, false)
+  showToast(`已为 ${proj.name} 创建 OKR 及配套团队，左侧项目树已自动更新`)
+}
+
+function render() {
+  renderTree()
+  renderMain()
+}
+
+render()
+</script>
+</body>
+</html>

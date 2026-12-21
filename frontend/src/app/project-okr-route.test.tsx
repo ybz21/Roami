@@ -17,6 +17,12 @@ vi.mock('../components/mobile/MobileSessions', () => ({ default: () => <div data
 vi.mock('../components/projects/okr/OkrProjects', () => ({ default: () => <div data-testid="okr-projects" /> }))
 vi.mock('../components/projects/okr/ProjectOkr', () => ({ default: ({ projectId, openSwarm }: { projectId: string; openSwarm?: boolean }) => { const [initial] = useState(projectId); return <div data-testid="okr" data-project={projectId} data-initial-project={initial} data-open-swarm={openSwarm} /> } }))
 vi.mock('../components/swarm/Swarm', () => ({ default: ({ initialSwarm }: { initialSwarm: string }) => <div data-testid="standalone-swarm" data-swarm={initialSwarm} /> }))
+vi.mock('../components/swarm/SwarmBuilderWorkspace', () => ({ default: ({ projectId, projectName, projectDir, onBack, onEnterTeam }: { projectId?: string; projectName?: string; projectDir?: string; onBack?: () => void; onEnterTeam?: (id: string) => void }) => (
+  <div data-testid="team-builder" data-project={projectId} data-name={projectName} data-dir={projectDir}>
+    <button type="button" onClick={onBack}>Back</button>
+    <button type="button" onClick={() => onEnterTeam?.('sw-created')}>Enter</button>
+  </div>
+) }))
 afterEach(() => { cleanup(); api.mockReset() })
 
 function RoutedPage({ projectDirectory }: { projectDirectory?: React.ComponentProps<typeof AppRoutes>['projectDirectory'] }) {
@@ -125,4 +131,20 @@ it('keeps swarm sessions identified when the OKR directory cannot confirm a proj
   const project = await screen.findByTestId('project-home')
   await waitFor(() => expect(project.getAttribute('data-managed')).toBe('main,current,past'))
   expect(project.getAttribute('data-swarms')).toBe('1')
+})
+
+it('routes #/projects/<key>/team/new to SwarmBuilderWorkspace pre-bound to the project', async () => {
+  layout.size = 'large'
+  history.replaceState(null, '', '#/projects/my-proj/team/new?node=remote')
+  function RoutedWithProject() {
+    const routing = useAppRoute()
+    return <AppRoutes routing={routing} isMobile={false} active={null} projects={[{ key: 'my-proj', name: 'My Project', dir: '/repo/my-proj', needs: 0, tasks: [] }]} actions={{ openTerm: vi.fn(), closeTerm: vi.fn(), newTerminalAt: vi.fn(), newTask: vi.fn(), openProject: vi.fn(), logout: vi.fn() }} mobileProject={null} mobileSearchNonce={0} mobileActionsHost={null} agent={{ node: null, inbox: { conversations: [], refresh: vi.fn() } as any, open: false, notifications: vi.fn() }} />
+  }
+  render(<RoutedWithProject />)
+  const builder = await screen.findByTestId('team-builder')
+  expect(builder.getAttribute('data-project')).toBe('my-proj')
+  expect(builder.getAttribute('data-name')).toBe('My Project')
+  expect(builder.getAttribute('data-dir')).toBe('/repo/my-proj')
+  fireEvent.click(screen.getByRole('button', { name: 'Enter' }))
+  expect(location.hash).toBe('#/swarm/sw-created?node=remote')
 })

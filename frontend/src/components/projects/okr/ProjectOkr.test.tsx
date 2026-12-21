@@ -13,6 +13,7 @@ vi.mock('./OkrProjectFiles', () => ({ default: ({ dir, bundleRoot, openRequest }
 vi.mock('../../swarm/useSwarmSnapshot', () => ({ useSwarmSnapshot: () => ({ data: null, error: false, refresh: vi.fn() }) }))
 vi.mock('../../swarm/Swarm', () => ({ default: ({ initialSwarm }: { initialSwarm: string }) => <div data-testid="activities">{initialSwarm}</div> }))
 vi.mock('../../swarm/SwarmV2Workspace', () => ({ default: ({ swarmId, onOpenFile }: { swarmId: string; onOpenFile?: (path: string, projectDir: string) => void }) => <div data-testid="swarm-v2-workspace" data-swarm-id={swarmId}><button type="button" onClick={() => onOpenFile?.('materials/post.md', '/project')}>Open artifact</button></div> }))
+vi.mock('./OkrBuildWorkspace', () => ({ default: ({ projectId, onClose }: { projectId: string; onClose: () => void }) => <div data-testid="okr-build-workspace" data-project={projectId}><button type="button" onClick={onClose}>Close builder</button></div> }))
 
 function panel(key: string) {
   fireEvent.click(screen.getByRole('tab', { name: 'okr.tab.' + ({ overview: 'okr', data: 'dashboard' }[key] || key) }))
@@ -435,4 +436,13 @@ it('renders SwarmV2Workspace for a v2 swarm and opens clicked artifacts in Proje
   const files = await screen.findByTestId('project-files')
   expect(files.getAttribute('data-open-path')).toBe('/project/materials/post.md')
   expect(screen.getByRole('tab', { name: 'okr.tab.files' }).getAttribute('aria-selected')).toBe('true')
+})
+
+it('auto-opens OkrBuildWorkspace when ?build=1 is set on an unconfigured project and strips build from the URL', async () => {
+  history.replaceState(null, '', '#/projects/fresh-project/okr?build=1&node=remote')
+  state.api.mockImplementation(async (_method, path) => path === '/agent/swarms' ? { data: [] } : { data: null })
+  mount(<ProjectOkr projectId="fresh-project" projectDir="/fresh" />)
+  const builder = await screen.findByTestId('okr-build-workspace')
+  expect(builder.getAttribute('data-project')).toBe('fresh-project')
+  await waitFor(() => expect(location.hash).toBe('#/projects/fresh-project/okr?node=remote'))
 })

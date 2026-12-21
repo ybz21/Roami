@@ -214,6 +214,10 @@ html[data-pointer="coarse"] .tt-tree .tt-tree-row { min-height: var(--tap); }
 .tt-tree-sessions .tt-tree-row .nm { flex: 1 1 auto; }
 .tt-tree-sessions .tt-tree-row .nm { color: var(--text-dim); font-size: var(--fs-sm); font-weight: 400; }
 .tt-tree-swarm .ic { color: var(--swarm); }
+.tt-tree-okr .ic { color: var(--accent); }
+.tt-tree-tag { flex: 0 0 auto; display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: var(--r-pill); font-size: var(--fs-micro); font-weight: 500; white-space: nowrap; }
+.tt-tree-tag.okr { background: var(--accent-soft); color: var(--accent); }
+.tt-tree-tag.ok { background: var(--ok-soft); color: var(--ok); }
 /* 休眠会话（重启带走、点开即在原目录重开）：整行淡一档 */
 .tt-tree-row.dormant .ic, .tt-tree-row.dormant .nm { opacity: .55; }
 .tt-tree-sessions .tt-tree-row.on .nm { color: var(--text-bright); }

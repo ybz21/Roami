@@ -6,11 +6,12 @@ import { useRegisteredAgents } from '../../agent-registry'
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { App as AntApp, Spin } from 'antd'
 import { getHashParams } from '../../route-hash'
-import { projectPath, projectSwarmPath } from '../projects/okr/okr-workspace'
+import { projectOkrBuildPath, projectPath, projectSwarmPath, projectTeamBuildPath } from '../projects/okr/okr-workspace'
 import type { ProjectSwarm } from '../projects/okr/okr-directory'
+import type { SwarmV2Summary } from '../swarm/swarm-v2-api'
 import { api } from '../../api'
 import { useI18n } from '../../i18n'
-import { AgentLogo, ChevronRight, DiffIcon, FolderIcon, TargetIcon, TerminalIcon, TrashIcon } from '../../icons'
+import { AgentLogo, ChevronRight, DiffIcon, FolderIcon, PlusIcon, TargetIcon, TerminalIcon, TrashIcon } from '../../icons'
 import SwarmMark from '../swarm/SwarmMark'
 import { isManagedSwarmSession } from '../swarm/swarm-session-membership'
 import { currentNodeId, useCurrentNodeId } from '../cluster/node-url'
@@ -34,9 +35,11 @@ type Wt = FinishWorktree & { behind: number; sessions: { session: string; primar
 
 const canRemove = (w: Wt) => !!w.branch && !w.isMain && !w.directoryOnly && !w.locked && !w.prunable && !w.statusUnavailable && !w.sessions?.length
 
-export default function MobileProjectDetail({ projectId, dir, swarm, managedSwarmSessions, onOpenSession, onNewInWorktree }: {
+export default function MobileProjectDetail({ projectId, dir, swarm, hasOkr = false, v2Teams = [], managedSwarmSessions, onOpenSession, onNewInWorktree }: {
   projectId?: string
   swarm?: ProjectSwarm
+  hasOkr?: boolean
+  v2Teams?: SwarmV2Summary[]
   managedSwarmSessions?: ReadonlySet<string>
   dir: string
   onOpenSession: (name: string) => void
@@ -144,10 +147,22 @@ export default function MobileProjectDetail({ projectId, dir, swarm, managedSwar
   const rank = (w: Wt) => ((w.sessions || []).length ? 0 : busy(w) ? 1 : 2)
   const shown = [...all.filter((w) => busy(w) || w.isMain).sort((a, b) => rank(a) - rank(b)), ...(showQuiet ? quiet : [])]
   const query = getHashParams().toString()
+  const okrHref = projectId
+    ? '#/' + (hasOkr ? projectPath(projectId, true) + (query ? '?' + query : '') : projectOkrBuildPath(projectId) + (query ? '&' + query : ''))
+    : ''
+  const newTeamHref = projectId ? '#/' + projectTeamBuildPath(projectId) + (query ? '?' + query : '') : ''
   return (
     <div className="tt-mproj">
-      {projectId && <a className="tt-msess-row" href={'#/' + projectPath(projectId, true) + (query ? '?' + query : '')}><span className="ic"><TargetIcon /></span><span className="t"><b>{t('okr.title')}</b></span><ChevronRight /></a>}
+      {projectId && <a className="tt-msess-row" href={okrHref}><span className="ic"><TargetIcon /></span><span className="t"><b>{hasOkr ? t('okr.title') : t('okr.create')}</b></span><ChevronRight /></a>}
       {swarm && <a className="tt-msess-row" href={'#/' + projectSwarmPath(swarm.projectId) + (query ? '?' + query : '')}><span className="ic"><SwarmMark name={swarm.name} logo={swarm.logo} compact /></span><span className="t"><b>{swarm.name}</b></span><ChevronRight /></a>}
+      {v2Teams.map(team => (
+        <a key={team.id} className="tt-msess-row" href={'#/swarm/' + encodeURIComponent(team.id) + (query ? '?' + query : '')}>
+          <span className="ic"><SwarmMark name={team.name} compact /></span>
+          <span className="t"><b>{team.name}</b></span>
+          <ChevronRight />
+        </a>
+      ))}
+      {projectId && <a className="tt-msess-row" href={newTeamHref}><span className="ic"><PlusIcon size={16} /></span><span className="t"><b>{t('tree.menu.newTeam')}</b></span><ChevronRight /></a>}
       {wts === null && <div style={{ display: 'grid', placeItems: 'center', padding: 40 }}><Spin /></div>}
       {shown.map((w) => (
         <div key={w.path} className="tt-mproj-wt">

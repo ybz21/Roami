@@ -36,3 +36,20 @@ it('excludes historical work when the host cannot verify current members', () =>
 it('projects the linked team emblem to the project navigation', () => {
   expect(projectSwarmDirectory([overview], [team({ logo: 'broadcast' })])[0]).toMatchObject({ logo: 'broadcast' })
 })
+
+it('resolves OKR-bound Swarm v2 teams while ignoring archived or foreign v2 teams', () => {
+  const v2 = [
+    { id: 'confirmed', name: 'Growth V2', projectId: 'promo', projectDir: '/promo', paused: false, archived: false, createdMs: 1, updatedMs: 2 },
+    { id: 'paused-v2', name: 'Paused V2', projectId: 'other', projectDir: '/other', paused: true, archived: false, createdMs: 1, updatedMs: 2 },
+    { id: 'archived-v2', name: 'Archived V2', projectId: 'arch', projectDir: '/arch', paused: false, archived: true, createdMs: 1, updatedMs: 2 },
+  ]
+  expect(projectSwarmDirectory([
+    overview,
+    { projectId: 'other', swarm: 'paused-v2' } as OkrOverview,
+    { projectId: 'arch', swarm: 'archived-v2' } as OkrOverview,
+    { projectId: 'mismatch', swarm: 'confirmed' } as OkrOverview,
+  ], [], v2)).toEqual([
+    { projectId: 'promo', id: 'confirmed', name: 'Growth V2', state: 'running', pending: 0 },
+    { projectId: 'other', id: 'paused-v2', name: 'Paused V2', state: 'interrupted', pending: 0 },
+  ])
+})

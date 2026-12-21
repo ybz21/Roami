@@ -13,7 +13,7 @@
 .tt-msess-task { border: 1px solid var(--border-subtle); border-radius: var(--r-sm); background: var(--bg-container); margin-bottom: 8px; padding: 6px 0 2px; }
 .tt-msess-task .tn { padding: 2px 12px 6px; font-size: var(--fs-meta); color: var(--text-dim); font-weight: 600; }
 .tt-msess-row {
-  display: flex; align-items: center; gap: var(--sp-3); width: 100%; text-align: left;
+  display: flex; align-items: center; gap: var(--sp-3); width: 100%; text-align: left; text-decoration: none;
   padding: 10px 12px; margin-bottom: 8px; border: 1px solid var(--border-subtle); border-radius: var(--r-sm);
   background: var(--bg-container); color: inherit; font: inherit; cursor: pointer; min-height: 52px;
 }
