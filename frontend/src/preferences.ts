@@ -21,6 +21,7 @@ export interface Preferences {
   showVoiceButton: boolean
   keybindings: Partial<Record<string, string>> // 快捷键覆盖：动作 → 'Mod+Shift+KeyS' 这种串，默认表在 shell/keybindings.ts
   overviewTab: 'projects' | 'sessions' // 概览页 项目/会话 切换 tab，记住上次选择
+  sessionViewMode?: 'chat' | 'terminal' // 通用会话渲染模式记忆：所有会话共用，无需逐个开关
   p2pEnabled: boolean // P2P 直连总开关（实验性，默认关）；关闭后 下载/镜像等一律走 frp 中转
   p2pStunServers: string // 逗号分隔的 STUN 服务器；留空用服务端默认（/api/p2p/config）。仅影响本浏览器
   p2pConnectTimeoutSec: number // 打洞建链超时（秒），超时回退 frp。默认 30
@@ -122,6 +123,21 @@ const DEFAULTS: Preferences = {
  * 记的东西：手机和桌面读的是同一份偏好，但画出来的从来不是同一个布局。
  */
 const WORKSPACE_MIRROR = 'ttmux.workspace'
+const SESSION_VIEW_MODE_MIRROR = 'roami.session.viewMode'
+
+function readSessionViewModeMirror(): Preferences['sessionViewMode'] {
+  try {
+    const raw = localStorage.getItem(SESSION_VIEW_MODE_MIRROR)
+    return raw === 'chat' || raw === 'terminal' ? raw : undefined
+  } catch { return undefined }
+}
+
+function writeSessionViewModeMirror(mode: Preferences['sessionViewMode']) {
+  try {
+    if (mode === 'chat' || mode === 'terminal') localStorage.setItem(SESSION_VIEW_MODE_MIRROR, mode)
+    else localStorage.removeItem(SESSION_VIEW_MODE_MIRROR)
+  } catch {}
+}
 
 /**
  * 观感项的**本地权威**：主题与语言。
@@ -162,7 +178,7 @@ function writeWorkspaceMirror(ws: WorkspacePreference) {
   try { localStorage.setItem(WORKSPACE_MIRROR, JSON.stringify(ws)) } catch {}
 }
 
-let cache: Preferences = { ...DEFAULTS, ...readLookMirror(), workspace: { ...WORKSPACE_DEFAULTS, ...readWorkspaceMirror() } }
+let cache: Preferences = { ...DEFAULTS, ...readLookMirror(), sessionViewMode: readSessionViewModeMirror(), workspace: { ...WORKSPACE_DEFAULTS, ...readWorkspaceMirror() } }
 let listeners = new Set<() => void>()
 let loaded = false
 
@@ -206,7 +222,15 @@ export async function loadPreferences() {
     const r = await api('GET', '/preferences')
     // workspace 是嵌套对象：整体展开会让服务端存的旧结构缺字段变 undefined，单独深合一层
     // 本地存过的观感项压在服务端之上：这一条是「跟着我走」与「这台机器」的分界线
-    cache = { ...DEFAULTS, ...r?.data, ...readLookMirror(), workspace: { ...WORKSPACE_DEFAULTS, ...r?.data?.workspace } }
+    const localViewMode = readSessionViewModeMirror()
+    cache = {
+      ...DEFAULTS,
+      ...r?.data,
+      ...readLookMirror(),
+      sessionViewMode: localViewMode ?? (r?.data?.sessionViewMode === 'chat' || r?.data?.sessionViewMode === 'terminal' ? r.data.sessionViewMode : undefined),
+      workspace: { ...WORKSPACE_DEFAULTS, ...r?.data?.workspace },
+    }
+    if (cache.sessionViewMode) writeSessionViewModeMirror(cache.sessionViewMode)
     if (r?.data?.voiceHotkey && !cache.keybindings?.voice) {
       cache.keybindings = { ...cache.keybindings, voice: r.data.voiceHotkey }
       api('PUT', '/preferences', cache).catch(() => {})
@@ -251,6 +275,7 @@ export function savePreferences(partial: Partial<Preferences>): Promise<boolean>
   revision += 1
   if (partial.workspace) writeWorkspaceMirror(cache.workspace)
   if (partial.theme !== undefined || partial.locale !== undefined) writeLookMirror(cache)
+  if ('sessionViewMode' in partial) writeSessionViewModeMirror(cache.sessionViewMode)
   saveState = 'saving'
   notify()
   if (saveTimer) clearTimeout(saveTimer)

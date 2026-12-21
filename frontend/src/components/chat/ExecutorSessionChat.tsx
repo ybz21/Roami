@@ -11,6 +11,7 @@ import CodexChat from './CodexChat'
 import MCodeChat from './MCodeChat'
 import OpenCodeChat from './OpenCodeChat'
 import PiChat from './PiChat'
+import { useSessionViewMode } from './session-view-mode'
 import type { NativeMainTurn } from './types'
 import './executor-session-chat.css'
 
@@ -25,21 +26,33 @@ export default function ExecutorSessionChat({ sessionId, sessionIdentity, execut
   const mcodeIdentity = !terminalOnly && executor === 'mcode' ? inventory.value.mcodeChat?.[sessionId] : undefined
   const canRenderChat = !terminalOnly && (hasRenderedChat(executor) || !!antigravityIdentity || !!mcodeIdentity)
   const viewKey = storageKey || 'roami.executor.view:' + nodeApi('/sessions/' + encodeURIComponent(sessionId))
-  const wantsChat = () => { try { return localStorage.getItem(viewKey) !== 'terminal' } catch { return true } }
+  const [globalViewMode, setGlobalViewMode] = useSessionViewMode()
+  const wantsChat = () => {
+    if (globalViewMode !== null) return globalViewMode === 'chat'
+    try { return localStorage.getItem(viewKey) !== 'terminal' } catch { return true }
+  }
   const [chat, setChat] = useState(() => canRenderChat && wantsChat())
   const [terminalOpened, setTerminalOpened] = useState(() => terminalOnly || !chat)
   const showChat = canRenderChat && chat
   useEffect(() => {
-    if (!canRenderChat) { setChat(false); setTerminalOpened(true) }
-    else if ((antigravityIdentity || mcodeIdentity) && wantsChat()) setChat(true)
-  }, [canRenderChat, antigravityIdentity, mcodeIdentity]) // eslint-disable-line react-hooks/exhaustive-deps
+    if (!canRenderChat) { setChat(false); setTerminalOpened(true); return }
+    if (globalViewMode !== null) {
+      const next = globalViewMode === 'chat'
+      setChat(next)
+      if (!next) setTerminalOpened(true)
+      return
+    }
+    if ((antigravityIdentity || mcodeIdentity) && wantsChat()) setChat(true)
+  }, [canRenderChat, antigravityIdentity, mcodeIdentity, globalViewMode]) // eslint-disable-line react-hooks/exhaustive-deps
   const selectView = useCallback((rendered: boolean) => {
     setChat(rendered)
     if (!rendered) setTerminalOpened(true)
     const disclosure = actionsContainer?.closest('details')
     if (disclosure) disclosure.open = false
-    try { localStorage.setItem(viewKey, rendered ? 'chat' : 'terminal') } catch { /* Retain the current view without storage. */ }
-  }, [actionsContainer, viewKey])
+    const mode = rendered ? 'chat' : 'terminal'
+    setGlobalViewMode(mode)
+    try { localStorage.setItem(viewKey, mode) } catch { /* Retain the current view without storage. */ }
+  }, [actionsContainer, setGlobalViewMode, viewKey])
   const showTerminal = useCallback(() => selectView(false), [selectView])
   const actions = <div className="executor-session-actions">
       {canRenderChat && <AgentViewToggle agent={executor} chat={showChat} onToggle={() => selectView(!showChat)} />}

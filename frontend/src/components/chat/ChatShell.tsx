@@ -35,6 +35,41 @@ const outboxStore = new Map<string, { id: number; text: string }[]>()
 type ReadingPosition = { height: number; top: number; firstId: string }
 type ReadingState = { position: ReadingPosition; limit: number; atBottom: boolean; seen: number }
 const firstPosition: ReadingPosition = { height: 0, top: 0, firstId: '' }
+const READING_STORAGE_PREFIX = 'roami.chat.reading:'
+
+function readingStorageKey(node: string | null, name: string, agent?: string): string {
+  return READING_STORAGE_PREFIX + JSON.stringify([node || 'local', name, agent || ''])
+}
+
+function readPersistedReading(key: string): ReadingState | undefined {
+  try {
+    const raw = sessionStorage.getItem(key)
+    if (!raw) return undefined
+    const parsed = JSON.parse(raw) as Partial<ReadingState> | null
+    if (!parsed || typeof parsed !== 'object' || !parsed.position) return undefined
+    const top = Number(parsed.position.top)
+    const height = Number(parsed.position.height)
+    const limit = Number(parsed.limit)
+    const seen = Number(parsed.seen)
+    if (!Number.isFinite(top) || !Number.isFinite(height)) return undefined
+    return {
+      position: { top: Math.max(0, top), height: Math.max(0, height), firstId: typeof parsed.position.firstId === 'string' ? parsed.position.firstId : '' },
+      limit: Number.isFinite(limit) && limit >= 200 ? limit : 200,
+      atBottom: parsed.atBottom !== false || top <= 0,
+      seen: Number.isFinite(seen) && seen >= 0 ? seen : 0,
+    }
+  } catch {
+    return undefined
+  }
+}
+
+function writePersistedReading(key: string, state: ReadingState): void {
+  try {
+    sessionStorage.setItem(key, JSON.stringify(state))
+  } catch {
+    // Best-effort reading position cache.
+  }
+}
 
 export function ChatShell({ name, sessionIdentity, accent, placeholder, messages, results, renderMessage, pending, busy, liveOutput = true, mainTurnId, error, onOpenFile, tasks, status, onOpenGit, hasEarlier, onLoadEarlier, onTranscriptRefresh, agent, emptyHint, active, onSend, onCommand, onStop, stopDisabled, blockedReason, readOnly = false, draftKey: customDraftKey, uploadDirectory, sendLabel, composerDisabled = false, composerLeading, composerSettings, notices, afterTranscript, showPromptPanel = true, showOutbox = true }: {
   /** 这条 composer 发给谁：左端那枚亮着的 agent pill（22 设计 §3.3） */
@@ -89,10 +124,14 @@ export function ChatShell({ name, sessionIdentity, accent, placeholder, messages
   const live = active !== false
   const modelTitle = useGatewaySessionModelTitle(status?.model, live)
   const store = useWorkspaceStateStore(), node = currentNodeId()
-  const page = onSend ? location.hash.split('?')[0] : 'terminal'
-  const readingScope = useMemo(() => store.node(node).child('page', page, 'conversation', name, sessionIdentity || '', agent || ''),
-    [store, node, page, name, sessionIdentity, agent])
-  const saved = useMemo(() => readingScope.get<ReadingState>('scroll'), [readingScope])
+  const readingScope = useMemo(() => store.node(node).child('conversation', name, sessionIdentity || '', agent || ''),
+    [store, node, name, sessionIdentity, agent])
+  const readingKey = useMemo(() => readingStorageKey(node, name, agent), [node, name, agent])
+  const saved = useMemo(() => {
+    const mem = readingScope.get<ReadingState>('scroll')
+    if (mem) return mem
+    return readPersistedReading(readingKey)
+  }, [readingScope, readingKey])
   const draftKey = customDraftKey || sessionDraftKey(name)
   const [input, editInput] = useAgentDraft(draftKey)
   const inputRef = useRef(input); inputRef.current = input
@@ -114,8 +153,10 @@ export function ChatShell({ name, sessionIdentity, accent, placeholder, messages
   const boxRef = useRef<HTMLDivElement>(null)
   const transcriptRef = useRef<HTMLDivElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
-  const atBottom = useRef(saved?.atBottom ?? true)
+  const atBottom = useRef(saved ? (saved.atBottom || saved.position.top <= 0) : true)
   const anchor = useRef(saved?.position || firstPosition)
+  const pendingRestoreTop = useRef<number | null>(saved && !saved.atBottom && saved.position.top > 0 ? saved.position.top : null)
+  const programmaticScroll = useRef<{ top: number; height: number } | null>(null)
   const { message } = AntApp.useApp()
   const { t } = useI18n()
   // 手机窄屏：输入区换成「文本框独占一行 + 按钮行」竖排，避免挤成一坨
@@ -226,17 +267,33 @@ export function ChatShell({ name, sessionIdentity, accent, placeholder, messages
   // 必须是 useLayoutEffect：它在 paint 之前跑完，补位是「本来就没动过」；
   // 放在 useEffect 里补，用户会先看见跳一下再跳回来。
   const wasLive = useRef(false)
-  const saveReading = () => readingScope.set('scroll', {
-    position: anchor.current, limit, atBottom: atBottom.current, seen: seenCount.current,
-  }, 'cache')
+  const saveReading = () => {
+    const next: ReadingState = {
+      position: anchor.current, limit, atBottom: atBottom.current, seen: seenCount.current,
+    }
+    readingScope.set('scroll', next, 'cache')
+    writePersistedReading(readingKey, next)
+  }
+  const applyScrollTop = (el: HTMLDivElement, top: number) => {
+    el.scrollTop = top
+    programmaticScroll.current = el.scrollHeight > 0 ? { top: el.scrollTop, height: el.scrollHeight } : null
+  }
   useLayoutEffect(() => {
     const box = boxRef.current
     const transcript = transcriptRef.current
     if (!live || !box || !transcript || typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(() => {
-      if (!atBottom.current) return
-      box.scrollTop = box.scrollHeight
-      anchor.current = { ...anchor.current, height: box.scrollHeight, top: box.scrollTop }
+      if (box.clientHeight === 0) return
+      if (atBottom.current) {
+        applyScrollTop(box, box.scrollHeight)
+        anchor.current = { ...anchor.current, height: box.scrollHeight, top: box.scrollTop }
+      } else if (pendingRestoreTop.current !== null) {
+        applyScrollTop(box, pendingRestoreTop.current)
+        if (box.scrollHeight >= pendingRestoreTop.current + box.clientHeight) {
+          anchor.current = { ...anchor.current, height: box.scrollHeight, top: box.scrollTop }
+          pendingRestoreTop.current = null
+        }
+      }
     })
     observer.observe(transcript)
     observer.observe(box)
@@ -281,12 +338,19 @@ export function ChatShell({ name, sessionIdentity, accent, placeholder, messages
 
   const onScroll = () => {
     const el = boxRef.current
-    // Removing hidden messages also fires a scroll event as the browser clamps scrollTop.
+    // Removing hidden messages or zero-height hidden tabs also fires a scroll event as the browser clamps scrollTop.
     if (!el || !live || !wasLive.current) return
+    if (el.clientHeight === 0 && el.scrollHeight === 0) return
+    if (programmaticScroll.current !== null) {
+      const expected = programmaticScroll.current
+      programmaticScroll.current = null
+      if (expected.height === el.scrollHeight && Math.abs(el.scrollTop - expected.top) <= 1) return
+    }
+    pendingRestoreTop.current = null
     // 锚点跟着手走：补位要用「此刻」的位置和高度。只靠上面那个布局效应记录的话，
     // 纯上滚（没有新消息、不触发重渲染）这段时间里锚点停在很久以前的底部位置，
     // 插进来的更早一页就会按错误的高度差补位，一下弹走。
-    const scrolledUp = el.scrollTop < anchor.current.top - 1
+    const scrolledUp = anchor.current.height > 0 && el.scrollTop < anchor.current.top - 1
     // Resizing the composer or transcript can move the bottom without a user scroll.
     atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80 || (atBottom.current && !scrolledUp)
     anchor.current = { height: el.scrollHeight, top: el.scrollTop, firstId: visible[0]?.id || '' }
@@ -297,9 +361,9 @@ export function ChatShell({ name, sessionIdentity, accent, placeholder, messages
   }
 
   const jump = () => {
-    atBottom.current = true; setShowJump(false)
+    atBottom.current = true; pendingRestoreTop.current = null; setShowJump(false)
     seenCount.current = messages.length; setUnread(0)
-    if (boxRef.current) boxRef.current.scrollTop = boxRef.current.scrollHeight
+    if (boxRef.current) applyScrollTop(boxRef.current, boxRef.current.scrollHeight)
     saveReading()
   }
 
@@ -319,26 +383,44 @@ export function ChatShell({ name, sessionIdentity, accent, placeholder, messages
   useLayoutEffect(() => {
     const el = boxRef.current
     if (!live) { wasLive.current = false; return }
-    // agy 是实时输出视图：重新进入/切回看最新（贴底），而非恢复可能停在顶部的旧阅读位置。
-    // 会话内上滚（wasLive 已真）仍保留位置；仅重激活这一刻重置。
-    if (!wasLive.current && agent === 'antigravity') atBottom.current = true
+    // agy 停在顶部（top <= 0）再切回时看最新（贴底）；用户刻意停在中间位置则保留上次浏览处。
+    if (!wasLive.current && agent === 'antigravity' && anchor.current.top <= 0) atBottom.current = true
     if (!el || !visible.length) return
     const firstId = visible[0]?.id || ''
+    let rafId: number | null = null
     if (atBottom.current) {
-      el.scrollTop = el.scrollHeight
+      applyScrollTop(el, el.scrollHeight)
       seenCount.current = messages.length
       setUnread(0)
+      setShowJump(false)
+      if (!wasLive.current && typeof requestAnimationFrame === 'function') {
+        rafId = requestAnimationFrame(() => {
+          if (boxRef.current && atBottom.current) {
+            applyScrollTop(boxRef.current, boxRef.current.scrollHeight)
+            anchor.current = { ...anchor.current, height: boxRef.current.scrollHeight, top: boxRef.current.scrollTop }
+          }
+        })
+      }
     } else {
       if (anchor.current.firstId && firstId !== anchor.current.firstId) {
-        el.scrollTop = anchor.current.top + (el.scrollHeight - anchor.current.height)
+        applyScrollTop(el, anchor.current.top + (el.scrollHeight - anchor.current.height))
+        pendingRestoreTop.current = null
       } else if (!wasLive.current) {
-        el.scrollTop = anchor.current.top
+        const targetTop = pendingRestoreTop.current ?? anchor.current.top
+        applyScrollTop(el, targetTop)
+        if (el.clientHeight > 0 && el.scrollHeight >= targetTop + el.clientHeight) {
+          pendingRestoreTop.current = null
+        } else {
+          pendingRestoreTop.current = targetTop
+        }
       }
+      setShowJump(true)
       setUnread(Math.max(0, messages.length - seenCount.current))
     }
     wasLive.current = true
     anchor.current = { height: el.scrollHeight, top: el.scrollTop, firstId }
     saveReading()
+    return () => { if (rafId !== null) cancelAnimationFrame(rafId) }
   }, [messages, outbox.length, pending, visible, live, readingScope])
   const setOutbox = (fn: (q: { id: number; text: string }[]) => { id: number; text: string }[]) => {
     setOutboxState((q) => {

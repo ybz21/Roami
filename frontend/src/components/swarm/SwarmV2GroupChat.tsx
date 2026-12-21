@@ -2,6 +2,7 @@ import {
   Fragment,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -176,7 +177,13 @@ export default function SwarmV2GroupChat({
   const nodeId = useCurrentNodeId()
   const sectionRef = useRef<HTMLDivElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
+  const streamInnerRef = useRef<HTMLDivElement>(null)
   const mountedRef = useRef(true)
+  const scrollStorageKey = `roami.swarm.v2.scroll:${nodeId || 'local'}:${swarmId}:${filter}`
+  const atBottomRef = useRef(true)
+  const pendingRestoreTopRef = useRef<number | null>(null)
+  const initializedScrollKeyRef = useRef('')
+  const programmaticScrollTopRef = useRef<number | null>(null)
   const copiedTimerRef = useRef<number | null>(null)
   const flashTimerRef = useRef<number | null>(null)
   const jumpRafRef = useRef<number | null>(null)
@@ -217,6 +224,8 @@ export default function SwarmV2GroupChat({
     if (!mountedRef.current || !messageId) return
     const el = sectionRef.current?.querySelector<HTMLElement>(`[data-msg-id="${messageId}"]`)
     if (el) {
+      atBottomRef.current = false
+      pendingRestoreTopRef.current = null
       el.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
       setFlashMessageId(messageId)
       if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current)
@@ -337,6 +346,96 @@ export default function SwarmV2GroupChat({
 
   const activeMemberFilter = memberFilterId ? memberById.get(memberFilterId) || null : null
 
+  const saveGroupScroll = useCallback((top: number, atBottom: boolean) => {
+    try {
+      sessionStorage.setItem(scrollStorageKey, JSON.stringify({ top: Math.max(0, top), atBottom }))
+    } catch {
+      // Best-effort reading position cache.
+    }
+  }, [scrollStorageKey])
+
+  const applyGroupScrollTop = useCallback((el: HTMLDivElement, top: number) => {
+    el.scrollTop = top
+    programmaticScrollTopRef.current = el.scrollTop
+  }, [])
+
+  const handleGroupScroll = useCallback(() => {
+    const el = scrollRef.current
+    if (!el || (el.clientHeight === 0 && el.scrollHeight === 0)) return
+    if (programmaticScrollTopRef.current !== null) {
+      const expected = programmaticScrollTopRef.current
+      programmaticScrollTopRef.current = null
+      if (Math.abs(el.scrollTop - expected) <= 1) return
+    }
+    pendingRestoreTopRef.current = null
+    atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+    saveGroupScroll(el.scrollTop, atBottomRef.current)
+  }, [saveGroupScroll])
+
+  // 打开群聊或切换过滤时：若有上次离底浏览位置则恢复，否则自动滚到最底部，并在新消息到达时保持贴底。
+  useLayoutEffect(() => {
+    const el = scrollRef.current
+    if (!el) return
+    const keyChanged = initializedScrollKeyRef.current !== scrollStorageKey
+    if (keyChanged) {
+      initializedScrollKeyRef.current = scrollStorageKey
+      let restoredAtBottom = true
+      let restoredTop: number | null = null
+      try {
+        const raw = sessionStorage.getItem(scrollStorageKey)
+        if (raw) {
+          const parsed = JSON.parse(raw) as { top?: number; atBottom?: boolean }
+          if (parsed && parsed.atBottom === false && typeof parsed.top === 'number' && parsed.top > 0) {
+            restoredAtBottom = false
+            restoredTop = parsed.top
+          }
+        }
+      } catch { /* fallback to bottom */ }
+      atBottomRef.current = restoredAtBottom
+      pendingRestoreTopRef.current = restoredTop
+    }
+    if (filteredMessages.length === 0 && unmatchedArtifacts.length === 0) return
+    if (jumpToMessage?.id) return
+    if (atBottomRef.current) {
+      applyGroupScrollTop(el, el.scrollHeight)
+      if (typeof requestAnimationFrame === 'function') {
+        const rafId = requestAnimationFrame(() => {
+          if (scrollRef.current && atBottomRef.current) {
+            applyGroupScrollTop(scrollRef.current, scrollRef.current.scrollHeight)
+          }
+        })
+        return () => cancelAnimationFrame(rafId)
+      }
+    } else if (pendingRestoreTopRef.current !== null) {
+      const targetTop = pendingRestoreTopRef.current
+      applyGroupScrollTop(el, targetTop)
+      if (el.clientHeight > 0 && el.scrollHeight >= targetTop + el.clientHeight) {
+        pendingRestoreTopRef.current = null
+      }
+    }
+  }, [scrollStorageKey, filteredMessages.length, unmatchedArtifacts.length, jumpToMessage?.id, applyGroupScrollTop])
+
+  useLayoutEffect(() => {
+    const box = scrollRef.current
+    const inner = streamInnerRef.current
+    if (!box || !inner || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => {
+      if (box.clientHeight === 0) return
+      if (atBottomRef.current) {
+        applyGroupScrollTop(box, box.scrollHeight)
+      } else if (pendingRestoreTopRef.current !== null) {
+        const targetTop = pendingRestoreTopRef.current
+        applyGroupScrollTop(box, targetTop)
+        if (box.scrollHeight >= targetTop + box.clientHeight) {
+          pendingRestoreTopRef.current = null
+        }
+      }
+    })
+    observer.observe(inner)
+    observer.observe(box)
+    return () => observer.disconnect()
+  }, [applyGroupScrollTop])
+
   const handleLoadEarlier = async () => {
     if (earlierBusy) return
     setEarlierBusy(true)
@@ -368,6 +467,8 @@ export default function SwarmV2GroupChat({
     setError('')
     try {
       await onSendMessage({ body })
+      atBottomRef.current = true
+      pendingRestoreTopRef.current = null
       onDraftChange('')
       onReplyTargetChange(null)
       onAttachmentsChange([])
@@ -550,8 +651,8 @@ export default function SwarmV2GroupChat({
         </div>
       )}
 
-      <div ref={scrollRef} className="swarm-v2-chat-scroll">
-        <div className="swarm-v2-stream-inner">
+      <div ref={scrollRef} className="swarm-v2-chat-scroll" onScroll={handleGroupScroll}>
+        <div ref={streamInnerRef} className="swarm-v2-stream-inner">
           {filter === 'dm' && (
             <div className="swarm-v2-day-divider">{t('swarm.v2.chat.dmAuditDivider')}</div>
           )}

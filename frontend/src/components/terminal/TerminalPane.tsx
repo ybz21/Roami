@@ -59,6 +59,7 @@ import { Button, Dropdown, Input, Modal, Spin, Tooltip, App as AntApp } from 'an
 import { AgentLogo, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CopyIcon, PlusIcon, RoamiLogo, StopIcon, TabsIcon, TerminalIcon, PanelRightIcon } from '../../icons'
 import { useRegisteredAgents } from '../../agent-registry'
 import { agentName, type AgentKind } from '../../agent-kind'
+import { useSessionViewMode } from '../chat/session-view-mode'
 import { useViewState, useWorkspaceStateStore } from '../../view-state'
 import { readPersisted, writePersisted } from '../../workspace-state'
 
@@ -348,6 +349,7 @@ export default function TerminalPane(props: {
   const reconnectFailure = !!visibleSession && codexReconnectFailed(recoveryScreenSnapshot.raw)
   const workspaceState = useWorkspaceStateStore()
   const viewScope = useMemo(() => workspaceState.node(node).child('page', 'terminal'), [workspaceState, node])
+  const [globalViewMode, setGlobalViewMode] = useSessionViewMode()
   const [sessionViews, setSessionViews] = useViewState<Partial<Record<string, SessionView>>>('session-views', {}, { scope: viewScope })
   const savedViews = useMemo(() => Object.fromEntries(terms.map(name => [name, readPersisted(sessionViewKey(node, name))])), [node, terms])
   const canShowAntigravity = (name: string) => agentKinds[name] === 'antigravity' && !!antigravityChat?.[name] && !preparingSession(name)
@@ -360,11 +362,22 @@ export default function TerminalPane(props: {
   }
   const chatAgentsFor = (name: string) => nativeIdOf(name) || preparingSession(name)
     ? [] : CHAT_AGENTS.filter(agent => canShowChat(name, agent))
+  const pickRenderedAgent = (name: string, agents: ChatAgent[], preferred?: string) => {
+    if (preferred && CHAT_AGENTS.some(agent => agent === preferred)) {
+      const matched = agents.find(agent => agent === preferred)
+      if (matched) return matched
+    }
+    return agents.find(agent => agent === agentKinds[name]) ?? agents[0]
+  }
   const selectedChat = (name: string, agents: ChatAgent[]) => {
+    if (!agents.length) return undefined
+    // 通用渲染模式记忆优先：任一会话切换渲染/终端后，所有会话自动遵循同一偏好，不再逐个开关。
+    if (globalViewMode === 'terminal') return undefined
+    if (globalViewMode === 'chat') return pickRenderedAgent(name, agents, sessionViews[name] ?? savedViews[name])
     const view = sessionViews[name] ?? savedViews[name]
     if (view === 'terminal') return undefined
     if (CHAT_AGENTS.some(agent => agent === view)) return agents.find(agent => agent === view)
-    return isPhone ? agents.find(agent => agent === agentKinds[name]) ?? agents[0] : undefined
+    return isPhone ? pickRenderedAgent(name, agents) : undefined
   }
   const activeChatAgents = active ? chatAgentsFor(active) : []
   const activeChat = active ? selectedChat(active, activeChatAgents) : undefined
@@ -374,6 +387,7 @@ export default function TerminalPane(props: {
     chat: activeChat === agent,
     toggle: () => {
       const view = activeChat === agent ? 'terminal' : agent
+      setGlobalViewMode(view === 'terminal' ? 'terminal' : 'chat')
       writePersisted(sessionViewKey(node, active), view)
       setSessionViews(views => ({ ...views, [active]: view }))
     },
