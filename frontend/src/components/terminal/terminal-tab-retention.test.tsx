@@ -149,12 +149,12 @@ describe('TerminalPane tab preloading and banner isolation', () => {
 
     await waitFor(() => {
       expect(getByTestId('term-tab-a-p-a')).toBeTruthy()
+      expect(mocks.termMounts).toEqual([{ name: 'tab-a', paneId: 'p-a' }])
     })
 
     // Unvisited background tabs are not mounted or layout-prefetched upfront.
     expect(queryByTestId('term-tab-b-p-b')).toBeNull()
     expect(queryByTestId('term-tab-c-p-c')).toBeNull()
-    expect(mocks.termMounts).toEqual([{ name: 'tab-a', paneId: 'p-a' }])
     expect(mocks.api).not.toHaveBeenCalledWith('GET', '/sessions/tab-b/windows')
 
     // Switching to tab-b mounts tab-b while retaining tab-a in the LRU working set.

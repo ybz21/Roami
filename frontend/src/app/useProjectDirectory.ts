@@ -268,9 +268,10 @@ export function useProjectDirectory(hasSider: boolean, gitDir: string, sessions:
         const placement = syncPlacement(projects, annotations.current)
         void loadGit()
         setTreeSrc((cur) => (sameJson(cur.projects, projects) ? cur : { ...cur, projects }))
-        // Worktree scans are expensive: serialize them, keep the slower cadence, and commit once
-        // so refreshes do not thrash the sidebar through N per-project re-renders.
-        if (hasSider && Date.now() - wtAt > 60000) {
+        // Worktree scans are expensive: serialize them, keep the slower 5m cadence (with
+        // immediate rescan on session/worktree mutations), and commit once so refreshes do not
+        // thrash the sidebar through N per-project re-renders.
+        if (hasSider && Date.now() - wtAt > 300_000) {
           wtAt = Date.now()
           const worktrees: Record<string, any[]> = {}
           for (const p of projects.filter((x: any) => x.git)) {
@@ -291,7 +292,7 @@ export function useProjectDirectory(hasSider: boolean, gitDir: string, sessions:
     void loadCatalog(false)
     void load()
     const reloadProfile = () => { void load() }
-    const reloadOnSessionChange = () => { if (!stop && !document.hidden) void loadAnnotations(true) }
+    const reloadOnSessionChange = () => { if (!stop && !document.hidden) { wtAt = 0; void loadAnnotations(true) } }
     window.addEventListener(SWARM_PROFILE_CHANGED, reloadProfile)
     window.addEventListener('roami:sessions-changed', reloadOnSessionChange)
     const poll = pollWhileVisible(async () => { await load() }, 30_000, () => true, { immediate: false })

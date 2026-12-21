@@ -76,14 +76,27 @@ export default function MobileProjectDetail({ projectId, dir, swarm, hasOkr = fa
     const loadWt = async (signal: AbortSignal) => {
       try {
         const { data } = await api('GET', `/git/worktrees?dir=${encodeURIComponent(dir)}`, undefined, { signal })
-        if (!signal.aborted) setLoaded({ dir, node, worktrees: data ?? [] })
+        const nextWorktrees = data ?? []
+        if (!signal.aborted) {
+          setLoaded(current => {
+            if (current?.dir === dir && current.node === node && JSON.stringify(current.worktrees) === JSON.stringify(nextWorktrees)) {
+              return current
+            }
+            return { dir, node, worktrees: nextWorktrees }
+          })
+        }
       } catch (error) {
         if (!signal.aborted) setLoaded(current => current?.dir === dir && current.node === node ? current : { dir, node, worktrees: [] })
         throw error
       }
     }
-    const poll = pollWhileVisible(loadWt, 5000)
-    return () => poll.stop()
+    const poll = pollWhileVisible(loadWt, 30_000)
+    const onChanged = () => { void poll.refresh() }
+    window.addEventListener('roami:sessions-changed', onChanged)
+    return () => {
+      poll.stop()
+      window.removeEventListener('roami:sessions-changed', onChanged)
+    }
   }, [dir, node, revision])
 
   const removeWorktree = (w: Wt) => {

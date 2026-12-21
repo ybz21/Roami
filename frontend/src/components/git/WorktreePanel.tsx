@@ -125,7 +125,15 @@ function WorktreePanelContents({ open, onClose, openTerm, initialDir, node, embe
       const r = await api('GET', url, undefined, { signal })
       if (!Array.isArray(r?.data)) throw new Error('Missing worktree inventory')
       const rows = r.data
-      if (!signal.aborted) setSnapshot({ dir: requestDir, groups: requestDir ? [{ repo: requestDir, worktrees: rows }] : rows })
+      const nextGroups = requestDir ? [{ repo: requestDir, worktrees: rows }] : rows
+      if (!signal.aborted) {
+        setSnapshot(current => {
+          if (current?.dir === requestDir && !current.stale && JSON.stringify(current.groups) === JSON.stringify(nextGroups)) {
+            return current
+          }
+          return { dir: requestDir, groups: nextGroups }
+        })
+      }
     } catch (error) {
       if (!signal.aborted) setSnapshot(current => ({
         dir: requestDir, groups: current?.dir === requestDir ? current.groups : [], stale: true,
@@ -140,7 +148,13 @@ function WorktreePanelContents({ open, onClose, openTerm, initialDir, node, embe
   }, [repoDir])
   usePageEffect(() => {
     if (requestDir !== repoDir) return
-    return pollWhileVisible(load, 5000).stop
+    const poll = pollWhileVisible(load, 30_000)
+    const onChanged = () => { void poll.refresh() }
+    window.addEventListener('roami:sessions-changed', onChanged)
+    return () => {
+      poll.stop()
+      window.removeEventListener('roami:sessions-changed', onChanged)
+    }
   }, [repoDir, requestDir, load, revision])
 
   const withBusy = async (path: string, fn: () => Promise<void>) => {
