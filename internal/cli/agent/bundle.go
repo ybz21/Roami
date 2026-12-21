@@ -242,6 +242,11 @@ func setupBundledAgent(dir, venv string) error {
 		return fmt.Errorf("AGENT_ENVIRONMENT_SETUP_FAILED: %w", err)
 	}
 	python := bundledPythonPath(dir)
+	if _, err := os.Stat(python); err != nil {
+		if sysPy, lookErr := exec.LookPath("python3"); lookErr == nil {
+			python = sysPy
+		}
+	}
 	envPython := venvPythonPath(venv)
 	commands := [][]string{
 		{python, "-I", "-m", "venv", venv},

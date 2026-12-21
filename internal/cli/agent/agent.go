@@ -15,6 +15,8 @@ import (
 	agentruntime "github.com/ybz21/Roami/internal/agent/runtime"
 	"github.com/ybz21/Roami/internal/cli/agent/daemon"
 	clihelp "github.com/ybz21/Roami/internal/cli/help"
+	"github.com/ybz21/Roami/internal/cli/instance"
+	"github.com/ybz21/Roami/internal/embedded"
 	"github.com/ybz21/Roami/internal/modelgateway"
 	"github.com/ybz21/Roami/internal/storage"
 )
@@ -306,6 +308,11 @@ func agentRuntimeDir(explicit string) (string, error) {
 			return filepath.Abs(dir)
 		}
 	}
+	if embeddedDir := embedded.EnsureAgentRuntime(instance.DataDir()); embeddedDir != "" {
+		if _, e := os.Stat(filepath.Join(embeddedDir, "pyproject.toml")); e == nil {
+			return filepath.Abs(embeddedDir)
+		}
+	}
 	return "", fmt.Errorf("AGENT_RUNTIME_NOT_INSTALLED: pass --runtime-dir or set ROAMI_AGENT_RUNTIME")
 }
 
@@ -350,12 +357,23 @@ func (build Build) initialize(dir string) error {
 
 func (build Build) pythonCommand(dir string, p agentruntime.Paths, initialize bool) (*exec.Cmd, error) {
 	python := os.Getenv("ROAMI_AGENT_PYTHON")
+	var venvDir string
 	if python == "" {
-		venvDir, err := resolveVenvDir(dir, "")
+		var err error
+		venvDir, err = resolveVenvDir(dir, "")
 		if err != nil {
 			return nil, err
 		}
 		python = venvPythonPath(venvDir)
+	}
+	if _, err := exec.LookPath(python); err != nil {
+		if venvDir != "" {
+			if _, reqErr := os.Stat(filepath.Join(dir, "requirements.txt")); reqErr == nil {
+				if setupErr := setupBundledAgent(dir, venvDir); setupErr != nil {
+					return nil, setupErr
+				}
+			}
+		}
 	}
 	if _, err := exec.LookPath(python); err != nil {
 		return nil, fmt.Errorf("AGENT_DEPENDENCIES_MISSING: run roami agent setup --runtime-dir %q", dir)
