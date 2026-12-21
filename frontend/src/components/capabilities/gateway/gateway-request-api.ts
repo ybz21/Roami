@@ -25,6 +25,9 @@ export type RequestAttempt = {
 }
 export type RequestSnapshot = RequestTotals & { latest?: GatewayRequest; latestSwitch?: GatewayRequest }
 export type RequestWindow = { from: number; to: number; end: number }
+export type RequestAuditPreset = {
+  hours?: number; route?: string; caller?: string; outcome?: string; reason?: RequestFailureReason; window?: RequestWindow | null
+}
 export type RequestLatency = { samples: number; p50: number; p95: number; p99: number }
 export type RequestGroup = {
   id: string; totals: RequestTotals

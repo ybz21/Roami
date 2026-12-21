@@ -19,6 +19,23 @@ export function gatewayLoopback(endpoint: string) {
 }
 const shellLiteral = (value: string) => "'" + value.replace(/'/g, "'\\''") + "'"
 export function gatewayCallExample(endpoint: string, model: string, language: string, protocol: GatewayProtocol = 'openai') {
+  if (language === 'claude-code') {
+    const base = endpoint.replace(/\/v1\/?$/, '')
+    return [
+      `export ANTHROPIC_BASE_URL=${shellLiteral(base)}`,
+      'export ANTHROPIC_AUTH_TOKEN="$ROAMI_GATEWAY_KEY"',
+      `export ANTHROPIC_MODEL=${shellLiteral(model)}`,
+      'claude',
+    ].join('\n')
+  }
+  if (language === 'codex') {
+    const base = endpoint.endsWith('/v1') ? endpoint : endpoint.replace(/\/+$/, '') + '/v1'
+    return [
+      `export OPENAI_BASE_URL=${shellLiteral(base)}`,
+      'export OPENAI_API_KEY="$ROAMI_GATEWAY_KEY"',
+      `codex --model ${shellLiteral(model)}`,
+    ].join('\n')
+  }
   if (protocol === 'anthropic') {
     if (language === 'python') return `from anthropic import Anthropic\nimport os\n\nclient = Anthropic(\n    base_url=${JSON.stringify(endpoint)},\n    api_key=os.environ["ROAMI_GATEWAY_KEY"],\n)\nresponse = client.messages.create(\n    model=${JSON.stringify(model)},\n    max_tokens=256,\n    messages=[{"role": "user", "content": "Hello"}],\n)`
     const payload = JSON.stringify({ model, max_tokens: 256, messages: [{ role: 'user', content: 'Hello' }] }, null, 2)

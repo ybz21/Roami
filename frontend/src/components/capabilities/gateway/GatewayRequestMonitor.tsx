@@ -8,6 +8,7 @@ import {
   requestFailureReasons,
   successfulRequests,
   useGatewayRequestSummary,
+  type RequestAuditPreset,
   type RequestFailureReason,
   type RequestSample,
   type RequestWindow,
@@ -34,7 +35,7 @@ export default function GatewayRequestMonitor({
 }: {
   active: boolean
   catalog: ModelCatalog | null
-  onAudit?: () => void
+  onAudit?: (preset?: RequestAuditPreset) => void
   onSelectSource?: (sourceId: string) => void
 }) {
   const { t, locale } = useI18n()
@@ -131,7 +132,7 @@ export default function GatewayRequestMonitor({
         ))}
       </div>
       <Button aria-expanded={filtersOpen} aria-controls={filterId} onClick={() => setFiltersOpen(open => !open)}>{t('modelUsage.filters')}</Button>
-      {onAudit && <Button className="tt-request-open-audit" onClick={onAudit}>{t('gatewayTrace.openAudit')}</Button>}
+      {onAudit && <Button className="tt-request-open-audit" onClick={() => onAudit({ hours, route, caller, outcome, reason, window })}>{t('gatewayTrace.openAudit')}</Button>}
     </div>
     <div className="tt-request-toolbar" id={filterId} hidden={!filtersOpen}>
       {select(t('monitor.model'), route, [{ value: '', label: t('monitor.allModels') }, ...[...names].map(([value, label]) => ({ value, label }))], setRoute)}

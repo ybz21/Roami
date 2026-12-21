@@ -10,12 +10,13 @@ import type { ModelCatalog } from './model-hub-api'
 import { useModelMonitor, type MonitorEvent, type MonitorTotals } from './model-monitor-api'
 import './model-monitoring.css'
 import GatewayRequestMonitor from '../gateway/GatewayRequestMonitor'
+import type { RequestAuditPreset } from '../gateway/gateway-request-api'
 import { TabBar } from './model-controls'
 import '../gateway/gateway-request.css'
 const metrics = ['success', 'firstTokenP95', 'outputP50', 'quality'] as const
 type Metric = typeof metrics[number]
 export default function ModelMonitoringWorkspace({ active, catalog, onAudit }: {
-  active: boolean; catalog: ModelCatalog | null; onAudit?: () => void
+  active: boolean; catalog: ModelCatalog | null; onAudit?: (preset?: RequestAuditPreset) => void
 }) {
   const { t, locale } = useI18n(), { phone } = useLayout()
   const [view, setView] = useState('requests'), sourceView = view === 'sources'
