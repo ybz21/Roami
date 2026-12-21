@@ -20,6 +20,7 @@ import (
 	agentruntime "github.com/ybz21/Roami/internal/agent/runtime"
 	"github.com/ybz21/Roami/internal/api"
 	swarmapi "github.com/ybz21/Roami/internal/api/swarm"
+	"github.com/ybz21/Roami/internal/modelgateway"
 	"github.com/ybz21/Roami/internal/modelgateway/httpapi"
 	"github.com/ybz21/Roami/internal/storage"
 	"github.com/ybz21/Roami/internal/swarm"
@@ -71,7 +72,11 @@ func startSwarmV2(ctx context.Context, cfg Config, h *api.API) (*swarmV2Runtime,
 	var gateway swarm.GatewaySyncer
 	if h != nil && h.AgentProviders != nil {
 		gateway = swarm.NewProviderGatewaySyncer(h.AgentProviders).
-			WithPublishedModelResolver(buildGatewayPublishedModelResolver(paths.Home, paths.Data))
+			WithPublishedModelResolver(buildGatewayPublishedModelResolver(paths.Home, paths.Data)).
+			WithPreLaunchHook(func(hookCtx context.Context, executor, _ string) error {
+				modelgateway.TriggerPreLaunchInject(hookCtx, paths.Home, paths.Data, executor)
+				return nil
+			})
 	}
 	driver := swarm.NewTerminalDriver(swarm.TerminalDriverConfig{
 		Backend:   cfg.NativeSessionBackend,

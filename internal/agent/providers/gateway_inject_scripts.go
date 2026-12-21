@@ -107,6 +107,7 @@ models_url = os.environ["ROAMI_GATEWAY_MODELS_URL"]
 api_key = os.environ["ROAMI_GATEWAY_API_KEY"]
 default_model = os.environ.get("ROAMI_GATEWAY_DEFAULT_MODEL") or "roami-default"
 effort = os.environ.get("ROAMI_GATEWAY_REASONING_EFFORT", "").strip()
+sync_mode = os.environ.get("ROAMI_GATEWAY_SYNC_MODE") or "full"
 
 raw = cfg_path.read_text(encoding="utf-8") if cfg_path.exists() else ""
 lines = raw.splitlines()
@@ -197,11 +198,17 @@ def upsert_key(block, key, rendered):
         out.append(f"{key} = {rendered}")
     return out
 
-top = upsert_key(top, "model_provider", toml_str(provider_id))
-top = upsert_key(top, "model", toml_str(default_model))
-top = upsert_key(top, "model_catalog_json", None)
-if effort:
-    top = upsert_key(top, "model_reasoning_effort", toml_str(effort))
+def section_targets_gateway(body, norm_base):
+    pat = re.compile(r"""^\s*(?:base_url|"base_url"|'base_url')\s*=\s*(.+)$""")
+    for ln in body:
+        m = pat.match(ln)
+        if m:
+            raw_val = re.sub(r"\s+#.*$", "", m.group(1)).strip()
+            if len(raw_val) >= 2 and raw_val[0] == raw_val[-1] and raw_val[0] in ('"', "'"):
+                raw_val = raw_val[1:-1]
+            if raw_val.rstrip("/") == norm_base:
+                return True
+    return False
 
 target_path = ["model_providers", provider_id]
 section_header = f"[model_providers.{toml_key(provider_id)}]"
@@ -213,17 +220,35 @@ provider_body = [
     f"experimental_bearer_token = {toml_str(api_key)}",
 ]
 
-updated_sections = []
-found = False
-for hdr, body in sections:
-    if parse_toml_header(hdr) == target_path:
-        if not found:
-            updated_sections.append((section_header, provider_body))
-            found = True
-    else:
-        updated_sections.append((hdr, body))
-if not found:
-    updated_sections.append((section_header, provider_body))
+if sync_mode == "models_only":
+    updated_sections = []
+    for hdr, body in sections:
+        parsed_hdr = parse_toml_header(hdr)
+        if parsed_hdr and len(parsed_hdr) == 2 and parsed_hdr[0] == "model_providers" and section_targets_gateway(body, base_url):
+            updated_sections.append((f"[model_providers.{toml_key(parsed_hdr[1])}]", provider_body))
+        else:
+            updated_sections.append((hdr, body))
+else:
+    top = upsert_key(top, "model_provider", toml_str(provider_id))
+    top = upsert_key(top, "model", toml_str(default_model))
+    top = upsert_key(top, "model_catalog_json", None)
+    if effort:
+        top = upsert_key(top, "model_reasoning_effort", toml_str(effort))
+
+    updated_sections = []
+    found = False
+    for hdr, body in sections:
+        parsed_hdr = parse_toml_header(hdr)
+        if parsed_hdr == target_path:
+            if not found:
+                updated_sections.append((section_header, provider_body))
+                found = True
+        elif parsed_hdr and len(parsed_hdr) == 2 and parsed_hdr[0] == "model_providers" and section_targets_gateway(body, base_url):
+            updated_sections.append((f"[model_providers.{toml_key(parsed_hdr[1])}]", provider_body))
+        else:
+            updated_sections.append((hdr, body))
+    if not found:
+        updated_sections.append((section_header, provider_body))
 
 out_lines = list(top)
 while out_lines and out_lines[-1].strip() == "":
@@ -302,59 +327,70 @@ api_key = os.environ["ROAMI_GATEWAY_API_KEY"]
 default_model = os.environ.get("ROAMI_GATEWAY_DEFAULT_MODEL") or "roami-default"
 protocol = os.environ.get("ROAMI_GATEWAY_PROTOCOL") or "openai-completions"
 major = int(os.environ.get("ROAMI_OPENCODE_MAJOR") or "2")
+sync_mode = os.environ.get("ROAMI_GATEWAY_SYNC_MODE") or "full"
 
 models = {}
 for m in rows:
     mid = str(m["id"])
     models[mid] = {"name": str(m.get("name") or mid)}
-if default_model not in models:
+if sync_mode != "models_only" and default_model not in models:
     models[default_model] = {"name": default_model}
 
-data["model"] = f"{provider_id}/{default_model}"
-if major == 1:
-    pkg_map = {
-        "openai-responses": "@ai-sdk/openai",
-        "openai-completions": "@ai-sdk/openai-compatible",
-        "anthropic-messages": "@ai-sdk/anthropic",
-    }
-    providers = data.get("provider")
-    if not isinstance(providers, dict):
-        providers = {}
-        data["provider"] = providers
-    providers[provider_id] = {
-        "name": "Roami Gateway",
-        "npm": pkg_map.get(protocol, "@ai-sdk/openai-compatible"),
-        "options": {"baseURL": base_url, "apiKey": api_key},
-        "models": models,
-    }
-    norm_base = base_url.rstrip("/")
-    for pid, pval in providers.items():
-        if pid != provider_id and isinstance(pval, dict):
-            opts = pval.get("options")
-            if isinstance(opts, dict) and str(opts.get("baseURL") or "").rstrip("/") == norm_base:
-                pval["models"] = models
+norm_base = base_url.rstrip("/")
+if sync_mode == "models_only":
+    for key_name, opt_key in (("providers", "settings"), ("provider", "options")):
+        providers = data.get(key_name)
+        if not isinstance(providers, dict):
+            continue
+        for pid, pval in providers.items():
+            if isinstance(pval, dict):
+                opts = pval.get(opt_key)
+                if isinstance(opts, dict) and str(opts.get("baseURL") or "").rstrip("/") == norm_base:
+                    pval["models"] = models
 else:
-    pkg_map = {
-        "openai-responses": "@opencode/ai/providers/openai-compatible/responses",
-        "openai-completions": "@opencode/ai/providers/openai-compatible",
-        "anthropic-messages": "@opencode/ai/providers/anthropic-compatible",
-    }
-    providers = data.get("providers")
-    if not isinstance(providers, dict):
-        providers = {}
-        data["providers"] = providers
-    providers[provider_id] = {
-        "name": "Roami Gateway",
-        "package": pkg_map.get(protocol, "@opencode/ai/providers/openai-compatible"),
-        "settings": {"baseURL": base_url, "apiKey": api_key},
-        "models": models,
-    }
-    norm_base = base_url.rstrip("/")
-    for pid, pval in providers.items():
-        if pid != provider_id and isinstance(pval, dict):
-            opts = pval.get("settings")
-            if isinstance(opts, dict) and str(opts.get("baseURL") or "").rstrip("/") == norm_base:
-                pval["models"] = models
+    data["model"] = f"{provider_id}/{default_model}"
+    if major == 1:
+        pkg_map = {
+            "openai-responses": "@ai-sdk/openai",
+            "openai-completions": "@ai-sdk/openai-compatible",
+            "anthropic-messages": "@ai-sdk/anthropic",
+        }
+        providers = data.get("provider")
+        if not isinstance(providers, dict):
+            providers = {}
+            data["provider"] = providers
+        providers[provider_id] = {
+            "name": "Roami Gateway",
+            "npm": pkg_map.get(protocol, "@ai-sdk/openai-compatible"),
+            "options": {"baseURL": base_url, "apiKey": api_key},
+            "models": models,
+        }
+        for pid, pval in providers.items():
+            if pid != provider_id and isinstance(pval, dict):
+                opts = pval.get("options")
+                if isinstance(opts, dict) and str(opts.get("baseURL") or "").rstrip("/") == norm_base:
+                    pval["models"] = models
+    else:
+        pkg_map = {
+            "openai-responses": "@opencode/ai/providers/openai-compatible/responses",
+            "openai-completions": "@opencode/ai/providers/openai-compatible",
+            "anthropic-messages": "@opencode/ai/providers/anthropic-compatible",
+        }
+        providers = data.get("providers")
+        if not isinstance(providers, dict):
+            providers = {}
+            data["providers"] = providers
+        providers[provider_id] = {
+            "name": "Roami Gateway",
+            "package": pkg_map.get(protocol, "@opencode/ai/providers/openai-compatible"),
+            "settings": {"baseURL": base_url, "apiKey": api_key},
+            "models": models,
+        }
+        for pid, pval in providers.items():
+            if pid != provider_id and isinstance(pval, dict):
+                opts = pval.get("settings")
+                if isinstance(opts, dict) and str(opts.get("baseURL") or "").rstrip("/") == norm_base:
+                    pval["models"] = models
 
 cfg_path.parent.mkdir(parents=True, exist_ok=True)
 cfg_path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -381,6 +417,7 @@ base_url = os.environ["ROAMI_GATEWAY_BASE_URL"]
 api_key = os.environ["ROAMI_GATEWAY_API_KEY"]
 default_model = os.environ.get("ROAMI_GATEWAY_DEFAULT_MODEL") or "roami-default"
 protocol = os.environ.get("ROAMI_GATEWAY_PROTOCOL") or "openai-completions"
+sync_mode = os.environ.get("ROAMI_GATEWAY_SYNC_MODE") or "full"
 
 settings = {}
 if settings_path.exists():
@@ -389,9 +426,6 @@ if settings_path.exists():
         settings = json.loads(raw)
 if not isinstance(settings, dict):
     raise SystemExit("settings.json root must be a JSON object")
-
-settings["defaultProvider"] = provider_id
-settings["defaultModel"] = default_model
 
 models_doc = {}
 if models_path.exists():
@@ -407,23 +441,31 @@ if not isinstance(providers, dict):
     models_doc["providers"] = providers
 
 model_list = [{"id": str(m["id"]), "name": str(m.get("name") or m["id"])} for m in rows]
-if not any(item["id"] == default_model for item in model_list):
+if sync_mode != "models_only" and not any(item["id"] == default_model for item in model_list):
     model_list.insert(0, {"id": default_model, "name": default_model})
 
-providers[provider_id] = {
-    "name": "Roami Gateway",
-    "baseUrl": base_url,
-    "apiKey": api_key,
-    "api": protocol,
-    "models": model_list,
-}
 norm_base = base_url.rstrip("/")
-for pid, pval in providers.items():
-    if pid != provider_id and isinstance(pval, dict) and str(pval.get("baseUrl") or "").rstrip("/") == norm_base:
-        pval["models"] = model_list
+if sync_mode == "models_only":
+    for pid, pval in providers.items():
+        if isinstance(pval, dict) and str(pval.get("baseUrl") or "").rstrip("/") == norm_base:
+            pval["models"] = model_list
+else:
+    settings["defaultProvider"] = provider_id
+    settings["defaultModel"] = default_model
+    providers[provider_id] = {
+        "name": "Roami Gateway",
+        "baseUrl": base_url,
+        "apiKey": api_key,
+        "api": protocol,
+        "models": model_list,
+    }
+    for pid, pval in providers.items():
+        if pid != provider_id and isinstance(pval, dict) and str(pval.get("baseUrl") or "").rstrip("/") == norm_base:
+            pval["models"] = model_list
 
-settings_path.parent.mkdir(parents=True, exist_ok=True)
-settings_path.write_text(json.dumps(settings, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+if sync_mode != "models_only":
+    settings_path.parent.mkdir(parents=True, exist_ok=True)
+    settings_path.write_text(json.dumps(settings, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 models_path.parent.mkdir(parents=True, exist_ok=True)
 models_path.write_text(json.dumps(models_doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 print(f"pi: injected {len(model_list)} live models (default={default_model})")
@@ -449,12 +491,13 @@ base_url = os.environ["ROAMI_GATEWAY_BASE_URL"]
 api_key = os.environ["ROAMI_GATEWAY_API_KEY"]
 default_model = os.environ.get("ROAMI_GATEWAY_DEFAULT_MODEL") or "roami-default"
 protocol = os.environ.get("ROAMI_GATEWAY_PROTOCOL") or "openai-completions"
+sync_mode = os.environ.get("ROAMI_GATEWAY_SYNC_MODE") or "full"
 
 models = {}
 for m in rows:
     mid = str(m["id"])
     models[mid] = {"name": str(m.get("name") or mid)}
-if default_model not in models:
+if sync_mode != "models_only" and default_model not in models:
     models[default_model] = {"name": default_model}
 
 provider_entry = {
@@ -564,7 +607,7 @@ while i < len(lines):
     parsed = parse_yaml_map_key(ln)
     if parsed and parsed[0] == 0:
         _, key, rest = parsed
-        if in_cp and not provider_written:
+        if sync_mode != "models_only" and in_cp and not provider_written:
             out.extend(build_provider_block(cp_child_indent or 2))
             provider_written = True
         in_cp = (key == "custom_provider")
@@ -572,10 +615,10 @@ while i < len(lines):
             cp_found = True
             cp_child_indent = None
             val = re.sub(r"\s+#.*$", "", rest).strip()
-            out.append("custom_provider:" if val in ("", "{}", "null", "~") else ln)
+            out.append("custom_provider:" if (sync_mode != "models_only" and val in ("", "{}", "null", "~")) else ln)
             i += 1
             continue
-        if key in drop_top:
+        if sync_mode != "models_only" and key in drop_top:
             i += 1
             while i < len(lines) and (lines[i].startswith(" ") or lines[i].startswith("\t")):
                 i += 1
@@ -591,7 +634,7 @@ while i < len(lines):
             end = i + 1
             while end < len(lines) and (lines[end].strip() == "" or (len(lines[end]) - len(lines[end].lstrip(" "))) > cp_child_indent):
                 end += 1
-            if sub_key == provider_id:
+            if sync_mode != "models_only" and sub_key == provider_id:
                 if not provider_written:
                     out.extend(build_provider_block(cp_child_indent))
                     provider_written = True
@@ -604,13 +647,14 @@ while i < len(lines):
     out.append(ln)
     i += 1
 
-if in_cp and not provider_written:
-    out.extend(build_provider_block(cp_child_indent or 2))
-    provider_written = True
-if not cp_found:
-    out.append("custom_provider:")
-    out.extend(build_provider_block(2))
-out.insert(0, f"defaultModel: {yaml_scalar(f'custom_provider:{provider_id}/{default_model}')}")
+if sync_mode != "models_only":
+    if in_cp and not provider_written:
+        out.extend(build_provider_block(cp_child_indent or 2))
+        provider_written = True
+    if not cp_found:
+        out.append("custom_provider:")
+        out.extend(build_provider_block(2))
+    out.insert(0, f"defaultModel: {yaml_scalar(f'custom_provider:{provider_id}/{default_model}')}")
 rendered = "\n".join(out) + "\n"
 
 cfg_path.parent.mkdir(parents=True, exist_ok=True)

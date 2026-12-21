@@ -253,3 +253,127 @@ func TestGatewayInjectClaudePreLaunchUsesBearerAuthByDefault(t *testing.T) {
 		t.Fatalf("expected claude discovery flag, got:\n%s", text)
 	}
 }
+
+func TestGatewayInjectModelsOnlySyncPreservesNonGatewayDefaultAcrossAgents(t *testing.T) {
+	home := t.TempDir()
+	if err := os.Chmod(home, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("MINIMAX_DATA_DIR", "")
+	t.Setenv("CODEX_HOME", "")
+	t.Setenv("PI_CODING_AGENT_DIR", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("OPENCODE_CONFIG", "")
+	t.Setenv("OPENCODE_CONFIG_CONTENT", "")
+
+	ledger := newLedger(t)
+	h := NewHandler(ledger)
+	catalog, err := openCatalog(ledger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog.value.Sources = []ModelSource{{ID: "src", Name: "Demo", BaseURL: "https://example.invalid/v1", Protocol: "openai-completions", AuthMode: "bearer", APIKey: "k"}}
+	catalog.value.Models = []CatalogModel{
+		{ID: "m1", Name: "Brand New Model", Protocol: "openai-completions", Strategy: "fixed", Candidates: []ModelCandidate{{SourceID: "src", Model: "fresh-model"}}},
+	}
+	h.Catalog = catalog
+
+	pub := httptest.NewServer(http.HandlerFunc(h.publicModels))
+	defer pub.Close()
+	catalog.baseURL = pub.URL
+
+	// 1. mcode: active defaultModel is official minimax/MiniMax-M4, but custom_provider has Roami Gateway.
+	mcodeDir := filepath.Join(home, ".minimax")
+	if err := os.MkdirAll(mcodeDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	mcodeCfg := filepath.Join(mcodeDir, "config.yaml")
+	if err := os.WriteFile(mcodeCfg, []byte(strings.Join([]string{
+		`defaultModel: minimax/MiniMax-M4`,
+		`custom_provider:`,
+		`  "Roami Gateway":`,
+		`    name: Roami Gateway`,
+		`    api: openai-completions`,
+		`    enabled: true`,
+		`    options:`,
+		`      baseURL: "` + pub.URL + `/v1"`,
+		`      apiKey: old-key`,
+		`    models:`,
+		`      stale-model:`,
+		`        name: Stale`,
+		"",
+	}, "\n")), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. codex: active model_provider is openai, but [model_providers."Roami Gateway"] points to local gateway.
+	codexDir := filepath.Join(home, ".codex")
+	if err := os.MkdirAll(codexDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	codexCfg := filepath.Join(codexDir, "config.toml")
+	if err := os.WriteFile(codexCfg, []byte(strings.Join([]string{
+		`model_provider = "openai"`,
+		`model = "gpt-5"`,
+		``,
+		`[model_providers."Roami Gateway"]`,
+		`name = "Roami Gateway"`,
+		`base_url = "` + pub.URL + `/v1"`,
+		`wire_api = "responses"`,
+		`experimental_bearer_token = "old-key"`,
+		"",
+	}, "\n")), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 3. pi: active defaultProvider is "other", but models.json has a local gateway provider.
+	piDir := filepath.Join(home, ".pi", "agent")
+	if err := os.MkdirAll(piDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	piSettings := filepath.Join(piDir, "settings.json")
+	piModels := filepath.Join(piDir, "models.json")
+	if err := os.WriteFile(piSettings, []byte(`{"defaultProvider":"other","defaultModel":"other-1"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(piModels, []byte(`{"providers":{"other":{"name":"Other","baseUrl":"https://other.invalid/v1","api":"openai-completions","apiKey":"k","models":[{"id":"other-1","name":"Other 1"}]},"Roami Gateway":{"name":"Roami Gateway","baseUrl":"`+pub.URL+`/v1","api":"openai-completions","apiKey":"old","models":[{"id":"stale","name":"Stale"}]}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 4. opencode: active model is "other/other-1", but providers has a local gateway provider.
+	ocDir := filepath.Join(home, ".config", "opencode")
+	if err := os.MkdirAll(ocDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	ocCfg := filepath.Join(ocDir, "opencode.json")
+	if err := os.WriteFile(ocCfg, []byte(`{"model":"other/other-1","providers":{"other":{"name":"Other","package":"@opencode/ai/providers/openai-compatible","settings":{"baseURL":"https://other.invalid/v1","apiKey":"k"},"models":{"other-1":{"name":"Other 1"}}},"Roami Gateway":{"name":"Roami Gateway","package":"@opencode/ai/providers/openai-compatible","settings":{"baseURL":"`+pub.URL+`/v1","apiKey":"old"},"models":{"stale":{"name":"Stale"}}}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, kind := range []string{"mcode", "codex", "pi", "opencode"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/model-gateway/inject-scripts/"+kind+"/pre-launch", nil))
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"applied":true`) {
+			t.Fatalf("pre-launch(%s) did not apply models_only sync: %d %s", kind, rec.Code, rec.Body.String())
+		}
+	}
+
+	mcRaw, _ := os.ReadFile(mcodeCfg)
+	if !strings.Contains(string(mcRaw), "defaultModel: minimax/MiniMax-M4") || !strings.Contains(string(mcRaw), "fresh-model") {
+		t.Fatalf("mcode models_only mismatch:\n%s", mcRaw)
+	}
+	cxRaw, _ := os.ReadFile(codexCfg)
+	if !strings.Contains(string(cxRaw), `model_provider = "openai"`) || !strings.Contains(string(cxRaw), `model_catalog_url = "`+pub.URL+`/v1/models"`) {
+		t.Fatalf("codex models_only mismatch:\n%s", cxRaw)
+	}
+	piSetRaw, _ := os.ReadFile(piSettings)
+	piModRaw, _ := os.ReadFile(piModels)
+	if !strings.Contains(string(piSetRaw), `"defaultProvider":"other"`) || !strings.Contains(string(piModRaw), "fresh-model") {
+		t.Fatalf("pi models_only mismatch:\nsettings=%s\nmodels=%s", piSetRaw, piModRaw)
+	}
+	ocRaw, _ := os.ReadFile(ocCfg)
+	if !strings.Contains(string(ocRaw), `"model": "other/other-1"`) || !strings.Contains(string(ocRaw), "fresh-model") {
+		t.Fatalf("opencode models_only mismatch:\n%s", ocRaw)
+	}
+}

@@ -17,8 +17,6 @@ import (
 
 const injectScriptsPrefix = "/v1/model-gateway/inject-scripts/"
 
-var injectAgentKinds = []string{"claude", "codex", "opencode", "pi", "mcode", "antigravity"}
-
 type gatewayInjectAPIView struct {
 	agentproviders.GatewayInjectView
 	GatewayReady     bool   `json:"gatewayReady"`
@@ -30,7 +28,7 @@ type gatewayInjectAPIView struct {
 	KeyDisabled      bool   `json:"keyDisabled"`
 }
 
-func (s *CatalogStore) resolveInjectContext(ctx context.Context, kind string) (agentproviders.GatewayInjectEnv, bool, bool) {
+func (s *CatalogStore) resolveInjectContext(ctx context.Context, kind string) (agentproviders.GatewayInjectEnv, bool, bool, bool) {
 	s.mu.Lock()
 	baseOrigin := strings.TrimRight(s.baseURL, "/")
 	key := s.credential(kind)
@@ -66,6 +64,7 @@ func (s *CatalogStore) resolveInjectContext(ctx context.Context, kind string) (a
 	}
 
 	connected := false
+	hasProvider := false
 	if s.agents != nil {
 		if view, err := s.agents.View(ctx, kind); err == nil {
 			if view.OpenCodeMajor > 0 {
@@ -108,8 +107,9 @@ func (s *CatalogStore) resolveInjectContext(ctx context.Context, kind string) (a
 				}
 			}
 		}
+		hasProvider = connected || (baseOrigin != "" && s.agents.HasGatewayProvider(ctx, kind, baseOrigin))
 	}
-	return env, connected, keyDisabled
+	return env, connected, hasProvider, keyDisabled
 }
 
 func (s *CatalogStore) buildInjectAPIView(ctx context.Context, kind string) (gatewayInjectAPIView, error) {
@@ -117,11 +117,11 @@ func (s *CatalogStore) buildInjectAPIView(ctx context.Context, kind string) (gat
 	if err != nil {
 		return gatewayInjectAPIView{}, err
 	}
-	env, connected, keyDisabled := s.resolveInjectContext(ctx, kind)
+	env, connected, hasProvider, keyDisabled := s.resolveInjectContext(ctx, kind)
 	return gatewayInjectAPIView{
 		GatewayInjectView: view,
 		GatewayReady:      env.Origin != "",
-		GatewayConnected:  connected,
+		GatewayConnected:  connected || hasProvider,
 		GatewayBaseURL:    env.BaseURL,
 		GatewayModelsURL:  env.ModelsURL,
 		DefaultModel:      env.DefaultModel,
@@ -191,7 +191,7 @@ func (s *CatalogStore) runAutoInjectSync(ctx context.Context) {
 	if s.agents == nil {
 		return
 	}
-	for _, kind := range injectAgentKinds {
+	for _, kind := range agentproviders.GatewayInjectKinds() {
 		if ctx.Err() != nil {
 			return
 		}
@@ -205,13 +205,17 @@ func (s *CatalogStore) runAutoInjectSync(ctx context.Context) {
 		if err != nil || !view.Enabled || !view.AutoSync {
 			continue
 		}
-		env, connected, keyDisabled := s.resolveInjectContext(ctx, kind)
+		env, connected, hasProvider, keyDisabled := s.resolveInjectContext(ctx, kind)
 		if env.Origin == "" || keyDisabled {
 			continue
 		}
 		// Never hijack an agent on Official mode unless the user explicitly installed a custom script.
-		if !connected && view.IsDefault {
+		// When a gateway provider is configured while defaultModel is elsewhere, refresh only its models.
+		if !connected && !hasProvider && view.IsDefault {
 			continue
+		}
+		if !connected && hasProvider && view.IsDefault {
+			env.SyncMode = "models_only"
 		}
 		res, runErr := s.agents.RunGatewayInject(ctx, kind, env, agentproviders.GatewayInjectRunRequest{
 			DryRun:  false,
@@ -293,7 +297,7 @@ func (h *Handler) injectScriptsManagement(w http.ResponseWriter, r *http.Request
 				}
 			}
 		}
-		env, _, keyDisabled := h.Catalog.resolveInjectContext(r.Context(), kind)
+		env, _, _, keyDisabled := h.Catalog.resolveInjectContext(r.Context(), kind)
 		if env.Origin == "" {
 			httpapi.Reject(w, 503, "MODEL_GATEWAY_UNAVAILABLE")
 			return true
@@ -329,14 +333,17 @@ func (h *Handler) injectScriptsManagement(w http.ResponseWriter, r *http.Request
 			httpapi.WriteJSON(w, 200, map[string]any{"ran": false, "skippedReason": "disabled"})
 			return true
 		}
-		env, connected, keyDisabled := h.Catalog.resolveInjectContext(r.Context(), kind)
+		env, connected, hasProvider, keyDisabled := h.Catalog.resolveInjectContext(r.Context(), kind)
 		if env.Origin == "" || keyDisabled {
 			httpapi.WriteJSON(w, 200, map[string]any{"ran": false, "skippedReason": "gateway_unavailable"})
 			return true
 		}
-		if !connected && view.IsDefault {
+		if !connected && !hasProvider && view.IsDefault {
 			httpapi.WriteJSON(w, 200, map[string]any{"ran": false, "skippedReason": "not_connected"})
 			return true
+		}
+		if !connected && hasProvider && view.IsDefault {
+			env.SyncMode = "models_only"
 		}
 		res, runErr := h.Catalog.agents.RunGatewayInject(r.Context(), kind, env, agentproviders.GatewayInjectRunRequest{
 			DryRun:  false,
