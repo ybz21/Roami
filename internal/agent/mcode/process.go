@@ -310,15 +310,17 @@ func DiscoverSession(pid int, directory string, started time.Time) (home string,
 		return "", Session{}, os.ErrNotExist
 	}
 	err = withDB(home, func(ctx context.Context, db *sql.DB) error {
-		id := resumeID
-		if id == "" {
-			// The TUI replaces argv with its process title. Only a recorded turn owner can
-			// identify a manually opened conversation after the original argv is lost.
-			var derr error
-			id, derr = discoverIDInDB(ctx, db, pid, directory, started)
-			if derr != nil {
-				return derr
+		if resumeID != "" {
+			if found, lerr := lookup(ctx, db, resumeID); lerr == nil && found.Directory == directory {
+				session = found
+				return nil
 			}
+		}
+		// The TUI replaces argv with its process title, or an explicit --session may refer to a
+		// missing/moved row; fall back to DB discovery by PID/directory/start time.
+		id, derr := discoverIDInDB(ctx, db, pid, directory, started)
+		if derr != nil {
+			return derr
 		}
 		found, lerr := lookup(ctx, db, id)
 		if lerr != nil || found.Directory != directory {

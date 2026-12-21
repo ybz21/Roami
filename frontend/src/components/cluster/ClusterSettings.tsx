@@ -153,7 +153,7 @@ export function ClusterSettings() {
     return pollWhileVisible(async signal => {
       const r = await api('GET', '/cluster/config', undefined, { signal })
       setCfg(r?.data)
-    }, 5000).stop
+    }, 5000, () => true, { immediate: false }).stop
   }, [])
 
   if (readState) return readState

@@ -45,10 +45,10 @@ export function PhoneSettings() {
     const status = pollWhileVisible(async signal => {
       const r = await api('GET', '/phone/status', undefined, { signal })
       if (r?.data) setStatus(r.data)
-    }, 3000)
+    }, 3000, () => true, { immediate: false })
     const devices = pollWhileVisible(async () => {
       await Promise.all([loadDevices('android'), loadDevices('ios')])
-    }, 6000)
+    }, 6000, () => true, { immediate: false })
     return () => { status.stop(); devices.stop() }
   }, [])
 

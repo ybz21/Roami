@@ -66,7 +66,7 @@ async function runCommand(pluginId: string, command: string, budgetMs: number): 
   const { signal, clear } = budgetedAbort(budgetMs)
   try {
     const r = await api('POST', `/plugins/${encodeURIComponent(pluginId)}/run`,
-      { command, args: {} }, { signal })
+      { command, args: {}, cacheable: true }, { signal })
     return r?.data ?? r
   } finally {
     clear()

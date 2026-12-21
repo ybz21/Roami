@@ -166,8 +166,9 @@ func (a *Handler) PluginAudit(c *gin.Context) { a.JSON(c, "plugin", "audit", c.P
 // 额外超时,与 CLI 行为一致。
 func (a *Handler) PluginRun(c *gin.Context) {
 	var b struct {
-		Command string            `json:"command"`
-		Args    map[string]string `json:"args"`
+		Command   string            `json:"command"`
+		Args      map[string]string `json:"args"`
+		Cacheable bool              `json:"cacheable"`
 	}
 	if err := c.ShouldBindJSON(&b); err != nil || strings.TrimSpace(b.Command) == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_REQUEST"}})
@@ -186,7 +187,7 @@ func (a *Handler) PluginRun(c *gin.Context) {
 		return
 	}
 	args := []string{"plugin", "run", id + ":" + strings.TrimPrefix(b.Command, short+".")}
-	if len(b.Args) == 0 {
+	if b.Cacheable && len(b.Args) == 0 {
 		res := defaultPluginRunCache.do(id+"\x00"+b.Command, func() (string, string, error) {
 			return a.CLI.RunJSON(args...)
 		})

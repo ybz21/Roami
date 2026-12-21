@@ -68,7 +68,7 @@ func TestAgentDeliveryClaimsPrivatelyAndSettlesExactToken(t *testing.T) {
 
 func TestAgentDeliveryBackoffProgressionAndReset(t *testing.T) {
 	interval := agentDeliveryBaseInterval
-	want := []time.Duration{2 * time.Second, 4 * time.Second, 8 * time.Second, 15 * time.Second, 15 * time.Second}
+	want := []time.Duration{2 * time.Second, 4 * time.Second, 5 * time.Second, 5 * time.Second}
 	for _, expected := range want {
 		interval = nextAgentDeliveryInterval(interval)
 		if interval != expected {

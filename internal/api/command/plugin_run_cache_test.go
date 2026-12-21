@@ -80,7 +80,7 @@ func TestPluginRunEmptyArgsCoalescesInFlight(t *testing.T) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		results[0] = postPluginRun(r, "roam.host-monitor", `{"command":"host-monitor.stats","args":{}}`)
+		results[0] = postPluginRun(r, "roam.host-monitor", `{"command":"host-monitor.stats","args":{},"cacheable":true}`)
 	}()
 	<-started
 
@@ -88,7 +88,7 @@ func TestPluginRunEmptyArgsCoalescesInFlight(t *testing.T) {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
-			results[idx] = postPluginRun(r, "roam.host-monitor", `{"command":"host-monitor.stats","args":{}}`)
+			results[idx] = postPluginRun(r, "roam.host-monitor", `{"command":"host-monitor.stats","args":{},"cacheable":true}`)
 		}(i)
 	}
 
@@ -124,14 +124,14 @@ func TestPluginRunEmptyArgsCacheTTL(t *testing.T) {
 	defaultPluginRunCache.now = func() time.Time { return now }
 
 	// First call populates the cache.
-	w := postPluginRun(r, "roam.host-monitor", `{"command":"host-monitor.stats","args":{}}`)
+	w := postPluginRun(r, "roam.host-monitor", `{"command":"host-monitor.stats","args":{},"cacheable":true}`)
 	if w.Code != http.StatusOK || w.Body.String() != `{"seq":1}` {
 		t.Fatalf("first call = %d %s", w.Code, w.Body.String())
 	}
 
-	// Within TTL (2499ms), omitted args or empty args reuses cached snapshot.
+	// Within TTL (2499ms), omitted args or empty args with cacheable=true reuses cached snapshot.
 	now = now.Add(pluginRunCacheTTL - time.Millisecond)
-	w = postPluginRun(r, "roam.host-monitor", `{"command":"host-monitor.stats"}`)
+	w = postPluginRun(r, "roam.host-monitor", `{"command":"host-monitor.stats","cacheable":true}`)
 	if w.Code != http.StatusOK || w.Body.String() != `{"seq":1}` {
 		t.Fatalf("cached call = %d %s", w.Code, w.Body.String())
 	}
@@ -140,14 +140,14 @@ func TestPluginRunEmptyArgsCacheTTL(t *testing.T) {
 	}
 
 	// Different command has its own cache key.
-	w = postPluginRun(r, "roam.host-monitor", `{"command":"host-monitor.disk","args":{}}`)
+	w = postPluginRun(r, "roam.host-monitor", `{"command":"host-monitor.disk","args":{},"cacheable":true}`)
 	if w.Code != http.StatusOK || w.Body.String() != `{"seq":2}` {
 		t.Fatalf("other command call = %d %s", w.Code, w.Body.String())
 	}
 
 	// Once TTL expires (>= 2500ms), the entry refreshes.
 	now = now.Add(time.Millisecond)
-	w = postPluginRun(r, "roam.host-monitor", `{"command":"host-monitor.stats","args":{}}`)
+	w = postPluginRun(r, "roam.host-monitor", `{"command":"host-monitor.stats","args":{},"cacheable":true}`)
 	if w.Code != http.StatusOK || w.Body.String() != `{"seq":3}` {
 		t.Fatalf("refreshed call = %d %s", w.Code, w.Body.String())
 	}
@@ -167,22 +167,28 @@ func TestPluginRunNonEmptyArgsBypassCache(t *testing.T) {
 	r := newPluginRunTestRouter(t, runner)
 
 	// Populate empty-args cache first.
-	w := postPluginRun(r, "roam.host-monitor", `{"command":"host-monitor.stats","args":{}}`)
+	w := postPluginRun(r, "roam.host-monitor", `{"command":"host-monitor.stats","args":{},"cacheable":true}`)
 	if w.Code != http.StatusOK || w.Body.String() != `{"seq":1}` {
 		t.Fatalf("empty-args call = %d %s", w.Code, w.Body.String())
 	}
 
-	// Non-empty args must bypass the cache on every call.
-	w1 := postPluginRun(r, "roam.host-monitor", `{"command":"host-monitor.stats","args":{"window":"5m"}}`)
-	w2 := postPluginRun(r, "roam.host-monitor", `{"command":"host-monitor.stats","args":{"window":"5m"}}`)
-	if w1.Code != http.StatusOK || w1.Body.String() != `{"seq":2}` {
+	// Default (cacheable=false) empty-args commands must NOT hit cache (side-effecting actions).
+	wUncached := postPluginRun(r, "roam.host-monitor", `{"command":"host-monitor.stats","args":{}}`)
+	if wUncached.Code != http.StatusOK || wUncached.Body.String() != `{"seq":2}` {
+		t.Fatalf("default uncached call = %d %s", wUncached.Code, wUncached.Body.String())
+	}
+
+	// Non-empty args must bypass the cache on every call even if cacheable=true.
+	w1 := postPluginRun(r, "roam.host-monitor", `{"command":"host-monitor.stats","args":{"window":"5m"},"cacheable":true}`)
+	w2 := postPluginRun(r, "roam.host-monitor", `{"command":"host-monitor.stats","args":{"window":"5m"},"cacheable":true}`)
+	if w1.Code != http.StatusOK || w1.Body.String() != `{"seq":3}` {
 		t.Fatalf("first non-empty args call = %d %s", w1.Code, w1.Body.String())
 	}
-	if w2.Code != http.StatusOK || w2.Body.String() != `{"seq":3}` {
+	if w2.Code != http.StatusOK || w2.Body.String() != `{"seq":4}` {
 		t.Fatalf("second non-empty args call = %d %s", w2.Code, w2.Body.String())
 	}
-	if got := calls.Load(); got != 3 {
-		t.Fatalf("total calls = %d, want 3", got)
+	if got := calls.Load(); got != 4 {
+		t.Fatalf("total calls = %d, want 4", got)
 	}
 }
 
@@ -203,25 +209,25 @@ func TestPluginRunErrorsBypassCache(t *testing.T) {
 	r := newPluginRunTestRouter(t, runner)
 
 	// 1) Command error is returned and NOT cached.
-	w := postPluginRun(r, "roam.host-monitor", `{"command":"host-monitor.stats","args":{}}`)
+	w := postPluginRun(r, "roam.host-monitor", `{"command":"host-monitor.stats","args":{},"cacheable":true}`)
 	if w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "COMMAND_FAILED") {
 		t.Fatalf("first error call = %d %s", w.Code, w.Body.String())
 	}
 
 	// 2) Invalid JSON error is returned and NOT cached.
-	w = postPluginRun(r, "roam.host-monitor", `{"command":"host-monitor.stats","args":{}}`)
+	w = postPluginRun(r, "roam.host-monitor", `{"command":"host-monitor.stats","args":{},"cacheable":true}`)
 	if w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "BAD_JSON") {
 		t.Fatalf("second error call = %d %s", w.Code, w.Body.String())
 	}
 
 	// 3) Next call retries and succeeds, populating the cache.
-	w = postPluginRun(r, "roam.host-monitor", `{"command":"host-monitor.stats","args":{}}`)
+	w = postPluginRun(r, "roam.host-monitor", `{"command":"host-monitor.stats","args":{},"cacheable":true}`)
 	if w.Code != http.StatusOK || w.Body.String() != `{"ok":true}` {
 		t.Fatalf("recovery call = %d %s", w.Code, w.Body.String())
 	}
 
 	// 4) Subsequent call hits the cache from step 3.
-	w = postPluginRun(r, "roam.host-monitor", `{"command":"host-monitor.stats","args":{}}`)
+	w = postPluginRun(r, "roam.host-monitor", `{"command":"host-monitor.stats","args":{},"cacheable":true}`)
 	if w.Code != http.StatusOK || w.Body.String() != `{"ok":true}` {
 		t.Fatalf("post-recovery cached call = %d %s", w.Code, w.Body.String())
 	}

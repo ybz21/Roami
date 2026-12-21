@@ -262,7 +262,7 @@ export function useProjectDirectory(hasSider: boolean, gitDir: string, sessions:
     const reloadOnSessionChange = () => { if (!stop && !document.hidden) void loadAnnotations(true) }
     window.addEventListener(SWARM_PROFILE_CHANGED, reloadProfile)
     window.addEventListener('roami:sessions-changed', reloadOnSessionChange)
-    const poll = pollWhileVisible(async () => { await load() }, 30_000)
+    const poll = pollWhileVisible(async () => { await load() }, 30_000, () => true, { immediate: false })
     return () => {
       stop = true
       poll.stop()

@@ -17,7 +17,7 @@ import { SessionMemoryAlerts } from '../components/sessions/SessionMemoryControl
 import { useSessionProject } from '../components/sessions/session-project'
 import { isLooseTask } from '../components/sessions/task-key'
 import { Navigation } from '../components/shell/Navigation'
-import type { PaletteActions, PaletteItem } from '../components/shell/palette/types'
+import { GlobalSearch, openPalette, type PaletteActions, type PaletteItem } from '../components/shell/palette'
 import { ProjectTree } from '../components/shell/ProjectTree'
 import type { StatusAction } from '../components/shell/status-cells'
 import { systemCells } from '../components/shell/status-system'
@@ -55,7 +55,6 @@ import WorkspaceTerminals from './WorkspaceTerminals'
 const { Sider, Content } = Layout
 const AgentNotifications = lazy(() => import('../components/agent/workspace/AgentNotifications'))
 const InspectorPanels = lazy(() => import('../components/shell/InspectorPanels').then(m => ({ default: m.InspectorPanels })))
-const GlobalSearch = lazy(() => import('../components/shell/palette/GlobalSearch').then(m => ({ default: m.GlobalSearch })))
 
 type AppShellProps = { routing: AppRoute; logout: () => void }
 export default function AppShell(props: AppShellProps) {
@@ -66,9 +65,6 @@ function AppShellContent({ routing, logout }: AppShellProps) {
   const inventory = useAgentKindInventory()
   const agentKinds = inventory.value.kinds
   const [agentInboxOpen, setAgentInboxOpen] = useState(false)
-  const [paletteMounted, setPaletteMounted] = useState(false)
-  const openPalette = () => setPaletteMounted(true)
-  useEffect(() => { if (paletteMounted) window.dispatchEvent(new Event('tt-open-palette')) }, [paletteMounted])
   const notifications = () => { agentInbox.refresh(); if (isMobile) openAgentPage('notifications'); else setAgentInboxOpen(true) }
   const { mode } = useThemeMode()
   const { t } = useI18n()
@@ -300,7 +296,7 @@ function AppShellContent({ routing, logout }: AppShellProps) {
         {isMobile && <MobileBottomBar tab={tab} route={routing.route} go={selectPage} offline={offline} />}
 
         {agentInboxOpen && <Suspense fallback={null}><AgentNotifications node={curNodeId} open={agentInboxOpen} close={() => setAgentInboxOpen(false)} inbox={agentInbox} select={selectAgent} /></Suspense>}
-        {paletteMounted && <Suspense fallback={null}><GlobalSearch items={paletteItems} actions={paletteActions} dir={activeProject?.worktree || activeProject?.dir} /></Suspense>}
+        <GlobalSearch items={paletteItems} actions={paletteActions} dir={activeProject?.worktree || activeProject?.dir} />
 
         {isMobile && overlay && (
           <div style={{ position: 'fixed', inset: 0, zIndex: 'var(--z-session)' as unknown as number, background: 'var(--bg-term)', display: 'flex', flexDirection: 'column' }}>

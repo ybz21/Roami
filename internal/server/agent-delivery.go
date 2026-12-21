@@ -17,7 +17,7 @@ import (
 
 const (
 	agentDeliveryBaseInterval = time.Second
-	agentDeliveryMaxInterval  = 15 * time.Second
+	agentDeliveryMaxInterval  = 5 * time.Second
 )
 
 func agentDeliveryLoop(ctx context.Context, cfg Config, handler *api.API) {
