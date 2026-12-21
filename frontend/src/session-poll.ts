@@ -12,7 +12,7 @@ export function createSessionPoll<T>(path: string, interval: number, initial: T,
   const emptySnapshot = () => empty
 
   function createStore(node: string | null) {
-    let snapshot = empty, signature = JSON.stringify(initial)
+    let snapshot = empty, signature = JSON.stringify(initial), quiet = 0
     let poll: ReturnType<typeof pollWhileVisible> | undefined
     const listeners = new Set<() => void>()
     const emit = () => listeners.forEach(listener => listener())
@@ -23,25 +23,34 @@ export function createSessionPoll<T>(path: string, interval: number, initial: T,
         if (signal.aborted || currentNodeId() !== node) return
         const nextSignature = JSON.stringify(next)
         if (nextSignature !== signature || snapshot.failed || !snapshot.loaded) {
+          quiet = 0
           const value = nextSignature === signature ? snapshot.value : next
           signature = nextSignature
           snapshot = { value, failed: false, loaded: true }; emit()
+        } else {
+          quiet++
         }
       } catch (error) {
+        quiet = 0
         if (!signal.aborted && currentNodeId() === node && !snapshot.failed) {
           snapshot = { ...snapshot, failed: true }; emit()
         }
         throw error
       }
     }
-    const refresh = () => { void poll?.refresh() }
+    const refresh = () => { quiet = 0; void poll?.refresh() }
     return {
       getSnapshot: () => snapshot,
       subscribe: (listener: () => void) => {
         listeners.add(listener)
         if (listeners.size === 1) {
+          quiet = 0
           if (snapshot.loaded) snapshot = { ...snapshot, loaded: false }
-          poll = pollWhileVisible(load, interval, () => !snapshot.loaded || snapshot.failed || shouldPoll(snapshot.value))
+          poll = pollWhileVisible(
+            load,
+            () => (quiet >= 3 ? Math.max(interval * 3, 15_000) : interval),
+            () => !snapshot.loaded || snapshot.failed || shouldPoll(snapshot.value),
+          )
           window.addEventListener('roami:sessions-changed', refresh)
         }
         return () => {
