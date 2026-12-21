@@ -293,7 +293,7 @@ describe('SoloTerminal', () => {
     expect(location.hash).toBe('#/home')
   })
 
-  it('restores only the session explicitly switched to rendered chat after reopening', () => {
+  it('remembers rendered chat mode globally across sessions once toggled', () => {
     mocks.agent = 'claude'
     mocks.probed = true
     const { unmount } = renderSolo()
@@ -306,13 +306,16 @@ describe('SoloTerminal', () => {
     unmount()
 
     const other = renderSolo(otherSession)
+    expect(toggle().getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByTestId('rendered-chat')).toBeTruthy()
+    fireEvent.click(toggle())
     expect(toggle().getAttribute('aria-pressed')).toBe('false')
     expect(screen.queryByTestId('rendered-chat')).toBeNull()
     other.unmount()
 
     renderSolo()
-    expect(toggle().getAttribute('aria-pressed')).toBe('true')
-    expect(screen.getByTestId('rendered-chat')).toBeTruthy()
+    expect(toggle().getAttribute('aria-pressed')).toBe('false')
+    expect(screen.queryByTestId('rendered-chat')).toBeNull()
   })
 
   it.each([

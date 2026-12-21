@@ -93,7 +93,7 @@ export default function AgentConversation({ cid, branch = '', focusMessage = '',
   const fileInput = useRef<HTMLInputElement>(null)
   const models = useAgentModels(node)
   const [modelRequest, setModelRequest] = useState(0)
-  const scroll = useRef<HTMLDivElement>(null), stick = useRef(true), sendingRef = useRef(false)
+  const scroll = useRef<HTMLDivElement>(null), threadContent = useRef<HTMLDivElement>(null), stick = useRef(true), sendingRef = useRef(false)
   const activeCID = useRef(cid); activeCID.current = cid
   const pending = useRef<{ text: string; payload?: string; fields?: AgentRequestFields; receiptFields?: AgentRequestFields; target: string; executor: string; cid: string; key: string; attachmentIds: string[]; scope: string } | null>(null)
   const pendingOwner = useRef('')
@@ -114,13 +114,40 @@ export default function AgentConversation({ cid, branch = '', focusMessage = '',
     }
   }
   const store = useWorkspaceStateStore()
-  const readingScope = useMemo(() => project && cid ? store.node(node).child('page', 'project-main', draftKey, cid, branch) : null, [Boolean(project), store, node, draftKey, cid, branch])
+  const readingScope = useMemo(() => cid ? store.node(node).child('page', project ? 'project-main' : 'agent-chat', draftKey, cid, branch) : null, [Boolean(project), store, node, draftKey, cid, branch])
+  const scrollStorageKey = cid ? `roami.agent.scroll:${node || 'local'}:${cid}:${branch}` : ''
   const restoredScroll = useRef<typeof readingScope>(null)
+  const pendingRestoreTop = useRef<number | null>(null)
   useLayoutEffect(() => {
     const element = scroll.current
     if (!readingScope || !element) return
-    return () => { readingScope.set('scroll', { top: element.scrollTop, follow: stick.current }, 'view') }
-  }, [readingScope])
+    return () => {
+      const next = { top: element.scrollTop, follow: stick.current }
+      readingScope.set('scroll', next, 'view')
+      if (scrollStorageKey) {
+        try { sessionStorage.setItem(scrollStorageKey, JSON.stringify(next)) } catch {}
+      }
+    }
+  }, [readingScope, scrollStorageKey])
+  useLayoutEffect(() => {
+    const pane = scroll.current
+    const inner = threadContent.current
+    if (!pane || !inner || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => {
+      if (pane.clientHeight === 0) return
+      if (stick.current) {
+        pane.scrollTop = pane.scrollHeight
+      } else if (pendingRestoreTop.current !== null) {
+        pane.scrollTop = pendingRestoreTop.current
+        if (pane.scrollHeight >= pendingRestoreTop.current + pane.clientHeight) {
+          pendingRestoreTop.current = null
+        }
+      }
+    })
+    observer.observe(inner)
+    observer.observe(pane)
+    return () => observer.disconnect()
+  }, [cid, branch])
   const activeScope = useRef(draftKey); activeScope.current = draftKey
   const draftRef = useRef(draft); draftRef.current = draft
   const attachments = useAgentAttachments(draftKey)
@@ -188,12 +215,35 @@ export default function AgentConversation({ cid, branch = '', focusMessage = '',
     const pane = scroll.current
     if (!pane) return
     if (readingScope && restoredScroll.current !== readingScope && thread.view?.conversation.id === cid) {
-      const saved = readingScope.get<{ top: number; follow: boolean }>('scroll')
+      let saved = readingScope.get<{ top: number; follow: boolean }>('scroll')
+      if (!saved && scrollStorageKey) {
+        try {
+          const raw = sessionStorage.getItem(scrollStorageKey)
+          if (raw) {
+            const parsed = JSON.parse(raw) as { top?: number; follow?: boolean }
+            if (parsed && typeof parsed.top === 'number' && typeof parsed.follow === 'boolean') {
+              saved = { top: parsed.top, follow: parsed.follow }
+            }
+          }
+        } catch {}
+      }
       restoredScroll.current = readingScope
-      if (saved && !focusMessage) { stick.current = saved.follow; if (!saved.follow) pane.scrollTop = saved.top }
+      if (saved && !focusMessage && !saved.follow && saved.top > 0) {
+        stick.current = false
+        pendingRestoreTop.current = saved.top
+        pane.scrollTop = saved.top
+        if (pane.clientHeight > 0 && pane.scrollHeight >= saved.top + pane.clientHeight) {
+          pendingRestoreTop.current = null
+        }
+        setJumpLatest(true)
+      } else if (!focusMessage) {
+        stick.current = true
+        pendingRestoreTop.current = null
+        setJumpLatest(false)
+      }
     }
     if (stick.current) pane.scrollTop = pane.scrollHeight
-  }, [thread.view?.messages, thread.view?.activities, cid, readingScope, focusMessage])
+  }, [thread.view?.messages, thread.view?.activities, cid, readingScope, scrollStorageKey, focusMessage])
   useAgentMessageFocus(scroll, cid, branch, focusMessage, visible.map((item) => item.id).join(','), stick)
   const changeDraft = (value: string) => { draftRef.current = value; setDraft(value); try { localStorage.setItem(draftKey, value) } catch {} }
   const ensureConversation = async () => {
@@ -362,8 +412,8 @@ export default function AgentConversation({ cid, branch = '', focusMessage = '',
     {(inbox?.unavailable || thread.failed) && <div className="agent-feedback" role="status"><span>{t(thread.view ? 'agent.reconnecting' : 'agent.unavailable')}</span><button type="button" className="tt-act" aria-label={t('agent.retry')} onClick={() => { inbox?.refresh(); thread.refresh() }}><RefreshIcon /></button></div>}
     {historical && <div className="agent-feedback"><span>{t('agent.historicalBranch')}</span><button type="button" className="tt-act" onClick={() => project ? project.onCurrentBranch?.() : select(mainCID || cid)}>{t('agent.currentConversation')}</button></div>}
     <div className="agent-reading">
-      <div className="agent-messages" role="region" aria-label={t('agent.title')} tabIndex={0} data-pagination-edge="start" ref={scroll} onScroll={() => { const element = scroll.current; if (element) { stick.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80; setJumpLatest(!stick.current) } }}>
-        <div className="agent-thread conversation-transcript"><AgentPageBoundary earlier more={!!thread.view?.page?.hasMore} loading={!!thread.loadingOlder} failed={!!thread.olderFailed} load={older} />{thread.loading && <Spin />}{history.entries.map(entry => entry.message ? <AgentMessageView key={entry.id} conversationId={cid} branchId={thread.view?.branchId} transformText={project?.displayText} item={entry.message} node={node} focused={entry.id === focusMessage} readOnly={readOnly} remember={beginMemory} onDelete={!project && !readOnly ? confirmDelete : undefined} canAnswer={!readOnly && !sending && entry.message.seq > latestUserSeq && !settledDispatches.has(entry.message.content.sessionReply?.dispatchId || '')} answer={answer} /> : <div key={entry.id} className="agent-execution-steps">{groupExecutionSteps(entry.activities).map(group => group[0].kind === 'tool' ? <AgentActivity key={group[0].id} items={group} onSession={onSession} conversationId={cid} branchId={thread.view?.branchId} /> : <AgentTaskActivity key={group[0].id} items={group} onTask={id => { if (project) { setWorkspaceTask(id); setPanel('tasks') } else if (phone || !wide) openAgentPage('tasks', id); else openWorkspaceTask(id) }} />)}</div>)}</div>
+      <div className="agent-messages" role="region" aria-label={t('agent.title')} tabIndex={0} data-pagination-edge="start" ref={scroll} onScroll={() => { const element = scroll.current; if (element) { pendingRestoreTop.current = null; stick.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80; setJumpLatest(!stick.current); if (scrollStorageKey) { try { sessionStorage.setItem(scrollStorageKey, JSON.stringify({ top: element.scrollTop, follow: stick.current })) } catch {} } } }}>
+        <div ref={threadContent} className="agent-thread conversation-transcript"><AgentPageBoundary earlier more={!!thread.view?.page?.hasMore} loading={!!thread.loadingOlder} failed={!!thread.olderFailed} load={older} />{thread.loading && <Spin />}{history.entries.map(entry => entry.message ? <AgentMessageView key={entry.id} conversationId={cid} branchId={thread.view?.branchId} transformText={project?.displayText} item={entry.message} node={node} focused={entry.id === focusMessage} readOnly={readOnly} remember={beginMemory} onDelete={!project && !readOnly ? confirmDelete : undefined} canAnswer={!readOnly && !sending && entry.message.seq > latestUserSeq && !settledDispatches.has(entry.message.content.sessionReply?.dispatchId || '')} answer={answer} /> : <div key={entry.id} className="agent-execution-steps">{groupExecutionSteps(entry.activities).map(group => group[0].kind === 'tool' ? <AgentActivity key={group[0].id} items={group} onSession={onSession} conversationId={cid} branchId={thread.view?.branchId} /> : <AgentTaskActivity key={group[0].id} items={group} onTask={id => { if (project) { setWorkspaceTask(id); setPanel('tasks') } else if (phone || !wide) openAgentPage('tasks', id); else openWorkspaceTask(id) }} />)}</div>)}</div>
       </div>
       {jumpLatest && <button type="button" className="agent-jump-latest" aria-label={t('agent.composer.latest')} onClick={() => { stick.current = true; scroll.current?.scrollTo({ top: scroll.current.scrollHeight, behavior: 'smooth' }); setJumpLatest(false) }}><ArrowDown size={18} /></button>}
     </div>
