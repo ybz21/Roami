@@ -117,3 +117,90 @@ func TestGatewayInjectHTTPEndpointsAndPreLaunch(t *testing.T) {
 		t.Fatalf("unexpected PUT view: %+v", updated)
 	}
 }
+
+func TestGatewayInjectMCodePreLaunchSyncsNewModelForSpacedProvider(t *testing.T) {
+	home := t.TempDir()
+	if err := os.Chmod(home, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("MINIMAX_DATA_DIR", "")
+
+	ledger := newLedger(t)
+	h := NewHandler(ledger)
+	catalog, err := openCatalog(ledger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog.value.Sources = []ModelSource{{ID: "src", Name: "Demo", BaseURL: "https://example.invalid/v1", Protocol: "openai-completions", AuthMode: "bearer", APIKey: "k"}}
+	catalog.value.Models = []CatalogModel{
+		{ID: "m1", Name: "Demo Model 1", Protocol: "openai-completions", Strategy: "fixed", Candidates: []ModelCandidate{{SourceID: "src", Model: "demo-1"}}},
+	}
+	h.Catalog = catalog
+
+	pub := httptest.NewServer(http.HandlerFunc(h.publicModels))
+	defer pub.Close()
+	catalog.baseURL = pub.URL
+
+	// Seed ~/.minimax/config.yaml connected to the gateway via a spaced/quoted provider ID.
+	mcodeDir := filepath.Join(home, ".minimax")
+	if err := os.MkdirAll(mcodeDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(mcodeDir, "config.yaml")
+	seed := strings.Join([]string{
+		`defaultModel: "custom_provider:Roami Gateway/roami-default"`,
+		`permissionMode: "off"`,
+		`custom_provider:`,
+		`  "Roami Gateway":`,
+		`    name: Roami Gateway`,
+		`    api: openai-completions`,
+		`    enabled: true`,
+		`    options:`,
+		`      baseURL: "` + pub.URL + `/v1"`,
+		`      apiKey: "old-key"`,
+		`    models:`,
+		`      roami-default:`,
+		`        name: Roami Default`,
+		"",
+	}, "\n")
+	if err := os.WriteFile(cfgPath, []byte(seed), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Add a new model on the gateway side.
+	catalog.value.Models = append(catalog.value.Models, CatalogModel{
+		ID: "m2", Name: "Brand New Model", Protocol: "openai-completions", Strategy: "fixed",
+		Candidates: []ModelCandidate{{SourceID: "src", Model: "demo-2"}},
+	})
+
+	// Opening mcode triggers pre-launch inject; it must update "Roami Gateway" in place.
+	preRec := httptest.NewRecorder()
+	h.ServeHTTP(preRec, httptest.NewRequest(http.MethodPost, "/v1/model-gateway/inject-scripts/mcode/pre-launch", nil))
+	if preRec.Code != http.StatusOK {
+		t.Fatalf("POST pre-launch: %d %s", preRec.Code, preRec.Body.String())
+	}
+	var outcome struct {
+		Ran         bool   `json:"ran"`
+		Applied     bool   `json:"applied"`
+		Changed     bool   `json:"changed"`
+		ErrorCode   string `json:"errorCode"`
+		ErrorDetail string `json:"errorDetail"`
+	}
+	if err := json.Unmarshal(preRec.Body.Bytes(), &outcome); err != nil {
+		t.Fatal(err)
+	}
+	if !outcome.Ran || !outcome.Applied || !outcome.Changed || outcome.ErrorCode != "" {
+		t.Fatalf("expected pre-launch to apply new model cleanly, got %+v", outcome)
+	}
+	written, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(written), "demo-2") {
+		t.Fatalf("expected ~/.minimax/config.yaml to contain newly added model demo-2, got:\n%s", written)
+	}
+	if strings.Count(string(written), `"Roami Gateway":`) != 1 {
+		t.Fatalf("expected exactly one Roami Gateway provider block, got:\n%s", written)
+	}
+}

@@ -410,9 +410,17 @@ def yaml_scalar(val):
         return json.dumps(s, ensure_ascii=False)
     return s
 
+YAML_RESERVED = {"true", "false", "null", "~", "yes", "no", "on", "off", ".inf", "+.inf", "-.inf", ".nan"}
+
 def yaml_key(k):
     s = str(k)
-    if s == "" or any(c in s for c in ":#{}[]&*!|>'\"%@?\n\r\t " + chr(96)) or s[0] in "-":
+    if (
+        s == ""
+        or any(c in s for c in ":#{}[]&*!|>'\"%@?,\n\r\t " + chr(96))
+        or s[0] in "-+."
+        or s.lower() in YAML_RESERVED
+        or re.match(r"^[+-]?(\d|\.\d)", s)
+    ):
         return json.dumps(s, ensure_ascii=False)
     return s
 
@@ -431,6 +439,36 @@ def dump_yaml_map(obj, indent=0):
             out.append(f"{pad}{yaml_key(k)}: {yaml_scalar(v)}")
     return out
 
+def parse_yaml_map_key(line):
+    if not line or line[0] == "\t":
+        return None
+    stripped = line.lstrip(" ")
+    if not stripped or stripped.startswith("#") or stripped.startswith("- "):
+        return None
+    indent = len(line) - len(stripped)
+    if stripped[0] == '"':
+        m = re.match(r'^("(?:\\.|[^"\\])*")\s*:(?:\s+(.*)|$)', stripped)
+        if not m:
+            return None
+        try:
+            key = str(json.loads(m.group(1)))
+        except Exception:
+            key = m.group(1)[1:-1]
+        return indent, key, (m.group(2) or "").strip()
+    if stripped[0] == "'":
+        m = re.match(r"^'((?:''|[^'])*)'\s*:(?:\s+(.*)|$)", stripped)
+        if not m:
+            return None
+        return indent, m.group(1).replace("''", "'"), (m.group(2) or "").strip()
+    m = re.match(r"^(.+?)\s*:(?:\s+(.*)|$)", stripped)
+    if not m:
+        return None
+    return indent, m.group(1).strip(), (m.group(2) or "").strip()
+
+def build_provider_block(indent):
+    pad = " " * indent
+    return [f"{pad}{yaml_key(provider_id)}:"] + dump_yaml_map(provider_entry, indent + 2)
+
 raw = cfg_path.read_text(encoding="utf-8") if cfg_path.exists() else ""
 
 # Update only defaultModel and custom_provider.<provider_id> in place so YAML 1.2 scalars
@@ -441,21 +479,23 @@ out = []
 i = 0
 in_cp = False
 cp_found = False
+cp_child_indent = None
 provider_written = False
-provider_block = [f"  {yaml_key(provider_id)}:"] + dump_yaml_map(provider_entry, 4)
 
 while i < len(lines):
     ln = lines[i]
-    m_top = re.match(r"^([A-Za-z0-9_.\"-]+)\s*:", ln)
-    if m_top:
-        key = m_top.group(1).strip('"')
+    parsed = parse_yaml_map_key(ln)
+    if parsed and parsed[0] == 0:
+        _, key, rest = parsed
         if in_cp and not provider_written:
-            out.extend(provider_block)
+            out.extend(build_provider_block(cp_child_indent or 2))
             provider_written = True
         in_cp = (key == "custom_provider")
         if in_cp:
             cp_found = True
-            out.append(ln)
+            cp_child_indent = None
+            val = re.sub(r"\s+#.*$", "", rest).strip()
+            out.append("custom_provider:" if val in ("", "{}", "null", "~") else ln)
             i += 1
             continue
         if key in drop_top:
@@ -466,24 +506,27 @@ while i < len(lines):
         out.append(ln)
         i += 1
         continue
-    if in_cp:
-        m_sub = re.match(r"^  ([A-Za-z0-9_.\"-]+)\s*:", ln)
-        if m_sub and m_sub.group(1).strip('"') == provider_id:
-            out.extend(provider_block)
-            provider_written = True
+    if in_cp and parsed and parsed[0] > 0:
+        sub_indent, sub_key, _ = parsed
+        if cp_child_indent is None:
+            cp_child_indent = sub_indent
+        if sub_indent == cp_child_indent and sub_key == provider_id:
+            if not provider_written:
+                out.extend(build_provider_block(cp_child_indent))
+                provider_written = True
             i += 1
-            while i < len(lines) and (lines[i].startswith("    ") or lines[i].strip() == ""):
+            while i < len(lines) and (lines[i].strip() == "" or (len(lines[i]) - len(lines[i].lstrip(" "))) > cp_child_indent):
                 i += 1
             continue
     out.append(ln)
     i += 1
 
 if in_cp and not provider_written:
-    out.extend(provider_block)
+    out.extend(build_provider_block(cp_child_indent or 2))
     provider_written = True
 if not cp_found:
     out.append("custom_provider:")
-    out.extend(provider_block)
+    out.extend(build_provider_block(2))
 out.insert(0, f"defaultModel: {yaml_scalar(f'custom_provider:{provider_id}/{default_model}')}")
 rendered = "\n".join(out) + "\n"
 

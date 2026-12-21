@@ -235,3 +235,117 @@ func TestGatewayInjectCustomScriptValidationAndReset(t *testing.T) {
 		t.Fatalf("reset view mismatch: %+v, %v", resetView, err)
 	}
 }
+
+func TestGatewayInjectMCodeUpdatesQuotedAndSpacedProviderInPlace(t *testing.T) {
+	ctx := context.Background()
+	const secretKey = "roami-secret-mcode-spaced"
+	models := []map[string]any{
+		{"id": "roami-default", "name": "Roami Default"},
+		{"id": "roami.gateway/demo/old-model", "name": "Old Model"},
+	}
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"object": "list", "data": models})
+	}))
+	defer gateway.Close()
+
+	home := t.TempDir()
+	if err := os.Chmod(home, 0700); err != nil {
+		t.Fatal(err)
+	}
+	data := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("MINIMAX_DATA_DIR", "")
+
+	cfgPath := filepath.Join(home, ".minimax", "config.yaml")
+	initial := strings.Join([]string{
+		`defaultModel: "custom_provider:Roami Gateway/roami.gateway/demo/old-model"`,
+		`logLevel: info`,
+		`permissionMode: "off"`,
+		`custom_provider:`,
+		`  roami_existing:`,
+		`    name: Other Gateway`,
+		`    api: openai-completions`,
+		`    enabled: true`,
+		`    options:`,
+		`      baseURL: http://127.0.0.1:19999/v1`,
+		`      apiKey: other-key`,
+		`    models:`,
+		`      keep-me:`,
+		`        name: Keep Me`,
+		`  "Roami Gateway":`,
+		`    name: Roami Gateway`,
+		`    api: openai-completions`,
+		`    enabled: true`,
+		`    options:`,
+		`      baseURL: "` + gateway.URL + `/v1"`,
+		`      apiKey: old-key`,
+		`    models:`,
+		`      roami.gateway/demo/old-model:`,
+		`        name: Old Model`,
+		`defaultModelVariant: ""`,
+		"",
+	}, "\n")
+	if err := writePrivate(cfgPath, []byte(initial)); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate adding a new model (including a numeric/colon model ID) on the gateway.
+	models = append(models,
+		map[string]any{"id": "roami.gateway/demo/new-model:free", "name": "New Model"},
+		map[string]any{"id": "12345", "name": "Numeric Model"},
+	)
+
+	store := NewStore(data)
+	env := GatewayInjectEnv{
+		Origin:       gateway.URL,
+		BaseURL:      gateway.URL + "/v1",
+		ModelsURL:    gateway.URL + "/v1/models",
+		APIKey:       secretKey,
+		ProviderID:   "Roami Gateway",
+		DefaultModel: "roami.gateway/demo/old-model",
+		Protocol:     "openai-completions",
+		AuthMode:     "api-key",
+	}
+
+	res, err := store.RunGatewayInject(ctx, "mcode", env, GatewayInjectRunRequest{DryRun: false, Trigger: "gateway_refresh"})
+	if err != nil {
+		t.Fatalf("RunGatewayInject: %v", err)
+	}
+	if res.ErrorCode != "" || !res.Applied || !res.Changed {
+		t.Fatalf("expected clean in-place update without duplicate key error, got %+v", res)
+	}
+
+	raw, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	values, err := yamlDocument(raw)
+	if err != nil {
+		t.Fatalf("updated config.yaml is not valid YAML: %v\n%s", err, raw)
+	}
+	if got := textAt(values, "custom_provider", "Roami Gateway", "models", "roami.gateway/demo/new-model:free", "name"); got != "New Model" {
+		t.Fatalf("missing newly added gateway model in Roami Gateway provider, got %q\n%s", got, raw)
+	}
+	if got := textAt(values, "custom_provider", "Roami Gateway", "models", "12345", "name"); got != "Numeric Model" {
+		t.Fatalf("missing numeric model key, got %q\n%s", got, raw)
+	}
+	if got := textAt(values, "custom_provider", "roami_existing", "models", "keep-me", "name"); got != "Keep Me" {
+		t.Fatalf("unrelated custom_provider entry was clobbered: %q\n%s", got, raw)
+	}
+	if strings.Contains(string(raw), "defaultModelVariant") {
+		t.Fatalf("stale defaultModelVariant should be removed:\n%s", raw)
+	}
+
+	// Second run with the same catalog must be idempotent.
+	second, err := store.RunGatewayInject(ctx, "mcode", env, GatewayInjectRunRequest{DryRun: false, Trigger: "pre_launch"})
+	if err != nil {
+		t.Fatalf("second RunGatewayInject: %v", err)
+	}
+	if second.ErrorCode != "" || second.Changed || second.Applied {
+		t.Fatalf("expected idempotent second run, got %+v", second)
+	}
+}
