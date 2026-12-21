@@ -13,6 +13,7 @@
 // 而正常波动（18 → 50 → 18）不单调，一次性尖峰也不单调，两者都不会触发。
 
 import { useSyncExternalStore } from 'react'
+import { appBasePath } from './node-url'
 import { isHubMode } from './node-url'
 
 export type HubSample = { at: number; rss: number; goroutines: number; heap: number; tunnels: number; requests: number }
@@ -104,7 +105,7 @@ function emit() { subs.forEach((f) => f()) }
 async function poll() {
   if (!isHubMode()) return
   try {
-    const r = await fetch('/api/hub/self', { cache: 'no-store' })
+    const r = await fetch(`${appBasePath()}/api/hub/self`, { cache: 'no-store' })
     if (!r.ok) return
     const d = (await r.json())?.data
     if (!d) return

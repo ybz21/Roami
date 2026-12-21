@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -37,6 +38,9 @@ func runServer() {
 	tlsFlag := flag.Bool("tls", false, "强制启用自签 HTTPS（覆盖配置里的 web.tls=false）")
 	tlsCertFlag := flag.String("tls-cert", "", "TLS 证书路径（缺省 <home>/tls/cert.pem，缺失则自动生成）")
 	tlsKeyFlag := flag.String("tls-key", "", "TLS 私钥路径（缺省 <home>/tls/key.pem，缺失则自动生成）")
+	unixSocketFlag := flag.String("unix-socket", "", "监听 Unix Domain Socket 路径（覆盖 ROAMI_UNIX_SOCKET；启用时自动关闭 TLS/P2P）")
+	trustProxyTokenFileFlag := flag.String("trust-proxy-token-file", "", "受信任反向代理共享令牌文件路径（覆盖 ROAMI_TRUST_PROXY_TOKEN_FILE）")
+	basePathFlag := flag.String("base-path", "", "反向代理子路径前缀，如 /roami（覆盖 ROAMI_BASE_PATH）")
 	flag.Usage = help.PrintServerHelp
 	flag.Parse()
 
@@ -91,7 +95,10 @@ func runServer() {
 	totp := conf.ResolvedTOTPSecret()
 
 	// TLS：配置 web.tls 或 -tls 真值开启。证书缺失则就地生成自签证书（SAN 覆盖本机 IP + 配置的 tls_san）。
-	tlsOn := conf.Web.TLS || *tlsFlag
+	unixSocket := strings.TrimSpace(firstNonEmpty(*unixSocketFlag, os.Getenv("ROAMI_UNIX_SOCKET")))
+	trustProxyTokenFile := strings.TrimSpace(firstNonEmpty(*trustProxyTokenFileFlag, os.Getenv("ROAMI_TRUST_PROXY_TOKEN_FILE")))
+	basePath := server.NormalizeBasePath(firstNonEmpty(*basePathFlag, os.Getenv("ROAMI_BASE_PATH")))
+	tlsOn := (conf.Web.TLS || *tlsFlag) && unixSocket == ""
 	certPath := instance.TLSCertPath(*tlsCertFlag)
 	keyPath := firstNonEmpty(*tlsKeyFlag, envOr("ROAM_WEB_TLS_KEY", envOr("TTMUX_WEB_TLS_KEY", "")), filepath.Join(instance.DataDir(), "tls", "key.pem"))
 	// 「下载证书」端点下发的是根 CA（手机装它），而非服务器叶子证书。
@@ -124,16 +131,17 @@ func runServer() {
 			return config.SavePassword(cfgPath, newPW)
 		},
 		Version:       version,
-		P2PEnabled:    conf.Web.P2PEnabled,
+		P2PEnabled:    conf.Web.P2PEnabled && unixSocket == "",
 		P2PICEServers: conf.Web.P2PICEServers,
 		P2PUDPPort:    conf.Web.P2PUDPPort,
-		P2PUPnP:       conf.Web.P2PUPnP,
-		P2PMDNS:       conf.Web.P2PMDNS,
+		P2PUPnP:       conf.Web.P2PUPnP && unixSocket == "",
+		P2PMDNS:       conf.Web.P2PMDNS && unixSocket == "",
 		ConfigPath:    cfgPath,
 		Cluster:       conf.Cluster,
 		SDK:           conf.SDK,
 		Bind:          bind,
 		TLSEnabled:    tlsOn,
+		BasePath:      basePath,
 	}
 
 	// 诊断口：默认不开，ROAM_PPROF=127.0.0.1:6060 才起（只绑回环，见 pprof.go）
@@ -181,7 +189,9 @@ func runServer() {
 		r = server.New(cfg)
 		stopLogCleanup = session.StartTerminalLogCleanup(conf.Storage, nativeBackend)
 		defer stopLogCleanup()
-		stopBrowserRecovery = browser.StartRecovery(context.Background())
+		if unixSocket == "" {
+			stopBrowserRecovery = browser.StartRecovery(context.Background())
+		}
 		go plugincmd.MaintainDaemon(context.Background(), bin, 15*time.Second)
 		if cl != nil {
 			cl.Handler = r // 业务 Handler 不变，隧道请求经内部主体放行本地鉴权
@@ -207,6 +217,36 @@ func runServer() {
 		os.Exit(0)
 	}()
 
+	if unixSocket != "" {
+		if info, err := os.Lstat(unixSocket); err == nil {
+			if info.Mode()&os.ModeSymlink != 0 || info.Mode()&os.ModeSocket == 0 {
+				log.Fatalf("unix socket 路径已被非 socket 文件占用: %s", unixSocket)
+			}
+			_ = os.Remove(unixSocket)
+		}
+		if err := os.MkdirAll(filepath.Dir(unixSocket), 0o700); err != nil {
+			log.Fatalf("创建 unix socket 目录失败: %v", err)
+		}
+		ln, err := net.Listen("unix", unixSocket)
+		if err != nil {
+			log.Fatalf("监听 unix socket 失败(%s): %v", unixSocket, err)
+		}
+		defer func() {
+			_ = ln.Close()
+			_ = os.Remove(unixSocket)
+		}()
+		_ = os.Chmod(unixSocket, 0o600)
+		handler, err := server.WrapHandler(r, basePath, trustProxyTokenFile)
+		if err != nil {
+			log.Fatalf("初始化代理鉴权中间件失败: %v", err)
+		}
+		log.Printf("Roami Web 监听 unix://%s  (CLI=%s, base=%q)", unixSocket, bin, basePath)
+		srv := &http.Server{Handler: handler}
+		if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
+			log.Fatal(err)
+		}
+		return
+	}
 	if tlsOn {
 		gen, err := ensureSelfSignedCert(certPath, keyPath, conf.Web.TLSSAN)
 		if err != nil {
@@ -224,8 +264,12 @@ func runServer() {
 		}
 		return
 	}
-	log.Printf("Roami Web 监听 http://%s  (CLI=%s)", bind, bin)
-	if err := r.Run(bind); err != nil {
+	handler, err := server.WrapHandler(r, basePath, trustProxyTokenFile)
+	if err != nil {
+		log.Fatalf("初始化代理鉴权中间件失败: %v", err)
+	}
+	log.Printf("Roami Web 监听 http://%s  (CLI=%s, base=%q)", bind, bin, basePath)
+	if err := (&http.Server{Addr: bind, Handler: handler}).ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)
 	}
 }

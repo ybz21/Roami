@@ -13,6 +13,7 @@ import { api } from '../../api'
 import { useI18n } from '../../i18n'
 import { relTime } from '../../time-format'
 import { NodeMark, nodeDotColor } from './NodeMark'
+import { appBasePath } from './node-url'
 import { setCurrentNode, useClusterNodes, useCurrentNodeId, type ClusterNode } from './node-url'
 import { hubReasonText, assessHub } from './hub-health'
 import HostMonitorPanel, { type Snapshot } from '../plugins/HostMonitorPanel'
@@ -34,7 +35,7 @@ type SelfData = {
 /** 中心自己的接口永远不带 /n/<id> 前缀——加了就成了「问某台节点中心怎么样」。 */
 async function getSelf(): Promise<SelfData | null> {
   try {
-    const r = await fetch('/api/hub/self', { cache: 'no-store' })
+    const r = await fetch(`${appBasePath()}/api/hub/self`, { cache: 'no-store' })
     if (!r.ok) return null
     return (await r.json())?.data || null
   } catch { return null }

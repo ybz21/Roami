@@ -1,4 +1,4 @@
-import { nodeApi } from './node-url'
+import { appBasePath, nodeApi } from './node-url'
 
 export async function waitForClusterRecovery(timeoutMs = 30000, intervalMs = 1500) {
   const probe = nodeApi('/cluster/config')
@@ -22,7 +22,7 @@ export async function waitForClusterRecovery(timeoutMs = 30000, intervalMs = 150
 }
 
 export async function hubConfiguration(method = 'GET', body?: unknown) {
-  const response = await fetch('/api/cluster/config', {
+  const response = await fetch(`${appBasePath()}/api/cluster/config`, {
     method, cache: 'no-store',
     ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
   })

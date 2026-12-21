@@ -92,6 +92,7 @@ type Config struct {
 	NodeClient *node.Client
 	Bind       string
 	TLSEnabled bool
+	BasePath   string // 可选：反向代理子路径前缀，如 /roami
 
 	// NativeSessionBackend mounts the native roami-term WebSocket bridge when configured.
 	NativeSessionBackend sessionbackend.SessionBackend
@@ -444,7 +445,7 @@ func New(cfg Config) *gin.Engine {
 		g.GET("/logs/:name", hub.Logs)
 	}
 
-	mountWeb(r, cfg.FrontendDir, func(c *gin.Context) bool {
+	mountWeb(r, cfg.FrontendDir, cfg.BasePath, func(c *gin.Context) bool {
 		return serveFilePath(c, a.Middleware(), h)
 	})
 	return r
@@ -527,6 +528,9 @@ func firstNonEmptyStr(a, b string) string {
 // mountPublic 注册免登录的公开端点（登录 / 首次设置 / 版本 / 检测更新 / 下载证书 /
 // 导航起始页）。单机（New）与中心（NewHub）共用同一套入口。
 func mountPublic(r *gin.Engine, a *auth.Auth, cfg Config) {
+	r.GET("/api/health", func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"status": "ok"})
+	})
 	r.POST("/api/login", a.Login)
 	r.POST("/api/logout", a.Logout)
 	r.POST("/api/setup", a.Setup)                // 首次设置口令（仅当尚未设置口令时可用），成功即发会话
@@ -646,9 +650,10 @@ func hasWebUI(frontendDir string) bool {
 	return frontendDir != "" && fileExists(filepath.Join(frontendDir, "index.html"))
 }
 
-func mountWeb(r *gin.Engine, frontendDir string, fileFallback func(*gin.Context) bool) {
+func mountWeb(r *gin.Engine, frontendDir, basePath string, fileFallback func(*gin.Context) bool) {
 	indexPath := filepath.Join(frontendDir, "index.html")
 	useReact := hasWebUI(frontendDir)
+	normalizedBase := NormalizeBasePath(basePath)
 
 	if useReact {
 		assetsDir := filepath.Join(frontendDir, "assets")
@@ -706,6 +711,13 @@ func mountWeb(r *gin.Engine, frontendDir string, fileFallback func(*gin.Context)
 	serve := func(c *gin.Context) {
 		c.Header("Cache-Control", "no-cache, no-store, must-revalidate")
 		if useReact {
+			if normalizedBase != "" {
+				raw, err := os.ReadFile(indexPath)
+				if err == nil {
+					c.Data(http.StatusOK, "text/html; charset=utf-8", InjectBasePathHTML(raw, normalizedBase))
+					return
+				}
+			}
 			c.File(indexPath)
 			return
 		}

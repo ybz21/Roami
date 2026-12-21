@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
@@ -22,6 +23,7 @@ type Connection struct {
 	Client      *http.Client
 	Origin      string
 	credentials string
+	proxyToken  string
 }
 
 type savedCookie struct {
@@ -40,6 +42,26 @@ func ConnectFresh(server string) (*Connection, error) {
 func connect(server string, loadSavedLogin bool) (*Connection, error) {
 	if server == "" {
 		server = os.Getenv("ROAMI_SERVER")
+	}
+	unixSocket := ""
+	if strings.HasPrefix(server, "unix://") {
+		unixSocket = strings.TrimPrefix(server, "unix://")
+	} else if server == "" {
+		unixSocket = strings.TrimSpace(os.Getenv("ROAMI_UNIX_SOCKET"))
+	}
+	if unixSocket != "" {
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "unix", unixSocket)
+		}
+		var proxyToken string
+		if tokenFile := strings.TrimSpace(os.Getenv("ROAMI_TRUST_PROXY_TOKEN_FILE")); tokenFile != "" {
+			if raw, err := os.ReadFile(tokenFile); err == nil {
+				proxyToken = strings.TrimSpace(string(raw))
+			}
+		}
+		client := &http.Client{Timeout: 30 * time.Second, Transport: transport, CheckRedirect: StopAtRedirect}
+		return &Connection{Client: client, Origin: "http://roami.local", proxyToken: proxyToken}, nil
 	}
 	inferred := server == ""
 	if inferred {
@@ -108,6 +130,9 @@ func (a *Connection) Request(method, path string, body any) (json.RawMessage, er
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if a.proxyToken != "" {
+		req.Header.Set("X-Roami-Proxy-Token", a.proxyToken)
 	}
 	res, err := a.Client.Do(req)
 	if err != nil {

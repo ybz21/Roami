@@ -27,7 +27,7 @@ func TestFilePathLinks(t *testing.T) {
 	g.GET("/file/stat", h.FileStat)
 	g.GET("/file/serve/*path", h.FileServe)
 	g.HEAD("/file/serve/*path", h.FileServe)
-	mountWeb(r, "", func(c *gin.Context) bool {
+	mountWeb(r, "", "", func(c *gin.Context) bool {
 		return serveFilePath(c, a.Middleware(), h)
 	})
 

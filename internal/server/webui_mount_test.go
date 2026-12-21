@@ -16,7 +16,7 @@ import (
 func TestMountWebReturns503WithoutLegacyFallbackWhenMissing(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	mountWeb(r, "", nil)
+	mountWeb(r, "", "", nil)
 
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
@@ -53,7 +53,7 @@ func TestMountWebAndVersionReportReactWebUI(t *testing.T) {
 			FrontendDir: frontendDir,
 			Version:     "test-v1",
 		})
-		mountWeb(r, frontendDir, nil)
+		mountWeb(r, frontendDir, "", nil)
 
 		vRec := httptest.NewRecorder()
 		r.ServeHTTP(vRec, httptest.NewRequest(http.MethodGet, "/api/version", nil))

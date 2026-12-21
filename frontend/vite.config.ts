@@ -10,6 +10,7 @@ const pdfResources = ['cmaps', 'standard_fonts'].flatMap(directory => {
 
 // 开发期把 /api（含 WebSocket）代理到后端 Gin（:13579）
 export default defineConfig({
+  base: './',
   plugins: [react(), {
     name: 'pdf-document-resources',
     generateBundle() {

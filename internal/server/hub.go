@@ -66,6 +66,6 @@ func NewHub(cfg Config) *gin.Engine {
 	ng := r.Group("/n/:nodeId", a.Middleware())
 	ng.Any("/*path", brk.ProxyNode)
 
-	mountWeb(r, cfg.FrontendDir, nil)
+	mountWeb(r, cfg.FrontendDir, cfg.BasePath, nil)
 	return r
 }

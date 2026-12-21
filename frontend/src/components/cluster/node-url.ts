@@ -97,16 +97,31 @@ function isHubLocal(path: string): boolean {
 }
 
 /**
+ * 运行时子路径前缀（例如挂在 Blade OS 的 /roami/ 下时由后端注入 window.__ROAMI_BASE__）。
+ * 根路径部署时为空字符串，零开销。
+ */
+export function appBasePath(): string {
+  try {
+    const raw = (window as unknown as { __ROAMI_BASE__?: string }).__ROAMI_BASE__ || ''
+    if (!raw || raw === '/') return ''
+    return (raw.startsWith('/') ? raw : '/' + raw).replace(/\/+$/, '')
+  } catch {
+    return ''
+  }
+}
+
+/**
  * 给路径加上机器前缀。**所有**业务 HTTP / WS / 原生资源 URL 都要过这里——
  * 包括 <img src>、<iframe src>、<a download>、window.open 这些加不了 header 的，
  * 这也正是身份走路径而不走 header 的原因。认证类路径除外，见 HUB_LOCAL。
  */
 export function nodePath(path: string, originNode: string | null = nodeId): string {
-  if (!originNode) return path
+  const base = appBasePath()
+  if (!originNode) return `${base}${path}`
   // path 形如 /api/login；这里比的是去掉 /api 之后的那一段
   const rel = path.startsWith('/api') ? path.slice(4) : path
-  if (isHubLocal(rel)) return path
-  return `/n/${encodeURIComponent(originNode)}${path}`
+  if (isHubLocal(rel)) return `${base}${path}`
+  return `${base}/n/${encodeURIComponent(originNode)}${path}`
 }
 
 /** `/api/...` 的简写；传的 p 以 / 开头，如 nodeApi('/sessions')。 */
@@ -146,7 +161,7 @@ export function useHubMode(): boolean {
  */
 export async function bootstrapCluster(): Promise<void> {
   try {
-    const r = await fetch('/api/hub/bootstrap', { cache: 'no-store' })
+    const r = await fetch(`${appBasePath()}/api/hub/bootstrap`, { cache: 'no-store' })
     if (!r.ok) return // 404 = 单机；401 = 未登录，登录后 App 会再引导一次
     const data = (await r.json())?.data || {}
     nodes = data.nodes || []
@@ -169,7 +184,7 @@ export async function bootstrapCluster(): Promise<void> {
 export async function refreshClusterNodes(): Promise<void> {
   if (!hub) return
   try {
-    const r = await fetch('/api/hub/nodes', { cache: 'no-store' })
+    const r = await fetch(`${appBasePath()}/api/hub/nodes`, { cache: 'no-store' })
     if (!r.ok) return
     nodes = (await r.json())?.data || []
     emit()
