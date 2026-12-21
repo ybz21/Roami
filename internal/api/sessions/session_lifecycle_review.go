@@ -14,6 +14,7 @@ import (
 
 	agentlifecycle "github.com/ybz21/Roami/internal/agent/lifecycle"
 	"github.com/ybz21/Roami/internal/id"
+	"github.com/ybz21/Roami/internal/modelgateway"
 
 	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 
@@ -138,7 +139,7 @@ func (a *Handler) lifecycleReview(ctx context.Context, o life.Operation) (any, e
 	if !apiReviewer {
 		if !o.Has("review-launch-intent") {
 			prompt := reviewerPromptForPair(author.Session, o.Intent.Launch.Task)
-			runPreLaunchGatewayInject(ctx, rt.HomeDir, rt.DataDir, spec.Agent)
+			modelgateway.TriggerPreLaunchInject(ctx, rt.HomeDir, rt.DataDir, spec.Agent)
 			command := spec.Command
 			if spec.Agent == "mcode" {
 				command, err = buildMCodeInteractiveCommand(ctx, rt, prepared.Path, spec.Command, prompt)

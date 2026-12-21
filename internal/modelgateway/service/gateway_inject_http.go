@@ -19,13 +19,14 @@ const injectScriptsPrefix = "/v1/model-gateway/inject-scripts/"
 
 type gatewayInjectAPIView struct {
 	agentproviders.GatewayInjectView
-	GatewayReady     bool   `json:"gatewayReady"`
-	GatewayConnected bool   `json:"gatewayConnected"`
-	GatewayBaseURL   string `json:"gatewayBaseUrl"`
-	GatewayModelsURL string `json:"gatewayModelsUrl"`
-	DefaultModel     string `json:"defaultModel"`
-	ProviderID       string `json:"providerId"`
-	KeyDisabled      bool   `json:"keyDisabled"`
+	GatewayReady              bool   `json:"gatewayReady"`
+	GatewayConnected          bool   `json:"gatewayConnected"`
+	GatewayProviderConfigured bool   `json:"gatewayProviderConfigured"`
+	GatewayBaseURL            string `json:"gatewayBaseUrl"`
+	GatewayModelsURL          string `json:"gatewayModelsUrl"`
+	DefaultModel              string `json:"defaultModel"`
+	ProviderID                string `json:"providerId"`
+	KeyDisabled               bool   `json:"keyDisabled"`
 }
 
 func (s *CatalogStore) resolveInjectContext(ctx context.Context, kind string) (agentproviders.GatewayInjectEnv, bool, bool, bool) {
@@ -119,14 +120,15 @@ func (s *CatalogStore) buildInjectAPIView(ctx context.Context, kind string) (gat
 	}
 	env, connected, hasProvider, keyDisabled := s.resolveInjectContext(ctx, kind)
 	return gatewayInjectAPIView{
-		GatewayInjectView: view,
-		GatewayReady:      env.Origin != "",
-		GatewayConnected:  connected || hasProvider,
-		GatewayBaseURL:    env.BaseURL,
-		GatewayModelsURL:  env.ModelsURL,
-		DefaultModel:      env.DefaultModel,
-		ProviderID:        env.ProviderID,
-		KeyDisabled:       keyDisabled,
+		GatewayInjectView:         view,
+		GatewayReady:              env.Origin != "",
+		GatewayConnected:          connected,
+		GatewayProviderConfigured: hasProvider,
+		GatewayBaseURL:            env.BaseURL,
+		GatewayModelsURL:          env.ModelsURL,
+		DefaultModel:              env.DefaultModel,
+		ProviderID:                env.ProviderID,
+		KeyDisabled:               keyDisabled,
 	}, nil
 }
 

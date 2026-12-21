@@ -79,12 +79,13 @@ type GatewayInjectEnv struct {
 	SyncMode        string
 }
 
-// GatewayInjectKinds dynamically returns every registered agent kind that exposes
-// native settings files and can participate in gateway injection.
+// GatewayInjectKinds dynamically returns every registered agent kind whose
+// native settings spec defines a gateway injection script.
 func GatewayInjectKinds() []string {
 	var kinds []string
 	for _, kind := range agent.Kinds() {
-		if HasNativeSettings(kind) {
+		spec, ok := nativeAgentSpecs[kind]
+		if ok && spec.defaultScript != "" {
 			kinds = append(kinds, kind)
 		}
 	}
@@ -96,7 +97,8 @@ func GatewayInjectKinds() []string {
 // even when the agent's currently active defaultModel points elsewhere (e.g. Official mode).
 func (s *Store) HasGatewayProvider(_ context.Context, kind, baseOrigin string) bool {
 	baseOrigin = strings.TrimRight(strings.TrimSpace(baseOrigin), "/")
-	if baseOrigin == "" || !HasNativeSettings(kind) {
+	spec, ok := nativeAgentSpecs[kind]
+	if baseOrigin == "" || !ok || spec.hasGatewayURL == nil || agent.Get(kind) == nil {
 		return false
 	}
 	_, docs, err := s.nativeSettingsDocuments(kind)
@@ -115,74 +117,8 @@ func (s *Store) HasGatewayProvider(_ context.Context, kind, baseOrigin string) b
 		if err != nil || values == nil {
 			continue
 		}
-		switch kind {
-		case "claude":
-			if matches(textAt(values, "env", "ANTHROPIC_BASE_URL")) {
-				return true
-			}
-		case "codex":
-			if providers, ok := values["model_providers"].(map[string]any); ok {
-				for id := range providers {
-					if matches(textAt(values, "model_providers", id, "base_url")) {
-						return true
-					}
-				}
-			}
-		case "mcode":
-			if providers, ok := values["custom_provider"].(map[string]any); ok {
-				for id := range providers {
-					if !mcodeProviderDisabled(values, id) && matches(textAt(values, "custom_provider", id, "options", "baseURL")) {
-						return true
-					}
-				}
-			}
-		case "opencode":
-			if providers, ok := values["providers"].(map[string]any); ok {
-				for id := range providers {
-					if matches(textAt(values, "providers", id, "settings", "baseURL")) {
-						return true
-					}
-				}
-			}
-			if providers, ok := values["provider"].(map[string]any); ok {
-				for id := range providers {
-					if matches(textAt(values, "provider", id, "options", "baseURL")) {
-						return true
-					}
-				}
-			}
-		case "pi":
-			if providers, ok := values["providers"].(map[string]any); ok {
-				for id := range providers {
-					if matches(textAt(values, "providers", id, "baseUrl")) {
-						return true
-					}
-				}
-			}
-		default:
-			if containsGatewayEndpoint(values, matches) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func containsGatewayEndpoint(v any, matches func(string) bool) bool {
-	switch typed := v.(type) {
-	case string:
-		return matches(typed)
-	case map[string]any:
-		for _, child := range typed {
-			if containsGatewayEndpoint(child, matches) {
-				return true
-			}
-		}
-	case []any:
-		for _, child := range typed {
-			if containsGatewayEndpoint(child, matches) {
-				return true
-			}
+		if spec.hasGatewayURL(doc, values, matches) {
+			return true
 		}
 	}
 	return false
@@ -230,10 +166,11 @@ func (s *Store) injectScriptPath(kind string) string {
 }
 
 func defaultInjectPolicy(kind string) (enabled, autoSync, autoOnLaunch bool) {
-	if kind == "antigravity" {
+	spec, ok := nativeAgentSpecs[kind]
+	if !ok {
 		return false, false, false
 	}
-	return true, true, true
+	return spec.defaultEnabled, spec.defaultAutoSync, spec.defaultOnLaunch
 }
 
 func (s *Store) loadInjectState() (gatewayInjectState, error) {

@@ -116,7 +116,7 @@ func (h *Handler) prepareNativeLaunch(ctx context.Context, kind, model, workdir 
 	plan.lifecycleArgs = args
 	normalizedKind := normalizeAgentKind(a.Kind())
 	if absDataDir != "" {
-		modelgateway.TriggerPreLaunchInject(ctx, "", absDataDir, normalizedKind)
+		modelgateway.TriggerPreLaunchInject(ctx, h.HomeDir, absDataDir, normalizedKind)
 	}
 	if normalizedKind == "mcode" && absDataDir != "" {
 		if resolved, syncErr := agentproviders.NewStore(absDataDir).EnsureMCodeGatewayLaunchConfig(ctx, model); syncErr == nil && resolved != "" {

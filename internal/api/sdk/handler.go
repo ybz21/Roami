@@ -62,6 +62,7 @@ type TranscriptDelegate interface {
 type Handler struct {
 	Auth          *auth.Auth
 	Config        config.SDK
+	HomeDir       string
 	DataDir       string
 	Version       string
 	Store         *sdk.StateStore

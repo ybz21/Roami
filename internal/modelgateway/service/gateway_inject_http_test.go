@@ -283,7 +283,8 @@ func TestGatewayInjectModelsOnlySyncPreservesNonGatewayDefaultAcrossAgents(t *te
 	defer pub.Close()
 	catalog.baseURL = pub.URL
 
-	// 1. mcode: active defaultModel is official minimax/MiniMax-M4, but custom_provider has Roami Gateway.
+	// 1. mcode: active defaultModel is official minimax/MiniMax-M4, custom_provider has Roami Gateway
+	// using origin-only baseURL (without /v1) and extra custom fields that must be preserved.
 	mcodeDir := filepath.Join(home, ".minimax")
 	if err := os.MkdirAll(mcodeDir, 0700); err != nil {
 		t.Fatal(err)
@@ -293,11 +294,12 @@ func TestGatewayInjectModelsOnlySyncPreservesNonGatewayDefaultAcrossAgents(t *te
 		`defaultModel: minimax/MiniMax-M4`,
 		`custom_provider:`,
 		`  "Roami Gateway":`,
-		`    name: Roami Gateway`,
-		`    api: openai-completions`,
+		`    name: My Local Gateway`,
+		`    api: anthropic-messages`,
 		`    enabled: true`,
+		`    customMeta: keep-me`,
 		`    options:`,
-		`      baseURL: "` + pub.URL + `/v1"`,
+		`      baseURL: "` + pub.URL + `"`,
 		`      apiKey: old-key`,
 		`    models:`,
 		`      stale-model:`,
@@ -307,7 +309,22 @@ func TestGatewayInjectModelsOnlySyncPreservesNonGatewayDefaultAcrossAgents(t *te
 		t.Fatal(err)
 	}
 
-	// 2. codex: active model_provider is openai, but [model_providers."Roami Gateway"] points to local gateway.
+	// Verify GET view distinguishes active connection (false) from configured provider (true).
+	getRec := httptest.NewRecorder()
+	h.ServeHTTP(getRec, httptest.NewRequest(http.MethodGet, "/v1/model-gateway/inject-scripts/mcode", nil))
+	if getRec.Code != http.StatusOK {
+		t.Fatalf("GET inject-scripts/mcode: %d %s", getRec.Code, getRec.Body.String())
+	}
+	var mcodeView gatewayInjectAPIView
+	if err := json.Unmarshal(getRec.Body.Bytes(), &mcodeView); err != nil {
+		t.Fatal(err)
+	}
+	if mcodeView.GatewayConnected || !mcodeView.GatewayProviderConfigured {
+		t.Fatalf("expected gatewayConnected=false and gatewayProviderConfigured=true, got %+v", mcodeView)
+	}
+
+	// 2. codex: active model_provider is openai, [model_providers."Roami Gateway"] uses origin-only
+	// base_url and custom provider settings that must be preserved in models_only mode.
 	codexDir := filepath.Join(home, ".codex")
 	if err := os.MkdirAll(codexDir, 0700); err != nil {
 		t.Fatal(err)
@@ -318,16 +335,18 @@ func TestGatewayInjectModelsOnlySyncPreservesNonGatewayDefaultAcrossAgents(t *te
 		`model = "gpt-5"`,
 		``,
 		`[model_providers."Roami Gateway"]`,
-		`name = "Roami Gateway"`,
-		`base_url = "` + pub.URL + `/v1"`,
-		`wire_api = "responses"`,
+		`name = "My Custom Gateway"`,
+		`base_url = "` + pub.URL + `"`,
+		`wire_api = "chat"`,
+		`request_max_retries = 7`,
+		`http_headers = { "X-Custom" = "keep" }`,
 		`experimental_bearer_token = "old-key"`,
 		"",
 	}, "\n")), 0600); err != nil {
 		t.Fatal(err)
 	}
 
-	// 3. pi: active defaultProvider is "other", but models.json has a local gateway provider.
+	// 3. pi: active defaultProvider is "other", but models.json has a local gateway provider (origin-only).
 	piDir := filepath.Join(home, ".pi", "agent")
 	if err := os.MkdirAll(piDir, 0700); err != nil {
 		t.Fatal(err)
@@ -337,17 +356,17 @@ func TestGatewayInjectModelsOnlySyncPreservesNonGatewayDefaultAcrossAgents(t *te
 	if err := os.WriteFile(piSettings, []byte(`{"defaultProvider":"other","defaultModel":"other-1"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(piModels, []byte(`{"providers":{"other":{"name":"Other","baseUrl":"https://other.invalid/v1","api":"openai-completions","apiKey":"k","models":[{"id":"other-1","name":"Other 1"}]},"Roami Gateway":{"name":"Roami Gateway","baseUrl":"`+pub.URL+`/v1","api":"openai-completions","apiKey":"old","models":[{"id":"stale","name":"Stale"}]}}}`), 0600); err != nil {
+	if err := os.WriteFile(piModels, []byte(`{"providers":{"other":{"name":"Other","baseUrl":"https://other.invalid/v1","api":"openai-completions","apiKey":"k","models":[{"id":"other-1","name":"Other 1"}]},"Roami Gateway":{"name":"Roami Gateway","baseUrl":"`+pub.URL+`","api":"openai-completions","apiKey":"old","models":[{"id":"stale","name":"Stale"}]}}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 
-	// 4. opencode: active model is "other/other-1", but providers has a local gateway provider.
+	// 4. opencode: active model is "other/other-1", providers has a local gateway provider (origin-only).
 	ocDir := filepath.Join(home, ".config", "opencode")
 	if err := os.MkdirAll(ocDir, 0700); err != nil {
 		t.Fatal(err)
 	}
 	ocCfg := filepath.Join(ocDir, "opencode.json")
-	if err := os.WriteFile(ocCfg, []byte(`{"model":"other/other-1","providers":{"other":{"name":"Other","package":"@opencode/ai/providers/openai-compatible","settings":{"baseURL":"https://other.invalid/v1","apiKey":"k"},"models":{"other-1":{"name":"Other 1"}}},"Roami Gateway":{"name":"Roami Gateway","package":"@opencode/ai/providers/openai-compatible","settings":{"baseURL":"`+pub.URL+`/v1","apiKey":"old"},"models":{"stale":{"name":"Stale"}}}}}`), 0600); err != nil {
+	if err := os.WriteFile(ocCfg, []byte(`{"model":"other/other-1","providers":{"other":{"name":"Other","package":"@opencode/ai/providers/openai-compatible","settings":{"baseURL":"https://other.invalid/v1","apiKey":"k"},"models":{"other-1":{"name":"Other 1"}}},"Roami Gateway":{"name":"Roami Gateway","package":"@opencode/ai/providers/openai-compatible","settings":{"baseURL":"`+pub.URL+`","apiKey":"old"},"models":{"stale":{"name":"Stale"}}}}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -360,12 +379,23 @@ func TestGatewayInjectModelsOnlySyncPreservesNonGatewayDefaultAcrossAgents(t *te
 	}
 
 	mcRaw, _ := os.ReadFile(mcodeCfg)
-	if !strings.Contains(string(mcRaw), "defaultModel: minimax/MiniMax-M4") || !strings.Contains(string(mcRaw), "fresh-model") {
-		t.Fatalf("mcode models_only mismatch:\n%s", mcRaw)
+	mcText := string(mcRaw)
+	if !strings.Contains(mcText, "defaultModel: minimax/MiniMax-M4") ||
+		!strings.Contains(mcText, "fresh-model") ||
+		!strings.Contains(mcText, "name: My Local Gateway") ||
+		!strings.Contains(mcText, "api: anthropic-messages") ||
+		!strings.Contains(mcText, "customMeta: keep-me") {
+		t.Fatalf("mcode models_only clobbered provider fields or missed model:\n%s", mcText)
 	}
 	cxRaw, _ := os.ReadFile(codexCfg)
-	if !strings.Contains(string(cxRaw), `model_provider = "openai"`) || !strings.Contains(string(cxRaw), `model_catalog_url = "`+pub.URL+`/v1/models"`) {
-		t.Fatalf("codex models_only mismatch:\n%s", cxRaw)
+	cxText := string(cxRaw)
+	if !strings.Contains(cxText, `model_provider = "openai"`) ||
+		!strings.Contains(cxText, `model_catalog_url = "`+pub.URL+`/v1/models"`) ||
+		!strings.Contains(cxText, `name = "My Custom Gateway"`) ||
+		!strings.Contains(cxText, `wire_api = "chat"`) ||
+		!strings.Contains(cxText, `request_max_retries = 7`) ||
+		!strings.Contains(cxText, `http_headers = { "X-Custom" = "keep" }`) {
+		t.Fatalf("codex models_only clobbered provider fields or missed catalog url:\n%s", cxText)
 	}
 	piSetRaw, _ := os.ReadFile(piSettings)
 	piModRaw, _ := os.ReadFile(piModels)
