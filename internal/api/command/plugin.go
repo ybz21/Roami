@@ -186,6 +186,17 @@ func (a *Handler) PluginRun(c *gin.Context) {
 		return
 	}
 	args := []string{"plugin", "run", id + ":" + strings.TrimPrefix(b.Command, short+".")}
+	if len(b.Args) == 0 {
+		res := defaultPluginRunCache.do(id+"\x00"+b.Command, func() (string, string, error) {
+			return a.CLI.RunJSON(args...)
+		})
+		if res.errCode != "" {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": res.errCode, "message": res.errMsg}})
+			return
+		}
+		c.Data(http.StatusOK, "application/json; charset=utf-8", res.payload)
+		return
+	}
 	for k, v := range b.Args {
 		if strings.TrimSpace(k) == "" {
 			continue
