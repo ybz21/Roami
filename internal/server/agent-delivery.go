@@ -15,6 +15,11 @@ import (
 	"github.com/ybz21/Roami/internal/server/config"
 )
 
+const (
+	agentDeliveryBaseInterval = time.Second
+	agentDeliveryMaxInterval  = 15 * time.Second
+)
+
 func agentDeliveryLoop(ctx context.Context, cfg Config, handler *api.API) {
 	paths, err := agentruntime.Resolve(config.Home(), cfg.DataDir)
 	if err != nil {
@@ -22,37 +27,58 @@ func agentDeliveryLoop(ctx context.Context, cfg Config, handler *api.API) {
 	}
 	client := &http.Client{Transport: agentruntime.Transport(paths.Socket), Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	defer client.CloseIdleConnections()
-	ticker := time.NewTicker(time.Second)
-	defer ticker.Stop()
+	interval := agentDeliveryBaseInterval
+	timer := time.NewTimer(interval)
+	defer timer.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
-			_ = deliverAgentOnce(ctx, client, handler.DeliverAgentNotice)
+		case <-timer.C:
+			delivered, _ := deliverAgentOnce(ctx, client, handler.DeliverAgentNotice)
+			if delivered {
+				interval = agentDeliveryBaseInterval
+			} else {
+				interval = nextAgentDeliveryInterval(interval)
+			}
+			timer.Reset(interval)
 		}
 	}
 }
 
-func deliverAgentOnce(ctx context.Context, client *http.Client, send func(context.Context, api.AgentNotice) api.AgentDeliveryOutcome) error {
+func nextAgentDeliveryInterval(current time.Duration) time.Duration {
+	if current >= agentDeliveryMaxInterval {
+		return agentDeliveryMaxInterval
+	}
+	next := current * 2
+	if next > agentDeliveryMaxInterval {
+		return agentDeliveryMaxInterval
+	}
+	return next
+}
+
+func deliverAgentOnce(ctx context.Context, client *http.Client, send func(context.Context, api.AgentNotice) api.AgentDeliveryOutcome) (bool, error) {
 	var reply struct {
 		Data *api.AgentNotice `json:"data"`
 	}
 	if err := agentDeliveryRequest(ctx, client, "/internal/deliveries/claim", nil, &reply); err != nil {
-		return err
+		return false, err
 	}
 	if reply.Data == nil {
-		return nil
+		return false, nil
 	}
 	notice := *reply.Data
 	if !api.ValidAgentNotice(notice) {
-		return fmt.Errorf("INVALID_AGENT_DELIVERY")
+		return false, fmt.Errorf("INVALID_AGENT_DELIVERY")
 	}
 	deadline, cancel := context.WithTimeout(ctx, 10*time.Second)
 	outcome := send(deadline, notice)
 	cancel()
 	body := map[string]any{"claimToken": notice.ClaimToken, "outcome": outcome}
-	return agentDeliveryRequest(ctx, client, "/internal/deliveries/"+url.PathEscape(notice.ID)+"/receipt", body, nil)
+	if err := agentDeliveryRequest(ctx, client, "/internal/deliveries/"+url.PathEscape(notice.ID)+"/receipt", body, nil); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func agentDeliveryRequest(ctx context.Context, client *http.Client, path string, body any, output any) error {
