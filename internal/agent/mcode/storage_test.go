@@ -443,3 +443,24 @@ func TestSubmittedPromptAndObserveTurnSupportPastedTextAttachment(t *testing.T) 
 		t.Fatal("accepted attachment outside v2/assets")
 	}
 }
+
+func TestOpenSnapshotSupportsMultiQueryLookupAndDisplay(t *testing.T) {
+	home, workspace, _ := mcodeStore(t, "")
+	snap, err := OpenSnapshot(home)
+	if err != nil {
+		t.Fatalf("OpenSnapshot: %v", err)
+	}
+	defer snap.Close()
+
+	session, err := snap.Lookup(sampleSessionID)
+	if err != nil || session.Directory != workspace || session.ID != sampleSessionID {
+		t.Fatalf("Lookup: %+v err=%v", session, err)
+	}
+	rows, more, err := snap.Display(sampleSessionID, 0, 0, 50)
+	if err != nil || more || len(rows) != 1 {
+		t.Fatalf("Display: rows=%d more=%t err=%v", len(rows), more, err)
+	}
+	if err := snap.Verify(); err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+}

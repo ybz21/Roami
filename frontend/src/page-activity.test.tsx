@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { App as AntApp } from 'antd'
 import ViewBoundary from './app/ViewBoundary'
 import { useViewState, useViewRef, useViewRetention } from './view-state'
-import { usePageEffect } from './page-activity'
+import { usePageEffect, useRouteEffect } from './page-activity'
 
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks() })
 
@@ -51,6 +51,24 @@ it('pauses page work while the browser document is hidden', () => {
   hidden = true; fireEvent(document, new Event('visibilitychange'))
   expect(stop).toHaveBeenCalledTimes(1)
   hidden = false; fireEvent(document, new Event('visibilitychange'))
+  expect(start).toHaveBeenCalledTimes(2)
+})
+
+it('keeps route effects alive across browser tab visibility changes and suspends on route deactivation', () => {
+  let hidden = false
+  vi.spyOn(document, 'hidden', 'get').mockImplementation(() => hidden)
+  const start = vi.fn(), stop = vi.fn()
+  function Page() { useRouteEffect(() => { start(); return stop }, []); return null }
+  const view = (active: boolean) => <ViewBoundary page="browser" lifetime="retain" active={active} mobile={false} hasDock={false}><Page /></ViewBoundary>
+  const rendered = render(view(true))
+  expect(start).toHaveBeenCalledTimes(1)
+  hidden = true; fireEvent(document, new Event('visibilitychange'))
+  expect(stop).toHaveBeenCalledTimes(0)
+  hidden = false; fireEvent(document, new Event('visibilitychange'))
+  expect(start).toHaveBeenCalledTimes(1)
+  rendered.rerender(view(false))
+  expect(stop).toHaveBeenCalledTimes(1)
+  rendered.rerender(view(true))
   expect(start).toHaveBeenCalledTimes(2)
 })
 

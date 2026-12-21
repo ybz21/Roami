@@ -229,18 +229,18 @@ func liveStoreFD(dirPath, path string, current os.FileInfo) bool {
 	return found
 }
 
-func Discover(pid int, directory string, started time.Time) (home, id string) {
-	if pid <= 1 || started.IsZero() || !filepath.IsAbs(directory) || !InteractiveProcess(pid) {
-		return "", ""
+func ResolveHome(pid int) (home, resumeID string, ok bool) {
+	if pid <= 1 || !InteractiveProcess(pid) {
+		return "", "", false
 	}
 	argv := ProcessArgv(pid)
 	env, err := procEnvironment(pid)
 	if err != nil || !MatchesProcess(argv) {
-		return "", ""
+		return "", "", false
 	}
-	explicit, ok := profileArg(argv)
-	if !ok {
-		return "", ""
+	explicit, valid := profileArg(argv)
+	if !valid {
+		return "", "", false
 	}
 	home = env[DataDirEnv]
 	if home == "" {
@@ -250,50 +250,90 @@ func Discover(pid int, directory string, started time.Time) (home, id string) {
 		}
 		home = profileHome(env["HOME"], profile)
 		if home == "" {
-			return "", ""
+			return "", "", false
 		}
 		if explicit == "" && !LiveStore(pid, home) {
 			home = profileFromFD(pid, env["HOME"])
 		}
 	}
 	if !LiveStore(pid, home) {
-		return "", ""
+		return "", "", false
 	}
-	if id = ResumeID(argv); id != "" {
-		session, err := Lookup(home, id)
-		if err == nil && session.Directory == directory {
-			return home, id
+	return home, ResumeID(argv), true
+}
+
+func discoverIDInDB(ctx context.Context, db *sql.DB, pid int, directory string, started time.Time) (string, error) {
+	rows, err := db.QueryContext(ctx, `SELECT DISTINCT
+		CASE WHEN typeof(s.session_id) = 'text' AND length(CAST(s.session_id AS BLOB)) = 36 THEN s.session_id END
+		FROM local_runtime_turn_ingress i JOIN local_runtime_sessions s ON s.session_id = i.session_id
+		WHERE i.accepted_at_ms >= ? AND s.workspace_dir = ? AND s.parent_session_id IS NULL
+		AND s.archived = 0 AND s.session_kind = 'conversation' AND length(CAST(i.input_metadata_json AS BLOB)) <= 16384
+		AND CASE WHEN json_valid(i.input_metadata_json) THEN
+			json_extract(i.input_metadata_json,'$.pluginHookSession.ownership.claimId') LIKE ? END
+		LIMIT 2`, started.UnixMilli(), directory, fmt.Sprintf("turn-lease:%d:%%", pid))
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	var id string
+	for rows.Next() {
+		var candidate string
+		if rows.Scan(&candidate) != nil || id != "" || !ValidConversationID(candidate) {
+			return "", os.ErrInvalid
 		}
+		id = candidate
+	}
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	if !ValidConversationID(id) {
+		return "", os.ErrNotExist
+	}
+	return id, nil
+}
+
+func Discover(pid int, directory string, started time.Time) (home, id string) {
+	home, session, err := DiscoverSession(pid, directory, started)
+	if err != nil {
 		return "", ""
 	}
-	// The TUI replaces argv with its process title. Only a recorded turn owner can
-	// identify a manually opened conversation after the original argv is lost.
+	return home, session.ID
+}
+
+// DiscoverSession resolves the MCode home, conversation ID, and Session row in one store snapshot.
+func DiscoverSession(pid int, directory string, started time.Time) (home string, session Session, err error) {
+	if started.IsZero() || !filepath.IsAbs(directory) {
+		return "", Session{}, os.ErrInvalid
+	}
+	home, resumeID, ok := ResolveHome(pid)
+	if !ok {
+		return "", Session{}, os.ErrNotExist
+	}
 	err = withDB(home, func(ctx context.Context, db *sql.DB) error {
-		rows, err := db.QueryContext(ctx, `SELECT DISTINCT
-			CASE WHEN typeof(s.session_id) = 'text' AND length(CAST(s.session_id AS BLOB)) = 36 THEN s.session_id END
-			FROM local_runtime_turn_ingress i JOIN local_runtime_sessions s ON s.session_id = i.session_id
-			WHERE i.accepted_at_ms >= ? AND s.workspace_dir = ? AND s.parent_session_id IS NULL
-			AND s.archived = 0 AND s.session_kind = 'conversation' AND length(CAST(i.input_metadata_json AS BLOB)) <= 16384
-			AND CASE WHEN json_valid(i.input_metadata_json) THEN
-				json_extract(i.input_metadata_json,'$.pluginHookSession.ownership.claimId') LIKE ? END
-			LIMIT 2`, started.UnixMilli(), directory, fmt.Sprintf("turn-lease:%d:%%", pid))
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var candidate string
-			if rows.Scan(&candidate) != nil || id != "" || !ValidConversationID(candidate) {
-				return os.ErrInvalid
+		id := resumeID
+		if id == "" {
+			// The TUI replaces argv with its process title. Only a recorded turn owner can
+			// identify a manually opened conversation after the original argv is lost.
+			var derr error
+			id, derr = discoverIDInDB(ctx, db, pid, directory, started)
+			if derr != nil {
+				return derr
 			}
-			id = candidate
 		}
-		return rows.Err()
+		found, lerr := lookup(ctx, db, id)
+		if lerr != nil || found.Directory != directory {
+			if lerr == nil {
+				lerr = os.ErrNotExist
+			}
+			return lerr
+		}
+		session = found
+		return nil
 	})
-	if err != nil || !ValidConversationID(id) {
-		return "", ""
+	if err != nil {
+		return "", Session{}, err
 	}
-	return home, id
+	return home, session, nil
 }
 
 func profileFromFD(pid int, userHome string) string {

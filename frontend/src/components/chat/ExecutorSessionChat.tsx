@@ -64,7 +64,7 @@ export default function ExecutorSessionChat({ sessionId, sessionIdentity, execut
     {actionsContainer === undefined ? actions : actionsContainer && createPortal(actions, actionsContainer)}
     <div className="executor-session-view">
       {(terminalOpened || !canRenderChat) && <div className="executor-session-terminal" style={{ visibility: showChat ? 'hidden' : 'inherit', pointerEvents: showChat ? 'none' : 'inherit' }} aria-hidden={showChat}>
-        <Term name={sessionId} fontSize={Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--fs-sm'))} active={!showChat} restore={false} />
+        <Term name={sessionId} fontSize={Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--fs-sm')) || 13} active={!showChat} restore={false} />
       </div>}
       {showChat && (executor === 'antigravity' && antigravityIdentity
         ? <AntigravityChat name={sessionId} identity={antigravityIdentity} sessionIdentity={sessionIdentity} active onSend={onSend} />
