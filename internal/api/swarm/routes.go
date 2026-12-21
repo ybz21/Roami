@@ -186,6 +186,7 @@ func (h *handler) mount(g *gin.RouterGroup, localMode bool) {
 	g.GET("/:id", h.getSwarm)
 	g.PATCH("/:id", h.updateSwarm)
 	g.DELETE("/:id", h.deleteSwarm)
+	g.POST("/:id/slug-rename", h.renameSwarmSlug)
 
 	g.GET("/:id/members", h.listMembers)
 	g.POST("/:id/members", h.addMember)
@@ -193,6 +194,7 @@ func (h *handler) mount(g *gin.RouterGroup, localMode bool) {
 	g.PATCH("/:id/members/:mid", h.updateMember)
 	g.DELETE("/:id/members/:mid", h.retireMember)
 	g.POST("/:id/members/:mid/session", h.controlMemberSession)
+	g.POST("/:id/members/:mid/slug-rename", h.renameMemberSlug)
 	g.GET("/:id/members/:mid/inbox", h.pullInbox)
 
 	g.GET("/:id/tasks", h.listTasks)
@@ -204,6 +206,14 @@ func (h *handler) mount(g *gin.RouterGroup, localMode bool) {
 
 	g.GET("/:id/artifacts", h.listArtifacts)
 	g.POST("/:id/artifacts", h.submitArtifact)
+	g.PATCH("/:id/artifacts/:aid", h.archiveArtifact)
+	g.DELETE("/:id/artifacts/:aid", h.deleteArtifact)
+
+	g.GET("/:id/memory", h.readMemory)
+	g.PUT("/:id/memory", h.writeMemory)
+	g.POST("/:id/memory/append", h.appendMemory)
+	g.POST("/:id/memory/compact", h.compactMemory)
+	g.GET("/:id/memory/status", h.memoryStatus)
 
 	g.GET("/:id/crons", h.listCrons)
 	g.POST("/:id/crons", h.addCron)
@@ -277,6 +287,21 @@ func (h *handler) deleteSwarm(c *gin.Context) {
 	writeData(c, http.StatusOK, gin.H{"id": id, "deleted": true})
 }
 
+func (h *handler) renameSwarmSlug(c *gin.Context) {
+	var body struct {
+		Slug string `json:"slug"`
+	}
+	if !decodeJSON(c, &body) {
+		return
+	}
+	updated, err := h.svc.RenameSwarmSlug(c.Request.Context(), c.Param("id"), body.Slug)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	writeData(c, http.StatusOK, updated)
+}
+
 func (h *handler) listMembers(c *gin.Context) {
 	includeRetired, err := parseOptionalBool(c.Query("includeRetired"), false)
 	if err != nil {
@@ -346,6 +371,21 @@ func (h *handler) controlMemberSession(c *gin.Context) {
 		return
 	}
 	view, err := h.svc.ControlMemberSession(c.Request.Context(), c.Param("id"), c.Param("mid"), body.Action)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	writeData(c, http.StatusOK, view)
+}
+
+func (h *handler) renameMemberSlug(c *gin.Context) {
+	var body struct {
+		Slug string `json:"slug"`
+	}
+	if !decodeJSON(c, &body) {
+		return
+	}
+	view, err := h.svc.RenameMemberSlug(c.Request.Context(), c.Param("id"), c.Param("mid"), body.Slug)
 	if err != nil {
 		writeServiceError(c, err)
 		return
@@ -516,7 +556,16 @@ func (h *handler) listArtifacts(c *gin.Context) {
 		writeServiceError(c, err)
 		return
 	}
-	artifacts, err := h.svc.ListArtifacts(c.Request.Context(), c.Param("id"), strings.TrimSpace(c.Query("taskId")), limit)
+	taskID := strings.TrimSpace(c.Query("task"))
+	if taskID == "" {
+		taskID = strings.TrimSpace(c.Query("taskId"))
+	}
+	artifacts, err := h.svc.ListArtifacts(c.Request.Context(), c.Param("id"), swarm.ArtifactFilter{
+		TaskID:   taskID,
+		Kind:     strings.TrimSpace(c.Query("kind")),
+		Archived: strings.TrimSpace(c.Query("archived")),
+		Limit:    limit,
+	})
 	if err != nil {
 		writeServiceError(c, err)
 		return
@@ -537,12 +586,108 @@ func (h *handler) submitArtifact(c *gin.Context) {
 			req.MemberID = hdr
 		}
 	}
-	artifact, err := h.svc.SubmitArtifact(c.Request.Context(), c.Param("id"), req)
+	result, err := h.svc.SubmitArtifact(c.Request.Context(), c.Param("id"), req)
 	if err != nil {
 		writeServiceError(c, err)
 		return
 	}
-	writeData(c, http.StatusCreated, artifact)
+	writeData(c, http.StatusCreated, result)
+}
+
+func (h *handler) archiveArtifact(c *gin.Context) {
+	var body struct {
+		Archived *bool `json:"archived"`
+	}
+	if !decodeJSON(c, &body) {
+		return
+	}
+	if body.Archived == nil {
+		writeError(c, http.StatusBadRequest, swarm.ErrInvalid.Error(), "archived boolean field is required")
+		return
+	}
+	updated, err := h.svc.ArchiveArtifact(c.Request.Context(), c.Param("id"), c.Param("aid"), *body.Archived)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	writeData(c, http.StatusOK, updated)
+}
+
+func (h *handler) deleteArtifact(c *gin.Context) {
+	aid := c.Param("aid")
+	if err := h.svc.DeleteArtifact(c.Request.Context(), c.Param("id"), aid); err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	writeData(c, http.StatusOK, gin.H{"id": aid, "deleted": true})
+}
+
+func (h *handler) readMemory(c *gin.Context) {
+	actor, _ := resolveCallerMemberHeader(c)
+	doc, err := h.svc.ReadMemory(c.Request.Context(), c.Param("id"), swarm.ReadMemoryRequest{
+		Scope:         strings.TrimSpace(c.Query("scope")),
+		MemberRef:     strings.TrimSpace(c.Query("member")),
+		ActorMemberID: actor,
+	})
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	writeData(c, http.StatusOK, doc)
+}
+
+func (h *handler) writeMemory(c *gin.Context) {
+	var req swarm.WriteMemoryRequest
+	if !decodeJSON(c, &req) {
+		return
+	}
+	actor, _ := resolveCallerMemberHeader(c)
+	req.ActorMemberID = actor
+	doc, err := h.svc.WriteMemory(c.Request.Context(), c.Param("id"), req)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	writeData(c, http.StatusOK, doc)
+}
+
+func (h *handler) appendMemory(c *gin.Context) {
+	var req swarm.AppendMemoryRequest
+	if !decodeJSON(c, &req) {
+		return
+	}
+	actor, _ := resolveCallerMemberHeader(c)
+	req.ActorMemberID = actor
+	doc, err := h.svc.AppendMemory(c.Request.Context(), c.Param("id"), req)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	writeData(c, http.StatusOK, doc)
+}
+
+func (h *handler) compactMemory(c *gin.Context) {
+	var req swarm.CompactMemoryRequest
+	if !decodeJSON(c, &req) {
+		return
+	}
+	actor, _ := resolveCallerMemberHeader(c)
+	req.ActorMemberID = actor
+	res, err := h.svc.CompactMemory(c.Request.Context(), c.Param("id"), req)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	writeData(c, http.StatusOK, res)
+}
+
+func (h *handler) memoryStatus(c *gin.Context) {
+	report, err := h.svc.CheckMemoryStatus(c.Request.Context(), c.Param("id"))
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	writeData(c, http.StatusOK, report)
 }
 
 func (h *handler) listCrons(c *gin.Context) {
@@ -723,8 +868,12 @@ func mapServiceError(err error) (int, string) {
 	switch {
 	case errors.Is(err, swarm.ErrInvalid):
 		return http.StatusBadRequest, swarm.ErrInvalid.Error()
+	case errors.Is(err, swarm.ErrSlugImmutable):
+		return http.StatusBadRequest, swarm.ErrSlugImmutable.Error()
 	case errors.Is(err, swarm.ErrScopeMismatch):
 		return http.StatusForbidden, swarm.ErrScopeMismatch.Error()
+	case errors.Is(err, swarm.ErrMemoryForbidden):
+		return http.StatusForbidden, swarm.ErrMemoryForbidden.Error()
 	case errors.Is(err, swarm.ErrNotFound):
 		return http.StatusNotFound, swarm.ErrNotFound.Error()
 	case errors.Is(err, swarm.ErrMemberMissing):
@@ -735,6 +884,10 @@ func mapServiceError(err error) (int, string) {
 		return http.StatusNotFound, swarm.ErrCronMissing.Error()
 	case errors.Is(err, swarm.ErrConflict):
 		return http.StatusConflict, swarm.ErrConflict.Error()
+	case errors.Is(err, swarm.ErrAmbiguousMember):
+		return http.StatusConflict, swarm.ErrAmbiguousMember.Error()
+	case errors.Is(err, swarm.ErrMemoryCapacity):
+		return http.StatusUnprocessableEntity, swarm.ErrMemoryCapacity.Error()
 	case errors.Is(err, swarm.ErrLaunchFailed):
 		return http.StatusInternalServerError, swarm.ErrLaunchFailed.Error()
 	default:

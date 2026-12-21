@@ -9,6 +9,7 @@ import (
 type LaunchRequest struct {
 	SwarmID       string
 	SwarmName     string
+	SwarmSlug     string
 	ProjectID     string
 	ProjectDir    string
 	Member        Member

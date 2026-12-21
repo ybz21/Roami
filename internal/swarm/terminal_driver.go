@@ -277,7 +277,7 @@ func (d *TerminalDriver) Launch(ctx context.Context, req LaunchRequest) (string,
 		env = append(env, "ROAMI_SWARM_API="+d.apiBaseURL)
 	}
 
-	sessionID := newSwarmSessionID(swarmID, memberID)
+	sessionID := newSwarmSessionID(req.SwarmSlug, req.Member.Slug, swarmID, memberID)
 	spec := sessionbackend.CreateSpec{
 		SessionID: sessionID,
 		Label:     buildSessionLabel(req.SwarmName, req.Member.Name, memberID),
@@ -775,8 +775,20 @@ func hasActiveSubprocess(st sessionbackend.SessionState) bool {
 	return false
 }
 
-func newSwarmSessionID(swarmID, memberID string) string {
-	return fmt.Sprintf("swarm-%s-%s-%s", sanitizeIDPart(swarmID, 12), sanitizeIDPart(memberID, 12), randomHex(4))
+func newSwarmSessionID(teamSlug, roleSlug, swarmID, memberID string) string {
+	teamPart := strings.TrimSpace(teamSlug)
+	if teamPart == "" {
+		teamPart = sanitizeIDPart(swarmID, 12)
+	} else {
+		teamPart = sanitizeIDPart(teamPart, 16)
+	}
+	rolePart := strings.TrimSpace(roleSlug)
+	if rolePart == "" {
+		rolePart = sanitizeIDPart(memberID, 12)
+	} else {
+		rolePart = sanitizeIDPart(rolePart, 16)
+	}
+	return fmt.Sprintf("sw-%s-%s-%s", teamPart, rolePart, randomHex(2))
 }
 
 func sanitizeIDPart(value string, maxLen int) string {

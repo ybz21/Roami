@@ -32,20 +32,24 @@ var v2OnlyCommands = map[string]bool{
 	"task":           true,
 	"submit":         true,
 	"artifacts":      true,
+	"artifact":       true,
+	"slug":           true,
+	"memory":         true,
 	"cron":           true,
 	"migrate-legacy": true,
 }
 
 var v2OnlyMemberActions = map[string]bool{
-	"remove":  true,
-	"rm":      true,
-	"mission": true,
-	"switch":  true,
-	"start":   true,
-	"restart": true,
-	"stop":    true,
-	"pause":   true,
-	"resume":  true,
+	"remove":      true,
+	"rm":          true,
+	"mission":     true,
+	"switch":      true,
+	"start":       true,
+	"restart":     true,
+	"stop":        true,
+	"pause":       true,
+	"resume":      true,
+	"slug-rename": true,
 }
 
 var v1OnlyMemberActions = map[string]bool{
@@ -400,7 +404,7 @@ func runV2(ctx context.Context, injected *V2Client, rt runtime.Runtime, args []s
 	}
 	if hasHelpFlag(rest) || (len(rest) > 0 && rest[len(rest)-1] == "help") {
 		topic := []string{cmd}
-		if (cmd == "task" || cmd == "cron" || cmd == "member") && len(rest) > 0 && !strings.HasPrefix(rest[0], "-") && rest[0] != "help" {
+		if (cmd == "task" || cmd == "cron" || cmd == "member" || cmd == "slug" || cmd == "memory" || cmd == "artifacts" || cmd == "artifact") && len(rest) > 0 && !strings.HasPrefix(rest[0], "-") && rest[0] != "help" {
 			topic = append(topic, rest[0])
 		}
 		return showV2Help(w, topic)
@@ -425,8 +429,12 @@ func runV2(ctx context.Context, injected *V2Client, rt runtime.Runtime, args []s
 		return runV2MemberGroup(ctx, injected, rt, rest, w)
 	case "submit":
 		return runV2Submit(ctx, injected, rt, rest, w)
-	case "artifacts":
+	case "artifacts", "artifact":
 		return runV2Artifacts(ctx, injected, rt, rest, w)
+	case "slug":
+		return runV2SlugGroup(ctx, injected, rt, rest, w)
+	case "memory":
+		return runV2MemoryGroup(ctx, injected, rt, rest, w)
 	case "cron":
 		return runV2CronGroup(ctx, injected, rt, rest, w)
 	case "new", "create":
@@ -1141,13 +1149,15 @@ func runV2MemberGroup(ctx context.Context, injected *V2Client, rt runtime.Runtim
 		return runV2MemberPause(ctx, injected, rt, rest, true, w)
 	case "resume":
 		return runV2MemberPause(ctx, injected, rt, rest, false, w)
+	case "slug-rename":
+		return runV2MemberSlugRename(ctx, injected, rt, rest, w)
 	default:
-		return fmt.Errorf("SWARM_INVALID_INPUT: unknown member subcommand %q (expected add|remove|mission|switch|start|restart|stop|ls)", action)
+		return fmt.Errorf("SWARM_INVALID_INPUT: unknown member subcommand %q (expected add|remove|mission|switch|start|restart|stop|slug-rename|ls)", action)
 	}
 }
 
 func runV2MemberAdd(ctx context.Context, injected *V2Client, rt runtime.Runtime, args []string, w io.Writer) error {
-	opts, err := parseV2Options(args, "executor model role mission", "start no-start")
+	opts, err := parseV2Options(args, "executor model role mission slug", "start no-start")
 	if err != nil {
 		return err
 	}
@@ -1196,6 +1206,7 @@ func runV2MemberAdd(ctx context.Context, injected *V2Client, rt runtime.Runtime,
 
 	member, raw, err := client.AddMember(ctx, swarmID, V2AddMemberRequest{
 		Name:     name,
+		Slug:     opts.value("slug"),
 		Role:     role,
 		Mission:  strings.TrimSpace(opts.rawValue("mission")),
 		Executor: executor,
@@ -1208,9 +1219,87 @@ func runV2MemberAdd(ctx context.Context, injected *V2Client, rt runtime.Runtime,
 	if isV2JSON(opts) {
 		return writeJSON(w, raw)
 	}
-	fmt.Fprintf(w, "已添加成员 %s (%s) [%s | %s/%s | %s]\n",
-		member.Name, member.ID, member.Role, member.Executor, fallbackDash(member.Model), fallbackRuntimeState(member.RuntimeState))
+	fmt.Fprintf(w, "已添加成员 %s (%s, slug=%s) [%s | %s/%s | %s]\n",
+		member.Name, member.ID, fallbackDash(member.Slug), member.Role, member.Executor, fallbackDash(member.Model), fallbackRuntimeState(member.RuntimeState))
 	return nil
+}
+
+func runV2MemberSlugRename(ctx context.Context, injected *V2Client, rt runtime.Runtime, args []string, w io.Writer) error {
+	opts, err := parseV2Options(args, "", "")
+	if err != nil {
+		return err
+	}
+	posSwarm, pos, err := takeOptionalSwarmPositional(opts, 2)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 2 || strings.TrimSpace(pos[0]) == "" || strings.TrimSpace(pos[1]) == "" {
+		return fmt.Errorf("SWARM_INVALID_INPUT: usage: roami swarm member slug-rename <member> <new-slug>")
+	}
+	memberRef := stripAtPrefix(pos[0])
+	newSlug := strings.TrimSpace(pos[1])
+	swarmID, err := resolveV2SwarmID(opts, posSwarm)
+	if err != nil {
+		return err
+	}
+	client, closeFn, err := openV2Client(injected, rt, opts, swarmID, resolveV2MemberID(opts))
+	if err != nil {
+		return err
+	}
+	defer closeFn()
+
+	updated, raw, err := client.RenameMemberSlug(ctx, swarmID, memberRef, newSlug)
+	if err != nil {
+		return err
+	}
+	if isV2JSON(opts) {
+		return writeJSON(w, raw)
+	}
+	fmt.Fprintf(w, "已更新成员 %s (%s) slug 为 %s\n", updated.Name, updated.ID, updated.Slug)
+	return nil
+}
+
+func runV2SlugGroup(ctx context.Context, injected *V2Client, rt runtime.Runtime, args []string, w io.Writer) error {
+	if len(args) == 0 {
+		return showV2Help(w, []string{"slug"})
+	}
+	action, rest := args[0], args[1:]
+	switch action {
+	case "rename":
+		opts, err := parseV2Options(rest, "", "")
+		if err != nil {
+			return err
+		}
+		posSwarm, pos, err := takeOptionalSwarmPositional(opts, 1)
+		if err != nil {
+			return err
+		}
+		if len(pos) != 1 || strings.TrimSpace(pos[0]) == "" {
+			return fmt.Errorf("SWARM_INVALID_INPUT: usage: roami swarm slug rename <new-slug>")
+		}
+		newSlug := strings.TrimSpace(pos[0])
+		swarmID, err := resolveV2SwarmID(opts, posSwarm)
+		if err != nil {
+			return err
+		}
+		client, closeFn, err := openV2Client(injected, rt, opts, swarmID, resolveV2MemberID(opts))
+		if err != nil {
+			return err
+		}
+		defer closeFn()
+
+		updated, raw, err := client.RenameSwarmSlug(ctx, swarmID, newSlug)
+		if err != nil {
+			return err
+		}
+		if isV2JSON(opts) {
+			return writeJSON(w, raw)
+		}
+		fmt.Fprintf(w, "已更新团队 %s (%s) slug 为 %s\n", updated.Name, updated.ID, updated.Slug)
+		return nil
+	default:
+		return fmt.Errorf("SWARM_INVALID_INPUT: unknown slug subcommand %q (expected rename)", action)
+	}
 }
 
 func runV2MemberRemove(ctx context.Context, injected *V2Client, rt runtime.Runtime, args []string, w io.Writer) error {
@@ -1463,7 +1552,7 @@ func runV2MemberPause(ctx context.Context, injected *V2Client, rt runtime.Runtim
 }
 
 func runV2Submit(ctx context.Context, injected *V2Client, rt runtime.Runtime, args []string, w io.Writer) error {
-	opts, err := parseV2Options(args, "file summary task", "")
+	opts, err := parseV2Options(args, "file summary task kind", "")
 	if err != nil {
 		return err
 	}
@@ -1481,6 +1570,12 @@ func runV2Submit(ctx context.Context, injected *V2Client, rt runtime.Runtime, ar
 	if summary == "" {
 		return fmt.Errorf("SWARM_INVALID_INPUT: --summary is required")
 	}
+	kind := opts.value("kind")
+	if kind != "" {
+		if _, err := swarmcore.NormalizeArtifactKind(kind); err != nil {
+			return err
+		}
+	}
 	swarmID, err := resolveV2SwarmID(opts, posSwarm)
 	if err != nil {
 		return err
@@ -1492,11 +1587,12 @@ func runV2Submit(ctx context.Context, injected *V2Client, rt runtime.Runtime, ar
 	}
 	defer closeFn()
 
-	artifact, raw, err := client.SubmitArtifact(ctx, swarmID, V2SubmitArtifactRequest{
+	res, raw, err := client.SubmitArtifact(ctx, swarmID, V2SubmitArtifactRequest{
 		TaskID:   opts.value("task"),
 		MemberID: memberID,
 		Path:     filePath,
 		Summary:  summary,
+		Kind:     kind,
 	})
 	if err != nil {
 		return err
@@ -1504,12 +1600,31 @@ func runV2Submit(ctx context.Context, injected *V2Client, rt runtime.Runtime, ar
 	if isV2JSON(opts) {
 		return writeJSON(w, raw)
 	}
-	fmt.Fprintf(w, "已登记产物 %s: %s (%d B) — %s\n", artifact.ID, artifact.Path, artifact.Bytes, artifact.Summary)
+	fmt.Fprintf(w, "已登记产物 %s [%s v%d]: %s (%d B) — %s\n", res.ID, fallbackDash(res.Kind), res.Revision, res.Path, res.Bytes, res.Summary)
+	for _, warn := range res.Warnings {
+		fmt.Fprintf(w, "警告: %s\n", warn)
+	}
 	return nil
 }
 
 func runV2Artifacts(ctx context.Context, injected *V2Client, rt runtime.Runtime, args []string, w io.Writer) error {
-	opts, err := parseV2Options(args, "task limit", "")
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		switch args[0] {
+		case "ls", "list":
+			return runV2ArtifactsList(ctx, injected, rt, args[1:], w)
+		case "archive":
+			return runV2ArtifactsArchive(ctx, injected, rt, args[1:], true, w)
+		case "unarchive":
+			return runV2ArtifactsArchive(ctx, injected, rt, args[1:], false, w)
+		case "rm", "remove", "delete":
+			return runV2ArtifactsDelete(ctx, injected, rt, args[1:], w)
+		}
+	}
+	return runV2ArtifactsList(ctx, injected, rt, args, w)
+}
+
+func runV2ArtifactsList(ctx context.Context, injected *V2Client, rt runtime.Runtime, args []string, w io.Writer) error {
+	opts, err := parseV2Options(args, "task kind archived limit", "")
 	if err != nil {
 		return err
 	}
@@ -1523,7 +1638,11 @@ func runV2Artifacts(ctx context.Context, injected *V2Client, rt runtime.Runtime,
 	if err != nil {
 		return err
 	}
-	filter := V2ArtifactFilter{TaskID: opts.value("task")}
+	filter := V2ArtifactFilter{
+		TaskID:   opts.value("task"),
+		Kind:     opts.value("kind"),
+		Archived: opts.value("archived"),
+	}
 	if opts.has("limit") {
 		n, err := strconv.Atoi(opts.value("limit"))
 		if err != nil || n < 1 || n > 200 {
@@ -1551,10 +1670,339 @@ func runV2Artifacts(ctx context.Context, injected *V2Client, rt runtime.Runtime,
 		return nil
 	}
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tTASK\tMEMBER\tBYTES\tPATH\tSUMMARY")
+	fmt.Fprintln(tw, "ID\tKIND\tREV\tTASK\tMEMBER\tBYTES\tPATH\tSUMMARY")
 	for _, a := range items {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\t%s\n",
-			a.ID, fallbackDash(a.TaskID), fallbackDash(a.MemberName), a.Bytes, a.Path, a.Summary)
+		rev := a.Revision
+		if rev <= 0 {
+			rev = 1
+		}
+		fmt.Fprintf(tw, "%s\t%s\tv%d\t%s\t%s\t%d\t%s\t%s\n",
+			a.ID, fallbackDash(a.Kind), rev, fallbackDash(a.TaskID), fallbackDash(a.MemberName), a.Bytes, a.Path, a.Summary)
+	}
+	return tw.Flush()
+}
+
+func runV2ArtifactsArchive(ctx context.Context, injected *V2Client, rt runtime.Runtime, args []string, archived bool, w io.Writer) error {
+	opts, err := parseV2Options(args, "", "")
+	if err != nil {
+		return err
+	}
+	posSwarm, pos, err := takeOptionalSwarmPositional(opts, 1)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 1 || strings.TrimSpace(pos[0]) == "" {
+		action := "archive"
+		if !archived {
+			action = "unarchive"
+		}
+		return fmt.Errorf("SWARM_INVALID_INPUT: usage: roami swarm artifacts %s <artifact-id>", action)
+	}
+	artifactID := strings.TrimSpace(pos[0])
+	swarmID, err := resolveV2SwarmID(opts, posSwarm)
+	if err != nil {
+		return err
+	}
+	client, closeFn, err := openV2Client(injected, rt, opts, swarmID, resolveV2MemberID(opts))
+	if err != nil {
+		return err
+	}
+	defer closeFn()
+
+	updated, raw, err := client.ArchiveArtifact(ctx, swarmID, artifactID, archived)
+	if err != nil {
+		return err
+	}
+	if isV2JSON(opts) {
+		return writeJSON(w, raw)
+	}
+	if archived {
+		fmt.Fprintf(w, "已归档产物 %s (%s)\n", updated.ID, updated.Path)
+	} else {
+		fmt.Fprintf(w, "已取消归档产物 %s (%s)\n", updated.ID, updated.Path)
+	}
+	return nil
+}
+
+func runV2ArtifactsDelete(ctx context.Context, injected *V2Client, rt runtime.Runtime, args []string, w io.Writer) error {
+	opts, err := parseV2Options(args, "", "")
+	if err != nil {
+		return err
+	}
+	posSwarm, pos, err := takeOptionalSwarmPositional(opts, 1)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 1 || strings.TrimSpace(pos[0]) == "" {
+		return fmt.Errorf("SWARM_INVALID_INPUT: usage: roami swarm artifacts rm <artifact-id>")
+	}
+	artifactID := strings.TrimSpace(pos[0])
+	swarmID, err := resolveV2SwarmID(opts, posSwarm)
+	if err != nil {
+		return err
+	}
+	client, closeFn, err := openV2Client(injected, rt, opts, swarmID, resolveV2MemberID(opts))
+	if err != nil {
+		return err
+	}
+	defer closeFn()
+
+	raw, err := client.DeleteArtifact(ctx, swarmID, artifactID)
+	if err != nil {
+		return err
+	}
+	if isV2JSON(opts) {
+		return writeJSON(w, raw)
+	}
+	fmt.Fprintf(w, "已移除产物记录 %s（磁盘文件保留）\n", artifactID)
+	return nil
+}
+
+func runV2MemoryGroup(ctx context.Context, injected *V2Client, rt runtime.Runtime, args []string, w io.Writer) error {
+	if len(args) == 0 {
+		return showV2Help(w, []string{"memory"})
+	}
+	action, rest := args[0], args[1:]
+	switch action {
+	case "read":
+		return runV2MemoryRead(ctx, injected, rt, rest, w)
+	case "write":
+		return runV2MemoryWrite(ctx, injected, rt, rest, w)
+	case "append":
+		return runV2MemoryAppend(ctx, injected, rt, rest, w)
+	case "compact":
+		return runV2MemoryCompact(ctx, injected, rt, rest, w)
+	case "status":
+		return runV2MemoryStatus(ctx, injected, rt, rest, w)
+	default:
+		return fmt.Errorf("SWARM_INVALID_INPUT: unknown memory subcommand %q (expected read|write|append|compact|status)", action)
+	}
+}
+
+func runV2MemoryRead(ctx context.Context, injected *V2Client, rt runtime.Runtime, args []string, w io.Writer) error {
+	opts, err := parseV2Options(args, "scope member", "")
+	if err != nil {
+		return err
+	}
+	posSwarm := ""
+	if len(opts.args) == 1 {
+		posSwarm = opts.args[0]
+	} else if len(opts.args) > 1 {
+		return fmt.Errorf("SWARM_INVALID_INPUT: unexpected arguments: %v", opts.args)
+	}
+	swarmID, err := resolveV2SwarmID(opts, posSwarm)
+	if err != nil {
+		return err
+	}
+	client, closeFn, err := openV2Client(injected, rt, opts, swarmID, resolveV2MemberID(opts))
+	if err != nil {
+		return err
+	}
+	defer closeFn()
+
+	doc, raw, err := client.ReadMemory(ctx, swarmID, opts.value("scope"), stripAtPrefix(opts.value("member")))
+	if err != nil {
+		return err
+	}
+	if isV2JSON(opts) {
+		return writeJSON(w, raw)
+	}
+	if !doc.Exists {
+		fmt.Fprintf(w, "%s 尚未创建\n", doc.Path)
+		return nil
+	}
+	fmt.Fprint(w, doc.Content)
+	if !strings.HasSuffix(doc.Content, "\n") {
+		fmt.Fprintln(w)
+	}
+	return nil
+}
+
+func runV2MemoryWrite(ctx context.Context, injected *V2Client, rt runtime.Runtime, args []string, w io.Writer) error {
+	opts, err := parseV2Options(args, "scope member content file expected-sha256", "")
+	if err != nil {
+		return err
+	}
+	posSwarm := ""
+	if len(opts.args) == 1 {
+		posSwarm = opts.args[0]
+	} else if len(opts.args) > 1 {
+		return fmt.Errorf("SWARM_INVALID_INPUT: unexpected arguments: %v", opts.args)
+	}
+	swarmID, err := resolveV2SwarmID(opts, posSwarm)
+	if err != nil {
+		return err
+	}
+	content := opts.rawValue("content")
+	if f := opts.value("file"); f != "" {
+		var data []byte
+		if f == "-" {
+			data, err = io.ReadAll(os.Stdin)
+		} else {
+			data, err = os.ReadFile(f)
+		}
+		if err != nil {
+			return fmt.Errorf("SWARM_INVALID_INPUT: read --file %q: %w", f, err)
+		}
+		content = string(data)
+	} else if !opts.has("content") {
+		return fmt.Errorf("SWARM_INVALID_INPUT: either --content or --file is required")
+	}
+
+	client, closeFn, err := openV2Client(injected, rt, opts, swarmID, resolveV2MemberID(opts))
+	if err != nil {
+		return err
+	}
+	defer closeFn()
+
+	doc, raw, err := client.WriteMemory(ctx, swarmID, swarmcore.WriteMemoryRequest{
+		Scope:          opts.value("scope"),
+		MemberRef:      stripAtPrefix(opts.value("member")),
+		Content:        content,
+		ExpectedSHA256: opts.value("expected-sha256"),
+	})
+	if err != nil {
+		return err
+	}
+	if isV2JSON(opts) {
+		return writeJSON(w, raw)
+	}
+	fmt.Fprintf(w, "已写入 %s (%d B, %d 行, sha256=%s)\n", doc.Path, doc.Bytes, doc.Lines, doc.SHA256[:12])
+	if doc.Compacted && doc.ArchivedTo != "" {
+		fmt.Fprintf(w, "已自动滚动归档至 %s\n", doc.ArchivedTo)
+	}
+	return nil
+}
+
+func runV2MemoryAppend(ctx context.Context, injected *V2Client, rt runtime.Runtime, args []string, w io.Writer) error {
+	opts, err := parseV2Options(args, "scope member section entry expected-sha256", "")
+	if err != nil {
+		return err
+	}
+	posSwarm, pos, err := takeOptionalSwarmPositional(opts, 1)
+	if err != nil {
+		return err
+	}
+	entryText := strings.TrimSpace(opts.rawValue("entry"))
+	if entryText == "" && len(pos) == 1 {
+		entryText = strings.TrimSpace(pos[0])
+	}
+	if entryText == "" {
+		return fmt.Errorf("SWARM_INVALID_INPUT: append entry text is required (pass positional text or --entry)")
+	}
+	swarmID, err := resolveV2SwarmID(opts, posSwarm)
+	if err != nil {
+		return err
+	}
+	client, closeFn, err := openV2Client(injected, rt, opts, swarmID, resolveV2MemberID(opts))
+	if err != nil {
+		return err
+	}
+	defer closeFn()
+
+	doc, raw, err := client.AppendMemory(ctx, swarmID, swarmcore.AppendMemoryRequest{
+		Scope:          opts.value("scope"),
+		MemberRef:      stripAtPrefix(opts.value("member")),
+		Section:        opts.value("section"),
+		Entry:          entryText,
+		ExpectedSHA256: opts.value("expected-sha256"),
+	})
+	if err != nil {
+		return err
+	}
+	if isV2JSON(opts) {
+		return writeJSON(w, raw)
+	}
+	fmt.Fprintf(w, "已追加到 %s (%d B, %d 行)\n", doc.Path, doc.Bytes, doc.Lines)
+	if doc.Compacted && doc.ArchivedTo != "" {
+		fmt.Fprintf(w, "已自动滚动归档至 %s\n", doc.ArchivedTo)
+	}
+	return nil
+}
+
+func runV2MemoryCompact(ctx context.Context, injected *V2Client, rt runtime.Runtime, args []string, w io.Writer) error {
+	opts, err := parseV2Options(args, "scope member", "")
+	if err != nil {
+		return err
+	}
+	posSwarm := ""
+	if len(opts.args) == 1 {
+		posSwarm = opts.args[0]
+	} else if len(opts.args) > 1 {
+		return fmt.Errorf("SWARM_INVALID_INPUT: unexpected arguments: %v", opts.args)
+	}
+	swarmID, err := resolveV2SwarmID(opts, posSwarm)
+	if err != nil {
+		return err
+	}
+	client, closeFn, err := openV2Client(injected, rt, opts, swarmID, resolveV2MemberID(opts))
+	if err != nil {
+		return err
+	}
+	defer closeFn()
+
+	res, raw, err := client.CompactMemory(ctx, swarmID, swarmcore.CompactMemoryRequest{
+		Scope:     opts.value("scope"),
+		MemberRef: stripAtPrefix(opts.value("member")),
+	})
+	if err != nil {
+		return err
+	}
+	if isV2JSON(opts) {
+		return writeJSON(w, raw)
+	}
+	if !res.Compacted {
+		fmt.Fprintf(w, "%s 无需归档 (%d B, %d 行)\n", res.Path, res.Bytes, res.Lines)
+		return nil
+	}
+	fmt.Fprintf(w, "已归档 %d 条记录至 %s，释放 %d B（剩余 %d B, %d 行）\n",
+		res.ArchivedEntries, res.ArchivedTo, res.FreedBytes, res.Bytes, res.Lines)
+	return nil
+}
+
+func runV2MemoryStatus(ctx context.Context, injected *V2Client, rt runtime.Runtime, args []string, w io.Writer) error {
+	opts, err := parseV2Options(args, "", "")
+	if err != nil {
+		return err
+	}
+	posSwarm := ""
+	if len(opts.args) == 1 {
+		posSwarm = opts.args[0]
+	} else if len(opts.args) > 1 {
+		return fmt.Errorf("SWARM_INVALID_INPUT: unexpected arguments: %v", opts.args)
+	}
+	swarmID, err := resolveV2SwarmID(opts, posSwarm)
+	if err != nil {
+		return err
+	}
+	client, closeFn, err := openV2Client(injected, rt, opts, swarmID, resolveV2MemberID(opts))
+	if err != nil {
+		return err
+	}
+	defer closeFn()
+
+	report, raw, err := client.MemoryStatus(ctx, swarmID)
+	if err != nil {
+		return err
+	}
+	if isV2JSON(opts) {
+		return writeJSON(w, raw)
+	}
+	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "SCOPE\tPATH\tBYTES\tLINES\tSTATUS")
+	for _, sc := range report.Scopes {
+		status := "ok"
+		if !sc.Exists {
+			status = "missing"
+		} else if sc.OverHardLimit {
+			status = "over_limit"
+		} else if sc.Drifted {
+			status = "drifted"
+		} else if sc.OverSoftLimit {
+			status = "warn_80%"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%d/%d\t%d/%d\t%s\n",
+			sc.ScopeKey, sc.Path, sc.Bytes, sc.MaxBytes, sc.Lines, sc.MaxLines, status)
 	}
 	return tw.Flush()
 }
@@ -1987,7 +2435,7 @@ func runV2New(ctx context.Context, injected *V2Client, rt runtime.Runtime, args 
 	if isMemberModeEnv() {
 		return fmt.Errorf("%w: 成员模式下禁止创建其他团队", swarmcore.ErrScopeMismatch)
 	}
-	opts, err := parseV2Options(args, "dir project", "")
+	opts, err := parseV2Options(args, "dir project slug", "")
 	if err != nil {
 		return err
 	}
@@ -2020,6 +2468,7 @@ func runV2New(ctx context.Context, injected *V2Client, rt runtime.Runtime, args 
 
 	snap, raw, err := client.CreateSwarm(ctx, V2CreateSwarmRequest{
 		Name:       name,
+		Slug:       opts.value("slug"),
 		ProjectID:  opts.value("project"),
 		ProjectDir: projectDir,
 	})
@@ -2029,7 +2478,7 @@ func runV2New(ctx context.Context, injected *V2Client, rt runtime.Runtime, args 
 	if isV2JSON(opts) {
 		return writeJSON(w, raw)
 	}
-	fmt.Fprintf(w, "已创建团队 %s (%s) 目录: %s\n", snap.Swarm.Name, snap.Swarm.ID, snap.Swarm.ProjectDir)
+	fmt.Fprintf(w, "已创建团队 %s (%s, slug=%s) 目录: %s\n", snap.Swarm.Name, snap.Swarm.ID, fallbackDash(snap.Swarm.Slug), snap.Swarm.ProjectDir)
 	return nil
 }
 
@@ -2324,50 +2773,60 @@ func formatV2Time(ms int64) string {
 }
 
 var v2HelpSpecs = map[string]helpSpec{
-	"whoami":         {"查看自身角色、框架/模型、长久主线与队友", "[--swarm ID] [--as MEMBER] [--json]", "roami swarm whoami", []string{"默认读取 ROAMI_SWARM_ID 与 ROAMI_MEMBER_ID。"}},
-	"tasks":          {"查询任务板", "[--mine] [--assignee M] [--status todo,doing] [--json]", "roami swarm tasks --mine --status todo,doing", nil},
-	"task add":       {"新建任务", "<TITLE> [--to MEMBER] [--desc TEXT] [--status STATUS] [--json]", `roami swarm task add "补齐单测" --to api`, nil},
-	"task update":    {"更新任务状态或指派", "<TASK_ID> [--status todo|doing|done|blocked] [--to MEMBER] [--need-human] [--json]", "roami swarm task update t-1 --status doing", nil},
-	"say":            {"群聊发言或向队友发私信", "<TEXT> [--to MEMBER] [--json]", `roami swarm say "已完成，请 @Main 复核"`, []string{"带 --to 发一对一私信，不带 --to 发群聊并自动解析 @ 提及。"}},
-	"inbox":          {"拉取收件箱消息", "[--unread] [--no-mark-read] [--json]", "roami swarm inbox --unread", []string{"默认自动推进已读游标；传 --no-mark-read 仅预览。"}},
-	"chat":           {"查看最近群聊或私信上下文", "[--limit N] [--after ID | --before ID] [--to MEMBER] [--json]", "roami swarm chat --limit 20", nil},
-	"members":        {"列出团队成员及实时状态", "[--all] [--json]", "roami swarm members", nil},
-	"submit":         {"登记交付产物文件", "--file <RELPATH> --summary <TEXT> [--task ID] [--json]", `roami swarm submit --file reports/summary.md --summary "周度复盘"`, nil},
-	"artifacts":      {"列出团队产物清单", "[--task ID] [--limit N] [--json]", "roami swarm artifacts --limit 20", nil},
-	"cron add":       {"添加周期定时提醒", "<EXPR> --to|--member <MEMBER> <PROMPT> [--delivery direct|group] [--tz TZ] [--name NAME] [--json]", `roami swarm cron add "0 9 * * *" --member Main --delivery direct "每日开班"`, nil},
-	"cron after":     {"添加一次性延迟提醒", "<DURATION> <PROMPT> [--to MEMBER] [--name NAME] [--json]", `roami swarm cron after 30m "回头巡检"`, []string{"省略 --to 时默认提醒当前成员。"}},
-	"cron update":    {"更新定时提醒", "<CRON_ID> [--name NAME] [--member MEMBER] [--expr EXPR] [--tz TZ] [--delivery direct|group] [--prompt TEXT] [--enable|--disable] [--json]", `roami swarm cron update cr-1 --expr "0 10 * * *" --delivery group --enable`, nil},
-	"cron ls":        {"列出团队定时提醒", "[--json]", "roami swarm cron ls", nil},
-	"cron rm":        {"删除定时提醒", "<CRON_ID> [--json]", "roami swarm cron rm cr-1", nil},
-	"member add":     {"拉新成员入群", "<NAME> --executor <EXEC> [--model M] [--role main|member] [--mission TEXT] [--start|--no-start] [--json]", `roami swarm member add api --executor codex --model gpt-5.3-codex --mission "后端开发"`, nil},
-	"member remove":  {"移除并停用成员", "<MEMBER> [--json]", "roami swarm member remove api", nil},
-	"member mission": {"更新成员长久主线", "<MEMBER> <TEXT> [--json]", `roami swarm member mission api "负责接口质量与发布"`, nil},
-	"member switch":  {"热切换成员执行器与模型", "<MEMBER> [--executor EXEC] [--model M] [--mission TEXT] [--no-restart] [--json]", "roami swarm member switch api --executor codex --model gpt-5.3-codex", []string{"默认自动重启新会话并保留全部历史任务与群聊；传 --no-restart 仅保存配置。"}},
-	"member start":   {"启动成员会话", "<MEMBER> [--json]", "roami swarm member start api", nil},
-	"member restart": {"新开/重启成员会话", "<MEMBER> [--json]", "roami swarm member restart api", nil},
-	"member stop":    {"停止成员会话", "<MEMBER> [--json]", "roami swarm member stop api", nil},
-	"new":            {"创建新团队", "<NAME> [--dir PATH] [--project ID] [--json]", `roami swarm new "开发小组" --dir /path/to/repo`, nil},
-	"ls":             {"列出所有团队（外部人工使用）", "[--project ID] [--archived] [--json]", "roami swarm ls", []string{"成员模式下禁止列出其他团队。"}},
-	"status":         {"查看团队实时快照", "[SWARM_ID] [--json]", "roami swarm status", nil},
-	"pause":          {"暂停团队后台调度", "[SWARM_ID] [--json]", "roami swarm pause", nil},
-	"resume":         {"恢复团队后台调度", "[SWARM_ID] [--json]", "roami swarm resume", nil},
-	"migrate-legacy": {"只读迁移存量团队至独立数据库", "<LEGACY_SWARM_ID> [--db PATH] [--target ID] [--dir PATH] [--project ID] [--limit N] [--json]", "roami swarm migrate-legacy sw-63020cb635af47eeb76d1025a865aa56", []string{"幂等、只读旧库、保留原 member_id 以续接记忆路径。"}},
+	"whoami":             {"查看自身角色、框架/模型、长久主线与队友", "[--swarm ID] [--as MEMBER] [--json]", "roami swarm whoami", []string{"默认读取 ROAMI_SWARM_ID 与 ROAMI_MEMBER_ID。"}},
+	"tasks":              {"查询任务板", "[--mine] [--assignee M] [--status todo,doing] [--json]", "roami swarm tasks --mine --status todo,doing", nil},
+	"task add":           {"新建任务", "<TITLE> [--to MEMBER] [--desc TEXT] [--status STATUS] [--json]", `roami swarm task add "补齐单测" --to api`, nil},
+	"task update":        {"更新任务状态或指派", "<TASK_ID> [--status todo|doing|done|blocked] [--to MEMBER] [--need-human] [--json]", "roami swarm task update t-1 --status doing", nil},
+	"say":                {"群聊发言或向队友发私信", "<TEXT> [--to MEMBER] [--json]", `roami swarm say "已完成，请 @Main 复核"`, []string{"带 --to 发一对一私信，不带 --to 发群聊并自动解析 @ 提及。"}},
+	"inbox":              {"拉取收件箱消息", "[--unread] [--no-mark-read] [--json]", "roami swarm inbox --unread", []string{"默认自动推进已读游标；传 --no-mark-read 仅预览。"}},
+	"chat":               {"查看最近群聊或私信上下文", "[--limit N] [--after ID | --before ID] [--to MEMBER] [--json]", "roami swarm chat --limit 20", nil},
+	"members":            {"列出团队成员及实时状态", "[--all] [--json]", "roami swarm members", nil},
+	"submit":             {"登记交付产物文件", "--file <RELPATH> --summary <TEXT> [--task ID] [--kind deliverable|evidence] [--json]", `roami swarm submit --file .roami/teams/promo/deliverables/2026-12-21/report.html --summary "周度复盘" --kind deliverable`, nil},
+	"artifacts":          {"列出或管理团队产物清单", "[ls|archive|unarchive|rm] [--task ID] [--kind all|deliverable|evidence] [--archived active|archived|all] [--limit N] [--json]", "roami swarm artifacts ls --kind deliverable --limit 20", nil},
+	"cron add":           {"添加周期定时提醒", "<EXPR> --to|--member <MEMBER> <PROMPT> [--delivery direct|group] [--tz TZ] [--name NAME] [--json]", `roami swarm cron add "0 9 * * *" --member Main --delivery direct "每日开班"`, nil},
+	"cron after":         {"添加一次性延迟提醒", "<DURATION> <PROMPT> [--to MEMBER] [--name NAME] [--json]", `roami swarm cron after 30m "回头巡检"`, []string{"省略 --to 时默认提醒当前成员。"}},
+	"cron update":        {"更新定时提醒", "<CRON_ID> [--name NAME] [--member MEMBER] [--expr EXPR] [--tz TZ] [--delivery direct|group] [--prompt TEXT] [--enable|--disable] [--json]", `roami swarm cron update cr-1 --expr "0 10 * * *" --delivery group --enable`, nil},
+	"cron ls":            {"列出团队定时提醒", "[--json]", "roami swarm cron ls", nil},
+	"cron rm":            {"删除定时提醒", "<CRON_ID> [--json]", "roami swarm cron rm cr-1", nil},
+	"member add":         {"拉新成员入群", "<NAME> --executor <EXEC> [--slug SLUG] [--model M] [--role main|member] [--mission TEXT] [--start|--no-start] [--json]", `roami swarm member add api --slug api --executor codex --model gpt-5.3-codex --mission "后端开发"`, nil},
+	"member remove":      {"移除并停用成员", "<MEMBER> [--json]", "roami swarm member remove api", nil},
+	"member mission":     {"更新成员长久主线", "<MEMBER> <TEXT> [--json]", `roami swarm member mission api "负责接口质量与发布"`, nil},
+	"member switch":      {"热切换成员执行器与模型", "<MEMBER> [--executor EXEC] [--model M] [--mission TEXT] [--no-restart] [--json]", "roami swarm member switch api --executor codex --model gpt-5.3-codex", []string{"默认自动重启新会话并保留全部历史任务与群聊；传 --no-restart 仅保存配置。"}},
+	"member start":       {"启动成员会话", "<MEMBER> [--json]", "roami swarm member start api", nil},
+	"member restart":     {"新开/重启成员会话", "<MEMBER> [--json]", "roami swarm member restart api", nil},
+	"member stop":        {"停止成员会话", "<MEMBER> [--json]", "roami swarm member stop api", nil},
+	"member slug-rename": {"受控重命名成员 slug 并迁移目录", "<MEMBER> <NEW_SLUG> [--json]", "roami swarm member slug-rename data metrics", nil},
+	"slug rename":        {"受控重命名团队 slug 并迁移目录", "<NEW_SLUG> [--json]", "roami swarm slug rename promo", nil},
+	"memory read":        {"读取受管团队记忆或角色手册", "--scope team|member [--member REF] [--json]", "roami swarm memory read --scope team", nil},
+	"memory write":       {"受管写入团队记忆或角色手册（支持 CAS 与自动滚动归档）", "--scope team|member [--member REF] (--content TEXT | --file PATH) [--expected-sha256 SHA] [--json]", "roami swarm memory write --scope team --file MEMORY.md", nil},
+	"memory append":      {"向受管记忆或角色实操经验沉淀区段追加条目", "--scope team|member [--member REF] [--section HEADING] (<ENTRY> | --entry TEXT) [--json]", `roami swarm memory append --scope member "- [2026-12-21] 有效命令"`, nil},
+	"memory compact":     {"手动触发受管记忆按月滚动归档", "--scope team|member [--member REF] [--json]", "roami swarm memory compact --scope team", nil},
+	"memory status":      {"检查所有受管记忆的旁路漂移与容量状态", "[SWARM_ID] [--json]", "roami swarm memory status", nil},
+	"new":                {"创建新团队", "<NAME> [--slug SLUG] [--dir PATH] [--project ID] [--json]", `roami swarm new "开发小组" --slug dev --dir /path/to/repo`, nil},
+	"ls":                 {"列出所有团队（外部人工使用）", "[--project ID] [--archived] [--json]", "roami swarm ls", []string{"成员模式下禁止列出其他团队。"}},
+	"status":             {"查看团队实时快照", "[SWARM_ID] [--json]", "roami swarm status", nil},
+	"pause":              {"暂停团队后台调度", "[SWARM_ID] [--json]", "roami swarm pause", nil},
+	"resume":             {"恢复团队后台调度", "[SWARM_ID] [--json]", "roami swarm resume", nil},
+	"migrate-legacy":     {"只读迁移存量团队至独立数据库", "<LEGACY_SWARM_ID> [--db PATH] [--target ID] [--dir PATH] [--project ID] [--limit N] [--json]", "roami swarm migrate-legacy sw-63020cb635af47eeb76d1025a865aa56", []string{"幂等、只读旧库、保留原 member_id 以续接记忆路径。"}},
 }
 
 func showV2Help(w io.Writer, topics []string) error {
 	name := strings.Join(topics, " ")
 	aliases := map[string]string{
-		"list":        "ls",
-		"create":      "new",
-		"show":        "status",
-		"member rm":   "member remove",
-		"member ls":   "members",
-		"member list": "members",
-		"cron list":   "cron ls",
-		"cron remove": "cron rm",
-		"cron delete": "cron rm",
-		"task ls":     "tasks",
-		"task list":   "tasks",
+		"list":         "ls",
+		"create":       "new",
+		"show":         "status",
+		"member rm":    "member remove",
+		"member ls":    "members",
+		"member list":  "members",
+		"cron list":    "cron ls",
+		"cron remove":  "cron rm",
+		"cron delete":  "cron rm",
+		"task ls":      "tasks",
+		"task list":    "tasks",
+		"artifact":     "artifacts",
+		"artifacts ls": "artifacts",
+		"artifact ls":  "artifacts",
 	}
 	if alias, ok := aliases[name]; ok {
 		name = alias
@@ -2397,7 +2856,7 @@ func showV2Help(w io.Writer, topics []string) error {
 		p.More = "roami swarm v2 --help"
 		return p.Render(w)
 	}
-	if name != "" && name != "task" && name != "cron" && name != "member" {
+	if name != "" && name != "task" && name != "cron" && name != "member" && name != "slug" && name != "memory" {
 		return fmt.Errorf("未知团队 v2 帮助主题 %q；使用 roami swarm v2 --help 查看命令", name)
 	}
 	var rows []clihelp.Entry
@@ -2420,7 +2879,9 @@ func showV2Help(w io.Writer, topics []string) error {
 		rows = append(rows,
 			clihelp.Entry{Name: "task", Description: "新建或更新任务板条目（add / update）"},
 			clihelp.Entry{Name: "cron", Description: "管理周期定时提醒与一次性延迟闹钟（add / after / update / ls / rm）"},
-			clihelp.Entry{Name: "member", Description: "管理成员、长久主线、热切换框架与会话（add / remove / mission / switch / start / restart / stop）"},
+			clihelp.Entry{Name: "member", Description: "管理成员、长久主线、热切换框架与会话（add / remove / mission / switch / start / restart / stop / slug-rename）"},
+			clihelp.Entry{Name: "slug", Description: "受控重命名团队 slug 并迁移目录（rename）"},
+			clihelp.Entry{Name: "memory", Description: "读写与维护宿主受管记忆（read / write / append / compact / status）"},
 		)
 	}
 	slices.SortFunc(rows, func(a, b clihelp.Entry) int { return strings.Compare(a.Name, b.Name) })

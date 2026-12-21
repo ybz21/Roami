@@ -20,8 +20,9 @@ const (
 - 新建/更新任务：` + "`roami swarm task add \"标题\" --to 成员`" + ` / ` + "`roami swarm task update <ID> --status doing|done|blocked [--need-human]`" + `
 - 群聊与私信：` + "`roami swarm say \"消息内容，支持 @队友 @Main @human\"`" + ` / ` + "`roami swarm say --to 队友 \"私信内容\"`" + `
 - 收件箱与群聊上下文：` + "`roami swarm inbox --unread`" + ` / ` + "`roami swarm chat --limit 20`" + `
-- 登记交付产物：` + "`roami swarm submit --file <相对路径> --summary \"摘要\" [--task <ID>]`" + `
-- 查看产物清单：` + "`roami swarm artifacts [--task <ID>]`" + `
+- 登记交付产物：` + "`roami swarm submit --file <相对路径> --summary \"摘要\" [--task <ID>] [--kind deliverable|evidence]`" + `
+- 查看/管理产物清单：` + "`roami swarm artifacts [ls|archive|unarchive|rm] [--task <ID>] [--kind all|deliverable|evidence]`" + `
+- 读写受管记忆：` + "`roami swarm memory read|write|append|compact|status --scope team|member [--member <ref>]`" + `
 - 定时与延迟提醒：` + "`roami swarm cron add \"0 9 * * *\" --to Main \"每日开班\"`" + ` / ` + "`roami swarm cron after 30m \"回头复查\"`" + `
 
 ## OKR 项目扩展（如项目启用 OKR）
@@ -54,6 +55,13 @@ func BuildBootstrapPrompt(req LaunchRequest) string {
 		swarmName = "未命名团队"
 	}
 	swarmID := strings.TrimSpace(req.SwarmID)
+	teamSlug := strings.TrimSpace(req.SwarmSlug)
+	if teamSlug == "" {
+		teamSlug = NormalizeSlug(swarmName)
+		if teamSlug == "" {
+			teamSlug = "team"
+		}
+	}
 	memberName := strings.TrimSpace(req.Member.Name)
 	if memberName == "" {
 		memberName = strings.TrimSpace(req.Member.ID)
@@ -63,6 +71,17 @@ func BuildBootstrapPrompt(req LaunchRequest) string {
 	if role == "" {
 		role = string(RoleMember)
 	}
+	roleSlug := strings.TrimSpace(req.Member.Slug)
+	if roleSlug == "" {
+		if role == string(RoleMain) {
+			roleSlug = "main"
+		} else {
+			roleSlug = NormalizeSlug(memberName)
+			if roleSlug == "" {
+				roleSlug = "role"
+			}
+		}
+	}
 	teammatesCSV := formatTeammates(req.Teammates, memberName)
 	projectDir := strings.TrimSpace(req.ProjectDir)
 	mission := strings.TrimSpace(req.Member.Mission)
@@ -70,19 +89,22 @@ func BuildBootstrapPrompt(req LaunchRequest) string {
 		mission = "暂未设定，请先查看群聊与任务板确认当前安排。"
 	}
 
+	roleAgentsPath := fmt.Sprintf(".roami/teams/%s/roles/%s/AGENTS.md", teamSlug, roleSlug)
+	teamMemoryPath := fmt.Sprintf(".roami/teams/%s/MEMORY.md", teamSlug)
+	deliverablesDir := fmt.Sprintf(".roami/teams/%s/deliverables/", teamSlug)
+
 	var b strings.Builder
-	fmt.Fprintf(&b, "你是团队「%s」（ID: %s）的成员「%s」（身份标识: %s，角色：%s）。\n",
-		swarmName, swarmID, memberName, memberID, role)
-	fmt.Fprintf(&b, "队友：%s。当前项目共享目录：%s。\n\n", teammatesCSV, projectDir)
-	b.WriteString("【你的长久主线任务】\n")
-	b.WriteString(mission)
-	b.WriteString("\n\n【协作方式（先读再干活）】\n")
-	b.WriteString("1. 先查看项目根目录 AGENTS.md 与你的记忆文件（如有）。\n")
-	b.WriteString("2. 运行 `roami swarm tasks --mine` 和 `roami swarm inbox --unread` 确认当前待办与消息（环境已默认带入你的 Swarm ID 与成员标识）。\n")
-	b.WriteString("3. 群聊/私信用 `roami swarm say`，产出文件登记用 `roami swarm submit`，定时提醒用 `roami swarm cron`；如为 OKR 项目，用 `roami okr` 读写目标与看板指标。\n")
-	b.WriteString("4. 验收与修改意见直接在群聊/私信对话沟通；需要人拍板时在群聊 @human。")
+	fmt.Fprintf(&b, "团队「%s」(%s) 成员「%s」(%s,%s)。队友：%s。目录：%s\n主线：%s\n规则：\n",
+		swarmName, swarmID, memberName, memberID, role, teammatesCSV, projectDir, mission)
 	if role == string(RoleMain) {
-		b.WriteString("\n5. 作为 Main，搭建或调整团队、任务、定时（以及 OKR 项目中的目标与看板）时，遵循 swarm Skill（及 okr-dashboard Skill）并通过 roami swarm / roami okr CLI 执行。")
+		fmt.Fprintf(&b, "1. 读 AGENTS.md、%s、%s（用 `roami swarm memory` 维护）。\n", roleAgentsPath, teamMemoryPath)
+	} else {
+		fmt.Fprintf(&b, "1. 读 AGENTS.md、%s、%s（团队 MEMORY.md 只读勿改写；个人用 `roami swarm memory append --scope member`）。\n", roleAgentsPath, teamMemoryPath)
+	}
+	b.WriteString("2. 查 `roami swarm tasks --mine`、`roami swarm inbox --unread`。\n")
+	fmt.Fprintf(&b, "3. `roami swarm say` 沟通；产物放 %s 用 `roami swarm submit --kind` 登记；定时 `roami swarm cron`；OKR 用 `roami okr`；拍板 @human。", deliverablesDir)
+	if role == string(RoleMain) {
+		b.WriteString("\n4. 作为 Main，按 swarm Skill 与 okr-dashboard Skill 用 roami swarm / roami okr 编排团队。")
 	}
 	return b.String()
 }
