@@ -14,7 +14,7 @@ export const NAV = [
   { key: 'tools', labelKey: 'nav.groupTools' },
 ]
 
-export const NAV_WORKSPACE = ['home', 'projects', 'okr', 'files']
+export const NAV_WORKSPACE = ['home', 'projects', 'files']
 export const NAV_TOOLS = ['browser', 'phone', 'capabilities']
 export const DESKTOP_PAGE_KEYS = new Set(['onboarding', 'home', 'activity', 'projects', 'okr', 'files', 'browser', 'phone', 'capabilities', 'settings', 'sessions', 'swarm', 'hub'])
 export const PAGE_TABS_KEY = 'roam.pageTabs'

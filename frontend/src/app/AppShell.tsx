@@ -218,7 +218,7 @@ function AppShellContent({ routing, logout }: AppShellProps) {
             collapsed={navRail}
             style={{ height: '100%', background: 'var(--bg-base)', borderRight: '1px solid var(--border-subtle)' }}>
             <Navigation
-              rail={navRail} active={tab === 'projects' && routing.projectView === 'okr' && !routing.projectSwarm ? 'okr' : tab} groups={navGroups} onGo={selectPage}
+              rail={navRail} active={tab === 'okr' ? 'projects' : tab} groups={navGroups} onGo={selectPage}
               settings={{ key: 'settings', label: t('nav.env'), icon: ICONS.settings }}
               nodeMenu={nodeItems}
               onSearch={openPalette}
