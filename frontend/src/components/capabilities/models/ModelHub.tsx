@@ -29,7 +29,7 @@ import { gatewayAliasError, gatewayModelNameTaken, openRouterConnection, sourceM
 import '../../settings/agent-settings.css'
 import './model-hub.css'
 
-const tabs = ['gateway', 'catalog', 'aggregate', 'monitor', 'audit', 'usage', 'speech']
+const tabs = ['catalog', 'aggregate', 'gateway', 'monitor', 'audit', 'usage', 'speech']
 const sourceCreation = [
   { key: 'source/new/openrouter', label: 'hub.openRouter.name', hint: 'hub.create.openRouter' },
   { key: 'source/new', label: 'hub.addSource', hint: 'hub.create.api' },
