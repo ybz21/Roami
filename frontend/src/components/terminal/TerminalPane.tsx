@@ -1,30 +1,20 @@
 import { PageActivityProvider, usePageEffect } from '../../page-activity'
-import { SessionProcesses } from '../sessions/SessionProcesses'
 import { TBtn, TI } from './terminal-toolbar'
 import { useSessionLifecycle, blockingLifecycle, lifecycleStartupPrompt } from '../sessions/session-lifecycle'
 import { PendingSessionLifecycle, SessionInitialTaskBanner, SessionLifecycleDraftNotice } from '../sessions/SessionLifecyclePanel'
 import SessionReviewStatus from '../sessions/SessionReviewStatus'
 import { SessionMemoryBanner } from '../sessions/SessionMemoryControl'
 import { atPath, atPaths } from '../../agent-paths'
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { ReactNode } from 'react'
-import NativeSession from '../agent/native/NativeSession'
 import { refreshSessionLists } from '../sessions/native-session-list'
 import { stopSession, sendSessionPrompt, sessionActionError } from '../sessions/session-actions'
-import ClaudeChat from '../chat/ClaudeChat'
-import CodexChat from '../chat/CodexChat'
-import MCodeChat from '../chat/MCodeChat'
-import OpenCodeChat from '../chat/OpenCodeChat'
-import PiChat from '../chat/PiChat'
-import AntigravityChat from '../chat/AntigravityChat'
 import AgentViewToggle from './AgentViewToggle'
-import FileBrowser from '../files/FileBrowser'
 import { FileView } from '../files/fileview'
 import { FileTypeIcon } from '../files/file-icons'
 import { ChangesView, FileModeButtons, FilePathBar, type FileTabMode } from '../files/FilePathBar'
 import type { FileTab } from './term-tabs-store'
-import GitPanel from '../git/GitPanel'
 import MobileSubPage from '../MobileSubPage'
 import { PaneCloseConfirm, type PaneCloseTarget } from './PaneCloseConfirm'
 import { TabContextMenu } from './TabContextMenu'
@@ -36,7 +26,6 @@ import NativeSplitWorkspace, { type NativeSplitWorkspaceHandle } from './NativeS
 import { api, makeClipboardImageFile, upload, uploadedPathOf } from '../../api'
 import { VoiceInput } from '../chat/VoiceInput'
 import { copyText } from '../chat/blocks'
-import RenameSessionModal from '../sessions/RenameSessionModal'
 import { type ClaudeInfo } from './claude-info'
 import { buildTerminalContextMenu, buildTerminalLayoutMenu, parseTerminalLayoutMenuKey, type SessionWindowsState, type TerminalLayoutAction } from './terminal-layout-menu'
 import { codexReconnectFailed, codexResumeCommand } from './codex-recovery'
@@ -62,6 +51,18 @@ import { agentName, type AgentKind } from '../../agent-kind'
 import { useSessionViewMode } from '../chat/session-view-mode'
 import { useViewState, useWorkspaceStateStore } from '../../view-state'
 import { readPersisted, writePersisted } from '../../workspace-state'
+
+const SessionProcesses = lazy(() => import('../sessions/SessionProcesses').then(m => ({ default: m.SessionProcesses })))
+const NativeSession = lazy(() => import('../agent/native/NativeSession'))
+const ClaudeChat = lazy(() => import('../chat/ClaudeChat'))
+const CodexChat = lazy(() => import('../chat/CodexChat'))
+const MCodeChat = lazy(() => import('../chat/MCodeChat'))
+const OpenCodeChat = lazy(() => import('../chat/OpenCodeChat'))
+const PiChat = lazy(() => import('../chat/PiChat'))
+const AntigravityChat = lazy(() => import('../chat/AntigravityChat'))
+const FileBrowser = lazy(() => import('../files/FileBrowser'))
+const GitPanel = lazy(() => import('../git/GitPanel'))
+const RenameSessionModal = lazy(() => import('../sessions/RenameSessionModal'))
 
 const CHAT_AGENTS = ['claude', 'codex', 'opencode', 'pi', 'antigravity', 'mcode'] as const
 type ChatAgent = typeof CHAT_AGENTS[number]
@@ -1400,7 +1401,7 @@ export default function TerminalPane(props: {
               </div>}
             </div> : preparingSession(termName) ? <PendingSessionLifecycle name={termName} onOpen={onOpenSession} /> : termNativeId ? (
               <PageActivityProvider active={termName === visibleSession}>
-                <NativeSession embedded id={termNativeId} sessionName={termName} node={node} projects={[]} onChanged={refreshSessionLists} onSession={onOpenSession} onOpenFile={openFileFromChat} onOpenGit={openGitFromChat} />
+                <Suspense fallback={null}><NativeSession embedded id={termNativeId} sessionName={termName} node={node} projects={[]} onChanged={refreshSessionLists} onSession={onOpenSession} onOpenFile={openFileFromChat} onOpenGit={openGitFromChat} /></Suspense>
               </PageActivityProvider>
             ) : renderedChat ? null : <NativeSplitWorkspace
               ref={(h) => { termRefs.current[termName] = h; splitRefs.current[termName] = h }}
@@ -1424,29 +1425,41 @@ export default function TerminalPane(props: {
             {!preparingSession(termName) && <SessionLifecycleDraftNotice name={termName} />}
             {renderedChat === 'claude' && (
               <div className="tt-chat-overlay">
+                <Suspense fallback={null}>
                 <ClaudeChat key={JSON.stringify([node, activityMap?.[termName]?.identity])} name={termName} sessionIdentity={activityMap?.[termName]?.identity} file={claudeMap[termName]?.file} onOpenFile={openFileFromChat} onOpenGit={openGitFromChat} active={termName === visibleSession} />
+                </Suspense>
               </div>
             )}
             {renderedChat === 'codex' && (
               <div className="tt-chat-overlay">
+                <Suspense fallback={null}>
                 <CodexChat key={JSON.stringify([node, activityMap?.[termName]?.identity])} name={termName} sessionIdentity={activityMap?.[termName]?.identity} file={codexMap[termName]?.file} onOpenFile={openFileFromChat} onOpenGit={openGitFromChat} active={termName === visibleSession} />
+                </Suspense>
               </div>
             )}
             {renderedChat === 'mcode' && (
               <div className="tt-chat-overlay">
+                <Suspense fallback={null}>
                 <MCodeChat key={JSON.stringify([node, mcodeChat?.[termName]])} name={termName} sessionIdentity={activityMap?.[termName]?.identity} onOpenFile={openFileFromChat} onOpenGit={openGitFromChat} active={termName === visibleSession} />
+                </Suspense>
               </div>
             )}
             {renderedChat === 'opencode' && (
               <div className="tt-chat-overlay">
+                <Suspense fallback={null}>
                 <OpenCodeChat key={JSON.stringify([node, activityMap?.[termName]?.identity])} name={termName} sessionIdentity={activityMap?.[termName]?.identity} file={openCodeMap[termName]?.file} onOpenFile={openFileFromChat} onOpenGit={openGitFromChat} active={termName === visibleSession} />
+                </Suspense>
               </div>
             )}
             {renderedChat === 'pi' && <div className="tt-chat-overlay">
+              <Suspense fallback={null}>
               <PiChat key={JSON.stringify([node, activityMap?.[termName]?.identity])} name={termName} sessionIdentity={activityMap?.[termName]?.identity} onOpenFile={openFileFromChat} onOpenGit={openGitFromChat} active={termName === visibleSession} />
+              </Suspense>
             </div>}
             {renderedChat === 'antigravity' && <div className="tt-chat-overlay">
+              <Suspense fallback={null}>
               <AntigravityChat key={JSON.stringify([node, antigravityChat![termName]])} name={termName} identity={antigravityChat![termName]} sessionIdentity={activityMap?.[termName]?.identity} onOpenFile={openFileFromChat} onOpenGit={openGitFromChat} active={termName === visibleSession} />
+              </Suspense>
             </div>}
             {/* 悬浮话筒只留给手机：桌面的在工具条上（重命名旁边） */}
             {!prompt && !termNativeId && showVoice && isPhone && !renderedChat && (
@@ -1549,8 +1562,8 @@ export default function TerminalPane(props: {
           {t('terminal.pasteHelp')}
         </div>
       </Modal>
-      {processSession && <SessionProcesses key={processSession} name={processSession} onClose={() => setProcessSession(null)} />}
-      <RenameSessionModal session={renameSession} onClose={() => setRenameSession(null)} onDone={onRename} />
+      {processSession && <Suspense fallback={null}><SessionProcesses key={processSession} name={processSession} onClose={() => setProcessSession(null)} /></Suspense>}
+      {renameSession && <Suspense fallback={null}><RenameSessionModal session={renameSession} onClose={() => setRenameSession(null)} onDone={onRename} /></Suspense>}
       <Dropdown
         open={!!ctx}
         trigger={[]}
@@ -1575,10 +1588,10 @@ export default function TerminalPane(props: {
       {(!onOpenFile || isPhone) && (
         <AdaptivePanel open={showFiles} layer="session" title={t('nav.files')}
           onClose={() => setShowFiles(false)}>
-          <FileBrowser dir={cwd} accent="var(--accent)" layout="dock" onClose={() => setShowFiles(false)}
+          <Suspense fallback={null}><FileBrowser dir={cwd} accent="var(--accent)" layout="dock" onClose={() => setShowFiles(false)}
             onOpenFile={onOpenFile ? path => { setShowFiles(false); openFileFromChat(path) } : undefined}
             onOpenLine={onOpenFile ? (path, line) => { setShowFiles(false); openFileFromChat(path, line) } : undefined}
-            openRequest={dockFileReq || undefined} />
+            openRequest={dockFileReq || undefined} /></Suspense>
         </AdaptivePanel>
       )}
       <AdaptivePanel open={showGit && !onOpenGit} layer="session" title={t('git.title')}

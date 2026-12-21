@@ -66,7 +66,7 @@ async function runCommand(pluginId: string, command: string, budgetMs: number): 
   const { signal, clear } = budgetedAbort(budgetMs)
   try {
     const r = await api('POST', `/plugins/${encodeURIComponent(pluginId)}/run`,
-      { command, args: {} }, { signal })
+      { command, args: {}, cacheable: true }, { signal })
     return r?.data ?? r
   } finally {
     clear()
@@ -92,6 +92,25 @@ export function extract(group: PluginSource[], snapshot: any): Record<string, Ce
     out[s.cellId] = { value: num, text: typeof text === 'string' ? text : undefined }
   }
   return out
+}
+
+const VALUE_FIELDS = ['value', 'pct', 'text', 'missing', 'stale'] as const
+
+function sameCellValue(a: CellValue | undefined, b: CellValue | undefined): boolean {
+  return a === b || (!!a && !!b && VALUE_FIELDS.every((field) => a[field] === b[field]))
+}
+
+function mergeValues(prev: Record<string, CellValue>, extracted: Record<string, CellValue>): Record<string, CellValue> {
+  let changed = false
+  for (const [id, value] of Object.entries(extracted)) {
+    if (!sameCellValue(prev[id], value)) { changed = true; break }
+  }
+  if (!changed) return prev
+  const next = { ...prev }
+  for (const [id, value] of Object.entries(extracted)) {
+    if (!sameCellValue(prev[id], value)) next[id] = value
+  }
+  return next
 }
 
 /**
@@ -125,7 +144,8 @@ export function usePluginValues(sources: PluginSource[]): Record<string, CellVal
         if (stopped) return
         st.fails = 0
         st.lastOk = Date.now()
-        setValues((prev) => ({ ...prev, ...extract(group, snap) }))
+        const extracted = extract(group, snap)
+        setValues((prev) => mergeValues(prev, extracted))
       } catch {
         if (stopped) return
         st.fails += 1
@@ -133,11 +153,7 @@ export function usePluginValues(sources: PluginSource[]): Record<string, CellVal
           // 熄灯：这几格从条上消失，其余的格照常。插件死了条不动
           st.blackUntil = Date.now() + BLACKOUT_MS
           st.fails = 0
-          setValues((prev) => {
-            const next = { ...prev }
-            for (const s of group) next[s.cellId] = { missing: true }
-            return next
-          })
+          setValues((prev) => mergeValues(prev, Object.fromEntries(group.map((s) => [s.cellId, { missing: true }]))))
         }
       } finally {
         st.busy = false
@@ -146,7 +162,8 @@ export function usePluginValues(sources: PluginSource[]): Record<string, CellVal
 
     // 过期检查独立于拉取：命令一直超时的时候 tick 不会回来改值，
     // 但条上那个数字必须自己变暗，不能停在最后一帧假装一切正常。
-    const staleTimer = setInterval(() => {
+    let staleTimer: ReturnType<typeof setInterval> | undefined
+    const checkStale = () => {
       if (stopped) return
       setValues((prev) => {
         let changed = false
@@ -164,15 +181,21 @@ export function usePluginValues(sources: PluginSource[]): Record<string, CellVal
         }
         return changed ? next : prev
       })
-    }, 2000)
+    }
 
     const start = () => {
+      if (timers.length) return
+      staleTimer = setInterval(checkStale, 2000)
       for (const [key, group] of groups) {
         void tick(key, group)
         timers.push(setInterval(() => void tick(key, group), groupRefreshMs(group)))
       }
     }
-    const stopTimers = () => { timers.splice(0).forEach(clearInterval) }
+    const stopTimers = () => {
+      timers.splice(0).forEach(clearInterval)
+      if (staleTimer) clearInterval(staleTimer)
+      staleTimer = undefined
+    }
     const onVisibility = () => {
       if (document.hidden) stopTimers()
       else if (!timers.length) start()
@@ -182,7 +205,6 @@ export function usePluginValues(sources: PluginSource[]): Record<string, CellVal
     document.addEventListener('visibilitychange', onVisibility)
     return () => {
       stopped = true
-      clearInterval(staleTimer)
       stopTimers()
       document.removeEventListener('visibilitychange', onVisibility)
     }

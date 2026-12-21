@@ -1,10 +1,9 @@
 import { ClockIcon } from '../icons'
 import { Layout } from 'antd'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { useAgentKindInventory } from '../agent-kind'
 import '../components/agent/chat/agent-chat.css'
 import { openAgentPage } from '../components/agent/workspace/agent-page-route'
-import AgentNotifications from '../components/agent/workspace/AgentNotifications'
 import { useAgentInbox } from '../components/agent/workspace/useAgentInbox'
 import { hubReasonText } from '../components/cluster/hub-health'
 import { useCurrentNodeId } from '../components/cluster/node-url'
@@ -17,7 +16,6 @@ import { sessionDisplay, sessionLabel } from '../components/sessions/session-lab
 import { SessionMemoryAlerts } from '../components/sessions/SessionMemoryControl'
 import { useSessionProject } from '../components/sessions/session-project'
 import { isLooseTask } from '../components/sessions/task-key'
-import { InspectorPanels } from '../components/shell/InspectorPanels'
 import { Navigation } from '../components/shell/Navigation'
 import { GlobalSearch, openPalette, type PaletteActions, type PaletteItem } from '../components/shell/palette'
 import { ProjectTree } from '../components/shell/ProjectTree'
@@ -55,6 +53,8 @@ import { useWorkspaceShortcuts } from './useWorkspaceShortcuts'
 import WorkspaceTerminals from './WorkspaceTerminals'
 
 const { Sider, Content } = Layout
+const AgentNotifications = lazy(() => import('../components/agent/workspace/AgentNotifications'))
+const InspectorPanels = lazy(() => import('../components/shell/InspectorPanels').then(m => ({ default: m.InspectorPanels })))
 
 type AppShellProps = { routing: AppRoute; logout: () => void }
 export default function AppShell(props: AppShellProps) {
@@ -285,17 +285,17 @@ function AppShellContent({ routing, logout }: AppShellProps) {
           const dir = activeTask && !loose ? activeTask : (activeProject?.dir || '')
           const scope = owner && task ? `${owner.name} · ${task.name}` : (active ? sessionLabel(active) || active : '')
           return (
-            <InspectorPanels open={taskView && (space.large || !space.inspectorCollapsed)} panel={panel} onPanel={pickPanel} dir={dir} scope={scope}
+            taskView && (space.large || !space.inspectorCollapsed) ? <Suspense fallback={null}><InspectorPanels open panel={panel} onPanel={pickPanel} dir={dir} scope={scope}
               openTerm={openTerm}
               onOpenFile={(p) => openFileTab(p)} selectedPath={curFile}
               searchNonce={searchNonce} onOpenLine={(p, line) => openFileTab(p, line)}
-              onClose={() => { if (!space.inspectorCollapsed) toggleInspector() }} />
+              onClose={() => { if (!space.inspectorCollapsed) toggleInspector() }} /></Suspense> : null
           )
         })()}
 
         {isMobile && <MobileBottomBar tab={tab} route={routing.route} go={selectPage} offline={offline} />}
 
-        <AgentNotifications node={curNodeId} open={agentInboxOpen} close={() => setAgentInboxOpen(false)} inbox={agentInbox} select={selectAgent} />
+        {agentInboxOpen && <Suspense fallback={null}><AgentNotifications node={curNodeId} open={agentInboxOpen} close={() => setAgentInboxOpen(false)} inbox={agentInbox} select={selectAgent} /></Suspense>}
         <GlobalSearch items={paletteItems} actions={paletteActions} dir={activeProject?.worktree || activeProject?.dir} />
 
         {isMobile && overlay && (

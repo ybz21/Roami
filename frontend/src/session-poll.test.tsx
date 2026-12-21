@@ -171,3 +171,30 @@ it('suspends a retained page subscription without replacing its last snapshot', 
   expect(api).toHaveBeenCalledTimes(2)
   expect(hook.result.current.value).toBe(value)
 })
+
+it('backs off polling interval after consecutive unchanged responses and resets on change', async () => {
+  vi.mocked(api).mockResolvedValue({ data: { one: 'codex' } })
+  const useKinds = poll()
+  renderHook(() => useKinds())
+  // Initial load + 3 unchanged polls at base interval (6s each).
+  await advance(0)
+  expect(api).toHaveBeenCalledTimes(1)
+  await advance(6000)
+  expect(api).toHaveBeenCalledTimes(2)
+  await advance(6000)
+  expect(api).toHaveBeenCalledTimes(3)
+  await advance(6000)
+  expect(api).toHaveBeenCalledTimes(4)
+
+  // Now quiet >= 3: interval backs off to 18s (max(6000 * 3, 15000)).
+  await advance(6000)
+  expect(api).toHaveBeenCalledTimes(4)
+  await advance(12_000)
+  expect(api).toHaveBeenCalledTimes(5)
+
+  // A session-change event resets the cadence immediately back to 6s.
+  await act(async () => { window.dispatchEvent(new Event('roami:sessions-changed')) })
+  expect(api).toHaveBeenCalledTimes(6)
+  await advance(6000)
+  expect(api).toHaveBeenCalledTimes(7)
+})

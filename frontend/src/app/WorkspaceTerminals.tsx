@@ -88,9 +88,12 @@ function sameTerminalInputs(a: WorkspaceTerminalsProps, b: WorkspaceTerminalsPro
   const ap = a.pages, bp = b.pages
   const as = aw.space, bs = bw.space
   return aw.terms === bw.terms && aw.active === bw.active && aw.taskView === bw.taskView && aw.fileTabs === bw.fileTabs && aw.curFile === bw.curFile && aw.reveal === bw.reveal && aw.projTable === bw.projTable &&
-    as.mode === bs.mode && as.focus === bs.focus && as.inspectorCollapsed === bs.inspectorCollapsed &&
+    aw.activateSession === bw.activateSession && aw.setOverlay === bw.setOverlay && aw.closeFileTab === bw.closeFileTab && aw.pinFileTab === bw.pinFileTab && aw.setFileMode === bw.setFileMode && aw.openFileTab === bw.openFileTab && aw.reorderTerm === bw.reorderTerm && aw.activateFile === bw.activateFile && aw.returnToFileSession === bw.returnToFileSession &&
+    as.mode === bs.mode && as.focus === bs.focus && as.inspectorCollapsed === bs.inspectorCollapsed && as.large === bs.large &&
     ar.fontSize === br.fontSize && ar.statusMap === br.statusMap && ar.activityMap === br.activityMap && ar.termRefs === br.termRefs && ar.claudeMap === br.claudeMap && ar.codexMap === br.codexMap && ar.openCodeMap === br.openCodeMap &&
-    ap.pageTabs === bp.pageTabs && ap.tabBarHost === bp.tabBarHost && a.routing.tab === b.routing.tab && a.routing.go === b.routing.go &&
+    a.inspector.toggleInspector === b.inspector.toggleInspector && a.inspector.showInspector === b.inspector.showInspector &&
+    ap.pageTabs === bp.pageTabs && ap.tabBarHost === bp.tabBarHost && ap.selectPage === bp.selectPage && ap.closePageTab === bp.closePageTab && ap.closePageTabs === bp.closePageTabs &&
+    a.routing.route === b.routing.route && a.routing.tab === b.routing.tab && a.routing.go === b.routing.go &&
     a.hasSider === b.hasSider && a.sessionVisible === b.sessionVisible && a.agentKinds === b.agentKinds && a.antigravityChat === b.antigravityChat && a.mcodeChat === b.mcodeChat && a.activeTaskLabel === b.activeTaskLabel && a.taskDir === b.taskDir &&
     a.actions === b.actions
 }

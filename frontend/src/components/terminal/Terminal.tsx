@@ -94,12 +94,15 @@ const FRAME_MAX_AGE_MS = 15000
 
 type StoredTerminalFrame = { savedAt: number; dataUrl: string }
 
-// 把 xterm 的一个或多个 canvas 合成为单张位图。WebGL 使用 preserveDrawingBuffer，因而这里
-// 能同步读取刚刚显示的像素；DOM renderer 没有 canvas 时返回 false，由正常重绘路径兜底。
-function copyTerminalFrame(source: HTMLElement, target: HTMLCanvasElement): boolean {
+// 把 xterm 的一个或多个 canvas 合成为单张位图。preserveDrawingBuffer=false 时若浏览器已清空
+// WebGL 缓冲，调用方在抓帧前可同步触发一次 term.refresh；无法读取时返回 false，由正常重绘路径兜底。
+function copyTerminalFrame(source: HTMLElement, target: HTMLCanvasElement, term?: Terminal): boolean {
   const sourceRect = source.getBoundingClientRect()
   const canvases = [...source.querySelectorAll('canvas')].filter((canvas) => canvas.width > 0 && canvas.height > 0)
   if (!canvases.length || sourceRect.width <= 0 || sourceRect.height <= 0) return false
+  if (term && term.rows > 0) {
+    try { term.refresh(0, term.rows - 1) } catch {}
+  }
   const dpr = Math.max(1, window.devicePixelRatio || 1)
   target.width = Math.max(1, Math.round(sourceRect.width * dpr))
   target.height = Math.max(1, Math.round(sourceRect.height * dpr))
@@ -329,7 +332,7 @@ const Term = forwardRef<TermHandle, {
   const beginVisualHandoff = () => {
     if (!activeRef.current || !hasServerFrame.current || handoffVisible.current) return
     const el = elRef.current, canvas = handoffCanvasRef.current
-    if (!el || !canvas || !copyTerminalFrame(el, canvas)) return
+    if (!el || !canvas || !copyTerminalFrame(el, canvas, termRef.current)) return
     handoffVisible.current = true
     canvas.style.display = 'block'
     clearTimeout(handoffSafetyTimer.current)
@@ -861,11 +864,11 @@ const Term = forwardRef<TermHandle, {
     // WebGL 渲染器：默认的 DOM 渲染器每格一个 span，单元格宽是分数像素，手机 dpr 常为 2.625/3
     // 这类非整数，亚像素误差累积会裁字/叠字，整屏重绘也更容易看到闪烁。WebGL 按纹理网格绘制，
     // 顺带让 rescaleOverlappingGlyphs 生效。
-    // preserveDrawingBuffer=true：终端旁边的标签/页面发生 DOM 更新时，Chrome 可能重新合成 WebGL
-    // canvas；不保留绘制缓冲会在 xterm 下一次 render 前露出空帧。这里优先保证 IDE 终端画面稳定。
-    // 隐藏终端保留缓冲和连接，仅前台终端占用 GPU；丢失上下文后回退 DOM。
+    // preserveDrawingBuffer=false：让 Chrome 合成器走零拷贝 swap，避免高分屏/大窗下每帧整块
+    // 拷贝 WebGL 帧缓冲拖慢打字回显帧率与 GPU 带宽；抓帧前由 copyTerminalFrame 按需触发同步 refresh。
+    // 隐藏终端释放 GPU 上下文；丢失上下文后回退 DOM。
     const renderer = createTerminalRenderer((onLost) => {
-      const webgl = new WebglAddon(true)
+      const webgl = new WebglAddon(false)
       let releaseAtlas: (() => void) | undefined
       try {
         webgl.onContextLoss(onLost)
@@ -967,7 +970,7 @@ const Term = forwardRef<TermHandle, {
     const onPageHide = (e: PageTransitionEvent) => {
       if (startupAuthorization || e.persisted || !activeRef.current || !hasServerFrame.current || !elRef.current) return
       const frame = document.createElement('canvas')
-      if (!copyTerminalFrame(elRef.current, frame)) return
+      if (!copyTerminalFrame(elRef.current, frame, termRef.current)) return
       try {
         const stored: StoredTerminalFrame = { savedAt: Date.now(), dataUrl: frame.toDataURL('image/webp', 0.92) }
         sessionStorage.setItem(FRAME_STORAGE_PREFIX + frameKey, JSON.stringify(stored))
