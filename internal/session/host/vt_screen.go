@@ -1,30 +1,192 @@
 package sessionhost
 
+// vtColor packs terminal foreground/background color into 4 pointer-free bytes:
+// high 2 bits select the encoding; low 24 bits hold the color payload.
+type vtColor uint32
+
+const (
+	vtColorDefault vtColor = 0 << 30
+	vtColorANSI    vtColor = 1 << 30 // low 8 bits = SGR code (30-37, 90-97, 40-47, 100-107)
+	vtColor256     vtColor = 2 << 30 // low 8 bits = 256-color index (0-255)
+	vtColorRGB     vtColor = 3 << 30 // low 24 bits = (r<<16)|(g<<8)|b
+
+	vtColorKindMask vtColor = 3 << 30
+)
+
+func makeANSIColor(code int) vtColor {
+	return vtColorANSI | vtColor(code&0xff)
+}
+
+func make256Color(idx int) vtColor {
+	return vtColor256 | vtColor(idx&0xff)
+}
+
+func makeRGBColor(r, g, b int) vtColor {
+	return vtColorRGB | (vtColor(r&0xff) << 16) | (vtColor(g&0xff) << 8) | vtColor(b&0xff)
+}
+
+type vtCellFlags uint8
+
+const (
+	vtFlagDim vtCellFlags = 1 << iota
+	vtFlagGray
+	vtFlagBold
+	vtFlagInv
+	vtFlagWrapPad // synthetic blank left at right margin when a wide char wrapped early
+
+	vtStyleFlagMask = vtFlagBold | vtFlagDim | vtFlagInv
+)
+
+// vtCell is kept pointer-free and 16 bytes so Go allocates cell rows in noscan spans.
 type vtCell struct {
-	ch      rune
-	width   uint8 // 1 normal, 2 wide lead, 0 wide trail
-	dim     bool
-	gray    bool
-	bold    bool
-	inv     bool
-	wrapPad bool   // synthetic blank left at right margin when a wide char wrapped early
-	fg      string // raw SGR fg fragment, empty = default
-	bg      string // raw SGR bg fragment, empty = default
+	ch    rune
+	fg    vtColor
+	bg    vtColor
+	width uint8 // 1 normal, 2 wide lead, 0 wide trail
+	flags vtCellFlags
+}
+
+type scrollbackRow struct {
+	cells   []vtCell
+	wrapped bool
+}
+
+// vtScrollback is a bounded ring buffer that overwrites evicted slots in place
+// so old row slices are never retained in a resliced backing array.
+type vtScrollback struct {
+	rows  []scrollbackRow
+	head  int
+	count int
+}
+
+func (sb *vtScrollback) len() int { return sb.count }
+
+func (sb *vtScrollback) at(i int) scrollbackRow {
+	return sb.rows[(sb.head+i)%len(sb.rows)]
+}
+
+func (sb *vtScrollback) clear() {
+	sb.rows = nil
+	sb.head = 0
+	sb.count = 0
+}
+
+func (sb *vtScrollback) append(row []vtCell, wrapped bool, maxScroll int) {
+	if maxScroll <= 0 {
+		return
+	}
+	saved := make([]vtCell, len(row))
+	copy(saved, row)
+
+	if sb.count < len(sb.rows) {
+		idx := (sb.head + sb.count) % len(sb.rows)
+		sb.rows[idx] = scrollbackRow{cells: saved, wrapped: wrapped}
+		sb.count++
+		return
+	}
+	if len(sb.rows) < maxScroll {
+		if sb.head != 0 {
+			sb.linearize(len(sb.rows))
+		}
+		if len(sb.rows) == cap(sb.rows) {
+			newCap := cap(sb.rows) * 2
+			if newCap < 32 {
+				newCap = 32
+			}
+			if newCap > maxScroll {
+				newCap = maxScroll
+			}
+			grown := make([]scrollbackRow, len(sb.rows), newCap)
+			copy(grown, sb.rows)
+			sb.rows = grown
+		}
+		sb.rows = append(sb.rows, scrollbackRow{cells: saved, wrapped: wrapped})
+		sb.count++
+		return
+	}
+	// Ring is full: overwrite oldest slot directly so its row slice can be GC'd immediately.
+	sb.rows[sb.head] = scrollbackRow{cells: saved, wrapped: wrapped}
+	sb.head = (sb.head + 1) % len(sb.rows)
+}
+
+func (sb *vtScrollback) linearize(capHint int) {
+	if sb.count == 0 {
+		sb.clear()
+		return
+	}
+	if capHint < sb.count {
+		capHint = sb.count
+	}
+	out := make([]scrollbackRow, sb.count, capHint)
+	for i := 0; i < sb.count; i++ {
+		out[i] = sb.at(i)
+	}
+	sb.rows = out
+	sb.head = 0
+}
+
+func (sb *vtScrollback) replace(rows [][]vtCell, wrapped []bool, maxScroll int) {
+	if maxScroll <= 0 || len(rows) == 0 {
+		sb.clear()
+		return
+	}
+	start := 0
+	if len(rows) > maxScroll {
+		start = len(rows) - maxScroll
+	}
+	n := len(rows) - start
+	out := make([]scrollbackRow, n)
+	for i := 0; i < n; i++ {
+		w := false
+		if start+i < len(wrapped) {
+			w = wrapped[start+i]
+		}
+		out[i] = scrollbackRow{cells: rows[start+i], wrapped: w}
+	}
+	sb.rows = out
+	sb.head = 0
+	sb.count = n
+}
+
+func (sb *vtScrollback) shrink(limit int) {
+	if limit <= 0 {
+		sb.clear()
+		return
+	}
+	if sb.count == 0 {
+		sb.clear()
+		return
+	}
+	keep := sb.count
+	start := 0
+	if keep > limit {
+		start = keep - limit
+		keep = limit
+	}
+	if keep == sb.count && cap(sb.rows) <= limit {
+		return
+	}
+	out := make([]scrollbackRow, keep)
+	for i := 0; i < keep; i++ {
+		out[i] = sb.at(start + i)
+	}
+	sb.rows = out
+	sb.head = 0
+	sb.count = keep
 }
 
 type vtScreen struct {
-	cols, rows    int
-	grid          [][]vtCell
-	gridWrapped   []bool
-	scrollback    [][]vtCell
-	scrollWrapped []bool
-	maxScroll     int
-	cx, cy        int
-	savedX        int
-	savedY        int
-	scrollTop     int
-	scrollBot     int
-	pendingWrap   bool
+	cols, rows  int
+	grid        [][]vtCell
+	gridWrapped []bool
+	scrollback  vtScrollback
+	maxScroll   int
+	cx, cy      int
+	savedX      int
+	savedY      int
+	scrollTop   int
+	scrollBot   int
+	pendingWrap bool
 }
 
 func newVTScreen(cols, rows, maxScroll int) *vtScreen {
@@ -57,7 +219,7 @@ func makeGrid(cols, rows int) [][]vtCell {
 }
 
 func isPlainBlank(c vtCell) bool {
-	return c.width == 1 && (c.ch == 0 || c.ch == ' ') && !c.dim && !c.gray && !c.bold && !c.inv && c.fg == "" && c.bg == ""
+	return c.width == 1 && (c.ch == 0 || c.ch == ' ') && (c.flags&(vtFlagDim|vtFlagGray|vtFlagBold|vtFlagInv)) == 0 && c.fg == vtColorDefault && c.bg == vtColorDefault
 }
 
 func rowBlank(row []vtCell) bool {
@@ -93,18 +255,7 @@ func (s *vtScreen) lastUsedRow() int {
 }
 
 func (s *vtScreen) appendScrollback(row []vtCell, wrapped bool) {
-	if s.maxScroll <= 0 {
-		return
-	}
-	saved := make([]vtCell, len(row))
-	copy(saved, row)
-	s.scrollback = append(s.scrollback, saved)
-	s.scrollWrapped = append(s.scrollWrapped, wrapped)
-	if len(s.scrollback) > s.maxScroll {
-		drop := len(s.scrollback) - s.maxScroll
-		s.scrollback = s.scrollback[drop:]
-		s.scrollWrapped = s.scrollWrapped[drop:]
-	}
+	s.scrollback.append(row, wrapped, s.maxScroll)
 }
 
 func (s *vtScreen) resize(cols, rows int, keepHistory bool) {
@@ -146,16 +297,14 @@ func (s *vtScreen) resize(cols, rows int, keepHistory bool) {
 	if usedRows > oldRows {
 		usedRows = oldRows
 	}
-	totalSrc := len(s.scrollback) + usedRows
+	sbLen := s.scrollback.len()
+	totalSrc := sbLen + usedRows
 	srcRows := make([][]vtCell, 0, totalSrc)
 	srcWrapped := make([]bool, 0, totalSrc)
-	srcRows = append(srcRows, s.scrollback...)
-	for i := range s.scrollback {
-		w := false
-		if i < len(s.scrollWrapped) {
-			w = s.scrollWrapped[i]
-		}
-		srcWrapped = append(srcWrapped, w)
+	for i := 0; i < sbLen; i++ {
+		r := s.scrollback.at(i)
+		srcRows = append(srcRows, r.cells)
+		srcWrapped = append(srcWrapped, r.wrapped)
 	}
 	srcRows = append(srcRows, s.grid[:usedRows]...)
 	for i := 0; i < usedRows; i++ {
@@ -169,8 +318,8 @@ func (s *vtScreen) resize(cols, rows int, keepHistory bool) {
 		srcWrapped[len(srcWrapped)-1] = false
 	}
 
-	curSrcRow := len(s.scrollback) + clampInt(s.cy, 0, max(0, usedRows-1))
-	savedSrcRow := len(s.scrollback) + clampInt(s.savedY, 0, max(0, usedRows-1))
+	curSrcRow := sbLen + clampInt(s.cy, 0, max(0, usedRows-1))
+	savedSrcRow := sbLen + clampInt(s.savedY, 0, max(0, usedRows-1))
 
 	var outRows [][]vtCell
 	var outWrapped []bool
@@ -191,7 +340,7 @@ func (s *vtScreen) resize(cols, rows int, keepHistory bool) {
 			rowLen := len(row)
 			// Strip only synthetic padding cells created by an early wide-character wrap.
 			if r < end {
-				for rowLen > 0 && row[rowLen-1].wrapPad {
+				for rowLen > 0 && row[rowLen-1].flags&vtFlagWrapPad != 0 {
 					rowLen--
 				}
 			}
@@ -231,7 +380,7 @@ func (s *vtScreen) resize(cols, rows int, keepHistory bool) {
 			}
 			if x+w > cols {
 				for p := x; p < cols; p++ {
-					curRow[p] = vtCell{ch: ' ', width: 1, wrapPad: true}
+					curRow[p] = vtCell{ch: ' ', width: 1, flags: vtFlagWrapPad}
 				}
 				outRows = append(outRows, curRow)
 				outWrapped = append(outWrapped, true)
@@ -247,10 +396,10 @@ func (s *vtScreen) resize(cols, rows int, keepHistory bool) {
 				savedPlaced = true
 			}
 			c.width = uint8(w)
-			c.wrapPad = false
+			c.flags &^= vtFlagWrapPad
 			curRow[x] = c
 			if w == 2 && x+1 < cols {
-				curRow[x+1] = vtCell{ch: 0, width: 0, dim: c.dim, gray: c.gray, bold: c.bold, inv: c.inv, fg: c.fg, bg: c.bg}
+				curRow[x+1] = vtCell{ch: 0, width: 0, flags: c.flags, fg: c.fg, bg: c.bg}
 			}
 			x += w
 		}
@@ -283,22 +432,15 @@ func (s *vtScreen) resize(cols, rows int, keepHistory bool) {
 		if drop > newCurRow {
 			drop = newCurRow
 		}
-		sb, sbW := outRows[:drop], outWrapped[:drop]
-		if s.maxScroll <= 0 {
-			sb, sbW = nil, nil
-		} else if len(sb) > s.maxScroll {
-			trim := len(sb) - s.maxScroll
-			sb, sbW = sb[trim:], sbW[trim:]
-		}
-		s.scrollback = sb
-		s.scrollWrapped = sbW
-		s.grid = outRows[drop : drop+rows]
-		s.gridWrapped = outWrapped[drop : drop+rows]
+		s.scrollback.replace(outRows[:drop], outWrapped[:drop], s.maxScroll)
+		s.grid = make([][]vtCell, rows)
+		copy(s.grid, outRows[drop:drop+rows])
+		s.gridWrapped = make([]bool, rows)
+		copy(s.gridWrapped, outWrapped[drop:drop+rows])
 		s.cy = clampInt(newCurRow-drop, 0, rows-1)
 		s.savedY = clampInt(newSavedRow-drop, 0, rows-1)
 	} else {
-		s.scrollback = nil
-		s.scrollWrapped = nil
+		s.scrollback.clear()
 		s.grid = makeGrid(cols, rows)
 		s.gridWrapped = make([]bool, rows)
 		copy(s.grid, outRows)

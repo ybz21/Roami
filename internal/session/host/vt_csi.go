@@ -166,8 +166,7 @@ func (e *Emulator) execCSI(raw string, final byte) []byte {
 				e.cur.gridWrapped[y] = false
 			}
 		case 3:
-			e.cur.scrollback = nil
-			e.cur.scrollWrapped = nil
+			e.cur.scrollback.clear()
 		}
 	case 'K':
 		mode := 0
@@ -286,27 +285,30 @@ func (e *Emulator) applySGR(raw string) {
 		}
 		switch {
 		case n == 0:
-			e.dim, e.gray, e.bold, e.inv, e.fg, e.bg = false, false, false, false, "", ""
+			e.penFlags, e.fg, e.bg = 0, vtColorDefault, vtColorDefault
 		case n == 1:
-			e.bold = true
+			e.penFlags |= vtFlagBold
 		case n == 2:
-			e.dim = true
+			e.penFlags |= vtFlagDim
 		case n == 7:
-			e.inv = true
+			e.penFlags |= vtFlagInv
 		case n == 22:
-			e.dim, e.bold = false, false
+			e.penFlags &^= vtFlagDim | vtFlagBold
 		case n == 27:
-			e.inv = false
+			e.penFlags &^= vtFlagInv
 		case n == 39:
-			e.fg, e.gray = "", false
+			e.fg = vtColorDefault
+			e.penFlags &^= vtFlagGray
 		case n == 49:
-			e.bg = ""
+			e.bg = vtColorDefault
 		case n == 90:
-			e.fg, e.gray = "90", true
+			e.fg = makeANSIColor(90)
+			e.penFlags |= vtFlagGray
 		case (n >= 30 && n <= 37) || (n >= 91 && n <= 97):
-			e.fg, e.gray = strconv.Itoa(n), false
+			e.fg = makeANSIColor(n)
+			e.penFlags &^= vtFlagGray
 		case (n >= 40 && n <= 47) || (n >= 100 && n <= 107):
-			e.bg = strconv.Itoa(n)
+			e.bg = makeANSIColor(n)
 		}
 	}
 }
@@ -343,19 +345,26 @@ func (e *Emulator) applySGRColor(code int, args []string, grouped bool) int {
 		}
 		values[i] = value
 	}
-	var color string
+	var color vtColor
 	var gray bool
 	if mode == 5 {
-		c := values[0]
-		color = fmt.Sprintf("%d;5;%d", code, c)
+		c := clampInt(values[0], 0, 255)
+		color = make256Color(c)
 		gray = c == 8 || (c >= 232 && c <= 250)
 	} else {
-		r, g, b := values[0], values[1], values[2]
-		color = fmt.Sprintf("%d;2;%d;%d;%d", code, r, g, b)
+		r := clampInt(values[0], 0, 255)
+		g := clampInt(values[1], 0, 255)
+		b := clampInt(values[2], 0, 255)
+		color = makeRGBColor(r, g, b)
 		gray = r == g && g == b && r <= 0xa0
 	}
 	if code == 38 {
-		e.fg, e.gray = color, gray
+		e.fg = color
+		if gray {
+			e.penFlags |= vtFlagGray
+		} else {
+			e.penFlags &^= vtFlagGray
+		}
 	} else {
 		e.bg = color
 	}

@@ -10,6 +10,8 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
+	"strings"
 	"syscall"
 	"time"
 
@@ -23,7 +25,22 @@ import (
 
 var version = "dev"
 
+const (
+	defaultGoMemLimitBytes = 128 << 20 // 128 MiB soft GC memory limit
+	idleShrinkSweepPeriod  = time.Minute
+)
+
+func applyDefaultMemoryLimit() (int64, bool) {
+	if strings.TrimSpace(os.Getenv("GOMEMLIMIT")) != "" {
+		return debug.SetMemoryLimit(-1), false
+	}
+	debug.SetMemoryLimit(defaultGoMemLimitBytes)
+	return defaultGoMemLimitBytes, true
+}
+
 func main() {
+	applyDefaultMemoryLimit()
+
 	instanceRoot := flag.String("instance-root", "", "Roami instance data directory (default ~/.roami)")
 	hostID := flag.String("host-id", "", "Unique host instance ID (auto-generated if omitted)")
 	logsDir := flag.String("logs-dir", "", "Terminal output logs directory (default <instance-root>/logs)")
@@ -121,6 +138,20 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	// Periodically shrink replay/scrollback buffers on detached, idle panes.
+	go func() {
+		ticker := time.NewTicker(idleShrinkSweepPeriod)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case now := <-ticker.C:
+				host.ShrinkIdleBuffers(now)
+			}
+		}
+	}()
+
 	// Draining hosts retire themselves once all panes have exited and no operations are pending.
 	go func() {
 		ticker := time.NewTicker(2 * time.Second)
@@ -143,13 +174,19 @@ func main() {
 	sigCh := make(chan os.Signal, 2)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 	go func() {
-		<-sigCh
+		select {
+		case <-ctx.Done():
+			return
+		case <-sigCh:
+		}
 		host.SetDraining(true)
 		log.Printf("roami-term (%s): draining (%d active panes)", id, host.ActivePaneCount())
 		ticker := time.NewTicker(200 * time.Millisecond)
 		defer ticker.Stop()
 		for {
 			select {
+			case <-ctx.Done():
+				return
 			case <-sigCh:
 				// Second signal forces immediate shutdown.
 				host.Shutdown(context.Background())

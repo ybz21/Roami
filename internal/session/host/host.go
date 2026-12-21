@@ -88,9 +88,14 @@ func NewHost(cfg Config) *Host {
 
 func (h *Host) HostID() string                   { return h.hostID }
 func (h *Host) Kind() sessionbackend.BackendKind { return sessionbackend.BackendNative }
-func (h *Host) SetDraining(v bool)               { h.draining.Store(v) }
-func (h *Host) IsDraining() bool                 { return h.draining.Load() }
-func (h *Host) IdleNotify() <-chan struct{}      { return h.idleCh }
+func (h *Host) SetDraining(v bool) {
+	h.draining.Store(v)
+	if v {
+		h.notifyIdle()
+	}
+}
+func (h *Host) IsDraining() bool            { return h.draining.Load() }
+func (h *Host) IdleNotify() <-chan struct{} { return h.idleCh }
 
 func (h *Host) notifyIdle() {
 	if h.ActivePaneCount() != 0 {
@@ -138,14 +143,38 @@ func (h *Host) RetireIfIdle() (bool, error) {
 		return false, nil
 	}
 	defer h.paneOps.Unlock()
-	if h.retiring || h.ActivePaneCount() != 0 {
+	if h.ActivePaneCount() != 0 {
 		return false, nil
+	}
+	if h.retiring {
+		return true, nil
 	}
 	retiring, err := h.coord.BeginIdleRetirement(h.hostID)
 	if err == nil && retiring {
 		h.retiring = true
 	}
 	return retiring, err
+}
+
+// ShrinkIdleBuffers trims replay and scrollback buffers on panes that have had no viewers
+// and no activity for idleShrinkAfter, without touching any running PTY process.
+func (h *Host) ShrinkIdleBuffers(now time.Time) int {
+	h.mu.RLock()
+	var panes []*managedPane
+	for _, s := range h.sessions {
+		for _, p := range s.panes {
+			panes = append(panes, p)
+		}
+	}
+	h.mu.RUnlock()
+
+	shrunk := 0
+	for _, p := range panes {
+		if p.shrinkIdleBuffers(now, idleShrinkAfter, idleReplayBytes, idleScrollbackLines) {
+			shrunk++
+		}
+	}
+	return shrunk
 }
 
 func specDigest(spec sessionbackend.CreateSpec) string {
@@ -792,6 +821,7 @@ func (h *Host) CloseWindow(ctx context.Context, sessionID, windowID string) erro
 			p.broadcastLayout(*updated)
 		}
 	}
+	h.notifyIdle()
 	return nil
 }
 
@@ -1018,6 +1048,7 @@ func (h *Host) ClosePane(ctx context.Context, sessionID, paneID string) (*sessio
 			p.broadcastLayout(*updated)
 		}
 	}
+	h.notifyIdle()
 	return updated, nil
 }
 

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"syscall"
 	"testing"
@@ -105,6 +106,30 @@ func TestDualInstanceTermIsolation(t *testing.T) {
 	_ = syscall.Kill(pidB, syscall.SIGTERM)
 	if _, err := os.Stat(descA.Address); err == nil {
 		t.Errorf("instance A socket %s was not cleaned up on exit", descA.Address)
+	}
+}
+
+func TestApplyDefaultMemoryLimit(t *testing.T) {
+	orig := debug.SetMemoryLimit(-1)
+	t.Cleanup(func() {
+		debug.SetMemoryLimit(orig)
+	})
+
+	t.Setenv("GOMEMLIMIT", "")
+	limit, applied := applyDefaultMemoryLimit()
+	if !applied || limit != defaultGoMemLimitBytes {
+		t.Fatalf("applyDefaultMemoryLimit() with unset env = (%d, %v), want (%d, true)", limit, applied, defaultGoMemLimitBytes)
+	}
+	if got := debug.SetMemoryLimit(-1); got != defaultGoMemLimitBytes {
+		t.Fatalf("runtime memory limit = %d, want %d", got, defaultGoMemLimitBytes)
+	}
+
+	const customLimit = 256 << 20
+	debug.SetMemoryLimit(customLimit)
+	t.Setenv("GOMEMLIMIT", "256MiB")
+	limit, applied = applyDefaultMemoryLimit()
+	if applied || limit != customLimit {
+		t.Fatalf("applyDefaultMemoryLimit() with explicit env = (%d, %v), want (%d, false)", limit, applied, customLimit)
 	}
 }
 

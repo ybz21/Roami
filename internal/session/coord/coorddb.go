@@ -425,13 +425,15 @@ func (c *DB) PendingOperations(hostID string) (int, error) {
 }
 
 // BeginIdleRetirement fences a draining host against reactivation and new admissions.
+// It also matches already-retiring or retired non-current hosts so an idle process
+// cannot get stranded if an earlier retirement signal did not finish shutting it down.
 func (c *DB) BeginIdleRetirement(hostID string) (bool, error) {
 	var retiring bool
 	err := c.tx(func(tx *sql.Tx) error {
-		res, err := tx.Exec(`UPDATE host_registry SET state=?, updated_at=? WHERE host_id=? AND state=?
+		res, err := tx.Exec(`UPDATE host_registry SET state=?, updated_at=? WHERE host_id=? AND state IN (?, ?, ?)
 			AND host_id<>(SELECT current_host FROM host_pointer WHERE slot=1)
 			AND NOT EXISTS (SELECT 1 FROM host_operations WHERE host_id=? AND state IN (?, ?))`,
-			HostStateRetiring, c.now().UnixMilli(), hostID, HostStateDraining, hostID, OpStateAccepted, OpStateStarting)
+			HostStateRetiring, c.now().UnixMilli(), hostID, HostStateDraining, HostStateRetiring, HostStateRetired, hostID, OpStateAccepted, OpStateStarting)
 		if err != nil {
 			return err
 		}
