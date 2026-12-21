@@ -4,13 +4,12 @@ import {
   lazy,
   useCallback,
   useEffect,
-  useId,
   useMemo,
   useRef,
   useState,
   type ReactNode,
 } from 'react'
-import { Button, Input, Select, Spin } from 'antd'
+import { Button, Spin } from 'antd'
 import { isAgentKind } from '../../agent-kind'
 import { useI18n } from '../../i18n'
 import {
@@ -23,20 +22,22 @@ import {
   WarnIcon,
 } from '../../icons'
 import BackButton from '../BackButton'
-import { DirPicker } from '../sessions/DirPicker'
 import {
-  SWARM_V2_EXECUTORS,
-  createSwarmV2,
   sendSwarmV2Message,
-  type SwarmV2Executor,
   type SwarmV2Member,
 } from './swarm-v2-api'
 import {
-  executorFullLabel,
   formatMemberRuntimeLabel,
   useSwarmV2GatewayCatalog,
 } from './swarm-v2-models'
 import { formatCronScheduleHuman } from './swarm-v2-schedule'
+import SwarmLaunchpadForm, {
+  buildDefaultOpeningPrompt,
+  type BuildRhythm,
+  type PendingOpeningMessage,
+  type SwarmBuilderPreset,
+  type SwarmBuilderPromptContext,
+} from './SwarmLaunchpadForm'
 import SwarmV2ConfigModal from './SwarmV2ConfigModal'
 import SwarmV2MemberPane from './SwarmV2MemberPane'
 import { useSwarmV2 } from './useSwarmV2'
@@ -45,7 +46,7 @@ import './swarm-builder.css'
 
 const FileBrowser = lazy(() => import('../files/FileBrowser'))
 
-export type BuildRhythm = 'confirm' | 'direct'
+export { buildDefaultOpeningPrompt, type BuildRhythm, type SwarmBuilderPreset, type SwarmBuilderPromptContext }
 type StepStatus = 'done' | 'active' | 'pending'
 
 export type SwarmBuilderExtraStep = {
@@ -60,18 +61,6 @@ export type SwarmBuilderExtraTab = {
   label: string
   ready?: boolean
   content: ReactNode
-}
-
-export type SwarmBuilderPreset = {
-  label: string
-  goal: string
-}
-
-export type SwarmBuilderPromptContext = {
-  goal: string
-  rhythm: BuildRhythm
-  swarmId: string
-  projectId?: string
 }
 
 export type SwarmBuilderWorkspaceProps = {
@@ -106,14 +95,6 @@ export type SwarmBuilderWorkspaceProps = {
   manualLabel?: string
 }
 
-function deriveTeamName(goal: string, projectName?: string): string {
-  const firstLine = goal.trim().split(/\r?\n/)[0]?.trim() || ''
-  if (firstLine) {
-    return firstLine.length > 24 ? firstLine.slice(0, 24) : firstLine
-  }
-  return projectName?.trim() || 'Swarm'
-}
-
 function memberGuideSlug(member: SwarmV2Member): string {
   const normalized = member.name
     .trim()
@@ -121,18 +102,6 @@ function memberGuideSlug(member: SwarmV2Member): string {
     .replace(/\s+/g, '-')
     .replace(/[^a-z0-9\u4e00-\u9fa5_-]/g, '')
   return normalized || member.id
-}
-
-export function buildDefaultOpeningPrompt(params: SwarmBuilderPromptContext): string {
-  const rhythmLine = params.rhythm === 'confirm'
-    ? '构建节奏：请先给出一页简版蓝图（角色分工、执行器与模型建议、核心任务与定时）等我确认，确认后再执行 CLI 落地。'
-    : '构建节奏：请按合理默认值直接执行 CLI 完成搭建，边落地边简要汇报进度，方便我边看右侧预览边微调。'
-  const modeLine = `模式：普通 Swarm（swarmId=${params.swarmId}）。请按 swarm skill 梳理成员角色、编写成员手册、创建任务与定时。`
-  return [
-    `目标：${params.goal.trim()}`,
-    rhythmLine,
-    modeLine,
-  ].join('\n\n')
 }
 
 export default function SwarmBuilderWorkspace({
@@ -163,26 +132,10 @@ export default function SwarmBuilderWorkspace({
   manualLabel,
 }: SwarmBuilderWorkspaceProps) {
   const { t } = useI18n()
-  const execFieldId = useId()
-  const modelFieldId = useId()
-  const dirFieldId = useId()
-  const nameFieldId = useId()
-  const goalFieldId = useId()
 
   const initialTab = defaultTab || extraTabs[0]?.id || 'team'
   const [activeSwarmId, setActiveSwarmId] = useState(swarmId)
   const [isBuilding, setIsBuilding] = useState(!swarmId)
-
-  // 0->1 launchpad draft state
-  const [executor, setExecutor] = useState<SwarmV2Executor>('claude')
-  const [model, setModel] = useState('')
-  const [dir, setDir] = useState(projectDir || '')
-  const [teamName, setTeamName] = useState('')
-  const [rhythm, setRhythm] = useState<BuildRhythm>('confirm')
-  const [goal, setGoal] = useState('')
-  const [pickingDir, setPickingDir] = useState(false)
-  const [submitting, setSubmitting] = useState(false)
-  const [submitError, setSubmitError] = useState('')
 
   // Split workspace state
   const [previewOpen, setPreviewOpen] = useState(true)
@@ -193,12 +146,7 @@ export default function SwarmBuilderWorkspace({
     member: null,
   })
   const [pauseBusy, setPauseBusy] = useState(false)
-  const [pendingOpening, setPendingOpening] = useState<{
-    swarmId: string
-    memberId: string
-    body: string
-    error: string
-  } | null>(null)
+  const [pendingOpening, setPendingOpening] = useState<PendingOpeningMessage | null>(null)
 
   useEffect(() => {
     if (swarmId) {
@@ -207,56 +155,8 @@ export default function SwarmBuilderWorkspace({
     }
   }, [swarmId])
 
-  useEffect(() => {
-    if (projectDir && !activeSwarmId) {
-      setDir(projectDir)
-    }
-  }, [projectDir, activeSwarmId])
-
-  const gateway = useSwarmV2GatewayCatalog(true)
+  const gateway = useSwarmV2GatewayCatalog(Boolean(activeSwarmId))
   const swarm = useSwarmV2(activeSwarmId, { enabled: Boolean(activeSwarmId) })
-
-  const filteredModels = useMemo(
-    () => gateway.modelsForExecutor(executor),
-    [gateway, executor],
-  )
-
-  const modelOptions = useMemo(() => {
-    const items: { value: string; label: string }[] = [
-      { value: '', label: t('swarm.v2.config.modelDefault') },
-    ]
-    const seen = new Set<string>([''])
-    for (const item of filteredModels) {
-      if (!seen.has(item.value)) {
-        seen.add(item.value)
-        items.push({ value: item.value, label: item.label })
-      }
-    }
-    return items
-  }, [filteredModels, t])
-
-  const handleSelectExecutor = useCallback((nextExec: SwarmV2Executor) => {
-    setExecutor(nextExec)
-    const nextModels = gateway.modelsForExecutor(nextExec)
-    if (model && !nextModels.some(item => item.value === model)) {
-      setModel('')
-    }
-  }, [gateway, model])
-
-  const executorOptions = useMemo(
-    () => SWARM_V2_EXECUTORS.map(kind => ({
-      value: kind,
-      label: (
-        <span className="swarm-v2-executor-opt">
-          <span className="tt-agentmark" aria-hidden="true">
-            <AgentLogo kind={isAgentKind(kind) ? kind : 'native'} size={14} />
-          </span>
-          <span>{executorFullLabel(kind)}</span>
-        </span>
-      ),
-    })),
-    [],
-  )
 
   // Live activity callback whenever Swarm messages/artifacts/members increase (debounced ~1s).
   const activityBaselineRef = useRef<{
@@ -314,7 +214,7 @@ export default function SwarmBuilderWorkspace({
     [activeMembers],
   )
 
-  const effectiveProjectDir = swarm.data?.swarm.projectDir || projectDir || dir
+  const effectiveProjectDir = swarm.data?.swarm.projectDir || projectDir || ''
 
   const handleResumeTeam = useCallback(async () => {
     if (pauseBusy || !swarm.data) return
@@ -326,67 +226,13 @@ export default function SwarmBuilderWorkspace({
     }
   }, [pauseBusy, swarm])
 
-  const handleStartBuild = async () => {
-    const trimmedGoal = goal.trim()
-    const trimmedDir = dir.trim()
-    if (!trimmedGoal || !trimmedDir || submitting) return
-    setSubmitting(true)
-    setSubmitError('')
-    try {
-      const resolvedName = teamName.trim() || deriveTeamName(trimmedGoal, projectName)
-      const mission = mainMission || t('swarm.builder.defaultMission')
-      const snap = await createSwarmV2({
-        name: resolvedName,
-        projectId: projectId || undefined,
-        projectDir: trimmedDir,
-        members: [
-          {
-            name: 'Main',
-            role: 'main',
-            executor,
-            model: model || undefined,
-            mission,
-            startNow: true,
-          },
-        ],
-      })
-      const createdMain = snap.members.find(item => item.role === 'main') || snap.members[0]
-      setIsBuilding(true)
-      setActiveSwarmId(snap.swarm.id)
-      setActiveTab(defaultTab || extraTabs[0]?.id || 'team')
-      onCreated?.(snap.swarm.id)
-
-      if (createdMain) {
-        const promptCtx: SwarmBuilderPromptContext = {
-          goal: trimmedGoal,
-          rhythm,
-          swarmId: snap.swarm.id,
-          projectId,
-        }
-        const openingBody = buildPrompt ? buildPrompt(promptCtx) : buildDefaultOpeningPrompt(promptCtx)
-        try {
-          await sendSwarmV2Message(snap.swarm.id, {
-            recipientMemberId: createdMain.id,
-            body: openingBody,
-          })
-          setPendingOpening(null)
-        } catch (cause) {
-          const reason = cause instanceof Error ? cause.message : String(cause)
-          setPendingOpening({
-            swarmId: snap.swarm.id,
-            memberId: createdMain.id,
-            body: openingBody,
-            error: t('swarm.builder.openingFailed', { reason }),
-          })
-        }
-      }
-    } catch (cause) {
-      const reason = cause instanceof Error ? cause.message : String(cause)
-      setSubmitError(t('swarm.builder.createFailed', { reason }))
-    } finally {
-      setSubmitting(false)
-    }
-  }
+  const handleLaunchpadStarted = useCallback((createdSwarmId: string, pending: PendingOpeningMessage | null) => {
+    setIsBuilding(true)
+    setActiveSwarmId(createdSwarmId)
+    setActiveTab(defaultTab || extraTabs[0]?.id || 'team')
+    setPendingOpening(pending)
+    onCreated?.(createdSwarmId)
+  }, [defaultTab, extraTabs, onCreated])
 
   const handleRetryOpening = async () => {
     if (!pendingOpening) return
@@ -456,18 +302,8 @@ export default function SwarmBuilderWorkspace({
 
   const doneSteps = steps.filter(item => item.status === 'done').length
 
-  const resolvedPresets = presets || [
-    { label: t('swarm.builder.preset.1'), goal: t('swarm.builder.preset.1.goal') },
-    { label: t('swarm.builder.preset.2'), goal: t('swarm.builder.preset.2.goal') },
-    { label: t('swarm.builder.preset.3'), goal: t('swarm.builder.preset.3.goal') },
-  ]
-
   // ── A. 0->1 Launchpad ──
   if (!activeSwarmId) {
-    const dirLocked = Boolean(projectId && projectDir)
-    const canSubmit = Boolean(goal.trim() && dir.trim()) && !submitting
-    const resolvedPlaceholder = goalPlaceholder || t('swarm.builder.goalPlaceholder')
-
     return (
       <section className="swarm-builder" aria-label={t('swarm.builder.workspaceLabel')}>
         <header className="swarm-builder-head">
@@ -481,183 +317,22 @@ export default function SwarmBuilderWorkspace({
         </header>
 
         <div className="swarm-builder-launch">
-          <div className="swarm-builder-launch-box">
-            <div>
-              <h3 className="swarm-builder-launch-heading">
-                {launchHeading || t('swarm.builder.launchHeading')}
-              </h3>
-              <p className="swarm-builder-launch-sub">
-                {launchSub || t('swarm.builder.launchSub')}
-              </p>
-            </div>
-
-            <div className="swarm-builder-config-grid">
-              <div className="swarm-builder-field">
-                <label className="swarm-builder-field-label" htmlFor={execFieldId}>
-                  {t('swarm.builder.mainExecutor')}
-                </label>
-                <Select
-                  id={execFieldId}
-                  aria-label={t('swarm.builder.mainExecutor')}
-                  value={executor}
-                  disabled={submitting}
-                  onChange={value => handleSelectExecutor(value)}
-                  options={executorOptions}
-                />
-              </div>
-
-              <div className="swarm-builder-field">
-                <label className="swarm-builder-field-label" htmlFor={modelFieldId}>
-                  {t('swarm.builder.mainModel')}
-                </label>
-                <Select
-                  id={modelFieldId}
-                  aria-label={t('swarm.builder.mainModel')}
-                  value={model}
-                  disabled={submitting}
-                  loading={gateway.loading}
-                  showSearch
-                  optionFilterProp="label"
-                  onChange={value => setModel(value || '')}
-                  options={modelOptions}
-                />
-              </div>
-
-              <div className="swarm-builder-field">
-                <label className="swarm-builder-field-label" htmlFor={dirFieldId}>
-                  {t('swarm.builder.projectDir')}
-                </label>
-                <div className="swarm-builder-dir-row">
-                  <Input
-                    id={dirFieldId}
-                    value={dir}
-                    readOnly={dirLocked}
-                    disabled={submitting}
-                    placeholder={t('swarm.builder.projectDirPlaceholder')}
-                    onChange={event => setDir(event.target.value)}
-                  />
-                  {!dirLocked && (
-                    <button
-                      type="button"
-                      className="tt-act"
-                      disabled={submitting}
-                      onClick={() => setPickingDir(true)}
-                    >
-                      {t('common.browse')}
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            <div className="swarm-builder-name-row">
-              <label className="swarm-builder-field-label" htmlFor={nameFieldId}>
-                {t('swarm.builder.teamName')}
-              </label>
-              <Input
-                id={nameFieldId}
-                value={teamName}
-                maxLength={80}
-                disabled={submitting}
-                placeholder={t('swarm.builder.teamNamePlaceholder')}
-                onChange={event => setTeamName(event.target.value)}
-              />
-            </div>
-
-            <div className="swarm-builder-rhythm-grid" role="radiogroup" aria-label={t('swarm.builder.rhythmLabel')}>
-              <button
-                type="button"
-                role="radio"
-                aria-checked={rhythm === 'confirm'}
-                className={`swarm-builder-rhythm-opt${rhythm === 'confirm' ? ' is-active' : ''}`}
-                disabled={submitting}
-                onClick={() => setRhythm('confirm')}
-              >
-                <strong>
-                  <span>{t('swarm.builder.rhythmConfirmTitle')}</span>
-                  <span className="swarm-builder-tag-rec">{t('swarm.builder.recommended')}</span>
-                </strong>
-                <small>{t('swarm.builder.rhythmConfirmDesc')}</small>
-              </button>
-              <button
-                type="button"
-                role="radio"
-                aria-checked={rhythm === 'direct'}
-                className={`swarm-builder-rhythm-opt${rhythm === 'direct' ? ' is-active' : ''}`}
-                disabled={submitting}
-                onClick={() => setRhythm('direct')}
-              >
-                <strong>{t('swarm.builder.rhythmDirectTitle')}</strong>
-                <small>{t('swarm.builder.rhythmDirectDesc')}</small>
-              </button>
-            </div>
-
-            <div className="swarm-builder-composer">
-              <textarea
-                id={goalFieldId}
-                className="swarm-builder-textarea"
-                aria-label={resolvedPlaceholder}
-                placeholder={resolvedPlaceholder}
-                value={goal}
-                disabled={submitting}
-                onChange={event => setGoal(event.target.value)}
-              />
-              <div className="swarm-builder-composer-foot">
-                <div className="swarm-builder-composer-left">{composerOption}</div>
-                <div className="swarm-builder-composer-right">
-                  {onManualCreate && (
-                    <Button disabled={submitting} onClick={onManualCreate}>
-                      {manualLabel || t('swarm.builder.manualCreate')}
-                    </Button>
-                  )}
-                  <Button
-                    type="primary"
-                    icon={<ArrowRight size={14} />}
-                    loading={submitting}
-                    disabled={!canSubmit}
-                    onClick={() => void handleStartBuild()}
-                  >
-                    {t('swarm.builder.startBuild')}
-                  </Button>
-                </div>
-              </div>
-            </div>
-
-            {submitError && (
-              <div className="swarm-builder-error" role="alert">
-                <div className="swarm-builder-error-left">
-                  <WarnIcon size={14} />
-                  <span>{submitError}</span>
-                </div>
-              </div>
-            )}
-
-            <div className="swarm-builder-presets">
-              <span className="swarm-builder-presets-label">{t('swarm.builder.presetsLabel')}</span>
-              {resolvedPresets.map(preset => (
-                <button
-                  key={preset.label}
-                  type="button"
-                  className="swarm-builder-chip"
-                  disabled={submitting}
-                  onClick={() => setGoal(preset.goal)}
-                >
-                  {preset.label}
-                </button>
-              ))}
-            </div>
-          </div>
+          <SwarmLaunchpadForm
+            projectId={projectId}
+            projectName={projectName}
+            projectDir={projectDir}
+            launchHeading={launchHeading}
+            launchSub={launchSub}
+            goalPlaceholder={goalPlaceholder}
+            presets={presets}
+            mainMission={mainMission}
+            buildPrompt={buildPrompt}
+            composerOption={composerOption}
+            onManualCreate={onManualCreate}
+            manualLabel={manualLabel}
+            onStarted={handleLaunchpadStarted}
+          />
         </div>
-
-        <DirPicker
-          open={pickingDir}
-          start={dir || undefined}
-          onPick={value => {
-            setDir(value)
-            setPickingDir(false)
-          }}
-          onClose={() => setPickingDir(false)}
-        />
       </section>
     )
   }

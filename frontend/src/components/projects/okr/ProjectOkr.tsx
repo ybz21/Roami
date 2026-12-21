@@ -47,6 +47,7 @@ export default function ProjectOkr({ projectId, projectName, projectDir, fromOve
   const [workspace, setWorkspace] = useState<Workspace | null>(null)
   const [loaded, setLoaded] = useState(false)
   const [building, setBuilding] = useState(() => getHashParams().get('build') === '1')
+  const [buildSwarmId, setBuildSwarmId] = useState(() => getHashParams().get('build') === '1' ? (getHashParams().get('swarm') || '') : '')
   const [manual, setManual] = useState(false)
   const [fileRequest, setFileRequest] = useState<{ path: string; nonce: number }>()
   const reference = readOkrMessageReference()
@@ -128,9 +129,14 @@ export default function ProjectOkr({ projectId, projectName, projectDir, fromOve
       const initialDraft = response.data ? configurationOf(response.data) : emptyConfiguration(); builderSeed.current = JSON.stringify(initialDraft)
       if (!editing && !response.data) { setDraft(initialDraft); setEditing(true) }
       if (getHashParams().get('build') === '1') {
-        if (!response.data) setBuilding(true)
+        const initialSwarm = getHashParams().get('swarm') || ''
+        if (!response.data) {
+          setBuilding(true)
+          if (initialSwarm) setBuildSwarmId(initialSwarm)
+        }
         const params = getHashParams()
         params.delete('build')
+        params.delete('swarm')
         const [hashPath] = location.hash.split('?')
         const qs = params.toString()
         history.replaceState(history.state, '', hashPath + (qs ? '?' + qs : ''))
@@ -263,6 +269,7 @@ export default function ProjectOkr({ projectId, projectName, projectDir, fromOve
           projectId={projectId}
           projectName={projectName}
           projectDir={projectDir}
+          initialSwarmId={buildSwarmId || undefined}
           workspace={workspace}
           draft={editorDraft}
           activeSwarmMode={activeSwarmMode}

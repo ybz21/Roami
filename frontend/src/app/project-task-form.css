@@ -1,3 +1,38 @@
+.tt-project-create-tabs {
+  margin-bottom: var(--sp-3);
+}
+
+.tt-project-create-tabs .ant-tabs-nav {
+  margin-bottom: 0;
+}
+
+.tt-project-create-tabs .ant-tabs-content-holder {
+  display: none;
+}
+
+.tt-project-create-tab-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.tt-project-create-existing {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-3);
+  padding: var(--sp-4);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-card);
+  background: var(--bg-container);
+}
+
+.tt-project-create-existing p {
+  margin: 0;
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+}
+
 .tt-project-task-label {
   display: block;
   margin-bottom: var(--sp-1);
@@ -72,8 +107,13 @@
 .tt-project-task-page .prj-go { flex: 1; min-width: 0; }
 .tt-project-task-page .tt-composer > .tt-review-row { padding-inline: 0; }
 
-html[data-pointer="coarse"] :is(.tt-project-task-page, .tt-project-task-options) :is(.ant-select, .ant-select-item, .tt-pill, .prj-go) {
+html[data-pointer="coarse"] :is(.tt-project-task-page, .tt-project-task-options) :is(.ant-select, .ant-select-item, .tt-pill, .prj-go, .ant-tabs-tab) {
   min-height: var(--tap);
+}
+
+html[data-size="compact"] .tt-project-create .swarm-builder-config-grid.is-embedded,
+html[data-size="compact"] .tt-project-create .swarm-builder-rhythm-grid {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 html[data-pointer="coarse"] .tt-project-task-page :is(.tt-cgrp.agents, .tt-cend) .tt-pill {

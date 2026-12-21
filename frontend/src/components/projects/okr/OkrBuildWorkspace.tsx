@@ -5,12 +5,11 @@ import { useLayout } from '../../../layout'
 import SwarmBuilderWorkspace, {
   type SwarmBuilderExtraStep,
   type SwarmBuilderExtraTab,
-  type SwarmBuilderPromptContext,
 } from '../../swarm/SwarmBuilderWorkspace'
 import OkrMainChat from './OkrMainChat'
 import OkrGoalMap from './OkrGoalMap'
 import OkrDashboard from './OkrDashboard'
-import type { Configuration, Workspace } from './okr-workspace'
+import { buildOkrOpeningPrompt, type Configuration, type Workspace } from './okr-workspace'
 
 const OkrProjectFiles = lazy(() => import('./OkrProjectFiles'))
 
@@ -20,6 +19,7 @@ type Props = {
   projectId: string
   projectName?: string
   projectDir?: string
+  initialSwarmId?: string
   workspace: Workspace | null
   draft: Configuration
   activeSwarmMode?: OkrSwarmMode
@@ -31,22 +31,11 @@ type Props = {
   onManualCreate?: () => void
 }
 
-function buildOkrOpeningPrompt(ctx: SwarmBuilderPromptContext): string {
-  const rhythmLine = ctx.rhythm === 'confirm'
-    ? '构建节奏：请先给出一页简版蓝图（OKR 目标与指标草案、角色分工、执行器与模型建议、任务与定时）等我确认，确认后再执行 CLI 落地。'
-    : '构建节奏：请按合理默认值直接执行 CLI 完成搭建，边落地边简要汇报进度，方便我边看右侧预览边微调。'
-  const modeLine = `模式：OKR Swarm（projectId=${ctx.projectId || ''}，swarmId=${ctx.swarmId}）。请按 swarm 与 okr-dashboard skill 写入 .roami/okr/okr.json 并绑定 swarmId=${ctx.swarmId}，再同步配置指标看板、成员手册、任务与定时。`
-  return [
-    `目标：${ctx.goal.trim()}`,
-    rhythmLine,
-    modeLine,
-  ].join('\n\n')
-}
-
 export default function OkrBuildWorkspace({
   projectId,
   projectName,
   projectDir,
+  initialSwarmId,
   workspace,
   draft,
   activeSwarmMode = 'none',
@@ -126,7 +115,7 @@ export default function OkrBuildWorkspace({
     return (
       <section className="okr-builder" aria-label={t('okr.builder.title')}>
         <SwarmBuilderWorkspace
-          swarmId={activeSwarmMode === 'v2' ? (workspace?.swarm || '') : ''}
+          swarmId={initialSwarmId || (activeSwarmMode === 'v2' ? (workspace?.swarm || '') : '')}
           projectId={projectId}
           projectName={projectName}
           projectDir={projectDir}

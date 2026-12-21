@@ -97,8 +97,8 @@ export function projectPath(projectId: string, okr = false): string {
   return 'projects/' + encodeURIComponent(projectId) + (okr ? '/okr' : '')
 }
 
-export function projectOkrBuildPath(projectId: string): string {
-  return projectPath(projectId, true) + '?build=1'
+export function projectOkrBuildPath(projectId: string, swarmId?: string): string {
+  return projectPath(projectId, true) + '?build=1' + (swarmId ? '&swarm=' + encodeURIComponent(swarmId) : '')
 }
 
 export function projectTeamBuildPath(projectId: string): string {
@@ -110,3 +110,15 @@ export function projectSwarmPath(projectId: string): string {
 }
 
 export function metricConnector(configuration: Configuration, metricId: string) { return configuration.connectors?.find(source => source.bindings.some(binding => binding.metricId === metricId)) }
+
+export function buildOkrOpeningPrompt(params: { goal: string; rhythm: 'confirm' | 'direct'; swarmId: string; projectId?: string }): string {
+  const rhythmLine = params.rhythm === 'confirm'
+    ? '构建节奏：请先给出一页简版蓝图（OKR 目标与指标草案、角色分工、执行器与模型建议、任务与定时）等我确认，确认后再执行 CLI 落地。'
+    : '构建节奏：请按合理默认值直接执行 CLI 完成搭建，边落地边简要汇报进度，方便我边看右侧预览边微调。'
+  const modeLine = `模式：OKR Swarm（projectId=${params.projectId || ''}，swarmId=${params.swarmId}）。请按 swarm 与 okr-dashboard skill 写入 .roami/okr/okr.json 并绑定 swarmId=${params.swarmId}，再同步配置指标看板、成员手册、任务与定时。`
+  return [
+    `目标：${params.goal.trim()}`,
+    rhythmLine,
+    modeLine,
+  ].join('\n\n')
+}

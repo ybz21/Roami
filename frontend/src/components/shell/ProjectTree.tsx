@@ -5,7 +5,7 @@ import { Dropdown, Tooltip } from 'antd'
 import { useI18n } from '../../i18n'
 import { type AgentKind } from '../../agent-kind'
 
-import { AgentLogo, ChevronDown, CloseIcon, HomeIcon, MoreIcon, OpenInIcon, PencilIcon, PlusIcon, SwarmIcon, TargetIcon, TerminalIcon, TrashIcon } from '../../icons'
+import { AgentLogo, ChevronDown, CloseIcon, HomeIcon, MoreIcon, OpenInIcon, PencilIcon, PlusIcon, TargetIcon, TerminalIcon, TrashIcon } from '../../icons'
 import type { ProjectSwarm } from '../projects/okr/okr-directory'
 import SwarmMark from '../swarm/SwarmMark'
 import type { SwarmV2Summary } from '../swarm/swarm-v2-api'
@@ -48,7 +48,7 @@ function dot(o: { running?: boolean; waiting?: boolean; lifecycle?: TreeSession[
   return tone ? <i className={`dot ${tone}`} role="img" aria-label={t(o.waiting ? 'mobile.st.waiting' : 'mobile.st.running')} /> : null
 }
 
-function ProjectTreeInner({ tree, activeTask, activeSession, projectSwarms, projectOkrIds, projectV2Swarms, managedSwarmSessions, activeSwarmProject, activeSwarmId, activeOkrProject, onProject, onSession, onSwarm, onOpenSwarm, onNewTeam, onOpenOkr, onAddProject, onRename, onNewTask, onKill, onNewInTask, onRemoveProject }: {
+function ProjectTreeInner({ tree, activeTask, activeSession, projectSwarms, projectOkrIds, projectV2Swarms, managedSwarmSessions, activeSwarmProject, activeSwarmId, activeOkrProject, onProject, onSession, onSwarm, onOpenSwarm, onOpenOkr, onAddProject, onRename, onNewTask, onKill, onNewInTask, onRemoveProject }: {
   tree: TaskTree
   activeTask: TaskKey | null
   /** 当前会话用文字和选中线标识。 */
@@ -64,12 +64,11 @@ function ProjectTreeInner({ tree, activeTask, activeSession, projectSwarms, proj
   onSession: (key: TaskKey, name: string) => void
   onSwarm?: (project: string) => void
   onOpenSwarm?: (swarmId: string) => void
-  onNewTeam?: (projectKey: string) => void
   onOpenOkr?: (projectKey: string, build: boolean) => void
   onAddProject?: () => void
   /** 双击 / 右键会话行：改会话展示名 */
   onRename?: (session: string) => void
-  /** 项目行「+」新建会话：弹 composer，目录预设成这个项目、默认新建 worktree */
+  /** 项目行「+」：直接打开新建弹窗（默认新建会话 tab，可切建团队 / 建 OKR） */
   onNewTask?: (dir: string) => void
   /** 右键会话行「关闭会话」：真的结束它（标签条的 × 只是收起标签） */
   onKill?: (session: string) => void
@@ -209,12 +208,6 @@ function ProjectTreeInner({ tree, activeTask, activeSession, projectSwarms, proj
         )
         const branches = sessionBranches(p.tasks.flatMap(task => task.sessions.map(session => ({ session, task }))))
         const { regular, managed } = partitionManaged(branches)
-        const hasPlusMenu = Boolean(onNewTeam || onOpenOkr)
-        const plusMenuItems = [
-          ...(onNewTask ? [{ key: 'task', icon: <TerminalIcon size={14} />, label: t('tree.menu.newSession'), onClick: () => onNewTask(p.dir) }] : []),
-          ...(onNewTeam ? [{ key: 'team', icon: <SwarmIcon size={14} />, label: t('tree.menu.newTeam'), onClick: () => onNewTeam(p.key) }] : []),
-          ...(onOpenOkr ? [{ key: 'okr', icon: <TargetIcon size={14} />, label: hasOkr ? t('okr.open') : t('okr.create'), onClick: () => onOpenOkr(p.key, !hasOkr) }] : []),
-        ]
         return (
           <div key={p.key} className="tt-tree-proj">
             {/* 项目展开状态本地保留；项目主页从菜单进入。 */}
@@ -229,13 +222,8 @@ function ProjectTreeInner({ tree, activeTask, activeSession, projectSwarms, proj
               ] }}>
                 <span className="act" role="button" aria-label={t('common.more')} onClick={(e) => e.stopPropagation()}><MoreIcon size={14} /></span>
               </Dropdown>
-              {hasPlusMenu ? (
-                <Dropdown trigger={['click']} placement="bottomRight" menu={{ items: plusMenuItems }}>
-                  <span className="act" role="button" aria-label={t('tree.menu.createInProject')} title={t('tree.menu.createInProject')}
-                    onClick={(e) => e.stopPropagation()}><PlusIcon size={13} /></span>
-                </Dropdown>
-              ) : onNewTask && (
-                <span className="act" role="button" aria-label={t('tree.menu.newTask')} title={t('tree.menu.newTask')}
+              {onNewTask && (
+                <span className="act" role="button" aria-label={t('tree.menu.createInProject')} title={t('tree.menu.createInProject')}
                   onClick={(e) => { e.stopPropagation(); onNewTask(p.dir) }}><PlusIcon size={13} /></span>
               )}
               <span className="chev" role="button" aria-label={open ? t('common.collapse') : t('common.expand')}

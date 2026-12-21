@@ -8,7 +8,7 @@ import { useAgentInbox } from '../components/agent/workspace/useAgentInbox'
 import { hubReasonText } from '../components/cluster/hub-health'
 import { useCurrentNodeId } from '../components/cluster/node-url'
 import { NodeMark, nodeDotColor } from '../components/cluster/NodeMark'
-import { projectOkrBuildPath, projectPath, projectSwarmPath, projectTeamBuildPath } from '../components/projects/okr/okr-workspace'
+import { projectOkrBuildPath, projectPath, projectSwarmPath } from '../components/projects/okr/okr-workspace'
 import '../components/projects/okr/okr-agent-plugins'
 import MobilePullRefresh from '../components/mobile/MobilePullRefresh'
 import { ICONS } from '../components/nav-icons'
@@ -230,7 +230,6 @@ function AppShellContent({ routing, logout }: AppShellProps) {
                 activeOkrProject={tab === 'projects' && routing.projectView === 'okr' && !routing.projectSwarm ? routing.projectSub : undefined}
                 onSwarm={project => go(projectSwarmPath(project))}
                 onOpenSwarm={swarmId => go('swarm/' + encodeURIComponent(swarmId))}
-                onNewTeam={project => go(projectTeamBuildPath(project))}
                 onOpenOkr={(project, build) => go(build ? projectOkrBuildPath(project) : projectPath(project, true))}
                 onProject={onTreeProject} onSession={(key, name) => openTerm(name, key)}
                 onAddProject={projectActions.addProject}
