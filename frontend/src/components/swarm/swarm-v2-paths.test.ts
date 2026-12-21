@@ -65,6 +65,13 @@ describe('swarm-v2-paths', () => {
         { id: 'mem-ops', name: '运营', role: 'member', slug: 'ops' },
       ),
     ).toBe('agents/ops/AGENTS.md')
+
+    expect(
+      resolveMemberGuideRelPath(
+        { slug: 'promo' },
+        { id: '../中文', name: '运营', role: 'member' },
+      ),
+    ).toBe('.roami/teams/promo/roles/member/AGENTS.md')
   })
 
   it('resolves team memory path and joins project paths cleanly', () => {

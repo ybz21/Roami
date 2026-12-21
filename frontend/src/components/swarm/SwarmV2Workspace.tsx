@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Spin, message } from 'antd'
 import {
   AgentLogo,
@@ -121,8 +121,12 @@ export default function SwarmV2Workspace({
   const [memoryOpen, setMemoryOpen] = useState(false)
   const [memoryStatusItems, setMemoryStatusItems] = useState<SwarmV2MemoryStatusItem[]>([])
   const [memoryCompacting, setMemoryCompacting] = useState(false)
+  const activeSwarmIdRef = useRef(swarmId)
+  activeSwarmIdRef.current = swarmId
+  const memoryReqSeqRef = useRef(0)
 
   useEffect(() => {
+    memoryReqSeqRef.current += 1
     setGroupDraft('')
     setGroupAttachments([])
     setGroupReplyTarget(null)
@@ -138,10 +142,14 @@ export default function SwarmV2Workspace({
 
   const loadMemoryStatus = useCallback(async () => {
     if (!swarmId) return
+    const reqSwarmId = swarmId
+    const reqSeq = ++memoryReqSeqRef.current
     try {
-      const status = await getSwarmV2MemoryStatus(swarmId)
+      const status = await getSwarmV2MemoryStatus(reqSwarmId)
+      if (activeSwarmIdRef.current !== reqSwarmId || memoryReqSeqRef.current !== reqSeq) return
       setMemoryStatusItems(status.items)
     } catch {
+      if (activeSwarmIdRef.current !== reqSwarmId || memoryReqSeqRef.current !== reqSeq) return
       // Silently degrade when older backend does not expose /memory/status (e.g. 404).
       setMemoryStatusItems([])
     }
@@ -436,6 +444,18 @@ export default function SwarmV2Workspace({
     </button>
   ) : null
 
+  const mobileMemoryBtn = summary.projectDir ? (
+    <button
+      type="button"
+      className="tt-act ico ghost"
+      aria-label={t('swarm.v2.memory.entry')}
+      onClick={() => setMemoryOpen(true)}
+    >
+      <NotebookIcon size={16} />
+      {flaggedMemoryItems.length > 0 && <span className="swarm-v2-memory-dot" aria-hidden="true" />}
+    </button>
+  ) : null
+
   const chatAdjustBtn = !embedded && !phone ? (
     <button
       type="button"
@@ -698,6 +718,7 @@ export default function SwarmV2Workspace({
               </div>
               <div className="swarm-v2-mobile-head-right">
                 {reconnectingBadge}
+                {mobileMemoryBtn}
                 <button
                   type="button"
                   className="tt-act ico ghost"
@@ -752,15 +773,18 @@ export default function SwarmV2Workspace({
                 </button>
               ))}
             </nav>
-            {!selectedMember && reconnectingBadge && (
-              <div className="swarm-v2-mobile-bar-status">{reconnectingBadge}</div>
+            {!selectedMember && (reconnectingBadge || mobileMemoryBtn) && (
+              <div className="swarm-v2-mobile-bar-status">
+                {reconnectingBadge}
+                {mobileMemoryBtn}
+              </div>
             )}
           </div>
         </>
       )}
 
       {flaggedMemoryItems.length > 0 && (
-        <div className="swarm-v2-memory-alert is-workspace" role="status">
+        <div className="swarm-v2-memory-alert" role="status">
           <WarnIcon size={14} />
           <span className="swarm-v2-memory-alert-text">
             {t('swarm.v2.memory.driftSummary', { count: flaggedMemoryItems.length })}

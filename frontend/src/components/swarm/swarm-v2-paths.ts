@@ -29,7 +29,7 @@ export function resolveMemberGuideRelPath(
     explicitMemberSlug
     || (member.role === 'main' ? 'main' : normalizeAsciiSlug(member.name))
     || normalizeAsciiSlug(member.id)
-    || member.id
+    || 'member'
 
   if (teamSlug) {
     return `.roami/teams/${teamSlug}/roles/${derivedMemberSlug}/AGENTS.md`

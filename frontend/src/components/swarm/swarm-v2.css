@@ -1573,7 +1573,7 @@ html[data-pointer="coarse"] .swarm-v2-art-earlier-summary {
 .swarm-v2-art-kind-tag {
   display: inline-flex;
   align-items: center;
-  padding: 0 5px;
+  padding: 0 var(--sp-1);
   height: 18px;
   border-radius: var(--r-xs);
   border: 1px solid var(--border-subtle);
@@ -2917,6 +2917,7 @@ html[data-pointer="coarse"] .swarm-v2-exec-opt {
 .swarm-v2-memory-alert {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: var(--sp-2);
   padding: var(--sp-2) var(--sp-4);
   background: var(--warn-soft, var(--bg-container));
@@ -2973,9 +2974,4 @@ html[data-pointer="coarse"] .swarm-v2-exec-opt {
   flex: 1;
   min-width: 0;
   min-height: 0;
-}
-
-html[data-pointer="coarse"] .swarm-v2-art-archive-btn {
-  min-width: 44px;
-  min-height: 44px;
 }

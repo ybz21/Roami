@@ -204,4 +204,57 @@ describe('SwarmV2ArtifactPreview', () => {
       expect(mocks.messageError).toHaveBeenCalledWith('swarm.v2.artifact.archiveFailed reason=SERVER_ERR')
     })
   })
+
+  it('unarchives an archived artifact via PATCH archived=false and removes it from archived view', async () => {
+    const onChanged = vi.fn()
+    const archivedItem: SwarmV2Artifact = {
+      id: 'art-arch-1',
+      taskId: 'tsk-9',
+      memberId: 'mem-1',
+      memberName: 'Data',
+      path: 'materials/old-brief.md',
+      summary: 'Old brief',
+      sha256: 'ddd',
+      bytes: 256,
+      createdMs: now - 5000,
+      kind: 'deliverable',
+      revision: 1,
+      archived: true,
+    }
+    let unarchived = false
+    mocks.api.mockImplementation(async (method: string, path: string, body?: unknown) => {
+      if (method === 'GET' && path.includes('/artifacts') && path.includes('archived=archived')) {
+        return { data: unarchived ? [] : [archivedItem] }
+      }
+      if (method === 'PATCH' && path === '/v2/swarms/sw-promo/artifacts/art-arch-1') {
+        expect(body).toEqual({ archived: false })
+        unarchived = true
+        return { data: { ...archivedItem, archived: false } }
+      }
+      return { data: [] }
+    })
+
+    render(
+      <SwarmV2ArtifactPreview
+        swarmId="sw-promo"
+        artifacts={[]}
+        selectedArtifactId={null}
+        onSelectArtifact={vi.fn()}
+        acceptanceById={new Map()}
+        memberById={memberById}
+        projectDir="/repo/promo"
+        onRequestChanges={vi.fn()}
+        onArtifactsChanged={onChanged}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('tab', { name: 'swarm.v2.artifact.filterArchived' }))
+    expect(await screen.findByText('old-brief.md')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.artifact.unarchive' }))
+    await waitFor(() => {
+      expect(onChanged).toHaveBeenCalledTimes(1)
+      expect(screen.queryByText('old-brief.md')).toBeNull()
+    })
+  })
 })

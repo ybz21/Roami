@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Spin, message } from 'antd'
 import { isAgentKind } from '../../agent-kind'
 import { useI18n } from '../../i18n'
@@ -71,29 +71,38 @@ export default function SwarmV2ArtifactPreview({
   const [archivedItems, setArchivedItems] = useState<SwarmV2Artifact[]>([])
   const [archivedLoaded, setArchivedLoaded] = useState(false)
   const [archivedLoading, setArchivedLoading] = useState(false)
-  const [archivingId, setArchivingId] = useState<string | null>(null)
+  const [archivingIds, setArchivingIds] = useState<Set<string>>(() => new Set())
+  const activeSwarmIdRef = useRef(swarmId)
+  activeSwarmIdRef.current = swarmId
+  const archivedReqSeqRef = useRef(0)
 
   useEffect(() => {
+    archivedReqSeqRef.current += 1
     setFilter('deliverable')
     setArchivedItems([])
     setArchivedLoaded(false)
     setArchivedLoading(false)
-    setArchivingId(null)
+    setArchivingIds(new Set())
   }, [swarmId])
 
   const loadArchived = useCallback(async () => {
     if (!onFetchArchived && !swarmId) return
+    const reqSwarmId = swarmId
+    const reqSeq = ++archivedReqSeqRef.current
     setArchivedLoading(true)
     try {
       const list = onFetchArchived
         ? await onFetchArchived()
-        : await listSwarmV2Artifacts(swarmId!, { archived: 'archived' })
+        : await listSwarmV2Artifacts(reqSwarmId!, { archived: 'archived' })
+      if (activeSwarmIdRef.current !== reqSwarmId || archivedReqSeqRef.current !== reqSeq) return
       setArchivedItems(list.filter(item => Boolean(item.archived)))
       setArchivedLoaded(true)
     } catch {
       // Keep existing archived items if fetch fails (e.g. older backend without archived query).
     } finally {
-      setArchivedLoading(false)
+      if (activeSwarmIdRef.current === reqSwarmId && archivedReqSeqRef.current === reqSeq) {
+        setArchivedLoading(false)
+      }
     }
   }, [onFetchArchived, swarmId])
 
@@ -107,15 +116,21 @@ export default function SwarmV2ArtifactPreview({
   const canArchive = Boolean(onArchiveArtifact || swarmId)
 
   const handleToggleArchive = useCallback(async (artifact: SwarmV2Artifact) => {
-    if (!canArchive || archivingId === artifact.id) return
+    if (!canArchive || archivingIds.has(artifact.id)) return
+    const reqSwarmId = swarmId
     const nextArchived = !artifact.archived
-    setArchivingId(artifact.id)
+    setArchivingIds(prev => {
+      const next = new Set(prev)
+      next.add(artifact.id)
+      return next
+    })
     try {
       if (onArchiveArtifact) {
         await onArchiveArtifact(artifact, nextArchived)
-      } else if (swarmId) {
-        await archiveSwarmV2Artifact(swarmId, artifact.id, nextArchived)
+      } else if (reqSwarmId) {
+        await archiveSwarmV2Artifact(reqSwarmId, artifact.id, nextArchived)
       }
+      if (activeSwarmIdRef.current !== reqSwarmId) return
       setArchivedItems(prev => {
         if (nextArchived) {
           const updated: SwarmV2Artifact = { ...artifact, archived: true }
@@ -132,16 +147,25 @@ export default function SwarmV2ArtifactPreview({
       if (onArtifactsChanged) {
         await onArtifactsChanged()
       }
-      if (filter === 'archived' && (onFetchArchived || swarmId)) {
+      if (activeSwarmIdRef.current !== reqSwarmId) return
+      if (filter === 'archived' && (onFetchArchived || reqSwarmId)) {
         void loadArchived()
       }
     } catch (cause) {
+      if (activeSwarmIdRef.current !== reqSwarmId) return
       const reason = cause instanceof Error ? cause.message : String(cause)
       message.error(t('swarm.v2.artifact.archiveFailed', { reason }))
     } finally {
-      setArchivingId(null)
+      if (activeSwarmIdRef.current === reqSwarmId) {
+        setArchivingIds(prev => {
+          if (!prev.has(artifact.id)) return prev
+          const next = new Set(prev)
+          next.delete(artifact.id)
+          return next
+        })
+      }
     }
-  }, [canArchive, archivingId, onArchiveArtifact, swarmId, onArtifactsChanged, filter, onFetchArchived, loadArchived, t])
+  }, [canArchive, archivingIds, onArchiveArtifact, swarmId, onArtifactsChanged, filter, onFetchArchived, loadArchived, t])
 
   const activeArtifact = useMemo(() => {
     if (!selectedArtifactId) return null
@@ -279,7 +303,7 @@ export default function SwarmV2ArtifactPreview({
             className="tt-act ico ghost swarm-v2-art-archive-btn"
             aria-label={archiveLabel}
             title={archiveLabel}
-            disabled={archivingId === artifact.id}
+            disabled={archivingIds.has(artifact.id)}
             onClick={() => void handleToggleArchive(artifact)}
           >
             <ArchiveIcon size={13} />
@@ -400,7 +424,7 @@ export default function SwarmV2ArtifactPreview({
             <button
               type="button"
               className="tt-act"
-              disabled={archivingId === activeArtifact.id}
+              disabled={archivingIds.has(activeArtifact.id)}
               onClick={() => void handleToggleArchive(activeArtifact)}
             >
               <ArchiveIcon size={13} />
