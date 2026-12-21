@@ -293,7 +293,7 @@ describe('SoloTerminal', () => {
     expect(location.hash).toBe('#/home')
   })
 
-  it('remembers rendered chat mode globally across sessions once toggled', () => {
+  it('remembers rendered chat mode globally across sessions once toggled', async () => {
     mocks.agent = 'claude'
     mocks.probed = true
     const { unmount } = renderSolo()
@@ -302,12 +302,12 @@ describe('SoloTerminal', () => {
     expect(screen.queryByTestId('rendered-chat')).toBeNull()
 
     fireEvent.click(toggle())
-    expect(screen.getByTestId('rendered-chat')).toBeTruthy()
+    expect(await screen.findByTestId('rendered-chat')).toBeTruthy()
     unmount()
 
     const other = renderSolo(otherSession)
     expect(toggle().getAttribute('aria-pressed')).toBe('true')
-    expect(screen.getByTestId('rendered-chat')).toBeTruthy()
+    expect(await screen.findByTestId('rendered-chat')).toBeTruthy()
     fireEvent.click(toggle())
     expect(toggle().getAttribute('aria-pressed')).toBe('false')
     expect(screen.queryByTestId('rendered-chat')).toBeNull()
@@ -347,7 +347,7 @@ describe('SoloTerminal', () => {
     expect(screen.queryByTestId('rendered-chat')).toBeNull()
 
     fireEvent.click(openMenu().getByRole('button', { name: `${name} 切换到 ${name} 对话` }))
-    expect(screen.getByTestId('rendered-chat')).toBeTruthy()
+    expect(await screen.findByTestId('rendered-chat')).toBeTruthy()
   })
 
   it('omits the Antigravity notice for a different terminal', async () => {
