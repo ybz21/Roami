@@ -95,7 +95,7 @@ func (a *Handler) submitNativeInput(ctx context.Context, name, payload string, e
 		RequestID:                    "api-" + uuid.NewString(),
 		Payload:                      payload,
 		SubmitEnter:                  enter,
-		BracketedPaste:               false,
+		BracketedPaste:               enter && len(payload) > 0,
 		ExpectedInputVersion:         inputVersion,
 		RequireForegroundApplication: requireApplication,
 	})

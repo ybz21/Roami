@@ -180,10 +180,11 @@ type SubmitReq struct {
 
 // SubmitReceipt records the durable outcome of a managed submission.
 type SubmitReceipt struct {
-	RequestID string    `json:"requestId"`
-	Accepted  bool      `json:"accepted"`
-	Duplicate bool      `json:"duplicate,omitempty"`
-	At        time.Time `json:"at"`
+	RequestID      string    `json:"requestId"`
+	Accepted       bool      `json:"accepted"`
+	Duplicate      bool      `json:"duplicate,omitempty"`
+	SubmitVerified bool      `json:"submitVerified,omitempty"`
+	At             time.Time `json:"at"`
 }
 
 // CapabilitySet advertises backend features so UI/CLI avoid OS or backend guessing.
