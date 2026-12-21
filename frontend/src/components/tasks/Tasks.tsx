@@ -1,4 +1,5 @@
 import { usePageEffect } from '../../page-activity'
+import { pollWhileVisible } from '../../visible-poll'
 import { useEffect, useState } from 'react'
 import { api } from '../../api'
 import { StatusTag, TypeTag } from '../session-tags'
@@ -25,9 +26,10 @@ export default function Tasks({ openTerm }: { openTerm: (n: string) => void }) {
   useEffect(() => { loadGroups() }, [])
   usePageEffect(() => {
     if (!open) return
-    loadDetail(open)
-    const t = setInterval(() => loadDetail(open), 3000)
-    return () => clearInterval(t)
+    return pollWhileVisible(async signal => {
+      const d = await api('GET', '/tasks/' + encodeURIComponent(open), undefined, { signal })
+      setDetail((s) => ({ ...s, [open]: d }))
+    }, 3000).stop
   }, [open])
 
   const kill = async (g: string) => {

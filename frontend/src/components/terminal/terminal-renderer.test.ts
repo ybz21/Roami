@@ -161,4 +161,60 @@ describe('bounded LRU WebGL pool', () => {
 
     tabs.forEach(t => t.renderer.dispose())
   })
+
+  it('evicts inactive renderers after idleReleaseMs and cancels eviction if reactivated in time', () => {
+    vi.useFakeTimers()
+    try {
+      const pool = createTerminalRendererPool(2, { idleReleaseMs: 15_000 })
+      const a = fixture(pool)
+      const b = fixture(pool)
+
+      a.renderer.setActive(true)
+      a.renderer.setActive(false)
+      b.renderer.setActive(true)
+      expect(pool.size()).toBe(2)
+
+      // Reactivating a before TTL cancels its idle timer.
+      vi.advanceTimersByTime(10_000)
+      b.renderer.setActive(false)
+      a.renderer.setActive(true)
+      vi.advanceTimersByTime(10_000)
+      expect(a.releases[0]).not.toHaveBeenCalled()
+      expect(b.releases[0]).not.toHaveBeenCalled()
+
+      // b stays inactive past 15s and is evicted automatically.
+      vi.advanceTimersByTime(5_000)
+      expect(b.releases[0]).toHaveBeenCalledTimes(1)
+      expect(pool.size()).toBe(1)
+
+      a.renderer.dispose()
+      b.renderer.dispose()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('releaseInactive immediately drops all inactive contexts while keeping active ones', () => {
+    const pool = createTerminalRendererPool(3, { idleReleaseMs: 0 })
+    const a = fixture(pool)
+    const b = fixture(pool)
+
+    a.renderer.setActive(true)
+    a.renderer.setActive(false)
+    b.renderer.setActive(true)
+    expect(pool.size()).toBe(2)
+
+    pool.releaseInactive()
+    expect(a.releases[0]).toHaveBeenCalledTimes(1)
+    expect(b.releases[0]).not.toHaveBeenCalled()
+    expect(pool.size()).toBe(1)
+
+    b.renderer.setActive(false)
+    pool.releaseInactive()
+    expect(b.releases[0]).toHaveBeenCalledTimes(1)
+    expect(pool.size()).toBe(0)
+
+    a.renderer.dispose()
+    b.renderer.dispose()
+  })
 })

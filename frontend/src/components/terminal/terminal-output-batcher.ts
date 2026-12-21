@@ -21,9 +21,9 @@ export interface TerminalOutputBatcher {
   dispose: () => void
 }
 
-const DEFAULT_SYNC_TIMEOUT_MS = 120
-const DEFAULT_CURSOR_TIMEOUT_MS = 80
-const DEFAULT_MAX_FRAME_DURATION_MS = 250
+const DEFAULT_SYNC_TIMEOUT_MS = 32
+const DEFAULT_CURSOR_TIMEOUT_MS = 16
+const DEFAULT_MAX_FRAME_DURATION_MS = 120
 const DEFAULT_MAX_BUFFERED_BYTES = 256 * 1024
 
 const enum ScanState {

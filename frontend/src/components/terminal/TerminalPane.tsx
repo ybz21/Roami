@@ -67,7 +67,9 @@ const CHAT_AGENTS = ['claude', 'codex', 'opencode', 'pi', 'antigravity', 'mcode'
 type ChatAgent = typeof CHAT_AGENTS[number]
 type SessionView = ChatAgent | 'terminal'
 
-const MAX_MOBILE_RETAINED_TABS = 3
+export const MAX_DESKTOP_RETAINED_TABS = 3
+export const MAX_MOBILE_RETAINED_TABS = 3
+export const BACKGROUND_TAB_IDLE_MS = 60_000
 
 function sameWindowsLayout(a: SessionWindowsState | null | undefined, b: SessionWindowsState | null | undefined): boolean {
   if (a === b) return true
@@ -255,10 +257,59 @@ export default function TerminalPane(props: {
     }
   }, [active, node, lifecycle.value, nativeIdOf])
 
-  // Prefetch window layouts for all mounted session tabs so switching tabs never tears down
-  // a fallback <Term> to remount <SplitTree><Term paneId={...} /></SplitTree>.
+  const { coarse: isTouch, phone: isPhone } = useLayout()
+  const maxRetainedTabs = isPhone ? MAX_MOBILE_RETAINED_TABS : MAX_DESKTOP_RETAINED_TABS
+  const [retainedTerms, setRetainedTerms] = useState<string[]>(() => (active ? [active] : []))
+  const tabHiddenAtRef = useRef<Record<string, number>>({})
   useEffect(() => {
-    for (const termName of terms) {
+    const now = Date.now()
+    setRetainedTerms((prev) => {
+      const kept = prev.filter((name) => terms.includes(name) && name !== active)
+      const next = active && terms.includes(active) ? [active, ...kept].slice(0, maxRetainedTabs) : kept.slice(0, maxRetainedTabs)
+      for (const name of next) {
+        if (name === active) delete tabHiddenAtRef.current[name]
+        else if (tabHiddenAtRef.current[name] === undefined) tabHiddenAtRef.current[name] = now
+      }
+      for (const name of Object.keys(tabHiddenAtRef.current)) {
+        if (!next.includes(name)) delete tabHiddenAtRef.current[name]
+      }
+      if (next.length === prev.length && next.every((v, i) => v === prev[i])) return prev
+      return next
+    })
+  }, [active, terms, maxRetainedTabs])
+
+  // Evict background retained tabs after BACKGROUND_TAB_IDLE_MS to reclaim xterm buffers & DOM.
+  useEffect(() => {
+    const background = retainedTerms.filter((name) => name !== active)
+    if (!background.length) return
+    const now = Date.now()
+    let nextDelay = BACKGROUND_TAB_IDLE_MS
+    for (const name of background) {
+      const hiddenAt = tabHiddenAtRef.current[name] ?? now
+      tabHiddenAtRef.current[name] = hiddenAt
+      const remaining = BACKGROUND_TAB_IDLE_MS - (now - hiddenAt)
+      if (remaining < nextDelay) nextDelay = remaining
+    }
+    const timer = setTimeout(() => {
+      const cutoff = Date.now() - BACKGROUND_TAB_IDLE_MS
+      setRetainedTerms((prev) => {
+        const next = prev.filter((name) => name === active || (tabHiddenAtRef.current[name] ?? Date.now()) > cutoff)
+        return next.length === prev.length ? prev : next
+      })
+    }, Math.max(0, nextDelay))
+    return () => clearTimeout(timer)
+  }, [retainedTerms, active])
+
+  const mountedTerms = useMemo(
+    () => terms.filter((name) => name === active || retainedTerms.includes(name)),
+    [terms, active, retainedTerms],
+  )
+  const mountedTermSet = useMemo(() => new Set(mountedTerms), [mountedTerms])
+
+  // Prefetch window layouts only for mounted session tabs (active + bounded LRU) so 25+ open
+  // tabs do not trigger an upfront layout request storm or mount unnecessary terminals.
+  useEffect(() => {
+    for (const termName of mountedTerms) {
       if (nativeIdOf(termName) || preparingSession(termName)) continue
       if (!(termName in sessionLayouts)) void refreshLayoutMenuState(termName)
     }
@@ -269,22 +320,12 @@ export default function TerminalPane(props: {
       for (const k of keys) if (terms.includes(k)) next[k] = prev[k]
       return next
     })
-  }, [terms, node, lifecycle.value, sessionLayouts, refreshLayoutMenuState, nativeIdOf])
+  }, [mountedTerms, terms, node, lifecycle.value, sessionLayouts, refreshLayoutMenuState, nativeIdOf])
 
   useEffect(() => {
     if (!active || nativeIdOf(active) || preparingSession(active)) return
     void refreshLayoutMenuState(active)
   }, [active, node, refreshLayoutMenuState, nativeIdOf])
-
-  const [recentMobileTerms, setRecentMobileTerms] = useState<string[]>(() => (active ? [active] : []))
-  useEffect(() => {
-    setRecentMobileTerms((prev) => {
-      const kept = prev.filter((name) => terms.includes(name) && name !== active)
-      const next = active && terms.includes(active) ? [active, ...kept].slice(0, MAX_MOBILE_RETAINED_TABS) : kept.slice(0, MAX_MOBILE_RETAINED_TABS)
-      if (next.length === prev.length && next.every((v, i) => v === prev[i])) return prev
-      return next
-    })
-  }, [active, terms])
   const openPaneCloseConfirm = async (targetPaneId?: string) => {
     if (!active) return
     try {
@@ -339,10 +380,11 @@ export default function TerminalPane(props: {
     if (activityMap?.[name]?.waiting) return 'var(--warn)'
     if (activityMap?.[name]?.running) return 'var(--ok)'
     if (nativeIdOf(name) || statusMap[name] === 'connected' || agentKinds[name] || claudeMap[name]?.running || codexMap[name]?.running) return 'var(--text-dimmer)'
+    // Unmounted background tab that is still live in the shared session overview.
+    if (!mountedTermSet.has(name) && activityMap && name in activityMap) return 'var(--text-dimmer)'
     return statusMap[name] === 'connecting' ? 'var(--warn)' : 'var(--danger)'
   }
   const dot = active ? dotOf(active) : 'var(--danger)'
-  const { coarse: isTouch, phone: isPhone } = useLayout()
   const visibleSession = sessionVisible && !curFile && active && !preparingSession(active) ? active : null
   const activeIdentity = active ? activityMap?.[active]?.identity : undefined
   const recoveryScreenSnapshot = useSessionScreen(isPhone ? visibleSession : null, { identity: activeIdentity })
@@ -1279,8 +1321,8 @@ export default function TerminalPane(props: {
   const terminalArea = (
     <div className={dpad ? 'tt-has-dpad' : undefined}
       style={{ flex: 1, minHeight: 0, display: 'flex', position: 'relative' }}
-      onFocusCapture={(e) => { if ((e.target as HTMLElement).classList.contains('xterm-helper-textarea')) setTyping(true) }}
-      onBlurCapture={(e) => { if ((e.target as HTMLElement).classList.contains('xterm-helper-textarea')) setTimeout(() => setTyping(false), 180) }}
+      onFocusCapture={isPhone ? (e) => { if ((e.target as HTMLElement).classList.contains('xterm-helper-textarea')) setTyping(true) } : undefined}
+      onBlurCapture={isPhone ? (e) => { if ((e.target as HTMLElement).classList.contains('xterm-helper-textarea')) setTimeout(() => setTyping(false), 180) } : undefined}
       onDragOver={(e) => {
         // 会话拖到画面上 = 说给**当前**会话听。自定义 MIME 与路径拖拽
         // (application/x-ttmux-path) 天然分得开，两条路互不干扰
@@ -1309,7 +1351,7 @@ export default function TerminalPane(props: {
         {!active && !curFile && onNew && (
           <div className="tt-tabs-empty">{t('tabs.empty')}<small>{t('tabs.emptyHint')}</small></div>
         )}
-        {(isPhone ? terms.filter(name => name === active || recentMobileTerms.includes(name)) : terms).map((termName) => {
+        {mountedTerms.map((termName) => {
           const prompt = startupPrompt(termName)
           const renderedChat = termName === active ? activeChat : selectedChat(termName, chatAgentsFor(termName))
           const hasLayoutEntry = termName in sessionLayouts
@@ -1360,12 +1402,12 @@ export default function TerminalPane(props: {
               <PageActivityProvider active={termName === visibleSession}>
                 <NativeSession embedded id={termNativeId} sessionName={termName} node={node} projects={[]} onChanged={refreshSessionLists} onSession={onOpenSession} onOpenFile={openFileFromChat} onOpenGit={openGitFromChat} />
               </PageActivityProvider>
-            ) : <NativeSplitWorkspace
+            ) : renderedChat ? null : <NativeSplitWorkspace
               ref={(h) => { termRefs.current[termName] = h; splitRefs.current[termName] = h }}
               name={termName}
               fontSize={fontSize}
-              active={termName === active}
-              viewportActive={termName === visibleSession && !renderedChat}
+              active={isVisibleTab}
+              viewportActive={termName === visibleSession}
               layoutState={layoutEntry ?? null}
               layoutLoading={!hasLayoutEntry}
               onLayoutRefresh={() => { void refreshLayoutMenuState(termName) }}

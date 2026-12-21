@@ -107,29 +107,29 @@ function AppRouteContent({ foreground, routing, isMobile, hasDock, active, proje
   )
   const pages = {
     okr: definePage(okrProject ? <ProjectOkr key={`${curNodeId || 'local'}:${okrProject}`} projectId={okrProject} projectName={projects.find(p => p.key === okrProject)?.name} projectDir={projects.find(p => p.key === okrProject)?.dir} onSession={openTerm} fromOverview />
-      : <OkrProjects projects={projects} loaded={projectDirectory?.loaded ?? true} error={projectDirectory?.error ?? false} retry={projectDirectory?.retry || (() => {})} />, { lifetime: 'retain' }),
+      : <OkrProjects projects={projects} loaded={projectDirectory?.loaded ?? true} error={projectDirectory?.error ?? false} retry={projectDirectory?.retry || (() => {})} />),
     swarm: definePage(swarmPage, { lifetime: 'retain' }),
     projects: definePage(projectSub && projectView === 'okr' ? <ProjectOkr key={`${curNodeId || 'local'}:${projectSub}`} projectId={projectSub} projectName={projects.find(p => p.key === projectSub)?.name} projectDir={projects.find(p => p.key === projectSub)?.dir} openSwarm={projectSwarm} onSession={openTerm} /> : isMobile
       ? mobileSessions
-      : <Projects openTerm={openTerm} closeTerm={closeTerm} initialKey={projectSub || undefined} activeTerm={active} projectSwarms={projectSwarms} managedSwarmSessions={managedSwarmSessions} />, { lifetime: 'retain' }),
+      : <Projects openTerm={openTerm} closeTerm={closeTerm} initialKey={projectSub || undefined} activeTerm={active} projectSwarms={projectSwarms} managedSwarmSessions={managedSwarmSessions} />),
     sessions: definePage(isMobile
       ? mobileSessions
-      : <Sessions openTerm={openTerm} closeTerm={closeTerm} activeTerm={active} />, { lifetime: 'retain' }),
+      : <Sessions openTerm={openTerm} closeTerm={closeTerm} activeTerm={active} />),
     files: definePage(<FilesPage key={JSON.stringify(curNodeId)} openTerm={openTerm} />, { scroll: 'content' }),
     settings: definePage(<SettingsPage sub={settingsSub} onNav={(r) => go(r)} onLogout={logout} searchNonce={mobileSearchNonce}
-      onInstall={() => go('install')} fullscreen={fullscreen} />, { lifetime: 'retain', scroll: 'content' }),
-    hub: definePage(<HubPage />, { lifetime: 'retain' }),
-    capabilities: definePage(<CapabilitiesPage sub={pluginSub} onNav={go} onLaunchAgent={kind => newTerminalAt(kind, '')} onOpenSession={openTerm} />, { lifetime: 'retain', scroll: 'content' }),
-    onboarding: definePage(<OnboardingPage key={curNodeId || 'local'} sub={route.split('/').slice(1).join('/')} onNav={go} onLaunch={kind => newTerminalAt(kind, '')} onSession={openTerm} />, { lifetime: 'retain', scroll: 'content' }),
+      onInstall={() => go('install')} fullscreen={fullscreen} />, { scroll: 'content' }),
+    hub: definePage(<HubPage />),
+    capabilities: definePage(<CapabilitiesPage sub={pluginSub} onNav={go} onLaunchAgent={kind => newTerminalAt(kind, '')} onOpenSession={openTerm} />, { scroll: 'content' }),
+    onboarding: definePage(<OnboardingPage key={curNodeId || 'local'} sub={route.split('/').slice(1).join('/')} onNav={go} onLaunch={kind => newTerminalAt(kind, '')} onSession={openTerm} />, { scroll: 'content' }),
     home: definePage(<OnboardingHome active={!agentPage} onNav={go}>
       {(!agentPage || agentParts[0] === 'home') && <AgentChat inactive={!!agentPage} cid={agentCID} branch={agentBranch} focusMessage={agentMessage} node={curNodeId} inbox={agentInbox} inboxOpen={agentInboxOpen} select={selectAgent} notifications={agent.notifications} projects={projects.map((p) => ({ id: p.key, name: p.name }))} onSession={openTerm} onOverview={() => go('activity')} mobileActionsHost={mobileActionsHost} />}
       {agentPage && <AgentHomePage key={`${curNodeId || 'local'}:${agentPage.view}:${agentPage.origin}`} page={agentPage} node={curNodeId} inbox={agentInbox} projects={projects.map(p => ({ id: p.key, name: p.name }))} select={selectAgent} onSession={openTerm} onChanged={agentInbox.refresh} />}
     </OnboardingHome>, { lifetime: 'retain', scroll: 'content' }),
     activity: definePage(<MobileHome key={curNodeId || ''} last={active} onOpen={(n) => openTerm(n)} onNav={(k) => go(k)}
       onOpenProject={actions.openProject}
-    />, { lifetime: 'retain' }),
-    install: definePage(isMobile ? <MobileSubPage title={t('install.pageTitle')} onBack={() => go('settings')} manageHistory={false} keepBottomNav><InstallPage /></MobileSubPage> : <InstallPage />, { lifetime: 'retain' }),
-    tools: definePage(<MobileTools onNav={(k) => go(k)} />, { lifetime: 'retain' }),
+    />),
+    install: definePage(isMobile ? <MobileSubPage title={t('install.pageTitle')} onBack={() => go('settings')} manageHistory={false} keepBottomNav><InstallPage /></MobileSubPage> : <InstallPage />),
+    tools: definePage(<MobileTools onNav={(k) => go(k)} />),
     browser: definePage(<BrowserView key={route} initialTarget={route.startsWith('browser/task/') ? route.split('/')[3] || '' : ''} browserInstance={route.startsWith('browser/task/') ? route.split('/')[2] || '' : ''} />, { scroll: 'content', resource: route }),
     phone: definePage(<PhoneView />, { scroll: 'content' }),
   }

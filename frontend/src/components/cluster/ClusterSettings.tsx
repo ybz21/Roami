@@ -1,4 +1,5 @@
 import { usePageEffect } from '../../page-activity'
+import { pollWhileVisible } from '../../visible-poll'
 import { hubConfiguration, waitForClusterRecovery } from './cluster-recovery'
 import { useSettingsDraft } from '../settings/settings-draft'
 import { useSettingsRead } from '../settings/settings-read'
@@ -149,8 +150,10 @@ export function ClusterSettings() {
   const readState = useSettingsRead(load)
   // 接入状态是会自己变的（重连、掉线），停在旧值上比不显示更糟
   usePageEffect(() => {
-    const id = window.setInterval(() => { api('GET', '/cluster/config').then((r) => setCfg(r?.data)).catch(() => {}) }, 5000)
-    return () => window.clearInterval(id)
+    return pollWhileVisible(async signal => {
+      const r = await api('GET', '/cluster/config', undefined, { signal })
+      setCfg(r?.data)
+    }, 5000).stop
   }, [])
 
   if (readState) return readState

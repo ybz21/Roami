@@ -1,5 +1,5 @@
 import { useRouteEffect } from '../../page-activity'
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
+import { forwardRef, memo, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { nodeWs } from '../cluster/node-url'
 import type { CSSProperties, TouchEvent as RTouchEvent } from 'react'
 import { Terminal } from '@xterm/xterm'
@@ -35,6 +35,8 @@ const CLOSE_SESSION_GONE = 4404
 const CLOSE_SESSION_EXITED = 4405
 const RETRY_BASE_MS = 1200
 const RETRY_MAX_MS = 10000
+export const BACKGROUND_WS_GRACE_MS = 15_000
+export const PAGE_HIDDEN_WS_GRACE_MS = 30_000
 export interface TermHandle {
   // keepFocus=true：发送但不把焦点抢回 xterm（移动端输入框流程用，避免软键盘被收起）
   send: (s: string, keepFocus?: boolean) => void
@@ -210,11 +212,16 @@ const Term = forwardRef<TermHandle, {
   const restoredFrameRef = useRef<HTMLImageElement>(null)
   const frameKey = paneId ? `${name}:${paneId}` : name
   const [restoredFrame] = useState(() => startupAuthorization ? undefined : loadStoredTerminalFrame(frameKey))
+  const restoredFrameActive = useRef(!!restoredFrame)
   const termRef = useRef<Terminal>()
   const fitRef = useRef<FitAddon>()
   const wsRef = useRef<WebSocket>()
   const unmounted = useRef(false)
   const retry = useRef<any>()
+  const hibernatedRef = useRef(false)
+  const hibernateTimerRef = useRef<ReturnType<typeof setTimeout>>()
+  const resetBeforeFirstFrameRef = useRef(false)
+  const initialConnectTimerRef = useRef<ReturnType<typeof setTimeout>>()
   // 连不上时的退避：每失败一次翻倍，封顶 10s。恒定 1.2s 的重连在「会话已经没了」这种
   // 永远好不了的情况下就是一个每秒一次的死循环——绿点闪、屏上刷满报错，还一直占着后端。
   const retryDelay = useRef(RETRY_BASE_MS)
@@ -255,11 +262,13 @@ const Term = forwardRef<TermHandle, {
   const hideVisualHandoff = () => {
     handoffVisible.current = false
     handoffAwaitingServer.current = false
+    restoredFrameActive.current = false
     if (handoffCanvasRef.current) handoffCanvasRef.current.style.display = 'none'
     if (restoredFrameRef.current) restoredFrameRef.current.style.display = 'none'
   }
 
   const releaseVisualHandoff = (delay = 80) => {
+    if (!handoffVisible.current && !restoredFrameActive.current) return
     clearTimeout(handoffReleaseTimer.current)
     handoffReleaseTimer.current = setTimeout(() => {
       cancelAnimationFrame(handoffRaf.current || 0)
@@ -267,6 +276,52 @@ const Term = forwardRef<TermHandle, {
         handoffRaf.current = requestAnimationFrame(hideVisualHandoff)
       })
     }, delay)
+  }
+
+  const isLiveVisible = () => viewportActiveRef.current && !document.hidden
+  const shouldUseWebgl = () => viewportActiveRef.current && preferWebglRef.current && !document.hidden
+
+  const hibernateConnection = () => {
+    clearTimeout(hibernateTimerRef.current)
+    hibernateTimerRef.current = undefined
+    clearTimeout(retry.current)
+    retry.current = undefined
+    clearTimeout(initialConnectTimerRef.current)
+    initialConnectTimerRef.current = undefined
+    acknowledgeConnection()
+    hibernatedRef.current = true
+    const ws = wsRef.current
+    wsRef.current = undefined
+    outputBatcherRef.current?.dispose()
+    outputBatcherRef.current = undefined
+    if (ws) {
+      try { ws.close() } catch {}
+    }
+  }
+
+  const scheduleHibernation = (delayMs: number) => {
+    clearTimeout(hibernateTimerRef.current)
+    if (!wsRef.current && !retry.current) return
+    hibernateTimerRef.current = setTimeout(() => {
+      hibernateTimerRef.current = undefined
+      if (!unmounted.current && !isLiveVisible()) hibernateConnection()
+    }, delayMs)
+  }
+
+  const wakeConnection = () => {
+    clearTimeout(hibernateTimerRef.current)
+    hibernateTimerRef.current = undefined
+    if (termRef.current && !termRef.current.options.cursorBlink) {
+      termRef.current.options.cursorBlink = true
+    }
+    if (hibernatedRef.current) {
+      hibernatedRef.current = false
+      beginVisualHandoff()
+      resetBeforeFirstFrameRef.current = true
+      connectIfNeededRef.current?.()
+      return
+    }
+    if (!wsRef.current) connectIfNeededRef.current?.()
   }
 
   // resize canvas 会按规范清空像素。先同步复制旧帧覆盖在 xterm 上面，等新数据 parse + render 后
@@ -573,7 +628,11 @@ const Term = forwardRef<TermHandle, {
     const writeAtomicFrame = (raw: Uint8Array) => {
       const t = termRef.current
       if (!t || unmounted.current || wsRef.current !== ws) return
-      const firstFrame = !hasServerFrame.current
+      const firstFrame = !hasServerFrame.current || resetBeforeFirstFrameRef.current
+      if (resetBeforeFirstFrameRef.current) {
+        resetBeforeFirstFrameRef.current = false
+        try { t.reset() } catch {}
+      }
       const wasAtBottom = isTerminalAtBottom(t)
       const linesFromBottom = t.buffer.active.type === 'normal'
         ? Math.max(0, t.buffer.active.baseY - t.buffer.active.viewportY)
@@ -759,7 +818,7 @@ const Term = forwardRef<TermHandle, {
     unmounted.current = false
     const term = new Terminal({
       fontSize,
-      cursorBlink: true,
+      cursorBlink: isLiveVisible(),
       scrollback: 5000,
       fontFamily: FONT_FAMILY,
       // emoji / powerline / nerd 字形常比单元格宽，会压到右邻格上（手机上尤其明显，因为很多
@@ -825,11 +884,8 @@ const Term = forwardRef<TermHandle, {
       }
     }, () => { try { term.refresh(0, term.rows - 1) } catch {} }, { pool: sharedTerminalRendererPool })
     rendererActivationRef.current = renderer.setActive
-    sharedTerminalRendererPool.setLimit(coarse ? 2 : 6)
-    renderer.setActive(activeRef.current && preferWebglRef.current)
-    if (!activeRef.current && preferWebglRef.current && !coarse) {
-      renderer.warm()
-    }
+    sharedTerminalRendererPool.setLimit(coarse ? 1 : 2)
+    renderer.setActive(shouldUseWebgl())
 
     // 渲染器就地重建：拆掉 WebGL addon 再挂一个新的，纹理图集/画布随之重建，然后整屏重画。
     // 不重连、不动后端，只修「本地画丢了」这一类故障。
@@ -884,7 +940,18 @@ const Term = forwardRef<TermHandle, {
       probeConnection()
     }
     const onVisibility = () => {
-      if (document.visibilityState === 'hidden') { hiddenAt = performance.now(); return }
+      if (document.visibilityState === 'hidden') {
+        hiddenAt = performance.now()
+        if (termRef.current) termRef.current.options.cursorBlink = false
+        rendererActivationRef.current?.(false)
+        sharedTerminalRendererPool.releaseInactive()
+        scheduleHibernation(PAGE_HIDDEN_WS_GRACE_MS)
+        return
+      }
+      if (viewportActiveRef.current) {
+        rendererActivationRef.current?.(shouldUseWebgl())
+        wakeConnection()
+      }
       if (!hiddenAt) return
       const away = performance.now() - hiddenAt
       hiddenAt = 0
@@ -1004,24 +1071,24 @@ const Term = forwardRef<TermHandle, {
       if (ws?.readyState === WebSocket.OPEN) ws.send(data)
     })
     // 首次恢复标签时外层 Content 可能执行 200ms 宽度过渡：尺寸正在变化时等过渡结束（220ms），
-    // 容器已稳定时 50ms 内立即 attach，避免新标签空等；容器为 0x0 时等待 ResizeObserver 唤醒。
-    let initialConnectTimer: ReturnType<typeof setTimeout> | undefined
+    // 容器已稳定时 50ms 内立即 attach，避免新标签空等；容器为 0x0 或处于不可见态时延后建连。
     let lastObservedW = elRef.current?.clientWidth || 0
     let lastObservedH = elRef.current?.clientHeight || 0
     const connectAfterLayoutSettles = (delay = 50) => {
-      clearTimeout(initialConnectTimer)
-      initialConnectTimer = undefined
+      clearTimeout(initialConnectTimerRef.current)
+      initialConnectTimerRef.current = undefined
+      if (!isLiveVisible()) return
       const host = elRef.current
       if (!host || host.clientWidth === 0 || host.clientHeight === 0) return
-      initialConnectTimer = setTimeout(() => {
-        initialConnectTimer = undefined
-        if (unmounted.current || wsRef.current) return
+      initialConnectTimerRef.current = setTimeout(() => {
+        initialConnectTimerRef.current = undefined
+        if (unmounted.current || wsRef.current || !isLiveVisible()) return
         if (!applyResize()) return
         connect()
       }, delay)
     }
     connectIfNeededRef.current = () => {
-      if (!wsRef.current && initialConnectTimer === undefined) connectAfterLayoutSettles(50)
+      if (!wsRef.current && initialConnectTimerRef.current === undefined) connectAfterLayoutSettles(50)
     }
     const onViewportChange = () => {
       scheduleResize()
@@ -1271,7 +1338,10 @@ const Term = forwardRef<TermHandle, {
     return () => {
       unmounted.current = true
       clearTimeout(retry.current)
-      clearTimeout(initialConnectTimer)
+      clearTimeout(hibernateTimerRef.current)
+      hibernateTimerRef.current = undefined
+      clearTimeout(initialConnectTimerRef.current)
+      initialConnectTimerRef.current = undefined
       ro.disconnect()
       themeObs.disconnect()
       window.removeEventListener('resize', onViewportChange)
@@ -1325,6 +1395,8 @@ const Term = forwardRef<TermHandle, {
       retryDelay.current = RETRY_BASE_MS
       resumeHealPending.current = 'none'
       pendingFocusSync.current = false
+      hibernatedRef.current = false
+      resetBeforeFirstFrameRef.current = false
       hideVisualHandoff()
       // 拆终端务必吞异常：这里是 React 的 effect cleanup，抛出去会顺着卸载流程把整棵树炸掉
       // （整页黑屏，而不只是这一个标签坏掉）。xterm 的 WebGL addon 就踩过——它按新版内核的
@@ -1346,7 +1418,7 @@ const Term = forwardRef<TermHandle, {
   }, [fontSize])
 
   useEffect(() => {
-    sharedTerminalRendererPool.setLimit(coarse ? 2 : 6)
+    sharedTerminalRendererPool.setLimit(coarse ? 1 : 2)
   }, [coarse])
 
   useEffect(() => {
@@ -1391,11 +1463,16 @@ const Term = forwardRef<TermHandle, {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [paneId, viewportActive, isFocused])
 
-  // 隐藏标签保留布局与终端缓冲，近期标签保留 GPU 渲染池，切回时零重建并按 focused 恢复焦点。
+  // 仅真正可见的终端分配 WebGL 与活跃连接；隐藏态暂停闪烁并在宽限期后优雅休眠 WS。
   useEffect(() => {
-    rendererActivationRef.current?.(active && preferWebgl)
-    if (!active) return
-    connectIfNeededRef.current?.()
+    const visible = (viewportActive ?? active) && !document.hidden
+    rendererActivationRef.current?.(visible && preferWebgl)
+    if (!visible) {
+      if (termRef.current) termRef.current.options.cursorBlink = false
+      scheduleHibernation(BACKGROUND_WS_GRACE_MS)
+      return
+    }
+    wakeConnection()
     if (resumeHealPending.current !== 'none') {
       const heal = resumeHealPending.current
       resumeHealPending.current = 'none'
@@ -1411,7 +1488,7 @@ const Term = forwardRef<TermHandle, {
     const raf = requestAnimationFrame(() => termRef.current?.focus())
     return () => cancelAnimationFrame(raf)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, isFocused, preferWebgl, coarse])
+  }, [active, viewportActive, isFocused, preferWebgl, coarse])
 
   // 触摸选区手柄（Android 风格泪滴）：start 挂在选区首字符左下、end 挂在末字符右下，可拖动微调
   const handleSize = 22
@@ -1482,4 +1559,4 @@ const Term = forwardRef<TermHandle, {
   }
 })
 
-export default Term
+export default memo(Term)

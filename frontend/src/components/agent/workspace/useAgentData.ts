@@ -1,4 +1,5 @@
 import { usePageEffect } from '../../../page-activity'
+import { pollWhileVisible } from '../../../visible-poll'
 import { useCallback, useState } from 'react'
 import { agentDataKey, invalidateAgentData, loadAgentData, peekAgentData } from './agent-data-cache'
 
@@ -21,13 +22,14 @@ export function useAgentData<T>(path: string | null, freshFor: number, pollMs = 
       finally { reading = false }
     }
     void read(freshFor)
-    const timer = pollMs ? setInterval(() => {
-      if (document.visibilityState !== 'visible' || reading || ++ticks < Math.min(2 ** failures, 10)) return
-      ticks = 0; void read(0)
+    const poll = pollMs ? pollWhileVisible(async () => {
+      if (reading || ++ticks < Math.min(2 ** failures, 10)) return
+      ticks = 0
+      await read(0)
     }, pollMs) : undefined
     const foreground = () => { if (document.visibilityState === 'visible') void read(freshFor) }
     document.addEventListener('visibilitychange', foreground)
-    return () => { stopped = true; clearInterval(timer); document.removeEventListener('visibilitychange', foreground) }
+    return () => { stopped = true; poll?.stop(); document.removeEventListener('visibilitychange', foreground) }
   }, [path, key, freshFor, pollMs, method, revision, enabled])
   const refresh = useCallback(() => { if (key) { invalidateAgentData(key); setRevision(value => value + 1) } }, [key])
   const failed = state.key === key && state.failed

@@ -1,6 +1,6 @@
 import { ClockIcon } from '../icons'
 import { Layout } from 'antd'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useAgentKindInventory } from '../agent-kind'
 import '../components/agent/chat/agent-chat.css'
 import { openAgentPage } from '../components/agent/workspace/agent-page-route'
@@ -111,11 +111,19 @@ function AppShellContent({ routing, logout }: AppShellProps) {
 
   const projectActions = useProjectActions({ data, directory, workspace, runtime, isMobile, agentKinds, go })
   const { tree, openTerm, closeTerm, renameOpenTerm, onTreeProject, newTerminalInTask, newTerminalAt, activeTaskLabel } = projectActions
+  const terminalActionRef = useRef(projectActions)
+  terminalActionRef.current = projectActions
+  const terminalActions = useMemo(() => ({
+    openTerm: (...args: Parameters<typeof openTerm>) => terminalActionRef.current.openTerm(...args),
+    closeTerm: (name: string) => terminalActionRef.current.closeTerm(name),
+    renameOpenTerm: (oldName: string, newName: string) => terminalActionRef.current.renameOpenTerm(oldName, newName),
+    newTerminalInTask: (...args: Parameters<typeof newTerminalInTask>) => terminalActionRef.current.newTerminalInTask(...args),
+  }), [])
   const keys = useWorkspaceShortcuts({ hasSider, workspace, inspector, tree, activeProject, newTerminalInTask, closeTerm, setNewTaskDir: projectActions.setNewTaskDir })
   const termPane = <WorkspaceTerminals workspace={workspace} runtime={runtime} inspector={inspector} pages={pageTabsState}
     routing={routing} hasSider={hasSider} sessionVisible={sessionVisible} agentKinds={agentKinds} antigravityChat={inventory.value.antigravityChat} mcodeChat={inventory.value.mcodeChat} activeTaskLabel={activeTaskLabel}
     taskDir={activeTask && !isLooseTask(activeTask) ? activeTask : (activeProject?.dir || '')}
-    actions={{ openTerm, closeTerm, renameOpenTerm, newTerminalInTask }} />
+    actions={terminalActions} />
   openTermRef.current = (n) => openTerm(n)
   const page = <AppRoutes visible={workspace.pageVisible} openPages={pageTabsState.pageTabs} hasDock={terms.length > 0} routing={routing} isMobile={isMobile} active={active} projects={treeSrc.projects}
     projectDirectory={{ loaded: directory.projectsLoaded, error: directory.projectsError, retry: directory.refresh,

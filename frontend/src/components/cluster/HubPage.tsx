@@ -1,4 +1,5 @@
 import { usePageEffect } from '../../page-activity'
+import { pollWhileVisible } from '../../visible-poll'
 // 中心页（#/hub）：让中心自己能被看见。
 //
 // 2026-08-11 中心因为一个 goroutine 泄漏卡死了十几个小时，是部署时碰巧撞见的——界面上
@@ -32,9 +33,9 @@ type SelfData = {
 }
 
 /** 中心自己的接口永远不带 /n/<id> 前缀——加了就成了「问某台节点中心怎么样」。 */
-async function getSelf(): Promise<SelfData | null> {
+async function getSelf(signal?: AbortSignal): Promise<SelfData | null> {
   try {
-    const r = await fetch('/api/hub/self', { cache: 'no-store' })
+    const r = await fetch('/api/hub/self', { cache: 'no-store', signal })
     if (!r.ok) return null
     return (await r.json())?.data || null
   } catch { return null }
@@ -123,10 +124,11 @@ function Stat({ label, value, unit, sub, series, tone, waiting }: {
  * 只取两个数（CPU% / 内存%）做摘要，完整的 CPU/GPU/磁盘/网络 + 历史曲线仍在那台机器的
  * 插件面板里——在这里重画一遍监控 UI 是白费力气，还会和插件面板长期不同步。
  */
-async function nodeHostSummary(nodeId: string): Promise<{ cpu: number; mem: number } | null> {
+async function nodeHostSummary(nodeId: string, signal?: AbortSignal): Promise<{ cpu: number; mem: number } | null> {
   try {
     const r = await fetch(`/n/${encodeURIComponent(nodeId)}/api/plugins/roam.host-monitor/run`, {
       method: 'POST', cache: 'no-store',
+      signal,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ command: 'host-monitor.stats', args: {} }),
     })
@@ -147,12 +149,8 @@ function NodeRow({ n, current, hubVersion, onEnter, onMonitor }: {
   // 宿主概况按需拉，失败就当没有——插件可能没装、没开，或者那台正忙
   const [host, setHost] = useState<{ cpu: number; mem: number } | null>(null)
   usePageEffect(() => {
-    if (!n.online) return
-    let stop = false
-    const load = () => nodeHostSummary(n.id).then((h) => { if (!stop) setHost(h) })
-    load()
-    const iv = setInterval(load, 30000)
-    return () => { stop = true; clearInterval(iv) }
+    if (!n.online) { setHost(null); return }
+    return pollWhileVisible(async signal => setHost(await nodeHostSummary(n.id, signal)), 30000).stop
   }, [n.id, n.online])
 
   // 版本只在**主版本真不同**时才提示：字符串全等太脆，带个构建后缀（0083f46-mon）就误报，
@@ -210,11 +208,10 @@ export default function HubPage() {
   const [monitorNode, setMonitorNode] = useState<ClusterNode | null>(null)
 
   usePageEffect(() => {
-    let stop = false
-    const load = () => getSelf().then((d) => { if (!stop) { setSelf(d); setLoading(false) } })
-    load()
-    const iv = setInterval(load, 15000)
-    return () => { stop = true; clearInterval(iv) }
+    return pollWhileVisible(async signal => {
+      const d = await getSelf(signal)
+      if (!signal.aborted) { setSelf(d); setLoading(false) }
+    }, 15000).stop
   }, [])
 
   if (loading) return <div className="tt-hub-empty">{t('common.loading')}</div>

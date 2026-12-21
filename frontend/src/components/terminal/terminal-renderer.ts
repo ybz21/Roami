@@ -7,31 +7,76 @@ type PoolEntry = {
   evict: () => void
 }
 
+export interface TerminalRendererPoolOptions {
+  /** Idle TTL (ms) before an inactive WebGL renderer is evicted even when under capacity. 0 disables TTL. */
+  idleReleaseMs?: number
+  setTimer?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>
+  clearTimer?: (id: ReturnType<typeof setTimeout>) => void
+}
+
 export interface TerminalRendererPool {
   setLimit: (maxActive: number) => void
   size: () => number
   hasRoom: () => boolean
+  /** Immediately evict every inactive WebGL renderer (e.g. when the browser tab becomes hidden). */
+  releaseInactive: () => void
   /** @internal */
   _touch: (entry: PoolEntry) => void
+  /** @internal */
+  _deactivate: (entry: PoolEntry) => void
   /** @internal */
   _remove: (entry: PoolEntry) => void
   /** @internal */
   _evict: () => void
 }
 
-// Bounded LRU pool for WebGL terminal renderers: keeps recently-used hidden tabs GPU-hot so
-// switching tabs is instant without exceeding browser WebGL context caps.
-export function createTerminalRendererPool(initialLimit = 6): TerminalRendererPool {
+const DEFAULT_IDLE_RELEASE_MS = 15_000
+
+// Bounded LRU pool for WebGL terminal renderers: keeps a small set of recently-used hidden tabs
+// GPU-hot for a short idle window so rapid tab toggling is instant without hoarding GPU memory.
+export function createTerminalRendererPool(
+  initialLimit = 2,
+  options: TerminalRendererPoolOptions = {},
+): TerminalRendererPool {
   let limit = Math.max(1, initialLimit)
+  const idleReleaseMs = options.idleReleaseMs ?? DEFAULT_IDLE_RELEASE_MS
+  const setTimer = options.setTimer ?? ((fn, ms) => setTimeout(fn, ms))
+  const clearTimer = options.clearTimer ?? ((id) => clearTimeout(id))
   const entries = new Set<PoolEntry>()
-  const evict = () => {
-    for (const entry of entries) {
-      if (entries.size <= limit) break
-      if (entry.isActive()) continue
-      entries.delete(entry)
-      entry.evict()
+  const idleTimers = new Map<PoolEntry, ReturnType<typeof setTimeout>>()
+
+  const cancelIdle = (entry: PoolEntry) => {
+    const timer = idleTimers.get(entry)
+    if (timer !== undefined) {
+      clearTimer(timer)
+      idleTimers.delete(entry)
     }
   }
+
+  const dropEntry = (entry: PoolEntry) => {
+    cancelIdle(entry)
+    entries.delete(entry)
+    entry.evict()
+  }
+
+  const evict = () => {
+    for (const entry of [...entries]) {
+      if (entries.size <= limit) break
+      if (entry.isActive()) continue
+      dropEntry(entry)
+    }
+  }
+
+  const scheduleIdle = (entry: PoolEntry) => {
+    cancelIdle(entry)
+    if (idleReleaseMs <= 0 || !entries.has(entry) || entry.isActive()) return
+    idleTimers.set(entry, setTimer(() => {
+      idleTimers.delete(entry)
+      if (!entries.has(entry) || entry.isActive()) return
+      dropEntry(entry)
+    }, idleReleaseMs))
+  }
+
   return {
     setLimit(next: number) {
       limit = Math.max(1, next)
@@ -39,19 +84,31 @@ export function createTerminalRendererPool(initialLimit = 6): TerminalRendererPo
     },
     size: () => entries.size,
     hasRoom: () => entries.size < limit,
+    releaseInactive() {
+      for (const entry of [...entries]) {
+        if (entry.isActive()) continue
+        dropEntry(entry)
+      }
+    },
     _touch(entry: PoolEntry) {
+      cancelIdle(entry)
       entries.delete(entry)
       entries.add(entry)
       evict()
     },
+    _deactivate(entry: PoolEntry) {
+      evict()
+      if (entries.has(entry)) scheduleIdle(entry)
+    },
     _remove(entry: PoolEntry) {
+      cancelIdle(entry)
       entries.delete(entry)
     },
     _evict: evict,
   }
 }
 
-export const sharedTerminalRendererPool = createTerminalRendererPool(6)
+export const sharedTerminalRendererPool = createTerminalRendererPool(2)
 
 // Keep terminal buffers and connections alive while bounding active GPU renderers.
 export function createTerminalRenderer(
@@ -101,7 +158,7 @@ export function createTerminalRenderer(
       if (disposed) return
       active = next
       if (active) mount()
-      else if (pool) pool._evict()
+      else if (pool) pool._deactivate(entry)
       else drop()
     },
     warm() {

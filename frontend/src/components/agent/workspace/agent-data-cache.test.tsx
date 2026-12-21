@@ -148,7 +148,7 @@ it('keeps badges available without loading history/tasks until main chat is open
 
 
 it('backs off failed visible record reads and retries immediately on an explicit recovery', async () => {
-  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] })
   vi.mocked(api).mockRejectedValue(new Error('offline'))
   const hook = renderHook(() => useAgentData<string[]>('/task/records', 0, 1000))
   await act(async () => {})

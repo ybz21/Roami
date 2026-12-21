@@ -12,7 +12,7 @@ vi.mock('../components/settings/SettingsPage', () => ({ default: ({ sub }: any) 
 vi.mock('../components/projects/Projects', () => ({ default: () => null }))
 afterEach(cleanup)
 
-it('retains each page across navigation and session focus, releases closed pages, and isolates nodes', async () => {
+it('unmounts stateless routes, restores view-state drafts, releases closed pages, and isolates nodes', async () => {
   const props: any = {
     routing: { route: 'browser', tab: 'browser', go: vi.fn() }, isMobile: false, active: null, projects: [], actions: {},
     mobileProject: null, mobileSearchNonce: 0, mobileActionsHost: null, agent: { node: 'one' }, openPages: ['browser', 'settings'],
@@ -28,7 +28,7 @@ it('retains each page across navigation and session focus, releases closed pages
   rendered.rerender(<AppRoutes {...props} />)
   expect((await screen.findByRole('textbox', { name: 'address' }) as HTMLInputElement).value).toBe('unfinished address')
   rendered.rerender(<AppRoutes {...props} routing={settings} />)
-  expect((screen.getByRole('textbox', { name: 'browser' }) as HTMLInputElement).value).toBe('unsaved setting')
+  expect((screen.getByRole('textbox', { name: 'browser' }) as HTMLInputElement).value).toBe('')
   rendered.rerender(<AppRoutes {...props} routing={settings} openPages={['settings']} />)
   rendered.rerender(<AppRoutes {...props} />)
   expect((await screen.findByRole('textbox', { name: 'address' }) as HTMLInputElement).value).toBe('')
