@@ -72,6 +72,7 @@ export default {
   'okr.dayChange': 'Daily change',
   'okr.create': "New OKR",
   'okr.open': "Open OKR",
+  'okr.alreadyConfigured': "This project already has an OKR. Open it to view or adjust.",
   'okr.teamBadge': "OKR team",
   'okr.startBuilding': "Set up OKR",
   'okr.selectProject': "Which project is this objective for?",

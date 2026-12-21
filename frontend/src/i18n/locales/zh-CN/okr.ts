@@ -72,6 +72,7 @@ export default {
   'okr.dayChange': '日变化',
   'okr.create': "新建 OKR",
   'okr.open': "打开 OKR",
+  'okr.alreadyConfigured': "该项目已配置 OKR，可以直接打开查看或调整。",
   'okr.teamBadge': "OKR 团队",
   'okr.startBuilding': "开始搭建",
   'okr.selectProject': "为哪个项目建立目标？",

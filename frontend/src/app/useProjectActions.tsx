@@ -1,8 +1,7 @@
 import {
   App as AntApp,
   Input,
-  Modal,
-  Select
+  Modal
 } from 'antd'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { submitLifecycle, lifecycleLaunchIntent } from '../components/sessions/session-lifecycle'
@@ -13,7 +12,7 @@ import { nativeSessionId } from '../components/sessions/session-record'
 import { NewProjectModal } from '../components/projects/Projects'
 import MobileSubPage from '../components/MobileSubPage'
 import RenameSessionModal from '../components/sessions/RenameSessionModal'
-import { TaskComposer } from '../components/sessions/TaskComposer'
+import ProjectCreateForm from './ProjectCreateForm'
 import { useSessionCloser } from '../components/sessions/session-closer'
 import { sessionLabel } from '../components/sessions/session-label'
 import { projectIdForDir, sessionProject } from '../components/sessions/session-project'
@@ -203,16 +202,20 @@ export function useProjectActions({ data, directory, workspace, runtime, isMobil
     </Modal>
   </>
   const closeTaskForm = () => setNewTaskDir(null)
-  const taskFormTitle = t('tree.newTask')
-  const taskForm = newTaskDir && <>
-    <label htmlFor="new-task-project" className="tt-project-task-label">{t('tree.projectField')}</label>
-    <Select id="new-task-project" className="tt-project-task-select" value={newTaskDir} onChange={setNewTaskDir}
-      classNames={isMobile ? { popup: { root: 'tt-project-task-options' } } : undefined} optionLabelProp="projectName"
-      options={treeSrc.projects.map(p => ({ value: p.dir, projectName: p.name, label: isMobile ? p.name : <span>{p.name} <span className="tt-project-task-path">{p.dir}</span></span> }))} />
-    <TaskComposer dir={newTaskDir} projectId={treeSrc.projects.find(p => p.dir === newTaskDir)?.key}
-      isGit={treeSrc.projects.find(p => p.dir === newTaskDir)?.git !== false}
-      openTerm={workspace.openTerm} onCreated={() => { directory.refresh(); closeTaskForm() }} autoFocus={!isMobile} />
-  </>
+  const taskFormTitle = t('tree.menu.createInProject')
+  const taskForm = newTaskDir && (
+    <ProjectCreateForm
+      projects={treeSrc.projects}
+      dir={newTaskDir}
+      onChangeDir={setNewTaskDir}
+      projectOkrIds={directory.projectOkrIds}
+      isMobile={isMobile}
+      openTerm={workspace.openTerm}
+      onRefreshDirectory={directory.refresh}
+      onNavigate={go}
+      onClose={closeTaskForm}
+    />
+  )
   const dialogs = <>
     {isMobile ? taskForm && <MobileSubPage title={taskFormTitle} dialogLabel={taskFormTitle} onBack={closeTaskForm} search={false}>
       <div className="tt-project-task-page">{taskForm}</div>

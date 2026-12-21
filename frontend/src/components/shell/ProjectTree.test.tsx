@@ -207,9 +207,8 @@ it('drags a session row as a session reference for the conversation area', () =>
   expect(JSON.parse(data['application/x-tt-session'])).toMatchObject({ id: 'worker', label: 'Worker', project: 'Roami', dir: '/repo/.wt/a', agent: 'codex' })
 })
 
-it('opens the Scheme A create menu from the project plus button and routes session, team, and OKR actions', async () => {
+it('opens the creation dialog directly from the project plus button without a dropdown menu', () => {
   const onNewTask = vi.fn()
-  const onNewTeam = vi.fn()
   const onOpenOkr = vi.fn()
   render(<I18nProvider><ProjectTree
     tree={{
@@ -225,26 +224,16 @@ it('opens the Scheme A create menu from the project plus button and routes sessi
     onProject={vi.fn()}
     onSession={vi.fn()}
     onNewTask={onNewTask}
-    onNewTeam={onNewTeam}
     onOpenOkr={onOpenOkr}
   /></I18nProvider>)
 
   const addButtons = screen.getAllByRole('button', { name: /新建|New/ })
   fireEvent.click(addButtons[0])
-  fireEvent.click(await screen.findByRole('menuitem', { name: /新建团队|New team/ }))
-  expect(onNewTeam).toHaveBeenCalledWith('p-plain')
-
-  fireEvent.click(addButtons[0])
-  fireEvent.click(await screen.findByRole('menuitem', { name: /新建 OKR|New OKR/ }))
-  expect(onOpenOkr).toHaveBeenCalledWith('p-plain', true)
-
-  fireEvent.click(addButtons[0])
-  fireEvent.click(await screen.findByRole('menuitem', { name: /新建会话|New session/ }))
   expect(onNewTask).toHaveBeenCalledWith('/plain')
+  expect(screen.queryByRole('menuitem')).toBeNull()
 
   fireEvent.click(addButtons[1])
-  fireEvent.click(await screen.findByRole('menuitem', { name: /打开 OKR|Open OKR/ }))
-  expect(onOpenOkr).toHaveBeenCalledWith('p-okr', false)
+  expect(onNewTask).toHaveBeenCalledWith('/okr')
 })
 
 it('renders merged OKR team rows, standalone OKR rows, and independent project Swarm v2 teams without duplicates', () => {
