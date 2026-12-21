@@ -78,9 +78,13 @@ func TestRequestSummaryUsesTerminalRequestsAndSelectedWindow(t *testing.T) {
 		data.Tokens != (monitor.RequestTokenSummary{TokenUsage: monitor.TokenUsage{Input: 700, Output: 400}, Samples: 1}) {
 		t.Fatalf("selected latency and token metrics = %+v, %+v, %+v", data.FirstToken, data.Duration, data.Tokens)
 	}
-	if len(data.ByModel) != 1 || data.ByModel[0] != (monitor.RequestSummaryGroup{ID: "coding", Totals: data.Totals}) ||
+	if len(data.ByModel) != 1 || data.ByModel[0].ID != "coding" || data.ByModel[0].Totals != data.Totals ||
+		data.ByModel[0].FirstTokenP50 == nil || *data.ByModel[0].FirstTokenP50 != 100 ||
+		data.ByModel[0].AvgInputTokens == nil || *data.ByModel[0].AvgInputTokens != 700 ||
 		len(data.BySource) != 3 || data.BySource[0].ID != "primary" || data.BySource[0].Totals.Requests != 3 ||
 		data.BySource[1].ID != "" || data.BySource[2].ID != "backup" || data.BySource[2].Totals.Recovered != 1 ||
+		len(data.ByCaller) != 1 || data.ByCaller[0].ID != "external" || data.ByCaller[0].Totals != data.Totals ||
+		data.Live == nil || data.Live.InFlight != 0 ||
 		data.FailureReasons["upstreamLimited"] != 1 || data.FailureReasons["blocked"] != 1 || !data.Callers["codex"] {
 		t.Fatalf("model, source and breakdown counts = %+v", data)
 	}
@@ -121,5 +125,51 @@ func TestRequestSummaryCapturesStreamUsageForRecoveredRequest(t *testing.T) {
 		data.Tokens != (monitor.RequestTokenSummary{TokenUsage: monitor.TokenUsage{Input: 112, Output: 8}, Samples: 1}) ||
 		len(data.BySource) != 1 || data.BySource[0].ID != "backup" {
 		t.Fatalf("stream summary = %+v", data)
+	}
+}
+
+func TestRequestSummarySupportsFineBucketsOutputSpeedCacheAndSamples(t *testing.T) {
+	now := time.Date(2026, time.November, 20, 14, 30, 0, 0, time.UTC)
+	store, err := monitor.Open(filepath.Join(t.TempDir(), "monitor.ring"), 30, func() time.Time { return now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	h := &Handler{Monitor: store}
+	h.upgrade.inFlight = 3
+	if err := store.Append(monitor.Record{
+		RequestID: "req-ok-1", At: now.Add(-2 * time.Minute).UnixMilli(), RouteID: "coding", Model: "Qwen4",
+		Caller: "claude", SourceID: "22-qwen", Outcome: "success", Success: true, Status: 200,
+		Duration: 4200, FirstToken: floatPointer(1200), TokensPerSecond: floatPointer(54.5), Quality: "unchecked",
+		TokenUsage: &monitor.TokenUsage{Input: 10000, Output: 500, Cached: 6000},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Append(monitor.Record{
+		RequestID: "req-fail-1", At: now.Add(-1 * time.Minute).UnixMilli(), RouteID: "coding", Model: "Qwen4",
+		Caller: "codex", SourceID: "openrouter", Outcome: "failed", Status: 429, Attempts: 1,
+		Duration: 600, Error: "MODEL_HTTP_429", Quality: "unchecked",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	data := readRequestSummary(t, h, url.Values{"hours": {"0.25"}, "buckets": {"15"}, "include": {"samples"}})
+	if len(data.Points) != 15 {
+		t.Fatalf("expected 15 buckets, got %d", len(data.Points))
+	}
+	if data.Live == nil || data.Live.InFlight != 3 {
+		t.Fatalf("expected inFlight=3, got %+v", data.Live)
+	}
+	if data.OutputSpeed == nil || data.OutputSpeed.P50 != 54.5 {
+		t.Fatalf("expected outputSpeed P50=54.5, got %+v", data.OutputSpeed)
+	}
+	if data.Tokens.Cached != 6000 || data.Tokens.Input != 10000 {
+		t.Fatalf("expected cached=6000, got %+v", data.Tokens)
+	}
+	if data.Samples == nil || len(data.Samples.Failed) != 1 || data.Samples.Failed[0].RequestID != "req-fail-1" ||
+		len(data.Samples.Slow) != 1 || data.Samples.Slow[0].RequestID != "req-ok-1" {
+		t.Fatalf("unexpected samples = %+v", data.Samples)
+	}
+	if len(data.ByCaller) != 2 {
+		t.Fatalf("expected 2 callers, got %+v", data.ByCaller)
 	}
 }

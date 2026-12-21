@@ -1,10 +1,65 @@
 package routing
 
 import (
+	"sort"
 	"time"
 
 	"github.com/ybz21/Roami/internal/modelgateway/catalog"
 )
+
+type ActiveCooldown struct {
+	SourceID  string `json:"sourceId"`
+	Model     string `json:"model,omitempty"`
+	Status    int    `json:"status"`
+	Until     int64  `json:"until"`
+	Exhausted bool   `json:"exhausted,omitempty"`
+}
+
+func (s *Selector) ActiveCooldowns(now time.Time) []ActiveCooldown {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	bySource := map[string]ActiveCooldown{}
+	for _, channel := range s.channels {
+		if channel == nil || channel.SourceID == "" {
+			continue
+		}
+		until := channel.cooldownUntil()
+		exhausted := channel.ExhaustedUntil.After(now)
+		if exhausted && channel.ExhaustedUntil.After(until) {
+			until = channel.ExhaustedUntil
+		}
+		if !until.After(now) {
+			continue
+		}
+		entry := ActiveCooldown{
+			SourceID:  channel.SourceID,
+			Model:     channel.Model,
+			Status:    channel.RestStatus,
+			Until:     until.UnixMilli(),
+			Exhausted: exhausted,
+		}
+		if existing, ok := bySource[channel.SourceID]; !ok || entry.Until > existing.Until {
+			bySource[channel.SourceID] = entry
+		}
+	}
+	if len(bySource) == 0 {
+		return nil
+	}
+	result := make([]ActiveCooldown, 0, len(bySource))
+	for _, entry := range bySource {
+		result = append(result, entry)
+	}
+	sort.Slice(result, func(i, j int) bool {
+		if result[i].Until != result[j].Until {
+			return result[i].Until > result[j].Until
+		}
+		return result[i].SourceID < result[j].SourceID
+	})
+	return result
+}
 
 type ChannelStatus struct {
 	SourceID     string   `json:"sourceId"`

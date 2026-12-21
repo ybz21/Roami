@@ -39,9 +39,14 @@ func (t *RequestTotals) add(row Record) {
 }
 
 type RequestBucket struct {
-	From   int64         `json:"from"`
-	To     int64         `json:"to"`
-	Totals RequestTotals `json:"totals"`
+	From           int64         `json:"from"`
+	To             int64         `json:"to"`
+	Totals         RequestTotals `json:"totals"`
+	FirstTokenP50  *float64      `json:"firstTokenP50,omitempty"`
+	FirstTokenP95  *float64      `json:"firstTokenP95,omitempty"`
+	DurationP95    *float64      `json:"durationP95,omitempty"`
+	OutputSpeedP50 *float64      `json:"outputSpeedP50,omitempty"`
+	OutputSpeedP95 *float64      `json:"outputSpeedP95,omitempty"`
 }
 
 var requestFailureReasons = []string{"blocked", "exhausted", "interrupted", "upstreamLimited", "upstreamUnauthorized", "upstreamTimeout", "connectFailed", "dailyLimit", "quota", "failed"}
@@ -128,7 +133,14 @@ func FindRequest(rows []Record, id string) (*Record, []Record) {
 }
 
 func RequestBuckets(start, span int64) []RequestBucket {
-	points := make([]RequestBucket, 6)
+	return RequestBucketsCount(start, span, 6)
+}
+
+func RequestBucketsCount(start, span int64, count int) []RequestBucket {
+	if count < 1 {
+		count = 6
+	}
+	points := make([]RequestBucket, count)
 	for index := range points {
 		points[index].From = start + int64(index)*span
 		points[index].To = points[index].From + span

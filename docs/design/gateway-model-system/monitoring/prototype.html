@@ -1,0 +1,1720 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark" data-pointer="fine">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>监控 · 能力 / 大模型 · Roami 交互原型</title>
+<style>
+  :root, html[data-theme="dark"] {
+    --bg-base: #0d1117;
+    --bg-container: #161b22;
+    --bg-elevated: #1b222b;
+    --border: #30363d;
+    --border-subtle: #21262d;
+    --text-bright: #e6edf3;
+    --text-dim: #8b949e;
+    --text-dimmer: #6e7681;
+    --sel-bg: rgba(255, 255, 255, 0.065);
+    --list-hover: rgba(255, 255, 255, 0.025);
+    --accent: #58a6ff;
+    --accent-solid: #1f6feb;
+    --on-accent: #ffffff;
+    --accent-soft: rgba(88, 166, 255, 0.14);
+    --accent-border: rgba(88, 166, 255, 0.42);
+    --ok: #3fb950;
+    --ok-solid: #238636;
+    --ok-soft: rgba(63, 185, 80, 0.14);
+    --ok-border: rgba(63, 185, 80, 0.38);
+    --warn: #d29922;
+    --warn-soft: rgba(210, 153, 34, 0.14);
+    --warn-border: rgba(210, 153, 34, 0.4);
+    --danger: #f85149;
+    --danger-soft: rgba(248, 81, 73, 0.14);
+    --danger-border: rgba(248, 81, 73, 0.4);
+  }
+  html[data-theme="light"] {
+    --bg-base: #f6f8fa;
+    --bg-container: #ffffff;
+    --bg-elevated: #ffffff;
+    --border: #d0d7de;
+    --border-subtle: #e6e9ec;
+    --text-bright: #1f2328;
+    --text-dim: #57606a;
+    --text-dimmer: #8c959f;
+    --sel-bg: rgba(27, 31, 36, 0.055);
+    --list-hover: rgba(27, 31, 36, 0.04);
+    --accent: #0969da;
+    --accent-solid: #0969da;
+    --on-accent: #ffffff;
+    --accent-soft: rgba(9, 105, 218, 0.1);
+    --accent-border: rgba(9, 105, 218, 0.35);
+    --ok: #1a7f37;
+    --ok-solid: #1a7f37;
+    --ok-soft: rgba(26, 127, 55, 0.1);
+    --ok-border: rgba(26, 127, 55, 0.35);
+    --warn: #9a6700;
+    --warn-soft: rgba(154, 103, 0, 0.12);
+    --warn-border: rgba(154, 103, 0, 0.35);
+    --danger: #cf222e;
+    --danger-soft: rgba(207, 34, 46, 0.1);
+    --danger-border: rgba(207, 34, 46, 0.35);
+  }
+  :root {
+    --fs-micro: 11px;
+    --fs-meta: 12px;
+    --fs-sm: 13px;
+    --fs-body: 14px;
+    --fs-lg: 16px;
+    --fs-title: 22px;
+    --r-xs: 6px;
+    --r-sm: 10px;
+    --r-card: 14px;
+    --r-pill: 999px;
+    --sp-1: 4px;
+    --sp-2: 8px;
+    --sp-3: 12px;
+    --sp-4: 16px;
+    --sp-5: 24px;
+    --ctl-h: 32px;
+    --tap: 44px;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    height: 100%; margin: 0; overflow: hidden;
+    background: var(--bg-base); color: var(--text-bright);
+    font: 400 var(--fs-body)/1.5 Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  button, select { font: inherit; color: inherit; }
+  svg { display: block; flex-shrink: 0; }
+
+  /* Prototype utility bar (top strip) */
+  .proto-bar {
+    display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap;
+    min-height: 36px; padding: var(--sp-1) var(--sp-4);
+    background: var(--bg-container);
+    border-bottom: 1px solid var(--border-subtle);
+    font-size: var(--fs-meta);
+  }
+  .proto-badge {
+    display: inline-flex; align-items: center; gap: var(--sp-1);
+    padding: 2px var(--sp-2); border-radius: var(--r-pill);
+    background: var(--accent-soft); color: var(--accent);
+    font-size: var(--fs-micro); font-weight: 600;
+  }
+  .proto-group { display: inline-flex; align-items: center; gap: var(--sp-1); }
+  .proto-label { color: var(--text-dim); margin-right: var(--sp-1); }
+  .proto-btn {
+    height: 24px; padding: 0 var(--sp-2);
+    border: 1px solid var(--border); border-radius: var(--r-xs);
+    background: var(--bg-base); color: var(--text-dim);
+    font-size: var(--fs-meta); cursor: pointer;
+    display: inline-flex; align-items: center; gap: var(--sp-1);
+  }
+  .proto-btn.is-active {
+    background: var(--sel-bg); color: var(--text-bright);
+    border-color: var(--accent-border);
+  }
+  :where(html[data-pointer="fine"]) .proto-btn:hover { background: var(--list-hover); color: var(--text-bright); }
+  .proto-spacer { flex: 1; }
+  .proto-link { color: var(--accent); text-decoration: none; font-size: var(--fs-meta); }
+  .proto-link:hover { text-decoration: underline; }
+
+  /* App Shell */
+  .app-root {
+    display: flex; flex-direction: column;
+    height: calc(100% - 36px);
+    min-height: 0;
+    margin: 0 auto;
+    transition: max-width 0.2s ease;
+  }
+  .app-root.is-phone {
+    max-width: 412px;
+    border-inline: 1px solid var(--border);
+  }
+
+  /* Capabilities Top Header */
+  .cap-head {
+    flex: none;
+    padding: var(--sp-3) var(--sp-4) 0;
+    background: var(--bg-base);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .cap-head h1 {
+    margin: 0 0 var(--sp-2);
+    font-size: var(--fs-lg); font-weight: 650;
+  }
+  .cap-tabs {
+    display: flex; align-items: center; gap: var(--sp-4);
+    overflow-x: auto; scrollbar-width: none;
+  }
+  .cap-tab {
+    position: relative; padding: var(--sp-2) 0;
+    background: none; border: 0; color: var(--text-dim);
+    font-size: var(--fs-sm); cursor: pointer; white-space: nowrap;
+  }
+  .cap-tab.is-active { color: var(--accent); font-weight: 500; }
+  .cap-tab.is-active::after {
+    content: ""; position: absolute; left: 0; right: 0; bottom: 0;
+    height: 2px; background: var(--accent);
+  }
+
+  /* Capabilities Body */
+  .cap-body {
+    flex: 1; min-height: 0;
+    display: flex;
+  }
+  .sub-nav {
+    flex: none; width: 148px;
+    padding: var(--sp-3) var(--sp-2);
+    border-right: 1px solid var(--border-subtle);
+    display: flex; flex-direction: column; gap: 2px;
+  }
+  .app-root.is-phone .sub-nav { display: none; }
+  .sub-nav-item {
+    display: flex; align-items: center; justify-content: space-between;
+    height: 34px; padding: 0 var(--sp-3);
+    border: 0; border-radius: var(--r-sm);
+    background: none; color: var(--text-dim);
+    font-size: var(--fs-sm); text-align: left; cursor: pointer;
+  }
+  .sub-nav-item.is-active {
+    background: var(--sel-bg); color: var(--accent); font-weight: 500;
+  }
+  :where(html[data-pointer="fine"]) .sub-nav-item:hover:not(.is-active) {
+    background: var(--list-hover); color: var(--text-bright);
+  }
+
+  /* Monitor Workspace */
+  .mon-workspace {
+    flex: 1; min-width: 0; min-height: 0;
+    display: flex;
+  }
+  .mon-main {
+    flex: 1; min-width: 0; min-height: 0;
+    overflow-y: auto;
+    padding: var(--sp-4) var(--sp-5) var(--sp-5);
+  }
+  .app-root.is-phone .mon-main { padding: var(--sp-3) var(--sp-4) var(--sp-5); }
+
+  /* Pagehead */
+  .tt-pagehead {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: var(--sp-3); flex-wrap: wrap;
+    margin-bottom: var(--sp-3);
+  }
+  .tt-pagehead h2 { margin: 0; font-size: var(--fs-title); font-weight: 650; }
+  .head-acts { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
+
+  /* Buttons & Controls */
+  .tt-btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-1);
+    height: var(--ctl-h); padding: 0 var(--sp-3);
+    border: 1px solid var(--border); border-radius: var(--r-xs);
+    background: var(--bg-container); color: var(--text-bright);
+    font-size: var(--fs-sm); cursor: pointer; white-space: nowrap;
+  }
+  :where(html[data-pointer="fine"]) .tt-btn:hover { background: var(--bg-elevated); border-color: var(--text-dimmer); }
+  .tt-btn.primary { background: var(--accent-solid); border-color: var(--accent-border); color: var(--on-accent); }
+  .tt-btn.primary:hover { filter: brightness(1.08); }
+  .tt-act {
+    display: inline-flex; align-items: center; gap: var(--sp-1);
+    height: 28px; padding: 0 var(--sp-2);
+    border: 1px solid transparent; border-radius: var(--r-xs);
+    background: none; color: var(--text-dim);
+    font-size: var(--fs-meta); cursor: pointer;
+  }
+  :where(html[data-pointer="fine"]) .tt-act:hover {
+    background: var(--list-hover); border-color: var(--border-subtle); color: var(--text-bright);
+  }
+  .tt-select {
+    height: var(--ctl-h); padding: 0 var(--sp-3);
+    border: 1px solid var(--border); border-radius: var(--r-xs);
+    background: var(--bg-container); color: var(--text-bright);
+    font-size: var(--fs-sm); cursor: pointer;
+  }
+  .seg-group {
+    display: inline-flex; align-items: center;
+    padding: 2px; border-radius: var(--r-xs);
+    background: var(--bg-container);
+    border: 1px solid var(--border-subtle);
+  }
+  .seg-btn {
+    height: 26px; padding: 0 var(--sp-3);
+    border: 0; border-radius: 4px;
+    background: none; color: var(--text-dim);
+    font-size: var(--fs-meta); cursor: pointer; white-space: nowrap;
+  }
+  .seg-btn.is-active {
+    background: var(--sel-bg); color: var(--text-bright); font-weight: 500;
+  }
+  :where(html[data-pointer="fine"]) .seg-btn:hover:not(.is-active) { color: var(--text-bright); }
+
+  /* Toolbar */
+  .toolbar {
+    display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap;
+    padding-bottom: var(--sp-3);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .toolbar-spacer { flex: 1; }
+  .filter-drawer {
+    display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap;
+    padding: var(--sp-3) 0;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .filter-drawer[hidden] { display: none; }
+  .field {
+    display: inline-flex; align-items: center; gap: var(--sp-2);
+    font-size: var(--fs-meta); color: var(--text-dim);
+  }
+  .filter-chips {
+    display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap;
+    padding-top: var(--sp-2);
+  }
+  .filter-chips[hidden] { display: none; }
+  .chip {
+    display: inline-flex; align-items: center; gap: var(--sp-1);
+    height: 26px; padding: 0 var(--sp-2);
+    border: 1px solid var(--accent-border); border-radius: var(--r-xs);
+    background: var(--accent-soft); color: var(--text-bright);
+    font-size: var(--fs-meta); cursor: pointer;
+  }
+  .chip-clear {
+    background: none; border: 0; color: var(--text-dim);
+    font-size: var(--fs-meta); cursor: pointer; padding: 0 var(--sp-2);
+  }
+  .chip-clear:hover { color: var(--text-bright); }
+
+  /* Live Health Strip */
+  .live-strip {
+    display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap;
+    padding: var(--sp-2) 0;
+    border-bottom: 1px solid var(--border-subtle);
+    font-size: var(--fs-meta);
+  }
+  .live-item {
+    display: inline-flex; align-items: center; gap: var(--sp-2);
+    color: var(--text-dim);
+  }
+  .live-item strong { color: var(--text-bright); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .dot {
+    width: 8px; height: 8px; border-radius: 50%; flex: none;
+    background: var(--ok);
+  }
+  .dot.warn { background: var(--warn); }
+  .dot.danger { background: var(--danger); }
+  .dot.dim { background: var(--text-dimmer); }
+  .cooldown-pill {
+    display: inline-flex; align-items: center; gap: var(--sp-2);
+    padding: 2px var(--sp-2); border-radius: var(--r-xs);
+    background: var(--warn-soft); border: 1px solid var(--warn-border);
+    color: var(--warn); font-size: var(--fs-meta); cursor: pointer;
+  }
+  .cooldown-pill strong { color: var(--text-bright); font-weight: 500; }
+  .live-sep { width: 1px; height: 14px; background: var(--border-subtle); }
+
+  /* 6-KPI Strip */
+  .kpi-grid {
+    display: grid; grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: var(--sp-4);
+    padding: var(--sp-4) 0;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  @media (max-width: 1200px) { .kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  .app-root.is-phone .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-3); }
+  .kpi { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .kpi-label { font-size: var(--fs-meta); color: var(--text-dim); }
+  .kpi-val {
+    font-size: var(--fs-title); font-weight: 650; line-height: 1.25;
+    font-variant-numeric: tabular-nums;
+  }
+  .kpi-val.is-ok { color: var(--ok); }
+  .kpi-val.is-warn { color: var(--warn); }
+  .kpi-val.is-danger { color: var(--danger); }
+  .kpi-sub {
+    font-size: var(--fs-meta); color: var(--text-dim);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .kpi-sub .em-ok { color: var(--ok); }
+  .kpi-sub .em-warn { color: var(--warn); }
+  .kpi-sub .em-danger { color: var(--danger); }
+
+  /* Split Row: Trend + Attribution */
+  .split-2-1 {
+    display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .split-1-1 {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  @media (max-width: 960px) {
+    .split-2-1, .split-1-1 { grid-template-columns: 1fr; }
+  }
+  .app-root.is-phone .split-2-1, .app-root.is-phone .split-1-1 { grid-template-columns: 1fr; }
+  .pane {
+    min-width: 0; padding: var(--sp-4) 0;
+  }
+  .split-2-1 > .pane:first-child, .split-1-1 > .pane:first-child { padding-right: var(--sp-5); }
+  .split-2-1 > .pane:last-child, .split-1-1 > .pane:last-child {
+    border-left: 1px solid var(--border-subtle);
+    padding-left: var(--sp-5);
+  }
+  @media (max-width: 960px) {
+    .split-2-1 > .pane:first-child, .split-1-1 > .pane:first-child { padding-right: 0; }
+    .split-2-1 > .pane:last-child, .split-1-1 > .pane:last-child {
+      border-left: 0; border-top: 1px solid var(--border-subtle); padding-left: 0;
+    }
+  }
+  .app-root.is-phone .split-2-1 > .pane:first-child,
+  .app-root.is-phone .split-1-1 > .pane:first-child { padding-right: 0; }
+  .app-root.is-phone .split-2-1 > .pane:last-child,
+  .app-root.is-phone .split-1-1 > .pane:last-child {
+    border-left: 0; border-top: 1px solid var(--border-subtle); padding-left: 0;
+  }
+
+  .sec-head {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: var(--sp-2); flex-wrap: wrap;
+    margin-bottom: var(--sp-3);
+  }
+  .sec-title {
+    margin: 0; font-size: var(--fs-sm); font-weight: 600; color: var(--text-bright);
+    display: flex; align-items: center; gap: var(--sp-2);
+  }
+  .sec-hint { font-size: var(--fs-meta); color: var(--text-dim); font-weight: 400; }
+
+  /* Legend */
+  .legend {
+    display: flex; align-items: center; gap: var(--sp-4); flex-wrap: wrap;
+    margin-bottom: var(--sp-2); font-size: var(--fs-meta); color: var(--text-dim);
+  }
+  .legend-item { display: inline-flex; align-items: center; gap: 6px; }
+  .swatch { width: 8px; height: 8px; border-radius: 2px; }
+  .swatch.s-ok { background: var(--accent-solid); }
+  .swatch.s-rec { background: var(--ok); }
+  .swatch.s-fail { background: var(--danger); }
+  .swatch.s-unc { background: var(--text-dimmer); }
+  .swatch.s-p50 { background: var(--accent); }
+  .swatch.s-p95 { background: var(--warn); }
+  .swatch.s-tot { background: var(--danger); }
+
+  /* Bar Chart */
+  .chart-wrap { position: relative; }
+  .bar-plot {
+    display: grid; grid-template-columns: 36px minmax(0, 1fr);
+    gap: var(--sp-2); align-items: stretch;
+  }
+  .y-axis {
+    display: flex; flex-direction: column; justify-content: space-between;
+    align-items: flex-end; height: 152px;
+    font-size: var(--fs-micro); color: var(--text-dim);
+    font-variant-numeric: tabular-nums;
+  }
+  .bars-grid {
+    display: grid; gap: 3px;
+    align-items: stretch;
+  }
+  .bar-col {
+    position: relative; min-width: 0;
+    display: flex; flex-direction: column; align-items: stretch; gap: 4px;
+    padding: 2px 0;
+    background: none; border: 1px solid transparent; border-radius: 4px;
+    cursor: pointer;
+  }
+  .bar-col.is-selected {
+    background: var(--sel-bg); border-color: var(--accent-border);
+  }
+  :where(html[data-pointer="fine"]) .bar-col:hover { background: var(--list-hover); }
+  .bar-stack {
+    height: 152px;
+    display: flex; flex-direction: column-reverse;
+    border-top: 1px solid var(--border-subtle);
+    border-bottom: 1px solid var(--border-subtle);
+    padding-top: 4px;
+  }
+  .bar-seg { width: 100%; border-radius: 1px; transition: opacity 0.15s; }
+  .bar-seg.s-ok { background: var(--accent-solid); }
+  .bar-seg.s-rec { background: var(--ok); }
+  .bar-seg.s-fail { background: var(--danger); }
+  .bar-seg.s-unc { background: var(--text-dimmer); }
+  .x-labels {
+    display: flex; justify-content: space-between;
+    padding-left: 44px; margin-top: 4px;
+    font-size: var(--fs-micro); color: var(--text-dim);
+    font-variant-numeric: tabular-nums;
+  }
+  .chart-tooltip {
+    position: absolute; top: 0; right: 0;
+    padding: var(--sp-1) var(--sp-2);
+    border-radius: var(--r-xs);
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
+    font-size: var(--fs-meta); color: var(--text-bright);
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
+  }
+  .chart-tooltip[hidden] { display: none; }
+
+  /* Line Chart SVG */
+  .line-svg { width: 100%; height: 168px; display: block; overflow: visible; }
+  .line-grid { stroke: var(--border-subtle); stroke-width: 1; }
+  .line-label { fill: var(--text-dim); font-size: 11px; font-variant-numeric: tabular-nums; }
+
+  /* Attribution Bars */
+  .attr-list { list-style: none; margin: 0; padding: 0; display: grid; }
+  .attr-list li + li { border-top: 1px solid var(--border-subtle); }
+  .attr-btn {
+    width: 100%; min-height: 44px;
+    display: grid; grid-template-columns: minmax(0, 1fr) auto;
+    align-content: center; gap: 4px var(--sp-3);
+    padding: var(--sp-2) var(--sp-2);
+    background: none; border: 1px solid transparent; border-radius: var(--r-xs);
+    text-align: left; cursor: pointer;
+  }
+  .attr-btn.is-selected { background: var(--sel-bg); border-color: var(--accent-border); }
+  :where(html[data-pointer="fine"]) .attr-btn:hover { background: var(--list-hover); }
+  .attr-name { font-size: var(--fs-sm); color: var(--text-bright); display: flex; align-items: center; gap: 6px; }
+  .attr-num { font-size: var(--fs-meta); font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text-dim); }
+  .attr-track {
+    grid-column: 1 / -1; height: 4px;
+    background: var(--border-subtle); border-radius: var(--r-pill); overflow: hidden;
+  }
+  .attr-fill { display: block; height: 100%; border-radius: inherit; }
+  .attr-fill.danger { background: var(--danger); }
+  .attr-fill.warn { background: var(--warn); }
+  .attr-fill.ok { background: var(--ok); }
+  .attr-fill.accent { background: var(--accent-solid); }
+
+  /* Metric Tables */
+  .m-table {
+    width: 100%; border-collapse: collapse;
+    font-size: var(--fs-sm); font-variant-numeric: tabular-nums;
+  }
+  .m-table th, .m-table td {
+    padding: var(--sp-2) var(--sp-2);
+    text-align: right;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .m-table thead th {
+    color: var(--text-dim); font-weight: 500; font-size: var(--fs-meta);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .m-table th:first-child, .m-table td:first-child { text-align: left; padding-left: 0; }
+  .m-table th:last-child, .m-table td:last-child { padding-right: 0; }
+  .m-table tbody tr:last-child td, .m-table tbody tr:last-child th { border-bottom: 0; }
+  .m-sub { display: block; font-size: var(--fs-meta); color: var(--text-dim); font-weight: 400; }
+  .val-warn { color: var(--warn); font-weight: 500; }
+  .val-danger { color: var(--danger); font-weight: 600; }
+  .val-ok { color: var(--ok); font-weight: 500; }
+
+  /* Context & Throughput Panel */
+  .ctx-grid {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--sp-3);
+    padding-bottom: var(--sp-3);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .ctx-stat dt { font-size: var(--fs-meta); color: var(--text-dim); }
+  .ctx-stat dd { margin: 2px 0 0; font-size: var(--fs-lg); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .ctx-stat small { display: block; font-size: var(--fs-meta); color: var(--text-dim); font-weight: 400; }
+  .cache-box { padding-top: var(--sp-3); }
+  .cache-head {
+    display: flex; justify-content: space-between; align-items: baseline;
+    font-size: var(--fs-meta); margin-bottom: 6px;
+  }
+  .cache-head strong { font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+  .cache-track {
+    height: 6px; border-radius: var(--r-pill);
+    background: var(--border-subtle); overflow: hidden;
+  }
+  .cache-fill { height: 100%; background: var(--ok); border-radius: inherit; }
+  .cache-note { margin: 6px 0 0; font-size: var(--fs-meta); color: var(--text-dim); }
+
+  /* Multi-dimension Ranking & Anomalies */
+  .section-block {
+    padding: var(--sp-4) 0;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .section-block:last-child { border-bottom: 0; }
+  .table-scroll { overflow-x: auto; }
+  .rank-table {
+    width: 100%; border-collapse: collapse;
+    font-size: var(--fs-sm); font-variant-numeric: tabular-nums;
+    min-width: 680px;
+  }
+  .rank-table th, .rank-table td {
+    padding: var(--sp-2) var(--sp-2);
+    text-align: right;
+    border-bottom: 1px solid var(--border-subtle);
+    white-space: nowrap;
+  }
+  .rank-table thead th { color: var(--text-dim); font-weight: 500; font-size: var(--fs-meta); }
+  .rank-table th:first-child, .rank-table td:first-child { text-align: left; padding-left: 0; }
+  .rank-table th:last-child, .rank-table td:last-child { padding-right: 0; }
+  .rank-row { cursor: pointer; }
+  :where(html[data-pointer="fine"]) .rank-row:hover { background: var(--list-hover); }
+  .rank-row.is-selected { background: var(--sel-bg); }
+  .entity-cell { display: inline-flex; align-items: center; gap: var(--sp-2); font-weight: 500; }
+  .badge-inline {
+    display: inline-flex; align-items: center;
+    padding: 1px 6px; border-radius: var(--r-pill);
+    font-size: var(--fs-micro); font-weight: 500;
+  }
+  .badge-inline.warn { background: var(--warn-soft); color: var(--warn); }
+  .badge-inline.danger { background: var(--danger-soft); color: var(--danger); }
+  .badge-inline.ok { background: var(--ok-soft); color: var(--ok); }
+  .share-cell { display: inline-flex; align-items: center; gap: var(--sp-2); justify-content: flex-end; }
+  .mini-bar { width: 48px; height: 4px; background: var(--border-subtle); border-radius: var(--r-pill); overflow: hidden; }
+  .mini-bar i { display: block; height: 100%; background: var(--accent-solid); }
+
+  /* Right Slide-over Drawer */
+  .drawer {
+    flex: none; width: 400px; max-width: 100%;
+    border-left: 1px solid var(--border-subtle);
+    background: var(--bg-base);
+    display: flex; flex-direction: column; min-height: 0;
+  }
+  .drawer[hidden] { display: none; }
+  .app-root.is-phone .drawer {
+    position: fixed; inset: 36px 0 0 0; width: 100%; z-index: 30;
+    border-left: 0;
+  }
+  .drawer-head {
+    display: flex; align-items: center; gap: var(--sp-2);
+    padding: var(--sp-3) var(--sp-4);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .drawer-head h3 { margin: 0; font-size: var(--fs-body); font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .drawer-body {
+    flex: 1; min-height: 0; overflow-y: auto;
+    padding: var(--sp-4);
+    display: flex; flex-direction: column; gap: var(--sp-4);
+  }
+  .drawer-kpis {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--sp-3); padding-bottom: var(--sp-3);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .drawer-sec h4 { margin: 0 0 var(--sp-2); font-size: var(--fs-sm); font-weight: 600; }
+  .timeline { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-3); }
+  .tl-item {
+    position: relative; display: grid; grid-template-columns: 24px minmax(0, 1fr) auto;
+    gap: var(--sp-2); align-items: start;
+    font-size: var(--fs-sm);
+  }
+  .tl-step {
+    width: 22px; height: 22px; border-radius: 50%;
+    display: grid; place-items: center;
+    font-size: var(--fs-micro); font-weight: 600;
+    background: var(--sel-bg); color: var(--text-bright);
+  }
+  .tl-step.ok { background: var(--ok-soft); color: var(--ok); }
+  .tl-step.danger { background: var(--danger-soft); color: var(--danger); }
+  .tl-meta { font-size: var(--fs-meta); color: var(--text-dim); }
+  .probe-box {
+    padding-top: var(--sp-3);
+    border-top: 1px solid var(--border-subtle);
+    display: flex; flex-direction: column; gap: var(--sp-2);
+  }
+  .probe-res {
+    padding: var(--sp-2) var(--sp-3);
+    border-radius: var(--r-xs);
+    background: var(--ok-soft); border: 1px solid var(--ok-border);
+    color: var(--ok); font-size: var(--fs-meta);
+  }
+  .probe-res[hidden] { display: none; }
+
+  .toast {
+    position: fixed; bottom: var(--sp-4); right: var(--sp-4); z-index: 40;
+    padding: var(--sp-2) var(--sp-3);
+    border-radius: var(--r-xs);
+    background: var(--bg-elevated); border: 1px solid var(--border);
+    color: var(--text-bright); font-size: var(--fs-sm);
+  }
+  .toast[hidden] { display: none; }
+</style>
+</head>
+<body>
+
+<!-- Prototype Controls Bar -->
+<div class="proto-bar" role="region" aria-label="原型控制器">
+  <span class="proto-badge">交互原型</span>
+  <div class="proto-group">
+    <span class="proto-label">场景:</span>
+    <button type="button" class="proto-btn is-active" data-scene="incident">限流切源告警</button>
+    <button type="button" class="proto-btn" data-scene="screenshot">大上下文慢请求（复现截图）</button>
+    <button type="button" class="proto-btn" data-scene="healthy">平稳运行态</button>
+  </div>
+  <div class="proto-group">
+    <span class="proto-label">视图:</span>
+    <button type="button" class="proto-btn is-active" data-vp="desktop">桌面</button>
+    <button type="button" class="proto-btn" data-vp="phone">手机</button>
+  </div>
+  <div class="proto-group">
+    <button type="button" class="proto-btn" id="themeToggle">切换浅色</button>
+  </div>
+  <span class="proto-spacer"></span>
+  <a class="proto-link" href="index.html">返回设计方案</a>
+</div>
+
+<div class="app-root" id="appRoot">
+  <!-- Top Capability Navigation -->
+  <header class="cap-head">
+    <h1>能力</h1>
+    <nav class="cap-tabs" aria-label="能力分类">
+      <button type="button" class="cap-tab is-active">大模型</button>
+      <button type="button" class="cap-tab">智能体</button>
+      <button type="button" class="cap-tab">插件</button>
+      <button type="button" class="cap-tab">Skill</button>
+      <button type="button" class="cap-tab">MCP</button>
+      <button type="button" class="cap-tab">CLI</button>
+      <button type="button" class="cap-tab">基础工具</button>
+    </nav>
+  </header>
+
+  <div class="cap-body">
+    <!-- Left Sub Navigation -->
+    <nav class="sub-nav" aria-label="大模型子页面">
+      <button type="button" class="sub-nav-item">模型源</button>
+      <button type="button" class="sub-nav-item">聚合</button>
+      <button type="button" class="sub-nav-item">概况</button>
+      <button type="button" class="sub-nav-item is-active" aria-current="page">监控</button>
+      <button type="button" class="sub-nav-item">审计</button>
+      <button type="button" class="sub-nav-item">网关</button>
+      <button type="button" class="sub-nav-item">语音输入</button>
+    </nav>
+
+    <!-- Main Monitor Workspace -->
+    <section class="mon-workspace" aria-label="监控">
+      <div class="mon-main" id="monMain">
+        <header class="tt-pagehead">
+          <h2>监控</h2>
+          <div class="head-acts">
+            <button type="button" class="tt-btn" id="openAuditBtn">查看审计</button>
+          </div>
+        </header>
+
+        <!-- Unified Toolbar -->
+        <div class="toolbar">
+          <div class="seg-group" role="group" aria-label="时间范围" id="rangeSeg">
+            <button type="button" class="seg-btn" data-range="15m">15 分钟</button>
+            <button type="button" class="seg-btn is-active" data-range="1h">1 小时</button>
+            <button type="button" class="seg-btn" data-range="6h">6 小时</button>
+            <button type="button" class="seg-btn" data-range="24h">24 小时</button>
+          </div>
+          <button type="button" class="tt-btn" id="filterToggleBtn" aria-expanded="false">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
+            <span>筛选</span>
+          </button>
+          <span class="toolbar-spacer"></span>
+          <span class="sec-hint" id="rangeStamp"></span>
+        </div>
+
+        <!-- Expandable Filter Row -->
+        <div class="filter-drawer" id="filterDrawer" hidden>
+          <label class="field">
+            <span>模型</span>
+            <select class="tt-select" id="fModel"></select>
+          </label>
+          <label class="field">
+            <span>模型源</span>
+            <select class="tt-select" id="fSource"></select>
+          </label>
+          <label class="field">
+            <span>调用方</span>
+            <select class="tt-select" id="fCaller"></select>
+          </label>
+        </div>
+
+        <!-- Active Filter Chips -->
+        <div class="filter-chips" id="filterChips" hidden></div>
+
+        <!-- Dimension 1: Live Health & Cooldown Strip -->
+        <div class="live-strip" id="liveStrip"></div>
+
+        <!-- Dimension 2: 6-KPI Strip -->
+        <dl class="kpi-grid" id="kpiGrid"></dl>
+
+        <!-- Dimension 3 & 4: Trend + Attribution -->
+        <div class="split-2-1">
+          <section class="pane">
+            <div class="sec-head">
+              <h3 class="sec-title">
+                <span id="trendTitle">请求结果趋势</span>
+                <span class="sec-hint" id="trendHint">每 2 分钟 · 点击时段下钻</span>
+              </h3>
+              <div class="seg-group" role="group" aria-label="趋势指标" id="trendModeSeg">
+                <button type="button" class="seg-btn is-active" data-tmode="volume">请求结果</button>
+                <button type="button" class="seg-btn" data-tmode="latency">延迟分位</button>
+                <button type="button" class="seg-btn" data-tmode="speed">生成速度</button>
+              </div>
+            </div>
+            <div class="legend" id="trendLegend"></div>
+            <div class="chart-wrap">
+              <div class="chart-tooltip" id="chartTooltip" hidden></div>
+              <div id="trendChart"></div>
+            </div>
+          </section>
+
+          <section class="pane">
+            <div class="sec-head">
+              <h3 class="sec-title" id="attrTitle">失败与拦截原因</h3>
+              <button type="button" class="tt-act" id="attrModeToggle">看结果构成</button>
+            </div>
+            <ul class="attr-list" id="attrList"></ul>
+          </section>
+        </div>
+
+        <!-- Dimension 5: Latency/Speed Matrix + Context/Throughput Profile -->
+        <div class="split-1-1">
+          <section class="pane">
+            <div class="sec-head">
+              <h3 class="sec-title">延迟与速度分位</h3>
+              <span class="sec-hint">仅统计成功响应（含切换恢复）</span>
+            </div>
+            <table class="m-table" id="latencyTable"></table>
+          </section>
+
+          <section class="pane">
+            <div class="sec-head">
+              <h3 class="sec-title">Token 吞吐与上下文画像</h3>
+              <span class="sec-hint" id="tokenCoverage"></span>
+            </div>
+            <dl class="ctx-grid" id="ctxGrid"></dl>
+            <div class="cache-box" id="cacheBox"></div>
+          </section>
+        </div>
+
+        <!-- Dimension 6A: Multi-dimension Breakdown Ranking -->
+        <section class="section-block">
+          <div class="sec-head">
+            <h3 class="sec-title">多维排行与通道健康</h3>
+            <div class="seg-group" role="group" aria-label="分组维度" id="rankTabSeg">
+              <button type="button" class="seg-btn is-active" data-rtab="source">按模型源</button>
+              <button type="button" class="seg-btn" data-rtab="model">按请求模型</button>
+              <button type="button" class="seg-btn" data-rtab="caller">按调用方</button>
+              <button type="button" class="seg-btn" data-rtab="route">按聚合路由</button>
+            </div>
+          </div>
+          <div class="table-scroll">
+            <table class="rank-table" id="rankTable"></table>
+          </div>
+        </section>
+
+        <!-- Dimension 6B: Anomalies & Slow Requests -->
+        <section class="section-block">
+          <div class="sec-head">
+            <h3 class="sec-title">异常与慢请求快览</h3>
+            <div class="seg-group" role="group" aria-label="样本类别" id="sampleTabSeg">
+              <button type="button" class="seg-btn is-active" data-stab="failed">最近失败</button>
+              <button type="button" class="seg-btn" data-stab="slow">最慢请求</button>
+              <button type="button" class="seg-btn" data-stab="switched">最近切换</button>
+            </div>
+          </div>
+          <div class="table-scroll">
+            <table class="rank-table" id="sampleTable"></table>
+          </div>
+        </section>
+      </div>
+
+      <!-- Right Slide-over Detail Drawer -->
+      <aside class="drawer" id="detailDrawer" hidden aria-label="详情抽屉">
+        <div class="drawer-head">
+          <button type="button" class="tt-act" id="drawerClose" aria-label="关闭详情">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+          </button>
+          <h3 id="drawerTitle">详情</h3>
+        </div>
+        <div class="drawer-body" id="drawerBody"></div>
+      </aside>
+    </section>
+  </div>
+</div>
+
+<div class="toast" id="toast" hidden role="status"></div>
+
+<script>
+const SCENES = {
+  incident: {
+    stamp: '12/21 10:24 – 11:24 · UTC+8 · 每 30 秒自动刷新',
+    live: {
+      status: 'degraded',
+      inflight: 7,
+      cooldowns: [
+        { sourceId: 'openrouter-main', name: 'OpenRouter 主通道', code: 429, remainSec: 42, reason: '上游限流退避' }
+      ]
+    },
+    totals: {
+      requests: 1284, rpm: 21.4, successRate: 0.986, directRate: 0.942,
+      failed: 18, recovered: 56, uncertain: 4,
+      sameSourceSwitch: 14, crossSourceSwitch: 42,
+      ttftP50: 1420, ttftP95: 8240, ttftP99: 18900,
+      otpsP50: 48.6, otpsP95: 21.3, otpsP99: 12.8,
+      durP50: 6820, durP95: 34200, durP99: 68400,
+      inTokens: 23620000, outTokens: 1184000, cacheReadTokens: 16060000,
+      tokenSamples: 1262, successTotal: 1262
+    },
+    failures: [
+      { key: 'upstreamLimited', label: '上游限流 (429)', count: 9, tone: 'danger' },
+      { key: 'upstreamTimeout', label: '上游超时 (504)', count: 5, tone: 'danger' },
+      { key: 'cooldown', label: '冷却跳过拦截', count: 3, tone: 'warn' },
+      { key: 'connectFailed', label: '连接失败', count: 1, tone: 'danger' }
+    ],
+    bySource: [
+      { id: '22-qwen', name: '22-qwen（本机 vLLM）', health: 'ok', requests: 524, successRate: 1.0, switches: 0, ttftP50: 840, ttftP95: 4200, otps: 62.4, avgIn: 14200, quality: 0.992, probeModels: ['Qwen4-35B-A3B-FP8', 'Qwen3-Coder-32B'] },
+      { id: 'openrouter-main', name: 'OpenRouter 主通道', health: 'cooldown', cooldownSec: 42, requests: 412, successRate: 0.961, switches: 38, ttftP50: 1860, ttftP95: 11400, otps: 44.1, avgIn: 24800, quality: 0.975, probeModels: ['claude-sonnet-4', 'gpt-5-codex'] },
+      { id: 'anthropic-backup', name: 'Anthropic 备用源', health: 'ok', requests: 238, successRate: 0.992, switches: 18, ttftP50: 1510, ttftP95: 6900, otps: 51.2, avgIn: 19600, quality: 0.988, probeModels: ['claude-sonnet-4', 'claude-opus-4'] },
+      { id: 'minimax-cn', name: 'MiniMax 国内', health: 'ok', requests: 110, successRate: 1.0, switches: 0, ttftP50: 960, ttftP95: 2800, otps: 74.5, avgIn: 8400, quality: 0.964, probeModels: ['MiniMax-M2.5'] }
+    ],
+    byModel: [
+      { id: 'claude-sonnet-4', name: 'claude-sonnet-4', health: 'warn', requests: 582, successRate: 0.978, switches: 44, ttftP50: 1680, ttftP95: 9800, otps: 46.8, avgIn: 22400 },
+      { id: 'Qwen4-35B-A3B-FP8', name: 'Qwen4-35B-A3B-FP8', health: 'ok', requests: 418, successRate: 1.0, switches: 0, ttftP50: 820, ttftP95: 4100, otps: 63.1, avgIn: 15100 },
+      { id: 'gpt-5-codex', name: 'gpt-5-codex', health: 'ok', requests: 174, successRate: 0.971, switches: 12, ttftP50: 1940, ttftP95: 8400, otps: 41.2, avgIn: 18900 },
+      { id: 'MiniMax-M2.5', name: 'MiniMax-M2.5', health: 'ok', requests: 110, successRate: 1.0, switches: 0, ttftP50: 960, ttftP95: 2800, otps: 74.5, avgIn: 8400 }
+    ],
+    byCaller: [
+      { id: 'claude-code', name: 'Claude Code', health: 'warn', requests: 540, successRate: 0.981, switches: 34, ttftP50: 1720, ttftP95: 9400, otps: 47.2, avgIn: 26800 },
+      { id: 'roami-main', name: 'Roami Main（蜂群编排）', health: 'ok', requests: 396, successRate: 0.992, switches: 12, ttftP50: 980, ttftP95: 4600, otps: 59.8, avgIn: 14600 },
+      { id: 'codex-cli', name: 'Codex CLI', health: 'ok', requests: 218, successRate: 0.986, switches: 10, ttftP50: 1640, ttftP95: 7200, otps: 44.5, avgIn: 16200 },
+      { id: 'external', name: '外部客户端 Key', health: 'ok', requests: 130, successRate: 0.985, switches: 0, ttftP50: 1120, ttftP95: 3900, otps: 55.0, avgIn: 7800 }
+    ],
+    byRoute: [
+      { id: 'coding-pool', name: '日常编码聚合池', health: 'warn', requests: 756, successRate: 0.979, switches: 52, ttftP50: 1620, ttftP95: 9200, otps: 46.4, avgIn: 21400 },
+      { id: 'local-fast', name: '本机低延迟池', health: 'ok', requests: 418, successRate: 1.0, switches: 0, ttftP50: 820, ttftP95: 4100, otps: 63.1, avgIn: 15100 },
+      { id: 'direct', name: '原生直调（非聚合）', health: 'ok', requests: 110, successRate: 1.0, switches: 4, ttftP50: 960, ttftP95: 2800, otps: 74.5, avgIn: 8400 }
+    ],
+    samples: {
+      failed: [
+        { id: 'req-9f2a1c', at: '11:22:14', model: 'claude-sonnet-4', source: 'OpenRouter 主通道', caller: 'Claude Code', ttft: null, dur: 18420, inTok: 42100, reason: '上游限流 (429) · 备用源亦超时', attempts: [
+          { n: 1, source: 'OpenRouter 主通道', model: 'anthropic/claude-sonnet-4', status: 429, ok: false, dur: 620, err: 'RATE_LIMIT_EXCEEDED（触发 60s 冷却）' },
+          { n: 2, source: 'Anthropic 备用源', model: 'claude-sonnet-4-20250514', status: 504, ok: false, dur: 17800, err: 'UPSTREAM_GATEWAY_TIMEOUT' }
+        ]},
+        { id: 'req-8c10e4', at: '11:19:47', model: 'gpt-5-codex', source: 'OpenRouter 主通道', caller: 'Codex CLI', ttft: null, dur: 30120, inTok: 28400, reason: '上游超时 (504)', attempts: [
+          { n: 1, source: 'OpenRouter 主通道', model: 'openai/gpt-5-codex', status: 504, ok: false, dur: 30120, err: 'UPSTREAM_TIMEOUT' }
+        ]},
+        { id: 'req-7b4d21', at: '11:16:03', model: 'claude-sonnet-4', source: 'OpenRouter 主通道', caller: 'Claude Code', ttft: null, dur: 410, inTok: 19200, reason: '冷却跳过拦截 · 无可用备源', attempts: [
+          { n: 1, source: 'OpenRouter 主通道', model: 'anthropic/claude-sonnet-4', status: 0, ok: false, dur: 410, err: 'CHANNEL_IN_COOLDOWN' }
+        ]}
+      ],
+      slow: [
+        { id: 'req-a11f08', at: '11:21:05', model: 'claude-sonnet-4', source: 'Anthropic 备用源', caller: 'Claude Code', ttft: 18900, dur: 68400, inTok: 164200, reason: '大上下文 164K · 缓存未命中', attempts: [
+          { n: 1, source: 'OpenRouter 主通道', model: 'anthropic/claude-sonnet-4', status: 429, ok: false, dur: 540, err: 'HTTP 429 限流，自动切源' },
+          { n: 2, source: 'Anthropic 备用源', model: 'claude-sonnet-4-20250514', status: 200, ok: true, dur: 67860, ttft: 18360, otps: 24.6 }
+        ]},
+        { id: 'req-6d09c2', at: '11:14:32', model: 'gpt-5-codex', source: 'OpenRouter 主通道', caller: 'Codex CLI', ttft: 11400, dur: 42100, inTok: 89400, reason: '首字排队 + 深度推理', attempts: [
+          { n: 1, source: 'OpenRouter 主通道', model: 'openai/gpt-5-codex', status: 200, ok: true, dur: 42100, ttft: 11400, otps: 31.8 }
+        ]},
+        { id: 'req-5e82b9', at: '11:08:19', model: 'Qwen4-35B-A3B-FP8', source: '22-qwen（本机 vLLM）', caller: 'Roami Main', ttft: 4200, dur: 24800, inTok: 78500, reason: 'Prefill 耗时高', attempts: [
+          { n: 1, source: '22-qwen（本机 vLLM）', model: 'Qwen4-35B-A3B-FP8', status: 200, ok: true, dur: 24800, ttft: 4200, otps: 54.2 }
+        ]}
+      ],
+      switched: [
+        { id: 'req-a11f08', at: '11:21:05', model: 'claude-sonnet-4', source: 'Anthropic 备用源', caller: 'Claude Code', ttft: 18900, dur: 68400, inTok: 164200, reason: 'OpenRouter(429) -> Anthropic(200)', attempts: [
+          { n: 1, source: 'OpenRouter 主通道', model: 'anthropic/claude-sonnet-4', status: 429, ok: false, dur: 540, err: 'HTTP 429 限流，自动切源' },
+          { n: 2, source: 'Anthropic 备用源', model: 'claude-sonnet-4-20250514', status: 200, ok: true, dur: 67860, ttft: 18360, otps: 24.6 }
+        ]},
+        { id: 'req-3c71a0', at: '11:18:22', model: 'claude-sonnet-4', source: 'Anthropic 备用源', caller: 'Roami Main', ttft: 2140, dur: 9840, inTok: 18400, reason: 'OpenRouter(429) -> Anthropic(200)', attempts: [
+          { n: 1, source: 'OpenRouter 主通道', model: 'anthropic/claude-sonnet-4', status: 429, ok: false, dur: 380, err: 'HTTP 429 限流' },
+          { n: 2, source: 'Anthropic 备用源', model: 'claude-sonnet-4-20250514', status: 200, ok: true, dur: 9460, ttft: 1760, otps: 52.4 }
+        ]}
+      ]
+    },
+    buckets: Array.from({ length: 24 }, (_, i) => {
+      const spike = i >= 16 && i <= 21;
+      const ok = spike ? 32 + (i % 4) * 5 : 46 + (i % 5) * 4;
+      const rec = spike ? 6 + (i % 3) * 3 : (i % 4 === 0 ? 1 : 0);
+      const fail = spike ? (i === 19 || i === 20 ? 5 : 2) : 0;
+      const unc = i === 18 ? 2 : 0;
+      const ttft50 = spike ? 2100 + (i - 16) * 240 : 1120 + (i % 4) * 140;
+      const ttft95 = spike ? 9200 + (i === 19 ? 6400 : 1200) : 3800 + (i % 3) * 600;
+      const dur95 = spike ? 38000 + (i === 19 ? 22000 : 4000) : 18400 + (i % 4) * 2100;
+      const otps50 = spike ? 38 - (i % 3) * 3 : 52 + (i % 4) * 2;
+      const otps95 = spike ? 18 - (i % 2) * 3 : 28 + (i % 3) * 2;
+      const m = 24 + i * 2.5;
+      const hh = 10 + Math.floor(m / 60);
+      const mm = Math.floor(m % 60);
+      return { label: `${String(hh).padStart(2,'0')}:${String(mm).padStart(2,'0')}`, ok, rec, fail, unc, ttft50, ttft95, dur95, otps50, otps95 };
+    })
+  },
+
+  screenshot: {
+    stamp: '12/21 10:23 – 11:23 · UTC+8 · 复现截图中 16 次高上下文请求场景',
+    live: { status: 'ok', inflight: 1, cooldowns: [] },
+    totals: {
+      requests: 16, rpm: 1.6, successRate: 1.0, directRate: 1.0,
+      failed: 0, recovered: 0, uncertain: 0,
+      sameSourceSwitch: 0, crossSourceSwitch: 0,
+      ttftP50: 9135.4, ttftP95: 96436.3, ttftP99: 96436.3,
+      otpsP50: 27.4, otpsP95: 14.2, otpsP99: 11.8,
+      durP50: 9996, durP95: 127471, durP99: 127471,
+      inTokens: 4836779, outTokens: 16449, cacheReadTokens: 386900,
+      tokenSamples: 16, successTotal: 16
+    },
+    failures: [],
+    bySource: [
+      { id: '22-qwen', name: '22-qwen', health: 'warn', requests: 16, successRate: 1.0, switches: 0, ttftP50: 9135.4, ttftP95: 96436.3, otps: 27.4, avgIn: 302299, quality: 1.0, probeModels: ['Qwen4-35B-A3B-FP8'] }
+    ],
+    byModel: [
+      { id: 'Qwen4-35B-A3B-FP8', name: 'Qwen4-35B-A3B-FP8', health: 'warn', requests: 16, successRate: 1.0, switches: 0, ttftP50: 9135.4, ttftP95: 96436.3, otps: 27.4, avgIn: 302299 }
+    ],
+    byCaller: [
+      { id: 'roami-main', name: 'Roami Main', health: 'warn', requests: 16, successRate: 1.0, switches: 0, ttftP50: 9135.4, ttftP95: 96436.3, otps: 27.4, avgIn: 302299 }
+    ],
+    byRoute: [
+      { id: 'direct', name: 'Qwen4-35B-A3B-FP8（直调）', health: 'warn', requests: 16, successRate: 1.0, switches: 0, ttftP50: 9135.4, ttftP95: 96436.3, otps: 27.4, avgIn: 302299 }
+    ],
+    samples: {
+      failed: [],
+      slow: [
+        { id: 'req-qwen-01', at: '11:20:18', model: 'Qwen4-35B-A3B-FP8', source: '22-qwen', caller: 'Roami Main', ttft: 96436.3, dur: 127471, inTok: 412800, reason: '412K 超大上下文未命中缓存 · Prefill 阻塞', attempts: [
+          { n: 1, source: '22-qwen', model: 'Qwen4-35B-A3B-FP8', status: 200, ok: true, dur: 127471, ttft: 96436.3, otps: 14.2 }
+        ]},
+        { id: 'req-qwen-02', at: '11:17:42', model: 'Qwen4-35B-A3B-FP8', source: '22-qwen', caller: 'Roami Main', ttft: 38210, dur: 54120, inTok: 348100, reason: '348K 上下文 Prefill 耗时高', attempts: [
+          { n: 1, source: '22-qwen', model: 'Qwen4-35B-A3B-FP8', status: 200, ok: true, dur: 54120, ttft: 38210, otps: 22.8 }
+        ]},
+        { id: 'req-qwen-03', at: '11:14:09', model: 'Qwen4-35B-A3B-FP8', source: '22-qwen', caller: 'Roami Main', ttft: 9135.4, dur: 14210, inTok: 218000, reason: '218K 上下文', attempts: [
+          { n: 1, source: '22-qwen', model: 'Qwen4-35B-A3B-FP8', status: 200, ok: true, dur: 14210, ttft: 9135.4, otps: 29.1 }
+        ]}
+      ],
+      switched: []
+    },
+    buckets: Array.from({ length: 24 }, (_, i) => {
+      const active = i >= 20;
+      const counts = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 3, 5, 6, 2];
+      const ok = counts[i];
+      const ttft50 = active ? [8200, 9135, 18400, 7900][i - 20] : 0;
+      const ttft95 = active ? [12400, 38210, 96436, 14800][i - 20] : 0;
+      const dur95 = active ? [18200, 54120, 127471, 21400][i - 20] : 0;
+      const otps50 = active ? [31.2, 27.4, 21.8, 28.9][i - 20] : 0;
+      const otps95 = active ? [24.0, 19.2, 14.2, 23.1][i - 20] : 0;
+      const m = 23 + i * 2.5;
+      const hh = 10 + Math.floor(m / 60);
+      const mm = Math.floor(m % 60);
+      return { label: `${String(hh).padStart(2,'0')}:${String(mm).padStart(2,'0')}`, ok, rec: 0, fail: 0, unc: 0, ttft50, ttft95, dur95, otps50, otps95 };
+    })
+  },
+
+  healthy: {
+    stamp: '12/21 10:24 – 11:24 · UTC+8 · 所有通道健康',
+    live: { status: 'ok', inflight: 3, cooldowns: [] },
+    totals: {
+      requests: 864, rpm: 14.4, successRate: 1.0, directRate: 0.988,
+      failed: 0, recovered: 10, uncertain: 0,
+      sameSourceSwitch: 4, crossSourceSwitch: 6,
+      ttftP50: 780, ttftP95: 2450, ttftP99: 4120,
+      otpsP50: 64.2, otpsP95: 42.1, otpsP99: 35.4,
+      durP50: 4120, durP95: 14800, durP99: 22400,
+      inTokens: 9840000, outTokens: 742000, cacheReadTokens: 7675000,
+      tokenSamples: 864, successTotal: 864
+    },
+    failures: [],
+    bySource: [
+      { id: '22-qwen', name: '22-qwen（本机 vLLM）', health: 'ok', requests: 440, successRate: 1.0, switches: 0, ttftP50: 620, ttftP95: 1920, otps: 71.4, avgIn: 11200, quality: 0.996, probeModels: ['Qwen4-35B-A3B-FP8'] },
+      { id: 'anthropic-backup', name: 'Anthropic 直连', health: 'ok', requests: 294, successRate: 1.0, switches: 6, ttftP50: 980, ttftP95: 2840, otps: 56.2, avgIn: 12800, quality: 0.991, probeModels: ['claude-sonnet-4'] },
+      { id: 'minimax-cn', name: 'MiniMax 国内', health: 'ok', requests: 130, successRate: 1.0, switches: 4, ttftP50: 840, ttftP95: 2210, otps: 76.8, avgIn: 8900, quality: 0.984, probeModels: ['MiniMax-M2.5'] }
+    ],
+    byModel: [
+      { id: 'Qwen4-35B-A3B-FP8', name: 'Qwen4-35B-A3B-FP8', health: 'ok', requests: 440, successRate: 1.0, switches: 0, ttftP50: 620, ttftP95: 1920, otps: 71.4, avgIn: 11200 },
+      { id: 'claude-sonnet-4', name: 'claude-sonnet-4', health: 'ok', requests: 294, successRate: 1.0, switches: 6, ttftP50: 980, ttftP95: 2840, otps: 56.2, avgIn: 12800 },
+      { id: 'MiniMax-M2.5', name: 'MiniMax-M2.5', health: 'ok', requests: 130, successRate: 1.0, switches: 4, ttftP50: 840, ttftP95: 2210, otps: 76.8, avgIn: 8900 }
+    ],
+    byCaller: [
+      { id: 'claude-code', name: 'Claude Code', health: 'ok', requests: 382, successRate: 1.0, switches: 6, ttftP50: 890, ttftP95: 2680, otps: 61.4, avgIn: 13400 },
+      { id: 'roami-main', name: 'Roami Main', health: 'ok', requests: 312, successRate: 1.0, switches: 4, ttftP50: 680, ttftP95: 2100, otps: 68.2, avgIn: 10200 },
+      { id: 'external', name: '外部客户端 Key', health: 'ok', requests: 170, successRate: 1.0, switches: 0, ttftP50: 740, ttftP95: 2200, otps: 64.9, avgIn: 9100 }
+    ],
+    byRoute: [
+      { id: 'coding-pool', name: '日常编码聚合池', health: 'ok', requests: 424, successRate: 1.0, switches: 10, ttftP50: 920, ttftP95: 2740, otps: 62.1, avgIn: 11800 },
+      { id: 'local-fast', name: '本机低延迟池', health: 'ok', requests: 440, successRate: 1.0, switches: 0, ttftP50: 620, ttftP95: 1920, otps: 71.4, avgIn: 11200 }
+    ],
+    samples: {
+      failed: [],
+      slow: [
+        { id: 'req-ok-01', at: '11:12:04', model: 'claude-sonnet-4', source: 'Anthropic 直连', caller: 'Claude Code', ttft: 4120, dur: 22400, inTok: 48200, reason: '正常长输出（1,840 tok）', attempts: [
+          { n: 1, source: 'Anthropic 直连', model: 'claude-sonnet-4-20250514', status: 200, ok: true, dur: 22400, ttft: 4120, otps: 54.8 }
+        ]}
+      ],
+      switched: [
+        { id: 'req-sw-01', at: '10:49:11', model: 'claude-sonnet-4', source: 'Anthropic 直连', caller: 'Claude Code', ttft: 1420, dur: 7120, inTok: 14200, reason: '同源切模恢复', attempts: [
+          { n: 1, source: 'Anthropic 直连', model: 'claude-sonnet-4-fast', status: 529, ok: false, dur: 320, err: 'OVERLOADED' },
+          { n: 2, source: 'Anthropic 直连', model: 'claude-sonnet-4-20250514', status: 200, ok: true, dur: 6800, ttft: 1100, otps: 58.1 }
+        ]}
+      ]
+    },
+    buckets: Array.from({ length: 24 }, (_, i) => {
+      const ok = 30 + (i % 6) * 3;
+      const rec = i % 5 === 0 ? 2 : 0;
+      const m = 24 + i * 2.5;
+      const hh = 10 + Math.floor(m / 60);
+      const mm = Math.floor(m % 60);
+      return { label: `${String(hh).padStart(2,'0')}:${String(mm).padStart(2,'0')}`, ok, rec, fail: 0, unc: 0, ttft50: 720 + (i % 4) * 90, ttft95: 2100 + (i % 5) * 260, dur95: 13200 + (i % 4) * 1400, otps50: 62 + (i % 4) * 2, otps95: 40 + (i % 3) * 2 };
+    })
+  }
+};
+
+const state = {
+  scene: 'incident',
+  range: '1h',
+  trendMode: 'volume',
+  attrForceOutcome: false,
+  rankTab: 'source',
+  sampleTab: 'failed',
+  selectedBucket: null,
+  selectedReason: null,
+  filterModel: '',
+  filterSource: '',
+  filterCaller: '',
+  cooldownTick: 0
+};
+
+const fmtNum = n => new Intl.NumberFormat('zh-CN').format(Math.round(n));
+const fmtPct = v => (v * 100).toFixed(1).replace(/\.0$/, '') + '%';
+const fmtDur = ms => {
+  if (ms == null) return '—';
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  if (ms < 60000) return `${(ms / 1000).toFixed(1)}s`;
+  const mins = Math.floor(ms / 60000);
+  const secs = Math.round((ms % 60000) / 1000);
+  return `${mins}m ${secs}s`;
+};
+const fmtTok = n => {
+  if (n >= 1_000_000) return (n / 1_000_000).toFixed(2) + 'M';
+  if (n >= 1_000) return (n / 1_000).toFixed(1) + 'K';
+  return String(Math.round(n));
+};
+
+function showToast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.hidden = false;
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => { el.hidden = true; }, 2400);
+}
+
+function activeData() {
+  const base = SCENES[state.scene];
+  // Apply lightweight scale factor when bucket or filter is active so interactions feel genuinely live
+  let factor = 1;
+  if (state.selectedBucket !== null) factor *= 0.14;
+  if (state.filterModel) factor *= 0.45;
+  if (state.filterSource) factor *= 0.42;
+  if (state.filterCaller) factor *= 0.38;
+  if (state.selectedReason) factor *= 0.18;
+  return { base, factor };
+}
+
+function renderFilters() {
+  const { base } = activeData();
+  const fill = (id, allLabel, list, current) => {
+    const sel = document.getElementById(id);
+    sel.innerHTML = `<option value="">${allLabel}</option>` + list.map(x => `<option value="${x.id}"${x.id === current ? ' selected' : ''}>${x.name}</option>`).join('');
+  };
+  fill('fModel', '全部模型', base.byModel, state.filterModel);
+  fill('fSource', '全部模型源', base.bySource, state.filterSource);
+  fill('fCaller', '全部调用方', base.byCaller, state.filterCaller);
+
+  const chips = [];
+  if (state.selectedBucket !== null) {
+    const b = base.buckets[state.selectedBucket];
+    chips.push({ label: `时段 ${b.label}`, clear: () => { state.selectedBucket = null; render(); } });
+  }
+  if (state.filterModel) chips.push({ label: `模型: ${state.filterModel}`, clear: () => { state.filterModel = ''; render(); } });
+  if (state.filterSource) chips.push({ label: `模型源: ${state.filterSource}`, clear: () => { state.filterSource = ''; render(); } });
+  if (state.filterCaller) chips.push({ label: `调用方: ${state.filterCaller}`, clear: () => { state.filterCaller = ''; render(); } });
+  if (state.selectedReason) chips.push({ label: `原因: ${state.selectedReason}`, clear: () => { state.selectedReason = null; render(); } });
+
+  const wrap = document.getElementById('filterChips');
+  if (!chips.length) {
+    wrap.hidden = true;
+    wrap.innerHTML = '';
+    return;
+  }
+  wrap.hidden = false;
+  wrap.innerHTML = chips.map((c, idx) => `
+    <button type="button" class="chip" data-chip="${idx}">
+      <span>${c.label}</span>
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+    </button>
+  `).join('') + `<button type="button" class="chip-clear" id="clearAllChips">清除全部</button>`;
+  wrap.querySelectorAll('[data-chip]').forEach(btn => {
+    btn.onclick = () => chips[Number(btn.dataset.chip)].clear();
+  });
+  document.getElementById('clearAllChips').onclick = () => {
+    state.selectedBucket = null; state.filterModel = ''; state.filterSource = ''; state.filterCaller = ''; state.selectedReason = null;
+    render();
+  };
+}
+
+function renderLive() {
+  const { base } = activeData();
+  const el = document.getElementById('liveStrip');
+  const cdHtml = base.live.cooldowns.map(c => {
+    const rem = Math.max(5, c.remainSec - state.cooldownTick);
+    return `<button type="button" class="cooldown-pill" data-open-source="${c.sourceId}">
+      <span class="dot warn"></span>
+      <strong>${c.name}</strong>
+      <span>HTTP ${c.code} 冷却中 · 剩余 ${rem}s</span>
+    </button>`;
+  }).join('');
+  el.innerHTML = `
+    <span class="live-item"><span class="dot ${base.live.status === 'ok' ? '' : 'warn'}"></span>网关${base.live.status === 'ok' ? '运行正常' : '部分通道降级'}</span>
+    <span class="live-sep"></span>
+    <span class="live-item">当前在途 <strong>${base.live.inflight}</strong> 并发</span>
+    ${cdHtml ? '<span class="live-sep"></span>' + cdHtml : '<span class="live-sep"></span><span class="live-item">无冷却/熔断通道</span>'}
+  `;
+  el.querySelectorAll('[data-open-source]').forEach(btn => {
+    btn.onclick = () => openSourceDrawer(btn.dataset.openSource);
+  });
+}
+
+function renderKPIs() {
+  const { base, factor } = activeData();
+  const t = base.totals;
+  const reqs = Math.max(1, Math.round(t.requests * factor));
+  const rpm = (t.rpm * factor).toFixed(1);
+  const failed = Math.round(t.failed * factor);
+  const recovered = Math.round(t.recovered * factor);
+  const avgIn = Math.round(t.inTokens / Math.max(1, t.tokenSamples));
+  const cacheRate = t.inTokens > 0 ? t.cacheReadTokens / t.inTokens : 0;
+
+  const ttftTone = t.ttftP95 > 10000 ? 'is-danger' : t.ttftP95 > 4000 ? 'is-warn' : '';
+  const srTone = t.successRate < 0.99 ? 'is-warn' : 'is-ok';
+
+  document.getElementById('kpiGrid').innerHTML = `
+    <div class="kpi">
+      <dt class="kpi-label">请求量</dt>
+      <dd class="kpi-val">${fmtNum(reqs)}</dd>
+      <dd class="kpi-sub">${rpm} 次/分钟</dd>
+    </div>
+    <div class="kpi">
+      <dt class="kpi-label">最终成功率</dt>
+      <dd class="kpi-val ${srTone}">${fmtPct(t.successRate)}</dd>
+      <dd class="kpi-sub">一次直通 ${fmtPct(t.directRate)}</dd>
+    </div>
+    <div class="kpi">
+      <dt class="kpi-label">失败 / 切源恢复</dt>
+      <dd class="kpi-val ${failed ? 'is-danger' : ''}">${fmtNum(failed)} <span style="font-size:var(--fs-lg);color:var(--text-dim);font-weight:400">/</span> <span style="color:${recovered ? 'var(--ok)' : 'var(--text-dim)'}">${fmtNum(recovered)}</span></dd>
+      <dd class="kpi-sub">${recovered ? `跨源 ${t.crossSourceSwitch} · 同源 ${t.sameSourceSwitch}` : '无切换兜底'}</dd>
+    </div>
+    <div class="kpi">
+      <dt class="kpi-label">首字延迟 TTFT</dt>
+      <dd class="kpi-val ${ttftTone}">${fmtDur(t.ttftP50)}</dd>
+      <dd class="kpi-sub">P95 <span class="${t.ttftP95 > 10000 ? 'em-danger' : t.ttftP95 > 4000 ? 'em-warn' : ''}">${fmtDur(t.ttftP95)}</span></dd>
+    </div>
+    <div class="kpi">
+      <dt class="kpi-label">生成速度 OTPS</dt>
+      <dd class="kpi-val">${t.otpsP50.toFixed(1)} <span style="font-size:var(--fs-meta);font-weight:400;color:var(--text-dim)">tok/s</span></dd>
+      <dd class="kpi-sub">P95 ${t.otpsP95.toFixed(1)} tok/s</dd>
+    </div>
+    <div class="kpi">
+      <dt class="kpi-label">平均上下文 / 缓存</dt>
+      <dd class="kpi-val ${avgIn > 100000 ? 'is-warn' : ''}">${fmtTok(avgIn)}</dd>
+      <dd class="kpi-sub">Cache 命中 <span class="${cacheRate < 0.2 ? 'em-warn' : 'em-ok'}">${fmtPct(cacheRate)}</span></dd>
+    </div>
+  `;
+}
+
+function renderTrend() {
+  const { base } = activeData();
+  const buckets = base.buckets;
+  const titleEl = document.getElementById('trendTitle');
+  const hintEl = document.getElementById('trendHint');
+  const legendEl = document.getElementById('trendLegend');
+  const chartEl = document.getElementById('trendChart');
+  const tipEl = document.getElementById('chartTooltip');
+  tipEl.hidden = true;
+
+  const grainText = { '15m': '每 1 分钟', '1h': '每 2.5 分钟', '6h': '每 15 分钟', '24h': '每 1 小时' }[state.range];
+
+  if (state.trendMode === 'volume') {
+    titleEl.textContent = '请求结果趋势';
+    hintEl.textContent = `${grainText} · 点击柱体联动筛选`;
+    legendEl.innerHTML = `
+      <span class="legend-item"><i class="swatch s-ok"></i>直接成功</span>
+      <span class="legend-item"><i class="swatch s-rec"></i>切换后恢复</span>
+      <span class="legend-item"><i class="swatch s-fail"></i>最终失败</span>
+      <span class="legend-item"><i class="swatch s-unc"></i>取消或未知</span>
+    `;
+    const peak = Math.max(1, ...buckets.map(b => b.ok + b.rec + b.fail + b.unc));
+    const colsHtml = buckets.map((b, i) => {
+      const total = b.ok + b.rec + b.fail + b.unc;
+      const sel = state.selectedBucket === i ? ' is-selected' : '';
+      return `<button type="button" class="bar-col${sel}" data-bidx="${i}" aria-pressed="${state.selectedBucket === i}" aria-label="${b.label} 共 ${total} 次">
+        <span class="bar-stack">
+          ${b.ok ? `<i class="bar-seg s-ok" style="height:${(b.ok / peak * 100).toFixed(1)}%"></i>` : ''}
+          ${b.rec ? `<i class="bar-seg s-rec" style="height:${(b.rec / peak * 100).toFixed(1)}%"></i>` : ''}
+          ${b.fail ? `<i class="bar-seg s-fail" style="height:${(b.fail / peak * 100).toFixed(1)}%"></i>` : ''}
+          ${b.unc ? `<i class="bar-seg s-unc" style="height:${(b.unc / peak * 100).toFixed(1)}%"></i>` : ''}
+        </span>
+      </button>`;
+    }).join('');
+    chartEl.innerHTML = `
+      <div class="bar-plot">
+        <div class="y-axis"><span>${fmtNum(peak)}</span><span>${fmtNum(peak / 2)}</span><span>0</span></div>
+        <div class="bars-grid" style="grid-template-columns:repeat(${buckets.length},minmax(0,1fr))">${colsHtml}</div>
+      </div>
+      <div class="x-labels">
+        <span>${buckets[0].label}</span>
+        <span>${buckets[Math.floor(buckets.length * 0.25)].label}</span>
+        <span>${buckets[Math.floor(buckets.length * 0.5)].label}</span>
+        <span>${buckets[Math.floor(buckets.length * 0.75)].label}</span>
+        <span>${buckets[buckets.length - 1].label}</span>
+      </div>
+    `;
+    chartEl.querySelectorAll('[data-bidx]').forEach(btn => {
+      const i = Number(btn.dataset.bidx);
+      const b = buckets[i];
+      btn.onclick = () => { state.selectedBucket = state.selectedBucket === i ? null : i; render(); };
+      btn.onmouseenter = () => {
+        tipEl.textContent = `${b.label} · 共 ${b.ok + b.rec + b.fail + b.unc}（成功 ${b.ok} / 恢复 ${b.rec} / 失败 ${b.fail}）`;
+        tipEl.hidden = false;
+      };
+      btn.onmouseleave = () => { tipEl.hidden = true; };
+    });
+    return;
+  }
+
+  // SVG Line Charts for Latency & Speed
+  const isLat = state.trendMode === 'latency';
+  titleEl.textContent = isLat ? '延迟分位趋势' : '生成速度趋势';
+  hintEl.textContent = isLat ? `${grainText} · 识别毛刺时段` : `${grainText} · 单请求流式输出速率`;
+  legendEl.innerHTML = isLat
+    ? `<span class="legend-item"><i class="swatch s-p50"></i>首字 P50</span>
+       <span class="legend-item"><i class="swatch s-p95"></i>首字 P95</span>
+       <span class="legend-item"><i class="swatch s-tot"></i>整体耗时 P95</span>`
+    : `<span class="legend-item"><i class="swatch s-p50"></i>OTPS P50 (tok/s)</span>
+       <span class="legend-item"><i class="swatch s-p95"></i>OTPS P95 (tok/s)</span>`;
+
+  const W = 640, H = 148, padL = 46, padR = 8, padT = 10, padB = 22;
+  const maxVal = Math.max(1, ...buckets.map(b => isLat ? Math.max(b.dur95, b.ttft95) : b.otps50));
+  const xOf = i => padL + (i / (buckets.length - 1)) * (W - padL - padR);
+  const yOf = v => padT + (1 - v / maxVal) * (H - padT - padB);
+  const pathOf = fn => buckets.map((b, i) => `${i === 0 ? 'M' : 'L'}${xOf(i).toFixed(1)},${yOf(fn(b)).toFixed(1)}`).join(' ');
+
+  const lines = isLat
+    ? `<path d="${pathOf(b => b.dur95)}" fill="none" stroke="var(--danger)" stroke-width="1.6" stroke-dasharray="4 3"/>
+       <path d="${pathOf(b => b.ttft95)}" fill="none" stroke="var(--warn)" stroke-width="2"/>
+       <path d="${pathOf(b => b.ttft50)}" fill="none" stroke="var(--accent)" stroke-width="2"/>`
+    : `<path d="${pathOf(b => b.otps50)}" fill="none" stroke="var(--accent)" stroke-width="2"/>
+       <path d="${pathOf(b => b.otps95)}" fill="none" stroke="var(--warn)" stroke-width="1.8"/>`;
+
+  const yFmt = v => isLat ? fmtDur(v) : `${Math.round(v)}`;
+  chartEl.innerHTML = `
+    <svg class="line-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+      <line class="line-grid" x1="${padL}" y1="${padT}" x2="${W - padR}" y2="${padT}"/>
+      <line class="line-grid" x1="${padL}" y1="${(padT + H - padB) / 2}" x2="${W - padR}" y2="${(padT + H - padB) / 2}"/>
+      <line class="line-grid" x1="${padL}" y1="${H - padB}" x2="${W - padR}" y2="${H - padB}"/>
+      <text class="line-label" x="${padL - 6}" y="${padT + 4}" text-anchor="end">${yFmt(maxVal)}</text>
+      <text class="line-label" x="${padL - 6}" y="${(padT + H - padB) / 2 + 4}" text-anchor="end">${yFmt(maxVal / 2)}</text>
+      <text class="line-label" x="${padL - 6}" y="${H - padB + 4}" text-anchor="end">0</text>
+      ${lines}
+      <text class="line-label" x="${padL}" y="${H - 4}">${buckets[0].label}</text>
+      <text class="line-label" x="${(padL + W - padR) / 2}" y="${H - 4}" text-anchor="middle">${buckets[Math.floor(buckets.length / 2)].label}</text>
+      <text class="line-label" x="${W - padR}" y="${H - 4}" text-anchor="end">${buckets[buckets.length - 1].label}</text>
+    </svg>
+  `;
+}
+
+function renderAttribution() {
+  const { base } = activeData();
+  const hasFailures = base.failures.length > 0;
+  const showFailures = hasFailures && !state.attrForceOutcome;
+  const titleEl = document.getElementById('attrTitle');
+  const toggleBtn = document.getElementById('attrModeToggle');
+  const listEl = document.getElementById('attrList');
+
+  toggleBtn.hidden = !hasFailures;
+  toggleBtn.textContent = showFailures ? '看路由构成' : '看失败原因';
+
+  let rows;
+  if (showFailures) {
+    titleEl.textContent = '失败与拦截原因';
+    rows = base.failures.map(f => ({ key: f.label, label: f.label, count: f.count, tone: f.tone }));
+  } else {
+    titleEl.textContent = '结果与路由构成';
+    const t = base.totals;
+    const directOk = t.requests - t.failed - t.recovered - t.uncertain;
+    rows = [
+      { key: '一次直通成功', label: '一次直通成功', count: directOk, tone: 'accent' },
+      { key: '跨源切换恢复', label: '跨源切换恢复', count: t.crossSourceSwitch, tone: 'ok' },
+      { key: '同源切模恢复', label: '同源切模恢复', count: t.sameSourceSwitch, tone: 'ok' },
+      { key: '最终失败', label: '最终失败', count: t.failed, tone: 'danger' }
+    ].filter(r => r.count > 0);
+  }
+  const total = Math.max(1, rows.reduce((s, r) => s + r.count, 0));
+  listEl.innerHTML = rows.map(r => {
+    const pct = r.count / total;
+    const sel = state.selectedReason === r.key ? ' is-selected' : '';
+    return `<li>
+      <button type="button" class="attr-btn${sel}" data-rkey="${r.key}">
+        <span class="attr-name">${r.label}</span>
+        <span class="attr-num">${fmtNum(r.count)} · ${fmtPct(pct)}</span>
+        <span class="attr-track"><i class="attr-fill ${r.tone}" style="width:${(pct * 100).toFixed(1)}%"></i></span>
+      </button>
+    </li>`;
+  }).join('');
+  listEl.querySelectorAll('[data-rkey]').forEach(btn => {
+    btn.onclick = () => {
+      const k = btn.dataset.rkey;
+      state.selectedReason = state.selectedReason === k ? null : k;
+      render();
+    };
+  });
+}
+
+function renderPerfAndContext() {
+  const { base } = activeData();
+  const t = base.totals;
+  const durSec = { '15m': 900, '1h': 3600, '6h': 21600, '24h': 86400 }[state.range];
+  const inRate = t.inTokens / durSec;
+  const outRate = t.outTokens / durSec;
+  const avgIn = t.inTokens / Math.max(1, t.tokenSamples);
+  const avgOut = t.outTokens / Math.max(1, t.tokenSamples);
+  const cacheRate = t.inTokens > 0 ? t.cacheReadTokens / t.inTokens : 0;
+
+  document.getElementById('latencyTable').innerHTML = `
+    <thead>
+      <tr><th>指标</th><th>P50</th><th>P95</th><th>P99</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <th>首字延迟 TTFT<span class="m-sub">${fmtNum(t.successTotal)} 样本</span></th>
+        <td class="${t.ttftP50 > 5000 ? 'val-warn' : ''}">${fmtDur(t.ttftP50)}</td>
+        <td class="${t.ttftP95 > 10000 ? 'val-danger' : t.ttftP95 > 4000 ? 'val-warn' : ''}">${fmtDur(t.ttftP95)}</td>
+        <td class="${t.ttftP99 > 15000 ? 'val-danger' : ''}">${fmtDur(t.ttftP99)}</td>
+      </tr>
+      <tr>
+        <th>生成速度 OTPS<span class="m-sub">流式单请求输出</span></th>
+        <td class="val-ok">${t.otpsP50.toFixed(1)} tok/s</td>
+        <td class="${t.otpsP95 < 20 ? 'val-warn' : ''}">${t.otpsP95.toFixed(1)} tok/s</td>
+        <td>${t.otpsP99.toFixed(1)} tok/s</td>
+      </tr>
+      <tr>
+        <th>整体耗时 Total<span class="m-sub">含重试与切源</span></th>
+        <td>${fmtDur(t.durP50)}</td>
+        <td class="${t.durP95 > 60000 ? 'val-danger' : ''}">${fmtDur(t.durP95)}</td>
+        <td class="${t.durP99 > 60000 ? 'val-danger' : ''}">${fmtDur(t.durP99)}</td>
+      </tr>
+    </tbody>
+  `;
+
+  document.getElementById('tokenCoverage').textContent = `${fmtNum(t.tokenSamples)} / ${fmtNum(t.successTotal)} 成功请求有 Token 记录`;
+  document.getElementById('ctxGrid').innerHTML = `
+    <div class="ctx-stat">
+      <dt>平均单请求输入</dt>
+      <dd class="${avgIn > 100000 ? 'val-warn' : ''}">${fmtTok(avgIn)} <span style="font-size:var(--fs-meta);font-weight:400;color:var(--text-dim)">Token</span></dd>
+      <small>窗口总量 ${fmtTok(t.inTokens)} · 速率 ${fmtNum(inRate)}/s</small>
+    </div>
+    <div class="ctx-stat">
+      <dt>平均单请求输出</dt>
+      <dd>${fmtTok(avgOut)} <span style="font-size:var(--fs-meta);font-weight:400;color:var(--text-dim)">Token</span></dd>
+      <small>窗口总量 ${fmtTok(t.outTokens)} · 速率 ${outRate.toFixed(1)}/s</small>
+    </div>
+  `;
+  const cacheHint = cacheRate < 0.2
+    ? '缓存命中率偏低：超大上下文反复重算 Prefill 是首字延迟飙升的主因。'
+    : 'Prompt Cache 命中良好，有效降低重复前缀 Prefill 耗时。';
+  document.getElementById('cacheBox').innerHTML = `
+    <div class="cache-head">
+      <span style="color:var(--text-dim)">Prompt Cache 命中率</span>
+      <strong class="${cacheRate < 0.2 ? 'val-warn' : 'val-ok'}">${fmtPct(cacheRate)}（${fmtTok(t.cacheReadTokens)} 命中）</strong>
+    </div>
+    <div class="cache-track"><div class="cache-fill" style="width:${(cacheRate * 100).toFixed(1)}%;background:${cacheRate < 0.2 ? 'var(--warn)' : 'var(--ok)'}"></div></div>
+    <p class="cache-note">${cacheHint}</p>
+  `;
+}
+
+function renderRanking() {
+  const { base } = activeData();
+  const map = { source: base.bySource, model: base.byModel, caller: base.byCaller, route: base.byRoute };
+  const labelMap = { source: '模型源', model: '请求模型', caller: '调用方', route: '聚合路由' };
+  const rows = map[state.rankTab];
+  const totalReqs = Math.max(1, rows.reduce((s, r) => s + r.requests, 0));
+
+  document.getElementById('rankTable').innerHTML = `
+    <thead>
+      <tr>
+        <th>${labelMap[state.rankTab]}</th>
+        <th>请求占比</th>
+        <th>成功率</th>
+        <th>切换/重试</th>
+        <th>TTFT P50 / P95</th>
+        <th>OTPS</th>
+        <th>平均输入</th>
+        <th>操作</th>
+      </tr>
+    </thead>
+    <tbody>
+      ${rows.map(r => {
+        const share = r.requests / totalReqs;
+        const dotCls = r.health === 'ok' ? '' : r.health === 'cooldown' || r.health === 'warn' ? 'warn' : 'danger';
+        const cdBadge = r.health === 'cooldown' ? `<span class="badge-inline warn">冷却 ${Math.max(5, r.cooldownSec - state.cooldownTick)}s</span>` : '';
+        return `<tr class="rank-row" data-rrow="${r.id}">
+          <td><span class="entity-cell"><span class="dot ${dotCls}"></span><span>${r.name}</span>${cdBadge}</span></td>
+          <td><span class="share-cell"><span>${fmtNum(r.requests)}</span><span class="mini-bar"><i style="width:${(share * 100).toFixed(0)}%"></i></span></span></td>
+          <td class="${r.successRate < 0.99 ? 'val-warn' : 'val-ok'}">${fmtPct(r.successRate)}</td>
+          <td>${r.switches ? `<span class="val-warn">${fmtNum(r.switches)}</span>` : '0'}</td>
+          <td>${fmtDur(r.ttftP50)} <span style="color:var(--text-dim)">/</span> <span class="${r.ttftP95 > 10000 ? 'val-danger' : r.ttftP95 > 4000 ? 'val-warn' : ''}">${fmtDur(r.ttftP95)}</span></td>
+          <td>${r.otps.toFixed(1)} tok/s</td>
+          <td class="${r.avgIn > 100000 ? 'val-warn' : ''}">${fmtTok(r.avgIn)}</td>
+          <td>
+            <button type="button" class="tt-act" data-rfilter="${r.id}">筛选</button>
+            ${state.rankTab === 'source' ? `<button type="button" class="tt-act" data-rdetail="${r.id}">健康与抽检</button>` : ''}
+          </td>
+        </tr>`;
+      }).join('')}
+    </tbody>
+  `;
+
+  document.querySelectorAll('[data-rfilter]').forEach(btn => {
+    btn.onclick = e => {
+      e.stopPropagation();
+      const id = btn.dataset.rfilter;
+      if (state.rankTab === 'source') state.filterSource = state.filterSource === id ? '' : id;
+      else if (state.rankTab === 'model') state.filterModel = state.filterModel === id ? '' : id;
+      else if (state.rankTab === 'caller') state.filterCaller = state.filterCaller === id ? '' : id;
+      else showToast(`已按路由「${id}」下钻`);
+      render();
+    };
+  });
+  document.querySelectorAll('[data-rdetail]').forEach(btn => {
+    btn.onclick = e => { e.stopPropagation(); openSourceDrawer(btn.dataset.rdetail); };
+  });
+  document.querySelectorAll('[data-rrow]').forEach(tr => {
+    tr.onclick = () => {
+      if (state.rankTab === 'source') openSourceDrawer(tr.dataset.rrow);
+      else {
+        const id = tr.dataset.rrow;
+        if (state.rankTab === 'model') state.filterModel = state.filterModel === id ? '' : id;
+        else if (state.rankTab === 'caller') state.filterCaller = state.filterCaller === id ? '' : id;
+        render();
+      }
+    };
+  });
+}
+
+function renderSamples() {
+  const { base } = activeData();
+  const list = base.samples[state.sampleTab] || [];
+  const el = document.getElementById('sampleTable');
+  if (!list.length) {
+    el.innerHTML = `<tbody><tr><td style="text-align:left;color:var(--text-dim);padding:var(--sp-3) 0">当前时间范围内无此类样本。</td></tr></tbody>`;
+    return;
+  }
+  el.innerHTML = `
+    <thead>
+      <tr><th>时间</th><th>模型 / 模型源</th><th>调用方</th><th>首字 / 总耗时</th><th>输入 Token</th><th>摘要</th></tr>
+    </thead>
+    <tbody>
+      ${list.map((s, idx) => `<tr class="rank-row" data-sidx="${idx}">
+        <td>${s.at}</td>
+        <td><strong>${s.model}</strong><span class="m-sub">${s.source}</span></td>
+        <td>${s.caller}</td>
+        <td><span class="${s.ttft && s.ttft > 10000 ? 'val-danger' : ''}">${fmtDur(s.ttft)}</span> <span style="color:var(--text-dim)">/</span> ${fmtDur(s.dur)}</td>
+        <td class="${s.inTok > 100000 ? 'val-warn' : ''}">${fmtTok(s.inTok)}</td>
+        <td style="text-align:right;color:${state.sampleTab === 'failed' ? 'var(--danger)' : 'var(--text-dim)'}">${s.reason}</td>
+      </tr>`).join('')}
+    </tbody>
+  `;
+  el.querySelectorAll('[data-sidx]').forEach(tr => {
+    tr.onclick = () => openSampleDrawer(list[Number(tr.dataset.sidx)]);
+  });
+}
+
+function openSourceDrawer(sourceId) {
+  const { base } = activeData();
+  const s = base.bySource.find(x => x.id === sourceId);
+  if (!s) return;
+  document.getElementById('drawerTitle').textContent = `模型源 · ${s.name}`;
+  document.getElementById('drawerBody').innerHTML = `
+    <div class="drawer-kpis">
+      <div class="kpi"><dt class="kpi-label">上游成功率</dt><dd class="kpi-val ${s.successRate < 0.99 ? 'is-warn' : 'is-ok'}">${fmtPct(s.successRate)}</dd></div>
+      <div class="kpi"><dt class="kpi-label">质量抽检通过率</dt><dd class="kpi-val is-ok">${fmtPct(s.quality)}</dd></div>
+      <div class="kpi"><dt class="kpi-label">TTFT P95</dt><dd class="kpi-val ${s.ttftP95 > 10000 ? 'is-danger' : ''}">${fmtDur(s.ttftP95)}</dd></div>
+      <div class="kpi"><dt class="kpi-label">生成速度 P50</dt><dd class="kpi-val">${s.otps.toFixed(1)} <span style="font-size:var(--fs-meta);font-weight:400;color:var(--text-dim)">tok/s</span></dd></div>
+    </div>
+    <div class="drawer-sec">
+      <h4>实时容灾态</h4>
+      <p style="margin:0;font-size:var(--fs-sm);color:${s.health === 'cooldown' ? 'var(--warn)' : 'var(--text-dim)'}">
+        ${s.health === 'cooldown' ? `当前处于 HTTP 429 限流退避冷却（剩余 ${Math.max(5, s.cooldownSec - state.cooldownTick)}s），期间聚合路由自动跳过该通道。` : '通道正常在线，未被限流或冷却。'}
+      </p>
+    </div>
+    <div class="probe-box">
+      <h4 style="margin:0;font-size:var(--fs-sm)">主动质量抽检（融合原模型源对比）</h4>
+      <p style="margin:0;font-size:var(--fs-meta);color:var(--text-dim)">向该模型源发送一次轻量探测请求，验证连通性、首字延迟与结构化输出能力。</p>
+      <label class="field" style="justify-content:space-between"><span>探测模型</span><select class="tt-select" id="probeModel">${s.probeModels.map(m => `<option>${m}</option>`).join('')}</select></label>
+      <label class="field" style="justify-content:space-between"><span>校验规则</span><select class="tt-select" id="probeRule"><option value="answer">基础应答</option><option value="json">JSON 严格格式</option><option value="tool">工具调用协议</option></select></label>
+      <button type="button" class="tt-btn primary" id="runProbeBtn">立即抽检</button>
+      <div class="probe-res" id="probeRes" hidden></div>
+    </div>
+  `;
+  document.getElementById('runProbeBtn').onclick = () => {
+    const btn = document.getElementById('runProbeBtn');
+    const res = document.getElementById('probeRes');
+    btn.disabled = true; btn.textContent = '抽检中...';
+    setTimeout(() => {
+      btn.disabled = false; btn.textContent = '立即抽检';
+      const m = document.getElementById('probeModel').value;
+      res.textContent = `抽检通过 · ${m} · 首字 680ms · 生成 61.4 tok/s`;
+      res.hidden = false;
+    }, 500);
+  };
+  document.getElementById('detailDrawer').hidden = false;
+}
+
+function openSampleDrawer(sample) {
+  document.getElementById('drawerTitle').textContent = `请求链路 · ${sample.id}`;
+  document.getElementById('drawerBody').innerHTML = `
+    <div class="drawer-kpis">
+      <div class="kpi"><dt class="kpi-label">首字延迟</dt><dd class="kpi-val ${sample.ttft && sample.ttft > 10000 ? 'is-danger' : ''}">${fmtDur(sample.ttft)}</dd></div>
+      <div class="kpi"><dt class="kpi-label">整体耗时</dt><dd class="kpi-val">${fmtDur(sample.dur)}</dd></div>
+      <div class="kpi"><dt class="kpi-label">输入上下文</dt><dd class="kpi-val ${sample.inTok > 100000 ? 'is-warn' : ''}">${fmtTok(sample.inTok)}</dd></div>
+      <div class="kpi"><dt class="kpi-label">调用方</dt><dd class="kpi-val" style="font-size:var(--fs-body)">${sample.caller}</dd></div>
+    </div>
+    <div class="drawer-sec">
+      <h4>上游尝试路径（Attempts）</h4>
+      <ol class="timeline">
+        ${sample.attempts.map(a => `<li class="tl-item">
+          <span class="tl-step ${a.ok ? 'ok' : 'danger'}">${a.n}</span>
+          <div>
+            <strong>${a.source}</strong>
+            <div class="tl-meta">${a.model}</div>
+            <div class="tl-meta" style="color:${a.ok ? 'var(--ok)' : 'var(--danger)'}">${a.ok ? `HTTP ${a.status} · TTFT ${fmtDur(a.ttft)} · ${a.otps} tok/s` : (a.err || `HTTP ${a.status}`)}</div>
+          </div>
+          <span class="tl-meta">${fmtDur(a.dur)}</span>
+        </li>`).join('')}
+      </ol>
+    </div>
+    <button type="button" class="tt-btn" id="jumpAuditSample">在审计中打开完整记录</button>
+  `;
+  document.getElementById('jumpAuditSample').onclick = () => showToast(`已携带 requestId=${sample.id} 跳转至审计页`);
+  document.getElementById('detailDrawer').hidden = false;
+}
+
+function render() {
+  const { base } = activeData();
+  document.getElementById('rangeStamp').textContent = base.stamp;
+  renderFilters();
+  renderLive();
+  renderKPIs();
+  renderTrend();
+  renderAttribution();
+  renderPerfAndContext();
+  renderRanking();
+  renderSamples();
+}
+
+// Wire controls
+document.querySelectorAll('[data-scene]').forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll('[data-scene]').forEach(b => b.classList.remove('is-active'));
+    btn.classList.add('is-active');
+    state.scene = btn.dataset.scene;
+    state.selectedBucket = null; state.selectedReason = null;
+    state.filterModel = ''; state.filterSource = ''; state.filterCaller = '';
+    state.attrForceOutcome = false;
+    state.sampleTab = SCENES[state.scene].samples.failed.length ? 'failed' : 'slow';
+    document.querySelectorAll('#sampleTabSeg .seg-btn').forEach(b => b.classList.toggle('is-active', b.dataset.stab === state.sampleTab));
+    document.getElementById('detailDrawer').hidden = true;
+    render();
+  };
+});
+
+document.querySelectorAll('[data-vp]').forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll('[data-vp]').forEach(b => b.classList.remove('is-active'));
+    btn.classList.add('is-active');
+    const isPhone = btn.dataset.vp === 'phone';
+    document.getElementById('appRoot').classList.toggle('is-phone', isPhone);
+    document.documentElement.dataset.pointer = isPhone ? 'coarse' : 'fine';
+  };
+});
+
+document.getElementById('themeToggle').onclick = () => {
+  const html = document.documentElement;
+  const next = html.dataset.theme === 'dark' ? 'light' : 'dark';
+  html.dataset.theme = next;
+  document.getElementById('themeToggle').textContent = next === 'dark' ? '切换浅色' : '切换深色';
+};
+
+document.querySelectorAll('#rangeSeg .seg-btn').forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll('#rangeSeg .seg-btn').forEach(b => b.classList.remove('is-active'));
+    btn.classList.add('is-active');
+    state.range = btn.dataset.range;
+    state.selectedBucket = null;
+    render();
+  };
+});
+
+document.getElementById('filterToggleBtn').onclick = () => {
+  const d = document.getElementById('filterDrawer');
+  d.hidden = !d.hidden;
+  document.getElementById('filterToggleBtn').setAttribute('aria-expanded', String(!d.hidden));
+};
+
+document.getElementById('fModel').onchange = e => { state.filterModel = e.target.value; render(); };
+document.getElementById('fSource').onchange = e => { state.filterSource = e.target.value; render(); };
+document.getElementById('fCaller').onchange = e => { state.filterCaller = e.target.value; render(); };
+
+document.querySelectorAll('#trendModeSeg .seg-btn').forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll('#trendModeSeg .seg-btn').forEach(b => b.classList.remove('is-active'));
+    btn.classList.add('is-active');
+    state.trendMode = btn.dataset.tmode;
+    renderTrend();
+  };
+});
+
+document.getElementById('attrModeToggle').onclick = () => {
+  state.attrForceOutcome = !state.attrForceOutcome;
+  state.selectedReason = null;
+  render();
+};
+
+document.querySelectorAll('#rankTabSeg .seg-btn').forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll('#rankTabSeg .seg-btn').forEach(b => b.classList.remove('is-active'));
+    btn.classList.add('is-active');
+    state.rankTab = btn.dataset.rtab;
+    renderRanking();
+  };
+});
+
+document.querySelectorAll('#sampleTabSeg .seg-btn').forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll('#sampleTabSeg .seg-btn').forEach(b => b.classList.remove('is-active'));
+    btn.classList.add('is-active');
+    state.sampleTab = btn.dataset.stab;
+    renderSamples();
+  };
+});
+
+document.getElementById('drawerClose').onclick = () => {
+  document.getElementById('detailDrawer').hidden = true;
+};
+
+document.getElementById('openAuditBtn').onclick = () => {
+  const parts = [`range=${state.range}`];
+  if (state.filterModel) parts.push(`model=${state.filterModel}`);
+  if (state.filterSource) parts.push(`source=${state.filterSource}`);
+  if (state.filterCaller) parts.push(`caller=${state.filterCaller}`);
+  if (state.selectedReason) parts.push(`reason=${state.selectedReason}`);
+  showToast(`已携带筛选条件（${parts.join(' · ')}）跳转至审计页`);
+};
+
+// Gentle cooldown countdown ticker
+setInterval(() => {
+  state.cooldownTick = (state.cooldownTick + 1) % 37;
+  if (SCENES[state.scene].live.cooldowns.length) {
+    renderLive();
+    if (state.rankTab === 'source') renderRanking();
+  }
+}, 1000);
+
+render();
+</script>
+</body>
+</html>

@@ -14,6 +14,7 @@ import (
 )
 
 type routeChannel struct {
+	SourceID, Model   string
 	RestUntil         time.Time
 	RestStatus        int
 	SharedRestUntil   time.Time

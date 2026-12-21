@@ -546,14 +546,20 @@ func (c *Choice) readyAtLocked(now time.Time) time.Time {
 }
 
 func (s *Selector) Rest(leaf Leaf, model catalog.CatalogModel, status int, retry time.Duration, now time.Time) {
-	s.rest(channelCooldownID(leaf.ChannelID, leaf.limitScope), model, status, retry, now)
+	s.rest(channelCooldownID(leaf.ChannelID, leaf.limitScope), leaf.Candidate.SourceID, leaf.Candidate.Model, model, status, retry, now)
 }
 
-func (s *Selector) rest(id string, model catalog.CatalogModel, status int, retry time.Duration, now time.Time) {
+func (s *Selector) rest(id, sourceID, nativeModel string, model catalog.CatalogModel, status int, retry time.Duration, now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	duration := time.Duration(model.Cooldown()) * time.Second
 	channel := s.channel(id, now)
+	if sourceID != "" {
+		channel.SourceID = sourceID
+	}
+	if nativeModel != "" {
+		channel.Model = nativeModel
+	}
 	until := now.Add(max(duration, retry))
 	if !until.Before(channel.RestUntil) {
 		channel.RestUntil = until
@@ -565,7 +571,7 @@ func (s *Selector) rest(id string, model catalog.CatalogModel, status int, retry
 }
 
 func (s *Selector) RestOpenRouterFree(leaf Leaf, model catalog.CatalogModel, retry time.Duration, now time.Time) {
-	s.rest(leaf.limitScope, model, http.StatusTooManyRequests, retry, now)
+	s.rest(leaf.limitScope, leaf.Candidate.SourceID, leaf.Candidate.Model, model, http.StatusTooManyRequests, retry, now)
 }
 func AccountLabel(account string) string {
 	if len(account) > 200 {
