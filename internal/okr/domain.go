@@ -117,6 +117,7 @@ type ProjectFiles struct {
 	SchemaVersion              int                      `json:"schemaVersion"`
 	Revision                   int64                    `json:"revision"`
 	MainInstructionsFile       string                   `json:"mainInstructionsFile"`
+	TeamMemoryDir              string                   `json:"teamMemoryDir,omitempty"`
 	TeamMemoryFile             string                   `json:"teamMemoryFile"`
 	MainInstructions           string                   `json:"mainInstructions,omitempty"`
 	WorkflowFile               string                   `json:"workflowFile,omitempty"`

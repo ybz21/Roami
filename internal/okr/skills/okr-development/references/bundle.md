@@ -16,26 +16,26 @@ PROJECT/
       references/                    MCP/source details when needed
     agents/
       main.json                      coordinator instructions and project skills
-      main.md
       team.json                      desired persistent roles, not live instances
-      swarm.json                     bound managed team identity
+      swarm.json                     bound managed team identity (and optional teamSlug)
     skills/                          project-specific workflows
-    memory/
-      team.md                        shared facts and working rules
-      decisions.md                   important decisions and unresolved matters
-      members/MEMBER_ID/memory.md     each persistent member's notes
     data/observations.jsonl           dated observation versions
     data/reviews.jsonl
     evidence/                        original review evidence
     state/current.json               atomic confirmed-version pointer
     state/confirmed-revisions/       immutable confirmed snapshots
-  workspaces/MEMBER_KEY/AGENTS.md    role rules and draft workspace maintained with Main
-  materials/YYYY-MM-DD/             team handoffs, deliverables and acceptance evidence
+  .roami/teams/<team-slug>/
+    MEMORY.md                        shared team memory (3 fixed sections, Main-managed via `roami swarm memory`)
+    roles/<role-slug>/AGENTS.md      per-role SOP + `## 实操经验沉淀` (no UUID folders or workspaces/)
+    deliverables/YYYY-MM-DD/<role-slug>-<topic>/   formal deliverables and evidence
 ```
 
-`save` creates the core bundle. Member notes and dated deliverables are created
-when used, not fabricated during setup. Main drafts the workspace rules through
-the OKR Skill, checks actual host directory support and records the bound member.
+`save` creates the core bundle. Team memory, role playbooks and dated
+deliverables live under `.roami/teams/<team-slug>/` and are created when used,
+not fabricated during setup (legacy projects that still have
+`.roami/okr/agents/main.md`, `.roami/okr/memory/team.md`, `workspaces/`, or
+`materials/` remain read-compatible). Main drafts role playbooks through the OKR
+Skill and records human-readable ASCII slugs for the team and members.
 These workspace documents are project files outside the schema1 team payload.
 Existing instructions and history are
 preserved. SQLite remains the legacy archive and ownership index for OKR files;

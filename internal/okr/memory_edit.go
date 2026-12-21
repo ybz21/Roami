@@ -92,7 +92,12 @@ func (s *Store) EditMemoryOnce(projectID, key, expectedSHA256 string, edits []Me
 			return nil, err
 		}
 	}
-	current, err := readTextFile(root, "memory/team.md", maxMemory)
+	target, err := s.openMemoryTarget(projectID, root)
+	if err != nil {
+		return nil, err
+	}
+	defer target.Close()
+	current, err := target.readCurrent(root)
 	if err != nil {
 		return nil, err
 	}
@@ -120,5 +125,5 @@ func (s *Store) EditMemoryOnce(projectID, key, expectedSHA256 string, edits []Me
 	if intent == nil || !validDigest(intent.PreviousSHA256) || !validDigest(intent.ResultSHA256) || len(intent.Result) > maxMemory || !utf8.ValidString(intent.Result) || hashText([]byte(intent.Result)) != intent.ResultSHA256 {
 		return nil, ErrInvalid
 	}
-	return s.applyMemoryOperation(root, projectID, op, current, intent.PreviousSHA256, intent.ResultSHA256, []byte(intent.Result), intent.Archive)
+	return s.applyMemoryOperation(root, target, projectID, op, current, intent.PreviousSHA256, intent.ResultSHA256, []byte(intent.Result), intent.Archive)
 }

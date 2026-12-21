@@ -33,21 +33,18 @@ cp -R "$okr_skill_dir/parts/connectors/github/." \
 | connectors/<name>/scripts/ | 真实 Python 取数/标准化；输出候选事实与原始证据 | 不写 JSONL/current.json/runtime SQLite |
 | connectors/<name>/references/ | MCP 工具/effect/schema、账号与字段映射，必要来源说明 | 不猜连接名、不携带凭证 |
 | connectors/<name>/connector.json | 来源/账号、窗口、文件与指标绑定；新宿主支持 Skill schema2 | 不执行任意 command 字段 |
-| agents/main.json / main.md | 项目 Main 的指引和已支持技能列表；职责是协调、指挥与核验 | 不写首页 Main 或另造 conversation ID |
+| agents/main.json | 项目 Main 的已支持技能列表；职责是协调、指挥与核验 | 不写首页 Main 或另造 conversation ID |
 | agents/team.json | schema1、稳定角色 id、名称、executor、职责；空 roles 也合法 | 不把期望职责当真实成员/实例 |
-| 项目 workspaces/<成员目录键>/AGENTS.md | Main 为每个长期成员准备规则，使用登记回执关联稳定成员，草稿放对应子目录 | 不写入 schema1 team 字段，不借文件改受管执行目录 |
-| 项目 materials/ | 团队共享的交接、正式交付和证据，按日期与主题组织 | 成员只更新任务约定的路径，保留已冻结与历史产物 |
-| agents/swarm.json | 受管团队登记后取得的真实绑定；未建团队先为空 | 不复制其他项目团队 ID |
+| .roami/teams/<team-slug>/roles/<role-slug>/AGENTS.md | 每角色单文件（静态 SOP + 末尾 `## 实操经验沉淀`），使用人类可读 ASCII slug | 不再新建 `workspaces/` 或 `.roami/okr/memory/members/<UUID>/` |
+| .roami/teams/<team-slug>/MEMORY.md | 团队共享记忆（固定 3 段，仅 Main 用 `roami swarm memory --scope team` 维护，超 80% 滚入同级 `archive/YYYY-MM.md`） | 不当执行日志或成功证明；成员只读 |
+| .roami/teams/<team-slug>/deliverables/YYYY-MM-DD/<role-slug>-<topic>/ | 本团队正式交付与证据，按日期与角色主题组织 | 不预造完成目录，不提交其他团队或宿主内部目录 |
+| agents/swarm.json | 受管团队登记后取得的真实绑定（含可选 `teamSlug`）；未建团队先为空 | 不复制其他项目团队 ID |
 | skills/ | 项目规划、采集协调、执行等工作流；Connector 包单独在 connectors/ | 不把一轮任务写成新职责/新实例 |
 | skills/daily-operations/ | 外部日程唤醒脚本与开工/复盘提示；填真实项目/Main、IANA时区和语义时段，先dry-run | 不让Main自己运行，不把accepted当执行，不从旧运行时回退send |
-| memory/team.md | 有来源的团队事实、约定与工作知识 | 不当执行日志或成功证明 |
-| memory/decisions.md | 日期、来源、决定、负责人、当前状态/未决事项 | 不静默覆盖旧决定 |
-| memory/members/ | 取得真实 stable-member-id 后写个人笔记 | 不按 r2/r3 另建记忆 |
 | schedules/daily.json | 默认关闭提案，确认 Skill、时刻与 IANA 时区后再注册 | 不虚构 nextDue、不能用提醒冒充执行 |
 | data/observations.jsonl / reviews.jsonl / connector-batches.jsonl | 新草稿为空；事实由受管操作发布并导出 | 不放演示数字、不替换旧历史 |
 | evidence/ | 实际来源/验收证据，保留原文件与哈希 | 不用空占位证据声称完成 |
 | state/ | 宿主生成 immutable snapshots 与 current.json | 模板不生成确认指针 |
-| materials/YYYY-MM-DD/ | 真正发生工作后按渠道与短主题保存物料，任务和运行身份进清单 | 不预造完成目录或把旧文件移成当天成果 |
 
 ## 目标、指标与手段
 

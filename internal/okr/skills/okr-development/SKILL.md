@@ -141,14 +141,18 @@ For OKRs with explicit bindings, use the confirmed project configuration tool
 to update `team.roles` to the requested roster, following the durable bindings
 procedure. Reread both the Swarm and the confirmed OKR before reporting success.
 
-The project Main owns each member's first `workspaces/<member-key>/AGENTS.md`.
-Copy [the member workspace template](parts/roles/workspace/AGENTS.md) for each
-selected member and fill its role, inputs, outputs, permitted operations, and
-acceptance from the confirmed project. Record the returned stable member ID with
-the reusable directory key, then keep that directory across rounds. Instances
-with the same duty get distinct directories. Use the existing project
-`materials/` directory for shared handoffs and evidence. See
-[workspace creation and verification](assets/.roami/okr/manuals/team.md#成员工作目录).
+The project Main owns each member's role playbook at
+`.roami/teams/<team-slug>/roles/<role-slug>/AGENTS.md` (static SOP plus an
+append-only `## 实操经验沉淀` section; do not create `workspaces/` or
+`.roami/okr/memory/members/<UUID>/memory.md`). Copy
+[the member workspace template](parts/roles/workspace/AGENTS.md) as a starting
+point when needed and fill its role, inputs, outputs, permitted operations, and
+acceptance from the confirmed project. Keep human-readable ASCII slugs for the
+team and each role (`--slug`), store team shared memory in
+`.roami/teams/<team-slug>/MEMORY.md` (maintained by Main via
+`roami swarm memory --scope team`), and place deliverables under
+`.roami/teams/<team-slug>/deliverables/YYYY-MM-DD/<role-slug>-<topic>/`. See
+[team manual](assets/.roami/okr/manuals/team.md#角色手册与交付目录).
 
 Dispatch only requested work with `swarm_plan` and actual registered member IDs.
 Continue later rounds with the original member/task and `task_steer`. Keep each

@@ -252,18 +252,33 @@ func (s *Store) publish(root *os.Root, snapshot *confirmedSnapshot, evidence map
 	previousDigests := snapshot.ReferenceSources
 	var dashboard *DashboardBundle
 	var references map[string][]byte
+	var layout teamLayout
 	if writeDefinitions {
+		var err error
+		layout, err = s.resolveTeamLayout(w.ProjectID, root, w.Swarm)
+		if err != nil {
+			return err
+		}
 		if _, err := projectGuidanceSkills(root, w.Connectors, true); err != nil {
 			return err
 		}
-		for _, name := range []string{"AGENTS.md", "agents/main.md", "memory/team.md"} {
+		if _, err := readTextFile(root, "AGENTS.md", maxMemory); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		if layout.active() {
+			for _, name := range []string{layout.MainInstructionsFile, layout.TeamMemoryFile} {
+				if _, err := s.readProjectTextFile(w.ProjectID, name, maxMemory); err != nil && !errors.Is(err, fs.ErrNotExist) {
+					return err
+				}
+			}
+		}
+		for _, name := range []string{"agents/main.md", "memory/team.md"} {
 			if _, err := readTextFile(root, name, maxMemory); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return err
 			}
 		}
 		snapshot.ReferenceSources = map[string]string{}
 		maps.Copy(snapshot.ReferenceSources, previousDigests)
-		var err error
 		references, err = confirmedReferences(w, snapshot.ReferenceSources)
 		if err != nil {
 			return err
@@ -317,7 +332,7 @@ func (s *Store) publish(root *os.Root, snapshot *confirmedSnapshot, evidence map
 				return err
 			}
 		}
-		if err := definitions(root, w, references, previousDigests); err != nil {
+		if err := definitions(root, w, references, previousDigests, layout); err != nil {
 			return err
 		}
 		if err := s.seedWorkflow(root, w.ProjectID); err != nil {
