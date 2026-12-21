@@ -775,6 +775,10 @@ func hasActiveSubprocess(st sessionbackend.SessionState) bool {
 	return false
 }
 
+func swarmMemberSessionPrefix(swarmID, memberID string) string {
+	return fmt.Sprintf("swarm-%s-%s-", sanitizeIDPart(swarmID, 12), sanitizeIDPart(memberID, 12))
+}
+
 func newSwarmSessionID(teamSlug, roleSlug, swarmID, memberID string) string {
 	teamPart := strings.TrimSpace(teamSlug)
 	if teamPart == "" {
@@ -789,6 +793,47 @@ func newSwarmSessionID(teamSlug, roleSlug, swarmID, memberID string) string {
 		rolePart = sanitizeIDPart(rolePart, 16)
 	}
 	return fmt.Sprintf("sw-%s-%s-%s", teamPart, rolePart, randomHex(2))
+}
+
+func activeSwarmSlugSessionPrefix(activeSessionID string) string {
+	if !strings.HasPrefix(activeSessionID, "sw-") {
+		return ""
+	}
+	idx := strings.LastIndex(activeSessionID, "-")
+	if idx <= 3 {
+		return ""
+	}
+	return activeSessionID[:idx+1]
+}
+
+// CleanupStaleMemberSessions closes superseded live sessions belonging to the same
+// (swarmID, memberID) pair that differ from activeSessionID, preventing duplicate
+// agent processes when an earlier Stop timed out across draining hosts.
+func (d *TerminalDriver) CleanupStaleMemberSessions(ctx context.Context, swarmID, memberID, activeSessionID string) int {
+	if d.backend == nil || strings.TrimSpace(swarmID) == "" || strings.TrimSpace(memberID) == "" || strings.TrimSpace(activeSessionID) == "" {
+		return 0
+	}
+	legacyPrefix := swarmMemberSessionPrefix(swarmID, memberID)
+	slugPrefix := activeSwarmSlugSessionPrefix(activeSessionID)
+	rows, err := d.backend.List(ctx)
+	if err != nil {
+		return 0
+	}
+	cleaned := 0
+	for _, row := range rows {
+		if row.Status != sessionbackend.StatusAlive || row.ID == activeSessionID {
+			continue
+		}
+		matchesLegacy := strings.HasPrefix(row.ID, legacyPrefix)
+		matchesSlug := slugPrefix != "" && strings.HasPrefix(row.ID, slugPrefix)
+		if !matchesLegacy && !matchesSlug {
+			continue
+		}
+		if err := d.Stop(ctx, row.ID); err == nil {
+			cleaned++
+		}
+	}
+	return cleaned
 }
 
 func sanitizeIDPart(value string, maxLen int) string {

@@ -132,8 +132,8 @@ func TestMemoryPatrolIdleReclaimAndCompact(t *testing.T) {
 	if len(throttled) != 0 {
 		t.Fatalf("expected no throttle when host memory is ample, got %+v", throttled)
 	}
-	if !slices.Equal(reclaimed, []string{"idle-agy", "idle-claude"}) {
-		t.Fatalf("reclaimed = %v, want [idle-agy idle-claude]", reclaimed)
+	if !slices.Equal(reclaimed, []string{"active-big", "idle-agy"}) {
+		t.Fatalf("reclaimed = %v, want [active-big idle-agy]", reclaimed)
 	}
 	if !slices.Equal(compacted, []string{"idle-agy", "idle-claude"}) {
 		t.Fatalf("compacted = %v, want [idle-agy idle-claude] (skip unsupported, stop after first requested)", compacted)
@@ -307,5 +307,68 @@ func TestStartMemoryPatrolLifecycle(t *testing.T) {
 	case <-done:
 	case <-time.After(time.Second):
 		t.Fatal("expected patrol goroutine to exit on context cancel")
+	}
+}
+
+func TestMemoryPatrolBacksOffOnThrashingReclaim(t *testing.T) {
+	now := time.Unix(400_000, 0)
+	const MiB = int64(1) << 20
+	const GiB = int64(1) << 30
+
+	backend := &stubPatrolBackend{
+		summaries: []sessionbackend.SessionSummary{{ID: "thrash", Status: sessionbackend.StatusAlive}},
+		states: map[string]sessionbackend.SessionState{
+			"thrash": {SessionID: "thrash", Status: sessionbackend.StatusAlive, LastActivityAt: now.Add(-30 * time.Minute), PID: 401},
+		},
+	}
+
+	reclaimCalls := 0
+	var lastState memrelief.State
+	p := &memoryPatrol{
+		maxIdleReclaims: 2,
+		now:             func() time.Time { return now },
+		backend:         backend,
+		thresholds:      memthrottle.Defaults,
+		probeHost: func() memthrottle.Host {
+			return memthrottle.Host{Total: 32 * GiB, Avail: 14 * GiB, SwapFree: 4 * GiB, Compressed: true}
+		},
+		probeScope: func(int) scopeSample {
+			// RSS keeps bouncing back to 300 MiB right after reclaim.
+			return scopeSample{scope: "roami-native-pane-401.scope", cur: 300 * MiB, limit: 12 * GiB, high: 9 * GiB, ok: true}
+		},
+		applyThrottle: func(ds []memthrottle.Decision) []memthrottle.Decision { return ds },
+		reclaimSession: func(sessionbackend.SessionState) (memrelief.State, error) {
+			reclaimCalls++
+			lastState = memrelief.State{ReclaimAt: now.Unix(), ReclaimStatus: "done", Reclaimed: 20 * MiB, SwapDelta: 20 * MiB}
+			return lastState, nil
+		},
+		compactSession: func(context.Context, sessionbackend.SessionState) (memrelief.State, error) {
+			return memrelief.State{}, nil
+		},
+		reclaimEnabled: func() bool { return true },
+		compactEnabled: func() bool { return false },
+		reliefState:    func(string) memrelief.State { return lastState },
+		resumeGrace:    func(string) bool { return false },
+	}
+
+	// Tick 1: first reclaim succeeds.
+	p.runOnce(context.Background())
+	// Tick 2 (+6m): RSS bounced right back to 300 MiB -> runs once more and triggers 15m backoff.
+	now = now.Add(6 * time.Minute)
+	p.runOnce(context.Background())
+	if reclaimCalls != 2 {
+		t.Fatalf("expected 2 reclaim calls before backoff kicks in, got %d", reclaimCalls)
+	}
+	// Tick 3 (+6m, total +12m < 15m backoff): must be skipped to prevent thrashing.
+	now = now.Add(6 * time.Minute)
+	p.runOnce(context.Background())
+	if reclaimCalls != 2 {
+		t.Fatalf("expected thrashing session to be backed off at +6m, got %d calls", reclaimCalls)
+	}
+	// Tick 4 (+10m, total +16m >= 15m backoff): eligible again.
+	now = now.Add(10 * time.Minute)
+	p.runOnce(context.Background())
+	if reclaimCalls != 3 {
+		t.Fatalf("expected session eligible after 15m backoff, got %d calls", reclaimCalls)
 	}
 }

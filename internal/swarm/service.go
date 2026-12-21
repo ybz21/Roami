@@ -1305,9 +1305,14 @@ func (s *Service) launchMemberSessionLocked(ctx context.Context, entry SwarmEntr
 		return nil
 	})
 	if saveErr != nil {
+		s.stopSessionBestEffort(ctx, entry.ID, member.ID, sessionID)
 		return Member{}, 0, saveErr
 	}
 	return saved, unread, nil
+}
+
+type staleMemberSessionCleaner interface {
+	CleanupStaleMemberSessions(ctx context.Context, swarmID, memberID, activeSessionID string) int
 }
 
 func (s *Service) launchMemberLocked(ctx context.Context, entry SwarmEntry, member Member) (MemberView, error) {
@@ -1317,6 +1322,11 @@ func (s *Service) launchMemberLocked(ctx context.Context, entry SwarmEntry, memb
 			return s.recordLaunchFailureLocked(entry.ID, member, err)
 		}
 		return MemberView{}, err
+	}
+	if cleaner, ok := s.driver.(staleMemberSessionCleaner); ok && saved.SessionID != "" {
+		if cleaned := cleaner.CleanupStaleMemberSessions(ctx, entry.ID, saved.ID, saved.SessionID); cleaned > 0 {
+			log.Printf("swarm %s: cleaned %d stale duplicate session(s) for member %s", entry.ID, cleaned, saved.ID)
+		}
 	}
 
 	obs := s.observeMember(ctx, saved)
