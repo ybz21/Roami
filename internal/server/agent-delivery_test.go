@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ybz21/Roami/internal/api"
 )
@@ -50,7 +51,7 @@ func TestAgentDeliveryClaimsPrivatelyAndSettlesExactToken(t *testing.T) {
 	}))
 	defer server.Close()
 	client := &http.Client{Transport: deliveryTransport{server.URL}}
-	err := deliverAgentOnce(context.Background(), client, func(ctx context.Context, got api.AgentNotice) api.AgentDeliveryOutcome {
+	delivered, err := deliverAgentOnce(context.Background(), client, func(ctx context.Context, got api.AgentNotice) api.AgentDeliveryOutcome {
 		if _, ok := ctx.Deadline(); !ok {
 			t.Error("delivery has no deadline")
 		}
@@ -60,8 +61,23 @@ func TestAgentDeliveryClaimsPrivatelyAndSettlesExactToken(t *testing.T) {
 		sent++
 		return api.AgentDeliveryOutcome{Stage: "adapter_accepted", Accepted: 2}
 	})
-	if err != nil || sent != 1 || !settled {
-		t.Fatalf("delivery failed: %v sent=%d settled=%v", err, sent, settled)
+	if err != nil || !delivered || sent != 1 || !settled {
+		t.Fatalf("delivery failed: %v delivered=%v sent=%d settled=%v", err, delivered, sent, settled)
+	}
+}
+
+func TestAgentDeliveryBackoffProgressionAndReset(t *testing.T) {
+	interval := agentDeliveryBaseInterval
+	want := []time.Duration{2 * time.Second, 4 * time.Second, 8 * time.Second, 15 * time.Second, 15 * time.Second}
+	for _, expected := range want {
+		interval = nextAgentDeliveryInterval(interval)
+		if interval != expected {
+			t.Fatalf("backoff interval = %s, want %s", interval, expected)
+		}
+	}
+	interval = agentDeliveryBaseInterval
+	if interval != time.Second {
+		t.Fatalf("delivered notice should reset interval to base: %s", interval)
 	}
 }
 
@@ -70,7 +86,7 @@ func TestAgentDeliveryDoesNotSendMalformedOrUnclaimedNotice(t *testing.T) {
 		t.Run(body, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(body)) }))
 			defer server.Close()
-			_ = deliverAgentOnce(context.Background(), &http.Client{Transport: deliveryTransport{server.URL}}, func(context.Context, api.AgentNotice) api.AgentDeliveryOutcome {
+			_, _ = deliverAgentOnce(context.Background(), &http.Client{Transport: deliveryTransport{server.URL}}, func(context.Context, api.AgentNotice) api.AgentDeliveryOutcome {
 				t.Fatal("sent an unclaimed or invalid notice")
 				return api.AgentDeliveryOutcome{}
 			})
