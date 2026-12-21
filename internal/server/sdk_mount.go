@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -66,6 +67,9 @@ func (m *sdkModule) Prepare(ctx MountContext) {
 		wt,
 		nativeBackend,
 	)
+	if ctx.Config.ConfigPath != "" {
+		m.handler.HomeDir = filepath.Dir(ctx.Config.ConfigPath)
+	}
 	if ctx.Mode == ModeStandalone && ctx.API != nil {
 		m.handler.Transcripts = ctx.API
 	}

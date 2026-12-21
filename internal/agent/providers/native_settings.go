@@ -46,61 +46,181 @@ type NativeSettingsUpdate struct {
 	Revision string `json:"revision"`
 }
 
+type nativeAgentSpec struct {
+	documents       func(home string) ([]document, error)
+	defaultScript   string
+	defaultEnabled  bool
+	defaultAutoSync bool
+	defaultOnLaunch bool
+	hasGatewayURL   func(doc document, values map[string]any, matches func(string) bool) bool
+}
+
+var nativeAgentSpecs = map[string]nativeAgentSpec{
+	"claude": {
+		documents: func(home string) ([]document, error) {
+			dir, err := configDirectory("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
+			if err != nil {
+				return nil, err
+			}
+			return []document{{Name: "settings", Path: filepath.Join(dir, "settings.json")}}, nil
+		},
+		defaultScript:   claudeDefaultInjectScript,
+		defaultEnabled:  true,
+		defaultAutoSync: true,
+		defaultOnLaunch: true,
+		hasGatewayURL: func(_ document, values map[string]any, matches func(string) bool) bool {
+			return matches(textAt(values, "env", "ANTHROPIC_BASE_URL"))
+		},
+	},
+	"codex": {
+		documents: func(home string) ([]document, error) {
+			dir, err := configDirectory("CODEX_HOME", filepath.Join(home, ".codex"))
+			if err != nil {
+				return nil, err
+			}
+			return []document{{Name: "config", Path: filepath.Join(dir, "config.toml"), IsTOML: true}}, nil
+		},
+		defaultScript:   codexDefaultInjectScript,
+		defaultEnabled:  true,
+		defaultAutoSync: true,
+		defaultOnLaunch: true,
+		hasGatewayURL: func(_ document, values map[string]any, matches func(string) bool) bool {
+			providers, ok := values["model_providers"].(map[string]any)
+			if !ok {
+				return false
+			}
+			for id := range providers {
+				if matches(textAt(values, "model_providers", id, "base_url")) {
+					return true
+				}
+			}
+			return false
+		},
+	},
+	"opencode": {
+		documents: func(home string) ([]document, error) {
+			dir, err := configDirectory("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+			if err != nil {
+				return nil, err
+			}
+			path := os.Getenv("OPENCODE_CONFIG")
+			if path == "" {
+				path = filepath.Join(dir, "opencode", "opencode.json")
+				if _, statErr := os.Stat(path + "c"); statErr == nil {
+					path += "c"
+				}
+			}
+			if os.Getenv("OPENCODE_CONFIG_CONTENT") != "" {
+				return nil, fmt.Errorf("AGENT_CONFIG_INLINE_OVERRIDE")
+			}
+			return []document{{Name: "config", Path: path}}, nil
+		},
+		defaultScript:   opencodeDefaultInjectScript,
+		defaultEnabled:  true,
+		defaultAutoSync: true,
+		defaultOnLaunch: true,
+		hasGatewayURL: func(_ document, values map[string]any, matches func(string) bool) bool {
+			if providers, ok := values["providers"].(map[string]any); ok {
+				for id := range providers {
+					if matches(textAt(values, "providers", id, "settings", "baseURL")) {
+						return true
+					}
+				}
+			}
+			if providers, ok := values["provider"].(map[string]any); ok {
+				for id := range providers {
+					if matches(textAt(values, "provider", id, "options", "baseURL")) {
+						return true
+					}
+				}
+			}
+			return false
+		},
+	},
+	"pi": {
+		documents: func(home string) ([]document, error) {
+			dir, err := configDirectory("PI_CODING_AGENT_DIR", filepath.Join(home, ".pi", "agent"))
+			if err != nil {
+				return nil, err
+			}
+			return []document{
+				{Name: "settings", Path: filepath.Join(dir, "settings.json")},
+				{Name: "models", Path: filepath.Join(dir, "models.json")},
+			}, nil
+		},
+		defaultScript:   piDefaultInjectScript,
+		defaultEnabled:  true,
+		defaultAutoSync: true,
+		defaultOnLaunch: true,
+		hasGatewayURL: func(_ document, values map[string]any, matches func(string) bool) bool {
+			providers, ok := values["providers"].(map[string]any)
+			if !ok {
+				return false
+			}
+			for id := range providers {
+				if matches(textAt(values, "providers", id, "baseUrl")) {
+					return true
+				}
+			}
+			return false
+		},
+	},
+	"mcode": {
+		documents: func(home string) ([]document, error) {
+			dir, err := configDirectory(mcode.DataDirEnv, filepath.Join(home, ".minimax"))
+			if err != nil {
+				return nil, err
+			}
+			return []document{{Name: "config", Path: filepath.Join(dir, "config.yaml"), IsYAML: true}}, nil
+		},
+		defaultScript:   mcodeDefaultInjectScript,
+		defaultEnabled:  true,
+		defaultAutoSync: true,
+		defaultOnLaunch: true,
+		hasGatewayURL: func(_ document, values map[string]any, matches func(string) bool) bool {
+			providers, ok := values["custom_provider"].(map[string]any)
+			if !ok {
+				return false
+			}
+			for id := range providers {
+				if !mcodeProviderDisabled(values, id) && matches(textAt(values, "custom_provider", id, "options", "baseURL")) {
+					return true
+				}
+			}
+			return false
+		},
+	},
+	"antigravity": {
+		documents: func(_ string) ([]document, error) {
+			agyHome := agent.AntigravityHomeDir()
+			if agyHome == "" {
+				return nil, errConfigPathInvalid
+			}
+			return []document{{Name: "settings", Path: filepath.Join(agyHome, "settings.json")}}, nil
+		},
+		defaultScript:   antigravityDefaultInjectScript,
+		defaultEnabled:  false,
+		defaultAutoSync: false,
+		defaultOnLaunch: false,
+	},
+}
+
 // HasNativeSettings reports whether a registered agent exposes editable native settings files.
 func HasNativeSettings(kind string) bool {
-	switch kind {
-	case "claude", "codex", "antigravity", "opencode", "pi", "mcode":
-		return agent.Get(kind) != nil
-	default:
-		return false
-	}
+	_, ok := nativeAgentSpecs[kind]
+	return ok && agent.Get(kind) != nil
 }
 
 func (s *Store) nativeSettingsDocuments(kind string) (string, []document, error) {
+	spec, ok := nativeAgentSpecs[kind]
+	if !ok {
+		return "", nil, fmt.Errorf("INVALID_AGENT_KIND")
+	}
 	home, err := os.UserHomeDir()
 	if err != nil || !filepath.IsAbs(home) {
 		return "", nil, errConfigPathInvalid
 	}
-	var docs []document
-	var dir string
-	switch kind {
-	case "mcode":
-		dir, err = configDirectory(mcode.DataDirEnv, filepath.Join(home, ".minimax"))
-		docs = []document{{Name: "config", Path: filepath.Join(dir, "config.yaml"), IsYAML: true}}
-	case "claude":
-		dir, err = configDirectory("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
-		docs = []document{{Name: "settings", Path: filepath.Join(dir, "settings.json")}}
-	case "codex":
-		dir, err = configDirectory("CODEX_HOME", filepath.Join(home, ".codex"))
-		docs = []document{{Name: "config", Path: filepath.Join(dir, "config.toml"), IsTOML: true}}
-	case "antigravity":
-		agyHome := agent.AntigravityHomeDir()
-		if agyHome == "" {
-			return "", nil, errConfigPathInvalid
-		}
-		docs = []document{{Name: "settings", Path: filepath.Join(agyHome, "settings.json")}}
-	case "pi":
-		dir, err = configDirectory("PI_CODING_AGENT_DIR", filepath.Join(home, ".pi", "agent"))
-		docs = []document{
-			{Name: "settings", Path: filepath.Join(dir, "settings.json")},
-			{Name: "models", Path: filepath.Join(dir, "models.json")},
-		}
-	case "opencode":
-		dir, err = configDirectory("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
-		path := os.Getenv("OPENCODE_CONFIG")
-		if path == "" {
-			path = filepath.Join(dir, "opencode", "opencode.json")
-			if _, statErr := os.Stat(path + "c"); statErr == nil {
-				path += "c"
-			}
-		}
-		if os.Getenv("OPENCODE_CONFIG_CONTENT") != "" {
-			return "", nil, fmt.Errorf("AGENT_CONFIG_INLINE_OVERRIDE")
-		}
-		docs = []document{{Name: "config", Path: path}}
-	default:
-		return "", nil, fmt.Errorf("INVALID_AGENT_KIND")
-	}
+	docs, err := spec.documents(home)
 	if err != nil {
 		return "", nil, err
 	}

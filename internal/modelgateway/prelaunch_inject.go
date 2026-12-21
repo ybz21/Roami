@@ -1,4 +1,4 @@
-package sessions
+package modelgateway
 
 import (
 	"context"
@@ -11,15 +11,14 @@ import (
 
 	agentproviders "github.com/ybz21/Roami/internal/agent/providers"
 	agentruntime "github.com/ybz21/Roami/internal/agent/runtime"
-	"github.com/ybz21/Roami/internal/modelgateway"
 )
 
 const preLaunchInjectTimeout = 5 * time.Second
 
-// runPreLaunchGatewayInject invokes the local model gateway's pre-launch injection hook
-// for the agent kind when the gateway socket is live. Failures are logged and never block
-// launching a session whose existing native config is still usable.
-func runPreLaunchGatewayInject(ctx context.Context, homeDir, dataDir, kind string) {
+// TriggerPreLaunchInject invokes the local model gateway's pre-launch injection hook
+// for any registered agent kind when the gateway socket is live. Failures are logged
+// and never block launching a session whose existing native config is still usable.
+func TriggerPreLaunchInject(ctx context.Context, homeDir, dataDir, kind string) {
 	if kind == "" || !agentproviders.HasNativeSettings(kind) {
 		return
 	}
@@ -27,7 +26,7 @@ func runPreLaunchGatewayInject(ctx context.Context, homeDir, dataDir, kind strin
 	if err != nil {
 		return
 	}
-	socket := modelgateway.Socket(paths.Socket)
+	socket := Socket(paths.Socket)
 	if _, err := os.Stat(socket); err != nil {
 		return
 	}

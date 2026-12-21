@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/ybz21/Roami/internal/agent"
 )
 
 const (
@@ -74,6 +76,52 @@ type GatewayInjectEnv struct {
 	AuthMode        string
 	ReasoningEffort string
 	OpenCodeMajor   int
+	SyncMode        string
+}
+
+// GatewayInjectKinds dynamically returns every registered agent kind whose
+// native settings spec defines a gateway injection script.
+func GatewayInjectKinds() []string {
+	var kinds []string
+	for _, kind := range agent.Kinds() {
+		spec, ok := nativeAgentSpecs[kind]
+		if ok && spec.defaultScript != "" {
+			kinds = append(kinds, kind)
+		}
+	}
+	return kinds
+}
+
+// HasGatewayProvider reports whether any configured provider/endpoint in the agent's
+// native settings targets the local model gateway (baseOrigin or baseOrigin+"/v1"),
+// even when the agent's currently active defaultModel points elsewhere (e.g. Official mode).
+func (s *Store) HasGatewayProvider(_ context.Context, kind, baseOrigin string) bool {
+	baseOrigin = strings.TrimRight(strings.TrimSpace(baseOrigin), "/")
+	spec, ok := nativeAgentSpecs[kind]
+	if baseOrigin == "" || !ok || spec.hasGatewayURL == nil || agent.Get(kind) == nil {
+		return false
+	}
+	_, docs, err := s.nativeSettingsDocuments(kind)
+	if err != nil {
+		return false
+	}
+	matches := func(raw string) bool {
+		ep := currentEndpoint(raw)
+		return ep != "" && (ep == baseOrigin || ep == baseOrigin+"/v1")
+	}
+	for _, doc := range docs {
+		if !doc.Exists {
+			continue
+		}
+		values, err := doc.values()
+		if err != nil || values == nil {
+			continue
+		}
+		if spec.hasGatewayURL(doc, values, matches) {
+			return true
+		}
+	}
+	return false
 }
 
 type GatewayInjectRunRequest struct {
@@ -118,10 +166,11 @@ func (s *Store) injectScriptPath(kind string) string {
 }
 
 func defaultInjectPolicy(kind string) (enabled, autoSync, autoOnLaunch bool) {
-	if kind == "antigravity" {
+	spec, ok := nativeAgentSpecs[kind]
+	if !ok {
 		return false, false, false
 	}
-	return true, true, true
+	return spec.defaultEnabled, spec.defaultAutoSync, spec.defaultOnLaunch
 }
 
 func (s *Store) loadInjectState() (gatewayInjectState, error) {
@@ -528,6 +577,11 @@ func buildInjectEnv(kind, home string, docs []document, stagedPaths []string, en
 	set("ROAMI_GATEWAY_PROTOCOL", env.Protocol)
 	set("ROAMI_GATEWAY_AUTH_MODE", env.AuthMode)
 	set("ROAMI_GATEWAY_REASONING_EFFORT", env.ReasoningEffort)
+	syncMode := env.SyncMode
+	if syncMode == "" {
+		syncMode = "full"
+	}
+	set("ROAMI_GATEWAY_SYNC_MODE", syncMode)
 	if env.OpenCodeMajor > 0 {
 		set("ROAMI_OPENCODE_MAJOR", fmt.Sprintf("%d", env.OpenCodeMajor))
 	}

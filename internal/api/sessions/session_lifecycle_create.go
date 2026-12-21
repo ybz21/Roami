@@ -19,6 +19,7 @@ import (
 	agentapi "github.com/ybz21/Roami/internal/api/agent"
 	"github.com/ybz21/Roami/internal/api/conversations"
 	"github.com/ybz21/Roami/internal/cli/spawn"
+	"github.com/ybz21/Roami/internal/modelgateway"
 
 	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 
@@ -433,7 +434,7 @@ func (a *Handler) lifecycleLaunch(ctx context.Context, o life.Operation) (any, e
 	var bin string
 	var args []string
 	if launch.Agent != "" {
-		runPreLaunchGatewayInject(ctx, rt.HomeDir, rt.DataDir, launch.Agent)
+		modelgateway.TriggerPreLaunchInject(ctx, rt.HomeDir, rt.DataDir, launch.Agent)
 	}
 	if launch.Agent == "antigravity" {
 		command = a.antigravityNodeCommand(launch)
