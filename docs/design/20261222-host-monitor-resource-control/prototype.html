@@ -1,0 +1,1395 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>主机监控（roam.host-monitor）— CPU / 内存治理原型</title>
+<style>
+  :root {
+    --bg-base: #0d1117;
+    --bg-container: #161b22;
+    --bg-elevated: #1c222b;
+    --border-subtle: #262c36;
+    --border-strong: #363e4a;
+    --text-primary: #e6edf3;
+    --text-secondary: #8b949e;
+    --text-muted: #6e7681;
+    --accent: #58a6ff;
+    --accent-soft: rgba(88, 166, 255, 0.14);
+    --accent-border: rgba(88, 166, 255, 0.35);
+    --ok: #3fb950;
+    --ok-soft: rgba(63, 185, 80, 0.14);
+    --ok-border: rgba(63, 185, 80, 0.35);
+    --warn: #d29922;
+    --warn-soft: rgba(210, 153, 34, 0.14);
+    --warn-border: rgba(210, 153, 34, 0.38);
+    --danger: #f85149;
+    --danger-soft: rgba(248, 81, 73, 0.14);
+    --danger-border: rgba(248, 81, 73, 0.38);
+    --purple: #a371f7;
+    --cyan: #39c5cf;
+    --fs-micro: 11px;
+    --fs-meta: 12px;
+    --fs-sm: 13px;
+    --fs-body: 14px;
+    --fs-lg: 16px;
+    --fs-title: 18px;
+    --r-xs: 4px;
+    --r-sm: 6px;
+    --r-card: 8px;
+    --r-pill: 999px;
+    --sp-1: 4px;
+    --sp-2: 8px;
+    --sp-3: 12px;
+    --sp-4: 16px;
+    --sp-5: 20px;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans SC", sans-serif;
+  }
+
+  [data-theme="light"] {
+    --bg-base: #f6f8fa;
+    --bg-container: #ffffff;
+    --bg-elevated: #f0f3f6;
+    --border-subtle: #d8dee4;
+    --border-strong: #afb8c1;
+    --text-primary: #1f2328;
+    --text-secondary: #57606a;
+    --text-muted: #6e7781;
+    --accent: #0969da;
+    --accent-soft: rgba(9, 105, 218, 0.10);
+    --accent-border: rgba(9, 105, 218, 0.30);
+    --ok: #1a7f37;
+    --ok-soft: rgba(26, 127, 55, 0.10);
+    --ok-border: rgba(26, 127, 55, 0.30);
+    --warn: #9a6700;
+    --warn-soft: rgba(154, 103, 0, 0.10);
+    --warn-border: rgba(154, 103, 0, 0.30);
+    --danger: #cf222e;
+    --danger-soft: rgba(207, 34, 46, 0.10);
+    --danger-border: rgba(207, 34, 46, 0.30);
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg-base);
+    color: var(--text-primary);
+    font-family: var(--sans);
+    font-size: var(--fs-body);
+    line-height: 1.45;
+  }
+
+  .shell {
+    max-width: 1440px;
+    margin: 0 auto;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    transition: max-width 0.2s ease;
+  }
+  .shell.phone-preview {
+    max-width: 412px;
+    border-left: 1px solid var(--border-subtle);
+    border-right: 1px solid var(--border-subtle);
+  }
+
+  /* Header */
+  .topbar {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-3);
+    padding: var(--sp-3) var(--sp-4);
+    border-bottom: 1px solid var(--border-subtle);
+    flex-wrap: wrap;
+  }
+  .topbar-title {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    font-size: var(--fs-title);
+    font-weight: 600;
+  }
+  .tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: var(--r-xs);
+    font-size: var(--fs-meta);
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-container);
+    color: var(--text-secondary);
+    white-space: nowrap;
+  }
+  .tag.ok { color: var(--ok); background: var(--ok-soft); border-color: var(--ok-border); }
+  .tag.warn { color: var(--warn); background: var(--warn-soft); border-color: var(--warn-border); }
+  .tag.danger { color: var(--danger); background: var(--danger-soft); border-color: var(--danger-border); }
+  .tag.accent { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-border); }
+
+  .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    display: inline-block;
+    flex-shrink: 0;
+  }
+
+  .topbar-right {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    flex-wrap: wrap;
+  }
+
+  /* Buttons (.tt-act style) */
+  button {
+    font-family: inherit;
+    cursor: pointer;
+  }
+  .tt-act {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 28px;
+    padding: 0 10px;
+    font-size: var(--fs-meta);
+    color: var(--text-primary);
+    background: transparent;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-xs);
+    transition: border-color 0.12s, background 0.12s, color 0.12s;
+    white-space: nowrap;
+  }
+  .tt-act:hover:not(:disabled) {
+    border-color: var(--border-strong);
+    background: var(--bg-elevated);
+  }
+  .tt-act.primary {
+    color: var(--accent);
+    border-color: var(--accent-border);
+    background: var(--accent-soft);
+  }
+  .tt-act.primary:hover:not(:disabled) {
+    background: rgba(88, 166, 255, 0.22);
+  }
+  .tt-act.ok {
+    color: var(--ok);
+    border-color: var(--ok-border);
+  }
+  .tt-act.warn {
+    color: var(--warn);
+    border-color: var(--warn-border);
+  }
+  .tt-act.danger {
+    color: var(--danger);
+    border-color: var(--danger-border);
+  }
+  .tt-act.danger:hover:not(:disabled) {
+    background: var(--danger-soft);
+  }
+  .tt-act:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .segmented {
+    display: inline-flex;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-xs);
+    overflow: hidden;
+    background: var(--bg-container);
+  }
+  .segmented button {
+    border: 0;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: var(--fs-meta);
+    padding: 4px 10px;
+    height: 28px;
+  }
+  .segmented button.active {
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-weight: 500;
+  }
+
+  /* Host meta bar */
+  .meta-bar {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    padding: var(--sp-2) var(--sp-4);
+    border-bottom: 1px solid var(--border-subtle);
+    font-size: var(--fs-meta);
+    color: var(--text-secondary);
+    flex-wrap: wrap;
+  }
+  .meta-bar strong { color: var(--text-primary); font-weight: 600; }
+  .mono { font-family: var(--mono); }
+
+  /* Main content */
+  .content {
+    padding: var(--sp-4);
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-4);
+    flex: 1;
+  }
+
+  /* Overview Grid */
+  .overview-grid {
+    display: grid;
+    grid-template-columns: 1.05fr 1.25fr 1fr;
+    gap: var(--sp-3);
+  }
+  .shell.phone-preview .overview-grid,
+  @media (max-width: 960px) {
+    .overview-grid { grid-template-columns: 1fr; }
+  }
+  .shell.phone-preview .overview-grid { grid-template-columns: 1fr; }
+
+  .card {
+    background: var(--bg-container);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-card);
+    padding: var(--sp-3) var(--sp-4);
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-3);
+    min-width: 0;
+  }
+  .card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-2);
+  }
+  .card-title {
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+  }
+  .card-sub {
+    font-size: var(--fs-meta);
+    color: var(--text-secondary);
+  }
+
+  .kpi-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--sp-3);
+  }
+  .kpi-num {
+    font-size: 26px;
+    font-weight: 700;
+    font-family: var(--mono);
+    letter-spacing: -0.02em;
+  }
+  .kpi-detail {
+    font-size: var(--fs-meta);
+    color: var(--text-secondary);
+    font-family: var(--mono);
+  }
+
+  .bar-track {
+    width: 100%;
+    height: 6px;
+    background: var(--bg-elevated);
+    border-radius: var(--r-pill);
+    overflow: hidden;
+  }
+  .bar-fill {
+    height: 100%;
+    border-radius: var(--r-pill);
+    transition: width 0.3s ease;
+  }
+
+  .chart-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .chart-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: var(--fs-micro);
+    color: var(--text-secondary);
+    gap: var(--sp-2);
+  }
+  .chart-box {
+    position: relative;
+    height: 52px;
+    background: var(--bg-base);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-xs);
+    overflow: hidden;
+    cursor: crosshair;
+  }
+  .chart-tip {
+    position: absolute;
+    top: 3px;
+    left: 6px;
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--text-primary);
+    background: rgba(22, 27, 34, 0.88);
+    padding: 1px 6px;
+    border-radius: 3px;
+    pointer-events: none;
+    display: none;
+  }
+  [data-theme="light"] .chart-tip {
+    background: rgba(255, 255, 255, 0.92);
+  }
+
+  .cores {
+    display: grid;
+    grid-template-columns: repeat(16, 1fr);
+    gap: 3px;
+    height: 26px;
+    align-items: end;
+  }
+  .core-bar {
+    background: var(--ok);
+    border-radius: 2px 2px 0 0;
+    min-height: 3px;
+    opacity: 0.85;
+  }
+
+  .mem-breakdown-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .mem-subrow {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .mem-subhead {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: var(--fs-meta);
+    gap: var(--sp-2);
+  }
+
+  .compact-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    justify-content: space-between;
+    height: 100%;
+  }
+  .mini-section {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .mini-section:last-child {
+    border-bottom: 0;
+    padding-bottom: 0;
+  }
+
+  /* Attribution Bar */
+  .attrib-card {
+    background: var(--bg-container);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-card);
+    padding: var(--sp-3) var(--sp-4);
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-3);
+  }
+  .stacked-bar {
+    display: flex;
+    height: 12px;
+    border-radius: var(--r-pill);
+    overflow: hidden;
+    background: var(--bg-elevated);
+    gap: 2px;
+  }
+  .stacked-seg {
+    height: 100%;
+    cursor: pointer;
+    transition: opacity 0.15s, flex-grow 0.3s;
+  }
+  .stacked-seg:hover { opacity: 0.85; }
+  .chip-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--sp-2);
+  }
+  .cat-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--border-subtle);
+    background: transparent;
+    color: var(--text-primary);
+    font-size: var(--fs-meta);
+  }
+  .cat-chip:hover { border-color: var(--border-strong); background: var(--bg-elevated); }
+  .cat-chip.active {
+    border-color: var(--accent-border);
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .cat-chip .val { color: var(--text-secondary); font-family: var(--mono); }
+  .cat-chip.active .val { color: var(--accent); }
+
+  /* Governance Table Module */
+  .panel {
+    background: var(--bg-container);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-card);
+    overflow: hidden;
+  }
+  .panel-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-3);
+    padding: var(--sp-3) var(--sp-4);
+    border-bottom: 1px solid var(--border-subtle);
+    flex-wrap: wrap;
+  }
+  .tabs {
+    display: flex;
+    gap: var(--sp-1);
+  }
+  .tab-btn {
+    border: 0;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: var(--fs-sm);
+    font-weight: 500;
+    padding: 6px 12px;
+    border-radius: var(--r-xs);
+  }
+  .tab-btn:hover { color: var(--text-primary); background: var(--bg-elevated); }
+  .tab-btn.active {
+    color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .toolbar-controls {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    flex-wrap: wrap;
+  }
+  .search-input {
+    height: 28px;
+    padding: 0 10px;
+    border-radius: var(--r-xs);
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-base);
+    color: var(--text-primary);
+    font-size: var(--fs-meta);
+    width: 190px;
+    outline: none;
+  }
+  .search-input:focus { border-color: var(--accent); }
+
+  .table-wrap { overflow-x: auto; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: var(--fs-sm);
+  }
+  th {
+    text-align: left;
+    padding: 9px 14px;
+    font-size: var(--fs-meta);
+    font-weight: 500;
+    color: var(--text-secondary);
+    border-bottom: 1px solid var(--border-subtle);
+    white-space: nowrap;
+  }
+  td {
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border-subtle);
+    vertical-align: middle;
+  }
+  tr:last-child td { border-bottom: 0; }
+  tr:hover td { background: rgba(139, 148, 158, 0.05); }
+  .num { font-family: var(--mono); text-align: right; white-space: nowrap; }
+  th.num { text-align: right; }
+
+  .item-title { font-weight: 500; color: var(--text-primary); }
+  .item-sub {
+    font-size: var(--fs-meta);
+    color: var(--text-secondary);
+    font-family: var(--mono);
+    margin-top: 2px;
+  }
+  .actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  /* Patrol View */
+  .patrol-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: var(--sp-3);
+    padding: var(--sp-4);
+  }
+  .shell.phone-preview .patrol-grid { grid-template-columns: 1fr; }
+  .patrol-box {
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-sm);
+    padding: var(--sp-3);
+    background: var(--bg-base);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .host-list {
+    padding: 0 var(--sp-4) var(--sp-4);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .host-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 12px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-sm);
+    background: var(--bg-base);
+    gap: var(--sp-2);
+    flex-wrap: wrap;
+  }
+
+  /* Toast */
+  .toast {
+    position: fixed;
+    bottom: 20px;
+    right: 20px;
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+    border: 1px solid var(--accent-border);
+    padding: 10px 14px;
+    border-radius: var(--r-sm);
+    font-size: var(--fs-sm);
+    box-shadow: 0 8px 24px rgba(0,0,0,0.35);
+    opacity: 0;
+    transform: translateY(8px);
+    pointer-events: none;
+    transition: opacity 0.18s, transform 0.18s;
+    z-index: 100;
+    max-width: 420px;
+  }
+  .toast.show { opacity: 1; transform: translateY(0); }
+
+  /* Modal */
+  .modal-mask {
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.55);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 200;
+    padding: var(--sp-4);
+  }
+  .modal-mask.open { display: flex; }
+  .modal {
+    background: var(--bg-container);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-card);
+    padding: var(--sp-4);
+    max-width: 420px;
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-3);
+  }
+  .modal-title { font-weight: 600; font-size: var(--fs-lg); }
+  .modal-body { font-size: var(--fs-sm); color: var(--text-secondary); }
+  .modal-foot { display: flex; justify-content: flex-end; gap: var(--sp-2); margin-top: 4px; }
+
+  svg.ico { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+</style>
+</head>
+<body>
+<div class="shell" id="shell">
+  <!-- Top bar -->
+  <header class="topbar">
+    <div class="topbar-title">
+      <span>主机监控</span>
+      <span class="tag ok"><span class="dot" style="background:var(--ok)"></span>已启用</span>
+      <span class="tag mono">roam.host-monitor</span>
+      <span class="tag accent">交互原型 v2</span>
+    </div>
+    <div class="topbar-right">
+      <div class="segmented" id="rangeSeg" title="历史轨迹时间范围">
+        <button type="button" class="active" data-r="15m">15m</button>
+        <button type="button" data-r="1h">1h</button>
+        <button type="button" data-r="6h">6h</button>
+        <button type="button" data-r="24h">24h</button>
+        <button type="button" data-r="48h">48h</button>
+      </div>
+      <div class="segmented" id="intervalSeg">
+        <button type="button" class="active" data-v="3s">3s</button>
+        <button type="button" data-v="5s">5s</button>
+        <button type="button" data-v="10s">10s</button>
+      </div>
+      <button type="button" class="tt-act" id="viewportBtn">
+        <svg class="ico" viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+        <span id="viewportLabel">手机预览</span>
+      </button>
+      <button type="button" class="tt-act" id="themeBtn">
+        <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+        <span>切换主题</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Host meta strip -->
+  <div class="meta-bar">
+    <strong>REN7000K-26IRX</strong>
+    <span class="tag">Ubuntu 24.04.4 LTS</span>
+    <span class="tag mono">7.0.0-31-generic · amd64</span>
+    <span class="tag">已运行 91 天 20 小时</span>
+    <span class="tag mono">负载 4.31 / 3.88 / 3.03</span>
+    <span class="tag ok" style="margin-left:auto"><span class="dot" style="background:var(--ok)"></span>后台内存巡检正常 · 近 10h 回收 56 次</span>
+  </div>
+
+  <main class="content">
+    <!-- Row 1: Compact Resource Overview (no dead whitespace) -->
+    <section class="overview-grid">
+      <!-- CPU Card -->
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">CPU <span class="card-sub">i7-14650HX · 24 核</span></div>
+          <div style="display:flex;gap:6px">
+            <span class="tag mono">57°C</span>
+            <span class="tag ok mono" title="Linux PSI CPU some avg10">PSI 1.2%</span>
+          </div>
+        </div>
+        <div class="kpi-row">
+          <span class="kpi-num" id="cpuPct" style="color:var(--ok)">22%</span>
+          <span class="kpi-detail">用户 17% · 系统 5% · 等待 0.4%</span>
+        </div>
+        <div class="cores" id="cpuCores"></div>
+        <div class="chart-wrap">
+          <div class="chart-meta">
+            <span>历史轨迹 (<span class="range-label">15m</span>)</span>
+            <span class="mono" id="cpuChartMeta">峰值 46% · 均值 24%</span>
+          </div>
+          <div class="chart-box" id="cpuChartBox"></div>
+        </div>
+      </div>
+
+      <!-- Memory + zram + Disk Swap Card -->
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">内存与压缩交换</div>
+          <div style="display:flex;gap:6px">
+            <button type="button" class="tt-act primary" id="batchReclaimBtn">
+              <svg class="ico" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 1-9 9m9-9a9 9 0 0 0-9-9m9 9H3m9 9a9 9 0 0 1-9-9m9 9c1.66 0 3-4.03 3-9s-1.34-9-3-9m0 18c-1.66 0-3-4.03-3-9s1.34-9 3-9"/></svg>
+              压缩空闲冷页
+            </button>
+            <button type="button" class="tt-act" id="swapClearBtn" title="仅在物理可用内存充足时允许">清空磁盘 Swap</button>
+          </div>
+        </div>
+        <div class="kpi-row">
+          <span class="kpi-num" id="memPct" style="color:var(--ok)">52%</span>
+          <span class="kpi-detail" id="memDetail">已用 16.2 GB / 31.0 GB · 可用 14.0 GB</span>
+        </div>
+        <div class="bar-track"><div class="bar-fill" id="memBar" style="width:52%;background:var(--ok)"></div></div>
+        <div class="chart-wrap">
+          <div class="chart-meta">
+            <span>历史轨迹 (<span class="range-label">15m</span>) · <span style="color:var(--purple)">— 物理 RAM</span> <span style="color:var(--warn);margin-left:6px">--- 磁盘 Swap</span></span>
+            <span class="mono" id="memChartMeta">峰值 65% · 当前 52%</span>
+          </div>
+          <div class="chart-box" id="memChartBox"></div>
+        </div>
+        <div class="mem-breakdown-rows">
+          <div class="mem-subrow">
+            <div class="mem-subhead">
+              <span style="color:var(--text-secondary)">zram 内存压缩（zstd · 良性）</span>
+              <span class="mono" id="zramText" style="color:var(--accent)">12.0 GB → 1.9 GB RAM · 6.3×</span>
+            </div>
+            <div class="bar-track"><div class="bar-fill" id="zramBar" style="width:78%;background:var(--accent)"></div></div>
+          </div>
+          <div class="mem-subrow">
+            <div class="mem-subhead">
+              <span style="color:var(--text-secondary)">磁盘 Swap（/swap.img）</span>
+              <span class="mono" id="diskSwapText" style="color:var(--warn)">5.0 GB / 8.0 GB</span>
+            </div>
+            <div class="bar-track"><div class="bar-fill" id="diskSwapBar" style="width:62%;background:var(--warn)"></div></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- GPU + Net + Disk Compact Card -->
+      <div class="card">
+        <div class="compact-stack">
+          <div class="mini-section">
+            <div class="card-head">
+              <span class="card-title">GPU <span class="card-sub">RTX 4070 Ti SUPER</span></span>
+              <span class="mono card-sub">0% · 27°C · 10.8W</span>
+            </div>
+            <div class="mem-subhead">
+              <span class="card-sub">显存</span>
+              <span class="mono card-sub">169 MB / 16.0 GB</span>
+            </div>
+            <div class="bar-track"><div class="bar-fill" style="width:2%;background:var(--ok)"></div></div>
+          </div>
+          <div class="mini-section">
+            <div class="card-head">
+              <span class="card-title">网络</span>
+              <span class="mono card-sub">下行 1.8 MB/s · 上行 118 KB/s</span>
+            </div>
+            <svg viewBox="0 0 300 28" preserveAspectRatio="none" style="width:100%;height:24px;display:block">
+              <polyline points="0,22 30,20 60,21 90,17 120,20 150,18 180,19 210,16 240,18 270,15 300,8" fill="none" stroke="var(--accent)" stroke-width="1.5"/>
+              <polyline points="0,25 30,24 60,26 90,23 120,25 150,24 180,25 210,23 240,25 270,22 300,21" fill="none" stroke="var(--warn)" stroke-width="1.3"/>
+            </svg>
+          </div>
+          <div class="mini-section">
+            <div class="card-head">
+              <span class="card-title">磁盘 <span class="card-sub mono">/</span></span>
+              <span class="mono card-sub">468 GB / 937 GB · 53%</span>
+            </div>
+            <div class="bar-track"><div class="bar-fill" style="width:53%;background:var(--ok)"></div></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Row 2: Resource Attribution Breakdown -->
+    <section class="attrib-card">
+      <div class="card-head">
+        <div class="card-title">
+          资源归因分布
+          <span class="card-sub" id="attribHint">点击分类筛选下方列表（共 21.4 GB RAM+Swap）</span>
+        </div>
+        <div class="segmented" id="attribMetricSeg">
+          <button type="button" class="active" data-m="mem">按内存</button>
+          <button type="button" data-m="cpu">按 CPU</button>
+        </div>
+      </div>
+      <div class="stacked-bar" id="stackedBar"></div>
+      <div class="chip-row" id="catChips"></div>
+    </section>
+
+    <!-- Row 3: Actionable Governance Panel -->
+    <section class="panel">
+      <div class="panel-toolbar">
+        <div class="tabs" id="viewTabs">
+          <button type="button" class="tab-btn active" data-tab="sessions">会话管理 (<span id="sessCount">6</span>)</button>
+          <button type="button" class="tab-btn" data-tab="procs">进程与容器 (<span id="procCount">7</span>)</button>
+          <button type="button" class="tab-btn" data-tab="patrol">自动治理与宿主</button>
+        </div>
+        <div class="toolbar-controls" id="tableControls">
+          <input class="search-input" id="searchInput" placeholder="搜索会话 / 进程 / 容器..." />
+          <div class="segmented" id="sortSeg">
+            <button type="button" class="active" data-s="total">RAM+Swap</button>
+            <button type="button" data-s="rss">物理 RAM</button>
+            <button type="button" data-s="swap">Swap</button>
+            <button type="button" data-s="cpu">CPU%</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 1: Sessions -->
+      <div class="table-wrap" id="tab-sessions">
+        <table>
+          <thead>
+            <tr>
+              <th>会话 / Agent</th>
+              <th>状态</th>
+              <th class="num">CPU%</th>
+              <th class="num">物理 RAM</th>
+              <th class="num">zram / Swap</th>
+              <th class="num">操作（不退出 Agent）</th>
+            </tr>
+          </thead>
+          <tbody id="sessionTbody"></tbody>
+        </table>
+      </div>
+
+      <!-- Tab 2: Processes & Containers -->
+      <div class="table-wrap" id="tab-procs" style="display:none">
+        <table>
+          <thead>
+            <tr>
+              <th>进程 / 容器</th>
+              <th>分类 / 状态</th>
+              <th class="num">CPU%</th>
+              <th class="num">物理 RAM</th>
+              <th class="num">Swap</th>
+              <th class="num">安全治理</th>
+            </tr>
+          </thead>
+          <tbody id="procTbody"></tbody>
+        </table>
+      </div>
+
+      <!-- Tab 3: Auto Patrol & Hosts -->
+      <div id="tab-patrol" style="display:none">
+        <div class="patrol-grid">
+          <div class="patrol-box">
+            <div class="card-head">
+              <span class="card-title">后台内存巡检（memory-patrol）</span>
+              <span class="tag ok">运行中</span>
+            </div>
+            <div class="card-sub">每 60s 巡检空闲/大内存后台会话，自动温和压冷页进 zram，反弹时指数退避（15m→60m），绝不退出任何 Agent。</div>
+            <div class="mono" style="font-size:12px;color:var(--text-primary)">近 10h 回收：56 次 · 累计 ~2.4 GB · 防抖退避 3 个</div>
+          </div>
+          <div class="patrol-box">
+            <div class="card-head">
+              <span class="card-title">测试孤儿与僵尸残留</span>
+              <span class="tag warn" id="orphanTag">26 个 · 171 MB</span>
+            </div>
+            <div class="card-sub">仅匹配 `/tmp/Test*`、`claude-review-fixture` 等测试残留与 0-pane 空壳宿主，不触碰任何业务会话。</div>
+            <div>
+              <button type="button" class="tt-act warn" id="cleanOrphansBtn">一键清理测试孤儿</button>
+            </div>
+          </div>
+          <div class="patrol-box">
+            <div class="card-head">
+              <span class="card-title">默认控堆与数据留存策略</span>
+              <span class="tag accent">每日自动清理</span>
+            </div>
+            <div class="card-sub mono" style="line-height:1.7">
+              监控历史: 仅保留 48h · 每日自动清理 (&lt;250 KB)<br/>
+              Node Agent: --max-old-space-size=768<br/>
+              Go Agent: GOGC=50 · GOMEMLIMIT=384MiB<br/>
+              roami-term: 16B vtCell · GOMEMLIMIT=128MiB
+            </div>
+          </div>
+        </div>
+        <div class="host-list">
+          <div style="font-size:12px;color:var(--text-secondary);font-weight:600;margin-bottom:2px">roami-term 宿主实例</div>
+          <div class="host-row">
+            <div>
+              <div class="item-title">host-3651013-1797869533 <span class="tag ok" style="margin-left:6px">活跃主宿主 · 新版</span></div>
+              <div class="item-sub">PID 3651027 · 16B vtCell + GOMEMLIMIT=128MiB · 新会话默认落入</div>
+            </div>
+            <div class="mono" style="font-size:13px">19.3 MB RSS · 1 pane</div>
+          </div>
+          <div class="host-row">
+            <div>
+              <div class="item-title">host-14159-1797527467 <span class="tag" style="margin-left:6px">draining · 旧版</span></div>
+              <div class="item-sub">PID 14177 · 23 个存量会话持续运行中，全部关闭后自动退休</div>
+            </div>
+            <div class="mono" style="font-size:13px;color:var(--warn)">693.5 MB RSS · 23 panes</div>
+          </div>
+          <div class="host-row">
+            <div>
+              <div class="item-title">host-1839245 &amp; host-2416047 <span class="tag" style="margin-left:6px">draining · 旧版</span></div>
+              <div class="item-sub">各剩 4 个存量会话，自动等待清空退休</div>
+            </div>
+            <div class="mono" style="font-size:13px">93.8 MB RSS · 8 panes</div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- Confirmation Modal -->
+<div class="modal-mask" id="modalMask">
+  <div class="modal">
+    <div class="modal-title" id="modalTitle">确认操作</div>
+    <div class="modal-body" id="modalBody"></div>
+    <div class="modal-foot">
+      <button type="button" class="tt-act" id="modalCancel">取消</button>
+      <button type="button" class="tt-act danger" id="modalConfirm">确认执行</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const state = {
+  activeTab: 'sessions',
+  attribMetric: 'mem',
+  selectedCat: 'all',
+  sortBy: 'total',
+  range: '15m',
+  query: '',
+  memUsedGB: 16.2,
+  memTotalGB: 31.0,
+  zramDataGB: 12.0,
+  zramRamGB: 1.9,
+  diskSwapGB: 5.0,
+  diskSwapTotalGB: 8.0,
+  orphansCleaned: false,
+  historyByRange: {
+    '15m': {
+      cpu: [19,21,24,22,28,35,31,26,23,25,29,34,46,38,29,24,21,23,25,22],
+      mem: [54,54,55,55,56,56,55,55,54,54,53,53,54,53,53,52,52,52,52,52],
+      swap:[66,66,65,65,65,64,64,64,63,63,63,63,63,62,62,62,62,62,62,62],
+    },
+    '1h': {
+      cpu: [16,22,38,52,44,30,25,28,41,36,27,22,19,24,33,46,29,24,23,22],
+      mem: [58,58,59,60,59,58,57,57,56,56,55,55,54,54,53,53,53,52,52,52],
+      swap:[72,72,71,70,70,69,68,68,67,66,66,65,65,64,64,63,63,62,62,62],
+    },
+    '6h': {
+      cpu: [14,18,26,64,71,48,32,20,17,22,35,58,42,28,24,19,31,45,26,22],
+      mem: [64,65,65,64,62,60,59,58,58,57,56,55,55,54,54,53,53,52,52,52],
+      swap:[96,95,94,88,78,74,72,70,69,68,67,66,65,64,64,63,63,62,62,62],
+    },
+    '24h': {
+      cpu: [18,24,42,78,66,38,22,15,12,14,19,31,55,68,49,33,26,38,28,22],
+      mem: [66,67,68,66,65,64,63,62,61,60,59,58,57,56,55,54,53,53,52,52],
+      swap:[98,98,97,96,95,90,82,76,74,72,70,69,68,66,65,64,63,63,62,62],
+    },
+    '48h': {
+      cpu: [20,28,48,72,54,30,18,14,22,40,65,58,34,19,16,25,44,36,28,22],
+      mem: [62,64,66,68,69,68,67,66,65,64,62,60,59,57,56,55,54,53,52,52],
+      swap:[94,96,98,98,98,97,96,95,92,86,80,76,72,70,68,66,65,64,63,62],
+    }
+  },
+  sessions: [
+    { id: 'swarm-sw-63020cb63-mem-1t93ztyt-2f88e45c', name: 'Roami宣传执行 / B站维护', agent: 'minimax-code', cat: 'agent', idle: '后台 TUI', attached: 0, cpu: 1.8, rss: 582, swap: 145, frozen: false, compactable: false },
+    { id: '2026-1217-1535-jdti', name: 'swarm-review-续', agent: 'agy', cat: 'agent', idle: '空闲 48m', attached: 0, cpu: 0.4, rss: 640, swap: 124, frozen: false, compactable: false },
+    { id: 'swarm-sw-63020cb63-mem-dkg6szrv-b8eeb6a9', name: 'Roami宣传执行 / X维护', agent: 'minimax-code', cat: 'agent', idle: '后台 TUI', attached: 0, cpu: 1.2, rss: 512, swap: 168, frozen: false, compactable: false },
+    { id: '2026-1221-1932-wmsg', name: '筹划结果原型', agent: 'minimax-code', cat: 'agent', idle: '空闲 26m', attached: 0, cpu: 0.2, rss: 468, swap: 74, frozen: false, compactable: false },
+    { id: '2026-1218-1223-ua47', name: '部署联调与录屏验收', agent: 'agy', cat: 'agent', idle: '空闲 3h', attached: 0, cpu: 0.1, rss: 342, swap: 102, frozen: false, compactable: false },
+    { id: '2026-1218-1618-p5y3', name: 'Roami官网', agent: 'claude', cat: 'agent', idle: '空闲 18h', attached: 0, cpu: 0.0, rss: 248, swap: 223, frozen: false, compactable: true },
+  ],
+  procs: [
+    { id: 'docker:omniroute', name: 'omniroute', sub: 'Docker · Up 3 months · healthy', cat: 'docker', kind: 'docker', cpu: 0.6, rss: 320, swap: 268, protected: false, unhealthy: false, niced: false },
+    { id: 'pid:1896405', name: 'chrome --type=renderer', sub: 'PID 1896405 · Headless 标签页', cat: 'chrome', kind: 'proc', cpu: 3.4, rss: 391, swap: 10, protected: false, unhealthy: false, niced: false },
+    { id: 'pid:1716758', name: 'chrome --type=gpu-process', sub: 'PID 1716758 · Headless GPU', cat: 'chrome', kind: 'proc', cpu: 2.1, rss: 268, swap: 88, protected: false, unhealthy: false, niced: false },
+    { id: 'pid:2000478', name: 'chrome-runtime/driver.mjs _daemon', sub: 'PID 2000478 · 重复 daemon 实例', cat: 'chrome', kind: 'proc', cpu: 0.5, rss: 147, swap: 0, protected: false, unhealthy: true, niced: false },
+    { id: 'docker:acp-tiles', name: 'acp-tiles', sub: 'Docker · Up 2 months · unhealthy', cat: 'docker', kind: 'docker', cpu: 0.1, rss: 18, swap: 62, protected: false, unhealthy: true, niced: false },
+    { id: 'pid:4035349', name: 'roami-term (/tmp/TestNative...)', sub: 'PID 4035349 · 测试孤儿残留', cat: 'orphan', kind: 'orphan', cpu: 0.0, rss: 27, swap: 21, protected: false, unhealthy: false, niced: false },
+    { id: 'pid:3721178', name: 'roami server', sub: 'PID 3721178 · 核心服务（防误杀保护）', cat: 'other', kind: 'proc', cpu: 1.5, rss: 125, swap: 0, protected: true, unhealthy: false, niced: false },
+  ]
+};
+
+const categories = [
+  { id: 'all', name: '全部', color: '#8b949e', memGB: 21.4, cpu: 22.0, count: 128 },
+  { id: 'agent', name: 'Agent 会话', color: '#58a6ff', memGB: 11.7, cpu: 8.6, count: 45 },
+  { id: 'chrome', name: 'Chrome 浏览器', color: '#a371f7', memGB: 2.75, cpu: 6.4, count: 35 },
+  { id: 'docker', name: 'Docker 容器', color: '#39c5cf', memGB: 1.28, cpu: 2.2, count: 10 },
+  { id: 'term', name: 'roami-term', color: '#3fb950', memGB: 0.85, cpu: 1.1, count: 7 },
+  { id: 'orphan', name: '测试孤儿', color: '#d29922', memGB: 0.17, cpu: 0.1, count: 26 },
+  { id: 'other', name: '系统及其他', color: '#6e7681', memGB: 4.65, cpu: 3.6, count: 5 },
+];
+
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => el.classList.remove('show'), 2800);
+}
+
+let modalAction = null;
+function openConfirm(title, body, onConfirm) {
+  document.getElementById('modalTitle').textContent = title;
+  document.getElementById('modalBody').textContent = body;
+  modalAction = onConfirm;
+  document.getElementById('modalMask').classList.add('open');
+}
+document.getElementById('modalCancel').onclick = () => document.getElementById('modalMask').classList.remove('open');
+document.getElementById('modalConfirm').onclick = () => {
+  document.getElementById('modalMask').classList.remove('open');
+  if (modalAction) modalAction();
+};
+
+function renderCores() {
+  const vals = [18, 12, 34, 22, 16, 48, 25, 62, 19, 54, 15, 72, 20, 14, 11, 9];
+  document.getElementById('cpuCores').innerHTML = vals.map(v =>
+    `<div class="core-bar" style="height:${Math.max(12, v)}%;background:${v > 65 ? 'var(--warn)' : 'var(--ok)'}"></div>`
+  ).join('');
+}
+
+function renderInteractiveChart(boxId, primary, secondary, colorPrimary, colorSecondary, unitLabel) {
+  const box = document.getElementById(boxId);
+  const W = 320, H = 52;
+  const maxVal = 100;
+  const toPts = (arr) => arr.map((v, i) => {
+    const x = (i / (arr.length - 1)) * W;
+    const y = H - (Math.min(maxVal, Math.max(0, v)) / maxVal) * (H - 8) - 4;
+    return [x, y];
+  });
+  const pPts = toPts(primary);
+  const pLine = pPts.map(p => p.map(n => n.toFixed(1)).join(',')).join(' ');
+  const pArea = `0,${H} ${pLine} ${W},${H}`;
+  let sSvg = '';
+  let sPts = null;
+  if (secondary && secondary.length === primary.length) {
+    sPts = toPts(secondary);
+    const sLine = sPts.map(p => p.map(n => n.toFixed(1)).join(',')).join(' ');
+    sSvg = `<polyline points="${sLine}" fill="none" stroke="${colorSecondary}" stroke-width="1.3" stroke-dasharray="4 3" opacity="0.9"/>`;
+  }
+  box.innerHTML = `
+    <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="width:100%;height:100%;display:block">
+      <line x1="0" y1="${H*0.5}" x2="${W}" y2="${H*0.5}" stroke="var(--border-subtle)" stroke-dasharray="2 3" stroke-width="1"/>
+      <polygon points="${pArea}" fill="${colorPrimary}" opacity="0.16"/>
+      <polyline points="${pLine}" fill="none" stroke="${colorPrimary}" stroke-width="1.7"/>
+      ${sSvg}
+      <line class="crosshair" x1="0" y1="0" x2="0" y2="${H}" stroke="var(--text-secondary)" stroke-width="1" stroke-dasharray="2 2" style="display:none"/>
+      <circle class="focus-dot" cx="0" cy="0" r="3" fill="${colorPrimary}" style="display:none"/>
+    </svg>
+    <div class="chart-tip"></div>
+  `;
+  const svg = box.querySelector('svg');
+  const tip = box.querySelector('.chart-tip');
+  const cross = box.querySelector('.crosshair');
+  const dot = box.querySelector('.focus-dot');
+  const rangeMins = { '15m': 15, '1h': 60, '6h': 360, '24h': 1440, '48h': 2880 }[state.range] || 15;
+
+  box.onmousemove = (e) => {
+    const rect = box.getBoundingClientRect();
+    const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+    const idx = Math.round(ratio * (primary.length - 1));
+    const [px, py] = pPts[idx];
+    const ago = Math.round((1 - idx / (primary.length - 1)) * rangeMins);
+    const tLabel = ago === 0 ? '现在' : (ago >= 60 ? `-${(ago/60).toFixed(1)}h` : `-${ago}m`);
+    cross.setAttribute('x1', px); cross.setAttribute('x2', px); cross.style.display = '';
+    dot.setAttribute('cx', px); dot.setAttribute('cy', py); dot.style.display = '';
+    tip.textContent = secondary
+      ? `${tLabel} · RAM ${primary[idx]}% · 磁盘Swap ${secondary[idx]}%`
+      : `${tLabel} · ${unitLabel} ${primary[idx]}%`;
+    tip.style.display = 'block';
+  };
+  box.onmouseleave = () => {
+    cross.style.display = 'none';
+    dot.style.display = 'none';
+    tip.style.display = 'none';
+  };
+}
+
+function renderCharts() {
+  const h = state.historyByRange[state.range];
+  document.querySelectorAll('.range-label').forEach(el => el.textContent = state.range);
+  const cpuPeak = Math.max(...h.cpu);
+  const cpuAvg = Math.round(h.cpu.reduce((a, b) => a + b, 0) / h.cpu.length);
+  document.getElementById('cpuChartMeta').textContent = `峰值 ${cpuPeak}% · 均值 ${cpuAvg}%`;
+  renderInteractiveChart('cpuChartBox', h.cpu, null, 'var(--accent)', null, 'CPU');
+
+  const memPeak = Math.max(...h.mem);
+  const memCur = h.mem[h.mem.length - 1];
+  document.getElementById('memChartMeta').textContent = `峰值 ${memPeak}% · 当前 ${memCur}%`;
+  renderInteractiveChart('memChartBox', h.mem, h.swap, 'var(--purple)', 'var(--warn)', 'RAM');
+}
+
+function pushMemPoint() {
+  const memPct = Math.round((state.memUsedGB / state.memTotalGB) * 100);
+  const swapPct = Math.round((state.diskSwapGB / state.diskSwapTotalGB) * 100);
+  Object.values(state.historyByRange).forEach(h => {
+    h.mem.push(memPct);
+    if (h.mem.length > 20) h.mem.shift();
+    h.swap.push(swapPct);
+    if (h.swap.length > 20) h.swap.shift();
+  });
+}
+
+function renderOverview() {
+  const pct = Math.round((state.memUsedGB / state.memTotalGB) * 100);
+  const avail = (state.memTotalGB - state.memUsedGB - 0.8).toFixed(1);
+  document.getElementById('memPct').textContent = pct + '%';
+  document.getElementById('memBar').style.width = pct + '%';
+  document.getElementById('memDetail').textContent = `已用 ${state.memUsedGB.toFixed(1)} GB / ${state.memTotalGB.toFixed(1)} GB · 可用 ${avail} GB`;
+  const ratio = (state.zramDataGB / Math.max(state.zramRamGB, 0.1)).toFixed(1);
+  document.getElementById('zramText').textContent = `${state.zramDataGB.toFixed(1)} GB → ${state.zramRamGB.toFixed(1)} GB RAM · ${ratio}×`;
+  document.getElementById('zramBar').style.width = Math.min(100, Math.round((state.zramDataGB / 15.5) * 100)) + '%';
+  document.getElementById('diskSwapText').textContent = `${state.diskSwapGB.toFixed(1)} GB / ${state.diskSwapTotalGB.toFixed(1)} GB`;
+  document.getElementById('diskSwapBar').style.width = Math.round((state.diskSwapGB / state.diskSwapTotalGB) * 100) + '%';
+  renderCharts();
+}
+
+function renderAttribution() {
+  const metric = state.attribMetric;
+  const items = categories.filter(c => c.id !== 'all');
+  const total = items.reduce((a, b) => a + (metric === 'mem' ? b.memGB : b.cpu), 0);
+  document.getElementById('attribHint').textContent =
+    metric === 'mem'
+      ? `点击分类筛选下方列表（总计 ${total.toFixed(1)} GB RAM+Swap）`
+      : `点击分类筛选下方列表（总计 ${total.toFixed(1)}% CPU）`;
+
+  document.getElementById('stackedBar').innerHTML = items.map(c => {
+    const val = metric === 'mem' ? c.memGB : c.cpu;
+    const pct = (val / total) * 100;
+    const dim = state.selectedCat !== 'all' && state.selectedCat !== c.id ? 'opacity:0.3;' : '';
+    return `<div class="stacked-seg" data-cat="${c.id}" style="flex:${val};background:${c.color};${dim}" title="${c.name}: ${metric === 'mem' ? val.toFixed(2)+' GB' : val.toFixed(1)+'%'} (${pct.toFixed(1)}%)"></div>`;
+  }).join('');
+
+  document.getElementById('catChips').innerHTML = categories.map(c => {
+    const val = metric === 'mem' ? `${c.memGB.toFixed(c.memGB >= 10 ? 1 : 2)} GB` : `${c.cpu.toFixed(1)}%`;
+    return `<button type="button" class="cat-chip ${state.selectedCat === c.id ? 'active' : ''}" data-cat="${c.id}">
+      <span class="dot" style="background:${c.color}"></span>
+      <span>${c.name}</span>
+      <span class="val">${val}</span>
+    </button>`;
+  }).join('');
+
+  document.querySelectorAll('[data-cat]').forEach(el => {
+    el.onclick = () => {
+      const cat = el.getAttribute('data-cat');
+      state.selectedCat = state.selectedCat === cat ? 'all' : cat;
+      if (state.selectedCat === 'chrome' || state.selectedCat === 'docker' || state.selectedCat === 'orphan') {
+        switchTab('procs');
+      } else if (state.selectedCat === 'agent') {
+        switchTab('sessions');
+      }
+      renderAttribution();
+      renderTables();
+    };
+  });
+}
+
+function sortItems(arr) {
+  return [...arr].sort((a, b) => {
+    if (state.sortBy === 'rss') return b.rss - a.rss;
+    if (state.sortBy === 'swap') return b.swap - a.swap;
+    if (state.sortBy === 'cpu') return b.cpu - a.cpu;
+    return (b.rss + b.swap) - (a.rss + a.swap);
+  });
+}
+
+function renderTables() {
+  const q = state.query.trim().toLowerCase();
+
+  const sess = sortItems(state.sessions.filter(s => {
+    if (state.selectedCat !== 'all' && s.cat !== state.selectedCat) return false;
+    if (q && !(s.name.toLowerCase().includes(q) || s.agent.toLowerCase().includes(q) || s.id.toLowerCase().includes(q))) return false;
+    return true;
+  }));
+  document.getElementById('sessCount').textContent = state.sessions.length;
+  document.getElementById('sessionTbody').innerHTML = sess.length ? sess.map(s => `
+    <tr>
+      <td>
+        <div class="item-title">${s.name} <span class="tag mono" style="margin-left:4px">${s.agent}</span></div>
+        <div class="item-sub">${s.id}</div>
+      </td>
+      <td>
+        ${s.frozen
+          ? '<span class="tag warn">已冻结 (CPU=0)</span>'
+          : `<span class="tag">${s.idle}</span>`}
+      </td>
+      <td class="num">${s.frozen ? '0.0%' : s.cpu.toFixed(1) + '%'}</td>
+      <td class="num" style="color:${s.rss >= 500 ? 'var(--warn)' : 'var(--text-primary)'}">${s.rss} MB</td>
+      <td class="num" style="color:var(--text-secondary)">${s.swap} MB</td>
+      <td>
+        <div class="actions">
+          <button type="button" class="tt-act primary" onclick="reclaimOne('${s.id}')" ${s.rss < 200 ? 'disabled' : ''}>压缩冷页</button>
+          ${s.compactable ? `<button type="button" class="tt-act" onclick="compactOne('${s.id}')">/compact</button>` : ''}
+          <button type="button" class="tt-act ${s.frozen ? 'ok' : 'warn'}" onclick="toggleFreeze('${s.id}')">${s.frozen ? '恢复' : '冻结'}</button>
+        </div>
+      </td>
+    </tr>
+  `).join('') : `<tr><td colspan="6" style="text-align:center;color:var(--text-secondary);padding:24px">无匹配会话</td></tr>`;
+
+  const procs = sortItems(state.procs.filter(p => {
+    if (state.selectedCat !== 'all' && p.cat !== state.selectedCat) return false;
+    if (q && !(p.name.toLowerCase().includes(q) || p.sub.toLowerCase().includes(q))) return false;
+    return true;
+  }));
+  document.getElementById('procCount').textContent = state.procs.length;
+  document.getElementById('procTbody').innerHTML = procs.length ? procs.map(p => `
+    <tr>
+      <td>
+        <div class="item-title">${p.name}</div>
+        <div class="item-sub">${p.sub}</div>
+      </td>
+      <td>
+        ${p.unhealthy ? '<span class="tag danger">异常 / 重复</span>' :
+          p.protected ? '<span class="tag ok">核心受保护</span>' :
+          p.niced ? '<span class="tag accent">已降优先级 (+10)</span>' :
+          `<span class="tag">${p.cat}</span>`}
+      </td>
+      <td class="num">${p.cpu.toFixed(1)}%</td>
+      <td class="num">${p.rss} MB</td>
+      <td class="num" style="color:var(--text-secondary)">${p.swap} MB</td>
+      <td>
+        <div class="actions">
+          ${p.protected
+            ? '<span class="card-sub">防误杀锁定</span>'
+            : p.kind === 'docker'
+              ? `<button type="button" class="tt-act danger" onclick="stopContainer('${p.id}')">停止容器</button>`
+              : `<button type="button" class="tt-act" onclick="reniceProc('${p.id}')" ${p.niced ? 'disabled' : ''}>降优先级</button>
+                 <button type="button" class="tt-act danger" onclick="killProc('${p.id}')">温和终止</button>`}
+        </div>
+      </td>
+    </tr>
+  `).join('') : `<tr><td colspan="6" style="text-align:center;color:var(--text-secondary);padding:24px">无匹配进程或容器</td></tr>`;
+}
+
+window.reclaimOne = (id) => {
+  const s = state.sessions.find(x => x.id === id);
+  if (!s) return;
+  const delta = Math.min(96, Math.round(s.rss * 0.22));
+  s.rss -= delta;
+  s.swap += delta;
+  state.memUsedGB = Math.max(8, state.memUsedGB - delta / 1024 * 0.84);
+  state.zramDataGB += delta / 1024;
+  state.zramRamGB += (delta / 1024) / 6.3;
+  pushMemPoint();
+  renderOverview();
+  renderTables();
+  toast(`已将「${s.name}」的 ${delta} MB 冷页压入 zram（Agent 进程持续在线）`);
+};
+
+window.compactOne = (id) => {
+  const s = state.sessions.find(x => x.id === id);
+  if (!s) return;
+  toast(`已向空闲会话「${s.name}」发送 /compact 整理上下文`);
+};
+
+window.toggleFreeze = (id) => {
+  const s = state.sessions.find(x => x.id === id);
+  if (!s) return;
+  s.frozen = !s.frozen;
+  renderTables();
+  toast(s.frozen ? `已冻结「${s.name}」（cgroup.freeze，CPU 立即归零，随时可无损恢复）` : `已恢复「${s.name}」运行`);
+};
+
+window.stopContainer = (id) => {
+  const p = state.procs.find(x => x.id === id);
+  if (!p) return;
+  openConfirm(`停止 Docker 容器 ${p.name}`, `将执行 docker stop ${p.name}（不会删除镜像与数据），预计释放 ${p.rss + p.swap} MB 内存/Swap。`, () => {
+    state.procs = state.procs.filter(x => x.id !== id);
+    state.memUsedGB = Math.max(8, state.memUsedGB - p.rss / 1024);
+    renderOverview();
+    renderTables();
+    toast(`容器 ${p.name} 已停止，释放 ${p.rss} MB 物理内存`);
+  });
+};
+
+window.reniceProc = (id) => {
+  const p = state.procs.find(x => x.id === id);
+  if (!p) return;
+  p.niced = true;
+  p.cpu = Math.max(0.2, p.cpu * 0.45);
+  renderTables();
+  toast(`已对 ${p.name} 设置 nice +10，降低 CPU 抢占`);
+};
+
+window.killProc = (id) => {
+  const p = state.procs.find(x => x.id === id);
+  if (!p) return;
+  openConfirm(`温和终止进程 ${p.name}`, `将向 ${p.sub} 发送 SIGTERM，预计释放 ${p.rss + p.swap} MB。`, () => {
+    state.procs = state.procs.filter(x => x.id !== id);
+    state.memUsedGB = Math.max(8, state.memUsedGB - p.rss / 1024);
+    renderOverview();
+    renderTables();
+    toast(`已终止 ${p.name}，释放 ${p.rss} MB 物理内存`);
+  });
+};
+
+document.getElementById('batchReclaimBtn').onclick = () => {
+  let totalDelta = 0;
+  let cnt = 0;
+  state.sessions.forEach(s => {
+    if (s.rss >= 240 && !s.frozen) {
+      const d = Math.min(80, Math.round(s.rss * 0.16));
+      s.rss -= d;
+      s.swap += d;
+      totalDelta += d;
+      cnt++;
+    }
+  });
+  if (cnt === 0) {
+    toast('所有后台会话已处于稳态低水位，无需重复压缩');
+    return;
+  }
+  state.memUsedGB = Math.max(8, state.memUsedGB - totalDelta / 1024 * 0.84);
+  state.zramDataGB += totalDelta / 1024;
+  state.zramRamGB += (totalDelta / 1024) / 6.3;
+  pushMemPoint();
+  renderOverview();
+  renderTables();
+  toast(`批量温和压缩完成：${cnt} 个后台会话压出 ${totalDelta} MB 冷页进 zram（0 个 Agent 退出）`);
+};
+
+document.getElementById('swapClearBtn').onclick = () => {
+  openConfirm('清空磁盘 Swap', '当前可用物理内存 14.0 GB > 磁盘 Swap 5.0 GB + 2 GB 安全余量，允许把磁盘换页读回物理内存。', () => {
+    state.memUsedGB += 1.4;
+    state.diskSwapGB = 0.2;
+    pushMemPoint();
+    renderOverview();
+    toast('已启动磁盘 Swap 回收，慢速磁盘换页已降至 0.2 GB');
+  });
+};
+
+document.getElementById('cleanOrphansBtn').onclick = () => {
+  if (state.orphansCleaned) return;
+  openConfirm('清理 26 个测试孤儿进程', '仅清理经路径白名单校验的 /tmp/Test* 测试残留进程与 0-pane 空壳宿主，预计释放 171 MB。', () => {
+    state.orphansCleaned = true;
+    state.procs = state.procs.filter(p => p.kind !== 'orphan');
+    document.getElementById('orphanTag').textContent = '0 个 · 0 MB';
+    document.getElementById('orphanTag').className = 'tag ok';
+    document.getElementById('cleanOrphansBtn').disabled = true;
+    renderTables();
+    toast('已清理 26 个测试孤儿进程，释放 171 MB');
+  });
+};
+
+function switchTab(tab) {
+  state.activeTab = tab;
+  document.querySelectorAll('#viewTabs .tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  document.getElementById('tab-sessions').style.display = tab === 'sessions' ? '' : 'none';
+  document.getElementById('tab-procs').style.display = tab === 'procs' ? '' : 'none';
+  document.getElementById('tab-patrol').style.display = tab === 'patrol' ? '' : 'none';
+  document.getElementById('tableControls').style.display = tab === 'patrol' ? 'none' : '';
+}
+
+document.querySelectorAll('#viewTabs .tab-btn').forEach(b => b.onclick = () => switchTab(b.dataset.tab));
+document.querySelectorAll('#attribMetricSeg button').forEach(b => b.onclick = () => {
+  state.attribMetric = b.dataset.m;
+  document.querySelectorAll('#attribMetricSeg button').forEach(x => x.classList.toggle('active', x === b));
+  renderAttribution();
+});
+document.querySelectorAll('#sortSeg button').forEach(b => b.onclick = () => {
+  state.sortBy = b.dataset.s;
+  document.querySelectorAll('#sortSeg button').forEach(x => x.classList.toggle('active', x === b));
+  renderTables();
+});
+document.querySelectorAll('#rangeSeg button').forEach(b => b.onclick = () => {
+  state.range = b.dataset.r;
+  document.querySelectorAll('#rangeSeg button').forEach(x => x.classList.toggle('active', x === b));
+  renderCharts();
+});
+document.querySelectorAll('#intervalSeg button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('#intervalSeg button').forEach(x => x.classList.toggle('active', x === b));
+  toast(`概览刷新频率已切至 ${b.dataset.v}（归因列表 10s 节流）`);
+});
+document.getElementById('searchInput').oninput = (e) => {
+  state.query = e.target.value;
+  renderTables();
+};
+document.getElementById('themeBtn').onclick = () => {
+  const html = document.documentElement;
+  html.setAttribute('data-theme', html.getAttribute('data-theme') === 'dark' ? 'light' : 'dark');
+};
+document.getElementById('viewportBtn').onclick = () => {
+  const sh = document.getElementById('shell');
+  const phone = sh.classList.toggle('phone-preview');
+  document.getElementById('viewportLabel').textContent = phone ? '桌面预览' : '手机预览';
+};
+
+renderCores();
+renderOverview();
+renderAttribution();
+renderTables();
+</script>
+</body>
+</html>

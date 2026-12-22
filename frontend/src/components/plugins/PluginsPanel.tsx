@@ -290,7 +290,7 @@ function PluginDetail({ plugin, initialTab, locale, t, onChanged, cronSubPath, c
           }] : []),
           ...(m.id === HOST_MONITOR_ID ? [{
             key: 'monitor', label: t('plugins.monitor.tab'),
-            children: <HostMonitorPanel pluginId={m.id} enabled={plugin.enabled} t={t} />,
+            children: <HostMonitorPanel pluginId={m.id} enabled={plugin.enabled} t={t} onOpenSession={onOpenSession} />,
           }] : []),
           // 守护 tab 排在「配置」前面:对这个插件来说「谁被守着」才是主任务,
           // 全局默认已经被提到面板顶上那句白话里了
