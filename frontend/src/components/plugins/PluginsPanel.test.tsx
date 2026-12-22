@@ -155,7 +155,9 @@ it('blocks editing after a configuration load failure and recovers without submi
     return []
   })
   render(<PluginsPanel initialId="roam.host-monitor" />)
+  await screen.findByText('Monitor content')
   fireEvent.click(await screen.findByRole('tab', { name: 'plugins.tabConfig' }))
+  await waitFor(() => expect(screen.queryByText('Monitor content')).toBeNull())
   await screen.findByText('plugins.configLoadFailed')
   expect(screen.queryByRole('textbox', { name: 'Destination' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'plugins.save' })).toBeNull()

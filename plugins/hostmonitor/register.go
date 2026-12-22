@@ -23,13 +23,18 @@ func Manifest() manifest.Manifest {
 		},
 		Runtime: manifest.Runtime{Kind: "builtin"},
 		Permissions: manifest.Perms{
-			// 采样读本机 /proc;GPU 经 nvidia-smi(声明白名单,采集不走宿主 API)
-			Commands: manifest.CommandPerms{Allow: []string{"nvidia-smi", "sudo -n swapoff", "sudo -n swapon"}},
+			// 采样读本机 /proc 与 /sys;GPU 经 nvidia-smi,容器经 docker(声明白名单)
+			Commands: manifest.CommandPerms{Allow: []string{"nvidia-smi", "docker ps", "docker stats", "docker stop", "sudo -n swapoff", "sudo -n swapon"}},
 		},
 		ActivationEvents: []string{"onCommand:host-monitor.stats"},
 		Contributes: manifest.Contribs{
 			Commands: []manifest.CommandContrib{
 				{ID: "host-monitor.stats", Title: manifest.LocaleText{"zh-CN": "采集一次资源快照(含近期趋势)", "en-US": "Take a resource snapshot (with recent trend)"}},
+				{ID: "host-monitor.history", Title: manifest.LocaleText{"zh-CN": "查询分层降采样历史轨迹(15m–48h)", "en-US": "Query tiered downsampled history (15m–48h)"}},
+				{ID: "host-monitor.breakdown", Title: manifest.LocaleText{"zh-CN": "采集资源归因、zram 压缩率、PSI 与会话/进程/容器排行", "en-US": "Collect resource attribution, zram ratio, PSI, and session/process/container rankings"}},
+				{ID: "host-monitor.process-action", Title: manifest.LocaleText{"zh-CN": "对非受保护进程执行降优先级或温和终止", "en-US": "Renice or gracefully terminate a non-protected process"}},
+				{ID: "host-monitor.container-stop", Title: manifest.LocaleText{"zh-CN": "停止指定运行中的 Docker 容器", "en-US": "Stop a running Docker container"}},
+				{ID: "host-monitor.clean-orphans", Title: manifest.LocaleText{"zh-CN": "预览或清理经白名单校验的测试孤儿与空宿主进程", "en-US": "Preview or clean whitelist-verified test orphan and 0-pane host processes"}},
 				{ID: "host-monitor.swap-clear", Title: manifest.LocaleText{"zh-CN": "把换出去的页读回内存(swapoff -a && swapon -a)", "en-US": "Read swapped-out pages back into RAM (swapoff -a && swapon -a)"}},
 				{ID: "host-monitor.swap-cycle", Title: manifest.LocaleText{"zh-CN": "读回内存(后台任务本体,由上一条派生)", "en-US": "Read pages back (the background job itself, spawned by swap-clear)"}},
 			},

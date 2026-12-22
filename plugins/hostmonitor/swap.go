@@ -22,9 +22,8 @@ import (
 // 内存;装不下的时候 OOM killer 当场开枪,而它挑的多半是最大的那个进程——也就是你正
 // 在跑的 agent。所以判据必须在动手之前算清楚,而不是「试试看」。
 
-// 读回来之后至少要给系统留这么多余量。1 GiB 是拍的,但拍在保守那一边:
-// 判定和执行之间隔着几秒,这几秒里内存还在动。
-const swapHeadroomBytes = uint64(1) << 30
+// 读回来之后至少要给系统留 2 GiB 余量：判定和执行之间隔着几秒，这几秒里内存还在动。
+const swapHeadroomBytes = uint64(2) << 30
 
 // SwapPlan 是「能不能清」的判定结果,也是确认框上要给人看的三个数。
 type SwapPlan struct {

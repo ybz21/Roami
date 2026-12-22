@@ -40,7 +40,7 @@ describe('交换空间告警', () => {
 
   it('用得不多时不喊，也不刺眼', async () => {
     show(0.8 * GB)
-    await waitFor(() => expect(screen.getByText(/^Swap /)).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('plugins.monitor.swapUsedTotal')).toBeTruthy())
     expect(screen.queryByText('plugins.monitor.swapCritical')).toBeNull()
     expect(swapBar()?.style.background).toContain('--ok')
   })
@@ -49,6 +49,6 @@ describe('交换空间告警', () => {
   it('没有交换分区就整块不画', async () => {
     show(0, 0)
     await waitFor(() => expect(screen.getByText('box')).toBeTruthy())
-    expect(screen.queryByText(/^Swap /)).toBeNull()
+    expect(screen.queryByText('plugins.monitor.swapUsedTotal')).toBeNull()
   })
 })

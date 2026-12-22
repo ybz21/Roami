@@ -19,7 +19,6 @@ import (
 )
 
 const (
-	historyMax    = 240              // 历史点数上限(3s 轮询 ≈ 12 分钟)
 	counterMaxAge = 10 * time.Minute // 计数器过期视为无效(避免跨重启差分出负数)
 )
 
@@ -27,8 +26,13 @@ const (
 func Activate(ctx *sdk.Ctx) sdk.Plugin {
 	return sdk.Plugin{
 		Commands: map[string]sdk.CommandHandler{
-			"stats":      stats,
-			"swap-clear": swapClear,
+			"stats":          stats,
+			"history":        historyCmd,
+			"breakdown":      breakdownCmd,
+			"process-action": processAction,
+			"container-stop": containerStop,
+			"clean-orphans":  cleanOrphans,
+			"swap-clear":     swapClear,
 			// 后台任务本体:由 swap-clear 起的脱离子进程调用,同步跑完 swapoff+swapon
 			"swap-cycle": swapCycle,
 		},
@@ -111,12 +115,13 @@ type NetStat struct {
 
 // HistoryDot is one compact point for the dashboard sparklines.
 type HistoryDot struct {
-	T   int64   `json:"t"` // unix 秒
-	CPU float64 `json:"cpu"`
-	Mem float64 `json:"mem"`
-	GPU float64 `json:"gpu"` // 多卡取最大利用率;无卡为 0
-	Rx  float64 `json:"rx"`  // bytes/s
-	Tx  float64 `json:"tx"`
+	T    int64   `json:"t"` // unix 秒
+	CPU  float64 `json:"cpu"`
+	Mem  float64 `json:"mem"`
+	Swap float64 `json:"swap,omitempty"` // 磁盘 Swap 使用率 %(无磁盘 Swap 时为总 Swap %)
+	GPU  float64 `json:"gpu"`            // 多卡取最大利用率;无卡为 0
+	Rx   float64 `json:"rx"`             // bytes/s
+	Tx   float64 `json:"tx"`
 }
 
 // counters is the persisted previous readout used for rate deltas.
@@ -147,15 +152,33 @@ func stats(ctx *sdk.Ctx, args map[string]string) (any, error) {
 	snap.GPUs = readGPUs()
 
 	saveCounters(ctx.StorageDir, sampled)
-	snap.History = appendHistory(ctx.StorageDir, HistoryDot{
-		T:   now.Unix(),
-		CPU: snap.CPU.UsagePercent,
-		Mem: snap.Memory.UsagePercent,
-		GPU: maxGPUUtil(snap.GPUs),
-		Rx:  snap.Network.RxBytesPerSec,
-		Tx:  snap.Network.TxBytesPerSec,
-	})
+	swapPct := 0.0
+	if ds := readDiskSwap(); ds.Total > 0 {
+		swapPct = ds.UsagePercent
+	} else if snap.Memory.SwapTotal > 0 {
+		swapPct = round1(100 * float64(snap.Memory.SwapUsed) / float64(snap.Memory.SwapTotal))
+	}
+	snap.History = appendTieredHistory(ctx.StorageDir, HistoryDot{
+		T:    now.Unix(),
+		CPU:  snap.CPU.UsagePercent,
+		Mem:  snap.Memory.UsagePercent,
+		Swap: swapPct,
+		GPU:  maxGPUUtil(snap.GPUs),
+		Rx:   snap.Network.RxBytesPerSec,
+		Tx:   snap.Network.TxBytesPerSec,
+	}, now, args["range"])
 	return snap, nil
+}
+
+func historyCmd(ctx *sdk.Ctx, args map[string]string) (any, error) {
+	return queryHistory(ctx.StorageDir, args["range"], time.Now()), nil
+}
+
+func breakdownCmd(ctx *sdk.Ctx, _ map[string]string) (any, error) {
+	if ctx.StorageDir != "" {
+		_ = os.MkdirAll(ctx.StorageDir, 0o755)
+	}
+	return collectBreakdown(ctx.StorageDir, time.Now()), nil
 }
 
 func maxGPUUtil(gpus []GPUStat) float64 {
@@ -197,29 +220,4 @@ func saveCounters(dir string, c *counters) {
 		return
 	}
 	os.WriteFile(filepath.Join(dir, "counters.json"), b, 0o644)
-}
-
-// appendHistory 把本次点追加进环形历史并返回全量(并发轮询的竞态最多丢
-// 一个点,可接受)。
-func appendHistory(dir string, dot HistoryDot) []HistoryDot {
-	if dir == "" {
-		return []HistoryDot{dot}
-	}
-	path := filepath.Join(dir, "history.json")
-	var hist []HistoryDot
-	if b, err := os.ReadFile(path); err == nil {
-		json.Unmarshal(b, &hist)
-	}
-	// 跨重启/久未轮询的陈旧段直接清掉,图上不连一条跨小时的假线
-	if n := len(hist); n > 0 && dot.T-hist[n-1].T > 600 {
-		hist = nil
-	}
-	hist = append(hist, dot)
-	if len(hist) > historyMax {
-		hist = hist[len(hist)-historyMax:]
-	}
-	if b, err := json.Marshal(hist); err == nil {
-		os.WriteFile(path, b, 0o644)
-	}
-	return hist
 }
