@@ -373,7 +373,17 @@ class ResourceLeases:
                 (now_ms(),),
             )
             db.execute(
-                "UPDATE resources SET state='quarantined',lease_until_ms=NULL WHERE owner_task_id IS NOT NULL AND state NOT IN ('paused','pausing')"
+                "UPDATE resources SET state='idle',owner_task_id=NULL,owner_run_id=NULL,"
+                "lease_until_ms=NULL,lease_epoch=lease_epoch+1 "
+                "WHERE owner_task_id IS NOT NULL AND state NOT IN ('paused','pausing') "
+                "AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id=resources.owner_task_id "
+                "AND t.state NOT IN ('succeeded','failed','cancelled','interrupted')) "
+                "AND NOT EXISTS (SELECT 1 FROM resource_actions a WHERE a.resource_id=resources.id "
+                "AND a.state IN ('running','unknown'))"
+            )
+            db.execute(
+                "UPDATE resources SET state='quarantined',lease_until_ms=NULL "
+                "WHERE owner_task_id IS NOT NULL AND state NOT IN ('paused','pausing')"
             )
 
         await self.db.call(write, write=True)

@@ -373,3 +373,113 @@ async def test_isolated_new_session_task_is_not_blocked_by_unrelated_occupied_wo
         assert queue.started == ["home-report"]
     finally:
         await queue.close()
+
+
+@pytest.mark.asyncio
+async def test_unknown_zombie_cli_task_does_not_consume_global_worker_slot(tmp_path):
+    queue = Admission()
+    queue.scheduler.settings.workers = 1
+    try:
+        occupied = tmp_path / "zombie-project"
+        queue.db.add("zombie", occupied, executor="cli", state="running")
+        queue.db.connection.execute(
+            "UPDATE task_attempts SET state='unknown' WHERE task_id='zombie'"
+        )
+        queue.db.add("other-cli", tmp_path / "fresh-project", executor="cli", state="queued")
+        await queue.scan()
+        assert queue.started == ["other-cli"]
+    finally:
+        await queue.close()
+
+
+@pytest.mark.asyncio
+async def test_memory_jobs_serialize_per_conversation_not_globally():
+    queue = Admission()
+    try:
+        for cid in ("conv-a", "conv-b"):
+            queue.db.connection.execute(
+                "INSERT INTO conversations(id,owner_id) VALUES(?,'alice')", (cid,)
+            )
+        queue.db.connection.execute(
+            "INSERT INTO jobs(id,kind,aggregate_id,payload_json,state,available_ms) "
+            "VALUES('m-a1','memory.extract','conv-a',?,'queued',?)",
+            (json.dumps({"conversationId": "conv-a"}), now_ms()),
+        )
+        queue.db.connection.execute(
+            "INSERT INTO jobs(id,kind,aggregate_id,payload_json,state,available_ms) "
+            "VALUES('m-a2','memory.extract','conv-a',?,'queued',?)",
+            (json.dumps({"conversationId": "conv-a"}), now_ms()),
+        )
+        queue.db.connection.execute(
+            "INSERT INTO jobs(id,kind,aggregate_id,payload_json,state,available_ms) "
+            "VALUES('m-b1','memory.extract','conv-b',?,'queued',?)",
+            (json.dumps({"conversationId": "conv-b"}), now_ms()),
+        )
+        # Ensure conversation_id is populated for memory jobs via aggregate_id fallback
+        queue.db.connection.execute(
+            "UPDATE jobs SET aggregate_id='conv-a' WHERE id IN ('m-a1','m-a2')"
+        )
+        await queue.scan()
+        assert sorted(queue.started) == ["m-a1", "m-b1"]
+    finally:
+        await queue.close()
+
+
+@pytest.mark.asyncio
+async def test_resource_leases_recover_releases_terminal_owner_and_quarantines_active(store):
+    from roami_agent.dispatch.resource_leases import ResourceLeases
+
+    leases_mgr = ResourceLeases(store)
+
+    def seed(db):
+        stamp = now_ms()
+        db.execute(
+            "INSERT INTO conversations(id,owner_id,title,created_ms,updated_ms) "
+            "VALUES('c1','alice','Home',?,?)",
+            (stamp, stamp),
+        )
+        db.execute(
+            "INSERT INTO branches(id,conversation_id,created_ms) VALUES('b1','c1',?)",
+            (stamp,),
+        )
+        db.execute(
+            "INSERT INTO messages(id,conversation_id,branch_id,seq,role,content_json,status,created_ms) "
+            "VALUES('m1','c1','b1',1,'user','{}','completed',?)",
+            (stamp,),
+        )
+        db.execute(
+            "INSERT INTO tasks(id,owner_id,origin_conversation_id,origin_branch_id,origin_message_id,"
+            "revision,intent_json,state,budget_json,created_ms,updated_ms) "
+            "VALUES('t-done','alice','c1','b1','m1',1,'{}','succeeded','{}',?,?),"
+            "('t-live','alice','c1','b1','m1',1,'{}','running','{}',?,?)",
+            (stamp, stamp, stamp, stamp),
+        )
+        db.execute(
+            "INSERT INTO resources(id,node_id,kind,resource_key,owner_id,owner_task_id,state,lease_epoch,lease_until_ms,created_by_task) "
+            "VALUES('r-done','local','browser','r-done','alice','t-done','held',1,?,1),"
+            "('r-live','local','browser','r-live','alice','t-live','held',1,?,1)",
+            (stamp + 60_000, stamp + 60_000),
+        )
+
+    await store.call(seed, write=True)
+    await leases_mgr.recover()
+    done_row = await store.call(
+        lambda db: db.execute(
+            "SELECT state,owner_task_id,lease_until_ms FROM resources WHERE id='r-done'"
+        ).fetchone()
+    )
+    live_row = await store.call(
+        lambda db: db.execute(
+            "SELECT state,owner_task_id,lease_until_ms FROM resources WHERE id='r-live'"
+        ).fetchone()
+    )
+    assert (done_row["state"], done_row["owner_task_id"], done_row["lease_until_ms"]) == (
+        "idle",
+        None,
+        None,
+    )
+    assert (live_row["state"], live_row["owner_task_id"], live_row["lease_until_ms"]) == (
+        "quarantined",
+        "t-live",
+        None,
+    )

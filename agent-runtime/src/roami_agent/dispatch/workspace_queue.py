@@ -58,6 +58,17 @@ def isolated_new_session_task(task):
     )
 
 
+def workspace_block_reason(digest, *, preparing, occupied):
+    """Single source of truth for directory admission vs queue diagnosis."""
+    if digest and digest in occupied:
+        return "workspace_occupied"
+    if not digest and occupied:
+        return "workspace_occupied"
+    if preparing:
+        return "workspace_preparing"
+    return None
+
+
 def workspace_activity(running, active):
     current = {}
     for item in running:
