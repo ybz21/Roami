@@ -35,25 +35,54 @@ function noticePreview(notice: AgentNotice, t: ReturnType<typeof useI18n>['t']) 
   return (notice.summary ?? '').replace(/!?\[([^\]\n]+)\]\([^\n)]*(?:\)|$)/gu, '$1').replace(/`([^`]+)`/gu, '$1').replace(/\*\*([^*\n]+)\*\*/gu, '$1')
 }
 
+function formatScheduledBody(body: string | undefined, t: ReturnType<typeof useI18n>['t']) {
+  if (!body) return ''
+  const trimmed = body.trim()
+  if (!trimmed.startsWith('{')) return body
+  try {
+    const parsed: unknown = JSON.parse(trimmed)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return body
+    const record = parsed as Record<string, unknown>
+    for (const field of ['error', 'message', 'reason', 'summary'] as const) {
+      const value = record[field]
+      if (typeof value === 'string' && value.trim()) return value.trim()
+      if (field === 'error' && value && typeof value === 'object' && !Array.isArray(value)) {
+        const nested = (value as Record<string, unknown>).message
+        if (typeof nested === 'string' && nested.trim()) return nested.trim()
+      }
+    }
+    return t('agent.notification.scheduledPayloadFallback')
+  } catch {
+    return body
+  }
+}
+
 export default function AgentInbox({ inbox, select, onNavigate, conversationId, includeScheduled }: { conversationId?: string; includeScheduled?: boolean; inbox: AgentInboxState; onNavigate?: () => void; select: (cid: string, branch?: string, message?: string) => void }) {
   const { t } = useI18n()
   const cid = conversationId || inbox.conversations[0]?.id
   const scheduled = useAgentData<{ items: InboxItem[] }>(includeScheduled ? '/inbox?scope=cron&limit=50' : null, 5000, 15_000)
-  if (!cid) return <div className="agent-notifications-body agent-inbox">
-    <section className="agent-panel-list">
-      <ScheduledNotices items={scheduled.value?.items ?? []} onNavigate={onNavigate} refresh={scheduled.refresh} />
-      {inbox.unavailable ? <p role="alert">{t('agent.requestFailed')}<button type="button" className="tt-act" onClick={inbox.refresh}>{t('agent.retry')}</button></p> : <Spin />}
-    </section>
-  </div>
+  if (!cid) {
+    const sortedScheduled = [...(scheduled.value?.items ?? [])].sort((a, b) => b.at - a.at)
+    return <div className="agent-notifications-body agent-inbox">
+      <section className="agent-panel-list">
+        {sortedScheduled.map(item => <ScheduledNoticeButton key={'cron:' + item.id} item={item} onNavigate={onNavigate} refresh={scheduled.refresh} />)}
+        {inbox.unavailable ? <p role="alert">{t('agent.requestFailed')}<button type="button" className="tt-act" onClick={inbox.refresh}>{t('agent.retry')}</button></p> : <Spin />}
+      </section>
+    </div>
+  }
   return <ConversationInbox key={agentDataKey('/agent/conversations/' + encodeURIComponent(cid))} conversationId={cid}
     inbox={inbox} select={select} onNavigate={onNavigate} scheduled={scheduled} />
 }
 
 type ScheduledInbox = ReturnType<typeof useAgentData<{ items: InboxItem[] }>>
+type TimelineEntry =
+  | { kind: 'cron'; at: number; item: InboxItem }
+  | { kind: 'agent'; at: number; notice: AgentNotice }
 
-function ScheduledNotices({ items, onNavigate, refresh }: { items: InboxItem[]; onNavigate?: () => void; refresh: () => void }) {
+function ScheduledNoticeButton({ item, onNavigate, refresh }: { item: InboxItem; onNavigate?: () => void; refresh: () => void }) {
   const { t, locale } = useI18n()
-  return items.map(item => <button type="button" className="agent-notice" data-unread={!item.read} key={item.id}
+  const preview = formatScheduledBody(item.body, t)
+  return <button type="button" className="agent-notice" data-unread={!item.read}
     onClick={() => {
       if (!item.read) void api('POST', '/inbox/read', { ids: [item.id] }).then(refresh).catch(() => {})
       const params = getHashParams().toString()
@@ -61,9 +90,9 @@ function ScheduledNotices({ items, onNavigate, refresh }: { items: InboxItem[]; 
       location.hash = '#/' + cronJobRoute('runs', item.label) + (params ? '?' + params : '')
     }}>
     <b>{t(item.type === 'cron.error' ? 'cron.noticeFailed' : 'cron.noticeDone', { name: item.label })}</b>
-    {item.body && <span>{item.body}</span>}
+    {preview && <span>{preview}</span>}
     <small>{new Date(item.at * 1000).toLocaleString(locale)}</small>
-  </button>)
+  </button>
 }
 
 function ConversationInbox({ inbox, select, onNavigate, conversationId, scheduled }: {
@@ -81,7 +110,12 @@ function ConversationInbox({ inbox, select, onNavigate, conversationId, schedule
   const readThrough = acknowledged.scope === scope ? acknowledged.cursor : 0
   const scheduledItems = scheduled.value?.items ?? []
   const scheduledUnread = scheduledItems.filter(item => !item.read)
+  const visibleScheduled = unreadOnly ? scheduledUnread : scheduledItems
   const notices = pages.items.filter(n => n.conversation_id === conversationId && (!unreadOnly || !n.read && n.id > readThrough))
+  const timeline: TimelineEntry[] = [
+    ...visibleScheduled.map(item => ({ kind: 'cron' as const, at: item.at * 1000, item })),
+    ...notices.map(notice => ({ kind: 'agent' as const, at: notice.created_ms, notice })),
+  ].sort((a, b) => b.at - a.at)
   const container = useRef<HTMLDivElement>(null)
   useBoundaryLoad(container, () => { void pages.loadMore() }, pages.hasMore && !pages.loadingMore && !pages.moreFailed)
   const navigation = useRef(0)
@@ -120,11 +154,12 @@ function ConversationInbox({ inbox, select, onNavigate, conversationId, schedule
     <section className="agent-panel-list"><h3>{t('agent.notification.messages')}</h3>
       {pages.loading && <Spin />}
       {pages.failed && <p role="alert">{t('agent.requestFailed')}<button type="button" className="tt-act" onClick={pages.refresh}>{t('agent.retry')}</button></p>}
-      <ScheduledNotices items={unreadOnly ? scheduledUnread : scheduledItems} onNavigate={onNavigate} refresh={scheduled.refresh} />
-      {!pages.loading && !pages.failed && !notices.length && !(unreadOnly ? scheduledUnread : scheduledItems).length && <p className="agent-muted">{t('agent.noNotifications')}</p>}
-      {notices.map(n => <button type="button" className="agent-notice" data-unread={!n.read && n.id > readThrough} key={n.id} onClick={() => { void openNotice(n) }}>
-        <b>{n.title === 'New conversation' ? t('agent.new') : n.title}</b><span>{noticePreview(n, t)}</span><small>{new Date(n.created_ms).toLocaleString(locale)}</small>
-      </button>)}
+      {!pages.loading && !pages.failed && !timeline.length && <p className="agent-muted">{t('agent.noNotifications')}</p>}
+      {timeline.map(entry => entry.kind === 'cron'
+        ? <ScheduledNoticeButton key={'cron:' + entry.item.id} item={entry.item} onNavigate={onNavigate} refresh={scheduled.refresh} />
+        : <button type="button" className="agent-notice" data-unread={!entry.notice.read && entry.notice.id > readThrough} key={'agent:' + entry.notice.id} onClick={() => { void openNotice(entry.notice) }}>
+            <b>{entry.notice.title === 'New conversation' ? t('agent.new') : entry.notice.title}</b><span>{noticePreview(entry.notice, t)}</span><small>{new Date(entry.notice.created_ms).toLocaleString(locale)}</small>
+          </button>)}
       <AgentPageBoundary more={pages.hasMore} loading={pages.loadingMore} failed={pages.moreFailed} load={() => { void pages.loadMore() }} />
     </section>
   </div>

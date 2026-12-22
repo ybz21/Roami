@@ -7,7 +7,6 @@ from test_argument_repair_progress import claimed_turn
 from test_foundations import call
 
 from roami_agent.app import Runtime
-from roami_agent.conversation.activity_payloads import activity_payload
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.models import ModelEvent
 from roami_agent.storage.database import rows
@@ -31,7 +30,7 @@ class ReplyModel:
 
 
 @pytest.mark.parametrize("text", ["Ordinary final answer", '<reply>{"enabled": false}</reply>'])
-async def test_plain_final_is_delivered_through_reply_without_transport_rejection(store, text):
+async def test_plain_final_is_delivered_directly_without_wrapping_in_reply_tool(store, text):
     model = ReplyModel([text])
     runtime = Runtime(store, model, require_final_tool=True)
     try:
@@ -40,6 +39,7 @@ async def test_plain_final_is_delivered_through_reply_without_transport_rejectio
         assert model.calls == 1
         events = await runtime.conversations.events("alice", turn["conversation_id"])
         assert [e["payload"]["text"] for e in events if e["kind"] == "message.delta"] == [text]
+        assert all(e["payload"].get("clear") for e in events if e["kind"] == "reply.preview")
         receipts = await store.call(
             lambda db: rows(
                 db,
@@ -48,15 +48,7 @@ async def test_plain_final_is_delivered_through_reply_without_transport_rejectio
                 (turn["id"],),
             )
         )
-        assert [item["state"] for item in receipts] == ["succeeded"]
-        assert json.loads(json.loads(receipts[0]["content_json"])["text"]) == {"accepted": True}
-        snapshot = await runtime.conversations.messages("alice", turn["conversation_id"])
-        activity = next(item for item in snapshot["activities"] if item["name"] == "reply")
-        assert activity["preview"]["output"] is None
-        detail = await store.call(
-            lambda db: activity_payload(db, "alice", turn["conversation_id"], activity["id"])
-        )
-        assert detail["output"] is None
+        assert receipts == []
     finally:
         await runtime.close()
 
@@ -73,7 +65,7 @@ async def test_explicit_text_submission_keeps_requested_markup_unchanged(store):
 
 
 async def test_invalid_plain_final_still_uses_existing_argument_repair(store):
-    model = ReplyModel(["Let me know if you need help", "Let me know if you need help"])
+    model = ReplyModel(["已完成。", "已完成。"])
     runtime = Runtime(store, model, require_final_tool=True)
     try:
         turn = await claimed_turn(runtime)
@@ -135,14 +127,14 @@ async def test_question_still_ends_the_turn_without_a_reply(store):
         await runtime.close()
 
 
-async def test_plain_final_still_passes_content_review(store):
+async def test_explicit_reply_json_still_passes_content_review(store):
     from roami_agent.replies.source_review import REVIEW_INSTRUCTIONS
 
     value = {"label": "original text", "enabled": False}
 
     class AcceptingReviewer(ReplyModel):
         def __init__(self):
-            super().__init__(["<reply>invalid transport</reply>", ("reply", {"json": value})])
+            super().__init__([("reply", {"json": value})])
             self.reviews, self.readings = 0, 0
 
         async def stream(self, messages, tools):
@@ -162,11 +154,10 @@ async def test_plain_final_still_passes_content_review(store):
     runtime = Runtime(store, model, review_replies=True, require_final_tool=True)
     try:
         turn = await claimed_turn(runtime)
-        assert await runtime.loop.run(turn, "main") == "<reply>invalid transport</reply>"
-        assert model.calls == 1 and model.reviews == 1 and model.readings == 0
+        assert json.loads(await runtime.loop.run(turn, "main")) == value
+        assert model.calls == 1 and model.reviews == 1 and model.readings == 1
         events = await runtime.conversations.events("alice", turn["conversation_id"])
-        assert [e["payload"]["text"] for e in events if e["kind"] == "message.delta"] == [
-            "<reply>invalid transport</reply>"
-        ]
+        deltas = [e for e in events if e["kind"] == "message.delta"]
+        assert json.loads(deltas[-1]["payload"]["text"]) == value
     finally:
         await runtime.close()

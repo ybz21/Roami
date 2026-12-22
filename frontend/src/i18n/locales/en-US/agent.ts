@@ -305,6 +305,8 @@ export default {
   'agent.notification.remindersHint': 'Ask in chat for a reminder, such as in ten minutes or every day at nine. Review or cancel it here.',
   'agent.notification.noReminders': 'No reminders yet',
   'agent.notification.reminderInactive': 'Finished or cancelled',
+  'agent.notification.inactiveReminders': 'Finished or cancelled ({count})',
+  'agent.notification.scheduledPayloadFallback': 'View run details',
   'agent.notification.dailyAt': 'Daily at {time} · {timezone}',
   'agent.notification.lastBrief': '{day} brief: {status}',
   'agent.notification.briefState.queued': 'Queued',

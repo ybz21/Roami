@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import json
+import re
 from contextlib import ExitStack, asynccontextmanager, nullcontext
 from itertools import count
 
@@ -28,6 +29,53 @@ from roami_agent.protocol.reply_stream_preview import ReplyStreamPreview
 from roami_agent.protocol.serialization import encoded
 from roami_agent.protocol.tool_batches import invalid_ending_batch
 from roami_agent.protocol.turn_progress import turn_progress
+
+_JSON_FENCE_RE = re.compile(r"```\s*json\b", re.IGNORECASE)
+_INTERNAL_ASSIGN_RE = re.compile(r"(?:stopConfirmed|outcomeKnown|inputStopped)\s*[=:]")
+_INTERNAL_TOKEN_RE = re.compile(r"\b(?:interrupted|succeeded|task_steer)\b")
+
+
+def _is_structured_json_reply(text: str) -> bool:
+    stripped = text.strip()
+    if not stripped:
+        return False
+    if _JSON_FENCE_RE.search(stripped):
+        return True
+    try:
+        json.loads(stripped)
+        return True
+    except ValueError:
+        return False
+
+
+def _has_internal_fields(text: str) -> bool:
+    has_han = any("\u3400" <= char <= "\u9fff" for char in text)
+    return bool(_INTERNAL_ASSIGN_RE.search(text) or (has_han and _INTERNAL_TOKEN_RE.search(text)))
+
+
+def _plain_text_fastpath_eligible(
+    turn: dict,
+    plan: dict,
+    *,
+    role: str,
+    completion,
+    finalizing: bool,
+    turn_used_tools: bool,
+) -> bool:
+    if (
+        role != "main"
+        or completion is not None
+        or finalizing
+        or turn_used_tools
+        or turn.get("trigger_kind", "user") != "user"
+        or turn.get("nativeCli")
+        or plan.get("coordinationEvidence")
+    ):
+        return False
+    current_messages = plan.get("messages", [])[plan.get("currentTurnStart", 0) :]
+    return not any(
+        message.get("role") == "tool" or message.get("tool_calls") for message in current_messages
+    )
 
 
 class AgentLoop:
@@ -165,6 +213,7 @@ class AgentLoop:
                 seen_rejections = set()
                 finalizing = False
                 finalization_error = None
+                turn_used_tools = False
 
                 async def prepare_context():
                     nonlocal catalog
@@ -205,6 +254,14 @@ class AgentLoop:
                         and self.require_final_tool
                         and not finalizing
                         and any(tool["function"]["name"] == "reply" for tool in catalog)
+                    )
+                    plain_fastpath_candidate = _plain_text_fastpath_eligible(
+                        turn,
+                        plan,
+                        role=role,
+                        completion=completion,
+                        finalizing=finalizing,
+                        turn_used_tools=turn_used_tools,
                     )
                     wire_hash = hashlib.sha256(
                         encoded(
@@ -291,7 +348,10 @@ class AgentLoop:
                                         not tool_final
                                         and (
                                             role != "main"
-                                            or not await self.gateway.reply_error(turn, text)
+                                            or (
+                                                not _has_internal_fields(text)
+                                                and not await self.gateway.reply_error(turn, text)
+                                            )
                                         )
                                     ):
                                         await self.journal.delta(turn, mid, text, buffer)
@@ -317,17 +377,33 @@ class AgentLoop:
                         self.preemptible.discard(tid)
                         plan, prompt = await prepare_context()
                         continue
-                    await preview.finish(calls, text)
+                    plain_fastpath = (
+                        plain_fastpath_candidate
+                        and not calls
+                        and bool(text.strip())
+                        and not _is_structured_json_reply(text)
+                    )
                     self.preemptible.discard(tid)
                     phase = "tools"
                     invalid_reply = (
                         role == "main"
-                        and not tool_final
+                        and (not tool_final or plain_fastpath)
                         and text.strip()
-                        and await self.gateway.reply_error(
-                            {**turn, "finalReplyCandidate": not calls}, text
+                        and (
+                            (
+                                "REPLY_INTERNAL_FIELDS"
+                                if plain_fastpath and _has_internal_fields(text)
+                                else None
+                            )
+                            or await self.gateway.reply_error(
+                                {**turn, "finalReplyCandidate": not calls}, text
+                            )
                         )
                     )
+                    if plain_fastpath and not invalid_reply:
+                        await preview.reset()
+                    else:
+                        await preview.finish(calls, text)
                     if (
                         role == "main"
                         and text.strip()
@@ -335,17 +411,27 @@ class AgentLoop:
                         and not invalid_reply
                         and self.reply_reviewer is not None
                         and not tool_final
+                        and not plain_fastpath
                     ):
                         invalid_reply = await self.reply_reviewer.final_error(turn, text)
-                    if not calls and text.strip() and (invalid_reply or tool_final):
+                    if (
+                        not calls
+                        and text.strip()
+                        and (invalid_reply or (tool_final and not plain_fastpath))
+                    ):
+                        wrapped_args = (
+                            {"mode": "brief", "text": text}
+                            if invalid_reply == "REPLY_INTERNAL_FIELDS"
+                            else {"text": text}
+                        )
                         calls = [
                             {
                                 "id": "call_" + identity()[:24],
                                 "type": "function",
-                                "function": {"name": "reply", "arguments": encoded({"text": text})},
+                                "function": {"name": "reply", "arguments": encoded(wrapped_args)},
                             }
                         ]
-                    if invalid_reply or tool_final:
+                    if invalid_reply or (tool_final and not plain_fastpath):
                         text, buffer = "", ""
                     if buffer:
                         await self.journal.delta(turn, mid, text, buffer)
@@ -379,6 +465,7 @@ class AgentLoop:
                     if not calls:
                         await self.context.after_turn(turn, instructions, catalog)
                         return text
+                    turn_used_tools = True
                     handed_off = role == "main"
                     request_complete = False
                     rejections = set()

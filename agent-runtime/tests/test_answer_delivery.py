@@ -60,6 +60,67 @@ async def test_specific_task_reply_cannot_silently_fall_back_to_queue_overview(s
         await runtime.close()
 
 
+def test_polite_closing_phrases_are_not_rejected_as_boilerplate():
+    assert (
+        validate_answer({"mode": "brief", "text": "已完成，有需要随时告诉我。"}, "告诉我结果")
+        == "已完成，有需要随时告诉我。"
+    )
+    assert (
+        validate_answer(
+            {"mode": "brief", "text": "All set! Let me know if you need anything else."},
+            "Tell me the result",
+        )
+        == "All set! Let me know if you need anything else."
+    )
+
+
+async def test_fastpath_rejects_internal_fields_even_with_require_final_tool(store):
+    rounds = 0
+
+    class Main:
+        model = "fastpath-internal-fields"
+
+        async def stream(self, messages, tools):
+            nonlocal rounds
+            rounds += 1
+            if rounds == 1:
+                yield ModelEvent("text", "任务已结束，stopConfirmed=false。")
+            else:
+                assert rounds == 2
+                assert json.loads(messages[-1]["content"])["error"] == "REPLY_INTERNAL_FIELDS"
+                yield ModelEvent(
+                    "tool",
+                    call("reply", {"mode": "brief", "text": "任务已结束。", "language": "zh"}),
+                )
+
+    runtime = Runtime(
+        store,
+        Main(),
+        settings=Settings(workers=0),
+        memory_model=ConversationModel(),
+        require_final_tool=True,
+    )
+    await runtime.start()
+    try:
+        c = await runtime.conversations.create("alice")
+        receipt = await runtime.chat.submit("alice", c["id"], "internal-1", "告诉我结果")
+        await completed(store, receipt["turnId"])
+        transcript = await runtime.conversations.messages("alice", c["id"])
+        replies = [
+            m["content"]["text"]
+            for m in transcript["messages"]
+            if m["role"] == "assistant" and m["content"].get("text")
+        ]
+        assert replies == ["任务已结束。"]
+        assert rounds == 2
+        events = await runtime.conversations.events("alice", c["id"])
+        assert [e["payload"]["text"] for e in events if e["kind"] == "message.delta"] == [
+            "任务已结束。"
+        ]
+    finally:
+        await runtime.close()
+
+
 @pytest.mark.parametrize("plain", [False, True])
 async def test_rejected_answer_is_not_published_and_correction_ends_without_rewrite(store, plain):
     rounds = 0
@@ -72,17 +133,15 @@ async def test_rejected_answer_is_not_published_and_correction_ends_without_rewr
             rounds += 1
             if rounds == 1:
                 if plain:
-                    yield ModelEvent("text", "已完成，随时告诉我。")
+                    yield ModelEvent("text", "已完成。")
                     return
                 yield ModelEvent(
                     "tool",
-                    call(
-                        "reply", {"mode": "brief", "text": "已完成，随时告诉我。", "language": "zh"}
-                    ),
+                    call("reply", {"mode": "brief", "text": "已完成。", "language": "en"}),
                 )
             else:
                 assert rounds == 2
-                assert json.loads(messages[-1]["content"])["error"] == "REPLY_BOILERPLATE"
+                assert json.loads(messages[-1]["content"])["error"] == "REPLY_LANGUAGE_MISMATCH"
                 if plain:
                     assert messages[-2]["tool_calls"][0]["type"] == "function"
                     assert messages[-1]["tool_call_id"].startswith("call_")
@@ -91,7 +150,7 @@ async def test_rejected_answer_is_not_published_and_correction_ends_without_rewr
                     "tool",
                     call(
                         "reply",
-                        {"mode": "brief", "text": "已完成。", "language": "zh"},
+                        {"mode": "brief", "text": "Completed.", "language": "en"},
                         "corrected",
                     ),
                 )
@@ -100,7 +159,7 @@ async def test_rejected_answer_is_not_published_and_correction_ends_without_rewr
     await runtime.start()
     try:
         c = await runtime.conversations.create("alice")
-        receipt = await runtime.chat.submit("alice", c["id"], "answer", "告诉我结果")
+        receipt = await runtime.chat.submit("alice", c["id"], "answer", "Tell me the result")
         await completed(store, receipt["turnId"])
         transcript = await runtime.conversations.messages("alice", c["id"])
         replies = [
@@ -108,7 +167,7 @@ async def test_rejected_answer_is_not_published_and_correction_ends_without_rewr
             for m in transcript["messages"]
             if m["role"] == "assistant" and m["content"].get("text")
         ]
-        assert replies == ["已完成。"]
+        assert replies == ["Completed."]
         assert rounds == 2
         assert await runtime.tasks.list("alice", c["id"]) == []
         receipts = await store.call(

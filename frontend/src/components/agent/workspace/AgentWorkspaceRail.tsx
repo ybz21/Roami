@@ -17,8 +17,14 @@ export default function AgentWorkspaceRail({ cid, connected, actions, inbox, tab
   projects: { id: string; name: string }[]; select: (cid: string, branch?: string, message?: string) => void
 }) {
   const { t } = useI18n()
-  const messageSummary = useAgentData<{ unread: number; conversationId?: string }>(cid ? '/agent/notifications/summary?conversationId=' + encodeURIComponent(cid) : null, 10000)
-  const unread = messageSummary.value?.conversationId === cid ? messageSummary.value.unread : 0
+  const usesInboxSummary = Boolean(cid && cid === inbox.conversations[0]?.id)
+  const fallbackSummary = useAgentData<{ unread: number; conversationId?: string }>(
+    cid && !usesInboxSummary ? '/agent/notifications/summary?conversationId=' + encodeURIComponent(cid) : null,
+    10000,
+  )
+  const unread = usesInboxSummary
+    ? inbox.unread
+    : (fallbackSummary.value?.conversationId === cid ? fallbackSummary.value.unread : 0)
   const label = (key: WorkspaceTab, icon: ReactNode) => <span className="agent-workspace-tab">{icon}{t('agent.workspace.' + key)}</span>
   return <aside className="agent-workspace-rail" data-tab={tab} aria-label={t('agent.workspace.title')}>
     <Tabs activeKey={tab} onChange={key => change(key as WorkspaceTab)} tabBarExtraContent={{ right: <div className="agent-workspace-toolbar">

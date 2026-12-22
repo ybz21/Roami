@@ -81,12 +81,8 @@ async def test_notification_history_survives_read_cursor(store):
     await runtime.start()
     try:
         c = await runtime.conversations.create("alice")
-        receipt = await runtime.chat.submit("alice", c["id"], "hello", "hello")
-        await until(
-            store,
-            lambda db: row(
-                db, "SELECT id FROM turns WHERE id=? AND state='completed'", (receipt["turnId"],)
-            ),
+        await runtime.notifications.publish(
+            "alice", c["id"], "Task completed", source="task", dedupe_key="history-1"
         )
         notices = await runtime.notifications.list("alice")
         assert notices and not notices[0]["read"]
