@@ -170,3 +170,54 @@ it('opens a native scheduled task notice from the node inbox', async () => {
   expect(api).toHaveBeenCalledWith('POST', '/inbox/read', { ids: [7] })
   history.replaceState(history.state, '', location.pathname)
 })
+
+it('merges scheduled and agent notices into one reverse-chronological timeline', async () => {
+  vi.mocked(api).mockImplementation(async (_method, path) => ({
+    data: path.includes('scope=cron')
+      ? {
+          items: [
+            { id: 1, type: 'cron.done', label: 'Old cron', body: 'old cron body', at: 100, read: true },
+            { id: 2, type: 'cron.done', label: 'Latest cron', body: 'latest cron body', at: 300, read: false },
+          ],
+        }
+      : path.includes('/summary') ? { conversationId: 'main', unread: 1, cursor: 10 }
+        : {
+            items: [
+              { id: 10, conversation_id: 'main', branch_id: 'branch', message_id: 'm1', title: 'Middle agent notice', summary: 'middle', created_ms: 200_000, read: false },
+              { id: 9, conversation_id: 'main', branch_id: 'branch', message_id: 'm0', title: 'Oldest agent notice', summary: 'oldest', created_ms: 50_000, read: true },
+            ],
+            nextCursor: null,
+          },
+  }))
+  const { container } = render(<AgentInbox includeScheduled inbox={inbox()} select={vi.fn()} />)
+  await screen.findByText('Middle agent notice')
+  await screen.findByText('latest cron body')
+  const items = Array.from(container.querySelectorAll('.agent-notice')).map(el => el.textContent || '')
+  expect(items).toHaveLength(4)
+  expect(items[0]).toContain('latest cron body')
+  expect(items[1]).toContain('Middle agent notice')
+  expect(items[2]).toContain('old cron body')
+  expect(items[3]).toContain('Oldest agent notice')
+})
+
+it('beautifies JSON object payloads in scheduled notice bodies and falls back cleanly', async () => {
+  vi.mocked(api).mockImplementation(async (_method, path) => ({
+    data: path.includes('scope=cron')
+      ? {
+          items: [
+            { id: 1, type: 'cron.error', label: 'Job A', body: JSON.stringify({ projectId: 'p1', error: 'Upstream timed out' }), at: 400, read: false },
+            { id: 2, type: 'cron.done', label: 'Job B', body: JSON.stringify({ projectId: 'p2', summary: 'Daily digest ready' }), at: 300, read: false },
+            { id: 3, type: 'cron.done', label: 'Job C', body: JSON.stringify({ projectId: 'p3', runId: 'r9' }), at: 200, read: false },
+            { id: 4, type: 'cron.done', label: 'Job D', body: '{not valid json', at: 100, read: true },
+          ],
+        }
+      : path.includes('/summary') ? { conversationId: 'main', unread: 0, cursor: 0 }
+        : { items: [], nextCursor: null },
+  }))
+  render(<AgentInbox includeScheduled inbox={inbox()} select={vi.fn()} />)
+  expect(await screen.findByText('Upstream timed out')).toBeTruthy()
+  expect(screen.getByText('Daily digest ready')).toBeTruthy()
+  expect(screen.getByText('agent.notification.scheduledPayloadFallback')).toBeTruthy()
+  expect(screen.getByText('{not valid json')).toBeTruthy()
+  expect(screen.queryByText(/projectId/)).toBeNull()
+})
