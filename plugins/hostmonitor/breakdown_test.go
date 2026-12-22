@@ -146,6 +146,18 @@ func TestClassifyProcessProtectsBusinessSessionsAndStrictOrphanWhitelist(t *test
 		t.Fatalf("spoofed argv[0] must not bypass real roami-core protection: %+v", spoofedCore)
 	}
 
+	// 7c. Path traversal in argv[0] when ExePath is unreadable MUST NOT match orphan whitelist!
+	traversalAgent := classifyProcess(rawProcess{
+		PID:     4004,
+		PPID:    1,
+		Name:    "claude",
+		Cmdline: "/tmp/Test/../../usr/local/bin/claude --resume x",
+		ExePath: "",
+	}, 9999, 9998, nil)
+	if !traversalAgent.Protected || traversalAgent.Orphan || traversalAgent.Category != CatAgent {
+		t.Fatalf("path traversal in argv[0] must not bypass agent protection: %+v", traversalAgent)
+	}
+
 	// 8. Chrome renderer is classified as chrome and NOT protected.
 	chromeProc := classifyProcess(rawProcess{PID: 6001, PPID: 6000, Name: "chrome", Cmdline: "/usr/bin/chrome --type=renderer"}, 9999, 9998, nil)
 	if chromeProc.Protected || chromeProc.Category != CatChrome {
@@ -200,6 +212,11 @@ func TestVerifyOrphanBeforeKillBlocksRacesAndReuse(t *testing.T) {
 	reused.StartTime = 999999
 	if ok, _ := verifyOrphanBeforeKill(item, reused, map[int]bool{4001: true}, 9999, 9998); ok {
 		t.Fatal("expected PID reuse (StartTime mismatch) to be rejected")
+	}
+
+	// test-tmp-orphan roami-term regained a pane before SIGTERM (no longer in freshZeroPanePIDs) -> MUST be rejected!
+	if ok, _ := verifyOrphanBeforeKill(item, liveOK, map[int]bool{}, 9999, 9998); ok {
+		t.Fatal("expected test-tmp-orphan roami-term that regained a pane to be rejected")
 	}
 
 	// Zero-pane roami-term re-attached a pane before SIGTERM!

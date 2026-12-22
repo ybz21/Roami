@@ -245,6 +245,60 @@ func TestTieredHistoryCoarseCorruptQuarantine(t *testing.T) {
 	}
 }
 
+func TestTieredHistoryPartialWriteFailureNoDoubleRollup(t *testing.T) {
+	dir := t.TempDir()
+	start := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+
+	// 1. First flush succeeds cleanly at 10:00:00 (CPU=100, 1 sample).
+	if _, err := appendTieredHistoryWithErr(dir, HistoryDot{T: start.Unix(), CPU: 100, Mem: 50}, start, "15m"); err != nil {
+		t.Fatalf("initial append: %v", err)
+	}
+	// 2. Append a fine point at 10:00:03 (CPU=20) — no coarse flush yet.
+	t2 := start.Add(3 * time.Second)
+	if _, err := appendTieredHistoryWithErr(dir, HistoryDot{T: t2.Unix(), CPU: 20, Mem: 50}, t2, "15m"); err != nil {
+		t.Fatalf("second append: %v", err)
+	}
+
+	// 3. Inject fault: make history-fine.json.tmp a directory so saveFineStore FAILS while saveCoarseStore SUCCEEDS!
+	fineTmpDir := filepath.Join(dir, historyFineFile+".tmp")
+	if err := os.Mkdir(fineTmpDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t3 := start.Add(60 * time.Second) // 10:01:00 -> triggers coarse flush!
+	_, err := appendTieredHistoryWithErr(dir, HistoryDot{T: t3.Unix(), CPU: 50, Mem: 50}, t3, "15m")
+	if err == nil {
+		t.Fatal("expected fine write failure when history-fine.json.tmp is a directory")
+	}
+
+	// 4. Clear fault and append next point at 10:01:03 (CPU=70).
+	// Coarse already persisted 10:00 (avg of 100,20 = 60.0) and 10:01 (50.0, count=1) with LastFlushedTS=t3.
+	// Next flush at 10:02:00 must NOT re-rollup 10:00:03 (CPU=20) into 10:00!
+	if err := os.Remove(fineTmpDir); err != nil {
+		t.Fatal(err)
+	}
+	t4 := start.Add(63 * time.Second)
+	if _, err := appendTieredHistoryWithErr(dir, HistoryDot{T: t4.Unix(), CPU: 70, Mem: 50}, t4, "15m"); err != nil {
+		t.Fatalf("t4 append: %v", err)
+	}
+	t5 := start.Add(123 * time.Second)
+	if _, err := appendTieredHistoryWithErr(dir, HistoryDot{T: t5.Unix(), CPU: 80, Mem: 50}, t5, "15m"); err != nil {
+		t.Fatalf("t5 append: %v", err)
+	}
+
+	coarse := loadCoarseStore(dir, t5)
+	if len(coarse.Coarse) != 3 {
+		t.Fatalf("expected 3 coarse buckets, got %d", len(coarse.Coarse))
+	}
+	// Minute 10:00 MUST stay 60.0 (exact mean of 100 and 20 — NOT diluted by double-counting 20).
+	if got := coarse.Coarse[0].toDot().CPU; got != 60.0 {
+		t.Fatalf("minute 10:00 CPU = %v, want 60.0 (no double rollup after partial failure)", got)
+	}
+	// Minute 10:01 MUST be 60.0 (exact mean of 50 and 70).
+	if got := coarse.Coarse[1].toDot().CPU; got != 60.0 {
+		t.Fatalf("minute 10:01 CPU = %v, want 60.0", got)
+	}
+}
+
 func TestTieredHistoryMigratesLegacyArray(t *testing.T) {
 	dir := t.TempDir()
 	now := time.Now()

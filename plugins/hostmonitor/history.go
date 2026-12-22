@@ -62,6 +62,7 @@ type fineHistoryStore struct {
 type coarseHistoryStore struct {
 	Version         int          `json:"v"`
 	LastPruneDay    string       `json:"d,omitempty"`
+	LastFlushedTS   int64        `json:"lf,omitempty"` // authoritative high-water mark to prevent double-rollup if fine save fails
 	LastBucketCount int          `json:"bc,omitempty"` // exact sample count of Coarse[len-1] for weighted merges
 	Coarse          []compactDot `json:"c,omitempty"`
 }
@@ -386,18 +387,24 @@ func appendTieredHistoryWithErr(dir string, dot HistoryDot, now time.Time, range
 	var coarseSt coarseHistoryStore
 	coarseLoaded := false
 
-	// Save coarse BEFORE advancing fineSt.LastCoarseFlush so a coarse write failure
-	// never loses un-flushed fine samples and retries cleanly on the next tick.
+	// Save coarse BEFORE advancing fineSt.LastCoarseFlush; coarseSt.LastFlushedTS acts as
+	// the authoritative high-water mark so even if coarse succeeds and fine save fails,
+	// the next tick will never double-rollup already-persisted fine points.
 	if needCoarseFlush {
 		coarseSt = loadCoarseStore(dir, now)
 		coarseLoaded = true
+		effectiveSince := fineSt.LastCoarseFlush
+		if coarseSt.LastFlushedTS > effectiveSince {
+			effectiveSince = coarseSt.LastFlushedTS
+		}
 		coarseSt.Coarse, coarseSt.LastBucketCount = rollupFineIntoCoarse(
 			coarseSt.Coarse,
 			coarseSt.LastBucketCount,
 			fineSt.Fine,
-			fineSt.LastCoarseFlush,
+			effectiveSince,
 		)
 		coarseSt.Coarse = trimBefore(coarseSt.Coarse, float64(now.Add(-historyCoarseWindow).Unix()), historyCoarseMax)
+		coarseSt.LastFlushedTS = dot.T
 
 		cleanupOK := true
 		if dayChanged {
@@ -409,9 +416,18 @@ func appendTieredHistoryWithErr(dir string, dot HistoryDot, now time.Time, range
 			}
 		}
 
-		// Estimate fine size from marshaling current fineSt.
-		fineEst := int64(len(fineSt.Fine) * 60)
-		if _, werr := saveCoarseStore(dir, &coarseSt, fineEst); werr != nil {
+		// Measure exact serialized fine store size to enforce the strict < 250 KB combined disk cap.
+		finePreview := fineSt
+		finePreview.Version = historyStoreVersion
+		finePreview.LastCoarseFlush = dot.T
+		if dayChanged && cleanupOK {
+			finePreview.LastPruneDay = today
+		}
+		exactFineBytes := int64(0)
+		if fb, merr := json.Marshal(&finePreview); merr == nil {
+			exactFineBytes = int64(len(fb))
+		}
+		if _, werr := saveCoarseStore(dir, &coarseSt, exactFineBytes); werr != nil {
 			if persistErr == nil {
 				persistErr = fmt.Errorf("save coarse history: %w", werr)
 			}

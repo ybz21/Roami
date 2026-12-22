@@ -124,8 +124,9 @@ func executeCleanOrphans(storageDir string, apply bool) (CleanOrphansResult, err
 		if err != nil {
 			continue
 		}
-		// If this is a zero-pane roami-term candidate, re-verify direct child count live right before kill.
-		if item.Reason == "zero-pane-term-host" {
+		// For ANY roami-term candidate (whether draining or /tmp/Test*), re-verify direct
+		// child/pane count live right before kill so an active pane is never killed mid-flight.
+		if item.Reason == "zero-pane-term-host" || isRoamiTermProcess(live.Name, live.Cmdline) {
 			latestRaws := scanProcProcesses("", time.Now())
 			_, freshZeroPanePIDs = analyzeTermHosts(latestRaws)
 		}

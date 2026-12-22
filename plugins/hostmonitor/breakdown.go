@@ -345,18 +345,35 @@ func extractArgv0(cmdline string) string {
 	return fields[0]
 }
 
+func isRoamiTermProcess(name, cmdline string) bool {
+	lowerName := strings.ToLower(name)
+	lowerCmd := strings.ToLower(cmdline)
+	return strings.Contains(lowerName, "roami-term") || strings.Contains(lowerCmd, "roami-term")
+}
+
+func hasPathTraversalSegment(p string) bool {
+	for _, seg := range strings.Split(p, "/") {
+		if seg == ".." {
+			return true
+		}
+	}
+	return false
+}
+
 // isTestOrphanExecutable strictly checks whether the process executable path itself
 // lives under a known Go test / fixture directory.
 // When /proc/<pid>/exe (exePath) is available, it is authoritative and spoofed argv[0]
 // CANNOT override a real system/agent binary. argv[0] is used only when exePath is empty.
+// Paths are cleaned with filepath.Clean and traversal segments ("..") are rejected.
 func isTestOrphanExecutable(cmdline, exePath string) (bool, string) {
-	exe := strings.TrimSuffix(strings.TrimSpace(exePath), " (deleted)")
-	if exe == "" {
-		exe = extractArgv0(cmdline)
+	raw := strings.TrimSuffix(strings.TrimSpace(exePath), " (deleted)")
+	if raw == "" {
+		raw = extractArgv0(cmdline)
 	}
-	if exe == "" {
+	if raw == "" || hasPathTraversalSegment(raw) {
 		return false, ""
 	}
+	exe := filepath.Clean(raw)
 	if strings.HasPrefix(exe, "/tmp/Test") {
 		return true, "test-tmp-orphan"
 	}
@@ -603,8 +620,10 @@ func verifyOrphanBeforeKill(item OrphanItem, live rawProcess, freshZeroPanePIDs 
 	if !pr.Orphan {
 		return false, "no longer matches orphan whitelist"
 	}
-	if item.Reason == "zero-pane-term-host" && !freshZeroPanePIDs[live.PID] {
-		return false, "roami-term host is no longer 0-pane draining"
+	if item.Reason == "zero-pane-term-host" || isRoamiTermProcess(live.Name, live.Cmdline) {
+		if !freshZeroPanePIDs[live.PID] {
+			return false, "roami-term host is no longer 0-pane"
+		}
 	}
 	return true, ""
 }
