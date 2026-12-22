@@ -305,6 +305,8 @@ export default {
   'agent.notification.remindersHint': '直接在聊天里说“十分钟后提醒我”或“每天九点提醒我”，这里查看和取消。',
   'agent.notification.noReminders': '还没有提醒',
   'agent.notification.reminderInactive': '已结束或取消',
+  'agent.notification.inactiveReminders': '已结束或取消 ({count})',
+  'agent.notification.scheduledPayloadFallback': '查看运行详情',
   'agent.notification.dailyAt': '每天 {time} · {timezone}',
   'agent.notification.lastBrief': '{day} 简报：{status}',
   'agent.notification.briefState.queued': '等待生成',

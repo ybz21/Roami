@@ -73,19 +73,19 @@ it('sends slash commands immediately instead of leaving stop trapped behind the 
 it('moves secondary actions into the open desktop workspace and keeps them reachable when closed', () => {
   state.layout.size = 'large'
   const page = render(<AgentChat {...props} />)
-  const rail = screen.getByRole('complementary', { name: 'workspace' })
-  expect(page.container.querySelector('.agent-chat-actions')).toBeNull()
-  fireEvent.click(within(rail).getByRole('button', { name: 'agent.notifications' }))
-  expect(props.notifications).toHaveBeenCalledTimes(1)
-  expect(within(rail).getByRole('button', { name: 'agent.composer.conversationMenu' })).toBeTruthy()
-  fireEvent.click(screen.getByRole('button', { name: 'close workspace' }))
   expect(screen.queryByRole('complementary', { name: 'workspace' })).toBeNull()
   const actions = page.container.querySelector('.agent-chat-actions')! as HTMLElement
   fireEvent.click(within(actions).getByRole('button', { name: 'agent.notifications' }))
-  expect(props.notifications).toHaveBeenCalledTimes(2)
+  expect(props.notifications).toHaveBeenCalledTimes(1)
   fireEvent.click(within(actions).getByRole('button', { name: 'agent.workspace.tasks' }))
-  expect(screen.getByRole('complementary', { name: 'workspace' })).toBeTruthy()
+  const rail = screen.getByRole('complementary', { name: 'workspace' })
   expect(page.container.querySelector('.agent-chat-actions')).toBeNull()
+  fireEvent.click(within(rail).getByRole('button', { name: 'agent.notifications' }))
+  expect(props.notifications).toHaveBeenCalledTimes(2)
+  expect(within(rail).getByRole('button', { name: 'agent.composer.conversationMenu' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'close workspace' }))
+  expect(screen.queryByRole('complementary', { name: 'workspace' })).toBeNull()
+  expect(page.container.querySelector('.agent-chat-actions')).toBeTruthy()
 })
 
 it('renders the phone task destination as an accessible icon without visible text', () => {
