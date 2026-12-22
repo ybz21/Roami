@@ -36,6 +36,7 @@ it('shows active reminders and collapses finished or cancelled reminders by defa
   expect(toggle.getAttribute('aria-expanded')).toBe('true')
   expect(screen.getByText('Cancelled reminder')).toBeTruthy()
   expect(screen.getByText('Finished reminder')).toBeTruthy()
+  expect(screen.getAllByRole('button', { name: 'agent.notification.cancelReminder' })).toHaveLength(1)
 
   fireEvent.click(toggle)
   expect(toggle.getAttribute('aria-expanded')).toBe('false')

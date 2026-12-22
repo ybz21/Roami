@@ -28,4 +28,4 @@ html[data-pointer="coarse"] .agent-notification-settings .ant-btn::after { conte
 .agent-inbox .agent-notifications-body { max-height:none; overflow:visible; }
 
 .agent-inbox .agent-notice > span { display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
-.agent-reminders-toggle { align-self:flex-start; gap:var(--sp-1); color:var(--text-muted); }
+.agent-reminders-toggle { align-self:flex-start; gap:var(--sp-1); }

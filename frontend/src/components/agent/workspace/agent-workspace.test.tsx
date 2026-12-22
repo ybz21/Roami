@@ -41,6 +41,12 @@ it('recovers from a malformed saved panel preference', () => {
   expect(state.open).toBe(false)
   expect(state.tab).toBe('tasks')
 })
+it('preserves open preference and falls back to tasks when saved tab is unknown', () => {
+  localStorage.setItem('roami.agent.workspace.local', JSON.stringify({ open: true, tab: 'unknown' }))
+  const state = renderHook(() => useAgentWorkspace(null)).result.current
+  expect(state.open).toBe(true)
+  expect(state.tab).toBe('tasks')
+})
 it.each(['activity', 'reminders'])('migrates the removed %s tab without changing the collapsed preference', tab => {
  localStorage.setItem('roami.agent.workspace.local', JSON.stringify({ open: false, tab }))
  const page = renderHook(() => useAgentWorkspace(null))
