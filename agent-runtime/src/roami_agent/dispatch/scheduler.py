@@ -12,6 +12,7 @@ from roami_agent.dispatch.workspace_queue import (
     directory_key,
     isolated_new_session_task,
     workspace_activity,
+    workspace_block_reason,
 )
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity, now_ms
@@ -162,7 +163,7 @@ class Scheduler:
             lambda db: rows(
                 db,
                 "SELECT t.id,t.origin_conversation_id AS conversation_id,t.target_json,t.intent_json,"
-                "a.executor_kind FROM tasks t "
+                "a.executor_kind,a.state AS attempt_state FROM tasks t "
                 "JOIN task_attempts a ON a.task_id=t.id AND a.task_revision=t.revision "
                 "WHERE t.state IN ('preparing','running','cancelling')",
             )
@@ -176,7 +177,10 @@ class Scheduler:
             return self.running_native_turns(db) if self.running_native_turns is not None else []
 
         native_mains = await self.db.call(native_directories)
-        external_running = sum(task["executor_kind"] == "cli" for task in running)
+        external_running = sum(
+            task["executor_kind"] == "cli" and task.get("attempt_state") != "unknown"
+            for task in running
+        )
         stamp = now_ms()
         reservations = await self.active_workspace_reservations(
             [
@@ -198,7 +202,12 @@ class Scheduler:
             if job["id"] in self.active:
                 continue
             memory_job = job["kind"].startswith("memory.") or job["kind"] == "context.maintain"
-            if memory_job and any(item.get("memory") for item in self.active.values()):
+            job_cid = job.get("conversation_id")
+            if memory_job and any(
+                item.get("memory")
+                and (not job_cid or not item.get("conversation") or item["conversation"] == job_cid)
+                for item in self.active.values()
+            ):
                 continue
             if job["kind"] == "swarm.advance" and any(
                 item["kind"] == "swarm.advance" and item["aggregate"] == job["aggregate_id"]
@@ -220,7 +229,9 @@ class Scheduler:
             )
             directory = directory_key(job) if workspace_job else None
             digest = leases.directory_digest(directory)
-            if workspace_job and (preparing or digest in occupied or (not digest and occupied)):
+            if workspace_job and workspace_block_reason(
+                digest, preparing=preparing, occupied=occupied
+            ):
                 continue
             if job.get("executor_kind") == "cli" and external_running >= self.settings.workers:
                 continue
@@ -302,7 +313,11 @@ class Scheduler:
         active_workers = [
             {"kind": item["kind"]} for item in self.active.values() if item["group"] == "worker"
         ]
-        external_jobs = [{"kind": "task.run"} for task in running if task["executor_kind"] == "cli"]
+        external_jobs = [
+            {"kind": "task.run"}
+            for task in running
+            if task["executor_kind"] == "cli" and task.get("attempt_state") != "unknown"
+        ]
         branches = {
             item["branch"]: {"kind": item["kind"]}
             for item in self.active.values()
@@ -328,26 +343,35 @@ class Scheduler:
                 return {"reason": "job_lease", "leaseUntilMs": job["lease_until_ms"]}
             cid = job["origin_conversation_id"]
             digest = leases.directory_digest(directory)
-            blocked = reservations.get(digest) if digest else None
-            if blocked:
-                return {
-                    "reason": "workspace_occupied",
-                    "directoryDigest": digest,
-                    "blockers": visible_blockers(blocked.values(), cid),
-                }
-            if not isolated_new_session_task(job) and not digest:
+            occupied_keys = reservations.keys() - {leases.PREPARING}
+            block_reason = (
+                None
+                if isolated_new_session_task(job)
+                else workspace_block_reason(
+                    digest,
+                    preparing=leases.PREPARING in reservations,
+                    occupied=occupied_keys,
+                )
+            )
+            if block_reason == "workspace_occupied":
+                blocked = reservations.get(digest) if digest else None
+                if blocked:
+                    return {
+                        "reason": "workspace_occupied",
+                        "directoryDigest": digest,
+                        "blockers": visible_blockers(blocked.values(), cid),
+                    }
                 occupied_blockers = [
                     blocker
                     for key, holders in reservations.items()
                     if key != leases.PREPARING
                     for blocker in holders.values()
                 ]
-                if occupied_blockers:
-                    return {
-                        "reason": "workspace_occupied",
-                        "blockers": visible_blockers(occupied_blockers, cid),
-                    }
-            if not isolated_new_session_task(job) and reservations.get(leases.PREPARING):
+                return {
+                    "reason": "workspace_occupied",
+                    "blockers": visible_blockers(occupied_blockers, cid),
+                }
+            if block_reason == "workspace_preparing":
                 return {
                     "reason": "workspace_preparing",
                     "blockers": visible_blockers(reservations[leases.PREPARING].values(), cid),
@@ -402,7 +426,8 @@ class Scheduler:
                 db,
                 "WITH ready AS (SELECT j.*,j.rowid AS position,t.branch_id,b.id AS native_branch_id,"
                 "a.executor_kind,k.target_json,k.intent_json,k.updated_ms AS task_updated_ms,"
-                "COALESCE(t.conversation_id,k.origin_conversation_id) AS conversation_id,"
+                "COALESCE(t.conversation_id,k.origin_conversation_id,"
+                "json_extract(j.payload_json,'$.conversationId')) AS conversation_id,"
                 "CASE WHEN j.kind='turn.run' AND t.trigger_kind='user' "
                 "AND COALESCE(json_extract(j.payload_json,'$.deferred'),0)=0 "
                 "THEN 0 ELSE 1 END AS background_turn FROM jobs j "
