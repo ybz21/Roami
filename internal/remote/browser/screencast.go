@@ -199,6 +199,8 @@ func runScreencast(sink frameSink, opts scOptions) {
 
 	conn := &cdp{ws: back}
 	mainFrameID := wsURL[strings.LastIndex(wsURL, "/")+1:]
+	unregisterTarget := registerScreencastTarget(mainFrameID)
+	defer unregisterTarget()
 	s := newScreencastSession(sink, conn, mainFrameID, browserUA(), opts)
 
 	s.initPage()

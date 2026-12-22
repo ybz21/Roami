@@ -409,6 +409,7 @@ func StartRecovery(parent context.Context) func() {
 		urls := savedRecoveryURLs()
 		watched, failures := len(urls) > 0, 0
 		var lastAttempt time.Time
+		var lastPatrol time.Time
 		for {
 			select {
 			case <-ctx.Done():
@@ -440,14 +441,32 @@ func StartRecovery(parent context.Context) func() {
 					urls = next
 					rememberRecoveryURLs(urls)
 				}
+				shouldPatrol := false
+				if len(pages) > 1 {
+					if interval := loadTabGovernanceConfig(nil).PatrolInterval; interval > 0 && time.Since(lastPatrol) >= interval {
+						shouldPatrol = true
+					}
+				}
 				if !*effectiveConfig().AutoRecover {
 					failures = 0
 					launchMu.Unlock()
+					if shouldPatrol {
+						lastPatrol = time.Now()
+						patrolCtx, cancelPatrol := context.WithTimeout(ctx, 15*time.Second)
+						reconcileIdleTabsContext(patrolCtx, pages)
+						cancelPatrol()
+					}
 					continue
 				}
 				if len(pages) == 0 || anyPageResponds(ctx, pages) {
 					failures = 0
 					launchMu.Unlock()
+					if shouldPatrol {
+						lastPatrol = time.Now()
+						patrolCtx, cancelPatrol := context.WithTimeout(ctx, 15*time.Second)
+						reconcileIdleTabsContext(patrolCtx, pages)
+						cancelPatrol()
+					}
 					continue
 				}
 			}

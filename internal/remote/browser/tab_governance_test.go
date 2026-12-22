@@ -1,0 +1,302 @@
+package browser
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
+	"github.com/ybz21/Roami/internal/browsertabs"
+)
+
+func TestLoadTabGovernanceConfigOverrides(t *testing.T) {
+	env := map[string]string{
+		"ROAMI_CHROME_TAB_PATROL_SECONDS":     "45",
+		"ROAMI_CHROME_IDLE_SLEEP_SECONDS":     "900",
+		"ROAMI_CHROME_IDLE_CLOSE_SECONDS":     "1200",
+		"ROAMI_CHROME_MAX_IDLE_RENDERERS":     "4",
+		"ROAMI_CHROME_BLANK_TAB_IDLE_SECONDS": "90",
+	}
+	cfg := loadTabGovernanceConfig(func(k string) string { return env[k] })
+	if cfg.PatrolInterval != 45*time.Second {
+		t.Fatalf("patrol interval = %v, want 45s", cfg.PatrolInterval)
+	}
+	if cfg.IdleSleepOverride != 900 || cfg.IdleCloseOverride != 1200 || !cfg.IdleCloseSet {
+		t.Fatalf("unexpected overrides: %+v", cfg)
+	}
+	if cfg.MaxIdleRenderers != 4 || cfg.BlankIdleSeconds != 90 {
+		t.Fatalf("unexpected limits: %+v", cfg)
+	}
+
+	humanPolicy := effectivePolicyForOrigin(browsertabs.Defaults(), "human", cfg)
+	if humanPolicy.SleepAfterSeconds != 900 || humanPolicy.CloseAfterSeconds != 0 {
+		t.Fatalf("human policy should honor sleep override without auto-closing: %+v", humanPolicy)
+	}
+	agentPolicy := effectivePolicyForOrigin(browsertabs.Defaults(), "agent", cfg)
+	if agentPolicy.SleepAfterSeconds != 120 || agentPolicy.CloseAfterSeconds != 1200 {
+		t.Fatalf("agent policy mismatch: %+v", agentPolicy)
+	}
+}
+
+func TestPlanTabGovernanceProtectsActivePinnedMirroredAndBusyTabs(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	staleMs := now.Add(-40 * time.Minute).UnixMilli()
+	recentMs := now.Add(-30 * time.Second).UnixMilli()
+
+	pages := []target{
+		{ID: "front-order", URL: "https://example.com/active"},
+		{ID: "front-tracked", URL: "https://example.com/tracked"},
+		{ID: "mirrored", URL: "https://example.com/mirrored"},
+		{ID: "pinned", URL: "https://example.com/pinned"},
+		{ID: "busy", URL: "https://example.com/busy"},
+		{ID: "human-idle", URL: "https://mail.example.com"},
+		{ID: "agent-sleep", URL: "https://docs.example.com"},
+		{ID: "agent-close", URL: "https://old.example.com"},
+		{ID: "blank-idle", URL: "about:blank"},
+		{ID: "agent-recent", URL: "https://fresh.example.com"},
+	}
+	entries := map[string]browsertabs.Entry{
+		"front-order":   {Origin: "agent", LastUsedAt: staleMs},
+		"front-tracked": {Origin: "agent", LastUsedAt: staleMs},
+		"mirrored":      {Origin: "agent", LastUsedAt: staleMs},
+		"pinned":        {Origin: "agent", Pinned: true, LastUsedAt: staleMs},
+		"busy":          {Origin: "agent", LastUsedAt: staleMs, Busy: map[string]string{"op1": "start"}},
+		"human-idle":    {Origin: "human", LastUsedAt: staleMs},
+		"agent-sleep":   {Origin: "agent", LastUsedAt: now.Add(-5 * time.Minute).UnixMilli()},
+		"agent-close":   {Origin: "agent", LastUsedAt: now.Add(-15 * time.Minute).UnixMilli()},
+		"blank-idle":    {Origin: "human", LastUsedAt: now.Add(-3 * time.Minute).UnixMilli()},
+		"agent-recent":  {Origin: "agent", LastUsedAt: recentMs},
+	}
+
+	cfg := loadTabGovernanceConfig(func(string) string { return "" })
+	actions := planTabGovernance(
+		pages,
+		entries,
+		browsertabs.Defaults(),
+		"front-tracked",
+		map[string]bool{"mirrored": true},
+		now,
+		cfg,
+	)
+
+	got := map[string]tabGovernanceAction{}
+	for _, a := range actions {
+		got[a.Target.ID] = a
+	}
+
+	for _, protected := range []string{"front-order", "front-tracked", "mirrored", "pinned", "busy", "agent-recent"} {
+		if _, touched := got[protected]; touched {
+			t.Fatalf("protected tab %q must not be touched, got %+v", protected, got[protected])
+		}
+	}
+	if got["human-idle"].Kind != tabActionSleep || got["human-idle"].Reason != "idle_sleep" {
+		t.Fatalf("human-idle should sleep, got %+v", got["human-idle"])
+	}
+	if got["agent-sleep"].Kind != tabActionSleep {
+		t.Fatalf("agent-sleep should sleep, got %+v", got["agent-sleep"])
+	}
+	if got["agent-close"].Kind != tabActionClose || got["agent-close"].Reason != "idle_close" {
+		t.Fatalf("agent-close should close, got %+v", got["agent-close"])
+	}
+	if got["blank-idle"].Kind != tabActionClose || got["blank-idle"].Reason != "idle_blank" {
+		t.Fatalf("blank-idle should close, got %+v", got["blank-idle"])
+	}
+}
+
+func TestPlanTabGovernanceCapsAwakeIdleRenderers(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	pages := []target{
+		{ID: "active", URL: "https://example.com/0"},
+		{ID: "bg-1", URL: "https://example.com/1"},
+		{ID: "bg-2", URL: "https://example.com/2"},
+		{ID: "bg-3", URL: "https://example.com/3"},
+		{ID: "bg-4", URL: "https://example.com/4"},
+	}
+	// All human tabs are under 30m sleep threshold, but 4 awake background tabs exceed MaxIdleRenderers=2.
+	entries := map[string]browsertabs.Entry{
+		"active": {Origin: "human", LastUsedAt: now.Add(-10 * time.Minute).UnixMilli()},
+		"bg-1":   {Origin: "human", LastUsedAt: now.Add(-10 * time.Minute).UnixMilli()},
+		"bg-2":   {Origin: "human", LastUsedAt: now.Add(-8 * time.Minute).UnixMilli()},
+		"bg-3":   {Origin: "human", LastUsedAt: now.Add(-4 * time.Minute).UnixMilli()},
+		"bg-4":   {Origin: "human", LastUsedAt: now.Add(-2 * time.Minute).UnixMilli()},
+	}
+	cfg := loadTabGovernanceConfig(func(k string) string {
+		if k == "ROAMI_CHROME_MAX_IDLE_RENDERERS" {
+			return "2"
+		}
+		return ""
+	})
+	actions := planTabGovernance(pages, entries, browsertabs.Defaults(), "active", nil, now, cfg)
+	if len(actions) != 2 {
+		t.Fatalf("expected 2 tabs frozen by renderer cap, got %d: %+v", len(actions), actions)
+	}
+	if actions[0].Target.ID != "bg-1" || actions[1].Target.ID != "bg-2" {
+		t.Fatalf("expected oldest idle tabs bg-1, bg-2 to sleep first, got %+v", actions)
+	}
+	if actions[0].Reason != "renderer_cap" || actions[1].Reason != "renderer_cap" {
+		t.Fatalf("expected renderer_cap reason, got %+v", actions)
+	}
+}
+
+func TestReconcileIdleTabsWithRealCatalogAndSafetyChecks(t *testing.T) {
+	root := t.TempDir()
+	browserID := "browser-gov-1"
+
+	apply := func(e browsertabs.Event) (browsertabs.Result, error) {
+		e.BrowserID = browserID
+		return browsertabs.Apply(root, e)
+	}
+	for _, spec := range []struct {
+		id     string
+		origin string
+	}{
+		{"active", "human"},
+		{"human-safe", "human"},
+		{"human-dirty", "human"},
+		{"agent-expired", "agent"},
+	} {
+		if _, err := apply(browsertabs.Event{Action: "create", TargetID: spec.id, Origin: spec.origin}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	pages := []target{
+		{ID: "active", URL: "https://app.example.com"},
+		{ID: "human-safe", URL: "https://docs.example.com"},
+		{ID: "human-dirty", URL: "https://form.example.com"},
+		{ID: "agent-expired", URL: "https://scrape.example.com"},
+	}
+	var slept, closed []string
+	futureNow := time.Now().Add(45 * time.Minute)
+
+	summary := reconcileIdleTabsWithOps(context.Background(), pages, tabGovernanceOps{
+		identity: func() (string, error) { return browserID, nil },
+		catalog:  func(e browsertabs.Event) (browsertabs.Result, error) { return browsertabs.Apply(root, e) },
+		safe: func(_ context.Context, page target) bool {
+			return page.ID != "human-dirty"
+		},
+		sleep: func(_ context.Context, page target) error {
+			slept = append(slept, page.ID)
+			return nil
+		},
+		closeTab: func(_ context.Context, id string) error {
+			closed = append(closed, id)
+			return nil
+		},
+		frontID:  func() string { return "active" },
+		mirrored: func() map[string]bool { return nil },
+		now:      func() time.Time { return futureNow },
+		getenv:   func(string) string { return "" },
+	})
+
+	if summary.Slept != 1 || summary.Closed != 1 || summary.Skipped != 1 {
+		t.Fatalf("unexpected summary: %+v", summary)
+	}
+	if len(slept) != 1 || slept[0] != "human-safe" {
+		t.Fatalf("slept = %v, want [human-safe]", slept)
+	}
+	if len(closed) != 1 || closed[0] != "agent-expired" {
+		t.Fatalf("closed = %v, want [agent-expired]", closed)
+	}
+
+	// Verify catalog updated Sleeping=true on human-safe and released all maintenance locks.
+	res, err := apply(browsertabs.Event{Action: "sync", Targets: []string{"active", "human-safe", "human-dirty"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Entries["human-safe"].Sleeping {
+		t.Fatalf("human-safe should be marked sleeping in catalog")
+	}
+	if res.Entries["human-dirty"].Sleeping {
+		t.Fatalf("human-dirty failed safety check and must not be marked sleeping")
+	}
+	for id, entry := range res.Entries {
+		if len(entry.Busy) != 0 {
+			t.Fatalf("tab %q leaked maintenance lock: %+v", id, entry.Busy)
+		}
+	}
+}
+
+func TestCDPPageMaintenanceSafeAndSleep(t *testing.T) {
+	var mu sync.Mutex
+	var methods []string
+	var evalResult any = true
+
+	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ws, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer ws.Close()
+		for {
+			_, data, err := ws.ReadMessage()
+			if err != nil {
+				return
+			}
+			var req struct {
+				ID     int            `json:"id"`
+				Method string         `json:"method"`
+				Params map[string]any `json:"params"`
+			}
+			if json.Unmarshal(data, &req) != nil {
+				return
+			}
+			mu.Lock()
+			methods = append(methods, req.Method)
+			val := evalResult
+			mu.Unlock()
+
+			switch req.Method {
+			case "Runtime.evaluate":
+				_ = ws.WriteJSON(map[string]any{
+					"id":     req.ID,
+					"result": map[string]any{"result": map[string]any{"value": val}},
+				})
+			case "Memory.forciblyPurgeJavaScriptMemory":
+				// Simulate unsupported method error to ensure sleep still proceeds to freeze.
+				_ = ws.WriteJSON(map[string]any{
+					"id":    req.ID,
+					"error": map[string]any{"message": "not supported"},
+				})
+			case "Page.setWebLifecycleState":
+				if req.Params["state"] != "frozen" {
+					_ = ws.WriteJSON(map[string]any{"id": req.ID, "error": map[string]any{"message": "bad state"}})
+					continue
+				}
+				_ = ws.WriteJSON(map[string]any{"id": req.ID, "result": map[string]any{}})
+			}
+		}
+	}))
+	defer srv.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http")
+	page := target{ID: "t1", WebSocketDebuggerURL: wsURL}
+
+	if !pageMaintenanceSafeCDP(context.Background(), page) {
+		t.Fatal("expected pageMaintenanceSafeCDP to return true")
+	}
+	mu.Lock()
+	evalResult = false
+	mu.Unlock()
+	if pageMaintenanceSafeCDP(context.Background(), page) {
+		t.Fatal("expected pageMaintenanceSafeCDP to return false when page reports unsafe")
+	}
+
+	if err := sleepTabCDP(context.Background(), page); err != nil {
+		t.Fatalf("sleepTabCDP failed: %v", err)
+	}
+
+	mu.Lock()
+	gotMethods := append([]string(nil), methods...)
+	mu.Unlock()
+	joined := strings.Join(gotMethods, ",")
+	if !strings.Contains(joined, "Memory.forciblyPurgeJavaScriptMemory,Page.setWebLifecycleState") {
+		t.Fatalf("expected purge + freeze CDP calls, got %v", gotMethods)
+	}
+}

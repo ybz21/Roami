@@ -96,6 +96,7 @@ func (s *screencastSession) handleCtrl(data []byte) {
 		return
 	case "nav":
 		if ev.URL != "" {
+			touchTabActivity(s.mainFrameID, false)
 			s.conn.send("Page.navigate", map[string]any{"url": ev.URL})
 			s.scheduleForceFrame()
 		}
@@ -115,16 +116,22 @@ func (s *screencastSession) handleCtrl(data []byte) {
 	}
 	switch ev.Type {
 	case "paste":
+		touchTabActivity(s.mainFrameID, false)
 		s.handlePaste(&ev)
 	case "copy":
+		touchTabActivity(s.mainFrameID, false)
 		s.handleCopy()
 	case "mouse":
+		touchTabActivity(s.mainFrameID, false)
 		s.handleMouse(&ev)
 	case "select":
+		touchTabActivity(s.mainFrameID, false)
 		s.handleSelect(&ev)
 	case "wheel":
+		touchTabActivity(s.mainFrameID, false)
 		s.handleWheel(&ev)
 	case "key":
+		touchTabActivity(s.mainFrameID, false)
 		s.handleKey(&ev)
 	}
 }

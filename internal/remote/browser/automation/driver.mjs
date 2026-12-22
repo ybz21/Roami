@@ -11,7 +11,7 @@
 // handleConnection）——防的是 CDP 连接在 Chrome 被内存压力杀掉/重启期间可能陷入不带退避的
 // 忙等死循环（不依赖出问题的那段代码自己配合退出，直接从外面强杀更可靠）。
 import { readFile, writeFile, mkdir, mkdtemp, rm, copyFile, rename } from 'node:fs/promises'
-import { existsSync, unlinkSync, writeFileSync, readFileSync, openSync, closeSync, realpathSync } from 'node:fs'
+import { existsSync, unlinkSync, writeFileSync, readFileSync, openSync, closeSync, realpathSync, writeSync, statSync } from 'node:fs'
 import { spawn, execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { randomUUID } from 'node:crypto'
@@ -28,6 +28,8 @@ const SELF_PATH = fileURLToPath(import.meta.url)
 const SOCK_PATH = (process.env.TTMUX_CHROME_SOCK || '/tmp/ttmux-chrome-cli.sock') + '.scoped-v6'
 const DAEMON_LOG = process.env.TTMUX_CHROME_DAEMON_LOG || '/tmp/ttmux-chrome-cli.log'
 const DAEMON_IDLE_MS = Number(process.env.TTMUX_CHROME_DAEMON_IDLE || 300) * 1000
+const DAEMON_START_GRACE_MS = 5000
+const DAEMON_OWNERSHIP_CHECK_MS = 30000
 
 class ChromeError extends Error {}
 const OPERATION_VERBS = new Set(['new', 'goto', 'url', 'title', 'click', 'fill', 'type', 'press', 'close', 'screenshot', 'shot', 'text', 'html', 'attr', 'wait', 'pdf', 'observe', 'sleep', 'wake', 'upload'])
@@ -758,10 +760,18 @@ function makeIO() {
 async function probeAlive(sockPath) {
   return new Promise((resolve) => {
     const s = net.connect(sockPath)
-    const done = (ok) => { s.destroy(); resolve(ok) }
+    let settled = false
+    const done = (ok) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      s.destroy()
+      resolve(ok)
+    }
+    const timer = setTimeout(() => done(false), 1000)
+    timer.unref?.()
     s.once('connect', () => done(true))
     s.once('error', () => done(false))
-    setTimeout(() => done(false), 1000)
   })
 }
 
@@ -828,27 +838,244 @@ async function handleConnection(conn, session) {
   try { conn.end(JSON.stringify({ code, stdout, stderr })) } catch {}
 }
 
+function parseProcStat(statText) {
+  const end = String(statText || '').lastIndexOf(')')
+  if (end === -1) return null
+  const fields = statText.slice(end + 1).trim().split(/\s+/)
+  if (fields.length <= 19) return null
+  const state = fields[0]
+  const startTime = /^\d+$/.test(fields[19]) ? fields[19] : null
+  return { state, startTime }
+}
+
+function isDriverDaemonCmdline(cmdline) {
+  if (!cmdline) return false
+  return cmdline.includes('driver.mjs') && /(?:^|\0|\s)_daemon(?:\0|\s|$)/.test(cmdline)
+}
+
+function readProcessIdentity(pid) {
+  if (!Number.isInteger(pid) || pid <= 1) return null
+  try { process.kill(pid, 0) } catch (e) {
+    if (e?.code !== 'EPERM') return null
+  }
+  if (process.platform === 'linux') {
+    try {
+      const parsed = parseProcStat(readFileSync(`/proc/${pid}/stat`, 'utf8'))
+      if (!parsed || parsed.state === 'Z') return null
+      let cmdline = ''
+      try { cmdline = readFileSync(`/proc/${pid}/cmdline`, 'utf8') } catch {}
+      return { pid, startTime: parsed.startTime, cmdline, isDriverDaemon: isDriverDaemonCmdline(cmdline) }
+    } catch {
+      return null
+    }
+  }
+  return { pid, startTime: null, cmdline: '', isDriverDaemon: true }
+}
+
+function readLockRecord(lockPath) {
+  try {
+    const raw = readFileSync(lockPath, 'utf8').trim()
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    if (!Number.isInteger(parsed?.pid) || parsed.pid <= 1) return null
+    return parsed
+  } catch {
+    return null
+  }
+}
+
+function sameLockOwner(a, b) {
+  if (!a || !b || a.pid !== b.pid) return false
+  if (a.startTime != null && b.startTime != null) return a.startTime === b.startTime
+  return a.startedAt === b.startedAt
+}
+
+function sameProcessIdentity(record, identity) {
+  if (!record || !identity || !identity.isDriverDaemon) return false
+  if (record.startTime != null && identity.startTime != null) return identity.startTime === record.startTime
+  return true
+}
+
+function unlinkLockIfOwner(lockPath, expected) {
+  try {
+    const current = readLockRecord(lockPath)
+    if (sameLockOwner(current, expected)) unlinkSync(lockPath)
+  } catch {}
+}
+
+async function terminateStaleDaemon(record, {
+  selfPid = process.pid,
+  readIdentity = readProcessIdentity,
+  killProcess = (pid, sig) => process.kill(pid, sig),
+  pause = sleep,
+  termWaitMs = 1500,
+} = {}) {
+  if (!record || record.pid === selfPid) return false
+  const initial = readIdentity(record.pid)
+  if (!sameProcessIdentity(record, initial)) return false
+  try { killProcess(record.pid, 'SIGTERM') } catch { return false }
+  const deadline = Date.now() + termWaitMs
+  while (Date.now() < deadline) {
+    await pause(50)
+    const cur = readIdentity(record.pid)
+    if (!sameProcessIdentity(record, cur)) return true
+  }
+  const stillAlive = readIdentity(record.pid)
+  if (sameProcessIdentity(record, stillAlive)) {
+    try { killProcess(record.pid, 'SIGKILL') } catch {}
+    await pause(100)
+  }
+  return true
+}
+
+async function acquireDaemonSingleton(sockPath, deps = {}) {
+  const lockPath = sockPath + '.lock'
+  const selfPid = deps.selfPid ?? process.pid
+  const readIdentity = deps.readIdentity ?? readProcessIdentity
+  const probe = deps.probe ?? probeAlive
+  const pause = deps.pause ?? sleep
+  const now = deps.now ?? Date.now
+  const startGraceMs = deps.startGraceMs ?? DAEMON_START_GRACE_MS
+  const maxAttempts = deps.maxAttempts ?? 6
+  const selfStartTime = deps.selfStartTime !== undefined ? deps.selfStartTime : (readIdentity(selfPid)?.startTime ?? null)
+
+  await mkdir(dirname(sockPath), { recursive: true }).catch(() => {})
+
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const myRecord = { pid: selfPid, startTime: selfStartTime, startedAt: now(), sockPath, driverPath: SELF_PATH }
+    let fd = null
+    try {
+      fd = openSync(lockPath, 'wx', 0o600)
+      writeSync(fd, JSON.stringify(myRecord) + '\n')
+      closeSync(fd)
+      fd = null
+    } catch (err) {
+      if (fd !== null) { try { closeSync(fd) } catch {} }
+      if (err?.code !== 'EEXIST') throw err
+
+      let existing = readLockRecord(lockPath)
+      if (!existing) {
+        await pause(50)
+        existing = readLockRecord(lockPath)
+      }
+      if (!existing) {
+        let mtimeMs = 0
+        try { mtimeMs = statSync(lockPath).mtimeMs } catch { continue }
+        if (now() - mtimeMs >= 2000) {
+          try { unlinkSync(lockPath) } catch {}
+        } else {
+          await pause(100)
+        }
+        continue
+      }
+
+      if (existing.pid === selfPid && sameLockOwner(existing, myRecord)) {
+        return {
+          acquired: true,
+          record: existing,
+          lockPath,
+          isOwned: () => sameLockOwner(readLockRecord(lockPath), existing),
+          release: () => unlinkLockIfOwner(lockPath, existing),
+        }
+      }
+
+      const identity = readIdentity(existing.pid)
+      if (!sameProcessIdentity(existing, identity)) {
+        // Recorded owner is dead or PID was recycled; reuse if another valid daemon owns sockPath.
+        if (existsSync(sockPath) && await probe(sockPath)) {
+          return { acquired: false, reason: 'already_running', ownerPid: null }
+        }
+        unlinkLockIfOwner(lockPath, existing)
+        try { unlinkSync(sockPath) } catch {}
+        continue
+      }
+
+      if (existsSync(sockPath) && await probe(sockPath)) {
+        return { acquired: false, reason: 'already_running', ownerPid: existing.pid }
+      }
+
+      const elapsed = now() - (existing.startedAt || 0)
+      if (elapsed < startGraceMs) {
+        const waitUntil = now() + Math.min(startGraceMs - elapsed, startGraceMs)
+        while (now() < waitUntil) {
+          await pause(50)
+          if (existsSync(sockPath) && await probe(sockPath)) {
+            return { acquired: false, reason: 'already_running', ownerPid: existing.pid }
+          }
+          if (!sameProcessIdentity(existing, readIdentity(existing.pid))) break
+        }
+        if (existsSync(sockPath) && await probe(sockPath)) {
+          return { acquired: false, reason: 'already_running', ownerPid: existing.pid }
+        }
+      }
+
+      // Existing driver daemon outlived startup grace without a reachable socket: clean up orphan.
+      await terminateStaleDaemon(existing, { ...deps, selfPid, readIdentity, pause })
+      unlinkLockIfOwner(lockPath, existing)
+      if (!(existsSync(sockPath) && await probe(sockPath))) {
+        try { unlinkSync(sockPath) } catch {}
+      }
+      continue
+    }
+
+    const isOwned = () => sameLockOwner(readLockRecord(lockPath), myRecord)
+    const release = () => unlinkLockIfOwner(lockPath, myRecord)
+    if (existsSync(sockPath)) {
+      if (await probe(sockPath)) {
+        // A legacy daemon without a lock file is already serving sockPath: reuse it.
+        release()
+        return { acquired: false, reason: 'already_running', ownerPid: null }
+      }
+      try { unlinkSync(sockPath) } catch {}
+    }
+    return { acquired: true, record: myRecord, lockPath, isOwned, release }
+  }
+
+  return { acquired: false, reason: 'lock_contention', ownerPid: null }
+}
+
 async function daemonMain() {
   // OOM 牺牲顺序：daemon 常驻但体量小，配额吃紧时希望先于用户的 dev server 被杀
   // （Linux-only；其它平台 /proc 不存在，写失败静默忽略即可）。
   try { writeFileSync('/proc/self/oom_score_adj', '900') } catch {}
 
-  if (existsSync(SOCK_PATH)) {
-    if (await probeAlive(SOCK_PATH)) return // 已有活 daemon，本次是重复拉起，直接退出
-    try { unlinkSync(SOCK_PATH) } catch {} // 连不上的残留 socket 文件，清掉重建
-  }
+  const lock = await acquireDaemonSingleton(SOCK_PATH)
+  if (!lock.acquired) return
 
   const session = new Session()
   let queue = Promise.resolve() // 串行队列：同一时刻只处理一条请求（chdir 是全进程状态，必须串行）
   let idleTimer = null
+  let ownershipTimer = null
   let pendingConnections = 0
+  let shuttingDown = false
+
+  const cleanupFiles = () => {
+    if (lock.isOwned()) {
+      try { unlinkSync(SOCK_PATH) } catch {}
+    }
+    lock.release()
+  }
+  process.once('exit', cleanupFiles)
+
+  const shutdown = async (exitCode = 0) => {
+    if (shuttingDown) return
+    shuttingDown = true
+    if (idleTimer) { clearTimeout(idleTimer); idleTimer = null }
+    if (ownershipTimer) { clearInterval(ownershipTimer); ownershipTimer = null }
+    try { server.close() } catch {}
+    await session.close().catch(() => {})
+    cleanupFiles()
+    process.exit(exitCode)
+  }
+
   // 录制中不能空闲自杀：录制期间 agent 可能在做别的事，daemon 收不到新命令，但录制本身要
   // 一直挂着（CDP screencast 会话）——空闲计时器到点先看是不是还在录，是就顺延，不能真杀掉。
   const scheduleIdleCheck = () => {
     if (idleTimer) clearTimeout(idleTimer)
     idleTimer = setTimeout(() => {
+      if (!lock.isOwned() || !existsSync(SOCK_PATH)) { shutdown(0); return }
       if (session.recorder.isActive() || pendingConnections > 0) { scheduleIdleCheck(); return }
-      shutdown()
+      shutdown(0)
     }, DAEMON_IDLE_MS)
   }
   const server = net.createServer((conn) => {
@@ -859,20 +1086,27 @@ async function daemonMain() {
       .catch(() => {})
       .finally(() => { pendingConnections--; if (pendingConnections === 0) scheduleIdleCheck() })
   })
-  const shutdown = async () => {
-    server.close()
-    await session.close()
-    try { unlinkSync(SOCK_PATH) } catch {}
-    process.exit(0)
-  }
-  process.on('SIGTERM', shutdown)
-  process.on('SIGINT', shutdown)
 
-  await mkdir(dirname(SOCK_PATH), { recursive: true }).catch(() => {})
-  await new Promise((resolve, reject) => {
-    server.once('error', reject)
-    server.listen(SOCK_PATH, resolve)
-  })
+  process.on('SIGTERM', () => { shutdown(0) })
+  process.on('SIGINT', () => { shutdown(0) })
+  process.on('SIGHUP', () => { shutdown(0) })
+  process.on('uncaughtException', () => { shutdown(1) })
+  process.on('unhandledRejection', () => { shutdown(1) })
+
+  try {
+    await new Promise((resolve, reject) => {
+      server.once('error', reject)
+      server.listen(SOCK_PATH, resolve)
+    })
+  } catch (err) {
+    cleanupFiles()
+    if (await probeAlive(SOCK_PATH)) return
+    throw err
+  }
+  ownershipTimer = setInterval(() => {
+    if (!lock.isOwned() || !existsSync(SOCK_PATH)) shutdown(0)
+  }, DAEMON_OWNERSHIP_CHECK_MS)
+  ownershipTimer.unref?.()
   scheduleIdleCheck() // 空闲自杀：释放 CDP 连接，daemon 不常驻占用（录制中会顺延，见上）
 }
 
@@ -886,7 +1120,21 @@ function daemonCommand(cgroups, node, driver) {
     `roami-chrome-driver-${randomUUID()}.scope`, '--', ...command]
 }
 
-function spawnDaemon() {
+async function waitForStartingDaemon(sockPath = SOCK_PATH) {
+  const existing = readLockRecord(sockPath + '.lock')
+  if (!existing) return false
+  if (Date.now() - (existing.startedAt || 0) >= DAEMON_START_GRACE_MS) return false
+  if (!sameProcessIdentity(existing, readProcessIdentity(existing.pid))) return false
+  for (let i = 0; i < 60; i++) {
+    if (existsSync(sockPath) && await probeAlive(sockPath)) return true
+    if (!sameProcessIdentity(existing, readProcessIdentity(existing.pid))) return false
+    await sleep(50)
+  }
+  return false
+}
+
+async function spawnDaemon() {
+  if (await waitForStartingDaemon(SOCK_PATH)) return true
   return new Promise((resolve) => {
     let cgroups = ''
     if (process.platform === 'linux') {
@@ -1041,7 +1289,7 @@ async function main() {
   process.exitCode = resp.code || 0
 }
 
-export { executeVerb, parseArgs, pickPage, targetIdentity, daemonCommand, daemonRequestWithRetry, Session, navigationWait, handleConnection, cdpScreenshot, withInsecureTLS }
+export { executeVerb, parseArgs, pickPage, targetIdentity, daemonCommand, daemonRequestWithRetry, Session, navigationWait, handleConnection, cdpScreenshot, withInsecureTLS, parseProcStat, isDriverDaemonCmdline, readProcessIdentity, acquireDaemonSingleton, terminateStaleDaemon }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === SELF_PATH) {
   main().catch((e) => { console.error('chrome: ' + (e?.message || String(e))); process.exitCode = 1 })
