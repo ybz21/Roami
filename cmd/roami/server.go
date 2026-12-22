@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	agentcli "github.com/ybz21/Roami/internal/cli/agent"
 	"github.com/ybz21/Roami/internal/cli/help"
 	"github.com/ybz21/Roami/internal/cli/instance"
 	plugincmd "github.com/ybz21/Roami/internal/cli/plugin"
@@ -147,6 +148,7 @@ func runServer() {
 	// standard 下**本机监听口照常对外**——上云和局域网直连是两条并行的入口，不是二选一。
 	var r *gin.Engine
 	stopBrowserRecovery := func() {}
+	stopGateway := func() {}
 	stopAgent := func() {}
 	stopLogCleanup := func() {}
 	if conf.Cluster.Mode == "hub" {
@@ -170,6 +172,11 @@ func runServer() {
 		nativeBackend, stopNative := session.ConnectNativeTerminal(bin, instance.DataDir())
 		cfg.NativeSessionBackend = nativeBackend
 		defer stopNative()
+		stopGateway, err = agentcli.StartGateway()
+		if err != nil {
+			log.Printf("模型网关不可用: %v", err)
+		}
+		defer stopGateway()
 		stopAgent, err = agentBuild.StartSupervisor()
 		if err != nil {
 			log.Printf("智能体服务不可用: %v", err)
@@ -203,6 +210,7 @@ func runServer() {
 		stopLogCleanup()
 		stopBrowserRecovery()
 		stopAgent()
+		stopGateway()
 		browser.Shutdown()
 		os.Exit(0)
 	}()

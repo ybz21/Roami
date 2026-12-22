@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	agentruntime "github.com/ybz21/Roami/internal/agent/runtime"
 	"github.com/ybz21/Roami/internal/modelgateway"
 	apidriver "github.com/ybz21/Roami/internal/session/driver/api"
 )
@@ -32,6 +33,23 @@ func agentReady(socket string) bool {
 	return apidriver.ProbeReady(ctx, socket)
 }
 
+// StartGateway hosts the Go model gateway inside the calling process unless an
+// externally managed agent runtime already owns the instance's gateway.
+func StartGateway() (func(), error) {
+	paths, err := agentruntime.Resolve("", "")
+	if err != nil {
+		return func() {}, err
+	}
+	if agentReady(paths.Socket) {
+		return func() {}, nil // A manually managed runtime retains its own gateway lifecycle.
+	}
+	stop, err := modelgateway.Start(paths.Storage, modelgateway.Socket(paths.Socket))
+	if err != nil {
+		return func() {}, err
+	}
+	return stop, nil
+}
+
 // The pipe belongs only to this web process; EOF also shuts down Python after a crash.
 func (build Build) StartSupervisor() (func(), error) {
 	dir, err := agentRuntimeDir("")
@@ -46,10 +64,6 @@ func (build Build) StartSupervisor() (func(), error) {
 	if agentReady(paths.Socket) {
 		return func() {}, nil // A manually managed runtime retains its own lifecycle.
 	}
-	stopGateway, err := modelgateway.Start(paths.Storage, modelgateway.Socket(paths.Socket))
-	if err != nil {
-		return func() {}, err
-	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	ready := make(chan error, 1)
@@ -57,7 +71,6 @@ func (build Build) StartSupervisor() (func(), error) {
 	report := func(err error) { first.Do(func() { ready <- err }) }
 	go func() {
 		defer close(done)
-		defer stopGateway()
 		delay := time.Second
 		for ctx.Err() == nil {
 			if err := build.initialize(dir); err != nil {
