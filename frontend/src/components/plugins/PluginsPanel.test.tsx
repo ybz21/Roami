@@ -110,8 +110,8 @@ it('opens configuration directly in a full-page subpage without a modal and subm
   const view = render(<PluginsPanel onSelect={onSelect} />)
   const card = await screen.findByRole('article', { name: 'Host monitor' })
   fireEvent.click(within(card).getByRole('button', { name: 'plugins.tabConfig' }))
-  expect(onSelect).toHaveBeenCalledWith('roam.host-monitor')
-  view.rerender(<PluginsPanel initialId="roam.host-monitor" onSelect={onSelect} />)
+  expect(onSelect).toHaveBeenCalledWith('roam.host-monitor', 'config')
+  view.rerender(<PluginsPanel initialId="roam.host-monitor" subPath={['config']} onSelect={onSelect} />)
   const subpage = await screen.findByRole('region', { name: 'Host monitor' })
   expect(screen.queryByRole('dialog')).toBeNull()
   // BackLink starts the title bar immediately before the heading
@@ -177,6 +177,24 @@ it('uses full-height mobile webview container without double scroll for subpage 
   expect(iframe.closest('.tt-plugin-mobile-webview')).not.toBeNull()
   expect(iframe.closest('.tt-plugin-detail.is-webview-fill')).not.toBeNull()
   expect(iframe.closest('.tt-capability-detail-scroll')).toBeNull()
+})
+
+it('preserves the config tab across catalog-to-subpage route remount when clicking Settings on a plugin card', async () => {
+  history.replaceState(null, '', '#/capabilities/plugins')
+  function RoutedCapabilities() {
+    const route = useAppRoute()
+    return <CapabilitiesPage sub={route.pluginSub} onNav={route.go} />
+  }
+  try {
+    render(<RoutedCapabilities />)
+    const card = await screen.findByRole('article', { name: 'Host monitor' })
+    fireEvent.click(within(card).getByRole('button', { name: 'plugins.tabConfig' }))
+    await waitFor(() => expect(location.hash).toBe('#/capabilities/plugins/roam.host-monitor/config'))
+    const subpage = await screen.findByRole('region', { name: 'Host monitor' })
+    expect(within(subpage).getByRole('tab', { name: 'plugins.tabConfig' }).getAttribute('aria-selected')).toBe('true')
+  } finally {
+    history.replaceState(null, '', '#/home')
+  }
 })
 
 it('opens mobile deep links without adding an overlay history entry and returns to the catalog', async () => {

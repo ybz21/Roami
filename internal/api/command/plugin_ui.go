@@ -154,8 +154,8 @@ func servePluginUIFS(c *gin.Context, fsys fs.FS, rel string) {
 func buildPluginUICSP(r *http.Request) string {
 	origin := pluginUIRequestOrigin(r)
 	return fmt.Sprintf(
-		"default-src %s; script-src %s; style-src %s 'unsafe-inline'; img-src %s data: blob:; font-src %s data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'",
-		origin, origin, origin, origin, origin,
+		"default-src %s; script-src %s; style-src %s 'unsafe-inline'; img-src %s data: blob:; font-src %s data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors %s",
+		origin, origin, origin, origin, origin, origin,
 	)
 }
 
@@ -163,22 +163,27 @@ func pluginUIRequestOrigin(r *http.Request) string {
 	if r == nil {
 		return "'self'"
 	}
-	host := strings.TrimSpace(r.Host)
-	if host == "" || !validCSPHost(host) {
+	host := ""
+	if fwdHost := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Host"), ",")[0]); fwdHost != "" && validCSPHost(fwdHost) {
+		host = fwdHost
+	} else if reqHost := strings.TrimSpace(r.Host); reqHost != "" && validCSPHost(reqHost) {
+		host = reqHost
+	}
+	if host == "" {
 		return "'self'"
 	}
 	scheme := "http"
 	if r.TLS != nil {
 		scheme = "https"
 	}
-	if fwd := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Proto"), ",")[0]); fwd == "https" || fwd == "http" {
+	if fwd := strings.ToLower(strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Proto"), ",")[0])); fwd == "https" || fwd == "http" {
 		scheme = fwd
 	}
 	return scheme + "://" + host
 }
 
 func validCSPHost(host string) bool {
-	if strings.ContainsAny(host, " \t\r\n;,'\"\\/@") {
+	if strings.ContainsAny(host, " \t\r\n;,'\"\\/@*") {
 		return false
 	}
 	u, err := url.Parse("http://" + host)

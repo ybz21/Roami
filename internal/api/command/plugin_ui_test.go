@@ -1,9 +1,11 @@
 package command
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,6 +16,7 @@ import (
 	"github.com/ybz21/Roami/internal/plugin"
 	"github.com/ybz21/Roami/internal/runtime"
 	"github.com/ybz21/Roami/pkg/plugin/manifest"
+	"github.com/ybz21/Roami/pkg/plugin/rpc"
 )
 
 func setupPluginUIRouter() *gin.Engine {
@@ -53,7 +56,7 @@ func TestPluginUIServesBuiltinEmbedFSWithStrictOriginCSP(t *testing.T) {
 		"object-src 'none'",
 		"base-uri 'none'",
 		"form-action 'none'",
-		"frame-ancestors 'self'",
+		"frame-ancestors http://127.0.0.1:8080",
 	} {
 		if !strings.Contains(csp, directive) {
 			t.Fatalf("CSP %q missing %q", csp, directive)
@@ -78,13 +81,103 @@ func TestPluginUIServesBuiltinEmbedFSWithStrictOriginCSP(t *testing.T) {
 		t.Fatalf("reverse-proxy CSP = %q", w2.Header().Get("Content-Security-Policy"))
 	}
 
-	// Malicious Host header must never inject CSP directives
-	reqBadHost := httptest.NewRequest(http.MethodGet, "http://example.com/api/plugins/"+id+"/ui/dist/app.js", nil)
-	reqBadHost.Host = "evil.com; script-src *"
-	w3 := httptest.NewRecorder()
-	r.ServeHTTP(w3, reqBadHost)
-	if strings.Contains(w3.Header().Get("Content-Security-Policy"), "evil.com") {
-		t.Fatalf("host header injected into CSP: %q", w3.Header().Get("Content-Security-Policy"))
+	// Malicious Host header and wildcard Host must never inject CSP directives
+	for _, badHost := range []string{"evil.com; script-src *", "*"} {
+		reqBadHost := httptest.NewRequest(http.MethodGet, "http://example.com/api/plugins/"+id+"/ui/dist/app.js", nil)
+		reqBadHost.Host = badHost
+		w3 := httptest.NewRecorder()
+		r.ServeHTTP(w3, reqBadHost)
+		gotCSP := w3.Header().Get("Content-Security-Policy")
+		if strings.Contains(gotCSP, "evil.com") || strings.Contains(gotCSP, "http://*") {
+			t.Fatalf("bad host %q leaked into CSP: %q", badHost, gotCSP)
+		}
+	}
+
+	// Cluster Hub ProxyNode forwards X-Forwarded-Host and X-Forwarded-Proto over plaintext yamux
+	reqProxy := httptest.NewRequest(http.MethodGet, "http://node/api/plugins/"+id+"/ui/dist/app.js", nil)
+	reqProxy.Host = "node"
+	reqProxy.Header.Set("X-Forwarded-Host", "hub.example.com:8443")
+	reqProxy.Header.Set("X-Forwarded-Proto", "HTTPS")
+	wProxy := httptest.NewRecorder()
+	r.ServeHTTP(wProxy, reqProxy)
+	if !strings.Contains(wProxy.Header().Get("Content-Security-Policy"), "script-src https://hub.example.com:8443;") {
+		t.Fatalf("proxied CSP = %q", wProxy.Header().Get("Content-Security-Policy"))
+	}
+}
+
+func TestHelloUIExamplePluginRPCAndManifest(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not available")
+	}
+	repoRoot, err := filepath.Abs(filepath.Join("..", "..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	exampleDir := filepath.Join(repoRoot, "plugins", "examples", "hello-ui")
+	rawManifest, err := os.ReadFile(filepath.Join(exampleDir, "roam-plugin.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m manifest.Manifest
+	if err := json.Unmarshal(rawManifest, &m); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Validate(); err != nil {
+		t.Fatalf("hello-ui manifest invalid: %v", err)
+	}
+
+	cmd := exec.Command("python3", filepath.Join(exampleDir, "main.py"))
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = stdin.Close()
+		_ = cmd.Wait()
+	}()
+
+	conn := rpc.NewConn(stdout, stdin, nil)
+	defer conn.Close()
+
+	rawInit, err := conn.Call("initialize", map[string]any{"workspace": repoRoot}, 5*time.Second)
+	if err != nil {
+		t.Fatalf("initialize failed: %v", err)
+	}
+	var initRes struct {
+		Commands []string `json:"commands"`
+	}
+	if err := json.Unmarshal(rawInit, &initRes); err != nil {
+		t.Fatalf("unmarshal initialize: %v", err)
+	}
+	if len(initRes.Commands) != 1 || initRes.Commands[0] != "ping" {
+		t.Fatalf("initialize commands = %v, want [ping]", initRes.Commands)
+	}
+
+	rawPing, err := conn.Call("plugin/invokeCommand", map[string]any{"command": "ping", "args": map[string]string{}}, 5*time.Second)
+	if err != nil {
+		t.Fatalf("plugin/invokeCommand ping failed: %v", err)
+	}
+	var pingRes struct {
+		OK      bool   `json:"ok"`
+		Message string `json:"message"`
+		TS      int64  `json:"ts"`
+	}
+	if err := json.Unmarshal(rawPing, &pingRes); err != nil {
+		t.Fatalf("unmarshal ping: %v", err)
+	}
+	if !pingRes.OK || pingRes.Message != "pong" || pingRes.TS == 0 {
+		t.Fatalf("unexpected ping result: %+v", pingRes)
+	}
+
+	if _, err := conn.Call("plugin/deactivate", map[string]any{}, 5*time.Second); err != nil {
+		t.Fatalf("plugin/deactivate failed: %v", err)
 	}
 }
 

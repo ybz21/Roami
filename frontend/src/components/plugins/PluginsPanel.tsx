@@ -115,7 +115,7 @@ function pluginTabRouteSegment(tabKey: string): string {
 type PluginNavigation = { onNav: (route: string) => void; onOpenSession?: (name: string) => void }
 
 export default function PluginsPanel({ initialId, onSelect, subPath = [], onNav, onOpenSession }: PluginNavigation & {
-  initialId?: string; onSelect?: (id: string) => void; subPath?: string[]
+  initialId?: string; onSelect?: (id: string, tab?: string) => void; subPath?: string[]
 }) {
   const { t, locale } = useI18n()
   const { phone } = useLayout()
@@ -156,7 +156,7 @@ export default function PluginsPanel({ initialId, onSelect, subPath = [], onNav,
   const open = (id: string, tab?: string) => {
     setDetailTab(tab)
     setSelected(id)
-    onSelect?.(id)
+    onSelect?.(id, tab)
   }
   const close = () => { setDetailTab(undefined); setSelected(''); onSelect?.('') }
   const toggle = async (p: RegisteredPlugin, enabled: boolean) => {

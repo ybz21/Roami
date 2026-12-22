@@ -39,7 +39,7 @@ export default function CapabilitiesPage({ sub = '', onNav, onLaunchAgent, onOpe
     return <div className="tt-capabilities tt-capabilities-subpage" key={node || 'local'}>
       <Suspense fallback={<div className="tt-plugin-loading"><Spin /></div>}>
         <PluginsPanel initialId={pluginId} subPath={pluginSubPath}
-          onSelect={id => onNav('capabilities/plugins' + (id ? '/' + encodeURIComponent(id) : ''))}
+          onSelect={(id, tab) => onNav('capabilities/plugins' + (id ? '/' + encodeURIComponent(id) + (tab ? '/' + encodeURIComponent(tab) : '') : ''))}
           onNav={onNav} onOpenSession={onOpenSession} />
       </Suspense>
     </div>
@@ -54,7 +54,7 @@ export default function CapabilitiesPage({ sub = '', onNav, onLaunchAgent, onOpe
       case 'plugins': {
         const [id = '', ...subPath] = rest
         return <Suspense fallback={<Spin />}><PluginsPanel initialId={decodeRouteSegment(id)} subPath={subPath}
-          onSelect={id => onNav('capabilities/plugins' + (id ? '/' + encodeURIComponent(id) : ''))}
+          onSelect={(id, tab) => onNav('capabilities/plugins' + (id ? '/' + encodeURIComponent(id) + (tab ? '/' + encodeURIComponent(tab) : '') : ''))}
           onNav={onNav} onOpenSession={onOpenSession} /></Suspense>
       }
       case 'skills': return <SkillsWorkspace view={skillsView} onViewChange={next => onNav(next === 'market' ? 'capabilities/skills/market' : 'capabilities/skills')} />
