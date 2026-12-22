@@ -941,8 +941,10 @@ func (s *Store) updateMemory(projectID, content, expectedSha256 string, appendCo
 		return nil, err
 	}
 	if !bytes.Equal(current, result) {
-		if err := atomicFile(root, "memory/history/"+expectedSha256+".md", current); err != nil {
-			return nil, err
+		if !target.activeTeam {
+			if err := atomicFile(root, "memory/history/"+expectedSha256+".md", current); err != nil {
+				return nil, err
+			}
 		}
 		if err := target.writeMemory(result); err != nil {
 			return nil, err

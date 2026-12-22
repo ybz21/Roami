@@ -531,6 +531,11 @@ func TestTeamLayoutDualPathMemoryWriteAppendAndEdit(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(project, ".roami", "okr", "memory", "team.md")); !os.IsNotExist(err) {
 		t.Fatalf("legacy memory/team.md should not be created during team layout writes: %v", err)
 	}
+	if entries, err := os.ReadDir(filepath.Join(project, bundleRoot, "memory", "history")); err == nil && len(entries) != 0 {
+		t.Fatalf("team layout writes must not create legacy SHA history snapshots: %v", entries)
+	} else if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
 }
 
 func TestTeamLayoutFallbackReadAndSecurityBoundaries(t *testing.T) {

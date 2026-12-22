@@ -875,6 +875,22 @@ func TestMemoryCompactionProtectsCurrentRulesAndNoArchiveOnCapacityError(t *test
 	}
 }
 
+func TestClassifyMemorySectionRecognizesEnglishHeadings(t *testing.T) {
+	for _, heading := range []string{"Current Rules", "Current operating rules"} {
+		if protected, _ := classifyMemorySection(heading); !protected {
+			t.Errorf("%q should be protected", heading)
+		}
+	}
+	if protected, priority := classifyMemorySection("Handoff context"); protected || priority != 0 {
+		t.Errorf("handoff heading = (%v, %d), want (false, 0)", protected, priority)
+	}
+	for _, heading := range []string{"Pitfalls", "Lessons learned"} {
+		if protected, priority := classifyMemorySection(heading); protected || priority != 1 {
+			t.Errorf("%q classification = (%v, %d), want (false, 1)", heading, protected, priority)
+		}
+	}
+}
+
 func TestGovernanceP1P2DirectoryOwnershipDigestMigrationPermissionsSymlinkAndSSE(t *testing.T) {
 	ctx := context.Background()
 	store, projectDir := newGovernanceTestStore(t)

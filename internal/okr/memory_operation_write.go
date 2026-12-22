@@ -94,7 +94,7 @@ func (s *Store) applyMemoryOperation(root *os.Root, target *memoryTarget, projec
 		if len(result) > maxMemory || !utf8.Valid(result) || hashText(result) != resultSHA256 {
 			return nil, ErrOperationReconcile
 		}
-		if !bytes.Equal(current, result) {
+		if !target.activeTeam && !bytes.Equal(current, result) {
 			if err := atomicFile(root, "memory/history/"+previousSHA256+".md", current); err != nil {
 				return nil, err
 			}
