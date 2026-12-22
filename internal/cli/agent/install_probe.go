@@ -75,6 +75,11 @@ func (build Build) probeInstallation(dir, venvDir string) error {
 	if err != nil {
 		return err
 	}
+	stopGateway, err := StartGateway()
+	if err != nil {
+		return err
+	}
+	defer stopGateway()
 	stop, err := build.StartSupervisor()
 	if err != nil {
 		return err
