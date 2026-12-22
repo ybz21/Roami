@@ -191,4 +191,49 @@ it('proxies runCommand, toast, confirm, and whitelisted navigate only from its o
     data: { source: 'roami-plugin', type: 'plugin:navigate', reqId: 'r6', payload: { session: 'sess-1' } },
   }))
   expect(onOpenSession).toHaveBeenCalledWith('sess-1')
+
+  // setSubRoute without handler must return UNSUPPORTED (never fake ok)
+  window.dispatchEvent(new MessageEvent('message', {
+    source: fakeWin,
+    data: { source: 'roami-plugin', type: 'plugin:setSubRoute', reqId: 'r7', payload: { path: 'detail/1' } },
+  }))
+  expect(postMessage).toHaveBeenCalledWith({
+    source: 'roami-host', type: 'host:response', reqId: 'r7', ok: false, data: undefined, error: 'UNSUPPORTED',
+  }, '*')
+})
+
+it('validates and forwards plugin:setSubRoute when onSubRouteChange is provided', () => {
+  const onSubRouteChange = vi.fn()
+  render(
+    <PluginWebview
+      pluginId="acme.demo"
+      view={{ id: 'main', entry: 'index.html', slot: 'subpage' }}
+      title="Demo View"
+      onSubRouteChange={onSubRouteChange}
+    />,
+  )
+  const iframe = screen.getByTitle('Demo View') as HTMLIFrameElement
+  const postMessage = vi.fn()
+  const fakeWin = { postMessage } as unknown as Window
+  Object.defineProperty(iframe, 'contentWindow', { value: fakeWin, configurable: true })
+
+  // Unsafe traversal rejected
+  window.dispatchEvent(new MessageEvent('message', {
+    source: fakeWin,
+    data: { source: 'roami-plugin', type: 'plugin:setSubRoute', reqId: 's1', payload: { path: '../secret' } },
+  }))
+  expect(onSubRouteChange).not.toHaveBeenCalled()
+  expect(postMessage).toHaveBeenCalledWith({
+    source: 'roami-host', type: 'host:response', reqId: 's1', ok: false, data: undefined, error: 'INVALID_SUBROUTE',
+  }, '*')
+
+  // Valid path forwarded
+  window.dispatchEvent(new MessageEvent('message', {
+    source: fakeWin,
+    data: { source: 'roami-plugin', type: 'plugin:setSubRoute', reqId: 's2', payload: { path: '/items/42/' } },
+  }))
+  expect(onSubRouteChange).toHaveBeenCalledWith('items/42')
+  expect(postMessage).toHaveBeenCalledWith({
+    source: 'roami-host', type: 'host:response', reqId: 's2', ok: true, data: undefined, error: undefined,
+  }, '*')
 })

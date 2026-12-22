@@ -18,7 +18,7 @@ import MobileSubPage from '../MobileSubPage'
 import { useLayout } from '../../layout'
 import { pollWhileVisible } from '../../visible-poll'
 import { GearIcon, PlugIcon, SearchIcon, UploadIcon } from '../../icons'
-import { cronPluginId, cronRoute } from '../../route-hash'
+import { cronPluginId, cronRoute, decodeRouteSegment } from '../../route-hash'
 import './plugins.css'
 
 // 现有 builtin 宿主侧面板(Phase 2/3 将迁入插件自身 ui/ 后通过 contributes.views 渲染)
@@ -74,23 +74,42 @@ function lt(text: LocaleText, locale: string): string {
   return text[locale] || text['zh-CN'] || Object.values(text)[0] || ''
 }
 
-function sortedSubpageViews(manifest: Manifest): PluginViewContrib[] {
+function sortedSubpageViews(manifest: Manifest, phone: boolean): PluginViewContrib[] {
   const views = manifest.contributes?.views || []
   return views
     .filter(v => (v.slot || 'subpage') !== 'nodeInspector')
+    .filter(v => !phone || v.supportsMobile !== false)
     .slice()
     .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
 }
 
-function defaultDetailTab(plugin: RegisteredPlugin, initialTab?: string): string {
+const STANDARD_TABS = new Set(['config', 'commands', 'perms', 'audit'])
+
+function resolvePluginTabFromSubPath(plugin: RegisteredPlugin, subPath: string[], phone: boolean, fallbackTab?: string): { tab: string; viewSubRoute: string } {
   const m = plugin.manifest
-  if (m.id === cronPluginId) return 'jobs'
-  if (initialTab) return initialTab
-  const views = sortedSubpageViews(m)
-  if (views.length) return `view:${views[0].id}`
-  if (m.id === HOST_MONITOR_ID) return 'monitor'
-  if (m.id === KEEPALIVE_ID) return 'guards'
-  return 'config'
+  if (m.id === cronPluginId) return { tab: 'jobs', viewSubRoute: '' }
+  const views = sortedSubpageViews(m, phone)
+  const first = decodeRouteSegment(subPath[0] || '')
+  if (first) {
+    if (views.some(v => v.id === first)) {
+      const rest = subPath.slice(1).map(decodeRouteSegment).filter(Boolean).join('/')
+      return { tab: `view:${first}`, viewSubRoute: rest }
+    }
+    if ((first === 'monitor' && m.id === HOST_MONITOR_ID)
+      || (first === 'guards' && m.id === KEEPALIVE_ID)
+      || STANDARD_TABS.has(first)) {
+      return { tab: first, viewSubRoute: '' }
+    }
+  }
+  if (fallbackTab) return { tab: fallbackTab, viewSubRoute: '' }
+  if (views.length) return { tab: `view:${views[0].id}`, viewSubRoute: '' }
+  if (m.id === HOST_MONITOR_ID) return { tab: 'monitor', viewSubRoute: '' }
+  if (m.id === KEEPALIVE_ID) return { tab: 'guards', viewSubRoute: '' }
+  return { tab: 'config', viewSubRoute: '' }
+}
+
+function pluginTabRouteSegment(tabKey: string): string {
+  return tabKey.startsWith('view:') ? tabKey.slice(5) : tabKey
 }
 
 type PluginNavigation = { onNav: (route: string) => void; onOpenSession?: (name: string) => void }
@@ -179,14 +198,20 @@ export default function PluginsPanel({ initialId, onSelect, subPath = [], onNav,
 
     const isCron = current.manifest.id === cronPluginId
     const cronTitle = isCron ? cronView(subPath, t).title : undefined
+    const resolved = resolvePluginTabFromSubPath(current, subPath, phone, detailTab)
+    const activeView = resolved.tab.startsWith('view:')
+      ? sortedSubpageViews(current.manifest, phone).find(v => `view:${v.id}` === resolved.tab)
+      : undefined
+    const mobileWebviewFill = phone && !!activeView && (activeView.slot || 'subpage') === 'subpage'
     const detail = <PluginSubPageContent
-      key={`${current.manifest.id}/${detailTab || ''}`}
+      key={current.manifest.id}
       plugin={current}
       initialTab={detailTab}
+      subPath={subPath}
+      urlBacked={!!onSelect}
       locale={locale}
       phone={phone}
       t={t}
-      cronSubPath={subPath}
       cronDetail={!!cronTitle}
       saving={saving === current.manifest.id}
       onToggle={enabled => { void toggle(current, enabled) }}
@@ -204,7 +229,7 @@ export default function PluginsPanel({ initialId, onSelect, subPath = [], onNav,
         search={isCron ? undefined : false}
         keepBottomNav={isCron}
       >
-        <div className="tt-capability-detail-scroll tt-plugin-mobile-scroll" key={isCron ? subPath.join('/') : current.manifest.id}>
+        <div className={mobileWebviewFill ? 'tt-plugin-mobile-webview' : 'tt-capability-detail-scroll'} key={isCron ? subPath.join('/') : current.manifest.id}>
           {detail}
         </div>
       </MobileSubPage>
@@ -312,21 +337,33 @@ function InstallModal({ open, onClose, onDone, locale, t }: {
 }
 
 function PluginSubPageContent({
-  plugin, initialTab, locale, phone, t, onChanged, onBack, onToggle, saving, cronSubPath, cronDetail, onNav, onOpenSession,
+  plugin, initialTab, subPath, urlBacked, locale, phone, t, onChanged, onBack, onToggle, saving, cronDetail, onNav, onOpenSession,
 }: PluginNavigation & {
-  plugin: RegisteredPlugin; initialTab?: string; locale: string; phone: boolean; saving: boolean
+  plugin: RegisteredPlugin; initialTab?: string; subPath: string[]; urlBacked: boolean; locale: string; phone: boolean; saving: boolean
   onChanged: () => void; onBack: () => void; onToggle: (enabled: boolean) => void
-  cronSubPath: string[]; cronDetail: boolean
+  cronDetail: boolean
   t: (k: string, vars?: Record<string, string | number>) => string
 }) {
   const m = plugin.manifest
   const builtin = isBuiltin(plugin)
   const isCron = m.id === cronPluginId
   const title = lt(m.displayName, locale) || m.name
-  const views = useMemo(() => sortedSubpageViews(m), [m])
-  const [tab, setTab] = useState(() => defaultDetailTab(plugin, initialTab))
-  const activeTab = cronDetail ? 'jobs' : tab
-  useEffect(() => { if (cronDetail) setTab('jobs') }, [cronDetail])
+  const views = useMemo(() => sortedSubpageViews(m, phone), [m, phone])
+  const resolved = useMemo(() => resolvePluginTabFromSubPath(plugin, subPath, phone, initialTab), [plugin, subPath, phone, initialTab])
+  const [localTab, setLocalTab] = useState(() => resolved.tab)
+  useEffect(() => { setLocalTab(resolved.tab) }, [resolved.tab])
+  const activeTab = cronDetail ? 'jobs' : localTab
+  const activeView = activeTab.startsWith('view:') ? views.find(v => `view:${v.id}` === activeTab) : undefined
+  const isMobileWebviewFill = phone && !!activeView && (activeView.slot || 'subpage') === 'subpage'
+
+  const handleTabChange = (nextTab: string) => {
+    setLocalTab(nextTab)
+    if (urlBacked && !isCron) {
+      const seg = pluginTabRouteSegment(nextTab)
+      onNav(`capabilities/plugins/${encodeURIComponent(m.id)}/${encodeURIComponent(seg)}`)
+    }
+  }
+
   const fields = m.contributes?.configFields || []
   const commands = m.contributes?.commands || []
   const [purge, setPurge] = useState(false)
@@ -347,11 +384,20 @@ function PluginSubPageContent({
   const tabItems = [
     ...(isCron ? [{
       key: 'jobs', label: t('capabilities.tab.cron'),
-      children: activeTab === 'jobs' && paneWrap(<CronPage path={cronSubPath} onNav={onNav} onOpenSession={onOpenSession} embedded />),
+      children: activeTab === 'jobs' && paneWrap(<CronPage path={subPath} onNav={onNav} onOpenSession={onOpenSession} embedded />),
     }] : []),
     ...views.map(v => {
       const viewKey = `view:${v.id}`
       const viewTitle = lt(v.title, locale) || v.id
+      const handleSubRouteChange = (nextPath: string) => {
+        const base = `capabilities/plugins/${encodeURIComponent(m.id)}/${encodeURIComponent(v.id)}`
+        if (!nextPath) {
+          onNav(base)
+          return
+        }
+        const encoded = nextPath.split('/').map(encodeURIComponent).join('/')
+        onNav(`${base}/${encoded}`)
+      }
       return {
         key: viewKey,
         label: viewTitle,
@@ -361,9 +407,10 @@ function PluginSubPageContent({
             view={v}
             title={viewTitle}
             active={activeTab === viewKey}
-            subRoute={cronSubPath.join('/')}
+            subRoute={resolved.tab === viewKey ? resolved.viewSubRoute : ''}
             onNav={onNav}
             onOpenSession={onOpenSession}
+            onSubRouteChange={handleSubRouteChange}
           />
         ),
       }
@@ -408,7 +455,7 @@ function PluginSubPageContent({
 
   if (phone) {
     return (
-      <div className="tt-plugin-detail">
+      <div className={isMobileWebviewFill ? 'tt-plugin-detail is-webview-fill' : 'tt-plugin-detail'}>
         {!cronDetail && (
           <div className="tt-plugin-detail-meta">
             <Space wrap>
@@ -420,7 +467,7 @@ function PluginSubPageContent({
             {uninstallAction}
           </div>
         )}
-        <Tabs activeKey={activeTab} onChange={setTab} renderTabBar={cronDetail ? () => <></> : undefined} items={tabItems} />
+        <Tabs className={isMobileWebviewFill ? 'tt-plugin-subpage-tabs' : undefined} activeKey={activeTab} onChange={handleTabChange} renderTabBar={cronDetail ? () => <></> : undefined} items={tabItems} />
       </div>
     )
   }
@@ -450,7 +497,7 @@ function PluginSubPageContent({
         <Tabs
           className="tt-plugin-subpage-tabs"
           activeKey={activeTab}
-          onChange={setTab}
+          onChange={handleTabChange}
           renderTabBar={cronDetail ? () => <></> : undefined}
           items={tabItems}
         />

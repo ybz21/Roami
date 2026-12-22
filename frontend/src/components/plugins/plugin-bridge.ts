@@ -102,6 +102,18 @@ export function resolveSafePluginNavTarget(target: string): string | null {
   return cleaned
 }
 
+/** Validates a plugin sub-route path segment sequence; returns '' for root or null if unsafe. */
+export function sanitizePluginSubRoute(path: string): string | null {
+  const raw = (path || '').trim()
+  if (!raw) return ''
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(raw) || raw.includes('\\') || raw.includes('\0') || raw.includes('?') || raw.includes('#')) {
+    return null
+  }
+  const segments = raw.replace(/^\/+/, '').replace(/\/+$/, '').split('/').filter(Boolean)
+  if (segments.some(seg => seg === '.' || seg === '..')) return null
+  return segments.join('/')
+}
+
 export function isPluginBridgeMessage(data: unknown): data is PluginBridgeMessage {
   return !!data && typeof data === 'object' && (data as { source?: unknown }).source === 'roami-plugin'
     && typeof (data as { type?: unknown }).type === 'string'

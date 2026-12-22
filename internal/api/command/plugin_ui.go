@@ -1,6 +1,7 @@
 package command
 
 import (
+	"fmt"
 	"io"
 	"io/fs"
 	"mime"
@@ -15,8 +16,6 @@ import (
 	"github.com/ybz21/Roami/internal/plugin"
 	"github.com/ybz21/Roami/internal/runtime"
 )
-
-const pluginUICSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
 
 // PluginUI serves read-only static UI assets for a plugin at GET /api/plugins/:id/ui/*filepath.
 // Builtin plugins serve from registered embed.FS; external plugins serve from
@@ -51,21 +50,40 @@ func (a *Handler) PluginUI(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "NOT_FOUND"}})
 		return
 	}
-	installedRoot := filepath.Clean(env.InstalledRoot()) + string(os.PathSeparator)
+	installedRoot := filepath.Clean(env.InstalledRoot())
 	installPath := filepath.Clean(p.InstallPath)
-	if !strings.HasPrefix(installPath, installedRoot) {
+	if !isWithinDir(installedRoot, installPath) {
 		c.JSON(http.StatusForbidden, gin.H{"error": gin.H{"code": "INVALID_INSTALL_PATH"}})
 		return
 	}
+	evalInstalledRoot, err := filepath.EvalSymlinks(installedRoot)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "NOT_FOUND"}})
+		return
+	}
+	evalInstallPath, err := filepath.EvalSymlinks(installPath)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "NOT_FOUND"}})
+		return
+	}
+	if !isWithinDir(evalInstalledRoot, evalInstallPath) {
+		c.JSON(http.StatusForbidden, gin.H{"error": gin.H{"code": "PATH_TRAVERSAL"}})
+		return
+	}
 
-	uiRoot := filepath.Join(installPath, "ui")
+	uiRoot := filepath.Join(evalInstallPath, "ui")
 	evalRoot, err := filepath.EvalSymlinks(uiRoot)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "NOT_FOUND"}})
 		return
 	}
+	// Reject if ui/ itself is a symlink escaping the plugin's install directory.
+	if !isWithinDir(evalInstallPath, evalRoot) {
+		c.JSON(http.StatusForbidden, gin.H{"error": gin.H{"code": "PATH_TRAVERSAL"}})
+		return
+	}
 
-	target := filepath.Join(uiRoot, filepath.FromSlash(rel))
+	target := filepath.Join(evalRoot, filepath.FromSlash(rel))
 	if info, statErr := os.Stat(target); statErr == nil && info.IsDir() {
 		target = filepath.Join(target, "index.html")
 	}
@@ -74,8 +92,7 @@ func (a *Handler) PluginUI(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "NOT_FOUND"}})
 		return
 	}
-	relCheck, err := filepath.Rel(evalRoot, evalTarget)
-	if err != nil || relCheck == ".." || strings.HasPrefix(relCheck, ".."+string(os.PathSeparator)) || filepath.IsAbs(relCheck) {
+	if !isWithinDir(evalRoot, evalTarget) {
 		c.JSON(http.StatusForbidden, gin.H{"error": gin.H{"code": "PATH_TRAVERSAL"}})
 		return
 	}
@@ -90,6 +107,14 @@ func (a *Handler) PluginUI(c *gin.Context) {
 		return
 	}
 	writePluginUIAsset(c, evalTarget, data)
+}
+
+func isWithinDir(root, target string) bool {
+	rel, err := filepath.Rel(root, target)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)) && !filepath.IsAbs(rel)
 }
 
 func servePluginUIFS(c *gin.Context, fsys fs.FS, rel string) {
@@ -121,8 +146,47 @@ func servePluginUIFS(c *gin.Context, fsys fs.FS, rel string) {
 	writePluginUIAsset(c, target, data)
 }
 
+// buildPluginUICSP builds a strict CSP that works inside a sandboxed iframe without
+// allow-same-origin: because the iframe document has an opaque origin, CSP3 'self' does not
+// match subresources, so we allow the explicit serving origin for static assets while keeping
+// script-src free of 'unsafe-inline' and locking connect-src/object-src/base-uri/form-action to 'none'.
+// style-src retains 'unsafe-inline' for runtime CSS-in-JS and Bridge CSS-variable injection on :root.
+func buildPluginUICSP(r *http.Request) string {
+	origin := pluginUIRequestOrigin(r)
+	return fmt.Sprintf(
+		"default-src %s; script-src %s; style-src %s 'unsafe-inline'; img-src %s data: blob:; font-src %s data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'",
+		origin, origin, origin, origin, origin,
+	)
+}
+
+func pluginUIRequestOrigin(r *http.Request) string {
+	if r == nil {
+		return "'self'"
+	}
+	host := strings.TrimSpace(r.Host)
+	if host == "" || !validCSPHost(host) {
+		return "'self'"
+	}
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	if fwd := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Proto"), ",")[0]); fwd == "https" || fwd == "http" {
+		scheme = fwd
+	}
+	return scheme + "://" + host
+}
+
+func validCSPHost(host string) bool {
+	if strings.ContainsAny(host, " \t\r\n;,'\"\\/@") {
+		return false
+	}
+	u, err := url.Parse("http://" + host)
+	return err == nil && u.Host == host && u.Hostname() != ""
+}
+
 func writePluginUIAsset(c *gin.Context, name string, data []byte) {
-	c.Header("Content-Security-Policy", pluginUICSP)
+	c.Header("Content-Security-Policy", buildPluginUICSP(c.Request))
 	c.Header("X-Content-Type-Options", "nosniff")
 	c.Header("Referrer-Policy", "no-referrer")
 	c.Header("Cache-Control", "no-cache")

@@ -134,14 +134,49 @@ it('opens configuration directly in a full-page subpage without a modal and subm
   expect(onSelect).toHaveBeenCalledWith('')
 })
 
-it('renders manifest contributes.views inside a sandboxed PluginWebview on the full-page subpage', async () => {
-  render(<PluginsPanel initialId="acme.analytics" />)
+it('renders manifest contributes.views inside a sandboxed PluginWebview on the full-page subpage and syncs subRoute URL', async () => {
+  const onNav = vi.fn()
+  render(<Panel initialId="acme.analytics" subPath={['dashboard', 'detail', '42']} onSelect={vi.fn()} onNav={onNav} />)
   const subpage = await screen.findByRole('region', { name: 'Analytics' })
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(within(subpage).getByRole('tab', { name: 'Dashboard' }).getAttribute('aria-selected')).toBe('true')
   const iframe = within(subpage).getByTitle('Dashboard') as HTMLIFrameElement
   expect(iframe.getAttribute('sandbox')).toBe('allow-scripts allow-forms')
   expect(iframe.getAttribute('src')).toBe('/api/plugins/acme.analytics/ui/dist/index.html')
+
+  // Verify plugin:ready receives subRoute from URL and plugin:setSubRoute updates URL via onNav
+  const postMessage = vi.fn()
+  const fakeWin = { postMessage } as unknown as Window
+  Object.defineProperty(iframe, 'contentWindow', { value: fakeWin, configurable: true })
+  window.dispatchEvent(new MessageEvent('message', {
+    source: fakeWin,
+    data: { source: 'roami-plugin', type: 'plugin:ready' },
+  }))
+  expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({
+    source: 'roami-host',
+    type: 'host:init',
+    context: expect.objectContaining({ subRoute: 'detail/42' }),
+  }), '*')
+
+  window.dispatchEvent(new MessageEvent('message', {
+    source: fakeWin,
+    data: { source: 'roami-plugin', type: 'plugin:setSubRoute', reqId: 'sub1', payload: { path: 'item/99' } },
+  }))
+  expect(onNav).toHaveBeenCalledWith('capabilities/plugins/acme.analytics/dashboard/item/99')
+  expect(postMessage).toHaveBeenCalledWith({
+    source: 'roami-host', type: 'host:response', reqId: 'sub1', ok: true, data: undefined, error: undefined,
+  }, '*')
+})
+
+it('uses full-height mobile webview container without double scroll for subpage views on phone', async () => {
+  layout.phone = true
+  render(<Panel initialId="acme.analytics" onSelect={vi.fn()} onNav={vi.fn()} />)
+  const iframe = await screen.findByTitle('Dashboard')
+  const webview = iframe.closest('.tt-plugin-webview')
+  expect(webview?.getAttribute('data-fill')).toBe('true')
+  expect(iframe.closest('.tt-plugin-mobile-webview')).not.toBeNull()
+  expect(iframe.closest('.tt-plugin-detail.is-webview-fill')).not.toBeNull()
+  expect(iframe.closest('.tt-capability-detail-scroll')).toBeNull()
 })
 
 it('opens mobile deep links without adding an overlay history entry and returns to the catalog', async () => {

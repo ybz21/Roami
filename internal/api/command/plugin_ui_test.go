@@ -25,7 +25,7 @@ func setupPluginUIRouter() *gin.Engine {
 	return r
 }
 
-func TestPluginUIServesBuiltinEmbedFSWithStrictCSP(t *testing.T) {
+func TestPluginUIServesBuiltinEmbedFSWithStrictOriginCSP(t *testing.T) {
 	id := "test.builtin-ui"
 	plugin.RegisterBuiltinUI(id, fstest.MapFS{
 		"ui/dist/index.html": &fstest.MapFile{Data: []byte("<!doctype html><h1>Hello</h1>")},
@@ -33,8 +33,9 @@ func TestPluginUIServesBuiltinEmbedFSWithStrictCSP(t *testing.T) {
 	})
 	r := setupPluginUIRouter()
 
+	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8080/api/plugins/"+id+"/ui/dist/index.html", nil)
 	w := httptest.NewRecorder()
-	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/plugins/"+id+"/ui/dist/index.html", nil))
+	r.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200: %s", w.Code, w.Body.String())
 	}
@@ -45,24 +46,49 @@ func TestPluginUIServesBuiltinEmbedFSWithStrictCSP(t *testing.T) {
 		t.Fatalf("Content-Type = %q, want text/html", ct)
 	}
 	csp := w.Header().Get("Content-Security-Policy")
-	for _, directive := range []string{"default-src 'self'", "connect-src 'none'", "object-src 'none'", "frame-ancestors 'self'"} {
+	for _, directive := range []string{
+		"default-src http://127.0.0.1:8080",
+		"script-src http://127.0.0.1:8080;",
+		"connect-src 'none'",
+		"object-src 'none'",
+		"base-uri 'none'",
+		"form-action 'none'",
+		"frame-ancestors 'self'",
+	} {
 		if !strings.Contains(csp, directive) {
 			t.Fatalf("CSP %q missing %q", csp, directive)
 		}
+	}
+	if strings.Contains(csp, "script-src http://127.0.0.1:8080 'unsafe-inline'") {
+		t.Fatalf("script-src must not allow unsafe-inline: %q", csp)
 	}
 	if got := w.Header().Get("X-Content-Type-Options"); got != "nosniff" {
 		t.Fatalf("X-Content-Type-Options = %q, want nosniff", got)
 	}
 
-	// JS file MIME check
+	// Reverse-proxied HTTPS request uses https origin
+	reqTLS := httptest.NewRequest(http.MethodGet, "http://roami.local/api/plugins/"+id+"/ui/dist/app.js", nil)
+	reqTLS.Header.Set("X-Forwarded-Proto", "https")
 	w2 := httptest.NewRecorder()
-	r.ServeHTTP(w2, httptest.NewRequest(http.MethodGet, "/api/plugins/"+id+"/ui/dist/app.js", nil))
+	r.ServeHTTP(w2, reqTLS)
 	if w2.Code != http.StatusOK || !strings.HasPrefix(w2.Header().Get("Content-Type"), "application/javascript") {
 		t.Fatalf("js response = %d %q", w2.Code, w2.Header().Get("Content-Type"))
 	}
+	if !strings.Contains(w2.Header().Get("Content-Security-Policy"), "script-src https://roami.local;") {
+		t.Fatalf("reverse-proxy CSP = %q", w2.Header().Get("Content-Security-Policy"))
+	}
+
+	// Malicious Host header must never inject CSP directives
+	reqBadHost := httptest.NewRequest(http.MethodGet, "http://example.com/api/plugins/"+id+"/ui/dist/app.js", nil)
+	reqBadHost.Host = "evil.com; script-src *"
+	w3 := httptest.NewRecorder()
+	r.ServeHTTP(w3, reqBadHost)
+	if strings.Contains(w3.Header().Get("Content-Security-Policy"), "evil.com") {
+		t.Fatalf("host header injected into CSP: %q", w3.Header().Get("Content-Security-Policy"))
+	}
 }
 
-func TestPluginUIServesExternalInstalledDirAndBlocksTraversal(t *testing.T) {
+func TestPluginUIServesExternalInstalledDirAndBlocksTraversalAndSymlinkEscapes(t *testing.T) {
 	root := t.TempDir()
 	homeDir := filepath.Join(root, "home")
 	dataDir := filepath.Join(root, "data")
@@ -116,6 +142,29 @@ func TestPluginUIServesExternalInstalledDirAndBlocksTraversal(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Second plugin whose ui/ directory itself is a symlink to an outside directory
+	outsideDir := filepath.Join(root, "outside")
+	if err := os.MkdirAll(outsideDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outsideDir, "passwd"), []byte("root:x:0:0"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	symID := "acme.sym-ui"
+	symInstall := filepath.Join(env.InstalledRoot(), symID, "1.0.0")
+	if err := os.MkdirAll(symInstall, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideDir, filepath.Join(symInstall, "ui")); err != nil {
+		t.Fatal(err)
+	}
+	mSym := m
+	mSym.ID = symID
+	mSym.Name = "sym-ui"
+	if err := store.InstallExternal(mSym, symInstall); err != nil {
+		t.Fatal(err)
+	}
+
 	r := setupPluginUIRouter()
 
 	// Valid file
@@ -138,11 +187,18 @@ func TestPluginUIServesExternalInstalledDirAndBlocksTraversal(t *testing.T) {
 		}
 	}
 
-	// Symlink escape must be forbidden
+	// Symlink file escape inside ui/ must be forbidden
 	ws := httptest.NewRecorder()
 	r.ServeHTTP(ws, httptest.NewRequest(http.MethodGet, "/api/plugins/"+id+"/ui/escape.txt", nil))
 	if ws.Code != http.StatusForbidden {
 		t.Fatalf("symlink escape status = %d, want 403 (body=%s)", ws.Code, ws.Body.String())
+	}
+
+	// Symlink ui/ directory pointing outside installDir must be forbidden
+	wsDir := httptest.NewRecorder()
+	r.ServeHTTP(wsDir, httptest.NewRequest(http.MethodGet, "/api/plugins/"+symID+"/ui/passwd", nil))
+	if wsDir.Code != http.StatusForbidden {
+		t.Fatalf("symlink ui dir escape status = %d, want 403 (body=%s)", wsDir.Code, wsDir.Body.String())
 	}
 
 	// Unknown plugin returns 404

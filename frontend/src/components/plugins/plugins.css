@@ -25,7 +25,11 @@
 .tt-plugin-webview[data-fill="true"] .tt-plugin-webview-frame { flex:1; height:100%; min-height:0; }
 .tt-plugin-webview-error { padding:var(--sp-4) var(--pad-page); }
 
+.tt-plugin-mobile-webview { flex:1; min-height:0; min-width:0; display:flex; flex-direction:column; overflow:hidden; background:var(--bg-base); }
 .tt-plugin-detail { min-width:0; overflow-wrap:anywhere; }
+.tt-plugin-detail.is-webview-fill { flex:1; height:100%; min-height:0; display:flex; flex-direction:column; overflow:hidden; }
+.tt-plugin-detail.is-webview-fill .tt-plugin-detail-meta { padding:var(--sp-3) var(--pad-page) 0; margin-bottom:var(--sp-2); flex-shrink:0; }
+.tt-plugin-detail.is-webview-fill .ant-tabs-nav { margin-bottom:0; }
 .tt-plugin-detail-meta { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:var(--sp-3); margin-bottom:var(--sp-4); }
 .tt-plugin-detail .ant-tabs-nav { margin-bottom:var(--sp-4); }
 .tt-plugin-detail .ant-card { background:var(--bg-container); border-radius:var(--r-card); }

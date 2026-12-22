@@ -10,6 +10,7 @@ import {
   isPluginBridgeMessage,
   pluginViewAssetUrl,
   resolveSafePluginNavTarget,
+  sanitizePluginSubRoute,
   type HostBridgeMessage,
   type PluginBridgeContext,
   type PluginViewContrib,
@@ -190,8 +191,16 @@ export default function PluginWebview({
         }
 
         case 'plugin:setSubRoute': {
-          const next = (msg.payload?.path || '').trim().replace(/^\/+/, '')
-          onSubRouteChange?.(next)
+          if (!onSubRouteChange) {
+            reply(msg.reqId, false, undefined, 'UNSUPPORTED')
+            return
+          }
+          const next = sanitizePluginSubRoute(msg.payload?.path ?? '')
+          if (next === null) {
+            reply(msg.reqId, false, undefined, 'INVALID_SUBROUTE')
+            return
+          }
+          onSubRouteChange(next)
           reply(msg.reqId, true)
           return
         }

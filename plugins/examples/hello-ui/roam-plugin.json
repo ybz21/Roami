@@ -1,0 +1,44 @@
+{
+  "manifestVersion": 1,
+  "id": "example.hello-ui",
+  "publisher": "example",
+  "name": "hello-ui",
+  "version": "0.1.0",
+  "displayName": {
+    "zh-CN": "Hello UI 示例",
+    "en-US": "Hello UI Example"
+  },
+  "description": {
+    "zh-CN": "前后端分离插件示例：零改宿主前端挂载独立二级全页面并通过 Bridge 调用自身命令。",
+    "en-US": "Decoupled plugin UI example rendered in a sandboxed subpage via postMessage Bridge."
+  },
+  "main": "main.py",
+  "runtime": {
+    "kind": "exec"
+  },
+  "permissions": {},
+  "contributes": {
+    "commands": [
+      {
+        "id": "hello-ui.ping",
+        "title": {
+          "zh-CN": "测试 Ping 命令",
+          "en-US": "Run Ping Command"
+        }
+      }
+    ],
+    "views": [
+      {
+        "id": "main",
+        "title": {
+          "zh-CN": "概览",
+          "en-US": "Overview"
+        },
+        "entry": "ui/index.html",
+        "slot": "subpage",
+        "order": 1,
+        "supportsMobile": true
+      }
+    ]
+  }
+}

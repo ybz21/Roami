@@ -205,7 +205,6 @@ export default function HubPage() {
   const [loading, setLoading] = useState(true)
   const [hostOpen, setHostOpen] = useState(false)
   const [diagOpen, setDiagOpen] = useState(false)
-  const [monitorNode, setMonitorNode] = useState<ClusterNode | null>(null)
 
   usePageEffect(() => {
     return pollWhileVisible(async signal => {
@@ -327,7 +326,7 @@ export default function HubPage() {
         ? <div className="tt-hub-empty small">{t('hub.noNodes')}</div>
         : nodes.map((n) => (
           <NodeRow key={n.id} n={n} current={n.id === curNodeId} hubVersion={self.version}
-            onEnter={() => enter(n.id)} onMonitor={() => setMonitorNode(n)} />
+            onEnter={() => enter(n.id)} onMonitor={() => { setCurrentNode(n.id); location.hash = '#/capabilities/plugins/roam.host-monitor' }} />
         ))}
 
       <div className="tt-hub-sec">{t('hub.events')}</div>
@@ -380,22 +379,6 @@ export default function HubPage() {
             <button type="button" className="tt-act" onClick={exportDiag}>{t('hub.export')}</button>
           </div>
         </div>
-      )}
-
-      {monitorNode && (
-        <Modal open width={900} footer={null} title={monitorNode.name}
-          onCancel={() => setMonitorNode(null)} destroyOnClose>
-          {/* 同一个面板，取数换成「经中心反代拉那台的插件」——中心不重画监控 UI */}
-          <HostMonitorPanel pluginId="roam.host-monitor" enabled t={t} fetchSnapshot={async () => {
-            const r = await fetch(`/n/${encodeURIComponent(monitorNode.id)}/api/plugins/roam.host-monitor/run`, {
-              method: 'POST', headers: { 'Content-Type': 'application/json' }, cache: 'no-store',
-              body: JSON.stringify({ command: 'host-monitor.stats', args: {} }),
-            })
-            if (!r.ok) throw new Error(String(r.status))
-            const j = await r.json()
-            return (j?.data ?? j) as Snapshot
-          }} />
-        </Modal>
       )}
     </div>
   )
