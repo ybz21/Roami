@@ -97,7 +97,7 @@ async def test_content_rejection_can_end_with_a_question_without_review(store):
             return response({"content": "[]" if first == EXTRACTION_INSTRUCTIONS else "{}"})
         main_requests.append(body)
         if len(main_requests) == 1:
-            return response({"content": "Draft without a tool"})
+            return response({"content": json.dumps({"draft": "without a tool"})})
         if len(main_requests) == 2:
             return response(tool_delta("reply", {"text": "Proposed answer"}))
         return response(
