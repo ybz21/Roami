@@ -19,7 +19,7 @@ func TestStableTargetSelectionAndSingleAttempt(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	output, err := exec.Command("node", "--test", "target-selection.test.mjs", "operation-receipts.test.mjs", "browser-observation.test.mjs", "connection-queue.test.mjs", "screenshot-lifecycle.test.mjs", "navigation-observation.test.mjs", "scoped-cdp.test.mjs", "file-upload.test.mjs", "file-upload-browser.test.mjs").CombinedOutput()
+	output, err := exec.Command("node", "--test", "target-selection.test.mjs", "operation-receipts.test.mjs", "browser-observation.test.mjs", "connection-queue.test.mjs", "daemon-scope.test.mjs", "daemon-singleton.test.mjs", "screenshot-lifecycle.test.mjs", "navigation-observation.test.mjs", "scoped-cdp.test.mjs", "file-upload.test.mjs", "file-upload-browser.test.mjs").CombinedOutput()
 	if err != nil {
 		t.Fatalf("Chrome contract tests: %v\n%s", err, output)
 	}

@@ -243,7 +243,7 @@ func restoreTabsContext(ctx context.Context, urls []string, origins []recoveryTa
 			if tab.CreatedBy == "" {
 				tab.CreatedBy = "agent"
 			}
-			if _, err = tabCatalog(browsertabs.Event{Action: "restore", BrowserID: identity, TargetID: id, Origin: tab.Origin, Pinned: &tab.Pinned, CreatedBy: tab.CreatedBy}); err != nil {
+			if _, err = tabCatalog(browsertabs.Event{Action: "restore", BrowserID: identity, TargetID: id, Origin: tab.Origin, ExplicitOrigin: &tab.ExplicitOrigin, Pinned: &tab.Pinned, CreatedBy: tab.CreatedBy}); err != nil {
 				return 0, err
 			}
 		}
@@ -269,10 +269,11 @@ func restoreTabsContext(ctx context.Context, urls []string, origins []recoveryTa
 }
 
 type recoveryTab struct {
-	CreatedBy string `json:"createdBy"`
-	URL       string `json:"url"`
-	Origin    string `json:"origin"`
-	Pinned    bool   `json:"pinned"`
+	CreatedBy      string `json:"createdBy"`
+	URL            string `json:"url"`
+	Origin         string `json:"origin"`
+	ExplicitOrigin bool   `json:"explicitOrigin,omitempty"`
+	Pinned         bool   `json:"pinned"`
 }
 type recoverySnapshot struct {
 	Tabs    []recoveryTab `json:"tabs,omitempty"`
@@ -315,7 +316,7 @@ func rememberRecoveryURLs(urls []string) {
 			for _, p := range pages {
 				if p.URL != "" && p.URL != "about:blank" {
 					meta := catalog.Entries[p.ID]
-					tabs = append(tabs, recoveryTab{URL: p.URL, Origin: meta.Origin, Pinned: meta.Pinned, CreatedBy: meta.CreatedBy})
+					tabs = append(tabs, recoveryTab{URL: p.URL, Origin: meta.Origin, ExplicitOrigin: meta.ExplicitOrigin, Pinned: meta.Pinned, CreatedBy: meta.CreatedBy})
 				}
 			}
 		}
@@ -409,6 +410,44 @@ func StartRecovery(parent context.Context) func() {
 		urls := savedRecoveryURLs()
 		watched, failures := len(urls) > 0, 0
 		var lastAttempt time.Time
+		var lastPatrol time.Time
+		lastFrontID := ""
+		needsWakeID := ""
+		reconcileFront := func(pages []target) {
+			if len(pages) == 0 {
+				return
+			}
+			frontNow := pages[0].ID
+			if frontNow != lastFrontID {
+				prev := lastFrontID
+				lastFrontID = frontNow
+				if prev != "" && hasTargetID(pages, prev) {
+					touchTabActivity(prev, false)
+				}
+				if ensureTabAwakeAndTouch(frontNow, false) {
+					needsWakeID = ""
+				} else {
+					needsWakeID = frontNow
+				}
+			} else if needsWakeID == frontNow {
+				if ensureTabAwakeAndTouch(frontNow, false) {
+					needsWakeID = ""
+				}
+			}
+		}
+		runPatrol := func(pages []target) {
+			lastPatrol = time.Now()
+			patrolCtx, cancelPatrol := context.WithTimeout(ctx, 15*time.Second)
+			summary := reconcileIdleTabsContext(patrolCtx, pages)
+			cancelPatrol()
+			if summary.Closed > 0 {
+				next := pageURLs(listPages())
+				if !slices.Equal(urls, next) {
+					urls = next
+					rememberRecoveryURLs(urls)
+				}
+			}
+		}
 		for {
 			select {
 			case <-ctx.Done():
@@ -440,14 +479,28 @@ func StartRecovery(parent context.Context) func() {
 					urls = next
 					rememberRecoveryURLs(urls)
 				}
+				shouldPatrol := false
+				if len(pages) > 1 {
+					if interval := loadTabGovernanceConfig(nil).PatrolInterval; interval > 0 && time.Since(lastPatrol) >= interval {
+						shouldPatrol = true
+					}
+				}
 				if !*effectiveConfig().AutoRecover {
 					failures = 0
 					launchMu.Unlock()
+					reconcileFront(pages)
+					if shouldPatrol {
+						runPatrol(pages)
+					}
 					continue
 				}
 				if len(pages) == 0 || anyPageResponds(ctx, pages) {
 					failures = 0
 					launchMu.Unlock()
+					reconcileFront(pages)
+					if shouldPatrol {
+						runPatrol(pages)
+					}
 					continue
 				}
 			}

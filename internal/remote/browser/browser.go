@@ -645,6 +645,7 @@ func activateTab(id string) error {
 	}
 	resp.Body.Close()
 	markFront(id)
+	ensureTabAwakeAndTouch(id, true)
 	return nil
 }
 
@@ -706,10 +707,16 @@ func withTab(id string, fn func(*cdp) error) error {
 			return err
 		}
 		known := false
+		aborted := false
 		defer func() {
+			if aborted {
+				_, _ = tabCatalog(browsertabs.Event{Action: "abort", BrowserID: identity, TargetID: id, Token: token})
+				return
+			}
 			_, _ = tabCatalog(browsertabs.Event{Action: "finish", BrowserID: identity, TargetID: id, Token: token, Known: known})
 		}()
 		if _, err = connection.call("Page.setWebLifecycleState", map[string]any{"state": "active"}); err != nil {
+			aborted = true
 			return err
 		}
 		err = fn(connection)
