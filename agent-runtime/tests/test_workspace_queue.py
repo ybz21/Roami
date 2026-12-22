@@ -337,3 +337,39 @@ async def test_waiting_workspace_prefix_cannot_starve_a_different_directory(tmp_
         assert queue.started == ["eligible"]
     finally:
         await queue.close()
+
+
+@pytest.mark.asyncio
+async def test_isolated_new_session_task_is_not_blocked_by_unrelated_occupied_workspace(tmp_path):
+    queue = Admission()
+    try:
+        occupied = tmp_path / "other-project"
+        queue.db.add("zombie", occupied, executor="cli", state="running")
+        queue.db.connection.execute(
+            "INSERT INTO tasks VALUES('home-report',1,'queued',NULL,?,'task-origin',?,'alice')",
+            (json.dumps({"target": {"kind": "new_session"}, "executor": "claude"}), now_ms()),
+        )
+        queue.db.connection.execute(
+            "INSERT INTO task_attempts VALUES('home-report','home-report',1,'cli',NULL,'accepted')"
+        )
+        queue.db.connection.execute(
+            "INSERT INTO jobs(id,kind,aggregate_id,payload_json,state,available_ms) "
+            "VALUES('home-report','task.run','home-report',?,'queued',?)",
+            (json.dumps({"runId": "home-report"}), now_ms()),
+        )
+        queue.db.connection.execute(
+            "INSERT INTO tasks VALUES('unresolved-project',1,'queued',NULL,?,'task-origin',?,'alice')",
+            (json.dumps({"target": {"kind": "new_session", "projectId": "p1"}}), now_ms()),
+        )
+        queue.db.connection.execute(
+            "INSERT INTO task_attempts VALUES('unresolved-project','unresolved-project',1,'cli',NULL,'accepted')"
+        )
+        queue.db.connection.execute(
+            "INSERT INTO jobs(id,kind,aggregate_id,payload_json,state,available_ms) "
+            "VALUES('unresolved-project','task.run','unresolved-project',?,'queued',?)",
+            (json.dumps({"runId": "unresolved-project"}), now_ms()),
+        )
+        await queue.scan()
+        assert queue.started == ["home-report"]
+    finally:
+        await queue.close()
