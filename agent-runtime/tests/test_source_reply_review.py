@@ -405,6 +405,56 @@ async def test_plain_text_casual_reply_fastpath_uses_one_model_call_and_skips_re
         await runtime.close()
 
 
+def test_structured_json_reply_detects_bare_json_fences_only():
+    from roami_agent.core.loop import _is_structured_json_reply
+
+    assert _is_structured_json_reply('```\n{"count": 7}\n```') is True
+    assert _is_structured_json_reply('Result:\n```\n{"count": 7}\n```') is True
+    assert _is_structured_json_reply('```json\n{"count": 7}\n```') is True
+    assert _is_structured_json_reply('```python\n{"count": 7}\n```') is False
+    assert _is_structured_json_reply('```\nprint("hello")\n```') is False
+    assert _is_structured_json_reply('```python\nx = 1\n```\n```\n{"count": 7}\n```') is True
+
+
+async def test_bare_fenced_json_reply_triggers_source_review_instead_of_fastpath(store):
+    class Model:
+        model = "saved-main"
+        primary = 0
+        reviews = 0
+
+        async def stream(self, messages, tools):
+            if messages[0]["content"] == REVIEW_INSTRUCTIONS:
+                self.reviews += 1
+                yield review_event({"accepted": True, "feedback": ""}, tools)
+            elif tools:
+                self.primary += 1
+                yield ModelEvent("text", '```\n{"count": 7}\n```')
+            else:
+                yield ModelEvent("text", "{}")
+            yield ModelEvent("usage", {"input_tokens": 10, "output_tokens": 5})
+
+    model = Model()
+    runtime = Runtime(store, model, review_replies=True, require_final_tool=True)
+    await runtime.start()
+    try:
+        c = await runtime.conversations.create("alice")
+        receipt = await runtime.chat.submit("alice", c["id"], "bare-json-1", "人数7，返回JSON")
+        await until(
+            store,
+            lambda db: row(
+                db,
+                "SELECT t.id FROM turns t JOIN jobs j ON j.aggregate_id=t.id AND j.kind='turn.run' "
+                "WHERE t.id=? AND t.state='completed' AND j.state='done'",
+                (receipt["turnId"],),
+            ),
+        )
+        assert model.primary == 1 and model.reviews == 1
+        events = await runtime.conversations.events("alice", c["id"])
+        assert any(e["kind"] == "reply.source_review" for e in events)
+    finally:
+        await runtime.close()
+
+
 async def test_plain_text_after_tool_call_still_triggers_source_review(store):
     from roami_agent.protocol.tools import Tool, object_schema
 

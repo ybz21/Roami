@@ -4,7 +4,12 @@ from test_runtime import ConversationModel
 
 from roami_agent.app import Runtime
 from roami_agent.context.prompt_builder import PromptBuilder
+from roami_agent.server.configuration import MAIN_INSTRUCTIONS
 from roami_agent.storage.database import row
+
+
+def test_main_instructions_stays_within_length_budget():
+    assert len(MAIN_INSTRUCTIONS) <= 4500
 
 
 async def test_system_prefix_is_stable_across_minutes_and_dynamic_task_context(store):

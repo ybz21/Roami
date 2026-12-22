@@ -74,6 +74,19 @@ def test_polite_closing_phrases_are_not_rejected_as_boilerplate():
     )
 
 
+def test_has_internal_fields_is_shared_from_protocol():
+    from roami_agent.core import loop as core_loop
+    from roami_agent.protocol.reply_fields import has_internal_fields as protocol_fn
+    from roami_agent.replies import answer_contract
+
+    assert core_loop.has_internal_fields is protocol_fn
+    assert answer_contract.has_internal_fields is protocol_fn
+    assert protocol_fn("任务状态 stopConfirmed=false") is True
+    assert protocol_fn("任务已 interrupted，请稍候") is True
+    assert protocol_fn("The task was interrupted.") is False
+    assert protocol_fn("任务已完成。") is False
+
+
 async def test_fastpath_rejects_internal_fields_even_with_require_final_tool(store):
     rounds = 0
 

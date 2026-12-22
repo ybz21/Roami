@@ -377,13 +377,12 @@ class ToolGateway:
                     recovery="This completion report is not a new user request. Do not restart, steer or replace accepted work, send session instructions or change configuration. Report the committed outcome and any blocker; a new user turn is required for further work.",
                 )
             if value["error"] in {
-                "REPLY_BOILERPLATE",
                 "REPLY_INTERNAL_FIELDS",
                 "REPLY_LANGUAGE_MISMATCH",
                 "REPLY_SCOPE_QUOTE_REQUIRED",
             }:
                 value["recovery"] = (
-                    "The answer was not delivered. Correct this reply: omit optional offers and machine fields in brief mode, "
+                    "The answer was not delivered. Correct this reply: omit machine fields in brief mode, "
                     "use the original user's language, and preserve requested details/raw records with an exact scopeQuote. "
                     "Do not repeat work or create tasks. Send the corrected answer with reply."
                 )
