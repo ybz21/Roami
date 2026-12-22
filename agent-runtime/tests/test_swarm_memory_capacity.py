@@ -35,6 +35,20 @@ def test_project_memory_validates_utf8_and_byte_ceiling():
             from_project({"projectFiles": files})
 
 
+def test_project_memory_uses_host_team_memory_path():
+    content = "team knowledge"
+    result = from_project(
+        {
+            "projectFiles": {
+                "teamMemory": content,
+                "teamMemorySha256": digest(content),
+                "teamMemoryFile": ".roami/teams/blue/MEMORY.md",
+            }
+        }
+    )
+    assert result["source"] == ".roami/teams/blue/MEMORY.md"
+
+
 async def test_swarm_memory_write_uses_full_byte_budget(store):
     runtime = Runtime(store, ConversationModel())
     try:

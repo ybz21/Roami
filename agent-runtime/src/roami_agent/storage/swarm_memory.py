@@ -78,19 +78,7 @@ async def write_memory(swarms, owner, sid, spec):
         raise DomainError("SWARM_ARCHIVED", 409)
     backend = swarms.memory_backend
     if backend is not None:
-        operation = backend.write
-        threshold = getattr(backend, "rollover_threshold_bytes", None)
-        if type(threshold) is int and 0 < threshold <= MEMORY_LIMIT_BYTES:
-            candidate_size = size
-            if spec.get("mode") == "append" or (
-                spec.get("toolTurnId") and not spec.get("operationKey")
-            ):
-                current = await backend.read(swarms, owner, sid)
-                if current and isinstance(current.get("content"), str):
-                    candidate_size += len(current["content"].encode()) + 2
-            if candidate_size >= threshold:
-                operation = backend.archive
-        result = await operation(swarms, owner, sid, spec)
+        result = await backend.write(swarms, owner, sid, spec)
         if result is not None:
             return result
 

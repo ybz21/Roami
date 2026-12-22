@@ -31,6 +31,7 @@ def response(project_id, key):
         "projectId": project_id,
         "projectFiles": {
             "memoryEditsSupported": True,
+            "teamMemoryFile": ".roami/teams/blue/MEMORY.md",
             "teamMemorySha256": "d" * 64,
             "operationReceipt": {
                 "key": key,
@@ -69,6 +70,7 @@ async def test_bound_main_discovers_and_executes_edit_cli_without_selecting_anot
     command = shlex.join(["roami", "project", "okr", "memory", "edit", "--input", json.dumps(args)])
     result = await invoke(runtime, binding, "bash", {"command": command})
     assert result["sha256"] == "d" * 64
+    assert result["source"] == ".roami/teams/blue/MEMORY.md"
     assert result["operationReceipt"]["resultSha256"] == "c" * 64
     assert "content" not in result and "projectFiles" not in result
     assert calls[0][0:2] == ("registered", "memory")
