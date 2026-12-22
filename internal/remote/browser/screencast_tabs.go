@@ -10,6 +10,7 @@ var frontWatchInterval = 1 * time.Second
 func (s *screencastSession) watchFrontTabsLoop() {
 	lastGen := uint64(0)
 	lastOrderFirst := ""
+	needsWakeID := ""
 	synced := false
 	tick := time.NewTicker(frontWatchInterval)
 	defer tick.Stop()
@@ -36,12 +37,25 @@ func (s *screencastSession) watchFrontTabsLoop() {
 		}
 		if lastOrderFirst == "" {
 			lastOrderFirst = pages[0].ID
+			if !ensureTabAwakeAndTouch(pages[0].ID, false) {
+				needsWakeID = pages[0].ID
+			}
 		} else if pages[0].ID != lastOrderFirst {
 			prev := lastOrderFirst
 			lastOrderFirst = pages[0].ID
-			touchTabActivity(prev, false)
-			ensureTabAwakeAndTouch(pages[0].ID, false)
 			markFront(pages[0].ID)
+			if hasTargetID(pages, prev) {
+				touchTabActivity(prev, false)
+			}
+			if ensureTabAwakeAndTouch(pages[0].ID, false) {
+				needsWakeID = ""
+			} else {
+				needsWakeID = pages[0].ID
+			}
+		} else if needsWakeID != "" && needsWakeID == pages[0].ID {
+			if ensureTabAwakeAndTouch(pages[0].ID, false) {
+				needsWakeID = ""
+			}
 		}
 		id, curGen, _ := frontSnapshot()
 		if synced && curGen == lastGen {

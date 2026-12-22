@@ -411,6 +411,29 @@ func StartRecovery(parent context.Context) func() {
 		var lastAttempt time.Time
 		var lastPatrol time.Time
 		lastFrontID := ""
+		needsWakeID := ""
+		reconcileFront := func(pages []target) {
+			if len(pages) == 0 {
+				return
+			}
+			frontNow := pages[0].ID
+			if frontNow != lastFrontID {
+				prev := lastFrontID
+				lastFrontID = frontNow
+				if prev != "" && hasTargetID(pages, prev) {
+					touchTabActivity(prev, false)
+				}
+				if ensureTabAwakeAndTouch(frontNow, false) {
+					needsWakeID = ""
+				} else {
+					needsWakeID = frontNow
+				}
+			} else if needsWakeID == frontNow {
+				if ensureTabAwakeAndTouch(frontNow, false) {
+					needsWakeID = ""
+				}
+			}
+		}
 		runPatrol := func(pages []target) {
 			lastPatrol = time.Now()
 			patrolCtx, cancelPatrol := context.WithTimeout(ctx, 15*time.Second)
@@ -450,14 +473,6 @@ func StartRecovery(parent context.Context) func() {
 			}
 			pages := listPages()
 			if up {
-				if len(pages) > 0 && pages[0].ID != lastFrontID {
-					prev := lastFrontID
-					lastFrontID = pages[0].ID
-					if prev != "" {
-						touchTabActivity(prev, false)
-					}
-					ensureTabAwakeAndTouch(lastFrontID, false)
-				}
 				next := pageURLs(pages)
 				if !slices.Equal(urls, next) {
 					urls = next
@@ -472,6 +487,7 @@ func StartRecovery(parent context.Context) func() {
 				if !*effectiveConfig().AutoRecover {
 					failures = 0
 					launchMu.Unlock()
+					reconcileFront(pages)
 					if shouldPatrol {
 						runPatrol(pages)
 					}
@@ -480,6 +496,7 @@ func StartRecovery(parent context.Context) func() {
 				if len(pages) == 0 || anyPageResponds(ctx, pages) {
 					failures = 0
 					launchMu.Unlock()
+					reconcileFront(pages)
 					if shouldPatrol {
 						runPatrol(pages)
 					}

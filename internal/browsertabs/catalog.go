@@ -66,13 +66,14 @@ func ReadPolicies(root string) Policies {
 }
 
 type Entry struct {
-	CreatedBy  string            `json:"createdBy"`
-	Origin     string            `json:"origin"`
-	Pinned     bool              `json:"pinned"`
-	Sleeping   bool              `json:"sleeping"`
-	CreatedAt  int64             `json:"createdAt"`
-	LastUsedAt int64             `json:"lastUsedAt"`
-	Busy       map[string]string `json:"busy,omitempty"`
+	CreatedBy      string            `json:"createdBy"`
+	Origin         string            `json:"origin"`
+	ExplicitOrigin bool              `json:"explicitOrigin,omitempty"`
+	Pinned         bool              `json:"pinned"`
+	Sleeping       bool              `json:"sleeping"`
+	CreatedAt      int64             `json:"createdAt"`
+	LastUsedAt     int64             `json:"lastUsedAt"`
+	Busy           map[string]string `json:"busy,omitempty"`
 }
 type Event struct {
 	CreatedBy  string   `json:"createdBy,omitempty"`
@@ -175,15 +176,18 @@ func Apply(root string, e Event) (Result, error) {
 			}
 			if e.Origin != "" {
 				v.Origin = e.Origin
+				v.ExplicitOrigin = true
 			}
 			if e.Action == "create" {
 				v.CreatedBy = v.Origin
+				v.ExplicitOrigin = true
 			}
 			if e.Action == "restore" {
 				if e.CreatedBy != "agent" && e.CreatedBy != "human" {
 					return result, ErrInvalid
 				}
 				v.CreatedBy = e.CreatedBy
+				v.ExplicitOrigin = true
 			}
 			if e.Pinned != nil {
 				v.Pinned = *e.Pinned
@@ -220,6 +224,8 @@ func Apply(root string, e Event) (Result, error) {
 			} else {
 				v.LastUsedAt = max(now, v.LastUsedAt+1)
 			}
+		case "abort":
+			delete(v.Busy, e.Token)
 		case "finish":
 			if e.Known {
 				kind, exists := v.Busy[e.Token]

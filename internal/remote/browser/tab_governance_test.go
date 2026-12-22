@@ -58,19 +58,23 @@ func TestPlanTabGovernanceProtectsActivePinnedMirroredAndBusyTabs(t *testing.T) 
 		{ID: "agent-sleep", URL: "https://docs.example.com"},
 		{ID: "agent-close", URL: "https://old.example.com"},
 		{ID: "blank-idle", URL: "about:blank"},
+		{ID: "observed-chrome", URL: "https://user-opened-in-chrome.example.com"},
+		{ID: "observed-blank", URL: "about:blank"},
 		{ID: "agent-recent", URL: "https://fresh.example.com"},
 	}
 	entries := map[string]browsertabs.Entry{
-		"front-order":   {Origin: "agent", LastUsedAt: staleMs},
-		"front-tracked": {Origin: "agent", LastUsedAt: staleMs},
-		"mirrored":      {Origin: "agent", LastUsedAt: staleMs},
-		"pinned":        {Origin: "agent", Pinned: true, LastUsedAt: staleMs},
-		"busy":          {Origin: "agent", LastUsedAt: staleMs, Busy: map[string]string{"op1": "start"}},
-		"human-idle":    {Origin: "human", LastUsedAt: staleMs},
-		"agent-sleep":   {Origin: "agent", LastUsedAt: now.Add(-5 * time.Minute).UnixMilli()},
-		"agent-close":   {Origin: "agent", LastUsedAt: now.Add(-15 * time.Minute).UnixMilli()},
-		"blank-idle":    {Origin: "human", LastUsedAt: now.Add(-3 * time.Minute).UnixMilli()},
-		"agent-recent":  {Origin: "agent", LastUsedAt: recentMs},
+		"front-order":     {Origin: "agent", ExplicitOrigin: true, LastUsedAt: staleMs},
+		"front-tracked":   {Origin: "agent", ExplicitOrigin: true, LastUsedAt: staleMs},
+		"mirrored":        {Origin: "agent", ExplicitOrigin: true, LastUsedAt: staleMs},
+		"pinned":          {Origin: "agent", ExplicitOrigin: true, Pinned: true, LastUsedAt: staleMs},
+		"busy":            {Origin: "agent", ExplicitOrigin: true, LastUsedAt: staleMs, Busy: map[string]string{"op1": "start"}},
+		"human-idle":      {Origin: "human", ExplicitOrigin: true, LastUsedAt: staleMs},
+		"agent-sleep":     {Origin: "agent", ExplicitOrigin: true, LastUsedAt: now.Add(-5 * time.Minute).UnixMilli()},
+		"agent-close":     {Origin: "agent", ExplicitOrigin: true, LastUsedAt: now.Add(-15 * time.Minute).UnixMilli()},
+		"blank-idle":      {Origin: "agent", ExplicitOrigin: true, LastUsedAt: now.Add(-3 * time.Minute).UnixMilli()},
+		"observed-chrome": {Origin: "agent", ExplicitOrigin: false, LastUsedAt: staleMs},
+		"observed-blank":  {Origin: "agent", ExplicitOrigin: false, LastUsedAt: staleMs},
+		"agent-recent":    {Origin: "agent", ExplicitOrigin: true, LastUsedAt: recentMs},
 	}
 
 	cfg := loadTabGovernanceConfig(func(string) string { return "" })
@@ -105,6 +109,12 @@ func TestPlanTabGovernanceProtectsActivePinnedMirroredAndBusyTabs(t *testing.T) 
 	}
 	if got["blank-idle"].Kind != tabActionClose || got["blank-idle"].Reason != "idle_blank" {
 		t.Fatalf("blank-idle should close, got %+v", got["blank-idle"])
+	}
+	if got["observed-chrome"].Kind != tabActionSleep {
+		t.Fatalf("observed-chrome (ExplicitOrigin=false) must only sleep, never close, got %+v", got["observed-chrome"])
+	}
+	if got["observed-blank"].Kind != tabActionSleep {
+		t.Fatalf("observed-blank (ExplicitOrigin=false) must only sleep, never close, got %+v", got["observed-blank"])
 	}
 }
 
@@ -436,5 +446,159 @@ func TestReconcileIdleTabsSkipsWhenMaintainLockContested(t *testing.T) {
 	})
 	if summary.Skipped != 1 || summary.Slept != 0 || summary.Closed != 0 || called != 0 {
 		t.Fatalf("expected contended tab skipped without CDP calls; summary=%+v called=%d", summary, called)
+	}
+}
+
+func TestEnsureTabAwakeAndTouchRetriesAfterTransientFailure(t *testing.T) {
+	root := t.TempDir()
+	browserID := "browser-retry-wake"
+
+	cfgStore.mu.Lock()
+	origFile := cfgStore.file
+	cfgStore.file = root + "/browser-config.json"
+	cfgStore.mu.Unlock()
+	defer func() {
+		cfgStore.mu.Lock()
+		cfgStore.file = origFile
+		cfgStore.mu.Unlock()
+	}()
+
+	origIdentity, origCatalog, origWake := tabIdentityFunc, tabCatalogFunc, tabWakeFunc
+	defer func() {
+		tabIdentityFunc, tabCatalogFunc, tabWakeFunc = origIdentity, origCatalog, origWake
+	}()
+
+	tabIdentityFunc = func() (string, error) { return browserID, nil }
+	tabCatalogFunc = func(e browsertabs.Event) (browsertabs.Result, error) {
+		return browsertabs.Apply(root, e)
+	}
+
+	attempts := 0
+	tabWakeFunc = func(id string) error {
+		attempts++
+		if attempts == 1 {
+			return context.DeadlineExceeded
+		}
+		_, err := browsertabs.Apply(root, browsertabs.Event{Action: "start", BrowserID: browserID, TargetID: id, Token: "wake-retry"})
+		if err != nil {
+			return err
+		}
+		_, err = browsertabs.Apply(root, browsertabs.Event{Action: "finish", BrowserID: browserID, TargetID: id, Token: "wake-retry", Known: true})
+		return err
+	}
+
+	if _, err := browsertabs.Apply(root, browsertabs.Event{Action: "create", BrowserID: browserID, TargetID: "t-retry", Origin: "human"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := browsertabs.Apply(root, browsertabs.Event{Action: "maintain", BrowserID: browserID, TargetID: "t-retry", Origin: "human", Token: "m-sleep"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := browsertabs.Apply(root, browsertabs.Event{Action: "finish", BrowserID: browserID, TargetID: "t-retry", Token: "m-sleep", Known: true, Sleeping: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	if ensureTabAwakeAndTouch("t-retry", false) {
+		t.Fatal("first wake attempt failed, expected ensureTabAwakeAndTouch to return false")
+	}
+	res, err := browsertabs.Apply(root, browsertabs.Event{Action: "sync", BrowserID: browserID, Targets: []string{"t-retry"}})
+	if err != nil || !res.Entries["t-retry"].Sleeping {
+		t.Fatalf("tab should remain Sleeping=true after failed wake; err=%v sleeping=%v", err, res.Entries["t-retry"].Sleeping)
+	}
+
+	if !ensureTabAwakeAndTouch("t-retry", false) {
+		t.Fatal("second wake attempt should succeed and return true")
+	}
+	res, err = browsertabs.Apply(root, browsertabs.Event{Action: "sync", BrowserID: browserID, Targets: []string{"t-retry"}})
+	if err != nil || res.Entries["t-retry"].Sleeping || attempts != 2 {
+		t.Fatalf("expected awake after retry; err=%v sleeping=%v attempts=%d", err, res.Entries["t-retry"].Sleeping, attempts)
+	}
+}
+
+func TestWithTabWakeFailureReleasesBusySlotWithoutClearingSleeping(t *testing.T) {
+	root := t.TempDir()
+	browserID := "browser-abort-test"
+
+	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/json/version":
+			wsBase := "ws" + strings.TrimPrefix(srv.URL, "http")
+			_ = json.NewEncoder(w).Encode(map[string]string{
+				"webSocketDebuggerUrl": wsBase + "/devtools/browser/" + browserID,
+			})
+		case "/json":
+			wsBase := "ws" + strings.TrimPrefix(srv.URL, "http")
+			_ = json.NewEncoder(w).Encode([]target{{
+				ID:                   "t-fail",
+				Type:                 "page",
+				URL:                  "https://example.com",
+				WebSocketDebuggerURL: wsBase + "/devtools/page/t-fail",
+			}})
+		case "/devtools/page/t-fail":
+			ws, err := upgrader.Upgrade(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer ws.Close()
+			for {
+				_, data, err := ws.ReadMessage()
+				if err != nil {
+					return
+				}
+				var req struct {
+					ID     int    `json:"id"`
+					Method string `json:"method"`
+				}
+				if json.Unmarshal(data, &req) != nil {
+					return
+				}
+				_ = ws.WriteJSON(map[string]any{
+					"id":    req.ID,
+					"error": map[string]any{"message": "transient wake error"},
+				})
+			}
+		}
+	}))
+	defer srv.Close()
+
+	origCDP := cdpAddress()
+	setCDPAddress(srv.URL)
+	defer setCDPAddress(origCDP)
+
+	cfgStore.mu.Lock()
+	origFile := cfgStore.file
+	cfgStore.file = root + "/browser-config.json"
+	cfgStore.mu.Unlock()
+	defer func() {
+		cfgStore.mu.Lock()
+		cfgStore.file = origFile
+		cfgStore.mu.Unlock()
+	}()
+
+	if _, err := browsertabs.Apply(root, browsertabs.Event{Action: "create", BrowserID: browserID, TargetID: "t-fail", Origin: "human"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := browsertabs.Apply(root, browsertabs.Event{Action: "maintain", BrowserID: browserID, TargetID: "t-fail", Origin: "human", Token: "m1"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := browsertabs.Apply(root, browsertabs.Event{Action: "finish", BrowserID: browserID, TargetID: "t-fail", Token: "m1", Known: true, Sleeping: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := wakeTab("t-fail"); err == nil {
+		t.Fatal("expected wakeTab to return CDP error")
+	}
+
+	res, err := browsertabs.Apply(root, browsertabs.Event{Action: "sync", BrowserID: browserID, Targets: []string{"t-fail"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := res.Entries["t-fail"]
+	if len(entry.Busy) != 0 {
+		t.Fatalf("failed wakeTab leaked Busy lock: %+v", entry.Busy)
+	}
+	if !entry.Sleeping {
+		t.Fatalf("failed wakeTab must not clear Sleeping")
 	}
 }

@@ -47,12 +47,12 @@ func TestOriginPersistenceProtectionAndStaleMaintenance(t *testing.T) {
 		return r
 	}
 	r := apply(Event{Action: "sync", Targets: []string{"old", "human"}})
-	if r.Entries["old"].Origin != "agent" || r.Policies.Human.CloseAfterSeconds != 0 {
+	if r.Entries["old"].Origin != "agent" || r.Entries["old"].ExplicitOrigin || r.Policies.Human.CloseAfterSeconds != 0 {
 		t.Fatal(r)
 	}
 	apply(Event{Action: "create", TargetID: "human", Origin: "human"})
 	r = apply(Event{Action: "sync", Targets: []string{"old", "human"}})
-	if r.Entries["human"].Origin != "human" || r.Entries["human"].CreatedBy != "human" {
+	if r.Entries["human"].Origin != "human" || r.Entries["human"].CreatedBy != "human" || !r.Entries["human"].ExplicitOrigin {
 		t.Fatal("lost human origin")
 	}
 	apply(Event{Action: "update", TargetID: "old", Origin: "human"})

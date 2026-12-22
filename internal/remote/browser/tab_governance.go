@@ -145,23 +145,30 @@ func touchTabActivity(id string, force bool) {
 }
 
 // ensureTabAwakeAndTouch wakes a sleeping tab via CDP and refreshes LastUsedAt.
-func ensureTabAwakeAndTouch(id string, force bool) {
+// Returns true when the tab is confirmed awake, or false when wake failed and should be retried.
+func ensureTabAwakeAndTouch(id string, force bool) bool {
 	if id == "" {
-		return
+		return true
 	}
 	cfgStore.mu.Lock()
 	configured := cfgStore.file != ""
 	cfgStore.mu.Unlock()
 	if !configured {
-		return
+		return true
 	}
 	identity, err := tabIdentityFunc()
 	if err != nil {
-		return
+		return false
 	}
 	res, err := tabCatalogFunc(browsertabs.Event{Action: "touch", BrowserID: identity, TargetID: id})
-	if err == nil && res.Entries[id].Sleeping {
-		_ = tabWakeFunc(id)
+	if err != nil {
+		return false
+	}
+	awake := true
+	if res.Entries[id].Sleeping {
+		if err := tabWakeFunc(id); err != nil {
+			awake = false
+		}
 	}
 	now := time.Now()
 	screencastTargets.mu.Lock()
@@ -170,6 +177,19 @@ func ensureTabAwakeAndTouch(id string, force bool) {
 		pruneLastTouchedLocked(now)
 	}
 	screencastTargets.mu.Unlock()
+	return awake
+}
+
+func hasTargetID(pages []target, id string) bool {
+	if id == "" {
+		return false
+	}
+	for _, p := range pages {
+		if p.ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 func parseEnvInt(getenv func(string) string, key string, fallback int, minVal int) (int, bool) {
@@ -292,10 +312,13 @@ func planTabGovernance(
 	planned := map[string]bool{}
 	remainingTabs := len(pages)
 
-	// Pass 1: close idle agent tabs past closeAfterSeconds, or idle background about:blank tabs.
+	// Pass 1: close only explicitly-owned idle tabs (never auto-close merely observed/unknown tabs).
 	for _, c := range eligible {
 		if remainingTabs <= 1 {
 			break
+		}
+		if !c.entry.ExplicitOrigin {
+			continue
 		}
 		if c.policy.CloseAfterSeconds > 0 && c.idleSec >= int64(c.policy.CloseAfterSeconds) {
 			actions = append(actions, tabGovernanceAction{

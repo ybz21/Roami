@@ -7,6 +7,7 @@ import { spawn } from 'node:child_process'
 import net from 'node:net'
 import { fileURLToPath } from 'node:url'
 import {
+  parsePositiveMs,
   parseProcStat,
   isDriverDaemonCmdline,
   readNonLinuxProcessIdentity,
@@ -17,6 +18,18 @@ import {
 } from './driver.mjs'
 
 const DRIVER_PATH = fileURLToPath(new URL('./driver.mjs', import.meta.url))
+
+test('parsePositiveMs rejects NaN, non-positive, and non-finite env values', () => {
+  assert.equal(parsePositiveMs(undefined, 10000), 10000)
+  assert.equal(parsePositiveMs('', 10000), 10000)
+  assert.equal(parsePositiveMs('abc', 10000), 10000)
+  assert.equal(parsePositiveMs('NaN', 10000), 10000)
+  assert.equal(parsePositiveMs('Infinity', 10000), 10000)
+  assert.equal(parsePositiveMs('0', 10000), 10000)
+  assert.equal(parsePositiveMs('-5', 10000), 10000)
+  assert.equal(parsePositiveMs('2500', 10000), 2500)
+  assert.equal(parsePositiveMs('0.2', 300000, 1000), 200)
+})
 
 test('parseProcStat extracts state and starttime even when comm contains spaces and parens', () => {
   const fields = Array.from({ length: 22 }, (_, i) => String(i + 100))

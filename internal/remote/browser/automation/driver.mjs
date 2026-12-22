@@ -24,12 +24,18 @@ import { MAX_FILE_UPLOAD_BYTES, uploadArguments, withUploadFile } from './file-u
 import { discoverBrowser, observePage } from './browser-observation.mjs'
 import { ScopedCDP, connectTarget, selectTarget } from './scoped-cdp.mjs'
 
+function parsePositiveMs(raw, fallbackMs, multiplier = 1) {
+  if (raw == null || String(raw).trim() === '') return fallbackMs
+  const n = Number(raw)
+  return Number.isFinite(n) && n > 0 ? n * multiplier : fallbackMs
+}
+
 const SELF_PATH = fileURLToPath(import.meta.url)
 const SOCK_PATH = (process.env.TTMUX_CHROME_SOCK || '/tmp/ttmux-chrome-cli.sock') + '.scoped-v6'
 const DAEMON_LOG = process.env.TTMUX_CHROME_DAEMON_LOG || '/tmp/ttmux-chrome-cli.log'
-const DAEMON_IDLE_MS = Number(process.env.TTMUX_CHROME_DAEMON_IDLE || 300) * 1000
-const DAEMON_START_GRACE_MS = Number(process.env.TTMUX_CHROME_DAEMON_START_GRACE_MS || 10000)
-const DAEMON_OWNERSHIP_CHECK_MS = Number(process.env.TTMUX_CHROME_DAEMON_OWNERSHIP_CHECK_MS || 30000)
+const DAEMON_IDLE_MS = parsePositiveMs(process.env.TTMUX_CHROME_DAEMON_IDLE, 300000, 1000)
+const DAEMON_START_GRACE_MS = parsePositiveMs(process.env.TTMUX_CHROME_DAEMON_START_GRACE_MS, 10000)
+const DAEMON_OWNERSHIP_CHECK_MS = parsePositiveMs(process.env.TTMUX_CHROME_DAEMON_OWNERSHIP_CHECK_MS, 30000)
 
 class ChromeError extends Error {}
 const OPERATION_VERBS = new Set(['new', 'goto', 'url', 'title', 'click', 'fill', 'type', 'press', 'close', 'screenshot', 'shot', 'text', 'html', 'attr', 'wait', 'pdf', 'observe', 'sleep', 'wake', 'upload'])
@@ -1360,7 +1366,7 @@ async function main() {
   process.exitCode = resp.code || 0
 }
 
-export { executeVerb, parseArgs, pickPage, targetIdentity, daemonCommand, daemonRequestWithRetry, Session, navigationWait, handleConnection, cdpScreenshot, withInsecureTLS, parseProcStat, isDriverDaemonCmdline, readNonLinuxProcessIdentity, readProcessIdentity, sameProcessIdentity, acquireDaemonSingleton, terminateStaleDaemon, waitForStartingDaemon }
+export { executeVerb, parseArgs, pickPage, targetIdentity, daemonCommand, daemonRequestWithRetry, Session, navigationWait, handleConnection, cdpScreenshot, withInsecureTLS, parsePositiveMs, parseProcStat, isDriverDaemonCmdline, readNonLinuxProcessIdentity, readProcessIdentity, sameProcessIdentity, acquireDaemonSingleton, terminateStaleDaemon, waitForStartingDaemon }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === SELF_PATH) {
   main().catch((e) => { console.error('chrome: ' + (e?.message || String(e))); process.exitCode = 1 })
