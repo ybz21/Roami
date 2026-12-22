@@ -111,16 +111,39 @@ func TestClassifyProcessProtectsBusinessSessionsAndStrictOrphanWhitelist(t *test
 		t.Fatalf("0-pane draining roami-term should be orphan: %+v", emptyTerm)
 	}
 
-	// 7. Actual binary executing from /tmp/Test* outside pane scope IS classified as orphan.
+	// 7. Actual binary executing from /tmp/Test* outside pane scope IS classified as orphan
+	// (for roami-term, only when it has 0 active panes in zeroPaneTermPIDs).
 	testOrphan := classifyProcess(rawProcess{
 		PID:     4001,
 		PPID:    1,
 		Name:    "roami-term",
 		Cmdline: "/tmp/TestNativeHost123/roami-term --socket /tmp/TestNativeHost123/h.sock",
 		ExePath: "/tmp/TestNativeHost123/roami-term",
-	}, 9999, 9998, nil)
+	}, 9999, 9998, map[int]bool{4001: true})
 	if testOrphan.Protected || !testOrphan.Orphan || testOrphan.Category != CatOrphan {
-		t.Fatalf("test orphan binary should be cleanable: %+v", testOrphan)
+		t.Fatalf("0-pane test orphan roami-term should be cleanable: %+v", testOrphan)
+	}
+
+	// 7b. Spoofed argv[0] MUST NOT bypass protection when /proc/<pid>/exe points to real agent or roami binary!
+	spoofedAgent := classifyProcess(rawProcess{
+		PID:     4002,
+		PPID:    1,
+		Name:    "claude",
+		Cmdline: "/tmp/TestSpoof/claude --resume abc",
+		ExePath: "/usr/local/bin/claude",
+	}, 9999, 9998, nil)
+	if !spoofedAgent.Protected || spoofedAgent.Orphan || spoofedAgent.Category != CatAgent {
+		t.Fatalf("spoofed argv[0] must not bypass real agent protection: %+v", spoofedAgent)
+	}
+	spoofedCore := classifyProcess(rawProcess{
+		PID:     4003,
+		PPID:    1,
+		Name:    "roami",
+		Cmdline: "/tmp/TestSpoof/roami server",
+		ExePath: "/usr/local/bin/roami",
+	}, 9999, 9998, nil)
+	if !spoofedCore.Protected || spoofedCore.Orphan {
+		t.Fatalf("spoofed argv[0] must not bypass real roami-core protection: %+v", spoofedCore)
 	}
 
 	// 8. Chrome renderer is classified as chrome and NOT protected.
@@ -168,14 +191,14 @@ func TestVerifyOrphanBeforeKillBlocksRacesAndReuse(t *testing.T) {
 		Cmdline:   "/tmp/TestNativeHost123/roami-term",
 		ExePath:   "/tmp/TestNativeHost123/roami-term",
 	}
-	if ok, reason := verifyOrphanBeforeKill(item, liveOK, nil, 9999, 9998); !ok {
+	if ok, reason := verifyOrphanBeforeKill(item, liveOK, map[int]bool{4001: true}, 9999, 9998); !ok {
 		t.Fatalf("expected valid orphan to pass verification, got %q", reason)
 	}
 
 	// PID reuse: StartTime changed!
 	reused := liveOK
 	reused.StartTime = 999999
-	if ok, _ := verifyOrphanBeforeKill(item, reused, nil, 9999, 9998); ok {
+	if ok, _ := verifyOrphanBeforeKill(item, reused, map[int]bool{4001: true}, 9999, 9998); ok {
 		t.Fatal("expected PID reuse (StartTime mismatch) to be rejected")
 	}
 
@@ -222,6 +245,24 @@ func TestExecuteProcessActionProtectsSelfAndStartTimeMismatch(t *testing.T) {
 	// Mismatched startTime must be rejected before any action.
 	if _, err := executeProcessAction(os.Getpid(), "renice", 1); err == nil {
 		t.Fatal("expected executeProcessAction to refuse mismatched startTime")
+	}
+}
+
+func TestAnalyzeTermHostsProtectsActiveTestHost(t *testing.T) {
+	raws := []rawProcess{
+		{PID: 1001, PPID: 1, Name: "roami-term", Cmdline: "/tmp/TestActive/roami-term", ExePath: "/tmp/TestActive/roami-term"},
+		{PID: 1002, PPID: 1001, Name: "bash", Cmdline: "/bin/bash"}, // active pane child under test host 1001
+		{PID: 1003, PPID: 1, Name: "roami-term", Cmdline: "/tmp/TestDead/roami-term", ExePath: "/tmp/TestDead/roami-term"},
+	}
+	hosts, zeroOrphans := analyzeTermHosts(raws)
+	if len(hosts) != 2 {
+		t.Fatalf("expected 2 term hosts, got %d", len(hosts))
+	}
+	if zeroOrphans[1001] {
+		t.Fatal("active /tmp/Test* roami-term with live child pane must NOT be marked orphan")
+	}
+	if !zeroOrphans[1003] {
+		t.Fatal("0-pane /tmp/Test* roami-term should be marked orphan")
 	}
 }
 

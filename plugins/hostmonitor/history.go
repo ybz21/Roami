@@ -3,6 +3,7 @@ package hostmonitor
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"math"
 	"os"
 	"path/filepath"
@@ -59,9 +60,10 @@ type fineHistoryStore struct {
 }
 
 type coarseHistoryStore struct {
-	Version      int          `json:"v"`
-	LastPruneDay string       `json:"d,omitempty"`
-	Coarse       []compactDot `json:"c,omitempty"`
+	Version         int          `json:"v"`
+	LastPruneDay    string       `json:"d,omitempty"`
+	LastBucketCount int          `json:"bc,omitempty"` // exact sample count of Coarse[len-1] for weighted merges
+	Coarse          []compactDot `json:"c,omitempty"`
 }
 
 // legacyHistoryStore supports transparent migration from the single-file v2 layout.
@@ -81,6 +83,7 @@ type HistoryResponse struct {
 	RetentionHours int          `json:"retentionHours"`
 	LastPruneDay   string       `json:"lastPruneDay,omitempty"`
 	DiskBytes      int64        `json:"diskBytes"`
+	Warning        string       `json:"warning,omitempty"`
 }
 
 func quarantineCorruptFile(path string, now time.Time) {
@@ -276,8 +279,9 @@ func dailyCleanupHistoryFiles(dir string, now time.Time) (int, error) {
 	return removed, firstErr
 }
 
-// rollupFineIntoCoarse aggregates fine points with timestamp > since into 1-minute coarse buckets.
-func rollupFineIntoCoarse(coarse []compactDot, fine []compactDot, since int64) []compactDot {
+// rollupFineIntoCoarse aggregates fine points with timestamp > since into 1-minute coarse buckets,
+// preserving exact sample-count weighting when a minute spans two flush boundaries.
+func rollupFineIntoCoarse(coarse []compactDot, lastBucketCount int, fine []compactDot, since int64) ([]compactDot, int) {
 	type acc struct {
 		bucketT int64
 		count   int
@@ -314,40 +318,56 @@ func rollupFineIntoCoarse(coarse []compactDot, fine []compactDot, since int64) [
 	}
 	for _, bt := range order {
 		a := buckets[bt]
-		n := float64(a.count)
-		dot := compactDot{
-			float64(bt),
-			round1(a.cpu / n),
-			round1(a.mem / n),
-			round1(a.swap / n),
-			round1(a.gpu),
-			math.Round(a.rx / n),
-			math.Round(a.tx / n),
-		}
 		if len(coarse) > 0 && int64(coarse[len(coarse)-1][0]) == bt {
-			// Blend existing partial minute with newly flushed points.
 			prev := coarse[len(coarse)-1]
-			dot[1] = round1((prev[1] + dot[1]) / 2)
-			dot[2] = round1((prev[2] + dot[2]) / 2)
-			dot[3] = round1((prev[3] + dot[3]) / 2)
-			if prev[4] > dot[4] {
-				dot[4] = prev[4]
+			prevN := lastBucketCount
+			if prevN < 1 {
+				prevN = 1
 			}
-			dot[5] = math.Round((prev[5] + dot[5]) / 2)
-			dot[6] = math.Round((prev[6] + dot[6]) / 2)
-			coarse[len(coarse)-1] = dot
+			totalN := float64(prevN + a.count)
+			wPrev := float64(prevN)
+			merged := compactDot{
+				float64(bt),
+				round1((prev[1]*wPrev + a.cpu) / totalN),
+				round1((prev[2]*wPrev + a.mem) / totalN),
+				round1((prev[3]*wPrev + a.swap) / totalN),
+				math.Max(prev[4], round1(a.gpu)),
+				math.Round((prev[5]*wPrev + a.rx) / totalN),
+				math.Round((prev[6]*wPrev + a.tx) / totalN),
+			}
+			coarse[len(coarse)-1] = merged
+			lastBucketCount = prevN + a.count
 		} else if len(coarse) == 0 || int64(coarse[len(coarse)-1][0]) < bt {
+			n := float64(a.count)
+			dot := compactDot{
+				float64(bt),
+				round1(a.cpu / n),
+				round1(a.mem / n),
+				round1(a.swap / n),
+				round1(a.gpu),
+				math.Round(a.rx / n),
+				math.Round(a.tx / n),
+			}
 			coarse = append(coarse, dot)
+			lastBucketCount = a.count
 		}
 	}
-	return coarse
+	return coarse, lastBucketCount
 }
 
 // appendTieredHistory writes only the lightweight fine tier (~14 KB) on 3s stats calls,
 // and flushes 1m rollups + daily 48h pruning to the coarse tier at most once per minute (or on day change).
 func appendTieredHistory(dir string, dot HistoryDot, now time.Time, rangeName string) []HistoryDot {
+	pts, err := appendTieredHistoryWithErr(dir, dot, now, rangeName)
+	if err != nil {
+		log.Printf("host-monitor: history persist warning: %v", err)
+	}
+	return pts
+}
+
+func appendTieredHistoryWithErr(dir string, dot HistoryDot, now time.Time, rangeName string) ([]HistoryDot, error) {
 	if dir == "" {
-		return []HistoryDot{dot}
+		return []HistoryDot{dot}, nil
 	}
 	fineSt := loadFineStore(dir, now)
 
@@ -362,34 +382,59 @@ func appendTieredHistory(dir string, dot HistoryDot, now time.Time, rangeName st
 	dayChanged := fineSt.LastPruneDay != today
 	needCoarseFlush := dayChanged || fineSt.LastCoarseFlush == 0 || (dot.T-fineSt.LastCoarseFlush) >= coarseFlushInterval
 
+	var persistErr error
 	var coarseSt coarseHistoryStore
 	coarseLoaded := false
+
+	// Save coarse BEFORE advancing fineSt.LastCoarseFlush so a coarse write failure
+	// never loses un-flushed fine samples and retries cleanly on the next tick.
 	if needCoarseFlush {
 		coarseSt = loadCoarseStore(dir, now)
 		coarseLoaded = true
-		coarseSt.Coarse = rollupFineIntoCoarse(coarseSt.Coarse, fineSt.Fine, fineSt.LastCoarseFlush)
+		coarseSt.Coarse, coarseSt.LastBucketCount = rollupFineIntoCoarse(
+			coarseSt.Coarse,
+			coarseSt.LastBucketCount,
+			fineSt.Fine,
+			fineSt.LastCoarseFlush,
+		)
 		coarseSt.Coarse = trimBefore(coarseSt.Coarse, float64(now.Add(-historyCoarseWindow).Unix()), historyCoarseMax)
-		fineSt.LastCoarseFlush = dot.T
+
+		cleanupOK := true
 		if dayChanged {
-			_, _ = dailyCleanupHistoryFiles(dir, now)
-			fineSt.LastPruneDay = today
-			coarseSt.LastPruneDay = today
+			if _, cerr := dailyCleanupHistoryFiles(dir, now); cerr != nil {
+				cleanupOK = false
+				persistErr = fmt.Errorf("daily cleanup: %w", cerr)
+			} else {
+				coarseSt.LastPruneDay = today
+			}
+		}
+
+		// Estimate fine size from marshaling current fineSt.
+		fineEst := int64(len(fineSt.Fine) * 60)
+		if _, werr := saveCoarseStore(dir, &coarseSt, fineEst); werr != nil {
+			if persistErr == nil {
+				persistErr = fmt.Errorf("save coarse history: %w", werr)
+			}
+		} else {
+			fineSt.LastCoarseFlush = dot.T
+			if dayChanged && cleanupOK {
+				fineSt.LastPruneDay = today
+			}
 		}
 	}
 
-	fineBytes, _ := saveFineStore(dir, &fineSt)
-	if needCoarseFlush {
-		_, _ = saveCoarseStore(dir, &coarseSt, fineBytes)
+	if _, werr := saveFineStore(dir, &fineSt); werr != nil && persistErr == nil {
+		persistErr = fmt.Errorf("save fine history: %w", werr)
 	}
 
 	normRange, _, useFine := parseHistoryWindow(rangeName)
 	if useFine {
-		return sliceFinePoints(fineSt.Fine, now)
+		return sliceFinePoints(fineSt.Fine, now), persistErr
 	}
 	if !coarseLoaded {
 		coarseSt = loadCoarseStore(dir, now)
 	}
-	return sliceCoarsePoints(coarseSt.Coarse, fineSt.Fine, normRange, now)
+	return sliceCoarsePoints(coarseSt.Coarse, fineSt.Fine, normRange, now), persistErr
 }
 
 func parseHistoryWindow(rangeName string) (string, time.Duration, bool) {
@@ -446,14 +491,26 @@ func queryHistory(dir, rangeName string, now time.Time) HistoryResponse {
 	fineSt.Fine = trimBefore(fineSt.Fine, float64(now.Add(-historyFineWindow).Unix()), historyFineMax)
 	coarseSt.Coarse = trimBefore(coarseSt.Coarse, float64(now.Add(-historyCoarseWindow).Unix()), historyCoarseMax)
 
+	var warning string
 	// Ensure calendar-day cleanup also runs on read-only queries if no stats write happened yet today.
 	today := now.Format("2006-01-02")
 	if dir != "" && (coarseSt.LastPruneDay != today || fineSt.LastPruneDay != today) {
-		_, _ = dailyCleanupHistoryFiles(dir, now)
-		fineSt.LastPruneDay = today
-		coarseSt.LastPruneDay = today
-		fineBytes, _ := saveFineStore(dir, &fineSt)
-		_, _ = saveCoarseStore(dir, &coarseSt, fineBytes)
+		if _, cerr := dailyCleanupHistoryFiles(dir, now); cerr != nil {
+			warning = fmt.Sprintf("daily cleanup failed: %v", cerr)
+			log.Printf("host-monitor: %s", warning)
+		} else {
+			fineSt.LastPruneDay = today
+			coarseSt.LastPruneDay = today
+			fineBytes, ferr := saveFineStore(dir, &fineSt)
+			if ferr != nil {
+				warning = fmt.Sprintf("save fine history failed: %v", ferr)
+				log.Printf("host-monitor: %s", warning)
+			}
+			if _, cerr := saveCoarseStore(dir, &coarseSt, fineBytes); cerr != nil && warning == "" {
+				warning = fmt.Sprintf("save coarse history failed: %v", cerr)
+				log.Printf("host-monitor: %s", warning)
+			}
+		}
 	}
 
 	var diskBytes int64
@@ -480,5 +537,6 @@ func queryHistory(dir, rangeName string, now time.Time) HistoryResponse {
 		RetentionHours: 48,
 		LastPruneDay:   coarseSt.LastPruneDay,
 		DiskBytes:      diskBytes,
+		Warning:        warning,
 	}
 }

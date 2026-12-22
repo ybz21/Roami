@@ -177,6 +177,7 @@ export default {
   'plugins.monitor.limitRatio': '{pct}% of limit',
   'plugins.monitor.batchReclaimFailed': 'Cold-page compression failed for eligible sessions',
   'plugins.monitor.cleanOrphansFailed': 'Failed to clean orphans: {err}',
+  'plugins.monitor.swapUsedTotal': 'Swap {used} / {total}',
 
   // ── Scheduled tasks plugin panel (roam.cron) ──
 

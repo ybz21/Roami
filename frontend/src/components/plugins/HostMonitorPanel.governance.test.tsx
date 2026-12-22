@@ -133,8 +133,9 @@ const sampleBreakdown: BreakdownSnapshot = {
 }
 
 // Realistic GET /sessions roster: NO pid or scope fields (matches internal/api/sessions/native_sessions.go).
+// Uses RFC3339 ISO string for last_activity to verify both numeric unix and ISO timestamps work.
 const realRoster = [
-  { name: 'sess-alpha', id: 'sess-alpha', label: 'Alpha Agent', agent: 'claude', attached: 0, last_activity: String(Math.floor(Date.now() / 1000) - 1800), state: 'live' },
+  { name: 'sess-alpha', id: 'sess-alpha', label: 'Alpha Agent', agent: 'claude', attached: 0, last_activity: new Date(Date.now() - 30 * 60_000).toISOString(), state: 'live' },
   { name: 'sess-active', id: 'sess-active', label: 'Active Codex', agent: 'codex', attached: 1, last_activity: String(Math.floor(Date.now() / 1000) - 5), state: 'live' },
 ]
 
@@ -172,8 +173,10 @@ describe('HostMonitorPanel governance console', () => {
     fireEvent.click(screen.getByRole('button', { name: /plugins\.monitor\.compressIdle/ }))
     await waitFor(() => expect(apiMock).toHaveBeenCalledWith('POST', '/sessions/sess-alpha/reclaim'))
     expect(apiMock).not.toHaveBeenCalledWith('POST', '/sessions/sess-active/reclaim')
+    // RFC3339 last_activity parsed into idle duration badge
+    expect(screen.getByText('plugins.monitor.idleMin')).toBeTruthy()
 
-    // Switch history range to 24h -> triggers host-monitor.history (stats itself stays lightweight without range=24h)
+    // Switch history range to 24h -> triggers host-monitor.history, while stats stays lightweight (args: {})
     fireEvent.click(screen.getByRole('button', { name: '24h' }))
     await waitFor(() =>
       expect(apiMock).toHaveBeenCalledWith(
@@ -183,6 +186,31 @@ describe('HostMonitorPanel governance console', () => {
         expect.anything(),
       ),
     )
+    const statsCalls = apiMock.mock.calls.filter((c) => c[2]?.command === 'host-monitor.stats')
+    expect(statsCalls.length).toBeGreaterThan(0)
+    for (const c of statsCalls) {
+      expect(c[2].args).toEqual({})
+    }
+  })
+
+  it('skips batch reclaim when /sessions roster fails (never assumes unmatched sessions are idle)', async () => {
+    apiMock.mockImplementation(async (_method: string, path: string, body?: any) => {
+      if (path === '/sessions') throw new Error('roster unavailable')
+      if (body?.command === 'host-monitor.stats') return sampleSnap
+      if (body?.command === 'host-monitor.breakdown') return sampleBreakdown
+      return {}
+    })
+
+    render(
+      <AntApp>
+        <HostMonitorPanel pluginId="roam.host-monitor" enabled t={(k) => k} />
+      </AntApp>,
+    )
+
+    await waitFor(() => expect(screen.getAllByText('sess-alpha').length).toBeGreaterThan(0))
+    fireEvent.click(screen.getByRole('button', { name: /plugins\.monitor\.compressIdle/ }))
+    await waitFor(() => expect(screen.getByText('plugins.monitor.batchReclaimEmpty')).toBeTruthy())
+    expect(apiMock).not.toHaveBeenCalledWith('POST', '/sessions/sess-alpha/reclaim')
   })
 
   it('pauses all polling when active=false (inactive tab)', async () => {
@@ -272,5 +300,6 @@ describe('HostMonitorPanel governance console', () => {
         expect.anything(),
       ),
     )
+    await waitFor(() => expect(screen.getByText('plugins.monitor.cleanOrphansFailed')).toBeTruthy())
   })
 })

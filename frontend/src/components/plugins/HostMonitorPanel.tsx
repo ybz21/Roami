@@ -232,6 +232,18 @@ function psiTone(avg10: number): string {
   return 'ok'
 }
 
+function parseLastActivitySec(raw?: string): number {
+  if (!raw) return 0
+  const trimmed = raw.trim()
+  if (!trimmed) return 0
+  if (/^\d+(\.\d+)?$/.test(trimmed)) {
+    const n = Number(trimmed)
+    return Number.isFinite(n) ? n : 0
+  }
+  const parsedMs = Date.parse(trimmed)
+  return Number.isFinite(parsedMs) ? Math.floor(parsedMs / 1000) : 0
+}
+
 function formatAgo(tsSec: number, nowSec: number, nowLabel: string): string {
   const diffSec = Math.max(0, Math.round(nowSec - tsSec))
   if (diffSec < 30) return nowLabel
@@ -621,7 +633,7 @@ export default function HostMonitorPanel({
       const displayName = matched?.label || sessionId || s.scope.replace(/^roami-native-pane-/, '').replace(/\.scope$/, '')
       const agent = matched?.agent || s.agent || 'shell'
       const compactable = agent === 'claude' || agent === 'codex'
-      const lastActSec = matched?.last_activity ? Number(matched.last_activity) : 0
+      const lastActSec = parseLastActivitySec(matched?.last_activity)
       const idleMin = lastActSec > 0 ? Math.max(0, Math.floor((nowSec - lastActSec) / 60)) : 0
       const memLimit = s.memLimitBytes || matched?.mem?.limit || 0
       const limitPercent =
@@ -631,7 +643,8 @@ export default function HostMonitorPanel({
         sessionId,
         displayName,
         agent,
-        attached: matched?.attached ?? 0,
+        rosterMatched: Boolean(matched),
+        attached: matched?.attached,
         idleMin,
         limitPercent,
         compactable,
@@ -660,9 +673,16 @@ export default function HostMonitorPanel({
   }
 
   const handleBatchReclaim = async () => {
-    // Only compress detached/idle background Agent sessions (never attached active sessions or bare shells).
+    // Only compress sessions explicitly matched in the live roster as detached (attached === 0),
+    // non-frozen, and non-shell Agents. Unknown/unmatched sessions are skipped conservatively.
     const targets = mergedSessions.filter(
-      (s) => s.sessionId && !s.frozen && s.attached === 0 && s.agent !== 'shell' && s.rssBytes >= 200 * 1024 * 1024,
+      (s) =>
+        s.rosterMatched &&
+        s.sessionId &&
+        !s.frozen &&
+        s.attached === 0 &&
+        s.agent !== 'shell' &&
+        s.rssBytes >= 200 * 1024 * 1024,
     )
     if (targets.length === 0) {
       message.info(t('plugins.monitor.batchReclaimEmpty'))
@@ -1175,7 +1195,10 @@ export default function HostMonitorPanel({
             ) : (
               memory.swapTotal > 0 && (
                 <SwapBar
-                  label={`Swap ${fmtBytes(memory.swapUsed)} / ${fmtBytes(memory.swapTotal)}`}
+                  label={t('plugins.monitor.swapUsedTotal', {
+                    used: fmtBytes(memory.swapUsed),
+                    total: fmtBytes(memory.swapTotal),
+                  })}
                   used={memory.swapUsed}
                   total={memory.swapTotal}
                   t={t}
@@ -1456,7 +1479,7 @@ export default function HostMonitorPanel({
                             <span className="hm-pill warn">{t('plugins.monitor.statusFrozen')}</span>
                           ) : s.throttled ? (
                             <span className="hm-pill warn">{t('plugins.monitor.statusThrottled')}</span>
-                          ) : s.attached > 0 ? (
+                          ) : (s.attached ?? 0) > 0 ? (
                             <span className="hm-pill ok">{t('plugins.monitor.statusActive')}</span>
                           ) : s.idleMin >= 60 ? (
                             <span className="hm-pill">{t('plugins.monitor.idleHour', { h: Math.floor(s.idleMin / 60) })}</span>

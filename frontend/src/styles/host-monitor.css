@@ -64,10 +64,19 @@
   color: var(--accent);
   font-weight: 500;
 }
+html[data-pointer="coarse"] .hm-seg {
+  overflow: visible;
+}
 html[data-pointer="coarse"] .hm-seg-btn {
   height: 36px;
   padding: 0 var(--sp-3);
   position: relative;
+}
+html[data-pointer="coarse"] .hm-seg-btn:first-child {
+  border-radius: var(--r-xs) 0 0 var(--r-xs);
+}
+html[data-pointer="coarse"] .hm-seg-btn:last-child {
+  border-radius: 0 var(--r-xs) var(--r-xs) 0;
 }
 html[data-pointer="coarse"] .hm-seg-btn::after {
   content: '';

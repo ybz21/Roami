@@ -297,78 +297,6 @@ func scanProcProcesses(storageDir string, now time.Time) []rawProcess {
 	return raws
 }
 
-func analyzeTermHosts(raws []rawProcess) ([]TermHostInfo, map[int]bool) {
-	// Count direct children per PPID so we know how many panes/children each roami-term holds.
-	childrenByPPID := map[int]int{}
-	for _, r := range raws {
-		childrenByPPID[r.PPID]++
-	}
-
-	var hosts []TermHostInfo
-	newestNonTestPID := 0
-	nonTestCount := 0
-
-	for _, r := range raws {
-		lowerName := strings.ToLower(r.Name)
-		lowerCmd := strings.ToLower(r.Cmdline)
-		if !strings.Contains(lowerName, "roami-term") && !strings.Contains(lowerCmd, "roami-term") {
-			continue
-		}
-		isTest, _ := isTestOrphanExecutable(r.Cmdline, r.ExePath)
-		if !isTest {
-			nonTestCount++
-			if r.PID > newestNonTestPID {
-				newestNonTestPID = r.PID
-			}
-		}
-		panes := childrenByPPID[r.PID]
-		label := extractTermHostLabel(r.Cmdline, r.PID)
-		hosts = append(hosts, TermHostInfo{
-			PID:       r.PID,
-			Label:     label,
-			Cmdline:   truncateCmd(r.Cmdline, 160),
-			RSSBytes:  r.RSSBytes,
-			SwapBytes: r.SwapBytes,
-			Panes:     panes,
-			Orphan:    isTest,
-		})
-	}
-
-	zeroPaneOrphans := map[int]bool{}
-	for i := range hosts {
-		h := &hosts[i]
-		if h.Orphan {
-			zeroPaneOrphans[h.PID] = true
-			continue
-		}
-		if nonTestCount > 1 && h.PID != newestNonTestPID {
-			h.Draining = true
-			if h.Panes == 0 {
-				h.Orphan = true
-				zeroPaneOrphans[h.PID] = true
-			}
-		}
-	}
-	sort.Slice(hosts, func(i, j int) bool {
-		if hosts[i].Draining != hosts[j].Draining {
-			return !hosts[i].Draining
-		}
-		return hosts[i].PID > hosts[j].PID
-	})
-	return hosts, zeroPaneOrphans
-}
-
-func extractTermHostLabel(cmdline string, pid int) string {
-	for _, f := range strings.Fields(cmdline) {
-		if strings.Contains(f, "host-") {
-			base := filepath.Base(f)
-			base = strings.TrimSuffix(base, ".sock")
-			return base
-		}
-	}
-	return "roami-term-" + strconv.Itoa(pid)
-}
-
 func enrichSessionCgroup(sr *SessionResource, cgPath string) {
 	dir := filepath.Join("/sys/fs/cgroup", strings.TrimPrefix(cgPath, "/"))
 	if b, err := os.ReadFile(filepath.Join(dir, "cgroup.freeze")); err == nil {
@@ -523,11 +451,4 @@ func saveProcCounters(dir string, c *procCounters) {
 	if b, err := json.Marshal(c); err == nil {
 		_ = os.WriteFile(filepath.Join(dir, procCountersFile), b, 0o644)
 	}
-}
-
-func truncateCmd(s string, max int) string {
-	if len(s) <= max {
-		return s
-	}
-	return s[:max] + "..."
 }

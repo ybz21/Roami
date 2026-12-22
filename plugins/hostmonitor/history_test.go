@@ -170,10 +170,78 @@ func TestTieredHistoryCorruptQuarantineAndFineGapAndWriteError(t *testing.T) {
 		t.Fatalf("expected fine tier reset after >10m gap, got %+v", pts2)
 	}
 
-	// Write failure to non-existent directory returns an observable error.
+	// Write failure to non-existent directory returns an observable error on append path.
 	badDir := filepath.Join(dir, "does-not-exist", "nested")
-	if _, err := saveFineStore(badDir, &fineHistoryStore{Version: historyStoreVersion}); err == nil {
-		t.Fatalf("expected error writing to non-existent directory")
+	if _, err := appendTieredHistoryWithErr(badDir, HistoryDot{T: now.Unix(), CPU: 10, Mem: 20}, now, "15m"); err == nil {
+		t.Fatalf("expected observable error from appendTieredHistoryWithErr on bad directory")
+	}
+	// queryHistory on bad dir reports Warning and does not advance LastPruneDay.
+	qBad := queryHistory(badDir, "15m", now)
+	if qBad.Warning == "" || qBad.LastPruneDay != "" {
+		t.Fatalf("expected warning and empty LastPruneDay on bad dir, got %+v", qBad)
+	}
+}
+
+func TestTieredHistoryMultiMinuteWeightedRollup(t *testing.T) {
+	dir := t.TempDir()
+	// Start at 10:00:00: first sample immediately flushes 10:00 bucket with 1 sample (CPU=100).
+	// Next 19 samples in 10:00 (10:00:03..10:00:57) have CPU=20.
+	// At 10:01:00 (60s later), second flush merges those 19 samples into 10:00 bucket.
+	// Exact weighted average for 10:00 MUST be (100 + 19*20)/20 = 24.0 (NOT unweighted 60.0).
+	start := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	for i := 0; i < 65; i++ {
+		ts := start.Add(time.Duration(i) * 3 * time.Second)
+		cpu := 20.0
+		if i == 0 {
+			cpu = 100.0
+		} else if i >= 20 && i < 40 {
+			cpu = 50.0 // minute 10:01 -> exact average 50.0
+		} else if i >= 40 {
+			cpu = 80.0 // minute 10:02 -> exact average 80.0
+		}
+		if _, err := appendTieredHistoryWithErr(dir, HistoryDot{T: ts.Unix(), CPU: cpu, Mem: 40, Swap: 10}, ts, "15m"); err != nil {
+			t.Fatalf("append %d failed: %v", i, err)
+		}
+	}
+
+	coarse := loadCoarseStore(dir, start.Add(4*time.Minute))
+	if len(coarse.Coarse) < 3 {
+		t.Fatalf("expected at least 3 minute buckets, got %d", len(coarse.Coarse))
+	}
+	m0 := coarse.Coarse[0].toDot()
+	m1 := coarse.Coarse[1].toDot()
+	m2 := coarse.Coarse[2].toDot()
+	if m0.CPU != 24.0 {
+		t.Fatalf("minute 0 weighted CPU = %v, want 24.0", m0.CPU)
+	}
+	if m1.CPU != 50.0 {
+		t.Fatalf("minute 1 weighted CPU = %v, want 50.0", m1.CPU)
+	}
+	if m2.CPU != 80.0 {
+		t.Fatalf("minute 2 weighted CPU = %v, want 80.0", m2.CPU)
+	}
+}
+
+func TestTieredHistoryCoarseCorruptQuarantine(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	coarsePath := filepath.Join(dir, historyCoarseFile)
+	if err := os.WriteFile(coarsePath, []byte("not-json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res := queryHistory(dir, "24h", now)
+	if len(res.Points) != 0 {
+		t.Fatalf("expected empty points after corrupt coarse quarantine, got %d", len(res.Points))
+	}
+	entries, _ := os.ReadDir(dir)
+	found := false
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), historyCoarseFile+".corrupt-") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected corrupt coarse file to be quarantined")
 	}
 }
 

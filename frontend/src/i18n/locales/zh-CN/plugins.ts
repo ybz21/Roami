@@ -177,6 +177,7 @@ export default {
   'plugins.monitor.limitRatio': '占限额 {pct}%',
   'plugins.monitor.batchReclaimFailed': '候选后台会话冷页压缩均失败',
   'plugins.monitor.cleanOrphansFailed': '清理测试孤儿失败：{err}',
+  'plugins.monitor.swapUsedTotal': '交换空间 {used} / {total}',
 
   // ── 定时任务插件面板(roam.cron)──
 

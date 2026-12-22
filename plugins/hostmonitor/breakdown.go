@@ -346,26 +346,25 @@ func extractArgv0(cmdline string) string {
 }
 
 // isTestOrphanExecutable strictly checks whether the process executable path itself
-// (argv[0] or /proc/<pid>/exe) lives under a known Go test / fixture directory.
-// Arbitrary flag values like "--cwd /tmp/TestFoo" are NEVER matched.
+// lives under a known Go test / fixture directory.
+// When /proc/<pid>/exe (exePath) is available, it is authoritative and spoofed argv[0]
+// CANNOT override a real system/agent binary. argv[0] is used only when exePath is empty.
 func isTestOrphanExecutable(cmdline, exePath string) (bool, string) {
-	candidates := []string{
-		strings.TrimSuffix(strings.TrimSpace(exePath), " (deleted)"),
-		extractArgv0(cmdline),
+	exe := strings.TrimSuffix(strings.TrimSpace(exePath), " (deleted)")
+	if exe == "" {
+		exe = extractArgv0(cmdline)
 	}
-	for _, exe := range candidates {
-		if exe == "" {
-			continue
-		}
-		if strings.HasPrefix(exe, "/tmp/Test") {
-			return true, "test-tmp-orphan"
-		}
-		if strings.HasPrefix(exe, "/tmp/roami-disposable") {
-			return true, "disposable-test-orphan"
-		}
-		if strings.HasPrefix(exe, "/tmp/claude-review-fixture") || filepath.Base(exe) == "claude-review-fixture" {
-			return true, "review-fixture-orphan"
-		}
+	if exe == "" {
+		return false, ""
+	}
+	if strings.HasPrefix(exe, "/tmp/Test") {
+		return true, "test-tmp-orphan"
+	}
+	if strings.HasPrefix(exe, "/tmp/roami-disposable") {
+		return true, "disposable-test-orphan"
+	}
+	if strings.HasPrefix(exe, "/tmp/claude-review-fixture") || filepath.Base(exe) == "claude-review-fixture" {
+		return true, "review-fixture-orphan"
 	}
 	return false, ""
 }
@@ -453,12 +452,11 @@ func classifyProcess(p rawProcess, selfPID, selfPPID int, zeroPaneTermPIDs map[i
 	}
 
 	// 2) Category assignment (orphan only allowed when not protected).
+	// Note: roami-term hosts (even test ones) are gated by zeroPaneTermPIDs so a test host
+	// actively serving live panes is never killed mid-test.
 	switch {
 	case p.PaneScope != "":
 		pr.Category = CatAgent
-	case isTestExe && !pr.Protected:
-		pr.Category = CatOrphan
-		pr.Orphan = true
 	case strings.Contains(lowerName, "roami-term") || strings.Contains(lowerCmd, "roami-term"):
 		if zeroPaneTermPIDs[p.PID] && !pr.Protected {
 			pr.Category = CatOrphan
@@ -468,6 +466,9 @@ func classifyProcess(p rawProcess, selfPID, selfPPID int, zeroPaneTermPIDs map[i
 			pr.Protected = true
 			pr.ProtectReason = "active-roami-term"
 		}
+	case isTestExe && !pr.Protected:
+		pr.Category = CatOrphan
+		pr.Orphan = true
 	case pr.ProtectReason == "roami-core":
 		pr.Category = CatOther
 	case pr.ProtectReason == "agent-process":
@@ -482,6 +483,94 @@ func classifyProcess(p rawProcess, selfPID, selfPPID int, zeroPaneTermPIDs map[i
 		pr.Category = CatOther
 	}
 	return pr
+}
+
+// analyzeTermHosts identifies roami-term host processes and marks ONLY 0-pane draining
+// or 0-pane test hosts as cleanable orphans (never hosts with active child panes).
+func analyzeTermHosts(raws []rawProcess) ([]TermHostInfo, map[int]bool) {
+	childrenByPPID := map[int]int{}
+	for _, r := range raws {
+		childrenByPPID[r.PPID]++
+	}
+
+	var hosts []TermHostInfo
+	newestNonTestPID := 0
+	nonTestCount := 0
+	isTestHost := map[int]bool{}
+
+	for _, r := range raws {
+		lowerName := strings.ToLower(r.Name)
+		lowerCmd := strings.ToLower(r.Cmdline)
+		if !strings.Contains(lowerName, "roami-term") && !strings.Contains(lowerCmd, "roami-term") {
+			continue
+		}
+		isTest, _ := isTestOrphanExecutable(r.Cmdline, r.ExePath)
+		if isTest {
+			isTestHost[r.PID] = true
+		} else {
+			nonTestCount++
+			if r.PID > newestNonTestPID {
+				newestNonTestPID = r.PID
+			}
+		}
+		panes := childrenByPPID[r.PID]
+		label := extractTermHostLabel(r.Cmdline, r.PID)
+		hosts = append(hosts, TermHostInfo{
+			PID:       r.PID,
+			Label:     label,
+			Cmdline:   truncateCmd(r.Cmdline, 160),
+			RSSBytes:  r.RSSBytes,
+			SwapBytes: r.SwapBytes,
+			Panes:     panes,
+		})
+	}
+
+	zeroPaneOrphans := map[int]bool{}
+	for i := range hosts {
+		h := &hosts[i]
+		if isTestHost[h.PID] {
+			if h.Panes == 0 {
+				h.Orphan = true
+				zeroPaneOrphans[h.PID] = true
+			} else {
+				// Active test host with running panes: keep protected until panes exit.
+				h.Draining = true
+			}
+			continue
+		}
+		if nonTestCount > 1 && h.PID != newestNonTestPID {
+			h.Draining = true
+			if h.Panes == 0 {
+				h.Orphan = true
+				zeroPaneOrphans[h.PID] = true
+			}
+		}
+	}
+	sort.Slice(hosts, func(i, j int) bool {
+		if hosts[i].Draining != hosts[j].Draining {
+			return !hosts[i].Draining
+		}
+		return hosts[i].PID > hosts[j].PID
+	})
+	return hosts, zeroPaneOrphans
+}
+
+func extractTermHostLabel(cmdline string, pid int) string {
+	for _, f := range strings.Fields(cmdline) {
+		if strings.Contains(f, "host-") {
+			base := filepath.Base(f)
+			base = strings.TrimSuffix(base, ".sock")
+			return base
+		}
+	}
+	return "roami-term-" + strconv.Itoa(pid)
+}
+
+func truncateCmd(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	return s[:max] + "..."
 }
 
 // planRenice computes the target nice value without ever raising priority (lowering nice).
