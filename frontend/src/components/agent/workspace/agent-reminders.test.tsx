@@ -60,3 +60,21 @@ it('shows the empty state when there are no reminders', async () => {
   expect(await screen.findByText('agent.notification.noReminders')).toBeTruthy()
   expect(screen.queryByRole('button', { name: /agent\.notification\.inactiveReminders/ })).toBeNull()
 })
+
+it('renders nothing when hideWhenEmpty is enabled and there are no reminders', async () => {
+  vi.mocked(api).mockResolvedValue({ data: [] })
+  const { container } = render(<AgentReminders conversationId="main" select={vi.fn()} hideWhenEmpty heading="Reminders" />)
+  await vi.waitFor(() => expect(api).toHaveBeenCalled())
+  expect(container.innerHTML).toBe('')
+})
+
+it('renders a section heading when heading is provided and reminders exist', async () => {
+  vi.mocked(api).mockResolvedValue({
+    data: [
+      { id: 'r1', conversationId: 'main', enabled: true, nextDueMs: 1800000000000, spec: { ...baseSpec, text: 'Morning brief' } },
+    ],
+  })
+  render(<AgentReminders conversationId="main" select={vi.fn()} hideWhenEmpty heading="Reminders" />)
+  expect(await screen.findByRole('heading', { name: 'Reminders' })).toBeTruthy()
+  expect(screen.getByText('Morning brief')).toBeTruthy()
+})
