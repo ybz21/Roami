@@ -6,6 +6,7 @@ package manifest
 
 import (
 	"fmt"
+	"path"
 	"strings"
 )
 
@@ -81,6 +82,17 @@ type Contribs struct {
 	ConfigGroups      []ConfigGroup    `json:"configGroups,omitempty"`
 	ConfigFields      []ConfigField    `json:"configFields,omitempty"`
 	StatusItems       []StatusItem     `json:"statusItems,omitempty"`
+	Views             []ViewContrib    `json:"views,omitempty"`
+}
+
+// ViewContrib declares a custom UI view rendered inside a sandboxed iframe.
+type ViewContrib struct {
+	ID             string     `json:"id"`
+	Title          LocaleText `json:"title,omitempty"`
+	Entry          string     `json:"entry"`          // relative path under plugin ui/ (e.g. "ui/dist/index.html" or "index.html")
+	Slot           string     `json:"slot,omitempty"` // subpage (default) | pluginDetailTab | nodeInspector
+	Order          int        `json:"order,omitempty"`
+	SupportsMobile bool       `json:"supportsMobile,omitempty"`
 }
 
 // StatusItem 声明一格底部状态条(docs/design/web/20-status-bar §05)。
@@ -212,6 +224,44 @@ func (m Manifest) Validate() error {
 	}
 	if err := m.validateStatusItems(); err != nil {
 		return err
+	}
+	if err := m.validateViews(); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (m Manifest) validateViews() error {
+	if len(m.Contributes.Views) == 0 {
+		return nil
+	}
+	seen := map[string]bool{}
+	for _, v := range m.Contributes.Views {
+		if v.ID == "" {
+			return fmt.Errorf("manifest %s: view id is required", m.ID)
+		}
+		if strings.ContainsAny(v.ID, "/:\\") {
+			return fmt.Errorf("manifest %s: view id %q must not contain '/', ':' or '\\'", m.ID, v.ID)
+		}
+		if seen[v.ID] {
+			return fmt.Errorf("manifest %s: duplicate view id %q", m.ID, v.ID)
+		}
+		seen[v.ID] = true
+		if v.Entry == "" {
+			return fmt.Errorf("manifest %s: view %q entry is required", m.ID, v.ID)
+		}
+		if strings.HasPrefix(v.Entry, "/") || strings.ContainsAny(v.Entry, "\\\x00") {
+			return fmt.Errorf("manifest %s: view %q entry %q must be a safe relative path", m.ID, v.ID, v.Entry)
+		}
+		cleaned := path.Clean(v.Entry)
+		if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") || strings.HasPrefix(cleaned, "/") {
+			return fmt.Errorf("manifest %s: view %q entry %q must not traverse outside ui/", m.ID, v.ID, v.Entry)
+		}
+		switch v.Slot {
+		case "", "subpage", "pluginDetailTab", "nodeInspector":
+		default:
+			return fmt.Errorf("manifest %s: view %q has unsupported slot %q", m.ID, v.ID, v.Slot)
+		}
 	}
 	return nil
 }

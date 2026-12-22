@@ -6,14 +6,16 @@ package sdk
 
 import (
 	"fmt"
+	"io/fs"
 
 	"github.com/ybz21/Roami/pkg/plugin/manifest"
 )
 
-// Builtin pairs a manifest with its activation entry.
+// Builtin pairs a manifest with its activation entry and optional embedded UI assets.
 type Builtin struct {
 	Manifest manifest.Manifest
 	Activate func(ctx *Ctx) Plugin
+	UIFS     fs.FS
 }
 
 var builtins []Builtin
@@ -21,6 +23,11 @@ var builtins []Builtin
 // RegisterBuiltin 供插件包 init() 调用。id 重复或 manifest 非法直接 panic:
 // 注册发生在进程启动最早期,响亮地挂掉比带病注册好定位。
 func RegisterBuiltin(m manifest.Manifest, activate func(ctx *Ctx) Plugin) {
+	RegisterBuiltinWithUI(m, activate, nil)
+}
+
+// RegisterBuiltinWithUI registers a builtin plugin together with its embedded UI fs.FS.
+func RegisterBuiltinWithUI(m manifest.Manifest, activate func(ctx *Ctx) Plugin, uifs fs.FS) {
 	if err := m.Validate(); err != nil {
 		panic(fmt.Sprintf("sdk: invalid builtin manifest: %v", err))
 	}
@@ -32,7 +39,7 @@ func RegisterBuiltin(m manifest.Manifest, activate func(ctx *Ctx) Plugin) {
 			panic(fmt.Sprintf("sdk: builtin %s registered twice", m.ID))
 		}
 	}
-	builtins = append(builtins, Builtin{Manifest: m, Activate: activate})
+	builtins = append(builtins, Builtin{Manifest: m, Activate: activate, UIFS: uifs})
 }
 
 // Builtins returns all self-registered builtin plugins (注册顺序 = 导入顺序).

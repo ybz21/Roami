@@ -9,16 +9,19 @@ import { api } from '../../api'
 import { useI18n } from '../../i18n'
 import HostMonitorPanel from './HostMonitorPanel'
 import KeepalivePanel from './KeepalivePanel'
+import PluginWebview from './PluginWebview'
+import type { PluginViewContrib } from './plugin-bridge'
 import CronPage from '../cron/CronPage'
 import { cronView } from '../cron/cron-api'
+import { BackLink } from '../BackButton'
 import MobileSubPage from '../MobileSubPage'
 import { useLayout } from '../../layout'
 import { pollWhileVisible } from '../../visible-poll'
 import { GearIcon, PlugIcon, SearchIcon, UploadIcon } from '../../icons'
-import { cronPluginId, cronRoute } from '../../route-hash'
+import { cronPluginId, cronRoute, decodeRouteSegment } from '../../route-hash'
 import './plugins.css'
 
-// 有宿主侧内置面板的插件(v1 插件无自定义前端,面板由宿主按 id 挂载)
+// 现有 builtin 宿主侧面板(Phase 2/3 将迁入插件自身 ui/ 后通过 contributes.views 渲染)
 const HOST_MONITOR_ID = 'roam.host-monitor'
 const KEEPALIVE_ID = 'roam.keepalive'
 
@@ -53,6 +56,7 @@ type Manifest = {
     notificationSinks?: { id: string; events?: string[] }[]
     configGroups?: ConfigGroup[]
     configFields?: ConfigField[]
+    views?: PluginViewContrib[]
   }
 }
 
@@ -70,10 +74,48 @@ function lt(text: LocaleText, locale: string): string {
   return text[locale] || text['zh-CN'] || Object.values(text)[0] || ''
 }
 
+function sortedSubpageViews(manifest: Manifest, phone: boolean): PluginViewContrib[] {
+  const views = manifest.contributes?.views || []
+  return views
+    .filter(v => (v.slot || 'subpage') !== 'nodeInspector')
+    .filter(v => !phone || v.supportsMobile !== false)
+    .slice()
+    .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+}
+
+const STANDARD_TABS = new Set(['config', 'commands', 'perms', 'audit'])
+
+function resolvePluginTabFromSubPath(plugin: RegisteredPlugin, subPath: string[], phone: boolean, fallbackTab?: string): { tab: string; viewSubRoute: string } {
+  const m = plugin.manifest
+  if (m.id === cronPluginId) return { tab: 'jobs', viewSubRoute: '' }
+  const views = sortedSubpageViews(m, phone)
+  const first = decodeRouteSegment(subPath[0] || '')
+  if (first) {
+    if (views.some(v => v.id === first)) {
+      const rest = subPath.slice(1).map(decodeRouteSegment).filter(Boolean).join('/')
+      return { tab: `view:${first}`, viewSubRoute: rest }
+    }
+    if ((first === 'monitor' && m.id === HOST_MONITOR_ID)
+      || (first === 'guards' && m.id === KEEPALIVE_ID)
+      || STANDARD_TABS.has(first)) {
+      return { tab: first, viewSubRoute: '' }
+    }
+  }
+  if (fallbackTab) return { tab: fallbackTab, viewSubRoute: '' }
+  if (views.length) return { tab: `view:${views[0].id}`, viewSubRoute: '' }
+  if (m.id === HOST_MONITOR_ID) return { tab: 'monitor', viewSubRoute: '' }
+  if (m.id === KEEPALIVE_ID) return { tab: 'guards', viewSubRoute: '' }
+  return { tab: 'config', viewSubRoute: '' }
+}
+
+function pluginTabRouteSegment(tabKey: string): string {
+  return tabKey.startsWith('view:') ? tabKey.slice(5) : tabKey
+}
+
 type PluginNavigation = { onNav: (route: string) => void; onOpenSession?: (name: string) => void }
 
 export default function PluginsPanel({ initialId, onSelect, subPath = [], onNav, onOpenSession }: PluginNavigation & {
-  initialId?: string; onSelect?: (id: string) => void; subPath?: string[]
+  initialId?: string; onSelect?: (id: string, tab?: string) => void; subPath?: string[]
 }) {
   const { t, locale } = useI18n()
   const { phone } = useLayout()
@@ -114,9 +156,9 @@ export default function PluginsPanel({ initialId, onSelect, subPath = [], onNav,
   const open = (id: string, tab?: string) => {
     setDetailTab(tab)
     setSelected(id)
-    onSelect?.(id)
+    onSelect?.(id, tab)
   }
-  const close = () => { setSelected(''); onSelect?.('') }
+  const close = () => { setDetailTab(undefined); setSelected(''); onSelect?.('') }
   const toggle = async (p: RegisteredPlugin, enabled: boolean) => {
     if (saving) return
     setSaving(p.manifest.id)
@@ -130,11 +172,71 @@ export default function PluginsPanel({ initialId, onSelect, subPath = [], onNav,
       setSaving('')
     }
   }
-  const isCron = current?.manifest.id === cronPluginId
-  const cronTitle = isCron ? cronView(subPath, t).title : undefined
-  const detail = current && <PluginDetail key={`${current.manifest.id}/${detailTab || ''}`} plugin={current} initialTab={detailTab} locale={locale} t={t}
-    cronSubPath={subPath} cronDetail={!!cronTitle} onNav={onNav} onOpenSession={onOpenSession}
-    onChanged={() => { close(); void reload() }} />
+
+  // URL-backed 独立二级全页面:桌面端铺满整个工作区(无弹窗 Modal),手机端复用 MobileSubPage(单返回栏+单滚动容器)
+  if (selected) {
+    if (!current) {
+      const fallbackBody = loading
+        ? <div className="tt-plugin-loading"><Spin /></div>
+        : error
+          ? <div className="tt-plugin-subpage-pane"><Alert type="error" showIcon message={t('plugins.loadFailed')}
+              action={<Button onClick={() => { void reload() }}>{t('agent.retry')}</Button>} /></div>
+          : <div className="tt-plugin-subpage-pane"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('plugins.noResults')} /></div>
+      if (phone) {
+        return <MobileSubPage title={selected} onBack={close} manageHistory={!onSelect} search={false}>
+          <div className="tt-capability-detail-scroll">{fallbackBody}</div>
+        </MobileSubPage>
+      }
+      return <section className="tt-plugin-subpage" aria-label={selected}>
+        <div className="tt-plugin-subpage-head">
+          <BackLink href="#/capabilities/plugins" onClick={e => { e.preventDefault(); close() }} />
+          <h2 className="tt-plugin-subpage-title">{selected}</h2>
+        </div>
+        <div className="tt-plugin-subpage-body">{fallbackBody}</div>
+      </section>
+    }
+
+    const isCron = current.manifest.id === cronPluginId
+    const cronTitle = isCron ? cronView(subPath, t).title : undefined
+    const resolved = resolvePluginTabFromSubPath(current, subPath, phone, detailTab)
+    const activeView = resolved.tab.startsWith('view:')
+      ? sortedSubpageViews(current.manifest, phone).find(v => `view:${v.id}` === resolved.tab)
+      : undefined
+    const mobileWebviewFill = phone && !!activeView && (activeView.slot || 'subpage') === 'subpage'
+    const detail = <PluginSubPageContent
+      key={current.manifest.id}
+      plugin={current}
+      initialTab={detailTab}
+      subPath={subPath}
+      urlBacked={!!onSelect}
+      locale={locale}
+      phone={phone}
+      t={t}
+      cronDetail={!!cronTitle}
+      saving={saving === current.manifest.id}
+      onToggle={enabled => { void toggle(current, enabled) }}
+      onBack={close}
+      onNav={onNav}
+      onOpenSession={onOpenSession}
+      onChanged={() => { close(); void reload() }}
+    />
+
+    if (phone) {
+      return <MobileSubPage
+        title={cronTitle ?? name(current)}
+        onBack={cronTitle ? () => onNav(cronRoute) : close}
+        manageHistory={!onSelect}
+        search={isCron ? undefined : false}
+        keepBottomNav={isCron}
+      >
+        <div className={mobileWebviewFill ? 'tt-plugin-mobile-webview' : 'tt-capability-detail-scroll'} key={isCron ? subPath.join('/') : current.manifest.id}>
+          {detail}
+        </div>
+      </MobileSubPage>
+    }
+
+    return detail
+  }
 
   return (
     <section className="tt-capability-catalog tt-plugin-catalog" data-kind="plugins">
@@ -166,11 +268,6 @@ export default function PluginsPanel({ initialId, onSelect, subPath = [], onNav,
               </div>
             </article>)}
           </div>}
-      {phone ? current && <MobileSubPage title={cronTitle ?? name(current)} onBack={cronTitle ? () => onNav(cronRoute) : close}
-        manageHistory={!onSelect} search={isCron ? undefined : false} keepBottomNav={isCron}>
-        <div className="tt-capability-detail-scroll" key={isCron ? subPath.join('/') : current.manifest.id}>{detail}</div>
-      </MobileSubPage> : <Modal open={!!current} title={current ? name(current) : ''} onCancel={close} footer={null}
-        width="var(--content-form)" className="tt-capability-modal tt-plugin-detail-modal" destroyOnHidden>{detail}</Modal>}
       <InstallModal open={installOpen} locale={locale} t={t} onClose={() => setInstallOpen(false)}
         onDone={() => { setInstallOpen(false); void reload() }} />
     </section>
@@ -239,17 +336,34 @@ function InstallModal({ open, onClose, onDone, locale, t }: {
   )
 }
 
-function PluginDetail({ plugin, initialTab, locale, t, onChanged, cronSubPath, cronDetail, onNav, onOpenSession }: PluginNavigation & {
-  plugin: RegisteredPlugin; initialTab?: string; locale: string; onChanged: () => void
-  cronSubPath: string[]; cronDetail: boolean
+function PluginSubPageContent({
+  plugin, initialTab, subPath, urlBacked, locale, phone, t, onChanged, onBack, onToggle, saving, cronDetail, onNav, onOpenSession,
+}: PluginNavigation & {
+  plugin: RegisteredPlugin; initialTab?: string; subPath: string[]; urlBacked: boolean; locale: string; phone: boolean; saving: boolean
+  onChanged: () => void; onBack: () => void; onToggle: (enabled: boolean) => void
+  cronDetail: boolean
   t: (k: string, vars?: Record<string, string | number>) => string
 }) {
   const m = plugin.manifest
   const builtin = isBuiltin(plugin)
   const isCron = m.id === cronPluginId
-  const [tab, setTab] = useState(isCron ? 'jobs' : initialTab || (m.id === HOST_MONITOR_ID ? 'monitor' : undefined))
-  const activeTab = cronDetail ? 'jobs' : tab
-  useEffect(() => { if (cronDetail) setTab('jobs') }, [cronDetail])
+  const title = lt(m.displayName, locale) || m.name
+  const views = useMemo(() => sortedSubpageViews(m, phone), [m, phone])
+  const resolved = useMemo(() => resolvePluginTabFromSubPath(plugin, subPath, phone, initialTab), [plugin, subPath, phone, initialTab])
+  const [localTab, setLocalTab] = useState(() => resolved.tab)
+  useEffect(() => { setLocalTab(resolved.tab) }, [resolved.tab])
+  const activeTab = cronDetail ? 'jobs' : localTab
+  const activeView = activeTab.startsWith('view:') ? views.find(v => `view:${v.id}` === activeTab) : undefined
+  const isMobileWebviewFill = phone && !!activeView && (activeView.slot || 'subpage') === 'subpage'
+
+  const handleTabChange = (nextTab: string) => {
+    setLocalTab(nextTab)
+    if (urlBacked && !isCron) {
+      const seg = pluginTabRouteSegment(nextTab)
+      onNav(`capabilities/plugins/${encodeURIComponent(m.id)}/${encodeURIComponent(seg)}`)
+    }
+  }
+
   const fields = m.contributes?.configFields || []
   const commands = m.contributes?.commands || []
   const [purge, setPurge] = useState(false)
@@ -262,65 +376,133 @@ function PluginDetail({ plugin, initialTab, locale, t, onChanged, cronSubPath, c
       message.error(e.message)
     }
   }
+
+  const paneWrap = (children: React.ReactNode) => phone
+    ? children
+    : <div className="tt-plugin-subpage-pane">{children}</div>
+
+  const tabItems = [
+    ...(isCron ? [{
+      key: 'jobs', label: t('capabilities.tab.cron'),
+      children: activeTab === 'jobs' && paneWrap(<CronPage path={subPath} onNav={onNav} onOpenSession={onOpenSession} embedded />),
+    }] : []),
+    ...views.map(v => {
+      const viewKey = `view:${v.id}`
+      const viewTitle = lt(v.title, locale) || v.id
+      const handleSubRouteChange = (nextPath: string) => {
+        const base = `capabilities/plugins/${encodeURIComponent(m.id)}/${encodeURIComponent(v.id)}`
+        if (!nextPath) {
+          onNav(base)
+          return
+        }
+        const encoded = nextPath.split('/').map(encodeURIComponent).join('/')
+        onNav(`${base}/${encoded}`)
+      }
+      return {
+        key: viewKey,
+        label: viewTitle,
+        children: activeTab === viewKey && (
+          <PluginWebview
+            pluginId={m.id}
+            view={v}
+            title={viewTitle}
+            active={activeTab === viewKey}
+            subRoute={resolved.tab === viewKey ? resolved.viewSubRoute : ''}
+            onNav={onNav}
+            onOpenSession={onOpenSession}
+            onSubRouteChange={handleSubRouteChange}
+          />
+        ),
+      }
+    }),
+    ...(m.id === HOST_MONITOR_ID ? [{
+      key: 'monitor', label: t('plugins.monitor.tab'),
+      children: activeTab === 'monitor' && paneWrap(
+        <HostMonitorPanel pluginId={m.id} enabled={plugin.enabled} active={activeTab === 'monitor'} t={t} onOpenSession={onOpenSession} />,
+      ),
+    }] : []),
+    ...(m.id === KEEPALIVE_ID ? [{
+      key: 'guards', label: t('ka.tab'),
+      children: activeTab === 'guards' && paneWrap(<KeepalivePanel pluginId={m.id} enabled={plugin.enabled} t={t} />),
+    }] : []),
+    {
+      key: 'config', label: t('plugins.tabConfig'),
+      children: paneWrap(fields.length
+        ? <ConfigForm pluginId={m.id} fields={fields} groups={m.contributes?.configGroups || []} locale={locale} t={t} />
+        : <Empty description={t('plugins.noConfig')} image={Empty.PRESENTED_IMAGE_SIMPLE} />),
+    },
+    {
+      key: 'commands', label: t('plugins.tabCommands'),
+      children: paneWrap(<CommandList pluginId={m.id} commands={commands} enabled={plugin.enabled} locale={locale} t={t} />),
+    },
+    {
+      key: 'perms', label: t('plugins.tabPerms'),
+      children: paneWrap(<Descriptions size="small" column={1} bordered
+        items={Object.entries(m.permissions || {}).map(([k, v]) => ({
+          key: k, label: k, children: <Typography.Text code>{JSON.stringify(v)}</Typography.Text>,
+        }))} />),
+    },
+    { key: 'audit', label: t('plugins.tabAudit'), children: paneWrap(<AuditTable pluginId={m.id} t={t} />) },
+  ]
+
+  const uninstallAction = !builtin && (
+    <Popconfirm title={t('plugins.uninstallConfirm')}
+      description={<Checkbox checked={purge} onChange={e => setPurge(e.target.checked)}>{t('plugins.uninstallPurge')}</Checkbox>}
+      onConfirm={uninstall} onOpenChange={open => { if (!open) setPurge(false) }}>
+      <Button size="small" danger>{t('plugins.uninstall')}</Button>
+    </Popconfirm>
+  )
+
+  if (phone) {
+    return (
+      <div className={isMobileWebviewFill ? 'tt-plugin-detail is-webview-fill' : 'tt-plugin-detail'}>
+        {!cronDetail && (
+          <div className="tt-plugin-detail-meta">
+            <Space wrap>
+              {builtin && <Tag>{t('capabilities.source.builtin')}</Tag>}
+              <Tag>{t(plugin.enabled ? 'plugins.stateEnabled' : 'plugins.stateDisabled')}</Tag>
+              <Tag>{m.version}</Tag>
+              <Tag>{m.id}</Tag>
+            </Space>
+            {uninstallAction}
+          </div>
+        )}
+        <Tabs className={isMobileWebviewFill ? 'tt-plugin-subpage-tabs' : undefined} activeKey={activeTab} onChange={handleTabChange} renderTabBar={cronDetail ? () => <></> : undefined} items={tabItems} />
+      </div>
+    )
+  }
+
   return (
-    <div className="tt-plugin-detail">
-      {!cronDetail && <>
-        <div className="tt-plugin-detail-meta">
-          <Space wrap>
+    <section className="tt-plugin-subpage" aria-label={title}>
+      {!cronDetail && (
+        <header className="tt-plugin-subpage-head">
+          <BackLink href="#/capabilities/plugins" onClick={e => { e.preventDefault(); onBack() }} />
+          <h2 className="tt-plugin-subpage-title">{title}</h2>
+          <div className="tt-plugin-subpage-meta">
             {builtin && <Tag>{t('capabilities.source.builtin')}</Tag>}
             <Tag>{t(plugin.enabled ? 'plugins.stateEnabled' : 'plugins.stateDisabled')}</Tag>
             <Tag>{m.version}</Tag>
             <Tag>{m.id}</Tag>
-          </Space>
-          {!builtin && <Popconfirm title={t('plugins.uninstallConfirm')}
-            description={<Checkbox checked={purge} onChange={e => setPurge(e.target.checked)}>{t('plugins.uninstallPurge')}</Checkbox>}
-            onConfirm={uninstall} onOpenChange={open => { if (!open) setPurge(false) }}>
-            <Button size="small" danger>{t('plugins.uninstall')}</Button>
-          </Popconfirm>}
-        </div>
-        {!isCron && <Typography.Paragraph type="secondary" style={{ marginBottom: 'var(--sp-3)' }}>
-          {lt(m.description, locale)}
-        </Typography.Paragraph>}
-      </>}
-      <Tabs activeKey={activeTab} onChange={setTab} renderTabBar={cronDetail ? () => <></> : undefined}
-        items={[
-          ...(isCron ? [{
-            key: 'jobs', label: t('capabilities.tab.cron'),
-            children: activeTab === 'jobs' && <CronPage path={cronSubPath} onNav={onNav} onOpenSession={onOpenSession} embedded />,
-          }] : []),
-          ...(m.id === HOST_MONITOR_ID ? [{
-            key: 'monitor', label: t('plugins.monitor.tab'),
-            children: activeTab === 'monitor' && (
-              <HostMonitorPanel pluginId={m.id} enabled={plugin.enabled} active={activeTab === 'monitor'} t={t} onOpenSession={onOpenSession} />
-            ),
-          }] : []),
-          // 守护 tab 排在「配置」前面:对这个插件来说「谁被守着」才是主任务,
-          // 全局默认已经被提到面板顶上那句白话里了
-          ...(m.id === KEEPALIVE_ID ? [{
-            key: 'guards', label: t('ka.tab'),
-            children: <KeepalivePanel pluginId={m.id} enabled={plugin.enabled} t={t} />,
-          }] : []),
-          {
-            key: 'config', label: t('plugins.tabConfig'),
-            children: fields.length
-              ? <ConfigForm pluginId={m.id} fields={fields} groups={m.contributes?.configGroups || []} locale={locale} t={t} />
-              : <Empty description={t('plugins.noConfig')} image={Empty.PRESENTED_IMAGE_SIMPLE} />,
-          },
-          {
-            key: 'commands', label: t('plugins.tabCommands'),
-            children: <CommandList pluginId={m.id} commands={commands} enabled={plugin.enabled} locale={locale} t={t} />,
-          },
-          {
-            key: 'perms', label: t('plugins.tabPerms'),
-            children: <Descriptions size="small" column={1} bordered
-              items={Object.entries(m.permissions || {}).map(([k, v]) => ({
-                key: k, label: k, children: <Typography.Text code>{JSON.stringify(v)}</Typography.Text>,
-              }))} />,
-          },
-          { key: 'audit', label: t('plugins.tabAudit'), children: <AuditTable pluginId={m.id} t={t} /> },
-        ]}
-      />
-    </div>
+          </div>
+          <div className="tt-plugin-subpage-actions">
+            {!builtin && (
+              <Switch size="small" aria-label={t('agent.capabilities.enable', { name: title })}
+                checked={plugin.enabled} disabled={saving} loading={saving} onChange={onToggle} />
+            )}
+            {uninstallAction}
+          </div>
+        </header>
+      )}
+      <div className="tt-plugin-subpage-body">
+        <Tabs
+          className="tt-plugin-subpage-tabs"
+          activeKey={activeTab}
+          onChange={handleTabChange}
+          renderTabBar={cronDetail ? () => <></> : undefined}
+          items={tabItems}
+        />
+      </div>
+    </section>
   )
 }
 

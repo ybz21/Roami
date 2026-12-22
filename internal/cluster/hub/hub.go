@@ -323,6 +323,23 @@ func (b *Hub) ProxyNode(c *gin.Context) {
 	}
 	target := &url.URL{Scheme: "http", Host: "node"}
 	rp := httputil.NewSingleHostReverseProxy(target)
+	origHost := c.Request.Host
+	origProto := strings.ToLower(strings.TrimSpace(strings.Split(c.Request.Header.Get("X-Forwarded-Proto"), ",")[0]))
+	if origProto == "" {
+		if c.Request.TLS != nil {
+			origProto = "https"
+		} else {
+			origProto = "http"
+		}
+	}
+	baseDirector := rp.Director
+	rp.Director = func(req *http.Request) {
+		baseDirector(req)
+		if origHost != "" && req.Header.Get("X-Forwarded-Host") == "" {
+			req.Header.Set("X-Forwarded-Host", origHost)
+		}
+		req.Header.Set("X-Forwarded-Proto", origProto)
+	}
 	rp.Transport = b.transportFor(id, sess)
 	rp.ErrorHandler = func(w http.ResponseWriter, _ *http.Request, _ error) {
 		w.WriteHeader(http.StatusBadGateway)

@@ -199,7 +199,7 @@ function AppShellContent({ routing, logout }: AppShellProps) {
   })
   const onStatusAction = (a: StatusAction) => {
     if (a.kind === 'route') location.hash = a.id
-    else if (a.kind === 'pluginView') location.hash = '#/capabilities/plugins/' + encodeURIComponent(a.id)
+    else if (a.kind === 'pluginView') go('capabilities/plugins/' + encodeURIComponent(a.id))
   }
 
   return (

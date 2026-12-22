@@ -8,14 +8,14 @@ import { useAppRoute } from '../../app/useAppRoute'
 import CapabilitiesPage from '../capabilities/market/CapabilitiesPage'
 import { useBackDismiss } from '../shell/useBackDismiss'
 
-const layout = vi.hoisted(() => ({ phone: false }))
+const layout = vi.hoisted(() => ({ phone: false, size: 'large' as const, coarse: false, desktop: true }))
 vi.mock('../../api', () => ({ api: vi.fn() }))
 vi.mock('../../layout', () => ({ useLayout: () => layout }))
 vi.mock('../../i18n', () => ({ useI18n: () => ({ t: (key: string) => key, locale: 'en-US' }) }))
 vi.mock('../../visible-poll', () => ({ pollWhileVisible: () => ({ stop: vi.fn() }) }))
 vi.mock('../shell/useBackDismiss', () => ({ useBackDismiss: vi.fn() }))
 vi.mock('./HostMonitorPanel', () => ({ default: () => <div>Monitor content</div> }))
-vi.mock('./KeepalivePanel', () => ({ default: () => null }))
+vi.mock('./KeepalivePanel', () => ({ default: () => <div>Keepalive content</div> }))
 
 const monitor = {
   manifest: { id: 'roam.host-monitor', name: 'monitor', version: '1.2.0', displayName: { 'en-US': 'Host monitor' }, description: { 'en-US': 'Monitor this machine' }, runtime: { kind: 'builtin' },
@@ -23,6 +23,17 @@ const monitor = {
   enabled: true, installed: '2026-10-21',
 }
 const archive = { manifest: { id: 'external.archive', name: 'archive', version: '2.0.0', displayName: { 'en-US': 'Delivery archive' }, description: { 'en-US': 'Organize deliverables' }, runtime: { kind: 'exec' } }, enabled: false, installed: '2026-10-21' }
+const customViewPlugin = {
+  manifest: {
+    id: 'acme.analytics', name: 'analytics', version: '0.5.0',
+    displayName: { 'en-US': 'Analytics' }, description: { 'en-US': 'Custom webview plugin' },
+    runtime: { kind: 'node' },
+    contributes: {
+      views: [{ id: 'dashboard', title: { 'en-US': 'Dashboard' }, entry: 'ui/dist/index.html', slot: 'subpage', order: 1, supportsMobile: true }],
+    },
+  },
+  enabled: true, installed: '2026-12-22',
+}
 const cron = {
   ...monitor, manifest: { ...monitor.manifest, id: 'roam.cron', name: 'cron', displayName: { 'en-US': 'Scheduled tasks' }, contributes: {} },
 }
@@ -39,7 +50,7 @@ beforeAll(() => {
 beforeEach(() => {
   layout.phone = false
   vi.mocked(api).mockImplementation(async (method, path) => {
-    if (path === '/plugins') return [monitor, archive]
+    if (path === '/plugins') return [monitor, archive, customViewPlugin]
     if (path.endsWith('/config')) return { destination: 'Roami', token: '********' }
     return []
   })
@@ -94,25 +105,96 @@ it('persists a card switch and keeps its last saved value when a later request f
   expect(screen.queryByRole('dialog')).toBeNull()
 })
 
-it('opens configuration directly and submits only changes, preserving masked secrets', async () => {
+it('opens configuration directly in a full-page subpage without a modal and submits only changes, preserving masked secrets', async () => {
   const onSelect = vi.fn()
   const view = render(<PluginsPanel onSelect={onSelect} />)
   const card = await screen.findByRole('article', { name: 'Host monitor' })
   fireEvent.click(within(card).getByRole('button', { name: 'plugins.tabConfig' }))
-  expect(onSelect).toHaveBeenCalledWith('roam.host-monitor')
-  view.rerender(<PluginsPanel initialId="roam.host-monitor" onSelect={onSelect} />)
-  const dialog = await screen.findByRole('dialog')
-  expect(within(dialog).getByRole('tab', { name: 'plugins.tabConfig' }).getAttribute('aria-selected')).toBe('true')
-  const destination = within(dialog).getByRole('textbox', { name: 'Destination' })
+  expect(onSelect).toHaveBeenCalledWith('roam.host-monitor', 'config')
+  view.rerender(<PluginsPanel initialId="roam.host-monitor" subPath={['config']} onSelect={onSelect} />)
+  const subpage = await screen.findByRole('region', { name: 'Host monitor' })
+  expect(screen.queryByRole('dialog')).toBeNull()
+  // BackLink starts the title bar immediately before the heading
+  const head = subpage.querySelector('.tt-plugin-subpage-head')!
+  expect(head.firstElementChild?.getAttribute('aria-label')).toBe('common.back')
+  expect(head.firstElementChild?.getAttribute('href')).toBe('#/capabilities/plugins')
+  expect(within(subpage).getByRole('tab', { name: 'plugins.tabConfig' }).getAttribute('aria-selected')).toBe('true')
+  const destination = within(subpage).getByRole('textbox', { name: 'Destination' })
   await waitFor(() => expect((destination as HTMLInputElement).value).toBe('Roami'))
   fireEvent.change(destination, { target: { value: 'Inbox' } })
   vi.mocked(api).mockRejectedValueOnce(new Error('could not save'))
-  fireEvent.click(within(dialog).getByRole('button', { name: 'plugins.save' }))
+  fireEvent.click(within(subpage).getByRole('button', { name: 'plugins.save' }))
   await screen.findByText('could not save')
   expect((destination as HTMLInputElement).value).toBe('Inbox')
   expect(api).toHaveBeenCalledWith('PUT', '/plugins/roam.host-monitor/config', { set: { destination: 'Inbox' } })
-  fireEvent.click(within(dialog).getByRole('button', { name: 'plugins.save' }))
+  fireEvent.click(within(subpage).getByRole('button', { name: 'plugins.save' }))
   await screen.findByText('plugins.saved')
+  // BackLink returns to the catalog
+  fireEvent.click(within(subpage).getByRole('link', { name: 'common.back' }))
+  expect(onSelect).toHaveBeenCalledWith('')
+})
+
+it('renders manifest contributes.views inside a sandboxed PluginWebview on the full-page subpage and syncs subRoute URL', async () => {
+  const onNav = vi.fn()
+  render(<Panel initialId="acme.analytics" subPath={['dashboard', 'detail', '42']} onSelect={vi.fn()} onNav={onNav} />)
+  const subpage = await screen.findByRole('region', { name: 'Analytics' })
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(within(subpage).getByRole('tab', { name: 'Dashboard' }).getAttribute('aria-selected')).toBe('true')
+  const iframe = within(subpage).getByTitle('Dashboard') as HTMLIFrameElement
+  expect(iframe.getAttribute('sandbox')).toBe('allow-scripts allow-forms')
+  expect(iframe.getAttribute('src')).toBe('/api/plugins/acme.analytics/ui/dist/index.html')
+
+  // Verify plugin:ready receives subRoute from URL and plugin:setSubRoute updates URL via onNav
+  const postMessage = vi.fn()
+  const fakeWin = { postMessage } as unknown as Window
+  Object.defineProperty(iframe, 'contentWindow', { value: fakeWin, configurable: true })
+  window.dispatchEvent(new MessageEvent('message', {
+    source: fakeWin,
+    data: { source: 'roami-plugin', type: 'plugin:ready' },
+  }))
+  expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({
+    source: 'roami-host',
+    type: 'host:init',
+    context: expect.objectContaining({ subRoute: 'detail/42' }),
+  }), '*')
+
+  window.dispatchEvent(new MessageEvent('message', {
+    source: fakeWin,
+    data: { source: 'roami-plugin', type: 'plugin:setSubRoute', reqId: 'sub1', payload: { path: 'item/99' } },
+  }))
+  expect(onNav).toHaveBeenCalledWith('capabilities/plugins/acme.analytics/dashboard/item/99')
+  expect(postMessage).toHaveBeenCalledWith({
+    source: 'roami-host', type: 'host:response', reqId: 'sub1', ok: true, data: undefined, error: undefined,
+  }, '*')
+})
+
+it('uses full-height mobile webview container without double scroll for subpage views on phone', async () => {
+  layout.phone = true
+  render(<Panel initialId="acme.analytics" onSelect={vi.fn()} onNav={vi.fn()} />)
+  const iframe = await screen.findByTitle('Dashboard')
+  const webview = iframe.closest('.tt-plugin-webview')
+  expect(webview?.getAttribute('data-fill')).toBe('true')
+  expect(iframe.closest('.tt-plugin-mobile-webview')).not.toBeNull()
+  expect(iframe.closest('.tt-plugin-detail.is-webview-fill')).not.toBeNull()
+  expect(iframe.closest('.tt-capability-detail-scroll')).toBeNull()
+})
+
+it('preserves the config tab across catalog-to-subpage route remount when clicking Settings on a plugin card', async () => {
+  history.replaceState(null, '', '#/capabilities/plugins')
+  function RoutedCapabilities() {
+    const route = useAppRoute()
+    return <CapabilitiesPage sub={route.pluginSub} onNav={route.go} />
+  }
+  try {
+    render(<RoutedCapabilities />)
+    const card = await screen.findByRole('article', { name: 'Host monitor' })
+    fireEvent.click(within(card).getByRole('button', { name: 'plugins.tabConfig' }))
+    await waitFor(() => expect(location.hash).toBe('#/capabilities/plugins/roam.host-monitor/config'))
+    const subpage = await screen.findByRole('region', { name: 'Host monitor' })
+    expect(within(subpage).getByRole('tab', { name: 'plugins.tabConfig' }).getAttribute('aria-selected')).toBe('true')
+  } finally {
+    history.replaceState(null, '', '#/home')
+  }
 })
 
 it('opens mobile deep links without adding an overlay history entry and returns to the catalog', async () => {
@@ -134,14 +216,15 @@ it('retries an initial catalog failure without offering a permanent refresh acti
   expect(screen.queryByRole('button', { name: 'agent.retry' })).toBeNull()
 })
 
-it('uninstalls an external plugin with the explicit purge option and closes its details', async () => {
+it('uninstalls an external plugin with the explicit purge option and closes its subpage', async () => {
   render(<PluginsPanel initialId="external.archive" />)
-  const dialog = await screen.findByRole('dialog')
-  fireEvent.click(within(dialog).getByRole('button', { name: 'plugins.uninstall' }))
+  const subpage = await screen.findByRole('region', { name: 'Delivery archive' })
+  expect(screen.queryByRole('dialog')).toBeNull()
+  fireEvent.click(within(subpage).getByRole('button', { name: 'plugins.uninstall' }))
   fireEvent.click(await screen.findByRole('checkbox', { name: 'plugins.uninstallPurge' }))
   fireEvent.click(screen.getByRole('button', { name: 'OK' }))
   await waitFor(() => expect(api).toHaveBeenCalledWith('DELETE', '/plugins/external.archive?purge=1'))
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  await waitFor(() => expect(screen.queryByRole('region', { name: 'Delivery archive' })).toBeNull())
 })
 
 it('blocks editing after a configuration load failure and recovers without submitting empty fields', async () => {
@@ -175,21 +258,23 @@ it.each([monitor.manifest.runtime, undefined])('hides lifecycle actions for buil
   const card = await screen.findByRole('article', { name: 'Host monitor' })
   expect(within(card).queryByRole('switch')).toBeNull()
   fireEvent.click(within(card).getByRole('button', { name: 'Host monitor' }))
-  const dialog = await screen.findByRole('dialog')
-  expect(within(dialog).queryByRole('button', { name: 'plugins.uninstall' })).toBeNull()
+  const subpage = await screen.findByRole('region', { name: 'Host monitor' })
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(within(subpage).queryByRole('button', { name: 'plugins.uninstall' })).toBeNull()
   for (const value of ['capabilities.source.builtin', 'plugins.stateEnabled', '1.2.0', 'roam.host-monitor']) {
-    expect(within(dialog).getByText(value)).toBeTruthy()
+    expect(within(subpage).getByText(value)).toBeTruthy()
   }
 })
 
-it('opens the embedded jobs tab from the plugins category', async () => {
+it('opens the embedded jobs tab in a full-page subpage from the plugins category', async () => {
   vi.mocked(api).mockResolvedValueOnce([cron, archive])
   const onNav = vi.fn()
   render(<CapabilitiesPage sub="plugins/roam.cron" onNav={onNav} />)
-  const dialog = await screen.findByRole('dialog')
-  expect(screen.queryByRole('tab', { name: 'capabilities.tab.cron' })).toBe(within(dialog).getByRole('tab', { name: 'capabilities.tab.cron' }))
-  expect(within(dialog).getAllByRole('tab')[0].getAttribute('aria-selected')).toBe('true')
-  fireEvent.click(within(dialog).getByRole('button', { name: 'cron.add' }))
+  const subpage = await screen.findByRole('region', { name: 'Scheduled tasks' })
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(screen.queryByRole('tab', { name: 'capabilities.tab.cron' })).toBe(within(subpage).getByRole('tab', { name: 'capabilities.tab.cron' }))
+  expect(within(subpage).getAllByRole('tab')[0].getAttribute('aria-selected')).toBe('true')
+  fireEvent.click(within(subpage).getByRole('button', { name: 'cron.add' }))
   expect(onNav).toHaveBeenCalledWith('capabilities/plugins/roam.cron/new')
   expect(vi.mocked(api).mock.calls.some(([, route]) => route === '/plugins/roam.cron/run')).toBe(false)
 })

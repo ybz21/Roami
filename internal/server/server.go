@@ -381,6 +381,7 @@ func New(cfg Config) *gin.Engine {
 		g.PUT("/plugins/:id/config", h.PluginConfigSet)
 		g.GET("/plugins/:id/audit", h.PluginAudit)
 		g.POST("/plugins/:id/run", h.PluginRun)
+		g.GET("/plugins/:id/ui/*filepath", h.PluginUI)
 
 		g.GET("/env", h.Env)
 		g.PUT("/env", h.EnvSet)

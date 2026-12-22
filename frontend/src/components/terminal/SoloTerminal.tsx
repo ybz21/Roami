@@ -229,7 +229,10 @@ export default function SoloTerminal({ name }: { name: string }) {
   })
   const onStatusAction = (a: StatusAction) => {
     if (a.kind === 'route') location.hash = a.id
-    else if (a.kind === 'pluginView') location.hash = '#/capabilities/plugins/' + encodeURIComponent(a.id)
+    else if (a.kind === 'pluginView') {
+      const qs = location.hash.includes('?') ? location.hash.slice(location.hash.indexOf('?')) : ''
+      location.hash = '#/capabilities/plugins/' + encodeURIComponent(a.id) + qs
+    }
   }
 
   const tabLead = hasSider ? (
