@@ -226,23 +226,3 @@ func artifactSummary(path string) (int64, string) {
 	out, _ := io.ReadAll(io.NewSectionReader(file, offset, artifactLimit))
 	return info.Size(), strings.TrimSpace(strings.ToValidUTF8(string(out), "�"))
 }
-
-func notificationBody(run Run, tail string) string {
-	var parts []string
-	if run.Error != "" {
-		parts = append(parts, run.Error)
-	}
-	if run.Artifact != "" {
-		artifact := run.Artifact
-		if run.ArtifactSize >= 0 {
-			artifact = fmt.Sprintf("%s (%d B)", artifact, run.ArtifactSize)
-		}
-		parts = append(parts, artifact)
-	}
-	if tail != "" {
-		parts = append(parts, tail)
-	} else if run.Output != "" {
-		parts = append(parts, run.Output[max(0, len(run.Output)-artifactLimit):])
-	}
-	return strings.ToValidUTF8(strings.Join(parts, "\n"), "�")
-}

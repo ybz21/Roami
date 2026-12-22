@@ -7,6 +7,22 @@ from roami_agent.storage.database import rows
 from roami_agent.storage.transcript_repository import owned
 
 SYSTEM_NOTICE_EVENT = "notification.system"
+ASYNC_NOTICE_SOURCES = (
+    "task",
+    "task_result",
+    "reminder",
+    "brief",
+    "suggestion",
+    "decision",
+    "approval",
+)
+_ASYNC_SOURCE_SQL = ",".join(f"'{source}'" for source in ASYNC_NOTICE_SOURCES)
+ASYNC_MESSAGE_NOTICE = (
+    "(json_extract(e.payload_json,'$.proactive')=1 "
+    "OR json_extract(native_content(m.content_json),'$.proactive')=1 "
+    f"OR json_extract(e.payload_json,'$.source') IN ({_ASYNC_SOURCE_SQL}) "
+    f"OR json_extract(native_content(m.content_json),'$.source') IN ({_ASYNC_SOURCE_SQL}))"
+)
 NOTICE_BRANCH = "COALESCE(m.branch_id,c.active_branch_id)"
 NOTICE_READ_CURSOR = (
     f"CASE WHEN e.kind='{SYSTEM_NOTICE_EVENT}' THEN COALESCE(r.system_event_cursor,0) "
@@ -25,7 +41,8 @@ NOTICE_EVENT_FROM = (
     "LEFT JOIN messages m ON m.id=e.message_id LEFT JOIN conversation_reads r "
     "ON r.conversation_id=c.id AND r.owner_id=c.owner_id WHERE c.owner_id=? "
     f"AND c.deleted_ms IS NULL AND (e.kind='{SYSTEM_NOTICE_EVENT}' OR "
-    "(e.kind='message.completed' AND m.id IS NOT NULL AND m.deleted_ms IS NULL AND NOT EXISTS "
+    "(e.kind='message.completed' AND m.id IS NOT NULL AND m.deleted_ms IS NULL AND "
+    f"{ASYNC_MESSAGE_NOTICE} AND NOT EXISTS "
     "(SELECT 1 FROM task_attempts a JOIN branches b ON b.id=a.native_branch_id WHERE b.conversation_id=c.id))) "
 )
 NOTICE_FROM = (
