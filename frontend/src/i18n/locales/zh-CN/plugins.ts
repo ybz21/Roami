@@ -164,6 +164,19 @@ export default {
   'plugins.monitor.hostDraining': 'draining',
   'plugins.monitor.hostOrphan': '0-pane 孤儿',
   'plugins.monitor.panesCount': '{n} pane',
+  'plugins.monitor.psiBadge': 'PSI {val}%',
+  'plugins.monitor.ramWithUnit': '{val} 内存',
+  'plugins.monitor.colCpu': 'CPU%',
+  'plugins.monitor.colSwap': 'Swap',
+  'plugins.monitor.niceBadge': '优先级 +{n}',
+  'plugins.monitor.pidSub': 'PID {pid}',
+  'plugins.monitor.dockerSub': 'Docker · {status}',
+  'plugins.monitor.coreTip': '核心 #{i}: {p}%',
+  'plugins.monitor.idleMin': '空闲 {m}m',
+  'plugins.monitor.idleHour': '空闲 {h}h',
+  'plugins.monitor.limitRatio': '占限额 {pct}%',
+  'plugins.monitor.batchReclaimFailed': '候选后台会话冷页压缩均失败',
+  'plugins.monitor.cleanOrphansFailed': '清理测试孤儿失败：{err}',
 
   // ── 定时任务插件面板(roam.cron)──
 

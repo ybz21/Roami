@@ -3,6 +3,7 @@ package hostmonitor
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -12,11 +13,11 @@ func TestTieredHistoryDownsamplingAndDiskBudget(t *testing.T) {
 	base := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
 
 	// Simulate 48 hours of 1-minute coarse points plus 15 minutes of 3-second fine points.
-	st := historyStore{Version: historyStoreVersion}
+	coarseSt := coarseHistoryStore{Version: historyStoreVersion, LastPruneDay: "2026-12-22"}
 	start48h := base.Add(-48 * time.Hour)
 	for i := 0; i < 2880; i++ {
 		ts := start48h.Add(time.Duration(i) * time.Minute)
-		st.Coarse = append(st.Coarse, toCompact(HistoryDot{
+		coarseSt.Coarse = append(coarseSt.Coarse, toCompact(HistoryDot{
 			T:    ts.Unix(),
 			CPU:  float64(i%80) + 10.3,
 			Mem:  55.4,
@@ -26,10 +27,11 @@ func TestTieredHistoryDownsamplingAndDiskBudget(t *testing.T) {
 			Tx:   118000,
 		}))
 	}
+	fineSt := fineHistoryStore{Version: historyStoreVersion, LastPruneDay: "2026-12-22", LastCoarseFlush: base.Unix()}
 	start15m := base.Add(-15 * time.Minute)
 	for i := 0; i < 300; i++ {
 		ts := start15m.Add(time.Duration(i) * 3 * time.Second)
-		st.Fine = append(st.Fine, toCompact(HistoryDot{
+		fineSt.Fine = append(fineSt.Fine, toCompact(HistoryDot{
 			T:    ts.Unix(),
 			CPU:  24.8,
 			Mem:  52.1,
@@ -39,79 +41,139 @@ func TestTieredHistoryDownsamplingAndDiskBudget(t *testing.T) {
 			Tx:   240000,
 		}))
 	}
-	diskBytes := saveHistoryStore(dir, &st)
-	if diskBytes == 0 {
-		t.Fatal("expected non-zero history file")
+
+	fineBytes, err := saveFineStore(dir, &fineSt)
+	if err != nil {
+		t.Fatalf("saveFineStore: %v", err)
 	}
-	if diskBytes >= historyMaxDiskBytes {
-		t.Fatalf("history file too large: %d bytes (limit %d)", diskBytes, historyMaxDiskBytes)
+	coarseBytes, err := saveCoarseStore(dir, &coarseSt, fineBytes)
+	if err != nil {
+		t.Fatalf("saveCoarseStore: %v", err)
+	}
+	totalBytes := fineBytes + coarseBytes
+	if totalBytes == 0 || totalBytes >= historyMaxDiskBytes {
+		t.Fatalf("combined history size %d bytes out of budget (limit %d)", totalBytes, historyMaxDiskBytes)
 	}
 
-	// Verify range queries.
-	h15 := queryHistory(dir, "15m", base)
-	if h15.Range != "15m" || len(h15.Points) != 300 {
-		t.Fatalf("15m query got range=%q len=%d, want 300", h15.Range, len(h15.Points))
+	// Verify all supported ranges + invalid range fallback.
+	if h := queryHistory(dir, "15m", base); h.Range != "15m" || len(h.Points) != 300 {
+		t.Fatalf("15m query got range=%q len=%d", h.Range, len(h.Points))
 	}
-	h1h := queryHistory(dir, "1h", base)
-	if h1h.Range != "1h" || len(h1h.Points) < 55 || len(h1h.Points) > 65 {
-		t.Fatalf("1h query got len=%d, want ~60", len(h1h.Points))
+	if h := queryHistory(dir, "1h", base); h.Range != "1h" || len(h.Points) < 55 || len(h.Points) > 65 {
+		t.Fatalf("1h query got len=%d", len(h.Points))
 	}
-	h48h := queryHistory(dir, "48h", base)
-	if h48h.Range != "48h" || len(h48h.Points) < 2800 || len(h48h.Points) > 2882 {
-		t.Fatalf("48h query got len=%d, want ~2880", len(h48h.Points))
+	if h := queryHistory(dir, "6h", base); h.Range != "6h" || len(h.Points) < 355 || len(h.Points) > 365 {
+		t.Fatalf("6h query got len=%d", len(h.Points))
+	}
+	if h := queryHistory(dir, "24h", base); h.Range != "24h" || len(h.Points) < 1435 || len(h.Points) > 1445 {
+		t.Fatalf("24h query got len=%d", len(h.Points))
+	}
+	if h := queryHistory(dir, "48h", base); h.Range != "48h" || len(h.Points) < 2800 || len(h.Points) > 2882 {
+		t.Fatalf("48h query got len=%d", len(h.Points))
+	}
+	if h := queryHistory(dir, "invalid-range", base); h.Range != "15m" || len(h.Points) != 300 {
+		t.Fatalf("invalid range should fallback to 15m, got range=%q len=%d", h.Range, len(h.Points))
 	}
 }
 
-func TestTieredHistoryMinuteAggregationAndDailyCleanup(t *testing.T) {
+func TestTieredHistoryMidnightCleanupAndSameDaySkip(t *testing.T) {
 	dir := t.TempDir()
-	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	day1 := time.Date(2026, 12, 21, 23, 59, 0, 0, time.UTC)
+	day2 := time.Date(2026, 12, 22, 0, 1, 0, 0, time.UTC)
 
-	// Create a stale rotated history file older than 48h and a recent one.
-	staleFile := filepath.Join(dir, "history-2026-12-18.json")
-	freshFile := filepath.Join(dir, "history-2026-12-22.json")
-	if err := os.WriteFile(staleFile, []byte("[]"), 0o644); err != nil {
-		t.Fatal(err)
+	// Create stale temp file (>5m old), stale corrupt file (>48h old), and fresh file.
+	staleTmp := filepath.Join(dir, "history-fine.json.tmp")
+	staleCorrupt := filepath.Join(dir, "history-fine.json.corrupt-100")
+	freshCorrupt := filepath.Join(dir, "history-fine.json.corrupt-fresh")
+	for _, p := range []string{staleTmp, staleCorrupt, freshCorrupt} {
+		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := os.WriteFile(freshFile, []byte("[]"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	oldMod := now.Add(-72 * time.Hour)
-	_ = os.Chtimes(staleFile, oldMod, oldMod)
-	_ = os.Chtimes(freshFile, now.Add(-1*time.Hour), now.Add(-1*time.Hour))
+	_ = os.Chtimes(staleTmp, day2.Add(-10*time.Minute), day2.Add(-10*time.Minute))
+	_ = os.Chtimes(staleCorrupt, day2.Add(-50*time.Hour), day2.Add(-50*time.Hour))
+	_ = os.Chtimes(freshCorrupt, day2.Add(-1*time.Hour), day2.Add(-1*time.Hour))
 
-	// Seed an expired point (>48h ago) in the store.
-	seed := historyStore{
+	// Seed day1 with an expired point (>48h before day2) and an in-window point.
+	coarseSeed := coarseHistoryStore{
 		Version:      historyStoreVersion,
 		LastPruneDay: "2026-12-21",
 		Coarse: []compactDot{
-			toCompact(HistoryDot{T: now.Add(-50 * time.Hour).Unix(), CPU: 99, Mem: 99}),
-			toCompact(HistoryDot{T: now.Add(-2 * time.Hour).Unix(), CPU: 30, Mem: 40}),
+			toCompact(HistoryDot{T: day2.Add(-48*time.Hour - time.Minute).Unix(), CPU: 99, Mem: 99}),
+			toCompact(HistoryDot{T: day2.Add(-47 * time.Hour).Unix(), CPU: 30, Mem: 40}),
 		},
 	}
-	saveHistoryStore(dir, &seed)
+	_, _ = saveCoarseStore(dir, &coarseSeed, 0)
+	fineSeed := fineHistoryStore{
+		Version:         historyStoreVersion,
+		LastPruneDay:    "2026-12-21",
+		LastCoarseFlush: day1.Unix(),
+	}
+	_, _ = saveFineStore(dir, &fineSeed)
 
-	// Append two points in the same minute to verify 1m averaging.
-	appendTieredHistory(dir, HistoryDot{T: now.Unix(), CPU: 20, Mem: 50, Swap: 40, GPU: 10}, now, "15m")
-	appendTieredHistory(dir, HistoryDot{T: now.Add(3 * time.Second).Unix(), CPU: 40, Mem: 60, Swap: 50, GPU: 25}, now.Add(3*time.Second), "15m")
+	// Crossing midnight on read-only queryHistory triggers daily cleanup and updates LastPruneDay.
+	res := queryHistory(dir, "48h", day2)
+	if res.LastPruneDay != "2026-12-22" {
+		t.Fatalf("LastPruneDay = %q, want 2026-12-22", res.LastPruneDay)
+	}
+	if len(res.Points) != 1 {
+		t.Fatalf("expected expired >48h point pruned leaving 1 point, got %d", len(res.Points))
+	}
+	if _, err := os.Stat(staleTmp); !os.IsNotExist(err) {
+		t.Fatalf("expected stale tmp file deleted")
+	}
+	if _, err := os.Stat(staleCorrupt); !os.IsNotExist(err) {
+		t.Fatalf("expected stale >48h corrupt file deleted")
+	}
+	if _, err := os.Stat(freshCorrupt); err != nil {
+		t.Fatalf("expected fresh corrupt file preserved")
+	}
 
-	// Stale file >48h must be removed by daily cleanup; fresh file kept.
-	if _, err := os.Stat(staleFile); !os.IsNotExist(err) {
-		t.Fatalf("expected stale file %s to be deleted", staleFile)
+	// Same-day subsequent call should NOT re-run cleanup on a newly placed old tmp file.
+	sameDayTmp := filepath.Join(dir, "history-sameday.tmp")
+	_ = os.WriteFile(sameDayTmp, []byte("x"), 0o644)
+	_ = os.Chtimes(sameDayTmp, day2.Add(-10*time.Minute), day2.Add(-10*time.Minute))
+	_ = queryHistory(dir, "15m", day2.Add(5*time.Minute))
+	if _, err := os.Stat(sameDayTmp); err != nil {
+		t.Fatalf("same-day query should not re-run daily cleanup")
 	}
-	if _, err := os.Stat(freshFile); err != nil {
-		t.Fatalf("expected fresh file %s to remain", freshFile)
+}
+
+func TestTieredHistoryCorruptQuarantineAndFineGapAndWriteError(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+
+	// Corrupt fine file should be quarantined (never silently overwritten) and recovered cleanly.
+	corruptPath := filepath.Join(dir, historyFineFile)
+	if err := os.WriteFile(corruptPath, []byte("{corrupt json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pts := appendTieredHistory(dir, HistoryDot{T: now.Unix(), CPU: 25, Mem: 45}, now, "15m")
+	if len(pts) != 1 || pts[0].CPU != 25 {
+		t.Fatalf("unexpected points after corrupt recovery: %+v", pts)
+	}
+	entries, _ := os.ReadDir(dir)
+	foundQuarantine := false
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), historyFineFile+".corrupt-") {
+			foundQuarantine = true
+		}
+	}
+	if !foundQuarantine {
+		t.Fatalf("expected corrupted file to be quarantined, dir entries=%v", entries)
 	}
 
-	st := loadHistoryStore(dir)
-	if st.LastPruneDay != "2026-12-22" {
-		t.Fatalf("LastPruneDay = %q, want 2026-12-22", st.LastPruneDay)
+	// Fine gap > 10m resets fine tier without losing coarse history.
+	later := now.Add(12 * time.Minute)
+	pts2 := appendTieredHistory(dir, HistoryDot{T: later.Unix(), CPU: 35, Mem: 50}, later, "15m")
+	if len(pts2) != 1 || pts2[0].CPU != 35 {
+		t.Fatalf("expected fine tier reset after >10m gap, got %+v", pts2)
 	}
-	if len(st.Coarse) != 2 {
-		t.Fatalf("expected expired >48h point pruned and 2 coarse buckets remaining, got %d", len(st.Coarse))
-	}
-	last := st.Coarse[len(st.Coarse)-1].toDot()
-	if last.CPU != 30 || last.Mem != 55 || last.Swap != 45 || last.GPU != 25 {
-		t.Fatalf("1m rollup mismatch: got %+v, want CPU=30 Mem=55 Swap=45 GPU=25", last)
+
+	// Write failure to non-existent directory returns an observable error.
+	badDir := filepath.Join(dir, "does-not-exist", "nested")
+	if _, err := saveFineStore(badDir, &fineHistoryStore{Version: historyStoreVersion}); err == nil {
+		t.Fatalf("expected error writing to non-existent directory")
 	}
 }
 
@@ -119,7 +181,7 @@ func TestTieredHistoryMigratesLegacyArray(t *testing.T) {
 	dir := t.TempDir()
 	now := time.Now()
 	legacy := `[{"t":` + itoa64(now.Add(-30*time.Second).Unix()) + `,"cpu":15.5,"mem":42.0,"gpu":0,"rx":100,"tx":50}]`
-	if err := os.WriteFile(filepath.Join(dir, historyFileName), []byte(legacy), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, historyLegacyFile), []byte(legacy), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	pts := appendTieredHistory(dir, HistoryDot{T: now.Unix(), CPU: 25, Mem: 45}, now, "15m")
@@ -129,17 +191,15 @@ func TestTieredHistoryMigratesLegacyArray(t *testing.T) {
 }
 
 func itoa64(n int64) string {
-	return time.Unix(n, 0).Format("2006")[:0] + func() string {
-		if n == 0 {
-			return "0"
-		}
-		var buf [20]byte
-		i := len(buf)
-		for n > 0 {
-			i--
-			buf[i] = byte('0' + n%10)
-			n /= 10
-		}
-		return string(buf[i:])
-	}()
+	if n == 0 {
+		return "0"
+	}
+	var buf [20]byte
+	i := len(buf)
+	for n > 0 {
+		i--
+		buf[i] = byte('0' + n%10)
+		n /= 10
+	}
+	return string(buf[i:])
 }

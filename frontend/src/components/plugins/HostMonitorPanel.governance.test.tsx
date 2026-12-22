@@ -55,18 +55,32 @@ const sampleBreakdown: BreakdownSnapshot = {
     { category: 'chrome', count: 8, cpuPercent: 5.0, rssBytes: 2 * GB, swapBytes: 200 * MB, totalBytes: 2.2 * GB },
     { category: 'docker', count: 2, cpuPercent: 1.5, rssBytes: 500 * MB, swapBytes: 100 * MB, totalBytes: 600 * MB },
     { category: 'term', count: 2, cpuPercent: 0.5, rssBytes: 200 * MB, swapBytes: 0, totalBytes: 200 * MB },
-    { category: 'orphan', count: 3, cpuPercent: 0.0, rssBytes: 90 * MB, swapBytes: 10 * MB, totalBytes: 100 * MB },
+    { category: 'orphan', count: 1, cpuPercent: 0.0, rssBytes: 90 * MB, swapBytes: 10 * MB, totalBytes: 100 * MB },
     { category: 'other', count: 20, cpuPercent: 2.0, rssBytes: 1 * GB, swapBytes: 0, totalBytes: 1 * GB },
   ],
   sessions: [
     {
-      scope: 'roami-native-pane-live1.scope',
+      scope: 'roami-native-pane-idle1.scope',
+      sessionHint: 'sess-alpha',
       agent: 'claude',
       pids: [5001],
       mainPid: 5001,
       cpuPercent: 1.5,
       rssBytes: 550 * MB,
       swapBytes: 120 * MB,
+      memLimitBytes: 1100 * MB,
+      limitPercent: 50,
+      frozen: false,
+    },
+    {
+      scope: 'roami-native-pane-active2.scope',
+      sessionHint: 'sess-active',
+      agent: 'codex',
+      pids: [5002],
+      mainPid: 5002,
+      cpuPercent: 4.0,
+      rssBytes: 600 * MB,
+      swapBytes: 0,
       frozen: false,
     },
   ],
@@ -74,6 +88,7 @@ const sampleBreakdown: BreakdownSnapshot = {
     {
       pid: 6001,
       ppid: 6000,
+      startTime: 888777,
       name: 'chrome',
       cmdline: '/usr/bin/chrome --type=renderer',
       category: 'chrome',
@@ -85,6 +100,7 @@ const sampleBreakdown: BreakdownSnapshot = {
     {
       pid: 7001,
       ppid: 1,
+      startTime: 111222,
       name: 'roami',
       cmdline: '/usr/local/bin/roami server',
       category: 'other',
@@ -110,11 +126,17 @@ const sampleBreakdown: BreakdownSnapshot = {
     { pid: 3001, label: 'host-primary', rssBytes: 20 * MB, swapBytes: 0, panes: 2, draining: false, orphan: false },
   ],
   orphans: {
-    count: 3,
+    count: 1,
     totalBytes: 100 * MB,
     items: [{ pid: 9001, name: 'roami-term', cmdline: '/tmp/TestNative/roami-term', rssBytes: 90 * MB, swapBytes: 10 * MB, reason: 'test-tmp-orphan' }],
   },
 }
+
+// Realistic GET /sessions roster: NO pid or scope fields (matches internal/api/sessions/native_sessions.go).
+const realRoster = [
+  { name: 'sess-alpha', id: 'sess-alpha', label: 'Alpha Agent', agent: 'claude', attached: 0, last_activity: String(Math.floor(Date.now() / 1000) - 1800), state: 'live' },
+  { name: 'sess-active', id: 'sess-active', label: 'Active Codex', agent: 'codex', attached: 1, last_activity: String(Math.floor(Date.now() / 1000) - 5), state: 'live' },
+]
 
 afterEach(() => {
   cleanup()
@@ -122,19 +144,15 @@ afterEach(() => {
 })
 
 describe('HostMonitorPanel governance console', () => {
-  it('renders zram vs disk swap split, PSI, attribution bar, and session actions', async () => {
+  it('maps real /sessions roster via sessionHint (without pid/scope), filters batch reclaim to idle sessions, and runs history range queries', async () => {
     apiMock.mockImplementation(async (method: string, path: string, body?: any) => {
-      if (path === '/sessions') {
-        return [{ name: 'sess-alpha', label: 'Alpha Agent', agent: 'claude', pid: 5001, attached: 0 }]
-      }
+      if (path === '/sessions') return realRoster
       if (body?.command === 'host-monitor.stats') return sampleSnap
       if (body?.command === 'host-monitor.breakdown') return sampleBreakdown
       if (body?.command === 'host-monitor.history') {
         return { range: body.args?.range || '24h', points: sampleSnap.history }
       }
-      if (method === 'POST' && path === '/sessions/sess-alpha/reclaim') {
-        return { reclaimed: 64 * MB }
-      }
+      if (method === 'POST' && path === '/sessions/sess-alpha/reclaim') return { reclaimed: 64 * MB }
       return {}
     })
 
@@ -145,34 +163,114 @@ describe('HostMonitorPanel governance console', () => {
     )
 
     await waitFor(() => expect(screen.getByText('devbox')).toBeTruthy())
-    await waitFor(() => expect(screen.getByText('PSI 1.2%')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('Alpha Agent')).toBeTruthy())
+    expect(screen.getByText('Active Codex')).toBeTruthy()
     expect(screen.getByText('plugins.monitor.zramLabel')).toBeTruthy()
     expect(screen.getByText('plugins.monitor.diskSwapLabel')).toBeTruthy()
-    expect(screen.getByText('Alpha Agent')).toBeTruthy()
 
-    // Switch history range to 24h -> triggers host-monitor.history
+    // Batch compress idle pages MUST ONLY hit detached sess-alpha, NEVER attached sess-active!
+    fireEvent.click(screen.getByRole('button', { name: /plugins\.monitor\.compressIdle/ }))
+    await waitFor(() => expect(apiMock).toHaveBeenCalledWith('POST', '/sessions/sess-alpha/reclaim'))
+    expect(apiMock).not.toHaveBeenCalledWith('POST', '/sessions/sess-active/reclaim')
+
+    // Switch history range to 24h -> triggers host-monitor.history (stats itself stays lightweight without range=24h)
     fireEvent.click(screen.getByRole('button', { name: '24h' }))
     await waitFor(() =>
       expect(apiMock).toHaveBeenCalledWith(
         'POST',
         '/plugins/roam.host-monitor/run',
         { command: 'host-monitor.history', args: { range: '24h' } },
-        { signal: undefined },
+        expect.anything(),
+      ),
+    )
+  })
+
+  it('pauses all polling when active=false (inactive tab)', async () => {
+    apiMock.mockResolvedValue(sampleSnap)
+    render(
+      <AntApp>
+        <HostMonitorPanel pluginId="roam.host-monitor" enabled active={false} t={(k) => k} />
+      </AntApp>,
+    )
+    await new Promise((r) => setTimeout(r, 40))
+    expect(apiMock).not.toHaveBeenCalled()
+  })
+
+  it('hides actions on protected processes, confirms container stop and process terminate with startTime, and lists orphans in modal with error handling', async () => {
+    apiMock.mockImplementation(async (_method: string, path: string, body?: any) => {
+      if (path === '/sessions') return realRoster
+      if (body?.command === 'host-monitor.stats') {
+        // Low available RAM (< diskSwap 5G + 2G) -> disables Clear swap with visible inline reason!
+        return { ...sampleSnap, memory: { ...sampleSnap.memory, available: 4 * GB } }
+      }
+      if (body?.command === 'host-monitor.breakdown') return sampleBreakdown
+      if (body?.command === 'host-monitor.container-stop') return { name: 'omniroute', ok: true }
+      if (body?.command === 'host-monitor.process-action') return { pid: 6001, action: 'terminate', ok: true }
+      if (body?.command === 'host-monitor.clean-orphans') {
+        if (body.args?.apply === '1') throw new Error('permission denied')
+        return { applied: false, matched: 1, totalBytes: 100 * MB, items: sampleBreakdown.orphans.items }
+      }
+      return {}
+    })
+
+    render(
+      <AntApp>
+        <HostMonitorPanel pluginId="roam.host-monitor" enabled t={(k) => k} />
+      </AntApp>,
+    )
+
+    await waitFor(() => expect(screen.getByText('plugins.monitor.swapHeadroomHint')).toBeTruthy())
+    const clearBtn = screen.getByRole('button', { name: 'plugins.monitor.swapClear' }) as HTMLButtonElement
+    expect(clearBtn.disabled).toBe(true)
+
+    // Switch to Processes & Containers tab
+    fireEvent.click(screen.getByRole('tab', { name: 'plugins.monitor.tabProcs' }))
+    await waitFor(() => expect(screen.getByText('roami')).toBeTruthy())
+    expect(screen.getByText('plugins.monitor.protectedLock')).toBeTruthy()
+
+    // Stop container -> opens confirmation modal -> calls container-stop
+    fireEvent.click(screen.getByRole('button', { name: /plugins\.monitor\.stopContainer/ }))
+    await waitFor(() => expect(screen.getAllByText('plugins.monitor.confirmStopContainerTitle').length).toBeGreaterThan(0))
+    const stopConfirmBtns = screen.getAllByRole('button', { name: /plugins\.monitor\.stopContainer/ })
+    fireEvent.click(stopConfirmBtns[stopConfirmBtns.length - 1])
+    await waitFor(() =>
+      expect(apiMock).toHaveBeenCalledWith(
+        'POST',
+        '/plugins/roam.host-monitor/run',
+        { command: 'host-monitor.container-stop', args: { name: 'omniroute' } },
+        expect.anything(),
       ),
     )
 
-    // Reclaim cold pages on mapped session -> calls existing /sessions/:name/reclaim API
-    fireEvent.click(screen.getByRole('button', { name: 'plugins.monitor.reclaim' }))
-    await waitFor(() => expect(apiMock).toHaveBeenCalledWith('POST', '/sessions/sess-alpha/reclaim'))
+    // Terminate chrome process -> passes startTime to process-action
+    fireEvent.click(screen.getByRole('button', { name: 'plugins.monitor.terminate' }))
+    await waitFor(() => expect(screen.getAllByText('plugins.monitor.confirmTerminateTitle').length).toBeGreaterThan(0))
+    const termConfirmBtns = screen.getAllByRole('button', { name: 'plugins.monitor.terminate' })
+    fireEvent.click(termConfirmBtns[termConfirmBtns.length - 1])
+    await waitFor(() =>
+      expect(apiMock).toHaveBeenCalledWith(
+        'POST',
+        '/plugins/roam.host-monitor/run',
+        { command: 'host-monitor.process-action', args: { pid: '6001', action: 'terminate', startTime: '888777' } },
+        expect.anything(),
+      ),
+    )
 
-    // Clicking Chrome category chip switches to Processes & Containers tab and filters to chrome
-    fireEvent.click(screen.getAllByRole('button', { name: /plugins\.monitor\.cat\.chrome/ })[1])
-    await waitFor(() => expect(screen.getByText('chrome')).toBeTruthy())
-    expect(screen.queryByText('omniroute')).toBeNull()
-
-    // Switch to Auto Patrol & Hosts tab
+    // Switch to Auto Patrol & Hosts tab -> Clean orphans shows preview item list & handles apply error cleanly
     fireEvent.click(screen.getByRole('tab', { name: 'plugins.monitor.tabPatrol' }))
     await waitFor(() => expect(screen.getByText('host-primary')).toBeTruthy())
-    expect(screen.getByRole('button', { name: 'plugins.monitor.cleanOrphans' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /plugins\.monitor\.cleanOrphans/ }))
+    await waitFor(() => expect(screen.getAllByText('plugins.monitor.confirmCleanOrphansTitle').length).toBeGreaterThan(0))
+    expect(screen.getByText(/roami-term/)).toBeTruthy()
+    const cleanConfirmBtns = screen.getAllByRole('button', { name: /plugins\.monitor\.cleanOrphans/ })
+    fireEvent.click(cleanConfirmBtns[cleanConfirmBtns.length - 1])
+    await waitFor(() =>
+      expect(apiMock).toHaveBeenCalledWith(
+        'POST',
+        '/plugins/roam.host-monitor/run',
+        { command: 'host-monitor.clean-orphans', args: { apply: '1' } },
+        expect.anything(),
+      ),
+    )
   })
 })

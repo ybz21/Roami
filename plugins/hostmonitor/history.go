@@ -2,6 +2,7 @@ package hostmonitor
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -14,9 +15,12 @@ const (
 	historyFineMax      = 300 // 15m @ 3s granularity
 	historyCoarseWindow = 48 * time.Hour
 	historyCoarseMax    = 2880       // 48h @ 1m granularity
-	historyMaxDiskBytes = 250 * 1024 // hard cap < 250 KB on disk
+	historyMaxDiskBytes = 250 * 1024 // combined hard cap < 250 KB on disk
 	historyStoreVersion = 2
-	historyFileName     = "history.json"
+	historyFineFile     = "history-fine.json"
+	historyCoarseFile   = "history-coarse.json"
+	historyLegacyFile   = "history.json"
+	coarseFlushInterval = 60 // seconds between coarse disk writes
 )
 
 // compactDot encodes one HistoryDot as a compact JSON number tuple
@@ -47,10 +51,23 @@ func (c compactDot) toDot() HistoryDot {
 	}
 }
 
-type historyStore struct {
+type fineHistoryStore struct {
+	Version         int          `json:"v"`
+	LastPruneDay    string       `json:"d,omitempty"`
+	LastCoarseFlush int64        `json:"cf,omitempty"`
+	Fine            []compactDot `json:"f,omitempty"`
+}
+
+type coarseHistoryStore struct {
 	Version      int          `json:"v"`
 	LastPruneDay string       `json:"d,omitempty"`
-	BucketCount  int          `json:"n,omitempty"`
+	Coarse       []compactDot `json:"c,omitempty"`
+}
+
+// legacyHistoryStore supports transparent migration from the single-file v2 layout.
+type legacyHistoryStore struct {
+	Version      int          `json:"v"`
+	LastPruneDay string       `json:"d,omitempty"`
 	Fine         []compactDot `json:"f,omitempty"`
 	Coarse       []compactDot `json:"c,omitempty"`
 }
@@ -66,41 +83,118 @@ type HistoryResponse struct {
 	DiskBytes      int64        `json:"diskBytes"`
 }
 
-func loadHistoryStore(dir string) historyStore {
+func quarantineCorruptFile(path string, now time.Time) {
+	dest := fmt.Sprintf("%s.corrupt-%d", path, now.Unix())
+	_ = os.Rename(path, dest)
+}
+
+func loadFineStore(dir string, now time.Time) fineHistoryStore {
 	if dir == "" {
-		return historyStore{Version: historyStoreVersion}
+		return fineHistoryStore{Version: historyStoreVersion}
 	}
-	b, err := os.ReadFile(filepath.Join(dir, historyFileName))
-	if err != nil || len(b) == 0 {
-		return historyStore{Version: historyStoreVersion}
+	path := filepath.Join(dir, historyFineFile)
+	b, err := os.ReadFile(path)
+	if err == nil && len(b) > 0 {
+		var st fineHistoryStore
+		if json.Unmarshal(b, &st) == nil && st.Version == historyStoreVersion {
+			return st
+		}
+		quarantineCorruptFile(path, now)
+		return fineHistoryStore{Version: historyStoreVersion}
 	}
-	var st historyStore
-	if err := json.Unmarshal(b, &st); err == nil && st.Version == historyStoreVersion {
-		return st
+	// Transparent migration from legacy history.json if present.
+	legacyPath := filepath.Join(dir, historyLegacyFile)
+	lb, lerr := os.ReadFile(legacyPath)
+	if lerr != nil || len(lb) == 0 {
+		return fineHistoryStore{Version: historyStoreVersion}
 	}
-	// Migrate legacy flat []HistoryDot format transparently.
-	var legacy []HistoryDot
-	if err := json.Unmarshal(b, &legacy); err == nil && len(legacy) > 0 {
-		st = historyStore{Version: historyStoreVersion}
-		for _, d := range legacy {
+	var lv2 legacyHistoryStore
+	if json.Unmarshal(lb, &lv2) == nil && lv2.Version == historyStoreVersion {
+		return fineHistoryStore{
+			Version:      historyStoreVersion,
+			LastPruneDay: lv2.LastPruneDay,
+			Fine:         lv2.Fine,
+		}
+	}
+	var legacyArr []HistoryDot
+	if json.Unmarshal(lb, &legacyArr) == nil && len(legacyArr) > 0 {
+		st := fineHistoryStore{Version: historyStoreVersion}
+		for _, d := range legacyArr {
 			st.Fine = append(st.Fine, toCompact(d))
 		}
 		return st
 	}
-	return historyStore{Version: historyStoreVersion}
+	quarantineCorruptFile(legacyPath, now)
+	return fineHistoryStore{Version: historyStoreVersion}
 }
 
-func saveHistoryStore(dir string, st *historyStore) int64 {
+func loadCoarseStore(dir string, now time.Time) coarseHistoryStore {
 	if dir == "" {
-		return 0
+		return coarseHistoryStore{Version: historyStoreVersion}
+	}
+	path := filepath.Join(dir, historyCoarseFile)
+	b, err := os.ReadFile(path)
+	if err == nil && len(b) > 0 {
+		var st coarseHistoryStore
+		if json.Unmarshal(b, &st) == nil && st.Version == historyStoreVersion {
+			return st
+		}
+		quarantineCorruptFile(path, now)
+		return coarseHistoryStore{Version: historyStoreVersion}
+	}
+	legacyPath := filepath.Join(dir, historyLegacyFile)
+	lb, lerr := os.ReadFile(legacyPath)
+	if lerr == nil && len(lb) > 0 {
+		var lv2 legacyHistoryStore
+		if json.Unmarshal(lb, &lv2) == nil && lv2.Version == historyStoreVersion {
+			return coarseHistoryStore{
+				Version:      historyStoreVersion,
+				LastPruneDay: lv2.LastPruneDay,
+				Coarse:       lv2.Coarse,
+			}
+		}
+	}
+	return coarseHistoryStore{Version: historyStoreVersion}
+}
+
+func writeAtomicFile(path string, data []byte) (int64, error) {
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return 0, err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return 0, err
+	}
+	return int64(len(data)), nil
+}
+
+func saveFineStore(dir string, st *fineHistoryStore) (int64, error) {
+	if dir == "" {
+		return 0, nil
 	}
 	st.Version = historyStoreVersion
 	b, err := json.Marshal(st)
 	if err != nil {
-		return 0
+		return 0, err
 	}
-	// Safety valve: trim oldest coarse points if serialized JSON ever approaches 250 KB.
-	for len(b) >= historyMaxDiskBytes && len(st.Coarse) > 60 {
+	return writeAtomicFile(filepath.Join(dir, historyFineFile), b)
+}
+
+func saveCoarseStore(dir string, st *coarseHistoryStore, fineSize int64) (int64, error) {
+	if dir == "" {
+		return 0, nil
+	}
+	st.Version = historyStoreVersion
+	b, err := json.Marshal(st)
+	if err != nil {
+		return 0, err
+	}
+	budget := int64(historyMaxDiskBytes) - fineSize
+	if budget < 16*1024 {
+		budget = 16 * 1024
+	}
+	for int64(len(b)) >= budget && len(st.Coarse) > 60 {
 		drop := len(st.Coarse) / 10
 		if drop < 1 {
 			drop = 1
@@ -108,26 +202,10 @@ func saveHistoryStore(dir string, st *historyStore) int64 {
 		st.Coarse = st.Coarse[drop:]
 		b, err = json.Marshal(st)
 		if err != nil {
-			return 0
+			return 0, err
 		}
 	}
-	path := filepath.Join(dir, historyFileName)
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o644); err == nil {
-		if os.Rename(tmp, path) != nil {
-			_ = os.WriteFile(path, b, 0o644)
-			_ = os.Remove(tmp)
-		}
-	}
-	return int64(len(b))
-}
-
-func pruneExpiredHistory(st *historyStore, now time.Time) {
-	fineCutoff := float64(now.Add(-historyFineWindow).Unix())
-	coarseCutoff := float64(now.Add(-historyCoarseWindow).Unix())
-
-	st.Fine = trimBefore(st.Fine, fineCutoff, historyFineMax)
-	st.Coarse = trimBefore(st.Coarse, coarseCutoff, historyCoarseMax)
+	return writeAtomicFile(filepath.Join(dir, historyCoarseFile), b)
 }
 
 func trimBefore(pts []compactDot, cutoff float64, maxLen int) []compactDot {
@@ -144,80 +222,174 @@ func trimBefore(pts []compactDot, cutoff float64, maxLen int) []compactDot {
 	return pts
 }
 
-func dailyCleanupHistoryFiles(dir string, now time.Time) {
+// dailyCleanupHistoryFiles removes stale rotated/temp/corrupt history files in StorageDir.
+// Returns the number of removed files and any removal error encountered.
+func dailyCleanupHistoryFiles(dir string, now time.Time) (int, error) {
 	if dir == "" {
-		return
+		return 0, nil
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return
+		return 0, err
 	}
-	cutoff := now.Add(-historyCoarseWindow)
+	cutoff48h := now.Add(-historyCoarseWindow)
+	cutoffTmp := now.Add(-5 * time.Minute)
+	removed := 0
+	var firstErr error
+
 	for _, e := range entries {
 		if e.IsDir() {
 			continue
 		}
 		name := e.Name()
-		if name == historyFileName {
+		if name == historyFineFile || name == historyCoarseFile {
 			continue
 		}
-		if strings.HasPrefix(name, "history-") && (strings.HasSuffix(name, ".json") || strings.HasSuffix(name, ".tmp")) {
-			if info, err := e.Info(); err == nil && info.ModTime().Before(cutoff) {
-				_ = os.Remove(filepath.Join(dir, name))
+		if !strings.HasPrefix(name, "history") {
+			continue
+		}
+		info, ierr := e.Info()
+		if ierr != nil {
+			continue
+		}
+		shouldDelete := false
+		switch {
+		case strings.HasSuffix(name, ".tmp") && info.ModTime().Before(cutoffTmp):
+			shouldDelete = true
+		case strings.Contains(name, ".corrupt") && info.ModTime().Before(cutoff48h):
+			shouldDelete = true
+		case name == historyLegacyFile && info.ModTime().Before(cutoff48h):
+			shouldDelete = true
+		case strings.HasPrefix(name, "history-") && strings.HasSuffix(name, ".json") && info.ModTime().Before(cutoff48h):
+			shouldDelete = true
+		}
+		if shouldDelete {
+			if rerr := os.Remove(filepath.Join(dir, name)); rerr != nil && !os.IsNotExist(rerr) {
+				if firstErr == nil {
+					firstErr = rerr
+				}
+			} else if rerr == nil {
+				removed++
 			}
 		}
 	}
+	return removed, firstErr
 }
 
+// rollupFineIntoCoarse aggregates fine points with timestamp > since into 1-minute coarse buckets.
+func rollupFineIntoCoarse(coarse []compactDot, fine []compactDot, since int64) []compactDot {
+	type acc struct {
+		bucketT int64
+		count   int
+		cpu     float64
+		mem     float64
+		swap    float64
+		gpu     float64
+		rx      float64
+		tx      float64
+	}
+	buckets := map[int64]*acc{}
+	var order []int64
+	for _, f := range fine {
+		ts := int64(f[0])
+		if ts <= since {
+			continue
+		}
+		bt := (ts / 60) * 60
+		a, ok := buckets[bt]
+		if !ok {
+			a = &acc{bucketT: bt}
+			buckets[bt] = a
+			order = append(order, bt)
+		}
+		a.count++
+		a.cpu += f[1]
+		a.mem += f[2]
+		a.swap += f[3]
+		if f[4] > a.gpu {
+			a.gpu = f[4]
+		}
+		a.rx += f[5]
+		a.tx += f[6]
+	}
+	for _, bt := range order {
+		a := buckets[bt]
+		n := float64(a.count)
+		dot := compactDot{
+			float64(bt),
+			round1(a.cpu / n),
+			round1(a.mem / n),
+			round1(a.swap / n),
+			round1(a.gpu),
+			math.Round(a.rx / n),
+			math.Round(a.tx / n),
+		}
+		if len(coarse) > 0 && int64(coarse[len(coarse)-1][0]) == bt {
+			// Blend existing partial minute with newly flushed points.
+			prev := coarse[len(coarse)-1]
+			dot[1] = round1((prev[1] + dot[1]) / 2)
+			dot[2] = round1((prev[2] + dot[2]) / 2)
+			dot[3] = round1((prev[3] + dot[3]) / 2)
+			if prev[4] > dot[4] {
+				dot[4] = prev[4]
+			}
+			dot[5] = math.Round((prev[5] + dot[5]) / 2)
+			dot[6] = math.Round((prev[6] + dot[6]) / 2)
+			coarse[len(coarse)-1] = dot
+		} else if len(coarse) == 0 || int64(coarse[len(coarse)-1][0]) < bt {
+			coarse = append(coarse, dot)
+		}
+	}
+	return coarse
+}
+
+// appendTieredHistory writes only the lightweight fine tier (~14 KB) on 3s stats calls,
+// and flushes 1m rollups + daily 48h pruning to the coarse tier at most once per minute (or on day change).
 func appendTieredHistory(dir string, dot HistoryDot, now time.Time, rangeName string) []HistoryDot {
 	if dir == "" {
 		return []HistoryDot{dot}
 	}
-	st := loadHistoryStore(dir)
+	fineSt := loadFineStore(dir, now)
 
-	// Fine tier (3s, <= 15m): drop stale gap > 10m in fine tier only so sparklines don't bridge reboots.
-	if n := len(st.Fine); n > 0 && dot.T-int64(st.Fine[n-1][0]) > 600 {
-		st.Fine = nil
+	// Drop stale gap > 10m in fine tier only so sparklines don't bridge reboots.
+	if n := len(fineSt.Fine); n > 0 && dot.T-int64(fineSt.Fine[n-1][0]) > 600 {
+		fineSt.Fine = nil
 	}
-	st.Fine = append(st.Fine, toCompact(dot))
-
-	// Coarse tier (1m buckets, <= 48h).
-	bucketT := float64((dot.T / 60) * 60)
-	if n := len(st.Coarse); n > 0 && st.Coarse[n-1][0] == bucketT {
-		cnt := st.BucketCount
-		if cnt < 1 {
-			cnt = 1
-		}
-		cur := st.Coarse[n-1]
-		w := float64(cnt)
-		nextW := float64(cnt + 1)
-		cur[1] = round1((cur[1]*w + dot.CPU) / nextW)
-		cur[2] = round1((cur[2]*w + dot.Mem) / nextW)
-		cur[3] = round1((cur[3]*w + dot.Swap) / nextW)
-		if dot.GPU > cur[4] {
-			cur[4] = round1(dot.GPU)
-		}
-		cur[5] = math.Round((cur[5]*w + dot.Rx) / nextW)
-		cur[6] = math.Round((cur[6]*w + dot.Tx) / nextW)
-		st.Coarse[n-1] = cur
-		st.BucketCount = cnt + 1
-	} else {
-		c := toCompact(dot)
-		c[0] = bucketT
-		st.Coarse = append(st.Coarse, c)
-		st.BucketCount = 1
-	}
-
-	pruneExpiredHistory(&st, now)
+	fineSt.Fine = append(fineSt.Fine, toCompact(dot))
+	fineSt.Fine = trimBefore(fineSt.Fine, float64(now.Add(-historyFineWindow).Unix()), historyFineMax)
 
 	today := now.Format("2006-01-02")
-	if st.LastPruneDay != today {
-		dailyCleanupHistoryFiles(dir, now)
-		st.LastPruneDay = today
+	dayChanged := fineSt.LastPruneDay != today
+	needCoarseFlush := dayChanged || fineSt.LastCoarseFlush == 0 || (dot.T-fineSt.LastCoarseFlush) >= coarseFlushInterval
+
+	var coarseSt coarseHistoryStore
+	coarseLoaded := false
+	if needCoarseFlush {
+		coarseSt = loadCoarseStore(dir, now)
+		coarseLoaded = true
+		coarseSt.Coarse = rollupFineIntoCoarse(coarseSt.Coarse, fineSt.Fine, fineSt.LastCoarseFlush)
+		coarseSt.Coarse = trimBefore(coarseSt.Coarse, float64(now.Add(-historyCoarseWindow).Unix()), historyCoarseMax)
+		fineSt.LastCoarseFlush = dot.T
+		if dayChanged {
+			_, _ = dailyCleanupHistoryFiles(dir, now)
+			fineSt.LastPruneDay = today
+			coarseSt.LastPruneDay = today
+		}
 	}
 
-	saveHistoryStore(dir, &st)
-	return sliceHistoryForRange(&st, rangeName, now)
+	fineBytes, _ := saveFineStore(dir, &fineSt)
+	if needCoarseFlush {
+		_, _ = saveCoarseStore(dir, &coarseSt, fineBytes)
+	}
+
+	normRange, _, useFine := parseHistoryWindow(rangeName)
+	if useFine {
+		return sliceFinePoints(fineSt.Fine, now)
+	}
+	if !coarseLoaded {
+		coarseSt = loadCoarseStore(dir, now)
+	}
+	return sliceCoarsePoints(coarseSt.Coarse, fineSt.Fine, normRange, now)
 }
 
 func parseHistoryWindow(rangeName string) (string, time.Duration, bool) {
@@ -237,21 +409,28 @@ func parseHistoryWindow(rangeName string) (string, time.Duration, bool) {
 	}
 }
 
-func sliceHistoryForRange(st *historyStore, rangeName string, now time.Time) []HistoryDot {
-	_, dur, useFine := parseHistoryWindow(rangeName)
-	cutoff := now.Add(-dur).Unix()
-	src := st.Coarse
-	if useFine {
-		src = st.Fine
-	}
-	out := make([]HistoryDot, 0, len(src))
-	for _, c := range src {
+func sliceFinePoints(fine []compactDot, now time.Time) []HistoryDot {
+	cutoff := now.Add(-historyFineWindow).Unix()
+	out := make([]HistoryDot, 0, len(fine))
+	for _, c := range fine {
 		if int64(c[0]) >= cutoff {
 			out = append(out, c.toDot())
 		}
 	}
-	if !useFine && len(st.Fine) > 0 {
-		lastFine := st.Fine[len(st.Fine)-1].toDot()
+	return out
+}
+
+func sliceCoarsePoints(coarse, fine []compactDot, rangeName string, now time.Time) []HistoryDot {
+	_, dur, _ := parseHistoryWindow(rangeName)
+	cutoff := now.Add(-dur).Unix()
+	out := make([]HistoryDot, 0, len(coarse)+1)
+	for _, c := range coarse {
+		if int64(c[0]) >= cutoff {
+			out = append(out, c.toDot())
+		}
+	}
+	if len(fine) > 0 {
+		lastFine := fine[len(fine)-1].toDot()
 		if len(out) == 0 || lastFine.T > out[len(out)-1].T {
 			out = append(out, lastFine)
 		}
@@ -260,22 +439,46 @@ func sliceHistoryForRange(st *historyStore, rangeName string, now time.Time) []H
 }
 
 func queryHistory(dir, rangeName string, now time.Time) HistoryResponse {
-	normRange, _, _ := parseHistoryWindow(rangeName)
-	st := loadHistoryStore(dir)
-	pruneExpiredHistory(&st, now)
+	normRange, _, useFine := parseHistoryWindow(rangeName)
+	fineSt := loadFineStore(dir, now)
+	coarseSt := loadCoarseStore(dir, now)
+
+	fineSt.Fine = trimBefore(fineSt.Fine, float64(now.Add(-historyFineWindow).Unix()), historyFineMax)
+	coarseSt.Coarse = trimBefore(coarseSt.Coarse, float64(now.Add(-historyCoarseWindow).Unix()), historyCoarseMax)
+
+	// Ensure calendar-day cleanup also runs on read-only queries if no stats write happened yet today.
+	today := now.Format("2006-01-02")
+	if dir != "" && (coarseSt.LastPruneDay != today || fineSt.LastPruneDay != today) {
+		_, _ = dailyCleanupHistoryFiles(dir, now)
+		fineSt.LastPruneDay = today
+		coarseSt.LastPruneDay = today
+		fineBytes, _ := saveFineStore(dir, &fineSt)
+		_, _ = saveCoarseStore(dir, &coarseSt, fineBytes)
+	}
+
 	var diskBytes int64
 	if dir != "" {
-		if info, err := os.Stat(filepath.Join(dir, historyFileName)); err == nil {
-			diskBytes = info.Size()
+		for _, fn := range []string{historyFineFile, historyCoarseFile} {
+			if info, err := os.Stat(filepath.Join(dir, fn)); err == nil {
+				diskBytes += info.Size()
+			}
 		}
 	}
+
+	var pts []HistoryDot
+	if useFine {
+		pts = sliceFinePoints(fineSt.Fine, now)
+	} else {
+		pts = sliceCoarsePoints(coarseSt.Coarse, fineSt.Fine, normRange, now)
+	}
+
 	return HistoryResponse{
 		Range:          normRange,
-		Points:         sliceHistoryForRange(&st, normRange, now),
-		FineCount:      len(st.Fine),
-		CoarseCount:    len(st.Coarse),
+		Points:         pts,
+		FineCount:      len(fineSt.Fine),
+		CoarseCount:    len(coarseSt.Coarse),
 		RetentionHours: 48,
-		LastPruneDay:   st.LastPruneDay,
+		LastPruneDay:   coarseSt.LastPruneDay,
 		DiskBytes:      diskBytes,
 	}
 }

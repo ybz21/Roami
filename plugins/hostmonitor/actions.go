@@ -53,7 +53,15 @@ func processAction(_ *sdk.Ctx, args map[string]string) (any, error) {
 	if action != "renice" && action != "terminate" {
 		return nil, fmt.Errorf("unsupported process action: %q (want renice or terminate)", action)
 	}
-	return executeProcessAction(pid, action)
+	var expectedStartTime uint64
+	if st := strings.TrimSpace(args["startTime"]); st != "" {
+		v, perr := strconv.ParseUint(st, 10, 64)
+		if perr != nil {
+			return nil, fmt.Errorf("invalid startTime: %q", st)
+		}
+		expectedStartTime = v
+	}
+	return executeProcessAction(pid, action, expectedStartTime)
 }
 
 func containerStop(_ *sdk.Ctx, args map[string]string) (any, error) {

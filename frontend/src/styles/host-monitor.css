@@ -67,6 +67,16 @@
 html[data-pointer="coarse"] .hm-seg-btn {
   height: 36px;
   padding: 0 var(--sp-3);
+  position: relative;
+}
+html[data-pointer="coarse"] .hm-seg-btn::after {
+  content: '';
+  position: absolute;
+  left: -4px;
+  right: -4px;
+  top: 50%;
+  height: var(--tap);
+  transform: translateY(-50%);
 }
 
 /* Overview responsive grid: 3 columns on wide desktop, 2 on medium, 1 on compact */
@@ -329,12 +339,25 @@ html[data-size="compact"] .hm-overview-grid.two-col {
   background: var(--bg-base);
   gap: 2px;
 }
+html[data-pointer="coarse"] .hm-stacked-bar {
+  overflow: visible;
+}
 .hm-stacked-seg {
   height: 100%;
   border: 0;
   padding: 0;
   cursor: pointer;
   transition: opacity .15s ease;
+  position: relative;
+}
+html[data-pointer="coarse"] .hm-stacked-seg::after {
+  content: '';
+  position: absolute;
+  left: -2px;
+  right: -2px;
+  top: 50%;
+  height: var(--tap);
+  transform: translateY(-50%);
 }
 :where(html[data-pointer="fine"]) .hm-stacked-seg:hover {
   opacity: 0.85;
@@ -379,6 +402,16 @@ html[data-size="compact"] .hm-overview-grid.two-col {
 html[data-pointer="coarse"] .hm-cat-chip {
   min-height: 36px;
   padding: var(--sp-1) var(--sp-3);
+  position: relative;
+}
+html[data-pointer="coarse"] .hm-cat-chip::after {
+  content: '';
+  position: absolute;
+  left: -4px;
+  right: -4px;
+  top: 50%;
+  height: var(--tap);
+  transform: translateY(-50%);
 }
 
 /* Governance table panel */
@@ -424,6 +457,16 @@ html[data-pointer="coarse"] .hm-cat-chip {
 }
 html[data-pointer="coarse"] .hm-tab-btn {
   height: 38px;
+  position: relative;
+}
+html[data-pointer="coarse"] .hm-tab-btn::after {
+  content: '';
+  position: absolute;
+  left: -4px;
+  right: -4px;
+  top: 50%;
+  height: var(--tap);
+  transform: translateY(-50%);
 }
 .hm-toolbar-controls {
   display: flex;
@@ -447,8 +490,30 @@ html[data-pointer="coarse"] .hm-tab-btn {
   border-color: var(--accent);
 }
 html[data-pointer="coarse"] .hm-search {
-  height: 36px;
+  min-height: var(--tap);
+  height: var(--tap);
   width: 100%;
+}
+
+/* Orphan preview list inside confirmation modal */
+.hm-orphan-list {
+  margin-top: var(--sp-2);
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-xs);
+  background: var(--bg-base);
+  padding: var(--sp-2);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+.hm-orphan-row {
+  font-size: var(--fs-meta);
+  color: var(--text-bright);
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sp-2);
 }
 
 .hm-table-wrap {

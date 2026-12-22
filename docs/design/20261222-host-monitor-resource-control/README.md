@@ -68,7 +68,7 @@
 | :--- | :--- | :--- |
 | **会话（默认）** | 会话名、Agent 类型、状态（活跃 / 空闲时长 / 已冻结 / 软限中）、CPU%、物理 RAM、Swap、限额占比 | **压缩冷页**（`reclaim` 进 zram，不退出 Agent）、**整理上下文**（`/compact`，按支持态显示）、**冻结 / 恢复**（`cgroup.freeze`，瞬时刹住失控 CPU/内存）、**打开会话** |
 | **进程 / 容器** | PID / 容器名、类型标签、状态（标记 `unhealthy` / 孤儿）、CPU%、RSS、Swap、命令行摘要（折叠详情） | Docker 容器：**停止（Stop，二次确认）**；普通/孤儿进程：**降优先级（renice +10）** / **终止（SIGTERM，二次确认）**；核心系统与活跃 `roami`/`roami-term` 进程内置防误杀锁 |
-| **自动治理** | `memory-patrol` 开关状态、近 1 小时自动回收次数与总量、当前被 `memory.high` 节流的会话、`roami-term` 多代 host 状态 | **立即巡检一次**、**一键清理测试孤儿进程**（仅限 `/tmp/Test*` 与 0-pane 滞留 host，展示清单后确认） |
+| **自动治理** | `memory-patrol` 后台巡检说明、在线会话数与 `memory.high` 节流会话数、`roami-term` 多代 host 状态（注：`memory-patrol` 手动立即巡检与历史回收计数接口作为后续宿主 API 增强） | **一键清理测试孤儿进程**（仅限 `/tmp/Test*` 与 0-pane 滞留 host，展示清单后确认） |
 
 ---
 

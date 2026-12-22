@@ -164,6 +164,19 @@ export default {
   'plugins.monitor.hostDraining': 'Draining',
   'plugins.monitor.hostOrphan': '0-pane orphan',
   'plugins.monitor.panesCount': '{n} panes',
+  'plugins.monitor.psiBadge': 'PSI {val}%',
+  'plugins.monitor.ramWithUnit': '{val} RAM',
+  'plugins.monitor.colCpu': 'CPU%',
+  'plugins.monitor.colSwap': 'Swap',
+  'plugins.monitor.niceBadge': 'nice +{n}',
+  'plugins.monitor.pidSub': 'PID {pid}',
+  'plugins.monitor.dockerSub': 'Docker · {status}',
+  'plugins.monitor.coreTip': 'Core #{i}: {p}%',
+  'plugins.monitor.idleMin': 'Idle {m}m',
+  'plugins.monitor.idleHour': 'Idle {h}h',
+  'plugins.monitor.limitRatio': '{pct}% of limit',
+  'plugins.monitor.batchReclaimFailed': 'Cold-page compression failed for eligible sessions',
+  'plugins.monitor.cleanOrphansFailed': 'Failed to clean orphans: {err}',
 
   // ── Scheduled tasks plugin panel (roam.cron) ──
 

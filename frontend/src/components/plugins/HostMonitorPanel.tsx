@@ -122,6 +122,7 @@ export type BreakdownSnapshot = {
     swapBytes: number
     memHighBytes?: number
     memLimitBytes?: number
+    limitPercent?: number
     throttled?: boolean
     frozen?: boolean
     cmdline?: string
@@ -129,6 +130,7 @@ export type BreakdownSnapshot = {
   processes: {
     pid: number
     ppid: number
+    startTime?: number
     name: string
     cmdline?: string
     category: string
@@ -182,6 +184,9 @@ type RosterSession = {
   label?: string
   agent?: string
   attached?: number
+  last_activity?: string
+  state?: string
+  mem?: { cur?: number; limit?: number; paused?: boolean }
   pid?: number
   scope?: string
 }
@@ -356,6 +361,7 @@ function SwapBar({
 }) {
   const pct = total > 0 ? Math.round((used / total) * 100) : 0
   const running = job?.state === 'running'
+  const hintId = 'hm-swap-disabled-reason'
   return (
     <div className="hm-mem-subrow">
       <div className="hm-mem-subhead">
@@ -370,15 +376,24 @@ function SwapBar({
         ) : (
           onClear &&
           used > 0 && (
-            <Tooltip title={clearDisabled ? clearDisabledReason : undefined}>
-              <button type="button" className="tt-act" disabled={clearDisabled} onClick={onClear}>
-                {t('plugins.monitor.swapClear')}
-              </button>
-            </Tooltip>
+            <button
+              type="button"
+              className="tt-act"
+              disabled={clearDisabled}
+              aria-describedby={clearDisabled && clearDisabledReason ? hintId : undefined}
+              onClick={onClear}
+            >
+              {t('plugins.monitor.swapClear')}
+            </button>
           )
         )}
       </div>
       <Progress percent={pct} showInfo={false} size="small" strokeColor={usageColor(pct)} />
+      {clearDisabled && clearDisabledReason && (
+        <div id={hintId} className="hm-card-sub">
+          {clearDisabledReason}
+        </div>
+      )}
       {pct >= 90 && <div className="hm-swap-critical">{t('plugins.monitor.swapCritical')}</div>}
     </div>
   )
@@ -387,12 +402,14 @@ function SwapBar({
 export default function HostMonitorPanel({
   pluginId,
   enabled,
+  active = true,
   t,
   fetchSnapshot,
   onOpenSession,
 }: {
   pluginId: string
   enabled: boolean
+  active?: boolean
   t: (k: string, vars?: Record<string, string | number>) => string
   fetchSnapshot?: () => Promise<Snapshot>
   onOpenSession?: (sessionName: string) => void
@@ -427,15 +444,37 @@ export default function HostMonitorPanel({
   const loadStats = useCallback(
     async (signal?: AbortSignal) => {
       try {
+        // Keep 3s stats lightweight: always fetch default 15m fine window here;
+        // longer windows (1h-48h) are fetched via low-frequency host-monitor.history.
         const data = fetchSnapshot
           ? await fetchSnapshot()
-          : ((await runPlugin('host-monitor.stats', { range: rangeRef.current }, signal)) as Snapshot)
+          : ((await runPlugin('host-monitor.stats', {}, signal)) as Snapshot)
         setSnap(data)
-        setHistoryOverride(null)
+        if (rangeRef.current === '15m') {
+          setHistoryOverride(null)
+        }
         setError('')
       } catch (e: any) {
         if (signal?.aborted) return
         setError(e?.message || String(e))
+      }
+    },
+    [fetchSnapshot, runPlugin],
+  )
+
+  const loadHistoryRange = useCallback(
+    async (targetRange: RangeKey, signal?: AbortSignal) => {
+      if (fetchSnapshot || targetRange === '15m') {
+        setHistoryOverride(null)
+        return
+      }
+      try {
+        const res = await runPlugin('host-monitor.history', { range: targetRange }, signal)
+        if (!signal?.aborted && Array.isArray(res?.points)) {
+          setHistoryOverride(res.points)
+        }
+      } catch {
+        // Non-fatal: keep previous series until next low-frequency refresh.
       }
     },
     [fetchSnapshot, runPlugin],
@@ -460,31 +499,32 @@ export default function HostMonitorPanel({
     [fetchSnapshot, runPlugin],
   )
 
-  // Fast stats poll (3s/5s/10s), automatically paused when tab is hidden.
+  // Fast stats poll (3s/5s/10s), automatically paused when tab is hidden or inactive.
   usePageEffect(() => {
-    if (!enabled) return
+    if (!enabled || !active) return
     const p = pollWhileVisible((signal) => loadStats(signal), intervalSec * 1000)
     return () => p.stop()
-  }, [enabled, intervalSec, loadStats])
+  }, [enabled, active, intervalSec, loadStats])
 
-  // Throttled 10s breakdown poll (local plugin mode only), paused when hidden.
+  // Low-frequency 60s history poll when viewing 1h-48h windows (keeps 3s stats lightweight).
   usePageEffect(() => {
-    if (!enabled || fetchSnapshot) return
+    if (!enabled || !active || fetchSnapshot || range === '15m') return
+    const p = pollWhileVisible((signal) => loadHistoryRange(range, signal), 60_000)
+    return () => p.stop()
+  }, [enabled, active, fetchSnapshot, range, loadHistoryRange])
+
+  // Throttled 10s breakdown poll (local plugin mode only), paused when hidden or inactive.
+  usePageEffect(() => {
+    if (!enabled || !active || fetchSnapshot) return
     const p = pollWhileVisible((signal) => loadBreakdown(signal), 10_000)
     return () => p.stop()
-  }, [enabled, fetchSnapshot, loadBreakdown])
+  }, [enabled, active, fetchSnapshot, loadBreakdown])
 
-  // Switch history range immediately via host-monitor.history.
-  const handleRangeChange = async (next: RangeKey) => {
+  // Switch history range immediately.
+  const handleRangeChange = (next: RangeKey) => {
     setRange(next)
-    if (fetchSnapshot) return
-    try {
-      const res = await runPlugin('host-monitor.history', { range: next })
-      if (Array.isArray(res?.points)) {
-        setHistoryOverride(res.points)
-      }
-    } catch {
-      // Next stats poll will also sync the range.
+    if (next === '15m') {
+      setHistoryOverride(null)
     }
   }
 
@@ -551,17 +591,24 @@ export default function HostMonitorPanel({
     })
   }
 
-  // Merge breakdown sessions with /sessions roster metadata so we have real session names & IDs.
+  // Merge breakdown sessions with real /sessions roster metadata.
+  // Primary match key is SessionHint (from /proc/<pid>/environ ROAMI_SESSION),
+  // falling back to scope/pid if provided.
   const mergedSessions = useMemo(() => {
     const raw = breakdown?.sessions || []
+    const byName = new Map<string, RosterSession>()
     const byPid = new Map<number, RosterSession>()
     const byScope = new Map<string, RosterSession>()
     for (const r of roster) {
+      if (r.name) byName.set(r.name, r)
+      if (r.id) byName.set(r.id, r)
       if (r.pid) byPid.set(r.pid, r)
       if (r.scope) byScope.set(r.scope, r)
     }
+    const nowSec = Math.floor(Date.now() / 1000)
     return raw.map((s) => {
-      let matched = byScope.get(s.scope)
+      let matched = s.sessionHint ? byName.get(s.sessionHint) : undefined
+      if (!matched) matched = byScope.get(s.scope)
       if (!matched) {
         for (const pid of s.pids || []) {
           if (byPid.has(pid)) {
@@ -570,16 +617,23 @@ export default function HostMonitorPanel({
           }
         }
       }
-      const sessionId = matched?.name || matched?.id || ''
+      const sessionId = matched?.name || matched?.id || s.sessionHint || ''
       const displayName = matched?.label || sessionId || s.scope.replace(/^roami-native-pane-/, '').replace(/\.scope$/, '')
       const agent = matched?.agent || s.agent || 'shell'
       const compactable = agent === 'claude' || agent === 'codex'
+      const lastActSec = matched?.last_activity ? Number(matched.last_activity) : 0
+      const idleMin = lastActSec > 0 ? Math.max(0, Math.floor((nowSec - lastActSec) / 60)) : 0
+      const memLimit = s.memLimitBytes || matched?.mem?.limit || 0
+      const limitPercent =
+        s.limitPercent || (memLimit > 0 ? Math.round((s.rssBytes / memLimit) * 100) : 0)
       return {
         ...s,
         sessionId,
         displayName,
         agent,
         attached: matched?.attached ?? 0,
+        idleMin,
+        limitPercent,
         compactable,
       }
     })
@@ -606,7 +660,10 @@ export default function HostMonitorPanel({
   }
 
   const handleBatchReclaim = async () => {
-    const targets = mergedSessions.filter((s) => s.sessionId && !s.frozen && s.rssBytes >= 200 * 1024 * 1024)
+    // Only compress detached/idle background Agent sessions (never attached active sessions or bare shells).
+    const targets = mergedSessions.filter(
+      (s) => s.sessionId && !s.frozen && s.attached === 0 && s.agent !== 'shell' && s.rssBytes >= 200 * 1024 * 1024,
+    )
     if (targets.length === 0) {
       message.info(t('plugins.monitor.batchReclaimEmpty'))
       return
@@ -622,7 +679,11 @@ export default function HostMonitorPanel({
           // Continue with remaining sessions.
         }
       }
-      message.success(t('plugins.monitor.batchReclaimDone', { count: okCount }))
+      if (okCount === 0) {
+        message.error(t('plugins.monitor.batchReclaimFailed'))
+      } else {
+        message.success(t('plugins.monitor.batchReclaimDone', { count: okCount }))
+      }
       void loadBreakdown()
       void loadStats()
     } finally {
@@ -630,11 +691,19 @@ export default function HostMonitorPanel({
     }
   }
 
-  const handleProcessAction = (pid: number, name: string, action: 'renice' | 'terminate', totalBytes: number) => {
+  const handleProcessAction = (
+    pid: number,
+    name: string,
+    action: 'renice' | 'terminate',
+    totalBytes: number,
+    startTime?: number,
+  ) => {
     const exec = async () => {
       setBusyAction(`proc:${action}:${pid}`)
       try {
-        await runPlugin('host-monitor.process-action', { pid: String(pid), action })
+        const args: Record<string, string> = { pid: String(pid), action }
+        if (startTime) args.startTime = String(startTime)
+        await runPlugin('host-monitor.process-action', args)
         message.success(t(`plugins.monitor.procDone.${action}`, { name, pid }))
         void loadBreakdown()
       } catch (e: any) {
@@ -683,30 +752,56 @@ export default function HostMonitorPanel({
       const preview = await runPlugin('host-monitor.clean-orphans', {})
       if (!preview?.matched) {
         message.info(t('plugins.monitor.noOrphans'))
+        setBusyAction('')
         return
       }
+      const items: NonNullable<BreakdownSnapshot['orphans']['items']> = Array.isArray(preview.items) ? preview.items : []
       modal.confirm({
         title: t('plugins.monitor.confirmCleanOrphansTitle', { count: preview.matched }),
-        content: t('plugins.monitor.confirmCleanOrphansBody', {
-          count: preview.matched,
-          size: fmtBytes(preview.totalBytes || 0),
-        }),
+        content: (
+          <div>
+            <div>
+              {t('plugins.monitor.confirmCleanOrphansBody', {
+                count: preview.matched,
+                size: fmtBytes(preview.totalBytes || 0),
+              })}
+            </div>
+            {items.length > 0 && (
+              <div className="hm-orphan-list hm-mono">
+                {items.map((it) => (
+                  <div key={it.pid} className="hm-orphan-row">
+                    <span>
+                      {t('plugins.monitor.pidSub', { pid: it.pid })} · {it.name}
+                    </span>
+                    <span>{fmtBytes((it.rssBytes || 0) + (it.swapBytes || 0))}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        ),
         okText: t('plugins.monitor.cleanOrphans'),
         okButtonProps: { danger: true },
+        onCancel: () => setBusyAction(''),
         onOk: async () => {
-          const res = await runPlugin('host-monitor.clean-orphans', { apply: '1' })
-          message.success(
-            t('plugins.monitor.orphansCleaned', {
-              count: res?.terminated ?? 0,
-              size: fmtBytes(res?.totalBytes || 0),
-            }),
-          )
-          void loadBreakdown()
+          try {
+            const res = await runPlugin('host-monitor.clean-orphans', { apply: '1' })
+            message.success(
+              t('plugins.monitor.orphansCleaned', {
+                count: res?.terminated ?? 0,
+                size: fmtBytes(res?.totalBytes || 0),
+              }),
+            )
+            void loadBreakdown()
+          } catch (e: any) {
+            message.error(t('plugins.monitor.cleanOrphansFailed', { err: e?.message || String(e) }))
+          } finally {
+            setBusyAction('')
+          }
         },
       })
     } catch (e: any) {
       message.error(e?.message || String(e))
-    } finally {
       setBusyAction('')
     }
   }
@@ -744,6 +839,7 @@ export default function HostMonitorPanel({
       rssBytes: number
       swapBytes: number
       pid?: number
+      startTime?: number
       nice?: number
       protected?: boolean
       protectReason?: string
@@ -756,7 +852,7 @@ export default function HostMonitorPanel({
         key: `docker:${c.name}`,
         kind: 'docker',
         name: c.name,
-        sub: `Docker · ${c.status}${c.image ? ` · ${c.image}` : ''}`,
+        sub: `${t('plugins.monitor.dockerSub', { status: c.status })}${c.image ? ` · ${c.image}` : ''}`,
         category: 'docker',
         cpuPercent: c.cpuPercent,
         rssBytes: c.memBytes,
@@ -769,12 +865,13 @@ export default function HostMonitorPanel({
         key: `pid:${p.pid}`,
         kind: 'proc',
         name: p.name,
-        sub: `PID ${p.pid}${p.cmdline ? ` · ${p.cmdline}` : ''}`,
+        sub: `${t('plugins.monitor.pidSub', { pid: p.pid })}${p.cmdline ? ` · ${p.cmdline}` : ''}`,
         category: p.category,
         cpuPercent: p.cpuPercent,
         rssBytes: p.rssBytes,
         swapBytes: p.swapBytes,
         pid: p.pid,
+        startTime: p.startTime,
         nice: p.nice,
         protected: p.protected,
         protectReason: p.protectReason,
@@ -914,7 +1011,9 @@ export default function HostMonitorPanel({
               {Boolean(cpu.tempC) && <span className="hm-pill hm-mono">{cpu.tempC}°C</span>}
               {psi?.available && (
                 <Tooltip title={t('plugins.monitor.psiCpuTip')}>
-                  <span className={`hm-pill hm-mono ${psiTone(psi.cpuSomeAvg10)}`}>PSI {psi.cpuSomeAvg10}%</span>
+                  <span className={`hm-pill hm-mono ${psiTone(psi.cpuSomeAvg10)}`}>
+                    {t('plugins.monitor.psiBadge', { val: psi.cpuSomeAvg10 })}
+                  </span>
                 </Tooltip>
               )}
             </div>
@@ -932,7 +1031,7 @@ export default function HostMonitorPanel({
           {Boolean(cpu.perCore?.length) && (
             <div className="hm-cores">
               {cpu.perCore!.map((p, i) => (
-                <Tooltip key={i} title={`#${i}: ${p}%`}>
+                <Tooltip key={i} title={t('plugins.monitor.coreTip', { i, p })}>
                   <div
                     className="hm-core-bar"
                     style={{ height: `${Math.max(10, Math.min(100, p))}%`, background: usageColor(p) }}
@@ -966,7 +1065,9 @@ export default function HostMonitorPanel({
               <span>{t('plugins.monitor.memoryAndSwap')}</span>
               {psi?.available && psi.memSomeAvg10 > 0 && (
                 <Tooltip title={t('plugins.monitor.psiMemTip')}>
-                  <span className={`hm-pill hm-mono ${psiTone(psi.memSomeAvg10)}`}>PSI {psi.memSomeAvg10}%</span>
+                  <span className={`hm-pill hm-mono ${psiTone(psi.memSomeAvg10)}`}>
+                    {t('plugins.monitor.psiBadge', { val: psi.memSomeAvg10 })}
+                  </span>
                 </Tooltip>
               )}
             </div>
@@ -1044,7 +1145,7 @@ export default function HostMonitorPanel({
                   <span className="hm-zram-val hm-mono">
                     <span>{fmtBytes(zram.origDataSize)}</span>
                     <ArrowRight size={11} />
-                    <span>{fmtBytes(zram.memUsedTotal)} RAM</span>
+                    <span>{t('plugins.monitor.ramWithUnit', { val: fmtBytes(zram.memUsedTotal) })}</span>
                     {zram.ratio > 0 && <span>· {zram.ratio}x</span>}
                   </span>
                 </div>
@@ -1327,9 +1428,9 @@ export default function HostMonitorPanel({
                   <tr>
                     <th>{t('plugins.monitor.colSession')}</th>
                     <th>{t('plugins.monitor.colStatus')}</th>
-                    <th className="hm-num">CPU%</th>
+                    <th className="hm-num">{t('plugins.monitor.colCpu')}</th>
                     <th className="hm-num">{t('plugins.monitor.colRam')}</th>
-                    <th className="hm-num">Swap</th>
+                    <th className="hm-num">{t('plugins.monitor.colSwap')}</th>
                     <th className="hm-num">{t('plugins.monitor.colSessionActions')}</th>
                   </tr>
                 </thead>
@@ -1357,6 +1458,10 @@ export default function HostMonitorPanel({
                             <span className="hm-pill warn">{t('plugins.monitor.statusThrottled')}</span>
                           ) : s.attached > 0 ? (
                             <span className="hm-pill ok">{t('plugins.monitor.statusActive')}</span>
+                          ) : s.idleMin >= 60 ? (
+                            <span className="hm-pill">{t('plugins.monitor.idleHour', { h: Math.floor(s.idleMin / 60) })}</span>
+                          ) : s.idleMin > 0 ? (
+                            <span className="hm-pill">{t('plugins.monitor.idleMin', { m: s.idleMin })}</span>
                           ) : (
                             <span className="hm-pill">{t('plugins.monitor.statusBackground')}</span>
                           )}
@@ -1366,7 +1471,10 @@ export default function HostMonitorPanel({
                           className="hm-num hm-mono"
                           style={{ color: s.rssBytes >= 500 * 1024 * 1024 ? 'var(--warn)' : 'var(--text-bright)' }}
                         >
-                          {fmtBytes(s.rssBytes)}
+                          <div>{fmtBytes(s.rssBytes)}</div>
+                          {s.limitPercent > 0 && (
+                            <div className="hm-card-sub">{t('plugins.monitor.limitRatio', { pct: s.limitPercent })}</div>
+                          )}
                         </td>
                         <td className="hm-num hm-mono" style={{ color: 'var(--text-dim)' }}>
                           {fmtBytes(s.swapBytes)}
@@ -1431,9 +1539,9 @@ export default function HostMonitorPanel({
                   <tr>
                     <th>{t('plugins.monitor.colProc')}</th>
                     <th>{t('plugins.monitor.colCategory')}</th>
-                    <th className="hm-num">CPU%</th>
+                    <th className="hm-num">{t('plugins.monitor.colCpu')}</th>
                     <th className="hm-num">{t('plugins.monitor.colRam')}</th>
-                    <th className="hm-num">Swap</th>
+                    <th className="hm-num">{t('plugins.monitor.colSwap')}</th>
                     <th className="hm-num">{t('plugins.monitor.colProcActions')}</th>
                   </tr>
                 </thead>
@@ -1464,7 +1572,7 @@ export default function HostMonitorPanel({
                           ) : row.orphan ? (
                             <span className="hm-pill warn">{t('plugins.monitor.cat.orphan')}</span>
                           ) : (row.nice ?? 0) >= 10 ? (
-                            <span className="hm-pill accent">nice +{row.nice}</span>
+                            <span className="hm-pill accent">{t('plugins.monitor.niceBadge', { n: row.nice ?? 10 })}</span>
                           ) : (
                             <span className="hm-pill">{t('plugins.monitor.cat.' + row.category)}</span>
                           )}
@@ -1495,7 +1603,14 @@ export default function HostMonitorPanel({
                                   className="tt-act"
                                   disabled={(row.nice ?? 0) >= 10 || busyAction === `proc:renice:${row.pid}`}
                                   onClick={() =>
-                                    row.pid && handleProcessAction(row.pid, row.name, 'renice', row.rssBytes + row.swapBytes)
+                                    row.pid &&
+                                    handleProcessAction(
+                                      row.pid,
+                                      row.name,
+                                      'renice',
+                                      row.rssBytes + row.swapBytes,
+                                      row.startTime,
+                                    )
                                   }
                                 >
                                   {t('plugins.monitor.renice')}
@@ -1506,7 +1621,13 @@ export default function HostMonitorPanel({
                                   disabled={busyAction === `proc:terminate:${row.pid}`}
                                   onClick={() =>
                                     row.pid &&
-                                    handleProcessAction(row.pid, row.name, 'terminate', row.rssBytes + row.swapBytes)
+                                    handleProcessAction(
+                                      row.pid,
+                                      row.name,
+                                      'terminate',
+                                      row.rssBytes + row.swapBytes,
+                                      row.startTime,
+                                    )
                                   }
                                 >
                                   {t('plugins.monitor.terminate')}
@@ -1595,12 +1716,12 @@ export default function HostMonitorPanel({
                           )}
                         </div>
                         <div className="hm-item-sub hm-mono">
-                          PID {h.pid}
+                          {t('plugins.monitor.pidSub', { pid: h.pid })}
                           {h.cmdline ? ` · ${h.cmdline}` : ''}
                         </div>
                       </div>
                       <div className="hm-mono" style={{ fontSize: 'var(--fs-sm)' }}>
-                        {fmtBytes(h.rssBytes)} RSS · {t('plugins.monitor.panesCount', { n: h.panes })}
+                        {t('plugins.monitor.ramWithUnit', { val: fmtBytes(h.rssBytes) })} · {t('plugins.monitor.panesCount', { n: h.panes })}
                       </div>
                     </div>
                   ))}

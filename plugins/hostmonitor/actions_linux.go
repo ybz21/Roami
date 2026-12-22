@@ -18,7 +18,7 @@ func inspectLiveProcess(pid int) (rawProcess, error) {
 	if err != nil {
 		return rawProcess{}, fmt.Errorf("process %d not found", pid)
 	}
-	comm, ppid, utime, stime, nice, ok := parseProcPIDStat(string(statBytes))
+	comm, ppid, utime, stime, nice, startTime, ok := parseProcPIDStat(string(statBytes))
 	if !ok {
 		return rawProcess{}, fmt.Errorf("failed to inspect process %d", pid)
 	}
@@ -26,14 +26,17 @@ func inspectLiveProcess(pid int) (rawProcess, error) {
 	rss, swap := parseProcStatusMem(string(statusBytes))
 	cmdBytes, _ := os.ReadFile(filepath.Join(procDir, "cmdline"))
 	cmdline := strings.TrimSpace(strings.ReplaceAll(string(cmdBytes), "\x00", " "))
+	exePath, _ := os.Readlink(filepath.Join(procDir, "exe"))
 	cgBytes, _ := os.ReadFile(filepath.Join(procDir, "cgroup"))
 	cgPath, paneScope := parseCgroupScope(string(cgBytes))
 
 	return rawProcess{
 		PID:        pid,
 		PPID:       ppid,
+		StartTime:  startTime,
 		Name:       comm,
 		Cmdline:    cmdline,
+		ExePath:    exePath,
 		CgroupPath: cgPath,
 		PaneScope:  paneScope,
 		RSSBytes:   rss,
@@ -43,12 +46,21 @@ func inspectLiveProcess(pid int) (rawProcess, error) {
 	}, nil
 }
 
-func executeProcessAction(pid int, action string) (ProcessActionResult, error) {
+func executeProcessAction(pid int, action string, expectedStartTime uint64) (ProcessActionResult, error) {
 	raw, err := inspectLiveProcess(pid)
 	if err != nil {
 		return ProcessActionResult{PID: pid, Action: action, OK: false}, err
 	}
-	// Re-check zero-pane term host status only if this is a roami-term process.
+	if expectedStartTime > 0 && raw.StartTime != expectedStartTime {
+		return ProcessActionResult{
+			PID:     pid,
+			Action:  action,
+			OK:      false,
+			Message: "pid identity changed",
+		}, fmt.Errorf("refused: process %d startTime mismatch (possible PID reuse)", pid)
+	}
+
+	// Re-check zero-pane term host status freshly if this is a roami-term process.
 	zeroPanePIDs := map[int]bool{}
 	if strings.Contains(strings.ToLower(raw.Name), "roami-term") || strings.Contains(strings.ToLower(raw.Cmdline), "roami-term") {
 		raws := scanProcProcesses("", time.Now())
@@ -66,7 +78,16 @@ func executeProcessAction(pid int, action string) (ProcessActionResult, error) {
 
 	switch action {
 	case "renice":
-		if err := syscall.Setpriority(syscall.PRIO_PROCESS, pid, 10); err != nil {
+		target, changed := planRenice(raw.Nice)
+		if !changed {
+			return ProcessActionResult{
+				PID:     pid,
+				Action:  action,
+				OK:      true,
+				Message: fmt.Sprintf("already nice %d (>= 10), unchanged", raw.Nice),
+			}, nil
+		}
+		if err := syscall.Setpriority(syscall.PRIO_PROCESS, pid, target); err != nil {
 			return ProcessActionResult{PID: pid, Action: action, OK: false, Message: err.Error()}, err
 		}
 		return ProcessActionResult{PID: pid, Action: action, OK: true, Message: "nice set to +10"}, nil
@@ -93,24 +114,23 @@ func executeCleanOrphans(storageDir string, apply bool) (CleanOrphansResult, err
 	}
 	selfPID := os.Getpid()
 	selfPPID := os.Getppid()
+
+	// Fresh scan right before apply to re-verify 0-pane counts for any draining roami-term.
+	freshRaws := scanProcProcesses("", time.Now())
+	_, freshZeroPanePIDs := analyzeTermHosts(freshRaws)
+
 	for _, item := range snap.Orphans.Items {
-		// Live re-verification right before SIGTERM so PID reuse can NEVER hit a live Agent session.
 		live, err := inspectLiveProcess(item.PID)
 		if err != nil {
 			continue
 		}
-		if live.PaneScope != "" {
-			res.Errors = append(res.Errors, fmt.Sprintf("pid %d skipped: active agent session", item.PID))
-			continue
+		// If this is a zero-pane roami-term candidate, re-verify direct child count live right before kill.
+		if item.Reason == "zero-pane-term-host" {
+			latestRaws := scanProcProcesses("", time.Now())
+			_, freshZeroPanePIDs = analyzeTermHosts(latestRaws)
 		}
-		isTest, _ := isTestOrphanCmdline(live.Cmdline)
-		isZeroTerm := item.Reason == "zero-pane-term-host" &&
-			(strings.Contains(strings.ToLower(live.Name), "roami-term") || strings.Contains(strings.ToLower(live.Cmdline), "roami-term"))
-		if !isTest && !isZeroTerm {
-			res.Errors = append(res.Errors, fmt.Sprintf("pid %d skipped: no longer matches orphan whitelist", item.PID))
-			continue
-		}
-		if live.PID <= 1 || live.PID == selfPID || live.PID == selfPPID {
+		if ok, reason := verifyOrphanBeforeKill(item, live, freshZeroPanePIDs, selfPID, selfPPID); !ok {
+			res.Errors = append(res.Errors, fmt.Sprintf("pid %d skipped: %s", item.PID, reason))
 			continue
 		}
 		if err := syscall.Kill(live.PID, syscall.SIGTERM); err != nil {

@@ -4,7 +4,7 @@ package hostmonitor
 
 import "fmt"
 
-func executeProcessAction(pid int, action string) (ProcessActionResult, error) {
+func executeProcessAction(pid int, action string, _ uint64) (ProcessActionResult, error) {
 	return ProcessActionResult{PID: pid, Action: action, OK: false}, fmt.Errorf("process actions are only supported on Linux")
 }
 

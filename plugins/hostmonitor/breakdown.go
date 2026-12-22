@@ -80,6 +80,7 @@ type SessionResource struct {
 	SwapBytes     uint64  `json:"swapBytes"`
 	MemHighBytes  uint64  `json:"memHighBytes,omitempty"`
 	MemLimitBytes uint64  `json:"memLimitBytes,omitempty"`
+	LimitPercent  float64 `json:"limitPercent,omitempty"`
 	Throttled     bool    `json:"throttled,omitempty"`
 	Frozen        bool    `json:"frozen,omitempty"`
 	Cmdline       string  `json:"cmdline,omitempty"`
@@ -89,6 +90,7 @@ type SessionResource struct {
 type ProcessResource struct {
 	PID           int     `json:"pid"`
 	PPID          int     `json:"ppid"`
+	StartTime     uint64  `json:"startTime,omitempty"`
 	Name          string  `json:"name"`
 	Cmdline       string  `json:"cmdline,omitempty"`
 	Category      string  `json:"category"`
@@ -130,6 +132,8 @@ type TermHostInfo struct {
 // OrphanItem is one whitelist-matched cleanup candidate.
 type OrphanItem struct {
 	PID       int    `json:"pid"`
+	PPID      int    `json:"ppid,omitempty"`
+	StartTime uint64 `json:"startTime,omitempty"`
 	Name      string `json:"name"`
 	Cmdline   string `json:"cmdline"`
 	RSSBytes  uint64 `json:"rssBytes"`
@@ -260,24 +264,37 @@ func parseProcStatusMem(content string) (rss, swap uint64) {
 }
 
 // parseProcPIDStat parses /proc/<pid>/stat safely even when comm contains spaces or parentheses.
-func parseProcPIDStat(content string) (comm string, ppid int, utime, stime uint64, nice int, ok bool) {
+func parseProcPIDStat(content string) (comm string, ppid int, utime, stime uint64, nice int, startTime uint64, ok bool) {
 	open := strings.IndexByte(content, '(')
 	close := strings.LastIndexByte(content, ')')
 	if open < 0 || close <= open || close+2 >= len(content) {
-		return "", 0, 0, 0, 0, false
+		return "", 0, 0, 0, 0, 0, false
 	}
 	comm = content[open+1 : close]
 	fields := strings.Fields(content[close+2:])
 	// After ") ", fields[0] is state (field 3), fields[1] is ppid (field 4),
-	// fields[11] is utime (field 14), fields[12] is stime (field 15), fields[16] is nice (field 19).
-	if len(fields) < 17 {
-		return "", 0, 0, 0, 0, false
+	// fields[11] is utime (field 14), fields[12] is stime (field 15),
+	// fields[16] is nice (field 19), fields[19] is starttime (field 22).
+	if len(fields) < 20 {
+		return "", 0, 0, 0, 0, 0, false
 	}
 	ppid, _ = strconv.Atoi(fields[1])
 	utime, _ = strconv.ParseUint(fields[11], 10, 64)
 	stime, _ = strconv.ParseUint(fields[12], 10, 64)
 	nice, _ = strconv.Atoi(fields[16])
-	return comm, ppid, utime, stime, nice, true
+	startTime, _ = strconv.ParseUint(fields[19], 10, 64)
+	return comm, ppid, utime, stime, nice, startTime, true
+}
+
+// parseEnvValue extracts a single environment variable from NUL-delimited /proc/<pid>/environ.
+func parseEnvValue(environ []byte, key string) string {
+	prefix := key + "="
+	for _, entry := range strings.Split(string(environ), "\x00") {
+		if val, ok := strings.CutPrefix(entry, prefix); ok {
+			return strings.TrimSpace(val)
+		}
+	}
+	return ""
 }
 
 // parseCgroupScope extracts the cgroup v2 path and roami-native-pane-*.scope name if present.
@@ -320,19 +337,35 @@ var protectedSystemComms = map[string]bool{
 	"gnome-shell":      true,
 }
 
-// isTestOrphanCmdline strictly checks whether a process command line matches known test/fixture residues.
-func isTestOrphanCmdline(cmdline string) (bool, string) {
-	if cmdline == "" {
-		return false, ""
+func extractArgv0(cmdline string) string {
+	fields := strings.Fields(cmdline)
+	if len(fields) == 0 {
+		return ""
 	}
-	if strings.Contains(cmdline, "/tmp/Test") {
-		return true, "test-tmp-orphan"
+	return fields[0]
+}
+
+// isTestOrphanExecutable strictly checks whether the process executable path itself
+// (argv[0] or /proc/<pid>/exe) lives under a known Go test / fixture directory.
+// Arbitrary flag values like "--cwd /tmp/TestFoo" are NEVER matched.
+func isTestOrphanExecutable(cmdline, exePath string) (bool, string) {
+	candidates := []string{
+		strings.TrimSuffix(strings.TrimSpace(exePath), " (deleted)"),
+		extractArgv0(cmdline),
 	}
-	if strings.Contains(cmdline, "claude-review-fixture") {
-		return true, "review-fixture-orphan"
-	}
-	if strings.Contains(cmdline, "roami-disposable") {
-		return true, "disposable-test-orphan"
+	for _, exe := range candidates {
+		if exe == "" {
+			continue
+		}
+		if strings.HasPrefix(exe, "/tmp/Test") {
+			return true, "test-tmp-orphan"
+		}
+		if strings.HasPrefix(exe, "/tmp/roami-disposable") {
+			return true, "disposable-test-orphan"
+		}
+		if strings.HasPrefix(exe, "/tmp/claude-review-fixture") || filepath.Base(exe) == "claude-review-fixture" {
+			return true, "review-fixture-orphan"
+		}
 	}
 	return false, ""
 }
@@ -361,8 +394,10 @@ func detectAgentKind(name, cmdline string) string {
 type rawProcess struct {
 	PID        int
 	PPID       int
+	StartTime  uint64
 	Name       string
 	Cmdline    string
+	ExePath    string
 	CgroupPath string
 	PaneScope  string
 	RSSBytes   uint64
@@ -373,12 +408,15 @@ type rawProcess struct {
 }
 
 // classifyProcess assigns one of the 6 attribution categories and enforces protection rules.
-// Hard invariant: any process inside a live roami-native-pane-*.scope is ALWAYS protected
-// against process-action termination or orphan cleanup.
+// Hard invariants:
+//  1. Any process inside a live roami-native-pane-*.scope is ALWAYS protected.
+//  2. System daemons, roami core, active roami-term, and real Agent processes are evaluated
+//     BEFORE orphan classification so normal business sessions/agents are NEVER misclassified.
 func classifyProcess(p rawProcess, selfPID, selfPPID int, zeroPaneTermPIDs map[int]bool) ProcessResource {
 	pr := ProcessResource{
 		PID:        p.PID,
 		PPID:       p.PPID,
+		StartTime:  p.StartTime,
 		Name:       p.Name,
 		Cmdline:    p.Cmdline,
 		CPUPercent: p.CPUPercent,
@@ -390,8 +428,9 @@ func classifyProcess(p rawProcess, selfPID, selfPPID int, zeroPaneTermPIDs map[i
 
 	lowerName := strings.ToLower(p.Name)
 	lowerCmd := strings.ToLower(p.Cmdline)
+	isTestExe, _ := isTestOrphanExecutable(p.Cmdline, p.ExePath)
 
-	// 1) Protection checks (evaluated first so business sessions & core services are never killable).
+	// 1) Protection checks (always evaluated first).
 	switch {
 	case p.PID <= 1 || p.PID == 2 || p.PPID == 2:
 		pr.Protected = true
@@ -405,20 +444,21 @@ func classifyProcess(p rawProcess, selfPID, selfPPID int, zeroPaneTermPIDs map[i
 	case protectedSystemComms[lowerName]:
 		pr.Protected = true
 		pr.ProtectReason = "system-critical"
+	case !isTestExe && isRoamiCoreProcess(lowerName, lowerCmd):
+		pr.Protected = true
+		pr.ProtectReason = "roami-core"
+	case !isTestExe && detectAgentKind(p.Name, p.Cmdline) != "":
+		pr.Protected = true
+		pr.ProtectReason = "agent-process"
 	}
 
-	// 2) Test orphan check (only if not inside a live business pane scope and not system/self).
-	isTestOrphan, _ := isTestOrphanCmdline(p.Cmdline)
-	if isTestOrphan && !pr.Protected {
-		pr.Category = CatOrphan
-		pr.Orphan = true
-		return pr
-	}
-
-	// 3) Category assignment.
+	// 2) Category assignment (orphan only allowed when not protected).
 	switch {
 	case p.PaneScope != "":
 		pr.Category = CatAgent
+	case isTestExe && !pr.Protected:
+		pr.Category = CatOrphan
+		pr.Orphan = true
 	case strings.Contains(lowerName, "roami-term") || strings.Contains(lowerCmd, "roami-term"):
 		if zeroPaneTermPIDs[p.PID] && !pr.Protected {
 			pr.Category = CatOrphan
@@ -428,36 +468,64 @@ func classifyProcess(p rawProcess, selfPID, selfPPID int, zeroPaneTermPIDs map[i
 			pr.Protected = true
 			pr.ProtectReason = "active-roami-term"
 		}
-	case isRoamiCoreProcess(lowerName, lowerCmd):
+	case pr.ProtectReason == "roami-core":
 		pr.Category = CatOther
-		pr.Protected = true
-		pr.ProtectReason = "roami-core"
+	case pr.ProtectReason == "agent-process":
+		pr.Category = CatAgent
 	case strings.Contains(lowerName, "chrome") || strings.Contains(lowerName, "chromium") ||
 		strings.Contains(lowerCmd, "chrome-runtime/driver.mjs") || strings.Contains(lowerCmd, "chromium"):
 		pr.Category = CatChrome
 	case strings.Contains(p.CgroupPath, "docker") || strings.Contains(p.CgroupPath, "containerd") ||
 		strings.Contains(lowerName, "containerd-shim") || strings.Contains(lowerName, "docker"):
 		pr.Category = CatDocker
-	case detectAgentKind(p.Name, p.Cmdline) != "":
-		pr.Category = CatAgent
-		pr.Protected = true
-		pr.ProtectReason = "agent-process"
 	default:
 		pr.Category = CatOther
 	}
 	return pr
 }
 
+// planRenice computes the target nice value without ever raising priority (lowering nice).
+func planRenice(currentNice int) (target int, changed bool) {
+	if currentNice >= 10 {
+		return currentNice, false
+	}
+	return 10, true
+}
+
+// verifyOrphanBeforeKill re-verifies full PID identity (StartTime, PPID, PaneScope) and
+// live classification right before sending SIGTERM to eliminate PID-reuse and pane-attach races.
+func verifyOrphanBeforeKill(item OrphanItem, live rawProcess, freshZeroPanePIDs map[int]bool, selfPID, selfPPID int) (bool, string) {
+	if live.PID != item.PID {
+		return false, "pid mismatch"
+	}
+	if item.StartTime > 0 && live.StartTime != item.StartTime {
+		return false, "pid reused (startTime changed)"
+	}
+	if item.PPID > 0 && live.PPID != item.PPID {
+		return false, "ppid changed"
+	}
+	if live.PaneScope != "" {
+		return false, "active agent session"
+	}
+	pr := classifyProcess(live, selfPID, selfPPID, freshZeroPanePIDs)
+	if pr.Protected {
+		return false, "protected: " + pr.ProtectReason
+	}
+	if !pr.Orphan {
+		return false, "no longer matches orphan whitelist"
+	}
+	if item.Reason == "zero-pane-term-host" && !freshZeroPanePIDs[live.PID] {
+		return false, "roami-term host is no longer 0-pane draining"
+	}
+	return true, ""
+}
+
 func isRoamiCoreProcess(lowerName, lowerCmd string) bool {
 	if lowerName == "roami" || lowerName == "roami-server" || lowerName == "ttmux" {
-		if !strings.Contains(lowerCmd, "/tmp/test") {
-			return true
-		}
+		return true
 	}
 	if strings.Contains(lowerCmd, "roami server") || strings.Contains(lowerCmd, "roami plugin") {
-		if !strings.Contains(lowerCmd, "/tmp/test") {
-			return true
-		}
+		return true
 	}
 	return false
 }

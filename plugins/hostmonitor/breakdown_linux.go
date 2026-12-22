@@ -58,13 +58,15 @@ func collectBreakdown(storageDir string, now time.Time) BreakdownSnapshot {
 
 		if pr.Orphan {
 			reason := "zero-pane-term-host"
-			if ok, rsn := isTestOrphanCmdline(pr.Cmdline); ok {
+			if ok, rsn := isTestOrphanExecutable(r.Cmdline, r.ExePath); ok {
 				reason = rsn
 			}
 			orphans.Count++
 			orphans.TotalBytes += pr.RSSBytes + pr.SwapBytes
 			orphans.Items = append(orphans.Items, OrphanItem{
 				PID:       pr.PID,
+				PPID:      pr.PPID,
+				StartTime: pr.StartTime,
 				Name:      pr.Name,
 				Cmdline:   truncateCmd(pr.Cmdline, 180),
 				RSSBytes:  pr.RSSBytes,
@@ -88,6 +90,11 @@ func collectBreakdown(storageDir string, now time.Time) BreakdownSnapshot {
 			sr.CPUPercent = round1(sr.CPUPercent + r.CPUPercent)
 			sr.RSSBytes += r.RSSBytes
 			sr.SwapBytes += r.SwapBytes
+			if sr.SessionHint == "" {
+				if hint := readProcSessionEnv(r.PID); hint != "" {
+					sr.SessionHint = hint
+				}
+			}
 			if kind := detectAgentKind(r.Name, r.Cmdline); kind != "" && sr.Agent == "" {
 				sr.Agent = kind
 				sr.MainPID = r.PID
@@ -240,7 +247,7 @@ func scanProcProcesses(storageDir string, now time.Time) []rawProcess {
 		if err != nil {
 			continue
 		}
-		comm, ppid, utime, stime, nice, ok := parseProcPIDStat(string(statBytes))
+		comm, ppid, utime, stime, nice, startTime, ok := parseProcPIDStat(string(statBytes))
 		if !ok {
 			continue
 		}
@@ -260,14 +267,18 @@ func scanProcProcesses(storageDir string, now time.Time) []rawProcess {
 		cmdBytes, _ := os.ReadFile(filepath.Join(procDir, "cmdline"))
 		cmdline := strings.TrimSpace(strings.ReplaceAll(string(cmdBytes), "\x00", " "))
 
+		exePath, _ := os.Readlink(filepath.Join(procDir, "exe"))
+
 		cgBytes, _ := os.ReadFile(filepath.Join(procDir, "cgroup"))
 		cgPath, paneScope := parseCgroupScope(string(cgBytes))
 
 		raws = append(raws, rawProcess{
 			PID:        pid,
 			PPID:       ppid,
+			StartTime:  startTime,
 			Name:       comm,
 			Cmdline:    cmdline,
+			ExePath:    exePath,
 			CgroupPath: cgPath,
 			PaneScope:  paneScope,
 			RSSBytes:   rss,
@@ -303,7 +314,7 @@ func analyzeTermHosts(raws []rawProcess) ([]TermHostInfo, map[int]bool) {
 		if !strings.Contains(lowerName, "roami-term") && !strings.Contains(lowerCmd, "roami-term") {
 			continue
 		}
-		isTest, _ := isTestOrphanCmdline(r.Cmdline)
+		isTest, _ := isTestOrphanExecutable(r.Cmdline, r.ExePath)
 		if !isTest {
 			nonTestCount++
 			if r.PID > newestNonTestPID {
@@ -373,9 +384,20 @@ func enrichSessionCgroup(sr *SessionResource, cgPath string) {
 			sr.MemLimitBytes = v
 		}
 	}
+	if sr.MemLimitBytes > 0 {
+		sr.LimitPercent = round1(100 * float64(sr.RSSBytes) / float64(sr.MemLimitBytes))
+	}
 	if sr.MemHighBytes > 0 && sr.RSSBytes >= sr.MemHighBytes {
 		sr.Throttled = true
 	}
+}
+
+func readProcSessionEnv(pid int) string {
+	b, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "environ"))
+	if err != nil {
+		return ""
+	}
+	return parseEnvValue(b, "ROAMI_SESSION")
 }
 
 func markDuplicateChromeDaemons(procs []ProcessResource) {
