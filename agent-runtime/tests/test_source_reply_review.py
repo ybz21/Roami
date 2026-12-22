@@ -365,9 +365,12 @@ async def test_plain_text_casual_reply_fastpath_uses_one_model_call_and_skips_re
         calls = 0
 
         async def stream(self, messages, tools):
-            self.calls += 1
             assert messages[0]["content"] != REVIEW_INSTRUCTIONS
-            yield ModelEvent("text", "你好，有什么需要随时告诉我，let me know!")
+            if tools:
+                self.calls += 1
+                yield ModelEvent("text", "你好，有什么需要随时告诉我，let me know!")
+            else:
+                yield ModelEvent("text", "{}")
             yield ModelEvent("usage", {"input_tokens": 10, "output_tokens": 5})
 
     model = Model()
@@ -414,7 +417,7 @@ async def test_plain_text_after_tool_call_still_triggers_source_review(store):
             if messages[0]["content"] == REVIEW_INSTRUCTIONS:
                 self.reviews += 1
                 yield review_event({"accepted": True, "feedback": ""}, tools)
-            else:
+            elif tools:
                 self.primary += 1
                 if self.primary == 1:
                     yield ModelEvent(
@@ -427,6 +430,8 @@ async def test_plain_text_after_tool_call_still_triggers_source_review(store):
                     )
                 else:
                     yield ModelEvent("text", "Found the note.")
+            else:
+                yield ModelEvent("text", "{}")
             yield ModelEvent("usage", {"input_tokens": 10, "output_tokens": 3})
 
     async def lookup_note(args, binding):
