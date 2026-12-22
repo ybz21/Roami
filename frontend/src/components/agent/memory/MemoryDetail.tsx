@@ -15,7 +15,7 @@ export default function MemoryDetail({ id, record, data, loading, failed, missin
 }) {
   const { t, locale } = useI18n(), [historyId, setHistoryId] = useState('')
   const historyOpen = !!id && historyId === id
-  const history = useAgentData<{ items: MemoryRecord[]; truncated: boolean }>(historyOpen && id ? '/agent/memories/' + encodeURIComponent(id) + '/history' : null, 15_000)
+  const history = useAgentData<{ items: MemoryRecord[]; truncated: boolean }>(historyOpen && id ? '/agent/memories/' + encodeURIComponent(id) + '/history' : null, 30_000)
   const historyRefresh = useRef(history.refresh); historyRefresh.current = history.refresh
   useEffect(() => { if (historyOpen) historyRefresh.current() }, [revision])
   const daily = record && dailyMemory(record), comparing = data?.current && data.current.body !== record?.body

@@ -31,12 +31,12 @@ import {
   type SwarmV2WaitingReplyItem,
 } from './swarm-v2-acceptance'
 import {
-  compactSwarmV2Memory,
   getSwarmV2MemoryStatus,
   type SwarmV2Artifact,
   type SwarmV2Member,
   type SwarmV2MemoryStatusItem,
 } from './swarm-v2-api'
+import { compactFlaggedMemoryScopes } from './compact-flagged-memory-scopes'
 import {
   artifactBaseName,
   toProjectRelativePath,
@@ -168,9 +168,7 @@ export default function SwarmV2Workspace({
     if (memoryCompacting || flaggedMemoryItems.length === 0) return
     setMemoryCompacting(true)
     try {
-      for (const item of flaggedMemoryItems) {
-        await compactSwarmV2Memory(swarmId, item.scope, item.memberSlug)
-      }
+      await compactFlaggedMemoryScopes(swarmId, flaggedMemoryItems)
       message.success(t('swarm.v2.memory.compactDone'))
       await loadMemoryStatus()
     } catch (cause) {

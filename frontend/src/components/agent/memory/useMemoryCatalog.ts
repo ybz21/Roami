@@ -19,11 +19,18 @@ export function useMemoryCatalog(route: MemoryRoute, cid: string, defaultConvers
     if (route.entity) params.set('projectId', route.entity)
     if (route.date) params.set('dayKey', route.date)
   }
-  const desired = '/agent/memories/catalog?' + params, [path, setPath] = useState(desired)
-  useEffect(() => { const timer = setTimeout(() => setPath(desired), 150); return () => clearTimeout(timer) }, [desired])
+  const desired = '/agent/memories/catalog?' + params, [query, setQuery] = useState(route.query)
+  useEffect(() => { const timer = setTimeout(() => setQuery(route.query), 150); return () => clearTimeout(timer) }, [route.query])
+  const appliedQuery = route.query === '' ? '' : query
+  const path = useMemo(() => {
+    if (appliedQuery === route.query) return desired
+    const debounced = new URLSearchParams(params)
+    debounced.set('query', appliedQuery)
+    return '/agent/memories/catalog?' + debounced
+  }, [desired, params.toString(), appliedQuery, route.query])
   const result = usePagedAgentData<MemoryRecord>(path)
   const value = useMemo(() => result.value ? { ...(result.value as unknown as MemoryCatalog), items: result.items } : undefined, [result.value, result.items])
-  const facets = useAgentData<MemoryFacets>('/agent/memories/facets?state=' + state + '&category=' + category, 15_000)
+  const facets = useAgentData<MemoryFacets>('/agent/memories/facets?state=' + state + '&category=' + category, 30_000)
   const scope = agentDataKey('/agent/memories') + ':' + agentCacheEpoch()
   const previous = useRef<{ scope: string; value?: MemoryCatalog }>({ scope })
   if (previous.current.scope !== scope) previous.current = { scope }

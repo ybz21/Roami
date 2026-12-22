@@ -758,6 +758,7 @@ export default {
   'swarm.v2.memory.compact': '一键整理',
   'swarm.v2.memory.compactDone': '记忆整理已完成',
   'swarm.v2.memory.compactFailed': '记忆整理失败：{reason}',
+  'swarm.v2.memory.saveFailed': '记忆保存失败：{reason}',
   'swarm.v2.memory.driftSummary': '{count} 份记忆超出上限或有未受管变更，建议整理',
   'swarm.v2.memory.unavailable': '暂无可预览的记忆文件',
   'swarm.v2.cron.idleTickTitle': '巡检守护 · Idle Tick',
