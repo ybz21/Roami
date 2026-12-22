@@ -136,12 +136,16 @@ async def test_plain_text_fastpath_streams_directly_without_checking_or_source_r
         run = asyncio.create_task(runtime.loop.run(turn, "main"))
         await asyncio.wait_for(model.first.wait(), 3)
         first = await preview_page(runtime, turn)
-        assert candidate(first) is None
+        assert candidate(first)["content"]["replyPreview"] == {
+            "text": "First",
+            "state": "generating",
+            "clipped": False,
+        }
         events = await runtime.conversations.events(
             "alice", turn["conversation_id"], summaries=True
         )
-        assert [e["payload"]["text"] for e in events if e["kind"] == "message.delta"] == ["First"]
-        assert not any(e["kind"] == "reply.preview" for e in events)
+        assert not any(e["kind"] in {"message.delta", "message.completed"} for e in events)
+        assert [e["payload"]["text"] for e in events if e["kind"] == "reply.preview"] == ["First"]
         await asyncio.sleep(0.11)
         model.advance.set()
         await asyncio.wait_for(model.second.wait(), 3)
@@ -156,11 +160,42 @@ async def test_plain_text_fastpath_streams_directly_without_checking_or_source_r
             if m["role"] == "assistant" and m["content"].get("text")
         ] == ["First second"]
         replay = await runtime.conversations.events("alice", turn["conversation_id"])
-        assert not any(e["kind"] in {"reply.preview", "reply.source_review"} for e in replay)
+        assert not any(e["kind"] == "reply.source_review" for e in replay)
+        assert all(e["payload"].get("clear") for e in replay if e["kind"] == "reply.preview")
+        assert [e["payload"]["text"] for e in replay if e["kind"] == "message.delta"] == [
+            "First second"
+        ]
     finally:
         if run and not run.done():
             run.cancel()
             await asyncio.gather(run, return_exceptions=True)
+        await runtime.close()
+
+
+async def test_preamble_before_ask_user_retracts_preview_without_dirty_message_delta(store):
+    class PreambleThenQuestion:
+        model = "preamble-ask-user-fixture"
+
+        async def stream(self, messages, tools):
+            yield ModelEvent("text", "Let me clarify before proceeding.")
+            yield ModelEvent(
+                "tool",
+                call("ask_user", {"prompt": "Which target?", "options": ["First", "Second"]}),
+            )
+
+    runtime = Runtime(store, PreambleThenQuestion(), require_final_tool=True)
+    try:
+        turn = await claimed_turn(runtime)
+        assert await runtime.loop.run(turn, "main") == ""
+        final = await preview_page(runtime, turn)
+        assert candidate(final) is None
+        events = await runtime.conversations.events("alice", turn["conversation_id"])
+        assert not any(e["kind"] == "message.delta" for e in events)
+        assert all(e["payload"].get("clear") for e in events if e["kind"] == "reply.preview")
+        completed = [e for e in events if e["kind"] == "message.completed"]
+        assert len(completed) == 1
+        assert completed[0]["payload"]["question"]["prompt"] == "Which target?"
+    finally:
         await runtime.close()
 
 

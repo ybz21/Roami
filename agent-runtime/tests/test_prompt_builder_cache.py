@@ -65,3 +65,69 @@ async def test_system_prefix_is_stable_across_minutes_and_dynamic_task_context(s
         assert len(system_blocks_around_turn) == 1
     finally:
         await runtime.close()
+
+
+async def test_completion_and_active_work_keep_system_prefix_stable(store):
+    runtime = Runtime(store, ConversationModel())
+    try:
+        conversation = await runtime.conversations.create("alice")
+        task = await runtime.tasks.create(
+            "alice", conversation["id"], "Generate report", key="comp-1", record_intent=True
+        )
+        receipt = await runtime.conversations.accept(
+            "alice", conversation["id"], "turn-comp", "Report status"
+        )
+        turn = await store.call(
+            lambda db: row(db, "SELECT * FROM turns WHERE id=?", (receipt["turnId"],))
+        )
+        turn["owner_id"] = "alice"
+        builder = PromptBuilder(store, runtime.context, runtime.settings)
+
+        completion = {
+            "taskId": task["id"],
+            "taskRevision": 1,
+            "state": "queued",
+            "result": {"state": "succeeded", "summary": "Report ready"},
+        }
+        base_ms = turn["created_ms"] - (turn["created_ms"] % 60_000)
+        plan_c1, prompt_c1 = await builder.build(
+            {**turn, "created_ms": base_ms}, "Stable base instructions.", [], completion
+        )
+        _plan_c2, prompt_c2 = await builder.build(
+            {**turn, "created_ms": base_ms + 120_000}, "Stable base instructions.", [], completion
+        )
+        assert prompt_c1[0]["content"] == prompt_c2[0]["content"]
+        assert prompt_c1[0]["content"].startswith("Stable base instructions.")
+        assert "Request UTC:" not in prompt_c1[0]["content"]
+        assert "Unfinished tracked work" not in prompt_c1[0]["content"]
+        utc_messages = [
+            m for m in prompt_c1[1:] if m["role"] == "system" and "Request UTC:" in m["content"]
+        ]
+        assert len(utc_messages) == 1
+        assert prompt_c1[1 + plan_c1["currentTurnStart"]] is utc_messages[0]
+
+        # Simulate compacted working brief so active_work is injected into the turn context, not prompt[0].
+        original_project = runtime.context.project
+
+        async def project_with_brief(*args, **kwargs):
+            projected = await original_project(*args, **kwargs)
+            return {**projected, "workingBriefId": "brief-1"}
+
+        runtime.context.project = project_with_brief
+        plan_aw, prompt_aw = await builder.build(
+            {**turn, "created_ms": base_ms + 180_000}, "Stable base instructions.", [], None
+        )
+        assert prompt_aw[0]["content"] == prompt_c1[0]["content"]
+        assert "Request UTC:" not in prompt_aw[0]["content"]
+        assert "Unfinished tracked work" not in prompt_aw[0]["content"]
+        turn_block_aw = prompt_aw[1 + plan_aw["currentTurnStart"]]
+        assert "Unfinished tracked work" in turn_block_aw["content"]
+        assert "Request UTC:" in turn_block_aw["content"]
+        assert (
+            sum(
+                1 for m in prompt_aw[1:] if m["role"] == "system" and "Request UTC:" in m["content"]
+            )
+            == 1
+        )
+    finally:
+        await runtime.close()

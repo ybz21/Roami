@@ -39,7 +39,7 @@ async def test_plain_final_is_delivered_directly_without_wrapping_in_reply_tool(
         assert model.calls == 1
         events = await runtime.conversations.events("alice", turn["conversation_id"])
         assert [e["payload"]["text"] for e in events if e["kind"] == "message.delta"] == [text]
-        assert not any(e["kind"] == "reply.preview" for e in events)
+        assert all(e["payload"].get("clear") for e in events if e["kind"] == "reply.preview")
         receipts = await store.call(
             lambda db: rows(
                 db,

@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import json
+import re
 from contextlib import ExitStack, asynccontextmanager, nullcontext
 from itertools import count
 
@@ -29,15 +30,27 @@ from roami_agent.protocol.serialization import encoded
 from roami_agent.protocol.tool_batches import invalid_ending_batch
 from roami_agent.protocol.turn_progress import turn_progress
 
+_JSON_FENCE_RE = re.compile(r"```\s*json\b", re.IGNORECASE)
+_INTERNAL_ASSIGN_RE = re.compile(r"(?:stopConfirmed|outcomeKnown|inputStopped)\s*[=:]")
+_INTERNAL_TOKEN_RE = re.compile(r"\b(?:interrupted|succeeded|task_steer)\b")
+
 
 def _is_structured_json_reply(text: str) -> bool:
     stripped = text.strip()
-    if not stripped or stripped[0] not in "{[":
+    if not stripped:
         return False
+    if _JSON_FENCE_RE.search(stripped):
+        return True
     try:
-        return isinstance(json.loads(stripped), (dict, list))
+        json.loads(stripped)
+        return True
     except ValueError:
         return False
+
+
+def _has_internal_fields(text: str) -> bool:
+    has_han = any("\u3400" <= char <= "\u9fff" for char in text)
+    return bool(_INTERNAL_ASSIGN_RE.search(text) or (has_han and _INTERNAL_TOKEN_RE.search(text)))
 
 
 def _plain_text_fastpath_eligible(
@@ -326,24 +339,21 @@ class AgentLoop:
                                 if part.kind == "text":
                                     text += part.value
                                     buffer += part.value
-                                    if not plain_fastpath_candidate:
-                                        await preview.observe_text(text)
-                                    can_stream_delta = (
-                                        (not tool_final or plain_fastpath_candidate)
-                                        and not (
-                                            plain_fastpath_candidate
-                                            and text.lstrip().startswith(("{", "["))
-                                        )
-                                        and (
-                                            role != "main"
-                                            or not await self.gateway.reply_error(turn, text)
-                                        )
-                                    )
+                                    await preview.observe_text(text)
                                     if (
                                         first_delta
                                         or len(buffer.encode()) >= 1024
                                         or self.clock() - flushed >= 0.1
-                                    ) and can_stream_delta:
+                                    ) and (
+                                        not tool_final
+                                        and (
+                                            role != "main"
+                                            or (
+                                                not _has_internal_fields(text)
+                                                and not await self.gateway.reply_error(turn, text)
+                                            )
+                                        )
+                                    ):
                                         await self.journal.delta(turn, mid, text, buffer)
                                         buffer, flushed = "", self.clock()
                                         first_delta = False
@@ -373,17 +383,27 @@ class AgentLoop:
                         and bool(text.strip())
                         and not _is_structured_json_reply(text)
                     )
-                    await preview.finish(calls, text)
                     self.preemptible.discard(tid)
                     phase = "tools"
                     invalid_reply = (
                         role == "main"
                         and (not tool_final or plain_fastpath)
                         and text.strip()
-                        and await self.gateway.reply_error(
-                            {**turn, "finalReplyCandidate": not calls}, text
+                        and (
+                            (
+                                "REPLY_INTERNAL_FIELDS"
+                                if plain_fastpath and _has_internal_fields(text)
+                                else None
+                            )
+                            or await self.gateway.reply_error(
+                                {**turn, "finalReplyCandidate": not calls}, text
+                            )
                         )
                     )
+                    if plain_fastpath and not invalid_reply:
+                        await preview.reset()
+                    else:
+                        await preview.finish(calls, text)
                     if (
                         role == "main"
                         and text.strip()
@@ -399,11 +419,16 @@ class AgentLoop:
                         and text.strip()
                         and (invalid_reply or (tool_final and not plain_fastpath))
                     ):
+                        wrapped_args = (
+                            {"mode": "brief", "text": text}
+                            if invalid_reply == "REPLY_INTERNAL_FIELDS"
+                            else {"text": text}
+                        )
                         calls = [
                             {
                                 "id": "call_" + identity()[:24],
                                 "type": "function",
-                                "function": {"name": "reply", "arguments": encoded({"text": text})},
+                                "function": {"name": "reply", "arguments": encoded(wrapped_args)},
                             }
                         ]
                     if invalid_reply or (tool_final and not plain_fastpath):

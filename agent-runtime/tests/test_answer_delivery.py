@@ -74,6 +74,53 @@ def test_polite_closing_phrases_are_not_rejected_as_boilerplate():
     )
 
 
+async def test_fastpath_rejects_internal_fields_even_with_require_final_tool(store):
+    rounds = 0
+
+    class Main:
+        model = "fastpath-internal-fields"
+
+        async def stream(self, messages, tools):
+            nonlocal rounds
+            rounds += 1
+            if rounds == 1:
+                yield ModelEvent("text", "任务已结束，stopConfirmed=false。")
+            else:
+                assert rounds == 2
+                assert json.loads(messages[-1]["content"])["error"] == "REPLY_INTERNAL_FIELDS"
+                yield ModelEvent(
+                    "tool",
+                    call("reply", {"mode": "brief", "text": "任务已结束。", "language": "zh"}),
+                )
+
+    runtime = Runtime(
+        store,
+        Main(),
+        settings=Settings(workers=0),
+        memory_model=ConversationModel(),
+        require_final_tool=True,
+    )
+    await runtime.start()
+    try:
+        c = await runtime.conversations.create("alice")
+        receipt = await runtime.chat.submit("alice", c["id"], "internal-1", "告诉我结果")
+        await completed(store, receipt["turnId"])
+        transcript = await runtime.conversations.messages("alice", c["id"])
+        replies = [
+            m["content"]["text"]
+            for m in transcript["messages"]
+            if m["role"] == "assistant" and m["content"].get("text")
+        ]
+        assert replies == ["任务已结束。"]
+        assert rounds == 2
+        events = await runtime.conversations.events("alice", c["id"])
+        assert [e["payload"]["text"] for e in events if e["kind"] == "message.delta"] == [
+            "任务已结束。"
+        ]
+    finally:
+        await runtime.close()
+
+
 @pytest.mark.parametrize("plain", [False, True])
 async def test_rejected_answer_is_not_published_and_correction_ends_without_rewrite(store, plain):
     rounds = 0
