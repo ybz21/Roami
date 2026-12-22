@@ -645,7 +645,7 @@ func activateTab(id string) error {
 	}
 	resp.Body.Close()
 	markFront(id)
-	touchTabActivity(id, true)
+	ensureTabAwakeAndTouch(id, true)
 	return nil
 }
 

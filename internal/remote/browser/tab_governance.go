@@ -65,6 +65,12 @@ var screencastTargets = struct {
 	lastTouched: map[string]time.Time{},
 }
 
+var (
+	tabWakeFunc     = wakeTab
+	tabIdentityFunc = currentBrowserIdentity
+	tabCatalogFunc  = tabCatalog
+)
+
 func registerScreencastTarget(id string) func() {
 	if id == "" {
 		return func() {}
@@ -72,25 +78,17 @@ func registerScreencastTarget(id string) func() {
 	screencastTargets.mu.Lock()
 	screencastTargets.counts[id]++
 	screencastTargets.mu.Unlock()
-	touchTabActivity(id, true)
+	ensureTabAwakeAndTouch(id, true)
 	return func() {
 		screencastTargets.mu.Lock()
 		if n := screencastTargets.counts[id] - 1; n <= 0 {
 			delete(screencastTargets.counts, id)
+			delete(screencastTargets.lastTouched, id)
 		} else {
 			screencastTargets.counts[id] = n
 		}
 		screencastTargets.mu.Unlock()
 	}
-}
-
-func isScreencastTarget(id string) bool {
-	if id == "" {
-		return false
-	}
-	screencastTargets.mu.Lock()
-	defer screencastTargets.mu.Unlock()
-	return screencastTargets.counts[id] > 0
 }
 
 func snapshotScreencastTargets() map[string]bool {
@@ -105,7 +103,19 @@ func snapshotScreencastTargets() map[string]bool {
 	return out
 }
 
-// touchTabActivity refreshes LastUsedAt in browsertabs for interactive/foreground tabs.
+func pruneLastTouchedLocked(now time.Time) {
+	if len(screencastTargets.lastTouched) <= 64 {
+		return
+	}
+	cutoff := now.Add(-2 * screencastTouchThrottle)
+	for id, ts := range screencastTargets.lastTouched {
+		if screencastTargets.counts[id] == 0 && ts.Before(cutoff) {
+			delete(screencastTargets.lastTouched, id)
+		}
+	}
+}
+
+// touchTabActivity refreshes LastUsedAt in browsertabs without clearing Sleeping.
 // Throttled by default so frequent pointer/key events never hammer disk.
 func touchTabActivity(id string, force bool) {
 	if id == "" {
@@ -124,13 +134,42 @@ func touchTabActivity(id string, force bool) {
 		return
 	}
 	screencastTargets.lastTouched[id] = now
+	pruneLastTouchedLocked(now)
 	screencastTargets.mu.Unlock()
 
-	identity, err := currentBrowserIdentity()
+	identity, err := tabIdentityFunc()
 	if err != nil {
 		return
 	}
-	_, _ = tabCatalog(browsertabs.Event{Action: "touch", BrowserID: identity, TargetID: id})
+	_, _ = tabCatalogFunc(browsertabs.Event{Action: "touch", BrowserID: identity, TargetID: id})
+}
+
+// ensureTabAwakeAndTouch wakes a sleeping tab via CDP and refreshes LastUsedAt.
+func ensureTabAwakeAndTouch(id string, force bool) {
+	if id == "" {
+		return
+	}
+	cfgStore.mu.Lock()
+	configured := cfgStore.file != ""
+	cfgStore.mu.Unlock()
+	if !configured {
+		return
+	}
+	identity, err := tabIdentityFunc()
+	if err != nil {
+		return
+	}
+	res, err := tabCatalogFunc(browsertabs.Event{Action: "touch", BrowserID: identity, TargetID: id})
+	if err == nil && res.Entries[id].Sleeping {
+		_ = tabWakeFunc(id)
+	}
+	now := time.Now()
+	screencastTargets.mu.Lock()
+	if force || now.Sub(screencastTargets.lastTouched[id]) >= screencastTouchThrottle {
+		screencastTargets.lastTouched[id] = now
+		pruneLastTouchedLocked(now)
+	}
+	screencastTargets.mu.Unlock()
 }
 
 func parseEnvInt(getenv func(string) string, key string, fallback int, minVal int) (int, bool) {

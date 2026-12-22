@@ -410,6 +410,20 @@ func StartRecovery(parent context.Context) func() {
 		watched, failures := len(urls) > 0, 0
 		var lastAttempt time.Time
 		var lastPatrol time.Time
+		lastFrontID := ""
+		runPatrol := func(pages []target) {
+			lastPatrol = time.Now()
+			patrolCtx, cancelPatrol := context.WithTimeout(ctx, 15*time.Second)
+			summary := reconcileIdleTabsContext(patrolCtx, pages)
+			cancelPatrol()
+			if summary.Closed > 0 {
+				next := pageURLs(listPages())
+				if !slices.Equal(urls, next) {
+					urls = next
+					rememberRecoveryURLs(urls)
+				}
+			}
+		}
 		for {
 			select {
 			case <-ctx.Done():
@@ -436,6 +450,14 @@ func StartRecovery(parent context.Context) func() {
 			}
 			pages := listPages()
 			if up {
+				if len(pages) > 0 && pages[0].ID != lastFrontID {
+					prev := lastFrontID
+					lastFrontID = pages[0].ID
+					if prev != "" {
+						touchTabActivity(prev, false)
+					}
+					ensureTabAwakeAndTouch(lastFrontID, false)
+				}
 				next := pageURLs(pages)
 				if !slices.Equal(urls, next) {
 					urls = next
@@ -451,10 +473,7 @@ func StartRecovery(parent context.Context) func() {
 					failures = 0
 					launchMu.Unlock()
 					if shouldPatrol {
-						lastPatrol = time.Now()
-						patrolCtx, cancelPatrol := context.WithTimeout(ctx, 15*time.Second)
-						reconcileIdleTabsContext(patrolCtx, pages)
-						cancelPatrol()
+						runPatrol(pages)
 					}
 					continue
 				}
@@ -462,10 +481,7 @@ func StartRecovery(parent context.Context) func() {
 					failures = 0
 					launchMu.Unlock()
 					if shouldPatrol {
-						lastPatrol = time.Now()
-						patrolCtx, cancelPatrol := context.WithTimeout(ctx, 15*time.Second)
-						reconcileIdleTabsContext(patrolCtx, pages)
-						cancelPatrol()
+						runPatrol(pages)
 					}
 					continue
 				}

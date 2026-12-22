@@ -37,7 +37,10 @@ func (s *screencastSession) watchFrontTabsLoop() {
 		if lastOrderFirst == "" {
 			lastOrderFirst = pages[0].ID
 		} else if pages[0].ID != lastOrderFirst {
+			prev := lastOrderFirst
 			lastOrderFirst = pages[0].ID
+			touchTabActivity(prev, false)
+			ensureTabAwakeAndTouch(pages[0].ID, false)
 			markFront(pages[0].ID)
 		}
 		id, curGen, _ := frontSnapshot()

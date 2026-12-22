@@ -300,3 +300,141 @@ func TestCDPPageMaintenanceSafeAndSleep(t *testing.T) {
 		t.Fatalf("expected purge + freeze CDP calls, got %v", gotMethods)
 	}
 }
+
+func TestTouchDoesNotClearSleepingAndEnsureAwakeWakesFrozenTab(t *testing.T) {
+	root := t.TempDir()
+	browserID := "browser-wake-test"
+
+	cfgStore.mu.Lock()
+	origFile := cfgStore.file
+	cfgStore.file = root + "/browser-config.json"
+	cfgStore.mu.Unlock()
+	defer func() {
+		cfgStore.mu.Lock()
+		cfgStore.file = origFile
+		cfgStore.mu.Unlock()
+	}()
+
+	origIdentity, origCatalog, origWake := tabIdentityFunc, tabCatalogFunc, tabWakeFunc
+	defer func() {
+		tabIdentityFunc, tabCatalogFunc, tabWakeFunc = origIdentity, origCatalog, origWake
+	}()
+
+	tabIdentityFunc = func() (string, error) { return browserID, nil }
+	tabCatalogFunc = func(e browsertabs.Event) (browsertabs.Result, error) {
+		return browsertabs.Apply(root, e)
+	}
+	var woken []string
+	tabWakeFunc = func(id string) error {
+		woken = append(woken, id)
+		// Simulate wakeTab's withTab start/finish clearing Sleeping after CDP wake.
+		_, err := browsertabs.Apply(root, browsertabs.Event{Action: "start", BrowserID: browserID, TargetID: id, Token: "wake-1"})
+		if err != nil {
+			return err
+		}
+		_, err = browsertabs.Apply(root, browsertabs.Event{Action: "finish", BrowserID: browserID, TargetID: id, Token: "wake-1", Known: true})
+		return err
+	}
+
+	if _, err := browsertabs.Apply(root, browsertabs.Event{Action: "create", BrowserID: browserID, TargetID: "frozen-tab", Origin: "human"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := browsertabs.Apply(root, browsertabs.Event{Action: "maintain", BrowserID: browserID, TargetID: "frozen-tab", Origin: "human", Token: "m1"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := browsertabs.Apply(root, browsertabs.Event{Action: "finish", BrowserID: browserID, TargetID: "frozen-tab", Token: "m1", Known: true, Sleeping: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Plain touch must NOT clear Sleeping or wake.
+	touchTabActivity("frozen-tab", true)
+	res, err := browsertabs.Apply(root, browsertabs.Event{Action: "sync", BrowserID: browserID, Targets: []string{"frozen-tab"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Entries["frozen-tab"].Sleeping || len(woken) != 0 {
+		t.Fatalf("touchTabActivity must preserve Sleeping=true without waking; sleeping=%v woken=%v", res.Entries["frozen-tab"].Sleeping, woken)
+	}
+
+	// Switching to a frozen tab must wake it via CDP and clear Sleeping.
+	ensureTabAwakeAndTouch("frozen-tab", false)
+	res, err = browsertabs.Apply(root, browsertabs.Event{Action: "sync", BrowserID: browserID, Targets: []string{"frozen-tab"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Entries["frozen-tab"].Sleeping || len(woken) != 1 || woken[0] != "frozen-tab" {
+		t.Fatalf("ensureTabAwakeAndTouch should wake frozen-tab and clear Sleeping; sleeping=%v woken=%v", res.Entries["frozen-tab"].Sleeping, woken)
+	}
+}
+
+func TestRegisterScreencastTargetCleansUpLastTouchedOnRelease(t *testing.T) {
+	id := "sc-cleanup-tab"
+	screencastTargets.mu.Lock()
+	screencastTargets.lastTouched[id] = time.Now()
+	screencastTargets.mu.Unlock()
+
+	unreg1 := registerScreencastTarget(id)
+	unreg2 := registerScreencastTarget(id)
+	unreg1()
+	screencastTargets.mu.Lock()
+	stillPresent := !screencastTargets.lastTouched[id].IsZero()
+	count := screencastTargets.counts[id]
+	screencastTargets.mu.Unlock()
+	if !stillPresent || count != 1 {
+		t.Fatalf("expected refcount=1 and lastTouched retained while mirrored; count=%d present=%v", count, stillPresent)
+	}
+
+	unreg2()
+	screencastTargets.mu.Lock()
+	_, hasCount := screencastTargets.counts[id]
+	_, hasTouched := screencastTargets.lastTouched[id]
+	screencastTargets.mu.Unlock()
+	if hasCount || hasTouched {
+		t.Fatalf("expected counts and lastTouched cleaned up after last release; hasCount=%v hasTouched=%v", hasCount, hasTouched)
+	}
+}
+
+func TestReconcileIdleTabsSkipsWhenMaintainLockContested(t *testing.T) {
+	root := t.TempDir()
+	browserID := "browser-busy-test"
+	if _, err := browsertabs.Apply(root, browsertabs.Event{Action: "create", BrowserID: browserID, TargetID: "active", Origin: "human"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := browsertabs.Apply(root, browsertabs.Event{Action: "create", BrowserID: browserID, TargetID: "contended", Origin: "agent"}); err != nil {
+		t.Fatal(err)
+	}
+
+	pages := []target{
+		{ID: "active", URL: "https://app.example.com"},
+		{ID: "contended", URL: "https://worker.example.com"},
+	}
+	called := 0
+	summary := reconcileIdleTabsWithOps(context.Background(), pages, tabGovernanceOps{
+		identity: func() (string, error) { return browserID, nil },
+		catalog: func(e browsertabs.Event) (browsertabs.Result, error) {
+			if e.Action == "maintain" && e.TargetID == "contended" {
+				return browsertabs.Result{}, browsertabs.ErrBusy
+			}
+			return browsertabs.Apply(root, e)
+		},
+		safe: func(context.Context, target) bool {
+			called++
+			return true
+		},
+		sleep: func(context.Context, target) error {
+			called++
+			return nil
+		},
+		closeTab: func(context.Context, string) error {
+			called++
+			return nil
+		},
+		frontID:  func() string { return "active" },
+		mirrored: func() map[string]bool { return nil },
+		now:      func() time.Time { return time.Now().Add(30 * time.Minute) },
+		getenv:   func(string) string { return "" },
+	})
+	if summary.Skipped != 1 || summary.Slept != 0 || summary.Closed != 0 || called != 0 {
+		t.Fatalf("expected contended tab skipped without CDP calls; summary=%+v called=%d", summary, called)
+	}
+}

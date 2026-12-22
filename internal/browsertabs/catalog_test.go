@@ -79,6 +79,10 @@ func TestOriginPersistenceProtectionAndStaleMaintenance(t *testing.T) {
 	if !r.Entries["old"].Sleeping || len(r.Entries["old"].Busy) != 0 {
 		t.Fatal(r)
 	}
+	r = apply(Event{Action: "touch", TargetID: "old"})
+	if !r.Entries["old"].Sleeping {
+		t.Fatal("touch must not clear Sleeping without an actual CDP wake")
+	}
 	apply(Event{Action: "start", TargetID: "old", Token: "action"})
 	apply(Event{Action: "finish", TargetID: "old", Token: "action", Known: false})
 	if _, err := Apply(root, Event{Action: "maintain", BrowserID: "browser", TargetID: "old", Origin: "agent", Token: "close"}); err != ErrBusy {

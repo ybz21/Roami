@@ -12,7 +12,7 @@
 // 忙等死循环（不依赖出问题的那段代码自己配合退出，直接从外面强杀更可靠）。
 import { readFile, writeFile, mkdir, mkdtemp, rm, copyFile, rename } from 'node:fs/promises'
 import { existsSync, unlinkSync, writeFileSync, readFileSync, openSync, closeSync, realpathSync, writeSync, statSync } from 'node:fs'
-import { spawn, execFile } from 'node:child_process'
+import { spawn, execFile, execFileSync } from 'node:child_process'
 import { promisify } from 'node:util'
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
@@ -28,8 +28,8 @@ const SELF_PATH = fileURLToPath(import.meta.url)
 const SOCK_PATH = (process.env.TTMUX_CHROME_SOCK || '/tmp/ttmux-chrome-cli.sock') + '.scoped-v6'
 const DAEMON_LOG = process.env.TTMUX_CHROME_DAEMON_LOG || '/tmp/ttmux-chrome-cli.log'
 const DAEMON_IDLE_MS = Number(process.env.TTMUX_CHROME_DAEMON_IDLE || 300) * 1000
-const DAEMON_START_GRACE_MS = 5000
-const DAEMON_OWNERSHIP_CHECK_MS = 30000
+const DAEMON_START_GRACE_MS = Number(process.env.TTMUX_CHROME_DAEMON_START_GRACE_MS || 10000)
+const DAEMON_OWNERSHIP_CHECK_MS = Number(process.env.TTMUX_CHROME_DAEMON_OWNERSHIP_CHECK_MS || 30000)
 
 class ChromeError extends Error {}
 const OPERATION_VERBS = new Set(['new', 'goto', 'url', 'title', 'click', 'fill', 'type', 'press', 'close', 'screenshot', 'shot', 'text', 'html', 'attr', 'wait', 'pdf', 'observe', 'sleep', 'wake', 'upload'])
@@ -757,7 +757,7 @@ function makeIO() {
   return { lines, log: (x) => { if (x !== undefined) lines.push(typeof x === 'string' ? x : JSON.stringify(x, null, 2)) } }
 }
 
-async function probeAlive(sockPath) {
+async function probeAlive(sockPath, timeoutMs = 1000) {
   return new Promise((resolve) => {
     const s = net.connect(sockPath)
     let settled = false
@@ -768,7 +768,7 @@ async function probeAlive(sockPath) {
       s.destroy()
       resolve(ok)
     }
-    const timer = setTimeout(() => done(false), 1000)
+    const timer = setTimeout(() => done(false), Math.max(10, timeoutMs))
     timer.unref?.()
     s.once('connect', () => done(true))
     s.once('error', () => done(false))
@@ -853,6 +853,24 @@ function isDriverDaemonCmdline(cmdline) {
   return cmdline.includes('driver.mjs') && /(?:^|\0|\s)_daemon(?:\0|\s|$)/.test(cmdline)
 }
 
+function readNonLinuxProcessIdentity(pid, runPs = (args) => execFileSync('ps', args, { encoding: 'utf8', timeout: 1000 })) {
+  let cmdline = ''
+  let startTime = null
+  try {
+    cmdline = String(runPs(['-p', String(pid), '-o', 'args=']) || '').trim()
+  } catch {
+    return { pid, startTime: null, cmdline: '', isDriverDaemon: false }
+  }
+  if (!cmdline) return { pid, startTime: null, cmdline: '', isDriverDaemon: false }
+  try {
+    const rawStart = String(runPs(['-p', String(pid), '-o', 'lstart=']) || '').trim()
+    startTime = rawStart || null
+  } catch {
+    startTime = null
+  }
+  return { pid, startTime, cmdline, isDriverDaemon: isDriverDaemonCmdline(cmdline) }
+}
+
 function readProcessIdentity(pid) {
   if (!Number.isInteger(pid) || pid <= 1) return null
   try { process.kill(pid, 0) } catch (e) {
@@ -869,7 +887,7 @@ function readProcessIdentity(pid) {
       return null
     }
   }
-  return { pid, startTime: null, cmdline: '', isDriverDaemon: true }
+  return readNonLinuxProcessIdentity(pid)
 }
 
 function readLockRecord(lockPath) {
@@ -887,13 +905,25 @@ function readLockRecord(lockPath) {
 function sameLockOwner(a, b) {
   if (!a || !b || a.pid !== b.pid) return false
   if (a.startTime != null && b.startTime != null) return a.startTime === b.startTime
+  if (a.startTime != null || b.startTime != null) return false
   return a.startedAt === b.startedAt
 }
 
 function sameProcessIdentity(record, identity) {
   if (!record || !identity || !identity.isDriverDaemon) return false
-  if (record.startTime != null && identity.startTime != null) return identity.startTime === record.startTime
+  if (record.startTime != null && identity.startTime != null) {
+    return identity.startTime === record.startTime
+  }
+  if (record.startTime != null || identity.startTime != null) return false
+  if (!identity.cmdline || !isDriverDaemonCmdline(identity.cmdline)) return false
+  if (record.driverPath && !identity.cmdline.includes(record.driverPath)) return false
   return true
+}
+
+function canSafelyTerminate(record, identity) {
+  if (!sameProcessIdentity(record, identity)) return false
+  // Never signal a PID unless both startTimes are present and strictly equal.
+  return record.startTime != null && identity.startTime != null && identity.startTime === record.startTime
 }
 
 function unlinkLockIfOwner(lockPath, expected) {
@@ -912,16 +942,16 @@ async function terminateStaleDaemon(record, {
 } = {}) {
   if (!record || record.pid === selfPid) return false
   const initial = readIdentity(record.pid)
-  if (!sameProcessIdentity(record, initial)) return false
+  if (!canSafelyTerminate(record, initial)) return false
   try { killProcess(record.pid, 'SIGTERM') } catch { return false }
   const deadline = Date.now() + termWaitMs
   while (Date.now() < deadline) {
     await pause(50)
     const cur = readIdentity(record.pid)
-    if (!sameProcessIdentity(record, cur)) return true
+    if (!canSafelyTerminate(record, cur)) return true
   }
   const stillAlive = readIdentity(record.pid)
-  if (sameProcessIdentity(record, stillAlive)) {
+  if (canSafelyTerminate(record, stillAlive)) {
     try { killProcess(record.pid, 'SIGKILL') } catch {}
     await pause(100)
   }
@@ -982,7 +1012,7 @@ async function acquireDaemonSingleton(sockPath, deps = {}) {
       const identity = readIdentity(existing.pid)
       if (!sameProcessIdentity(existing, identity)) {
         // Recorded owner is dead or PID was recycled; reuse if another valid daemon owns sockPath.
-        if (existsSync(sockPath) && await probe(sockPath)) {
+        if (existsSync(sockPath) && await probe(sockPath, 250)) {
           return { acquired: false, reason: 'already_running', ownerPid: null }
         }
         unlinkLockIfOwner(lockPath, existing)
@@ -990,29 +1020,40 @@ async function acquireDaemonSingleton(sockPath, deps = {}) {
         continue
       }
 
-      if (existsSync(sockPath) && await probe(sockPath)) {
+      if (existsSync(sockPath) && await probe(sockPath, 250)) {
         return { acquired: false, reason: 'already_running', ownerPid: existing.pid }
       }
 
-      const elapsed = now() - (existing.startedAt || 0)
-      if (elapsed < startGraceMs) {
-        const waitUntil = now() + Math.min(startGraceMs - elapsed, startGraceMs)
-        while (now() < waitUntil) {
-          await pause(50)
-          if (existsSync(sockPath) && await probe(sockPath)) {
+      const deadline = (existing.startedAt || 0) + startGraceMs
+      if (now() < deadline) {
+        while (now() < deadline) {
+          const remaining = deadline - now()
+          if (existsSync(sockPath) && await probe(sockPath, Math.min(250, Math.max(50, remaining)))) {
             return { acquired: false, reason: 'already_running', ownerPid: existing.pid }
           }
           if (!sameProcessIdentity(existing, readIdentity(existing.pid))) break
+          const after = deadline - now()
+          if (after <= 0) break
+          await pause(Math.min(50, after))
         }
-        if (existsSync(sockPath) && await probe(sockPath)) {
+        if (existsSync(sockPath) && await probe(sockPath, 250)) {
           return { acquired: false, reason: 'already_running', ownerPid: existing.pid }
+        }
+        if (!sameProcessIdentity(existing, readIdentity(existing.pid))) {
+          unlinkLockIfOwner(lockPath, existing)
+          continue
         }
       }
 
-      // Existing driver daemon outlived startup grace without a reachable socket: clean up orphan.
+      // Existing driver daemon outlived startup grace without a reachable socket.
+      // Only terminate if startTime + cmdline are strictly verified; otherwise refuse to signal.
+      const rechecked = readIdentity(existing.pid)
+      if (sameProcessIdentity(existing, rechecked) && !canSafelyTerminate(existing, rechecked)) {
+        return { acquired: false, reason: 'unverified_owner', ownerPid: existing.pid }
+      }
       await terminateStaleDaemon(existing, { ...deps, selfPid, readIdentity, pause })
       unlinkLockIfOwner(lockPath, existing)
-      if (!(existsSync(sockPath) && await probe(sockPath))) {
+      if (!(existsSync(sockPath) && await probe(sockPath, 250))) {
         try { unlinkSync(sockPath) } catch {}
       }
       continue
@@ -1021,7 +1062,7 @@ async function acquireDaemonSingleton(sockPath, deps = {}) {
     const isOwned = () => sameLockOwner(readLockRecord(lockPath), myRecord)
     const release = () => unlinkLockIfOwner(lockPath, myRecord)
     if (existsSync(sockPath)) {
-      if (await probe(sockPath)) {
+      if (await probe(sockPath, 250)) {
         // A legacy daemon without a lock file is already serving sockPath: reuse it.
         release()
         return { acquired: false, reason: 'already_running', ownerPid: null }
@@ -1120,17 +1161,32 @@ function daemonCommand(cgroups, node, driver) {
     `roami-chrome-driver-${randomUUID()}.scope`, '--', ...command]
 }
 
-async function waitForStartingDaemon(sockPath = SOCK_PATH) {
-  const existing = readLockRecord(sockPath + '.lock')
-  if (!existing) return false
-  if (Date.now() - (existing.startedAt || 0) >= DAEMON_START_GRACE_MS) return false
-  if (!sameProcessIdentity(existing, readProcessIdentity(existing.pid))) return false
-  for (let i = 0; i < 60; i++) {
-    if (existsSync(sockPath) && await probeAlive(sockPath)) return true
-    if (!sameProcessIdentity(existing, readProcessIdentity(existing.pid))) return false
-    await sleep(50)
+async function waitForStartingDaemon(sockPath = SOCK_PATH, deps = {}) {
+  const lockPath = sockPath + '.lock'
+  const readIdentity = deps.readIdentity ?? readProcessIdentity
+  const probe = deps.probe ?? probeAlive
+  const pause = deps.pause ?? sleep
+  const now = deps.now ?? Date.now
+  const startGraceMs = deps.startGraceMs ?? DAEMON_START_GRACE_MS
+
+  const initial = readLockRecord(lockPath)
+  if (!initial) return false
+  const deadline = (initial.startedAt || 0) + startGraceMs
+  if (now() >= deadline) return false
+  if (!sameProcessIdentity(initial, readIdentity(initial.pid))) return false
+
+  while (now() < deadline) {
+    const remaining = deadline - now()
+    if (existsSync(sockPath) && await probe(sockPath, Math.min(250, Math.max(50, remaining)))) {
+      return true
+    }
+    const current = readLockRecord(lockPath)
+    if (!current || !sameProcessIdentity(current, readIdentity(current.pid))) return false
+    const after = deadline - now()
+    if (after <= 0) break
+    await pause(Math.min(50, after))
   }
-  return false
+  return existsSync(sockPath) && await probe(sockPath, 250)
 }
 
 async function spawnDaemon() {
@@ -1150,13 +1206,28 @@ async function spawnDaemon() {
       })
     } catch { resolve(false); return }
     finally { closeSync(logFd) }
-    let failed = false
-    child.once('error', () => { failed = true })
-    child.once('exit', code => { if (code !== 0) failed = true })
+    let childExited = false
+    let childFailed = false
+    child.once('error', () => { childExited = true; childFailed = true })
+    child.once('exit', code => { childExited = true; if (code !== 0) childFailed = true })
     child.unref()
     ;(async () => {
-      for (let i = 0; i < 100 && !failed; i++) {
-        if (existsSync(SOCK_PATH) && await probeAlive(SOCK_PATH)) { resolve(true); return }
+      const deadline = Date.now() + DAEMON_START_GRACE_MS
+      while (Date.now() < deadline) {
+        const remaining = deadline - Date.now()
+        if (existsSync(SOCK_PATH) && await probeAlive(SOCK_PATH, Math.min(250, Math.max(50, remaining)))) {
+          resolve(true)
+          return
+        }
+        if (childFailed) { resolve(false); return }
+        if (childExited) {
+          // Child exited 0 (e.g. lost singleton race to another daemon): keep waiting only if a live daemon holds the lock.
+          const owner = readLockRecord(SOCK_PATH + '.lock')
+          if (!owner || !sameProcessIdentity(owner, readProcessIdentity(owner.pid))) {
+            resolve(false)
+            return
+          }
+        }
         await sleep(50)
       }
       resolve(false)
@@ -1289,7 +1360,7 @@ async function main() {
   process.exitCode = resp.code || 0
 }
 
-export { executeVerb, parseArgs, pickPage, targetIdentity, daemonCommand, daemonRequestWithRetry, Session, navigationWait, handleConnection, cdpScreenshot, withInsecureTLS, parseProcStat, isDriverDaemonCmdline, readProcessIdentity, acquireDaemonSingleton, terminateStaleDaemon }
+export { executeVerb, parseArgs, pickPage, targetIdentity, daemonCommand, daemonRequestWithRetry, Session, navigationWait, handleConnection, cdpScreenshot, withInsecureTLS, parseProcStat, isDriverDaemonCmdline, readNonLinuxProcessIdentity, readProcessIdentity, sameProcessIdentity, acquireDaemonSingleton, terminateStaleDaemon, waitForStartingDaemon }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === SELF_PATH) {
   main().catch((e) => { console.error('chrome: ' + (e?.message || String(e))); process.exitCode = 1 })

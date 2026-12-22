@@ -9,8 +9,11 @@ import { fileURLToPath } from 'node:url'
 import {
   parseProcStat,
   isDriverDaemonCmdline,
+  readNonLinuxProcessIdentity,
+  sameProcessIdentity,
   acquireDaemonSingleton,
   terminateStaleDaemon,
+  waitForStartingDaemon,
 } from './driver.mjs'
 
 const DRIVER_PATH = fileURLToPath(new URL('./driver.mjs', import.meta.url))
@@ -198,10 +201,15 @@ test('concurrent _daemon launches converge to a single live process and clean up
     }
     assert.equal(connected, true, 'singleton daemon socket should accept connections')
 
-    // Give losing racers time to observe the winner and exit 0.
-    await new Promise((r) => setTimeout(r, 300))
-    const lockData = JSON.parse(readFileSync(lockPath, 'utf8'))
-    const alivePids = children.filter((c) => c.exitCode === null && c.signalCode === null).map((c) => c.pid)
+    // Poll until losing racers observe the winner and exit 0 (avoids fixed-sleep flakiness).
+    let lockData
+    let alivePids = []
+    for (let i = 0; i < 60; i++) {
+      lockData = JSON.parse(readFileSync(lockPath, 'utf8'))
+      alivePids = children.filter((c) => c.exitCode === null && c.signalCode === null).map((c) => c.pid)
+      if (alivePids.length === 1 && alivePids[0] === lockData.pid) break
+      await new Promise((r) => setTimeout(r, 50))
+    }
     assert.deepEqual(alivePids, [lockData.pid], 'strictly one _daemon process must remain alive')
 
     // Send SIGTERM to the winning daemon and verify clean exit & file cleanup.
@@ -217,6 +225,174 @@ test('concurrent _daemon launches converge to a single live process and clean up
       if (c.exitCode === null && c.signalCode === null) {
         try { c.kill('SIGKILL') } catch {}
       }
+    }
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('non-Linux identity parser and null startTime refuse to kill unverified PIDs', async () => {
+  const daemonId = readNonLinuxProcessIdentity(5001, (args) => {
+    if (args.includes('args=')) return 'node /tmp/driver.mjs _daemon\n'
+    if (args.includes('lstart=')) return 'Tue Dec 22 10:50:48 2026\n'
+    return ''
+  })
+  assert.deepEqual(daemonId, {
+    pid: 5001,
+    startTime: 'Tue Dec 22 10:50:48 2026',
+    cmdline: 'node /tmp/driver.mjs _daemon',
+    isDriverDaemon: true,
+  })
+
+  const unrelatedId = readNonLinuxProcessIdentity(5002, (args) => {
+    if (args.includes('args=')) return 'claude --session user\n'
+    return 'Tue Dec 22 10:50:48 2026\n'
+  })
+  assert.equal(unrelatedId.isDriverDaemon, false)
+
+  const failedPs = readNonLinuxProcessIdentity(5003, () => { throw new Error('ps failed') })
+  assert.equal(failedPs.isDriverDaemon, false)
+
+  // One-sided startTime mismatch must not match.
+  assert.equal(
+    sameProcessIdentity(
+      { pid: 5001, startTime: '12345', driverPath: '/tmp/driver.mjs' },
+      { pid: 5001, startTime: null, cmdline: 'node /tmp/driver.mjs _daemon', isDriverDaemon: true },
+    ),
+    false,
+  )
+
+  // Null startTime must NEVER be signaled even if cmdline looks like driver.mjs _daemon.
+  const signals = []
+  const killed = await terminateStaleDaemon(
+    { pid: 5004, startTime: null, driverPath: '/tmp/driver.mjs' },
+    {
+      selfPid: 5005,
+      readIdentity: () => ({ pid: 5004, startTime: null, cmdline: 'node /tmp/driver.mjs _daemon', isDriverDaemon: true }),
+      killProcess: (pid, sig) => signals.push([pid, sig]),
+    },
+  )
+  assert.equal(killed, false)
+  assert.deepEqual(signals, [])
+
+  const dir = mkdtempSync(join(tmpdir(), 'chrome-unverified-'))
+  const sockPath = join(dir, 'cli.sock')
+  try {
+    writeFileSync(sockPath + '.lock', JSON.stringify({
+      pid: 5004,
+      startTime: null,
+      startedAt: Date.now() - 60000,
+      sockPath,
+      driverPath: '/tmp/driver.mjs',
+    }))
+    const res = await acquireDaemonSingleton(sockPath, {
+      selfPid: 5005,
+      selfStartTime: '99999',
+      startGraceMs: 100,
+      readIdentity: () => ({ pid: 5004, startTime: null, cmdline: 'node /tmp/driver.mjs _daemon', isDriverDaemon: true }),
+      killProcess: (pid, sig) => signals.push([pid, sig]),
+      probe: async () => false,
+    })
+    assert.equal(res.acquired, false)
+    assert.equal(res.reason, 'unverified_owner')
+    assert.deepEqual(signals, [])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('waitForStartingDaemon bounds unreachable socket by grace deadline and succeeds on slow start', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'chrome-wait-grace-'))
+  const sockPath = join(dir, 'cli.sock')
+  try {
+    let clock = 1000
+    writeFileSync(sockPath + '.lock', JSON.stringify({
+      pid: 6001,
+      startTime: '6001',
+      startedAt: clock,
+      sockPath,
+    }))
+    writeFileSync(sockPath, '')
+    let probeCalls = 0
+    const unreachable = await waitForStartingDaemon(sockPath, {
+      startGraceMs: 200,
+      now: () => clock,
+      pause: async (ms) => { clock += ms },
+      readIdentity: () => ({ pid: 6001, startTime: '6001', cmdline: 'node driver.mjs _daemon', isDriverDaemon: true }),
+      probe: async (_s, timeoutMs) => {
+        probeCalls++
+        clock += Math.min(timeoutMs, 80)
+        return false
+      },
+    })
+    assert.equal(unreachable, false)
+    assert.ok(clock - 1000 <= 300, `should stop near grace deadline, elapsed=${clock - 1000}`)
+    assert.ok(probeCalls >= 1 && probeCalls <= 5, `unexpected probe count: ${probeCalls}`)
+
+    // Slow start: socket becomes reachable on 3rd poll within grace period.
+    clock = 2000
+    writeFileSync(sockPath + '.lock', JSON.stringify({
+      pid: 6002,
+      startTime: '6002',
+      startedAt: clock,
+      sockPath,
+    }))
+    let attempts = 0
+    const slowReady = await waitForStartingDaemon(sockPath, {
+      startGraceMs: 500,
+      now: () => clock,
+      pause: async (ms) => { clock += ms },
+      readIdentity: () => ({ pid: 6002, startTime: '6002', cmdline: 'node driver.mjs _daemon', isDriverDaemon: true }),
+      probe: async () => ++attempts >= 3,
+    })
+    assert.equal(slowReady, true)
+    assert.equal(attempts, 3)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('running _daemon exits cleanly if its lock file is superseded', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'chrome-ownership-'))
+  const baseSock = join(dir, 'cli.sock')
+  const sockPath = baseSock + '.scoped-v6'
+  const lockPath = sockPath + '.lock'
+  let child
+  try {
+    child = spawn(process.execPath, [DRIVER_PATH, '_daemon'], {
+      env: {
+        ...process.env,
+        TTMUX_CHROME_SOCK: baseSock,
+        TTMUX_CHROME_DAEMON_LOG: join(dir, 'daemon.log'),
+        TTMUX_CHROME_DAEMON_IDLE: '30',
+        TTMUX_CHROME_DAEMON_OWNERSHIP_CHECK_MS: '50',
+      },
+      stdio: 'ignore',
+    })
+    const exited = new Promise((resolve) => child.once('exit', (code, signal) => resolve({ code, signal })))
+    let ready = false
+    for (let i = 0; i < 60; i++) {
+      if (existsSync(sockPath) && existsSync(lockPath)) {
+        ready = true
+        break
+      }
+      await new Promise((r) => setTimeout(r, 50))
+    }
+    assert.equal(ready, true)
+
+    // Replace lock file with a different owner record.
+    const replacement = { pid: 999999, startTime: 'other', startedAt: Date.now(), sockPath }
+    writeFileSync(lockPath, JSON.stringify(replacement) + '\n')
+
+    const result = await Promise.race([
+      exited,
+      new Promise((_, reject) => setTimeout(() => reject(new Error('daemon did not exit after losing lock')), 3000)),
+    ])
+    assert.equal(result.code, 0)
+    // Replacement lock must remain intact.
+    assert.equal(JSON.parse(readFileSync(lockPath, 'utf8')).pid, 999999)
+  } finally {
+    if (child && child.exitCode === null && child.signalCode === null) {
+      try { child.kill('SIGKILL') } catch {}
     }
     rmSync(dir, { recursive: true, force: true })
   }

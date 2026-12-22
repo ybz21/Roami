@@ -191,6 +191,8 @@ func runScreencast(sink frameSink, opts scOptions) {
 		_ = sink.writeText(map[string]any{"type": "error", "msg": err.Error()})
 		return
 	}
+	mainFrameID := wsURL[strings.LastIndex(wsURL, "/")+1:]
+	ensureTabAwakeAndTouch(mainFrameID, true)
 	back, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
 	if err != nil {
 		_ = sink.writeText(map[string]any{"type": "error", "msg": "连接 Chrome 失败: " + err.Error()})
@@ -198,7 +200,6 @@ func runScreencast(sink frameSink, opts scOptions) {
 	}
 
 	conn := &cdp{ws: back}
-	mainFrameID := wsURL[strings.LastIndex(wsURL, "/")+1:]
 	unregisterTarget := registerScreencastTarget(mainFrameID)
 	defer unregisterTarget()
 	s := newScreencastSession(sink, conn, mainFrameID, browserUA(), opts)

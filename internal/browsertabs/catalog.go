@@ -196,7 +196,6 @@ func Apply(root string, e Event) (Result, error) {
 				}
 			}
 			v.LastUsedAt = max(now, v.LastUsedAt+1)
-			v.Sleeping = false
 		case "start", "maintain":
 			if !identifier.MatchString(e.Token) {
 				return result, ErrInvalid
