@@ -37,7 +37,8 @@ it('loads a short page only when opened and applies Unread on the server', async
   expect(await screen.findByText('Report ready: 交付文件')).toBeTruthy()
   expect(screen.queryByText(/%2Fproject/)).toBeNull()
   expect(await screen.findByText('Old report')).toBeTruthy()
-  expect(api).toHaveBeenCalledTimes(2)
+  expect(api).toHaveBeenCalledTimes(1)
+  expect(vi.mocked(api).mock.calls.some(([, path]) => path.includes('/agent/notifications/summary'))).toBe(false)
   fireEvent.click(screen.getByRole('button', { name: 'agent.notification.unread' }))
   await screen.findByText('New report')
   expect(screen.queryByText('Old report')).toBeNull()
@@ -81,16 +82,46 @@ it('scopes a conversation workspace on the server and acknowledges only that con
 })
 
 it('limits the Home entry to its own instance even if a response includes another delivery', async () => {
-  vi.mocked(api).mockImplementation(async (_method, path) => ({ data: path.includes('/summary') ? { conversationId: 'main', unread: 1, cursor: 4 } : { items: [...notices, { ...notices[0], id: 900, conversation_id: 'project-main', title: 'Project delivery' }], nextCursor: null } }))
-  const state = { ...inbox(), unread: 99, cursor: 900 }, select = vi.fn()
+  vi.mocked(api).mockImplementation(async () => ({ data: { items: [...notices, { ...notices[0], id: 900, conversation_id: 'project-main', title: 'Project delivery' }], nextCursor: null } }))
+  const state = inbox(), select = vi.fn()
   render(<AgentInbox inbox={state} select={select} />)
   await screen.findByText('New report')
   expect(screen.queryByText('Project delivery')).toBeNull()
   expect(vi.mocked(api).mock.calls.every(([, path]) => path.includes('conversationId=main'))).toBe(true)
+  expect(vi.mocked(api).mock.calls.some(([, path]) => path.includes('/agent/notifications/summary'))).toBe(false)
   fireEvent.click(screen.getByRole('button', { name: 'agent.notification.readAll' }))
   await waitFor(() => expect(api).toHaveBeenCalledWith('POST', '/agent/notifications/read?conversationId=main', { eventId: 4 }))
   fireEvent.click(screen.getByText('New report'))
   await waitFor(() => expect(select).toHaveBeenCalledWith('main', 'branch', 'message'))
+})
+
+it('reuses upper inbox summary on Home without polling /agent/notifications/summary, and fetches summary for non-Home conversations', async () => {
+  vi.mocked(api).mockResolvedValue({ data: { items: notices, nextCursor: null } })
+  const homeState = { ...inbox(), unread: 0, cursor: 12 }
+  const view = render(<AgentInbox inbox={homeState} select={vi.fn()} />)
+  await screen.findByText('New report')
+  expect(vi.mocked(api).mock.calls.some(([, path]) => path.includes('/agent/notifications/summary'))).toBe(false)
+  expect((screen.getByRole('button', { name: 'agent.notification.readAll' }) as HTMLButtonElement).disabled).toBe(true)
+
+  view.rerender(<AgentInbox inbox={{ ...homeState, unread: 2, cursor: 12 }} select={vi.fn()} />)
+  const readAll = screen.getByRole('button', { name: 'agent.notification.readAll' }) as HTMLButtonElement
+  expect(readAll.disabled).toBe(false)
+  fireEvent.click(readAll)
+  await waitFor(() => expect(api).toHaveBeenCalledWith('POST', '/agent/notifications/read?conversationId=main', { eventId: 12 }))
+  expect(vi.mocked(api).mock.calls.some(([, path]) => path.includes('/agent/notifications/summary'))).toBe(false)
+
+  vi.mocked(api).mockClear()
+  const projectNotice = { ...notices[0], id: 7, conversation_id: 'project-main', title: 'Project update' }
+  vi.mocked(api).mockImplementation(async (_method, path) => ({
+    data: path.includes('/summary')
+      ? { conversationId: 'project-main', unread: 1, cursor: 20 }
+      : { items: [projectNotice], nextCursor: null },
+  }))
+  view.rerender(<AgentInbox conversationId="project-main" inbox={homeState} select={vi.fn()} />)
+  await screen.findByText('Project update')
+  expect(api).toHaveBeenCalledWith('GET', '/agent/notifications/summary?conversationId=project-main', undefined, expect.anything())
+  fireEvent.click(screen.getByRole('button', { name: 'agent.notification.readAll' }))
+  await waitFor(() => expect(api).toHaveBeenCalledWith('POST', '/agent/notifications/read?conversationId=project-main', { eventId: 20 }))
 })
 
 it('loads the source project inbox when opened by a system notice', async () => {

@@ -101,11 +101,17 @@ function ConversationInbox({ inbox, select, onNavigate, conversationId, schedule
   const { t, locale } = useI18n()
   const [unreadOnly, setUnreadOnly] = useState(false), [busy, setBusy] = useState(false), [failed, setFailed] = useState(false)
   const query = '&conversationId=' + encodeURIComponent(conversationId)
-  const summary = useAgentData<{ cursor: number; unread: number; conversationId?: string }>('/agent/notifications/summary?conversationId=' + encodeURIComponent(conversationId), 10000)
+  const isHomeMain = conversationId === inbox.conversations[0]?.id
+  const summary = useAgentData<{ cursor: number; unread: number; conversationId?: string }>(
+    isHomeMain ? null : '/agent/notifications/summary?conversationId=' + encodeURIComponent(conversationId),
+    10000,
+  )
   const pages = usePagedAgentData<AgentNotice>('/agent/notification-list?limit=20&unreadOnly=' + unreadOnly + query, 10000)
   const scope = agentDataKey('/agent/notification-list' + query)
   const [acknowledged, setAcknowledged] = useState({ scope, cursor: 0 })
-  const scopedSummary = summary.value?.conversationId === conversationId ? summary.value : undefined
+  const scopedSummary = isHomeMain
+    ? (inbox.cursor !== undefined || inbox.unread > 0 ? { cursor: inbox.cursor ?? 0, unread: inbox.unread } : undefined)
+    : (summary.value?.conversationId === conversationId ? summary.value : undefined)
   const readThrough = acknowledged.scope === scope ? acknowledged.cursor : 0
   const scheduledItems = scheduled.value?.items ?? []
   const scheduledUnread = scheduledItems.filter(item => !item.read)
@@ -134,7 +140,7 @@ function ConversationInbox({ inbox, select, onNavigate, conversationId, schedule
     const cursor = Math.max(scopedSummary?.cursor || 0, ...notices.map(n => n.id))
     try {
       const next = api('POST', '/agent/notifications/read?conversationId=' + encodeURIComponent(conversationId), { eventId: cursor })
-        .then(() => { setAcknowledged({ scope, cursor }); pages.refresh(); summary.refresh() })
+        .then(() => { setAcknowledged({ scope, cursor }); pages.refresh(); if (!isHomeMain) summary.refresh() })
       const cronRead = scheduledUnread.length
         ? api('POST', '/inbox/read', { ids: scheduledUnread.map(item => item.id) }).then(scheduled.refresh)
         : undefined

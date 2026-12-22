@@ -3,17 +3,13 @@ import { usePageActive } from '../../../page-activity'
 import { agentTimeline, groupAgentTimeline } from './agent-timeline'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { App, Dropdown, Input, Modal, Spin } from 'antd'
+import { App, Dropdown, Spin } from 'antd'
 import { api } from '../../../api'
-import { useRegisteredAgents } from '../../../agent-registry'
-import { agentName, isAgentKind, type AgentKind } from '../../../agent-kind'
-import { AgentLogo, ArrowDown, BellIcon, ChecklistIcon, ChevronDown, ClockIcon, CloseIcon, CodeIcon, FileTextIcon, MoreIcon, NotebookIcon, PanelRightIcon, RefreshIcon } from '../../../icons'
+import type { AgentKind } from '../../../agent-kind'
+import { ArrowDown, BellIcon, ChecklistIcon, CodeIcon, FileTextIcon, MoreIcon, NotebookIcon, PanelRightIcon, RefreshIcon } from '../../../icons'
 import { useI18n } from '../../../i18n'
 import { useLayout } from '../../../layout'
-import MobileSubPage from '../../MobileSubPage'
-import AgentMemory from '../memory/AgentMemory'
 import { openAgentPage } from '../workspace/agent-page-route'
-import AgentTasks from '../tasks/AgentTasks'
 import { agentFailure } from './agent-request-failure'
 import AgentWorkspaceRail from '../workspace/AgentWorkspaceRail'
 import { useAgentWorkspace } from '../workspace/useAgentWorkspace'
@@ -29,21 +25,16 @@ import type { AgentInboxState } from '../workspace/useAgentInbox'
 import type { AgentMessage } from '../workspace/agent-protocol'
 import type { AgentPreparedMessage, AgentRequestFields } from './agent-request-fields'
 import { queuedRequestFields } from './agent-request-fields'
-import AgentComposerPlus from './AgentComposerPlus'
-import AgentDraftFiles from './AgentDraftFiles'
-import ConversationComposer from '../../chat/ConversationComposer'
-import VoiceInput from '../../chat/VoiceInput'
 import AgentMessageView from './AgentMessageView'
 import AgentTaskActivity from '../tasks/AgentTaskActivity'
-import AgentCompactionStatus from './AgentCompactionStatus'
-import AgentContextDetails from './AgentContextDetails'
 import AgentActivity from '../workspace/AgentActivity'
 import { mainTaskActivities, groupExecutionSteps } from '../tasks/main-task-activity'
 import { useAgentAttachments } from './useAgentAttachments'
 import { useAgentModels } from './useAgentModels'
 import { MODEL_SETTINGS_CHANGED } from './agent-models'
 import { useAgentOutbox } from '../workspace/useAgentOutbox'
-import AgentOutbox from '../workspace/AgentOutbox'
+import AgentConversationComposer from './AgentConversationComposer'
+import AgentConversationDialogs, { type ConversationPanel } from './AgentConversationDialogs'
 import './agent-chat.css'
 
 const newKey = () => crypto.randomUUID()
@@ -76,21 +67,16 @@ export default function AgentConversation({ cid, branch = '', focusMessage = '',
   const setWorkspaceTask = (value: string) => { editWorkspaceTask(value); try { if (value) localStorage.setItem(workspaceSelectionKey, value); else localStorage.removeItem(workspaceSelectionKey) } catch { /* Keep selection in memory. */ } }
   const openWorkspaceTask = (id: string) => { setWorkspaceTask(id); workspace.change({ open: true, tab: 'tasks' }) }
   const [sending, setSending] = useState(false)
-  const agents = useRegisteredAgents().filter(agent => agent.managed !== false)
   const [target, setTarget] = useState('direct'), [executor, setExecutor] = useState<AgentKind>('codex')
-  const [panel, setPanel] = useState<'tasks' | 'memory' | 'context' | null>(null)
-  const showPanel = (next: 'tasks' | 'memory' | 'context') => {
+  const [panel, setPanel] = useState<ConversationPanel>(null)
+  const showPanel = (next: Exclude<ConversationPanel, null>) => {
     if (!project && phone && next !== 'context') { openAgentPage(next); return }
     if (wide && next !== 'context') { workspace.change({ open: true, tab: next }); setWorkspaceTask(''); setPanel(null) }
     else setPanel(next)
   }
   const [source, setSource] = useState<AgentMessage | null>(null)
-  const [memoryTitle, setMemoryTitle] = useState(''), [memoryBody, setMemoryBody] = useState('')
   const [error, setError] = useState('')
-  const [commandsDismissed, setCommandsDismissed] = useState(false)
-  const [commandsOpen, setCommandsOpen] = useState(false), [commandIndex, setCommandIndex] = useState(0)
   const [jumpLatest, setJumpLatest] = useState(false), [dragging, setDragging] = useState(false)
-  const fileInput = useRef<HTMLInputElement>(null)
   const models = useAgentModels(node)
   const [modelRequest, setModelRequest] = useState(0)
   const scroll = useRef<HTMLDivElement>(null), threadContent = useRef<HTMLDivElement>(null), stick = useRef(true), sendingRef = useRef(false)
@@ -301,7 +287,7 @@ export default function AgentConversation({ cid, branch = '', focusMessage = '',
       }
       if (!current()) { inbox?.refresh(); return }
       if (pending.current === request) { pending.current = null; if (project) localStorage.removeItem(request.scope + ':pending') }
-      if (consumeDraft && draftRef.current.trim() === value) { setDraft('', request.scope); try { localStorage.removeItem(request.scope) } catch {} }; setCommandsOpen(false); thread.refresh(); inbox?.refresh(); stick.current = true
+      if (consumeDraft && draftRef.current.trim() === value) { setDraft('', request.scope); try { localStorage.removeItem(request.scope) } catch {} }; thread.refresh(); inbox?.refresh(); stick.current = true
       if (consumeDraft && !project) { try { localStorage.removeItem(`roami.agent.draft.${node || 'local'}.new`) } catch {} }
       return true
     } catch (reason) {
@@ -316,7 +302,7 @@ export default function AgentConversation({ cid, branch = '', focusMessage = '',
     if (project && !project.isCurrent()) return
     try { await api('POST', path, body); thread.refresh(); inbox?.refresh() } catch (reason) { message.error(agentFailure(reason, t)) }
   }
-  const beginMemory = useCallback((m: AgentMessage) => { setSource(m); setMemoryTitle((m.content.text || '').slice(0, 80)); setMemoryBody(m.content.text || '') }, [])
+  const beginMemory = useCallback((m: AgentMessage) => { setSource(m) }, [])
   const deleteMessage = (item: AgentMessage) => {
     if (project || readOnly || !cid) return
     modal.confirm({
@@ -342,34 +328,19 @@ export default function AgentConversation({ cid, branch = '', focusMessage = '',
   const confirmDelete = useCallback((item: AgentMessage) => deleteRef.current(item), [])
   const submitRef = useRef(submit); submitRef.current = submit
   const answer = useCallback(async (text: string) => await submitRef.current(text, false, true) === true, [])
-  const saveMemory = async () => {
-    if (!source || project && !project.isCurrent()) return
-    try { await api('POST', '/agent/memories', { title: memoryTitle, body: memoryBody, sourceMessageId: source.id, conversationId: cid }); setSource(null); message.success(t('agent.memorySaved')) } catch (reason) { message.error(agentFailure(reason, t)) }
-  }
-  const slash = !commandsDismissed && (commandsOpen || (draft.startsWith('/') && !draft.includes(' ') && !draft.includes('\n')))
-    ? ['compact', 'model', 'status', 'tasks', 'memory', 'stop', 'help'].filter(name => commandsOpen || ('/' + name).startsWith(draft)) : []
   const addFiles = async (files: File[]) => {
     if (sending || readOnly || project && !project.isCurrent() || !files.length) return
     setTarget('direct')
     if (!await attachments.add(files)) message.error(t('agent.composer.fileLimit'))
   }
-  const openCommand = (name: string) => { setCommandsOpen(false); setCommandsDismissed(true); setCommandIndex(0); void submit('/' + name, false) }
   const enqueue = () => {
     if (readOnly || sendingRef.current || attachments.blocked || target !== 'direct' || !cid || (!draft.trim() && !attachments.ids.length)) return
     if (!outbox.enqueue(draft.trim(), attachments.items.flatMap(item => item.reference ? [item.reference] : []))) { message.error(t('agent.outbox.storageFailed')); return }
-    changeDraft(''); attachments.clear(); setCommandsOpen(false)
+    changeDraft(''); attachments.clear()
   }
   const queueDraft = !pending.current && !!cid && target === 'direct' && !draft.trim().startsWith('/') && (running || compacting || outbox.items.length > 0)
   const sendDraft = () => { if (queueDraft) enqueue(); else void submit() }
-  const composerActions = {
-    contextUsage: { cid: historical ? '' : cid, model: `${models.settings?.main?.model || ''}:${models.settings?.main?.contextWindow || ''}`, revision: `${thread.view?.turns.map(turn => turn.id + ':' + turn.state).join(',')}:${thread.view?.messages[thread.view.messages.length - 1]?.id}:${thread.view?.messages[thread.view.messages.length - 1]?.status}:${compact?.state}`, active: running || compacting },
-    onContext: () => showPanel('context'),
-    models, node, modelRequest, disabled: readOnly || sending, canCompact: !!cid && !readOnly && !compacting && !running && !project?.nativeModel && !project?.modelControlsDisabled,
-    canDelegate: !project && !attachments.items.length, onFiles: () => fileInput.current?.click(), onTask: project ? undefined : () => setTarget('loose'),
-    onCompact: () => { void submit('/compact', false) },
-    onCommands: () => { setCommandsDismissed(false); setCommandsOpen(value => !value); setCommandIndex(0) },
-    onSkill: (name: string) => { setTarget('direct'); changeDraft((draft ? draft + '\n\n' : '') + t('agent.composer.skillDraft', { name, path: 'skill://' + name }) + '\n') },
-  }
+  const contextRevision = `${thread.view?.turns.map(turn => turn.id + ':' + turn.state).join(',')}:${thread.view?.messages[thread.view.messages.length - 1]?.id}:${thread.view?.messages[thread.view.messages.length - 1]?.status}:${compact?.state}`
   const moreMenu = { items: [
     { key: 'debug', label: t('agent.debug'), icon: <CodeIcon size={16} /> },
     ...(!wide ? [
@@ -384,17 +355,7 @@ export default function AgentConversation({ cid, branch = '', focusMessage = '',
     <button type="button" className="tt-act" onClick={() => showPanel('tasks')}><ChecklistIcon size={18} />{t('agent.workspace.tasks')}</button>
     {secondaryActions}
   </>
-  const panelTitle = panel ? t(`agent.${panel}`) : ''
   const latestUserSeq = useMemo(() => bodies.reduce((seq, m) => m.role === 'user' ? Math.max(seq, m.seq) : seq, 0), [bodies])
-
-  const panelBody = <>
-
-      {panel === 'tasks' && <AgentTasks selectedTask={project ? workspaceTask : undefined} onSelectTask={project ? setWorkspaceTask : undefined} projects={projects} key={`${node || 'local'}:${cid}`} cid={cid} onSession={(session) => { setPanel(null); onSession(session) }} onChanged={() => { thread.refresh(); inbox?.refresh() }} onSelectConversation={(targetCid, targetBranch, targetMessage) => { setPanel(null); select(targetCid, targetBranch, targetMessage) }} />}
-      {panel === 'memory' && <AgentMemory cid={cid} projects={projects} select={(sourceCID, sourceBranch, sourceMessage) => { if (project && sourceCID !== cid) { setError(t('agent.requestFailed')); return }; setPanel(null); select(sourceCID, sourceBranch, sourceMessage) }} />}
-      {panel === 'context' && <AgentContextDetails key={`${node || 'local'}:${cid}:${branch}`} cid={cid} node={node} branch={branch} compaction={compact} running={running} readOnly={readOnly} onCompact={() => { void submit('/compact', false) }} onCancel={() => { if (compact) void action(`/agent/conversations/${encodeURIComponent(cid)}/compactions/${encodeURIComponent(compact.operationId)}/cancel`) }}>
-        <div className="agent-command-list">{['compact', 'status', 'tasks', 'memory', 'stop', 'help'].map((name) => <button className="tt-act" type="button" key={name} onClick={() => { changeDraft('/' + name + (name === 'compact' ? ' ' : '')); setPanel(null) }}><code>/{name}</code><span>{t('agent.command.' + name)}</span></button>)}</div>
-      </AgentContextDetails>}
-  </>
 
   return <div className="agent-workspace" style={inactive ? { display: 'none' } : undefined}><section className={`agent-chat${dragging ? ' is-dragging' : ''}`} aria-label={t('agent.title')}
     onDragOver={event => { if (event.dataTransfer.types.includes('Files')) { event.preventDefault(); setDragging(true) } }}
@@ -418,36 +379,24 @@ export default function AgentConversation({ cid, branch = '', focusMessage = '',
       {jumpLatest && <button type="button" className="agent-jump-latest" aria-label={t('agent.composer.latest')} onClick={() => { stick.current = true; scroll.current?.scrollTo({ top: scroll.current.scrollHeight, behavior: 'smooth' }); setJumpLatest(false) }}><ArrowDown size={18} /></button>}
     </div>
     {error && <div className="agent-feedback error" role="alert">{error}</div>}
-    <div className="agent-composer">
-      <AgentCompactionStatus value={compact} onOpen={() => showPanel('context')} />
-      <AgentOutbox key={draftKey} outbox={outbox} ready={outboxReady} running={running} />
-      <ConversationComposer className="agent-compose-card" minRows={phone ? 1 : 2} value={draft} onChange={value => { changeDraft(value); setCommandsDismissed(false); setCommandIndex(0); if (!value) setCommandsOpen(false) }} label={project?.inputLabel || t('agent.message')} placeholder={project?.placeholder || t(target === 'direct' ? 'agent.placeholder' : 'composer.taskPlaceholder')} maxLength={target === 'direct' ? 100000 : 20000} disabled={readOnly} hasAttachments={!!attachments.ids.length}
-        send={{ label: queueDraft ? t('agent.outbox.add') : project?.sendLabel || t(target !== 'direct' ? 'composer.createTask' : 'agent.send'), disabled: Boolean(project?.blockedReason) || sending || attachments.blocked || (target !== 'direct' && draft.trim().length > 20000), pending: sending, icon: queueDraft ? <ClockIcon size={16} /> : undefined, onClick: sendDraft }}
-        stop={running && !readOnly ? { label: t('agent.stop'), onClick: () => { void action(`/agent/conversations/${encodeURIComponent(cid)}/messages`, { requestKey: newKey(), text: '/stop' }) } } : undefined}
-        attachments={<AgentDraftFiles attachments={attachments} disabled={sending} imagesAvailable={!!models.settings?.main?.images} onError={() => message.error(t('agent.requestFailed'))} />}
-        suggestions={<>{slash.length > 0 && <div className="agent-slash" role="listbox" aria-label={t('agent.commands')}>{slash.map((name, index) => <button type="button" key={name} role="option" aria-selected={index === commandIndex % slash.length} onClick={() => { if (commandsOpen) openCommand(name); else void submit('/' + name) }}><code>/{name}</code><span>{t('agent.command.' + name)}</span></button>)}</div>}
-          {attachments.items.length > 0 && <div className="agent-compose-status"><span role="status">{t('agent.composer.attachmentMode')}</span></div>}</>}
-        onPaste={event => { if (event.clipboardData.files.length) { event.preventDefault(); void addFiles(Array.from(event.clipboardData.files)) } }}
-        onKeyDown={event => {
-          if (slash.length && ['ArrowDown', 'ArrowUp', 'Enter', 'Escape'].includes(event.key)) {
-            if (event.key === 'Escape') { event.preventDefault(); setCommandsOpen(false); setCommandsDismissed(true); return }
-            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); setCommandIndex(index => (index + (event.key === 'ArrowDown' ? 1 : -1) + slash.length) % slash.length); return }
-            if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); if (commandsOpen) openCommand(slash[commandIndex % slash.length]); else if (draft === '/' + slash[commandIndex % slash.length]) { void submit() } else { changeDraft('/' + slash[commandIndex % slash.length] + (slash[commandIndex % slash.length] === 'compact' ? ' ' : '')); setCommandsOpen(false) } }
-          }
-        }}
-        leading={<AgentComposerPlus {...composerActions} mode={project ? undefined : { task: target !== 'direct', onChange: task => setTarget(task ? 'loose' : 'direct') }} options={<>
-          <Dropdown trigger={['click']} menu={{ selectedKeys: [target], items: [{ key: 'loose', label: t('agent.loose') }, ...projects.map(project => ({ key: 'project:' + project.id, label: project.name }))], onClick: ({ key }) => setTarget(key) }}><button type="button" className="tt-pill sel" aria-label={t('agent.destination')}>{target === 'loose' ? t('agent.loose') : projects.find(project => 'project:' + project.id === target)?.name}<ChevronDown /></button></Dropdown>
-          <Dropdown overlayClassName="agent-executor-menu" trigger={['click']} menu={{ selectedKeys: [executor], items: agents.map(({ kind }) => ({ key: kind, label: kind === 'claude' ? 'Claude Code' : agentName(kind), icon: <AgentLogo kind={kind} /> })), onClick: ({ key }) => { if (key === 'native' || isAgentKind(key)) setExecutor(key) } }}><button type="button" className="tt-pill sel" aria-label={t('agent.executor')}><AgentLogo kind={executor} />{executor === 'claude' ? 'Claude Code' : agentName(executor)}<ChevronDown /></button></Dropdown></>} />}
-        settings={project?.modelControlsDisabled ? undefined : project?.nativeModel ? <span className="tt-pill">{project.nativeModel}</span> : <AgentComposerPlus {...composerActions} modelTrigger />}
-        voice={<VoiceInput inline scope={draftKey} hotkey={pageActive && !inactive} disabled={readOnly || inactive} accent="var(--accent)" onResult={text => changeDraft(draftRef.current + (draftRef.current ? '\n' : '') + text)} />} />
-      <input ref={fileInput} type="file" multiple className="agent-file-input" aria-label={t('agent.composer.addFiles')} onChange={event => { const files = Array.from(event.target.files || []); event.target.value = ''; void addFiles(files) }} />
-    </div>
+    <AgentConversationComposer cid={cid} node={node} draftKey={draftKey} draft={draft} onDraftChange={changeDraft}
+      onVoiceResult={text => changeDraft(draftRef.current + (draftRef.current ? '\n' : '') + text)}
+      phone={phone} pageActive={pageActive} inactive={inactive} project={project} projects={projects}
+      target={target} onTargetChange={setTarget} executor={executor} onExecutorChange={setExecutor}
+      sending={sending} readOnly={readOnly} historical={historical} running={running} compacting={compacting}
+      compaction={compact} contextRevision={contextRevision} models={models} modelRequest={modelRequest}
+      attachments={attachments} outbox={outbox} outboxReady={outboxReady} queueDraft={queueDraft}
+      onSend={sendDraft} onSubmitCommand={(command, consumeDraft) => { void submit(command, consumeDraft) }}
+      onStop={() => { void action(`/agent/conversations/${encodeURIComponent(cid)}/messages`, { requestKey: newKey(), text: '/stop' }) }}
+      onOpenContext={() => showPanel('context')} onAddFiles={addFiles} />
     {dragging && <div className="agent-drop-zone"><FileTextIcon size={24} /><span>{t('agent.composer.dropFiles')}</span></div>}
-    {phone && panel ? <MobileSubPage title={panelTitle} onBack={() => setPanel(null)}><div className="agent-project-panel">{panelBody}</div></MobileSubPage> : <Modal title={panelTitle} open={!!panel} onCancel={() => setPanel(null)} footer={null} destroyOnClose className={panel === 'tasks' ? 'agent-task-dialog' : undefined} wrapClassName={panel === 'tasks' ? 'agent-task-wrap' : undefined} centered={panel === 'tasks'} width={panel === 'tasks' ? 'calc(var(--sp-5) * 32)' : undefined}>{panelBody}</Modal>}
-    <Modal destroyOnClose title={t('agent.remember')} open={!!source} onCancel={() => setSource(null)} onOk={() => { void saveMemory() }} okText={t('agent.save')} cancelText={t('common.cancel')} okButtonProps={{ 'aria-label': t('agent.save'), disabled: !memoryBody.trim() || memoryBody.length > 20000 }}>
-      <label className="agent-field">{t('agent.memoryTitle')}<Input aria-label={t('agent.memoryTitle')} value={memoryTitle} maxLength={200} onChange={(e) => setMemoryTitle(e.target.value)} /></label>
-      <label className="agent-field">{t('agent.memoryBody')}<Input.TextArea aria-label={t('agent.memoryBody')} value={memoryBody} autoSize={{ minRows: 4, maxRows: 10 }} maxLength={20000} onChange={(e) => setMemoryBody(e.target.value)} /></label>
-    </Modal>
+    <AgentConversationDialogs cid={cid} branch={branch} node={node} phone={phone} project={project} projects={projects}
+      panel={panel} onClosePanel={() => setPanel(null)} workspaceTask={workspaceTask} onSelectWorkspaceTask={setWorkspaceTask}
+      compaction={compact} running={running} readOnly={readOnly} onSession={onSession}
+      onChanged={() => { thread.refresh(); inbox?.refresh() }} onSelectConversation={select} onMemoryError={setError}
+      onCompact={() => { void submit('/compact', false) }}
+      onCancelCompaction={() => { if (compact) void action(`/agent/conversations/${encodeURIComponent(cid)}/compactions/${encodeURIComponent(compact.operationId)}/cancel`) }}
+      onInsertCommand={changeDraft} memorySource={source} onCloseMemory={() => setSource(null)} />
   </section>
   {inbox && !inactive && wide && workspace.open && <AgentWorkspaceRail key={`${node || 'local'}:${cid}:${thread.view?.branchId || ''}`} cid={cid} connected={thread.connected} actions={secondaryActions} inbox={inbox} tab={workspace.tab} task={workspaceTask} change={tab => { workspace.change({ tab }); setWorkspaceTask('') }} close={() => workspace.change({ open: false })} onTask={openWorkspaceTask} onSession={onSession} onChanged={() => { thread.refresh(); inbox?.refresh() }} projects={projects} select={select} />}
   </div>
