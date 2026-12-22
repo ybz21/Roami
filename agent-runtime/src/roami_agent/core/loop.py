@@ -30,6 +30,41 @@ from roami_agent.protocol.tool_batches import invalid_ending_batch
 from roami_agent.protocol.turn_progress import turn_progress
 
 
+def _is_structured_json_reply(text: str) -> bool:
+    stripped = text.strip()
+    if not stripped or stripped[0] not in "{[":
+        return False
+    try:
+        return isinstance(json.loads(stripped), (dict, list))
+    except ValueError:
+        return False
+
+
+def _plain_text_fastpath_eligible(
+    turn: dict,
+    plan: dict,
+    *,
+    role: str,
+    completion,
+    finalizing: bool,
+    turn_used_tools: bool,
+) -> bool:
+    if (
+        role != "main"
+        or completion is not None
+        or finalizing
+        or turn_used_tools
+        or turn.get("trigger_kind", "user") != "user"
+        or turn.get("nativeCli")
+        or plan.get("coordinationEvidence")
+    ):
+        return False
+    current_messages = plan.get("messages", [])[plan.get("currentTurnStart", 0) :]
+    return not any(
+        message.get("role") == "tool" or message.get("tool_calls") for message in current_messages
+    )
+
+
 class AgentLoop:
     def __init__(
         self,
@@ -165,6 +200,7 @@ class AgentLoop:
                 seen_rejections = set()
                 finalizing = False
                 finalization_error = None
+                turn_used_tools = False
 
                 async def prepare_context():
                     nonlocal catalog
@@ -205,6 +241,14 @@ class AgentLoop:
                         and self.require_final_tool
                         and not finalizing
                         and any(tool["function"]["name"] == "reply" for tool in catalog)
+                    )
+                    plain_fastpath_candidate = _plain_text_fastpath_eligible(
+                        turn,
+                        plan,
+                        role=role,
+                        completion=completion,
+                        finalizing=finalizing,
+                        turn_used_tools=turn_used_tools,
                     )
                     wire_hash = hashlib.sha256(
                         encoded(
@@ -282,18 +326,24 @@ class AgentLoop:
                                 if part.kind == "text":
                                     text += part.value
                                     buffer += part.value
-                                    await preview.observe_text(text)
-                                    if (
-                                        first_delta
-                                        or len(buffer.encode()) >= 1024
-                                        or self.clock() - flushed >= 0.1
-                                    ) and (
-                                        not tool_final
+                                    if not plain_fastpath_candidate:
+                                        await preview.observe_text(text)
+                                    can_stream_delta = (
+                                        (not tool_final or plain_fastpath_candidate)
+                                        and not (
+                                            plain_fastpath_candidate
+                                            and text.lstrip().startswith(("{", "["))
+                                        )
                                         and (
                                             role != "main"
                                             or not await self.gateway.reply_error(turn, text)
                                         )
-                                    ):
+                                    )
+                                    if (
+                                        first_delta
+                                        or len(buffer.encode()) >= 1024
+                                        or self.clock() - flushed >= 0.1
+                                    ) and can_stream_delta:
                                         await self.journal.delta(turn, mid, text, buffer)
                                         buffer, flushed = "", self.clock()
                                         first_delta = False
@@ -317,12 +367,18 @@ class AgentLoop:
                         self.preemptible.discard(tid)
                         plan, prompt = await prepare_context()
                         continue
+                    plain_fastpath = (
+                        plain_fastpath_candidate
+                        and not calls
+                        and bool(text.strip())
+                        and not _is_structured_json_reply(text)
+                    )
                     await preview.finish(calls, text)
                     self.preemptible.discard(tid)
                     phase = "tools"
                     invalid_reply = (
                         role == "main"
-                        and not tool_final
+                        and (not tool_final or plain_fastpath)
                         and text.strip()
                         and await self.gateway.reply_error(
                             {**turn, "finalReplyCandidate": not calls}, text
@@ -335,9 +391,14 @@ class AgentLoop:
                         and not invalid_reply
                         and self.reply_reviewer is not None
                         and not tool_final
+                        and not plain_fastpath
                     ):
                         invalid_reply = await self.reply_reviewer.final_error(turn, text)
-                    if not calls and text.strip() and (invalid_reply or tool_final):
+                    if (
+                        not calls
+                        and text.strip()
+                        and (invalid_reply or (tool_final and not plain_fastpath))
+                    ):
                         calls = [
                             {
                                 "id": "call_" + identity()[:24],
@@ -345,7 +406,7 @@ class AgentLoop:
                                 "function": {"name": "reply", "arguments": encoded({"text": text})},
                             }
                         ]
-                    if invalid_reply or tool_final:
+                    if invalid_reply or (tool_final and not plain_fastpath):
                         text, buffer = "", ""
                     if buffer:
                         await self.journal.delta(turn, mid, text, buffer)
@@ -379,6 +440,7 @@ class AgentLoop:
                     if not calls:
                         await self.context.after_turn(turn, instructions, catalog)
                         return text
+                    turn_used_tools = True
                     handed_off = role == "main"
                     request_complete = False
                     rejections = set()

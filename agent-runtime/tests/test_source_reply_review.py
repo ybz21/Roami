@@ -287,11 +287,13 @@ async def test_streamed_final_rejection_requires_main_correction(store):
             if messages[0]["content"] == REVIEW_INSTRUCTIONS:
                 self.reviews += 1
                 payload = json.loads(messages[-1]["content"])
-                accepted = payload["proposedReplyText"] == "7"
+                accepted = json.loads(payload["proposedReplyText"]) == {"count": 7}
                 yield review_event({"accepted": accepted, "feedback": "人数改成7"}, tools)
+            elif not tools:
+                yield ModelEvent("text", json.dumps({"count": 7}))
             else:
                 self.primary += 1
-                yield ModelEvent("text", "6" if self.primary == 1 else "7")
+                yield ModelEvent("text", json.dumps({"count": 6 if self.primary == 1 else 7}))
             yield ModelEvent("usage", {"input_tokens": 10, "output_tokens": 2})
 
     model = Model()
@@ -299,7 +301,7 @@ async def test_streamed_final_rejection_requires_main_correction(store):
     await runtime.start()
     try:
         c = await runtime.conversations.create("alice")
-        receipt = await runtime.chat.submit("alice", c["id"], "one", "人数改成7，只回复整数")
+        receipt = await runtime.chat.submit("alice", c["id"], "one", "人数改成7，只回复JSON")
         await until(
             store,
             lambda db: row(
@@ -315,9 +317,103 @@ async def test_streamed_final_rejection_requires_main_correction(store):
             for m in snapshot["messages"]
             if m["role"] == "assistant" and m["status"] == "completed" and m["content"].get("text")
         ]
-        assert [m["content"]["text"] for m in committed] == ["7"]
+        assert [json.loads(m["content"]["text"]) for m in committed] == [{"count": 7}]
         assert model.primary == 2 and model.reviews == 2
         assert not runtime.reply_review.contexts
+    finally:
+        await runtime.close()
+
+
+async def test_plain_text_casual_reply_fastpath_uses_one_model_call_and_skips_review(store):
+    class Model:
+        model = "saved-main"
+        calls = 0
+
+        async def stream(self, messages, tools):
+            self.calls += 1
+            assert messages[0]["content"] != REVIEW_INSTRUCTIONS
+            yield ModelEvent("text", "你好，有什么需要随时告诉我，let me know!")
+            yield ModelEvent("usage", {"input_tokens": 10, "output_tokens": 5})
+
+    model = Model()
+    runtime = Runtime(store, model, review_replies=True, require_final_tool=True)
+    await runtime.start()
+    try:
+        c = await runtime.conversations.create("alice")
+        receipt = await runtime.chat.submit("alice", c["id"], "chat-1", "你好")
+        await until(
+            store,
+            lambda db: row(
+                db,
+                "SELECT t.id FROM turns t JOIN jobs j ON j.aggregate_id=t.id AND j.kind='turn.run' "
+                "WHERE t.id=? AND t.state='completed' AND j.state='done'",
+                (receipt["turnId"],),
+            ),
+        )
+        assert model.calls == 1
+        events = await runtime.conversations.events("alice", c["id"])
+        assert not any(e["kind"] in {"reply.preview", "reply.source_review"} for e in events)
+        snapshot = await runtime.conversations.messages("alice", c["id"])
+        committed = [
+            m["content"]["text"]
+            for m in snapshot["messages"]
+            if m["role"] == "assistant" and m["status"] == "completed" and m["content"].get("text")
+        ]
+        assert committed == ["你好，有什么需要随时告诉我，let me know!"]
+    finally:
+        await runtime.close()
+
+
+async def test_plain_text_after_tool_call_still_triggers_source_review(store):
+    from roami_agent.protocol.tools import Tool, object_schema
+
+    class Model:
+        model = "saved-main"
+        primary = 0
+        reviews = 0
+
+        async def stream(self, messages, tools):
+            if messages[0]["content"] == REVIEW_INSTRUCTIONS:
+                self.reviews += 1
+                yield review_event({"accepted": True, "feedback": ""}, tools)
+            else:
+                self.primary += 1
+                if self.primary == 1:
+                    yield ModelEvent(
+                        "tool",
+                        {
+                            "id": "lookup-1",
+                            "type": "function",
+                            "function": {"name": "lookup_note", "arguments": "{}"},
+                        },
+                    )
+                else:
+                    yield ModelEvent("text", "Found the note.")
+            yield ModelEvent("usage", {"input_tokens": 10, "output_tokens": 3})
+
+    async def lookup_note(args, binding):
+        return {"note": "alpha"}
+
+    model = Model()
+    runtime = Runtime(store, model, review_replies=True, require_final_tool=True)
+    runtime.tools.directory = None
+    runtime.tools.add(
+        Tool("lookup_note", "Read note", object_schema({}), lookup_note, main=True, effect="read")
+    )
+    await runtime.start()
+    try:
+        c = await runtime.conversations.create("alice")
+        receipt = await runtime.chat.submit("alice", c["id"], "tool-1", "Check the note")
+        await until(
+            store,
+            lambda db: row(
+                db,
+                "SELECT t.id FROM turns t JOIN jobs j ON j.aggregate_id=t.id AND j.kind='turn.run' "
+                "WHERE t.id=? AND t.state='completed' AND j.state='done'",
+                (receipt["turnId"],),
+            ),
+        )
+        assert model.primary == 2 and model.reviews == 1
     finally:
         await runtime.close()
 

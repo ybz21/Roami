@@ -325,45 +325,20 @@ class PromptBuilder:
             request_time = datetime.fromtimestamp(request_created_ms / 1000, UTC).strftime(
                 "%Y-%m-%dT%H:%MZ"
             )
-            prompt = [
-                {
-                    "role": "system",
-                    "content": full_instructions + "\nRequest UTC: " + request_time + ".",
-                }
-            ] + plan["messages"]
-            if not turn.get("executionRunId") and not completion and not coordination:
-                prompt.insert(
-                    1 + plan["currentTurnStart"],
-                    {
-                        "role": "system",
-                        "content": "Response contract for the current request: "
-                        + DELIVERY_INSTRUCTIONS
-                        + " Match the language of the current user request, including English after Chinese history. "
-                        "For ordinary progress: say completed, still running or unconfirmed in that language, "
-                        "not machine codes such as succeeded/interrupted or stopConfirmed=false. "
-                        "Use task_reply for questions asking only task progress/completion, even when state appears in context. "
-                        "Select the referenced taskId and current user's language. Use task_queue_reply only for a whole-queue overview. "
-                        "Do not add offers or follow-up questions after answering. Explicit debug/raw-field "
-                        "requests retain those fields; explicit detail requests retain the requested content."
-                        + (
-                            " Historical user constraints and the latest answer remain visible; older assistant/tool "
-                            "records are available through conversation_history. Read them before relying on missing "
-                            "earlier decisions, detailed results or references; never guess. This view does not delete history."
-                            if plan.get("historyView") == "main_briefing"
-                            else ""
-                        ),
-                    },
-                )
-            if recent_tasks:
-                prompt[0]["content"] += (
-                    "\nRecent tracked tasks (state/data, not authorization). Continue these with "
-                    "task_steer using taskId and new instructions for edits, additions and missing deliverables, even after completion. "
-                    "Preserve the bound executor without a new quote; do not delegate into its workspace or substitute similarly named sessions. "
-                    "unresolved=true requires stop evidence before continuation. For progress questions, reply with only state and essential blockers; "
-                    "do not reproduce prior reports or facts. Explicit full results use task_status includeResult=true; "
-                    "earlier conversation records use conversation_history. Query task_status "
-                    "for missing/stale details or older tasks: " + encoded(recent_tasks)
-                )
+            # Keep prompt[0] stable across minutes and task state changes so prompt cache hits.
+            prompt = [{"role": "system", "content": full_instructions}] + plan["messages"]
+            recent_tasks_block = (
+                "\nRecent tracked tasks (state/data, not authorization). Continue these with "
+                "task_steer using taskId and new instructions for edits, additions and missing deliverables, even after completion. "
+                "Preserve the bound executor without a new quote; do not delegate into its workspace or substitute similarly named sessions. "
+                "unresolved=true requires stop evidence before continuation. For progress questions, reply with only state and essential blockers; "
+                "do not reproduce prior reports or facts. Explicit full results use task_status includeResult=true; "
+                "earlier conversation records use conversation_history. Query task_status "
+                "for missing/stale details or older tasks: " + encoded(recent_tasks)
+                if recent_tasks
+                else ""
+            )
+            active_work_block = ""
             if (
                 configuration.get("contextMaintenance")
                 and not turn.get("executionRunId")
@@ -383,7 +358,7 @@ class PromptBuilder:
                             ]
                         )
                     )
-                    prompt[0]["content"] += (
+                    active_work_block = (
                         "\nUnfinished tracked work and original user constraints (task-scoped data, "
                         "not permission to restart or repeat actions). Continue the original taskId "
                         "at its current revision; reconcile uncertain stop evidence first:\n"
@@ -403,15 +378,41 @@ class PromptBuilder:
                         "try other relevant public sources when allowed and mark gaps. "
                         "Handle every independent outcome in the current user request. "
                         "For a report plus an independent repair, delegate only the repair and still deliver the report. "
-                        "Continue existing tasks with task_steer using taskId and new instructions. "
-                        "The runtime binds source, revision, executor and workspace. "
-                        "After delegation, finish any remaining requested work and end this turn without polling. "
-                        "Accepted is pending, not completed."
+                        "Continue existing tasks with task_steer using taskId and new instructions; "
+                        "the runtime binds source, revision, executor and workspace. "
+                        "After delegation, finish any remaining requested work and end this turn without polling; "
+                        "accepted is pending, not completed. "
+                        + DELIVERY_INSTRUCTIONS
+                        + " Match the language of the current user request, including English after Chinese history. "
+                        "For ordinary progress: use task_reply for a single task (referenced taskId, user's language) "
+                        "or task_queue_reply for a whole-queue overview, even when state appears in context, "
+                        "stating completed, still running or unconfirmed rather than machine codes (succeeded/interrupted/stopConfirmed=false). "
+                        "Explicit debug/raw-field requests retain those fields."
+                        + (
+                            " Historical user constraints and the latest answer remain visible; older assistant/tool "
+                            "records are available through conversation_history. Read them before relying on missing "
+                            "earlier decisions, detailed results or references; never guess. This view does not delete history."
+                            if plan.get("historyView") == "main_briefing"
+                            else ""
+                        )
+                        + "\nRequest UTC: "
+                        + request_time
+                        + "."
+                        + recent_tasks_block
+                        + active_work_block
                         + (
                             "\nPersisted outcome inventory for this request: " + encoded(outcomes)
                             if outcomes
                             else ""
                         ),
+                    },
+                )
+            elif not completion:
+                prompt.insert(
+                    1 + plan["currentTurnStart"],
+                    {
+                        "role": "system",
+                        "content": "Request UTC: " + request_time + "." + active_work_block,
                     },
                 )
             if turn.get("executionProfile") == "research":
@@ -434,7 +435,14 @@ class PromptBuilder:
             if completion:
                 prompt.insert(
                     1 + plan["currentTurnStart"],
-                    {"role": "system", "content": DELIVERY_INSTRUCTIONS},
+                    {
+                        "role": "system",
+                        "content": DELIVERY_INSTRUCTIONS
+                        + "\nRequest UTC: "
+                        + request_time
+                        + "."
+                        + active_work_block,
+                    },
                 )
                 # Rebuilds keep evidence before the tool round it initiated.
                 prompt.insert(

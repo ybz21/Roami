@@ -60,11 +60,8 @@ def candidate(page):
     return next((m for m in page["messages"] if m["content"].get("replyPreview")), None)
 
 
-@pytest.mark.parametrize("plain_text", [False, True])
-async def test_candidate_streams_before_model_finish_and_review_without_final_messages(
-    store, plain_text
-):
-    model = StreamingReply(plain_text)
+async def test_candidate_streams_before_model_finish_and_review_without_final_messages(store):
+    model = StreamingReply(plain_text=False)
     runtime = Runtime(store, model, require_final_tool=True, review_replies=True)
     run = None
     try:
@@ -123,6 +120,43 @@ async def test_candidate_streams_before_model_finish_and_review_without_final_me
         assert all(
             "First second" not in e["payload_json"] for e in replay if e["kind"] == "reply.preview"
         )
+    finally:
+        if run and not run.done():
+            run.cancel()
+            await asyncio.gather(run, return_exceptions=True)
+        await runtime.close()
+
+
+async def test_plain_text_fastpath_streams_directly_without_checking_or_source_review(store):
+    model = StreamingReply(plain_text=True)
+    runtime = Runtime(store, model, require_final_tool=True, review_replies=True)
+    run = None
+    try:
+        turn = await claimed_turn(runtime)
+        run = asyncio.create_task(runtime.loop.run(turn, "main"))
+        await asyncio.wait_for(model.first.wait(), 3)
+        first = await preview_page(runtime, turn)
+        assert candidate(first) is None
+        events = await runtime.conversations.events(
+            "alice", turn["conversation_id"], summaries=True
+        )
+        assert [e["payload"]["text"] for e in events if e["kind"] == "message.delta"] == ["First"]
+        assert not any(e["kind"] == "reply.preview" for e in events)
+        await asyncio.sleep(0.11)
+        model.advance.set()
+        await asyncio.wait_for(model.second.wait(), 3)
+        model.finish.set()
+        assert await asyncio.wait_for(run, 3) == "First second"
+        assert not model.reviewing.is_set()
+        final = await preview_page(runtime, turn)
+        assert candidate(final) is None
+        assert [
+            m["content"]["text"]
+            for m in final["messages"]
+            if m["role"] == "assistant" and m["content"].get("text")
+        ] == ["First second"]
+        replay = await runtime.conversations.events("alice", turn["conversation_id"])
+        assert not any(e["kind"] in {"reply.preview", "reply.source_review"} for e in replay)
     finally:
         if run and not run.done():
             run.cancel()
