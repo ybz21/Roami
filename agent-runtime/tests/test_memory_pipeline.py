@@ -107,6 +107,7 @@ async def test_retrieval_literal_or_scope_validity_and_bounded_character_fallbac
         write=True,
     )
     assert await memory.search("alice", "Python", conversation_id=c["id"]) == []
+
     await store.call(
         lambda db: db.execute(
             "UPDATE memory_records SET valid_from_ms=1 WHERE id=?", (good["id"],)
@@ -135,6 +136,28 @@ async def test_retrieval_literal_or_scope_validity_and_bounded_character_fallbac
 
     await store.call(recent, write=True)
     assert await memory.search("alice", "话", conversation_id=c["id"]) == []
+
+
+async def test_recall_and_get_hide_memories_with_omitted_sources(store):
+    memory = Memories(store)
+    conversation, receipt, _ = await source(store, text="Keep this hidden source")
+    saved = await memory.save(
+        "alice",
+        "private source memory",
+        "Python memory",
+        receipt["messageId"],
+        conversation_id=conversation["id"],
+    )
+    await store.call(
+        lambda db: db.execute(
+            "INSERT INTO context_omissions(owner_id,message_id,reason,created_ms) VALUES(?,?,?,?)",
+            ("alice", receipt["messageId"], "test", now_ms()),
+        ),
+        write=True,
+    )
+    assert await memory.search("alice", "Python", conversation_id=conversation["id"]) == []
+    with pytest.raises(DomainError, match="MEMORY_NOT_FOUND"):
+        await memory.get("alice", saved["id"])
 
 
 def timestamp(value):
@@ -205,7 +228,7 @@ async def test_daily_unique_counts_cross_day_late_events_and_no_resurrection(sto
     assert current[0]["revision"] == 1
     assert current[0]["source_watermark"] > snapshots[0]["source_watermark"]
     assert await daily.refresh("bob", "2024-01-01") == []
-    await Memories(store).delete("alice", current[1]["memory_id"])
+    await Memories(store).forget("alice", current[1]["memory_id"], forget_sources=False)
     await daily.refresh("alice", "2024-01-01")
     assert (
         await store.call(
@@ -391,7 +414,7 @@ async def test_ordinary_delete_invalidates_derived_memories_but_forget_tracks_pr
             ),
             write=True,
         )
-        await runtime.memory.delete("alice", memory["id"])
+        await runtime.memory.forget("alice", memory["id"], forget_sources=False)
         assert (
             await store.call(
                 lambda db: row(db, "SELECT state FROM memory_records WHERE id=?", (derived["id"],))
@@ -404,7 +427,8 @@ async def test_ordinary_delete_invalidates_derived_memories_but_forget_tracks_pr
         plan = await runtime.context.project("alice", c["id"])
         assert "private detail" not in json.dumps(plan["messages"])
         assert "follow-up" in json.dumps(plan["messages"])
-        assert (await runtime.memory.get("alice", independent["id"]))["state"] == "active"
+        with pytest.raises(DomainError, match="MEMORY_NOT_FOUND"):
+            await runtime.memory.get("alice", independent["id"])
         transcript = await runtime.conversations.messages("alice", c["id"])
         assert len(transcript["messages"]) == 4
         manifests = await store.call(

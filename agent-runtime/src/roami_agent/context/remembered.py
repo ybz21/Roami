@@ -1,6 +1,5 @@
 """Bounded automatic recall with source references for context admission."""
 
-from roami_agent.context.token_estimate import text_tokens
 from roami_agent.protocol.serialization import encoded
 
 
@@ -27,13 +26,18 @@ class RememberedContext:
             "include_global": True,
             "limit": limit,
         }
-        preferences = await self.retrieval.recall(turn["owner_id"], "", kind="preference", **scope)
+        preferences = await self.retrieval.recall(
+            turn["owner_id"], "", kind="preference", include_sources=False, **scope
+        )
         relevant = (
-            await self.retrieval.recall(turn["owner_id"], query[:1000], **scope)
+            await self.retrieval.recall(
+                turn["owner_id"], query[:1000], include_sources=False, **scope
+            )
             if query
             else {"hits": []}
         )
         selected, evidence, seen = [], [], set()
+        encoded_length = 2
         for hit in [*preferences["hits"], *relevant["hits"]]:
             if hit["id"] in seen:
                 continue
@@ -44,9 +48,12 @@ class RememberedContext:
                 "title": hit["title"],
                 "body": hit["body"],
             }
-            if text_tokens(encoded([*selected, item])) > token_limit:
+            item_length = len(encoded(item))
+            next_length = encoded_length + item_length + (1 if selected else 0)
+            if (next_length + 3) // 4 > token_limit:
                 continue
             selected.append(item)
+            encoded_length = next_length
             evidence.append({"memoryId": hit["id"], "revision": hit["revision"]})
             if len(selected) == limit:
                 break

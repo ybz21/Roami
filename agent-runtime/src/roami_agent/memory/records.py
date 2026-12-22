@@ -5,10 +5,11 @@ from roami_agent.memory.daily import DailyMemories
 from roami_agent.memory.detail import MemoryDetails
 from roami_agent.memory.evidence import read_evidence
 from roami_agent.memory.provenance import seed_dependencies
+from roami_agent.memory.visibility import ACTIVE_VISIBLE
 from roami_agent.memory.writer import commit_memory
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import now_ms
-from roami_agent.retrieval.memory_search import FORGOTTEN_PROMOTED_PREFERENCE, MemorySearch
+from roami_agent.retrieval.memory_search import MemorySearch
 from roami_agent.storage.database import event, row, rows
 from roami_agent.storage.transcript_repository import owned
 
@@ -67,28 +68,12 @@ class Memories:
         def read(db):
             memory = row(
                 db,
-                "SELECT * FROM memory_records WHERE id=? AND owner_id=? AND state='active' "
-                "AND valid_from_ms<=? AND (valid_until_ms IS NULL OR valid_until_ms>?) "
-                "AND (expires_ms IS NULL OR expires_ms>?)",
+                "SELECT r.* FROM memory_records r WHERE r.id=? AND r.owner_id=? AND "
+                + ACTIVE_VISIBLE,
                 (memory_id, owner, now_ms(), now_ms(), now_ms()),
             )
             if not memory:
                 raise DomainError("MEMORY_NOT_FOUND", 404)
-            if row(
-                db,
-                "SELECT 1 FROM memory_records r WHERE r.id=? AND r.owner_id=? AND "
-                + FORGOTTEN_PROMOTED_PREFERENCE,
-                (memory_id, owner),
-            ):
-                raise DomainError("MEMORY_SOURCE_NOT_FOUND", 404)
-            if row(
-                db,
-                "SELECT 1 FROM memory_sources s LEFT JOIN artifacts a ON a.id=s.artifact_id "
-                "WHERE s.memory_id=? AND s.artifact_id IS NOT NULL "
-                "AND (a.id IS NULL OR a.deleted_ms IS NOT NULL OR a.owner_id!=?)",
-                (memory_id, owner),
-            ):
-                raise DomainError("MEMORY_SOURCE_NOT_FOUND", 404)
             memory["sources"] = rows(
                 db, "SELECT * FROM memory_sources WHERE memory_id=?", (memory_id,)
             )
@@ -224,9 +209,6 @@ class Memories:
 
         return await self.db.call(write, write=True)
 
-    async def delete(self, owner, memory_id):
-        return await self.forget(owner, memory_id, forget_sources=False)
-
     async def forget(self, owner, memory_id, *, forget_sources=True, candidate_only=False):
         def write(db):
             memory = row(
@@ -312,10 +294,6 @@ class Memories:
             db.execute(
                 "WITH RECURSIVE affected(id) AS (SELECT derived_id FROM memory_edges WHERE parent_id=? UNION SELECT e.derived_id FROM memory_edges e JOIN affected a ON e.parent_id=a.id) UPDATE memory_records SET state='candidate',updated_ms=? WHERE id IN (SELECT id FROM affected) AND owner_id=? AND state IN ('active','conflict')",
                 (memory_id, now_ms(), owner),
-            )
-            db.execute(
-                "DELETE FROM memory_embeddings WHERE memory_id=? OR memory_id IN (WITH RECURSIVE affected(id) AS (SELECT derived_id FROM memory_edges WHERE parent_id=? UNION SELECT e.derived_id FROM memory_edges e JOIN affected a ON e.parent_id=a.id) SELECT id FROM affected)",
-                (memory_id, memory_id),
             )
             if forget_sources:
                 if self.cancel_forgotten:

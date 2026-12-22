@@ -3,6 +3,7 @@
 from roami_agent.memory.catalog import ACTIVE, RECORD_FIELDS, RECORD_JOINS
 from roami_agent.memory.evidence import read_evidence
 from roami_agent.memory.intake import remembered_body
+from roami_agent.memory.visibility import OMITTED_SOURCE
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import now_ms
 from roami_agent.storage.database import row, rows
@@ -25,9 +26,9 @@ def browser_record(db, owner, memory_id):
         (owner, memory_id, *([now_ms()] * 3)),
     ):
         raise DomainError("MEMORY_NOT_FOUND", 404)
-    if row(
+    if not row(
         db,
-        "SELECT 1 FROM memory_sources s JOIN context_omissions o ON o.message_id=s.message_id AND o.owner_id=? WHERE s.memory_id=?",
+        "SELECT r.id FROM memory_records r WHERE r.owner_id=? AND r.id=? AND " + OMITTED_SOURCE,
         (owner, memory_id),
     ):
         raise DomainError("MEMORY_SOURCE_NOT_FOUND", 404)
@@ -80,7 +81,9 @@ class MemoryDetails:
                 "SELECT "
                 + RECORD_FIELDS
                 + RECORD_JOINS
-                + "WHERE r.owner_id=? AND r.canonical_key=? AND r.state='superseded' AND NOT EXISTS (SELECT 1 FROM memory_sources s JOIN context_omissions o ON o.message_id=s.message_id AND o.owner_id=r.owner_id WHERE s.memory_id=r.id) ORDER BY r.updated_ms DESC,r.id LIMIT 51",
+                + "WHERE r.owner_id=? AND r.canonical_key=? AND r.state='superseded' AND "
+                + OMITTED_SOURCE
+                + " ORDER BY r.updated_ms DESC,r.id LIMIT 51",
                 (owner, record["canonical_key"]),
             )
             for item in revisions:
@@ -121,12 +124,7 @@ class MemoryDetails:
                     revisions.append(previous)
             visible = {}
             for item in revisions:
-                if not row(
-                    db,
-                    "SELECT 1 FROM memory_sources s JOIN context_omissions o ON o.message_id=s.message_id AND o.owner_id=? WHERE s.memory_id=?",
-                    (owner, item["id"]),
-                ):
-                    visible[item["id"]] = item
+                visible[item["id"]] = item
             items = sorted(
                 visible.values(), key=lambda item: (item["updated_ms"], item["id"]), reverse=True
             )

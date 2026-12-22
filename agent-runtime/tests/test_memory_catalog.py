@@ -54,7 +54,7 @@ async def test_catalog_browses_scoped_and_personal_records_without_changing_reca
         conversation_id=c2["id"],
     )
     assert (await memory.catalog.list("alice", state="candidate"))["total"] == 1
-    await memory.delete("alice", local["id"])
+    await memory.forget("alice", local["id"], forget_sources=False)
     assert (await memory.catalog.list("alice"))["total"] == 2
     await store.call(
         lambda db: db.execute(
