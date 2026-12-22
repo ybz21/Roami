@@ -37,6 +37,27 @@ def directory_key(task):
     return node, os.path.realpath(directory) if node == "local" else os.path.normpath(directory)
 
 
+def isolated_new_session_task(task):
+    """True when a task allocates a fresh isolated session with no shared directory target."""
+    if task.get("native_binding_json") is not None or directory_key(task) is not None:
+        return False
+    try:
+        target = json.loads(task.get("target_json") or "null")
+        intent = json.loads(task.get("intent_json") or "{}")
+    except (ValueError, TypeError):
+        return False
+    if not isinstance(target, dict):
+        target = intent.get("target", {}) if isinstance(intent, dict) else {}
+    if not isinstance(target, dict):
+        return False
+    return (
+        target.get("kind") == "new_session"
+        and not target.get("projectId")
+        and not target.get("sessionId")
+        and not target.get("workspace")
+    )
+
+
 def workspace_activity(running, active):
     current = {}
     for item in running:

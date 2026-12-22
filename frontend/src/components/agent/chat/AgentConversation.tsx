@@ -347,13 +347,11 @@ export default function AgentConversation({ cid, branch = '', focusMessage = '',
       { key: 'memory', label: t('agent.memory'), icon: <NotebookIcon size={16} /> },
     ] : []),
   ], onClick: ({ key }: { key: string }) => { if (key === 'debug') openAgentPage(key); else showPanel(key as 'tasks' | 'memory') } }
-  const secondaryActions = <>
-    <Dropdown trigger={['click']} menu={moreMenu}><button type="button" className="tt-act" aria-label={t('agent.composer.conversationMenu')}><MoreIcon size={18} /></button></Dropdown>
-    <button type="button" className="tt-act agent-bell" aria-label={t('agent.notifications')} onClick={notifications}><BellIcon />{!!inbox?.unread && <span className="agent-badge">{inbox?.unread > 99 ? '99+' : inbox?.unread}</span>}</button>
-  </>
+  const railActions = <Dropdown trigger={['click']} menu={moreMenu}><button type="button" className="tt-act" aria-label={t('agent.composer.conversationMenu')}><MoreIcon size={18} /></button></Dropdown>
   const conversationActions = <>
     <button type="button" className="tt-act" onClick={() => showPanel('tasks')}><ChecklistIcon size={18} />{t('agent.workspace.tasks')}</button>
-    {secondaryActions}
+    {railActions}
+    <button type="button" className="tt-act agent-bell" aria-label={t('agent.notifications')} onClick={notifications}><BellIcon />{!!inbox?.unread && <span className="agent-badge">{inbox?.unread > 99 ? '99+' : inbox?.unread}</span>}</button>
   </>
   const latestUserSeq = useMemo(() => bodies.reduce((seq, m) => m.role === 'user' ? Math.max(seq, m.seq) : seq, 0), [bodies])
 
@@ -398,6 +396,6 @@ export default function AgentConversation({ cid, branch = '', focusMessage = '',
       onCancelCompaction={() => { if (compact) void action(`/agent/conversations/${encodeURIComponent(cid)}/compactions/${encodeURIComponent(compact.operationId)}/cancel`) }}
       onInsertCommand={changeDraft} memorySource={source} onCloseMemory={() => setSource(null)} />
   </section>
-  {inbox && !inactive && wide && workspace.open && <AgentWorkspaceRail key={`${node || 'local'}:${cid}:${thread.view?.branchId || ''}`} cid={cid} connected={thread.connected} actions={secondaryActions} inbox={inbox} tab={workspace.tab} task={workspaceTask} change={tab => { workspace.change({ tab }); setWorkspaceTask('') }} close={() => workspace.change({ open: false })} onTask={openWorkspaceTask} onSession={onSession} onChanged={() => { thread.refresh(); inbox?.refresh() }} projects={projects} select={select} />}
+  {inbox && !inactive && wide && workspace.open && <AgentWorkspaceRail key={`${node || 'local'}:${cid}:${thread.view?.branchId || ''}`} cid={cid} connected={thread.connected} actions={railActions} inbox={inbox} tab={workspace.tab} task={workspaceTask} change={tab => { workspace.change({ tab }); setWorkspaceTask('') }} close={() => workspace.change({ open: false })} onTask={openWorkspaceTask} onSession={onSession} onChanged={() => { thread.refresh(); inbox?.refresh() }} projects={projects} select={select} />}
   </div>
 }

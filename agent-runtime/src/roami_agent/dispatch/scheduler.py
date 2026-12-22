@@ -8,7 +8,11 @@ import sqlite3
 from roami_agent.dispatch.native_workspace_queue import native_member_binding
 from roami_agent.dispatch.supervision import failure_delay
 from roami_agent.dispatch.turn_watchdog import run_turn as run_supervised_turn
-from roami_agent.dispatch.workspace_queue import directory_key, workspace_activity
+from roami_agent.dispatch.workspace_queue import (
+    directory_key,
+    isolated_new_session_task,
+    workspace_activity,
+)
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity, now_ms
 from roami_agent.replies.notifications import Notifications
@@ -175,7 +179,13 @@ class Scheduler:
         external_running = sum(task["executor_kind"] == "cli" for task in running)
         stamp = now_ms()
         reservations = await self.active_workspace_reservations(
-            [task for task in running if not standalone_native_task(task)], native_mains, stamp
+            [
+                task
+                for task in running
+                if not standalone_native_task(task) and not isolated_new_session_task(task)
+            ],
+            native_mains,
+            stamp,
         )
         if stamp >= self.queue_check_after_ms:
             await self._diagnose_task_queue(stamp, reservations, running)
@@ -201,9 +211,12 @@ class Scheduler:
             if sum(v["group"] == group for v in self.active.values()) >= capacity:
                 continue
             task_run = job["kind"] == "task.run"
+            isolated_session = task_run and isolated_new_session_task(job)
             native_main = job["kind"] == "turn.run" and job.get("native_binding_json") is not None
             workspace_job = (
-                (task_run and not standalone) or native_main or job.get("approval_resume")
+                (task_run and not standalone and not isolated_session)
+                or native_main
+                or job.get("approval_resume")
             )
             directory = directory_key(job) if workspace_job else None
             digest = leases.directory_digest(directory)
@@ -322,7 +335,19 @@ class Scheduler:
                     "directoryDigest": digest,
                     "blockers": visible_blockers(blocked.values(), cid),
                 }
-            if reservations.get(leases.PREPARING):
+            if not isolated_new_session_task(job) and not digest:
+                occupied_blockers = [
+                    blocker
+                    for key, holders in reservations.items()
+                    if key != leases.PREPARING
+                    for blocker in holders.values()
+                ]
+                if occupied_blockers:
+                    return {
+                        "reason": "workspace_occupied",
+                        "blockers": visible_blockers(occupied_blockers, cid),
+                    }
+            if not isolated_new_session_task(job) and reservations.get(leases.PREPARING):
                 return {
                     "reason": "workspace_preparing",
                     "blockers": visible_blockers(reservations[leases.PREPARING].values(), cid),
