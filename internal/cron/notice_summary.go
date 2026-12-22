@@ -7,6 +7,8 @@ import (
 	"unicode/utf8"
 )
 
+const maxJSONSummaryDepth = 4
+
 var (
 	noticeMessageKeys = []string{
 		"error", "message", "reason", "detail", "summary",
@@ -59,41 +61,61 @@ func summarizeNoticeText(raw string) string {
 	if text == "" {
 		return ""
 	}
-	if summary, ok := summarizeJSONPayload(text); ok {
-		return clipNoticeText(summary, artifactLimit)
+	if summary, ok := summarizeJSONPayload(text, 0); ok {
+		return clipNoticeHead(summary, artifactLimit)
+	}
+	if idx := strings.IndexByte(text, '{'); idx > 0 {
+		if summary, ok := summarizeJSONPayload(text[idx:], 0); ok {
+			return clipNoticeTail(joinNoticePrefix(text[:idx], summary), artifactLimit)
+		}
 	}
 	var kept []string
+	matchedJSON := false
 	for _, rawLine := range strings.Split(text, "\n") {
 		line := strings.TrimSpace(rawLine)
 		if line == "" {
 			continue
 		}
-		if summary, ok := summarizeJSONPayload(line); ok {
+		if summary, ok := summarizeJSONPayload(line, 0); ok {
+			matchedJSON = true
 			if summary != "" {
 				kept = append(kept, summary)
 			}
 			continue
 		}
 		if idx := strings.IndexByte(line, '{'); idx > 0 {
-			if summary, ok := summarizeJSONPayload(strings.TrimSpace(line[idx:])); ok {
-				prefix := strings.TrimRight(strings.TrimSpace(line[:idx]), ":- ")
-				switch {
-				case prefix != "" && summary != "":
-					kept = append(kept, prefix+": "+summary)
-				case summary != "":
-					kept = append(kept, summary)
-				case prefix != "":
-					kept = append(kept, prefix)
+			if summary, ok := summarizeJSONPayload(line[idx:], 0); ok {
+				matchedJSON = true
+				if combined := joinNoticePrefix(line[:idx], summary); combined != "" {
+					kept = append(kept, combined)
 				}
 				continue
 			}
 		}
 		kept = append(kept, line)
 	}
-	return clipNoticeText(strings.Join(kept, "\n"), artifactLimit)
+	if !matchedJSON {
+		return clipNoticeTail(text, artifactLimit)
+	}
+	return clipNoticeTail(strings.Join(kept, "\n"), artifactLimit)
 }
 
-func summarizeJSONPayload(raw string) (string, bool) {
+func joinNoticePrefix(rawPrefix, summary string) string {
+	prefix := strings.TrimRight(strings.TrimSpace(rawPrefix), ":- ")
+	switch {
+	case prefix != "" && summary != "":
+		if strings.Contains(prefix, "\n") {
+			return prefix + "\n" + summary
+		}
+		return prefix + ": " + summary
+	case summary != "":
+		return summary
+	default:
+		return prefix
+	}
+}
+
+func summarizeJSONPayload(raw string, depth int) (string, bool) {
 	trimmed := strings.TrimSpace(raw)
 	if len(trimmed) < 2 || (trimmed[0] != '{' && trimmed[0] != '[') {
 		return "", false
@@ -102,18 +124,21 @@ func summarizeJSONPayload(raw string) (string, bool) {
 	if err := json.Unmarshal([]byte(trimmed), &parsed); err != nil {
 		return "", false
 	}
+	if depth > maxJSONSummaryDepth {
+		return "", true
+	}
 	switch v := parsed.(type) {
 	case map[string]any:
-		return extractReadableJSONObject(v, 0), true
+		return extractReadableJSONObject(v, depth), true
 	case []any:
-		return extractReadableJSONArray(v, 0), true
+		return extractReadableJSONArray(v, depth), true
 	default:
 		return "", false
 	}
 }
 
 func extractReadableJSONObject(obj map[string]any, depth int) string {
-	if depth > 4 || len(obj) == 0 {
+	if depth > maxJSONSummaryDepth || len(obj) == 0 {
 		return ""
 	}
 	var msg string
@@ -168,7 +193,7 @@ func extractReadableJSONObject(obj map[string]any, depth int) string {
 }
 
 func extractReadableJSONArray(items []any, depth int) string {
-	if depth > 4 {
+	if depth > maxJSONSummaryDepth {
 		return ""
 	}
 	for i := len(items) - 1; i >= 0; i-- {
@@ -180,13 +205,16 @@ func extractReadableJSONArray(items []any, depth int) string {
 }
 
 func extractReadableValue(val any, depth int) string {
+	if depth > maxJSONSummaryDepth {
+		return ""
+	}
 	switch v := val.(type) {
 	case string:
 		s := strings.TrimSpace(v)
 		if s == "" {
 			return ""
 		}
-		if nested, ok := summarizeJSONPayload(s); ok {
+		if nested, ok := summarizeJSONPayload(s, depth); ok {
 			return nested
 		}
 		return s
@@ -207,14 +235,24 @@ func nonEmptyScalarString(val any) string {
 	return strings.TrimSpace(s)
 }
 
-func clipNoticeText(text string, limit int) string {
+func clipNoticeHead(text string, limit int) string {
 	if len(text) <= limit || limit <= 0 {
 		return text
 	}
-	// Trim cleanly at a UTF-8 rune boundary.
 	cut := limit
 	for cut > 0 && !utf8.RuneStart(text[cut]) {
 		cut--
 	}
 	return strings.TrimSpace(text[:cut]) + "…"
+}
+
+func clipNoticeTail(text string, limit int) string {
+	if len(text) <= limit || limit <= 0 {
+		return text
+	}
+	start := len(text) - limit
+	for start < len(text) && !utf8.RuneStart(text[start]) {
+		start++
+	}
+	return "…" + strings.TrimSpace(text[start:])
 }

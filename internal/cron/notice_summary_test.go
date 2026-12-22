@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestCronFailureInboxBodySummarizesRawJSON(t *testing.T) {
@@ -88,6 +89,60 @@ func TestCronFailureInboxBodySummarizesRawJSON(t *testing.T) {
 		}, "")
 		if multiline != "step 1 ok\nconnection refused" {
 			t.Fatalf("unexpected multiline summary: %q", multiline)
+		}
+	})
+
+	t.Run("handles prefixed multiline pretty JSON", func(t *testing.T) {
+		exitOne := 1
+		pretty := "http 502: {\n  \"projectId\": \"p1\",\n  \"conversationId\": \"c1\",\n  \"error\": {\n    \"code\": \"BAD_GATEWAY\",\n    \"message\": \"upstream reset\"\n  }\n}"
+		body := notificationBody(Run{OK: false, Exit: &exitOne, Output: pretty}, "")
+		if body != "http 502: BAD_GATEWAY: upstream reset" {
+			t.Fatalf("unexpected pretty JSON summary: %q", body)
+		}
+	})
+
+	t.Run("handles nested JSON strings and respects recursion depth", func(t *testing.T) {
+		exitOne := 1
+		nested := `{"projectId":"p1","error":"{\"detail\":\"{\\\"message\\\":\\\"disk full\\\"}\"}"}`
+		body := notificationBody(Run{OK: false, Exit: &exitOne, Output: nested}, "")
+		if body != "disk full" {
+			t.Fatalf("unexpected nested JSON summary: %q", body)
+		}
+
+		deep := `{"error":"{\"error\":\"{\\\"error\\\":\\\"{\\\\\\\"error\\\\\\\":\\\\\\\"{\\\\\\\\\\\\\\\"message\\\\\\\\\\\\\\\":\\\\\\\\\\\\\\\"too deep\\\\\\\\\\\\\\\"}\\\\\\\"}\\\"}\"}"}`
+		deepBody := notificationBody(Run{OK: false, Exit: &exitOne, Output: deep}, "")
+		if deepBody != "exit code 1" {
+			t.Fatalf("expected depth-capped fallback to exit code, got %q", deepBody)
+		}
+	})
+
+	t.Run("handles empty text, plain text, and preserves tail on long UTF-8 logs", func(t *testing.T) {
+		if got := notificationBody(Run{OK: true}, ""); got != "" {
+			t.Fatalf("expected empty body for ok run without output, got %q", got)
+		}
+		if got := notificationBody(Run{OK: false}, ""); got != "run failed" {
+			t.Fatalf("expected generic failure fallback, got %q", got)
+		}
+		if got := notificationBody(Run{OK: false, Output: "plain failure reason"}, ""); got != "plain failure reason" {
+			t.Fatalf("plain text should stay intact, got %q", got)
+		}
+
+		// Long non-JSON UTF-8 log: tail clipping must keep the trailing ERROR line and stay valid UTF-8.
+		prefix := strings.Repeat("日志信息-", 200)
+		longLog := prefix + "\nERROR: final root cause"
+		exitOne := 1
+		got := notificationBody(Run{OK: false, Exit: &exitOne, Output: longLog}, "")
+		if !strings.HasPrefix(got, "…") {
+			t.Fatalf("expected tail-clipped prefix ellipsis, got %q", got)
+		}
+		if !strings.HasSuffix(got, "ERROR: final root cause") {
+			t.Fatalf("tail clipping dropped trailing error line: %q", got)
+		}
+		if !utf8.ValidString(got) {
+			t.Fatalf("tail clipping produced invalid UTF-8: %q", got)
+		}
+		if len(got) > artifactLimit+len("…") {
+			t.Fatalf("tail-clipped body exceeded bound: %d > %d", len(got), artifactLimit+len("…"))
 		}
 	})
 }

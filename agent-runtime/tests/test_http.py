@@ -236,9 +236,15 @@ async def test_real_unix_http_stream_replays_persisted_events(store, tmp_path):
                             break
             assert seen == ["message.started", "message.delta", "message.completed"]
             assert all(i > sent["cursor"] for i in event_ids)
+            assert (await client.get("/v1/notifications")).json()["data"]["unread"] == 0
+            pushed = await runtime.notifications.publish(
+                "alice", c["id"], "Async task finished", source="task", dedupe_key="http-replay-1"
+            )
             notice = (await client.get("/v1/notifications")).json()["data"]
             assert notice["unread"] == 1
-            await client.post(f"/v1/conversations/{c['id']}/read", json={"eventId": event_ids[-1]})
+            await client.post(
+                f"/v1/conversations/{c['id']}/read", json={"eventId": pushed["eventId"]}
+            )
             assert (await client.get("/v1/notifications")).json()["data"]["unread"] == 0
     finally:
         server.should_exit = True
