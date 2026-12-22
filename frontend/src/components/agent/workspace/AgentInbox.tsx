@@ -6,7 +6,6 @@ import { useI18n } from '../../../i18n'
 import { getHashParams } from '../../../route-hash'
 import { cronJobRoute } from '../../cron/cron-api'
 import type { InboxItem } from '../../inbox/InboxPage'
-import AgentReminders from './AgentReminders'
 import type { AgentInboxState } from './useAgentInbox'
 import type { AgentNotice } from './agent-protocol'
 import { usePagedAgentData } from './usePagedAgentData'
@@ -150,8 +149,7 @@ function ConversationInbox({ inbox, select, onNavigate, conversationId, schedule
       <button type="button" className="tt-act" aria-pressed={unreadOnly} onClick={() => setUnreadOnly(true)}>{t('agent.notification.unread')}</button>
     </div><button type="button" className="tt-act" disabled={busy || !(scopedSummary?.unread ?? notices.filter(item => !item.read).length) && !scheduledUnread.length} onClick={() => { void markAll() }}>{t('agent.notification.readAll')}</button></div>
     {failed && <p role="alert">{t('agent.requestFailed')}</p>}
-    {!unreadOnly && <section><h3>{t('agent.notification.reminders')}</h3><AgentReminders conversationId={conversationId} select={(cid, branch, message) => { void openNotice({ conversation_id: cid, branch_id: branch || '', message_id: message }) }} /></section>}
-    <section className="agent-panel-list"><h3>{t('agent.notification.messages')}</h3>
+    <section className="agent-panel-list">
       {pages.loading && <Spin />}
       {pages.failed && <p role="alert">{t('agent.requestFailed')}<button type="button" className="tt-act" onClick={pages.refresh}>{t('agent.retry')}</button></p>}
       {!pages.loading && !pages.failed && !timeline.length && <p className="agent-muted">{t('agent.noNotifications')}</p>}

@@ -8,7 +8,6 @@ import { clearAgentDataCache } from './agent-data-cache'
 vi.mock('../../../api', () => ({ api: vi.fn() }))
 vi.mock('../../../i18n', () => ({ useI18n: () => ({ t: (key: string, args?: { member?: string }) => args?.member ? `${key} ${args.member}` : key, locale: 'en-US' }) }))
 vi.mock('../../MobileSubPage', () => ({ default: ({ children }: { children: React.ReactNode }) => children }))
-vi.mock('./AgentReminders', () => ({ default: ({ conversationId }: { conversationId: string }) => <p data-conversation={conversationId}>Future reminder</p> }))
 afterEach(() => { cleanup(); clearAgentDataCache(); vi.resetAllMocks() })
 const notices = [
   { id: 4, conversation_id: 'main', branch_id: 'branch', message_id: 'message', title: 'New report', summary: 'Report ready: [交付文件](/api/file/raw?path=%2Fproject%2Fa-very-long-path', created_ms: 1, read: false },
@@ -33,14 +32,14 @@ it('loads a short page only when opened and applies Unread on the server', async
   vi.mocked(api).mockImplementation(async (_method, path) => ({ data: { items: path.includes('unreadOnly=true') ? notices.slice(0, 1) : notices, nextCursor: null } }))
   const select = vi.fn()
   render(<AgentInbox inbox={inbox()} select={select} />)
-  expect(screen.getByText('Future reminder')).toBeTruthy()
+  expect(screen.queryByRole('heading', { name: 'agent.notification.reminders' })).toBeNull()
+  expect(screen.queryByRole('heading', { name: 'agent.notification.messages' })).toBeNull()
   expect(await screen.findByText('Report ready: 交付文件')).toBeTruthy()
   expect(screen.queryByText(/%2Fproject/)).toBeNull()
   expect(await screen.findByText('Old report')).toBeTruthy()
   expect(api).toHaveBeenCalledTimes(2)
   fireEvent.click(screen.getByRole('button', { name: 'agent.notification.unread' }))
   await screen.findByText('New report')
-  expect(screen.queryByText('Future reminder')).toBeNull()
   expect(screen.queryByText('Old report')).toBeNull()
   fireEvent.click(screen.getByText('New report'))
   await waitFor(() => expect(select).toHaveBeenCalledWith('main', 'branch', 'message'))
@@ -54,7 +53,6 @@ it('marks all notices through the observed watermark without downloading every p
   await waitFor(() => expect(state.refresh).toHaveBeenCalled())
   expect(api).toHaveBeenCalledWith('POST', '/agent/notifications/read?conversationId=main', { eventId: 4 })
   expect(vi.mocked(api).mock.calls.some(call => call[1].includes('before='))).toBe(false)
-  expect(screen.getByText('Future reminder')).toBeTruthy()
 })
 it('exposes a failed read acknowledgement without claiming success', async () => {
   vi.mocked(api).mockImplementation(async method => { if (method === 'POST') throw new Error('offline'); return { data: { items: notices, nextCursor: null } } })
@@ -88,7 +86,6 @@ it('limits the Home entry to its own instance even if a response includes anothe
   render(<AgentInbox inbox={state} select={select} />)
   await screen.findByText('New report')
   expect(screen.queryByText('Project delivery')).toBeNull()
-  expect(screen.getByText('Future reminder').getAttribute('data-conversation')).toBe('main')
   expect(vi.mocked(api).mock.calls.every(([, path]) => path.includes('conversationId=main'))).toBe(true)
   fireEvent.click(screen.getByRole('button', { name: 'agent.notification.readAll' }))
   await waitFor(() => expect(api).toHaveBeenCalledWith('POST', '/agent/notifications/read?conversationId=main', { eventId: 4 }))
@@ -111,7 +108,6 @@ it('does not fetch an owner-wide inbox before the Home instance is known or afte
   const state = { ...inbox(), conversations: [] }
   const view = render(<AgentInbox inbox={state} select={vi.fn()} />)
   expect(api).not.toHaveBeenCalled()
-  expect(screen.queryByText('Future reminder')).toBeNull()
   view.rerender(<AgentInbox inbox={{ ...state, unavailable: true }} select={vi.fn()} />)
   fireEvent.click(screen.getByRole('button', { name: 'agent.retry' }))
   expect(state.refresh).toHaveBeenCalledOnce()
@@ -124,7 +120,7 @@ it('discards the previous instance while the next instance is loading', async ()
   await screen.findByText('New report')
   view.rerender(<AgentInbox inbox={{ ...inbox(), conversations: [{ ...inbox().conversations[0], id: 'next' }] }} select={vi.fn()} />)
   expect(screen.queryByText('New report')).toBeNull()
-  expect(screen.getByText('Future reminder').getAttribute('data-conversation')).toBe('next')
+  expect(api).toHaveBeenCalledWith('GET', expect.stringContaining('conversationId=next'), undefined, expect.anything())
 })
 
 

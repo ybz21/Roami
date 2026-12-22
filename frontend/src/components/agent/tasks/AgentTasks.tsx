@@ -31,6 +31,7 @@ import { taskFailureKey } from './task-failure'
 import { taskSessionError as failure } from './task-session-error'
 import { nativeSessionName } from '../../sessions/session-record'
 import { openAgentPage } from '../workspace/agent-page-route'
+import AgentReminders from '../workspace/AgentReminders'
 import './agent-tasks.css'
 
 const terminal = new Set(['succeeded', 'failed', 'cancelled', 'interrupted'])
@@ -49,9 +50,9 @@ function matchesTaskFilter(task: AgentTask, filter: TaskFilter) {
 }
 
 
-type Props = { projects?: { id: string; name: string }[]; cid: string; onSession: (id: string) => void; onChanged: () => void; compact?: boolean; hideBack?: boolean; selectedTask?: string; onSelectTask?: (id: string) => void }
+type Props = { projects?: { id: string; name: string }[]; cid: string; onSession: (id: string) => void; onChanged: () => void; onSelectConversation?: (cid: string, branch?: string, message?: string) => void; compact?: boolean; hideBack?: boolean; selectedTask?: string; onSelectTask?: (id: string) => void }
 
-export default function AgentTasks({ projects = [], cid, onSession, onChanged, selectedTask, onSelectTask, compact = false, hideBack = false }: Props) {
+export default function AgentTasks({ projects = [], cid, onSession, onChanged, onSelectConversation, selectedTask, onSelectTask, compact = false, hideBack = false }: Props) {
   const { t } = useI18n()
   const [localSelected, setLocalSelected] = useState('')
   const filterKey = 'roami.task.filter.' + agentDataKey('/agent/tasks?conversationId=' + encodeURIComponent(cid))
@@ -87,6 +88,7 @@ export default function AgentTasks({ projects = [], cid, onSession, onChanged, s
       {!loading && !failed && filter !== 'all' && !visible.length && <p className="agent-muted" role="status">{t('agent.task.filter.empty')}</p>}
       <TaskTimeline tasks={visible} compact={compact} select={setSelected} projects={projects} onSession={onSession} />
       <AgentPageBoundary more={list.hasMore} loading={list.loadingMore} failed={list.moreFailed} load={() => { void list.loadMore() }} />
+      {cid && onSelectConversation && <AgentReminders conversationId={cid} select={onSelectConversation} hideWhenEmpty heading={t('agent.notification.reminders')} />}
     </>}
   </div>
 }
