@@ -8,7 +8,6 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import identity, now_ms
 from roami_agent.protocol.serialization import encoded
-from roami_agent.retrieval.tokens import search_tokens
 from roami_agent.storage.database import row, rows
 
 DAILY_KINDS = (
@@ -197,7 +196,7 @@ class DailyMemories:
                         zone,
                         title,
                         body,
-                        search_tokens(title + " " + body),
+                        "",
                         key,
                         revision,
                         old["memory_id"] if old else None,

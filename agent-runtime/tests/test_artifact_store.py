@@ -284,3 +284,32 @@ async def test_failed_migration_rolls_back_ddl_and_version_before_retry(tmp_path
     recovered = Database(path, tmp_path, managed=False)
     await recovered.open()
     await recovered.close()
+
+
+def test_v56_migration_removes_daily_rows_from_memory_fts():
+    connection = sqlite3.connect(":memory:")
+    connection.executescript(migrations.initial_schema())
+    connection.execute(
+        "INSERT INTO memory_records(id,owner_id,kind,day_key,title,body,search_tokens,state,valid_from_ms,created_ms,updated_ms) VALUES('daily','alice','summary','2026-12-22','daily stats','{\\\"userTurns\\\":3}','userTurns sourceWatermark','active',1,1,1)"
+    )
+    connection.execute(
+        "INSERT INTO memory_records(id,owner_id,kind,title,body,search_tokens,state,valid_from_ms,created_ms,updated_ms) VALUES('fact','alice','fact','userTurns','sourceWatermark','userTurns sourceWatermark','active',1,1,1)"
+    )
+    assert connection.execute("SELECT COUNT(*) FROM memory_fts").fetchone()[0] == 2
+    connection.executescript(migrations.schema_file(migrations.UPGRADES[56]))
+    assert connection.execute("SELECT record_id FROM memory_fts ORDER BY record_id").fetchall() == [
+        ("fact",)
+    ]
+    assert connection.execute(
+        'SELECT record_id FROM memory_fts WHERE memory_fts MATCH "userTurns"'
+    ).fetchall() == [("fact",)]
+    connection.execute(
+        "INSERT INTO memory_records(id,owner_id,kind,day_key,title,body,search_tokens,state,valid_from_ms,created_ms,updated_ms) VALUES('daily-new','alice','summary','2026-12-23','new stats','{}','userTurns','active',1,1,1)"
+    )
+    assert (
+        connection.execute(
+            "SELECT COUNT(*) FROM memory_fts WHERE record_id='daily-new'"
+        ).fetchone()[0]
+        == 0
+    )
+    connection.close()

@@ -199,12 +199,30 @@ async def test_daily_unique_counts_cross_day_late_events_and_no_resurrection(sto
 
     await store.call(dated, write=True)
     daily = DailyMemories(store, "Asia/Shanghai")
+    memory = Memories(store)
     await daily.refresh("alice", "2024-01-01")
     await daily.refresh("alice", "2024-01-02")
     snapshots = await store.call(
         lambda db: rows(db, "SELECT * FROM day_summaries ORDER BY day_key")
     )
     assert len(snapshots) == 2
+    daily_ids = [entry["memory_id"] for entry in snapshots]
+    assert (
+        await store.call(
+            lambda db: rows(
+                db,
+                "SELECT record_id FROM memory_fts WHERE record_id IN (?,?)",
+                daily_ids,
+            )
+        )
+        == []
+    )
+    assert await store.call(
+        lambda db: row(db, "SELECT search_tokens FROM memory_records WHERE id=?", (daily_ids[0],))
+    ) == {"search_tokens": ""}
+    assert await memory.search("alice", "userTurns") == []
+    assert await memory.search("alice", "sourceWatermark") == []
+    assert len(await memory.search("alice", day_key="2024-01-01")) == 1
     a, b = [json.loads(entry["counts_json"]) for entry in snapshots]
     assert (a["userTurns"], a["tasksCreated"], a["tasksCompleted"]) == (1, 1, 0)
     assert (b["userTurns"], b["tasksCreated"], b["tasksCompleted"]) == (0, 0, 1)
