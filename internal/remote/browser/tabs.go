@@ -256,7 +256,14 @@ func UpdateTab(c *gin.Context) {
 }
 
 func wakeTab(id string) error {
+	cfgStore.mu.Lock()
+	configured := cfgStore.file != ""
+	cfgStore.mu.Unlock()
 	return withTab(id, func(c *cdp) error {
+		if configured {
+			// withTab already invoked Page.setWebLifecycleState active under the catalog lock.
+			return nil
+		}
 		_, err := c.call("Page.setWebLifecycleState", map[string]any{"state": "active"})
 		return err
 	})

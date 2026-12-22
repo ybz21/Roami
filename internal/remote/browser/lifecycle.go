@@ -243,7 +243,7 @@ func restoreTabsContext(ctx context.Context, urls []string, origins []recoveryTa
 			if tab.CreatedBy == "" {
 				tab.CreatedBy = "agent"
 			}
-			if _, err = tabCatalog(browsertabs.Event{Action: "restore", BrowserID: identity, TargetID: id, Origin: tab.Origin, Pinned: &tab.Pinned, CreatedBy: tab.CreatedBy}); err != nil {
+			if _, err = tabCatalog(browsertabs.Event{Action: "restore", BrowserID: identity, TargetID: id, Origin: tab.Origin, ExplicitOrigin: &tab.ExplicitOrigin, Pinned: &tab.Pinned, CreatedBy: tab.CreatedBy}); err != nil {
 				return 0, err
 			}
 		}
@@ -269,10 +269,11 @@ func restoreTabsContext(ctx context.Context, urls []string, origins []recoveryTa
 }
 
 type recoveryTab struct {
-	CreatedBy string `json:"createdBy"`
-	URL       string `json:"url"`
-	Origin    string `json:"origin"`
-	Pinned    bool   `json:"pinned"`
+	CreatedBy      string `json:"createdBy"`
+	URL            string `json:"url"`
+	Origin         string `json:"origin"`
+	ExplicitOrigin bool   `json:"explicitOrigin,omitempty"`
+	Pinned         bool   `json:"pinned"`
 }
 type recoverySnapshot struct {
 	Tabs    []recoveryTab `json:"tabs,omitempty"`
@@ -315,7 +316,7 @@ func rememberRecoveryURLs(urls []string) {
 			for _, p := range pages {
 				if p.URL != "" && p.URL != "about:blank" {
 					meta := catalog.Entries[p.ID]
-					tabs = append(tabs, recoveryTab{URL: p.URL, Origin: meta.Origin, Pinned: meta.Pinned, CreatedBy: meta.CreatedBy})
+					tabs = append(tabs, recoveryTab{URL: p.URL, Origin: meta.Origin, ExplicitOrigin: meta.ExplicitOrigin, Pinned: meta.Pinned, CreatedBy: meta.CreatedBy})
 				}
 			}
 		}

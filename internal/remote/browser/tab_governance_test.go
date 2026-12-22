@@ -602,3 +602,204 @@ func TestWithTabWakeFailureReleasesBusySlotWithoutClearingSleeping(t *testing.T)
 		t.Fatalf("failed wakeTab must not clear Sleeping")
 	}
 }
+
+func TestWakeTabSendsSingleActiveCallWhenConfigured(t *testing.T) {
+	root := t.TempDir()
+	browserID := "browser-single-wake"
+
+	var mu sync.Mutex
+	activeCalls := 0
+	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/json/version":
+			wsBase := "ws" + strings.TrimPrefix(srv.URL, "http")
+			_ = json.NewEncoder(w).Encode(map[string]string{
+				"webSocketDebuggerUrl": wsBase + "/devtools/browser/" + browserID,
+			})
+		case "/json":
+			wsBase := "ws" + strings.TrimPrefix(srv.URL, "http")
+			_ = json.NewEncoder(w).Encode([]target{{
+				ID:                   "t-single",
+				Type:                 "page",
+				URL:                  "https://example.com",
+				WebSocketDebuggerURL: wsBase + "/devtools/page/t-single",
+			}})
+		case "/devtools/page/t-single":
+			ws, err := upgrader.Upgrade(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer ws.Close()
+			for {
+				_, data, err := ws.ReadMessage()
+				if err != nil {
+					return
+				}
+				var req struct {
+					ID     int    `json:"id"`
+					Method string `json:"method"`
+				}
+				if json.Unmarshal(data, &req) != nil {
+					return
+				}
+				if req.Method == "Page.setWebLifecycleState" {
+					mu.Lock()
+					activeCalls++
+					n := activeCalls
+					mu.Unlock()
+					if n > 1 {
+						_ = ws.WriteJSON(map[string]any{"id": req.ID, "error": map[string]any{"message": "unexpected duplicate active"}})
+						continue
+					}
+				}
+				_ = ws.WriteJSON(map[string]any{"id": req.ID, "result": map[string]any{}})
+			}
+		}
+	}))
+	defer srv.Close()
+
+	origCDP := cdpAddress()
+	setCDPAddress(srv.URL)
+	defer setCDPAddress(origCDP)
+
+	cfgStore.mu.Lock()
+	origFile := cfgStore.file
+	cfgStore.file = root + "/browser-config.json"
+	cfgStore.mu.Unlock()
+	defer func() {
+		cfgStore.mu.Lock()
+		cfgStore.file = origFile
+		cfgStore.mu.Unlock()
+	}()
+
+	if _, err := browsertabs.Apply(root, browsertabs.Event{Action: "create", BrowserID: browserID, TargetID: "t-single", Origin: "human"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := browsertabs.Apply(root, browsertabs.Event{Action: "maintain", BrowserID: browserID, TargetID: "t-single", Origin: "human", Token: "m1"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := browsertabs.Apply(root, browsertabs.Event{Action: "finish", BrowserID: browserID, TargetID: "t-single", Token: "m1", Known: true, Sleeping: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := wakeTab("t-single"); err != nil {
+		t.Fatalf("wakeTab failed: %v", err)
+	}
+	mu.Lock()
+	gotCalls := activeCalls
+	mu.Unlock()
+	if gotCalls != 1 {
+		t.Fatalf("expected exactly 1 Page.setWebLifecycleState call, got %d", gotCalls)
+	}
+	res, err := browsertabs.Apply(root, browsertabs.Event{Action: "sync", BrowserID: browserID, Targets: []string{"t-single"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Entries["t-single"].Busy) != 0 || res.Entries["t-single"].Sleeping {
+		t.Fatalf("expected clean awake state after wakeTab, got %+v", res.Entries["t-single"])
+	}
+}
+
+func TestRecoveryRestorePreservesExplicitOrigin(t *testing.T) {
+	root := t.TempDir()
+	browserID := "browser-old"
+	var mu sync.Mutex
+	pages := []target{
+		{ID: "obs-1", Type: "page", URL: "https://observed.example.com"},
+		{ID: "exp-1", Type: "page", URL: "https://agent.example.com"},
+	}
+	nextID := 0
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case r.URL.Path == "/json/version":
+			wsBase := "ws" + strings.TrimPrefix(srv.URL, "http")
+			_ = json.NewEncoder(w).Encode(map[string]string{
+				"webSocketDebuggerUrl": wsBase + "/devtools/browser/" + browserID,
+			})
+		case r.URL.Path == "/json":
+			_ = json.NewEncoder(w).Encode(pages)
+		case r.URL.Path == "/json/new":
+			nextID++
+			id := "restored-" + string(rune('0'+nextID))
+			u := r.URL.RawQuery
+			tNew := target{ID: id, Type: "page", URL: u}
+			pages = append(pages, tNew)
+			_ = json.NewEncoder(w).Encode(tNew)
+		case strings.HasPrefix(r.URL.Path, "/json/activate/"):
+			w.WriteHeader(http.StatusOK)
+		}
+	}))
+	defer srv.Close()
+
+	origCDP := cdpAddress()
+	setCDPAddress(srv.URL)
+	defer setCDPAddress(origCDP)
+
+	cfgStore.mu.Lock()
+	origFile := cfgStore.file
+	cfgStore.file = root + "/browser-config.json"
+	cfgStore.mu.Unlock()
+	defer func() {
+		cfgStore.mu.Lock()
+		cfgStore.file = origFile
+		cfgStore.mu.Unlock()
+	}()
+
+	// obs-1 is only observed via sync (ExplicitOrigin=false); exp-1 is explicitly created as agent (ExplicitOrigin=true).
+	if _, err := browsertabs.Apply(root, browsertabs.Event{Action: "sync", BrowserID: browserID, Targets: []string{"obs-1"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := browsertabs.Apply(root, browsertabs.Event{Action: "create", BrowserID: browserID, TargetID: "exp-1", Origin: "agent"}); err != nil {
+		t.Fatal(err)
+	}
+
+	rememberRecoveryURLs(pageURLs(pages))
+	saved := savedRecoveryTabs()
+	if len(saved) != 2 || saved[0].ExplicitOrigin || !saved[1].ExplicitOrigin {
+		t.Fatalf("saved recovery tabs lost ExplicitOrigin provenance: %+v", saved)
+	}
+
+	// Simulate Chrome restart with new browser identity and restore tabs.
+	mu.Lock()
+	browserID = "browser-new"
+	pages = nil
+	mu.Unlock()
+
+	if _, err := restoreTabsContext(context.Background(), nil, saved); err != nil {
+		t.Fatal(err)
+	}
+	res, err := browsertabs.Apply(root, browsertabs.Event{Action: "sync", BrowserID: "browser-new", Targets: []string{"restored-1", "restored-2"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Entries["restored-1"].ExplicitOrigin {
+		t.Fatalf("observed tab must remain ExplicitOrigin=false after restore: %+v", res.Entries["restored-1"])
+	}
+	if !res.Entries["restored-2"].ExplicitOrigin {
+		t.Fatalf("explicit agent tab must remain ExplicitOrigin=true after restore: %+v", res.Entries["restored-2"])
+	}
+
+	// Verify governance never auto-closes restored observed tab, while closing restored explicit agent tab.
+	futureNow := time.Now().Add(30 * time.Minute)
+	restoredPages := []target{
+		{ID: "front", URL: "https://front.example.com"},
+		{ID: "restored-1", URL: "https://observed.example.com"},
+		{ID: "restored-2", URL: "https://agent.example.com"},
+	}
+	actions := planTabGovernance(restoredPages, res.Entries, browsertabs.Defaults(), "front", nil, futureNow, loadTabGovernanceConfig(func(string) string { return "" }))
+	got := map[string]tabGovernanceAction{}
+	for _, a := range actions {
+		got[a.Target.ID] = a
+	}
+	if got["restored-1"].Kind != tabActionSleep {
+		t.Fatalf("restored observed tab must only sleep, never close: %+v", got["restored-1"])
+	}
+	if got["restored-2"].Kind != tabActionClose {
+		t.Fatalf("restored explicit agent tab should close past threshold: %+v", got["restored-2"])
+	}
+}

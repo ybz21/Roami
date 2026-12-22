@@ -76,17 +76,18 @@ type Entry struct {
 	Busy           map[string]string `json:"busy,omitempty"`
 }
 type Event struct {
-	CreatedBy  string   `json:"createdBy,omitempty"`
-	LastUsedAt *int64   `json:"lastUsedAt,omitempty"`
-	Action     string   `json:"action"`
-	BrowserID  string   `json:"browserId"`
-	TargetID   string   `json:"targetId"`
-	Targets    []string `json:"targets"`
-	Origin     string   `json:"origin"`
-	Pinned     *bool    `json:"pinned"`
-	Token      string   `json:"token"`
-	Known      bool     `json:"known"`
-	Sleeping   bool     `json:"sleeping"`
+	CreatedBy      string   `json:"createdBy,omitempty"`
+	ExplicitOrigin *bool    `json:"explicitOrigin,omitempty"`
+	LastUsedAt     *int64   `json:"lastUsedAt,omitempty"`
+	Action         string   `json:"action"`
+	BrowserID      string   `json:"browserId"`
+	TargetID       string   `json:"targetId"`
+	Targets        []string `json:"targets"`
+	Origin         string   `json:"origin"`
+	Pinned         *bool    `json:"pinned"`
+	Token          string   `json:"token"`
+	Known          bool     `json:"known"`
+	Sleeping       bool     `json:"sleeping"`
 }
 type Result struct {
 	Entries  map[string]Entry `json:"entries"`
@@ -176,7 +177,9 @@ func Apply(root string, e Event) (Result, error) {
 			}
 			if e.Origin != "" {
 				v.Origin = e.Origin
-				v.ExplicitOrigin = true
+				if e.Action != "restore" {
+					v.ExplicitOrigin = true
+				}
 			}
 			if e.Action == "create" {
 				v.CreatedBy = v.Origin
@@ -187,7 +190,11 @@ func Apply(root string, e Event) (Result, error) {
 					return result, ErrInvalid
 				}
 				v.CreatedBy = e.CreatedBy
-				v.ExplicitOrigin = true
+				if e.ExplicitOrigin != nil {
+					v.ExplicitOrigin = *e.ExplicitOrigin
+				} else {
+					v.ExplicitOrigin = false
+				}
 			}
 			if e.Pinned != nil {
 				v.Pinned = *e.Pinned

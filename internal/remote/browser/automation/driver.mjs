@@ -24,10 +24,13 @@ import { MAX_FILE_UPLOAD_BYTES, uploadArguments, withUploadFile } from './file-u
 import { discoverBrowser, observePage } from './browser-observation.mjs'
 import { ScopedCDP, connectTarget, selectTarget } from './scoped-cdp.mjs'
 
+const MAX_TIMER_MS = 2147483647
 function parsePositiveMs(raw, fallbackMs, multiplier = 1) {
   if (raw == null || String(raw).trim() === '') return fallbackMs
   const n = Number(raw)
-  return Number.isFinite(n) && n > 0 ? n * multiplier : fallbackMs
+  if (!Number.isFinite(n) || n <= 0) return fallbackMs
+  const ms = n * multiplier
+  return Number.isFinite(ms) && ms > 0 && ms <= MAX_TIMER_MS ? ms : fallbackMs
 }
 
 const SELF_PATH = fileURLToPath(import.meta.url)
