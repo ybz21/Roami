@@ -86,7 +86,7 @@ def register_main_tools(
             "Final answer with requestCoverage, language override or raw/debug metadata. "
             "Stream ordinary prose as assistant text. Call alone, no preamble; ends the turn. "
             "brief is concise; detailed/debug preserve explicitly requested content and require an exact user scopeQuote. "
-            "Brief rejects boilerplate, internal fields and Chinese for an English request; correct rejected answers. "
+            "Brief rejects internal fields and Chinese for an English request; correct rejected answers. "
             "Use task_reply only for explicit progress questions and ask_user for missing decisions.",
             object_schema(
                 {

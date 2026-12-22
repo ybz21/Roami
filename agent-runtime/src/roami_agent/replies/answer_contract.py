@@ -4,6 +4,7 @@ import json
 import re
 
 from roami_agent.protocol.errors import DomainError
+from roami_agent.protocol.reply_fields import has_internal_fields
 from roami_agent.replies.task_progress import request_language
 
 
@@ -21,14 +22,6 @@ def reply_text(arguments):
     if not isinstance(text, str) or not text:
         raise DomainError("INVALID_TOOL_ARGUMENTS")
     return text
-
-
-def has_internal_fields(text):
-    has_han = any("\u3400" <= char <= "\u9fff" for char in text)
-    return bool(
-        re.search(r"(?:stopConfirmed|outcomeKnown|inputStopped)\s*[=:]", text)
-        or (has_han and re.search(r"\b(?:interrupted|succeeded|task_steer)\b", text))
-    )
 
 
 def validate_answer(args, source, *, check_internal=True):

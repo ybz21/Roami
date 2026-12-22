@@ -25,14 +25,14 @@ from roami_agent.protocol.ports import (
     ToolInvoker,
     TurnWriter,
 )
+from roami_agent.protocol.reply_fields import has_internal_fields
 from roami_agent.protocol.reply_stream_preview import ReplyStreamPreview
 from roami_agent.protocol.serialization import encoded
 from roami_agent.protocol.tool_batches import invalid_ending_batch
 from roami_agent.protocol.turn_progress import turn_progress
 
 _JSON_FENCE_RE = re.compile(r"```\s*json\b", re.IGNORECASE)
-_INTERNAL_ASSIGN_RE = re.compile(r"(?:stopConfirmed|outcomeKnown|inputStopped)\s*[=:]")
-_INTERNAL_TOKEN_RE = re.compile(r"\b(?:interrupted|succeeded|task_steer)\b")
+_CODE_FENCE_RE = re.compile(r"```([^\r\n`]*)\r?\n(.*?)```", re.DOTALL)
 
 
 def _is_structured_json_reply(text: str) -> bool:
@@ -41,16 +41,22 @@ def _is_structured_json_reply(text: str) -> bool:
         return False
     if _JSON_FENCE_RE.search(stripped):
         return True
+    for match in _CODE_FENCE_RE.finditer(stripped):
+        if match.group(1).strip():
+            continue
+        fenced = match.group(2).strip()
+        if not fenced:
+            continue
+        try:
+            json.loads(fenced)
+            return True
+        except ValueError:
+            continue
     try:
         json.loads(stripped)
         return True
     except ValueError:
         return False
-
-
-def _has_internal_fields(text: str) -> bool:
-    has_han = any("\u3400" <= char <= "\u9fff" for char in text)
-    return bool(_INTERNAL_ASSIGN_RE.search(text) or (has_han and _INTERNAL_TOKEN_RE.search(text)))
 
 
 def _plain_text_fastpath_eligible(
@@ -349,7 +355,7 @@ class AgentLoop:
                                         and (
                                             role != "main"
                                             or (
-                                                not _has_internal_fields(text)
+                                                not has_internal_fields(text)
                                                 and not await self.gateway.reply_error(turn, text)
                                             )
                                         )
@@ -392,7 +398,7 @@ class AgentLoop:
                         and (
                             (
                                 "REPLY_INTERNAL_FIELDS"
-                                if plain_fastpath and _has_internal_fields(text)
+                                if plain_fastpath and has_internal_fields(text)
                                 else None
                             )
                             or await self.gateway.reply_error(
@@ -546,7 +552,6 @@ class AgentLoop:
                                 "USE_REGISTERED_CLI_CAPABILITY",
                                 "TOOL_UNAVAILABLE",
                                 "TOOL_DISABLED",
-                                "REPLY_BOILERPLATE",
                                 "MAIN_FINAL_TOOL_REQUIRED",
                                 "REPLY_SOURCE_REVIEW_REQUIRED",
                                 "QUESTION_SOURCE_REVIEW_REQUIRED",
