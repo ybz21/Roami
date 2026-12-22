@@ -19,6 +19,9 @@ type Builtin = sdk.Builtin
 func init() {
 	for _, b := range All() {
 		plugin.RegisterBuiltinManifest(b.Manifest)
+		if b.UIFS != nil {
+			plugin.RegisterBuiltinUI(b.Manifest.ID, b.UIFS)
+		}
 	}
 }
 

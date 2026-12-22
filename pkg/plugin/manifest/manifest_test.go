@@ -208,3 +208,49 @@ func TestPushItemNeedsNoCommand(t *testing.T) {
 		t.Fatalf("push item rejected: %v", err)
 	}
 }
+
+func TestViewsValidation(t *testing.T) {
+	m := sample()
+	m.Contributes.Views = []ViewContrib{{
+		ID:             "dashboard",
+		Title:          LocaleText{"zh-CN": "仪表盘", "en-US": "Dashboard"},
+		Entry:          "ui/dist/index.html",
+		Slot:           "subpage",
+		Order:          10,
+		SupportsMobile: true,
+	}}
+	if err := m.Validate(); err != nil {
+		t.Fatalf("valid view rejected: %v", err)
+	}
+
+	for _, slot := range []string{"", "subpage", "pluginDetailTab", "nodeInspector"} {
+		m := sample()
+		m.Contributes.Views = []ViewContrib{{ID: "main", Entry: "index.html", Slot: slot}}
+		if err := m.Validate(); err != nil {
+			t.Fatalf("slot %q rejected: %v", slot, err)
+		}
+	}
+
+	cases := []struct {
+		name  string
+		views []ViewContrib
+	}{
+		{"empty id", []ViewContrib{{ID: "", Entry: "index.html"}}},
+		{"slash in id", []ViewContrib{{ID: "a/b", Entry: "index.html"}}},
+		{"colon in id", []ViewContrib{{ID: "a:b", Entry: "index.html"}}},
+		{"duplicate id", []ViewContrib{{ID: "main", Entry: "index.html"}, {ID: "main", Entry: "other.html"}}},
+		{"empty entry", []ViewContrib{{ID: "main", Entry: ""}}},
+		{"absolute entry", []ViewContrib{{ID: "main", Entry: "/etc/passwd"}}},
+		{"traversal entry", []ViewContrib{{ID: "main", Entry: "../secret.html"}}},
+		{"nested traversal", []ViewContrib{{ID: "main", Entry: "ui/../../secret.html"}}},
+		{"backslash entry", []ViewContrib{{ID: "main", Entry: `ui\index.html`}}},
+		{"unsupported slot", []ViewContrib{{ID: "main", Entry: "index.html", Slot: "modal"}}},
+	}
+	for _, tc := range cases {
+		m := sample()
+		m.Contributes.Views = tc.views
+		if err := m.Validate(); err == nil {
+			t.Fatalf("%s should be rejected", tc.name)
+		}
+	}
+}

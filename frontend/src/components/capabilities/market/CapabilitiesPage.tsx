@@ -33,6 +33,17 @@ export default function CapabilitiesPage({ sub = '', onNav, onLaunchAgent, onOpe
   const skillsView: SkillsView = requested === 'markets' || (requested === 'skills' && decodeRouteSegment(rest[0] || '') === 'market')
     ? 'market'
     : 'installed'
+  const pluginId = active === 'plugins' ? decodeRouteSegment(rest[0] || '') : ''
+  const pluginSubPath = active === 'plugins' ? rest.slice(1) : []
+  if (pluginId) {
+    return <div className="tt-capabilities tt-capabilities-subpage" key={node || 'local'}>
+      <Suspense fallback={<div className="tt-plugin-loading"><Spin /></div>}>
+        <PluginsPanel initialId={pluginId} subPath={pluginSubPath}
+          onSelect={id => onNav('capabilities/plugins' + (id ? '/' + encodeURIComponent(id) : ''))}
+          onNav={onNav} onOpenSession={onOpenSession} />
+      </Suspense>
+    </div>
+  }
   const content = (kind: CapabilityKind) => {
     switch (kind) {
       case 'models': return <Suspense fallback={<Spin />}><ModelHub sub={requested === 'import' ? 'import' : rest.join('/')} onNav={onNav} /></Suspense>

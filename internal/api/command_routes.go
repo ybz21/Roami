@@ -25,6 +25,7 @@ func (a *API) PluginSetEnabled(enable bool) gin.HandlerFunc {
 }
 func (a *API) PluginStatus(c *gin.Context)    { a.commandRoutes().PluginStatus(c) }
 func (a *API) PluginTrack(c *gin.Context)     { a.commandRoutes().PluginTrack(c) }
+func (a *API) PluginUI(c *gin.Context)        { a.commandRoutes().PluginUI(c) }
 func (a *API) PluginUninstall(c *gin.Context) { a.commandRoutes().PluginUninstall(c) }
 func (a *API) Plugins(c *gin.Context)         { a.commandRoutes().Plugins(c) }
 func (a *API) PluginsRemoved(c *gin.Context)  { a.commandRoutes().PluginsRemoved(c) }
