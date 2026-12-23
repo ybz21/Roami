@@ -23,6 +23,7 @@ import (
 	"github.com/ybz21/Roami/internal/api"
 	cronapi "github.com/ybz21/Roami/internal/api/cron"
 	"github.com/ybz21/Roami/internal/cluster/node"
+	"github.com/ybz21/Roami/internal/deviceactivity"
 	"github.com/ybz21/Roami/internal/remote/browser"
 	"github.com/ybz21/Roami/internal/remote/p2p"
 	"github.com/ybz21/Roami/internal/remote/phone"
@@ -408,6 +409,11 @@ func New(cfg Config) *gin.Engine {
 		// 实时通道
 		g.GET("/term/:name", rejectSDKHostShellRequest, pty.HandlerWithNative(cfg.NativeSessionBackend))
 		mountNativeTerminal(g, cfg.NativeSessionBackend, modules.canAttachSDKNativeSession)
+		// 会话设备活跃状态与实时事件流（浏览器标签 / 手机归属与活跃时间）
+		devActivityHub := deviceactivity.NewHub(cfg.DataDir)
+		g.GET("/device-activity", devActivityHub.SnapshotHandler)
+		g.GET("/device-activity/events", devActivityHub.EventsHandler)
+
 		g.GET("/browser/stream", browser.Handler) // 镜像全局 Chrome 画面
 		g.GET("/browser/tabs", browser.Tabs)      // 标签页：列出
 		g.POST("/browser/tabs", browser.NewTab)   // 标签页：新建

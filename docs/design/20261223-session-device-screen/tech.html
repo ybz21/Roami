@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark" data-pointer="fine">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Roami · 智能体会话浏览器与手机实时屏 · 技术方案（精简落地版）</title>
+<style>
+  :root, html[data-theme="dark"] {
+    --bg-base: #0d1117;
+    --bg-container: #161b22;
+    --bg-elevated: #1b222b;
+    --bg-code: #0b0f14;
+    --border: #30363d;
+    --border-subtle: #21262d;
+    --text-bright: #e6edf3;
+    --text-dim: #8b949e;
+    --text-dimmer: #6e7681;
+    --sel-bg: rgba(255, 255, 255, 0.065);
+    --list-hover: rgba(255, 255, 255, 0.03);
+    --accent: #58a6ff;
+    --accent-solid: #1f6feb;
+    --accent-soft: rgba(88, 166, 255, 0.14);
+    --accent-border: rgba(88, 166, 255, 0.35);
+    --on-accent: #ffffff;
+    --ok: #3fb950;
+    --ok-soft: rgba(63, 185, 80, 0.14);
+    --ok-border: rgba(63, 185, 80, 0.35);
+    --warn: #d29922;
+    --warn-soft: rgba(210, 153, 34, 0.14);
+    --warn-border: rgba(210, 153, 34, 0.35);
+    --danger: #f85149;
+    --fs-micro: 11px;
+    --fs-meta: 12px;
+    --fs-sm: 13px;
+    --fs-body: 14px;
+    --fs-lg: 16px;
+    --fs-title: 22px;
+    --r-xs: 6px;
+    --r-sm: 10px;
+    --r-card: 14px;
+    --r-pill: 999px;
+    --sp-1: 4px;
+    --sp-2: 8px;
+    --sp-3: 12px;
+    --sp-4: 16px;
+    --sp-5: 24px;
+  }
+
+  html[data-theme="light"] {
+    --bg-base: #f6f8fa;
+    --bg-container: #ffffff;
+    --bg-elevated: #ffffff;
+    --bg-code: #f0f3f6;
+    --border: #d0d7de;
+    --border-subtle: #e6e9ec;
+    --text-bright: #1f2328;
+    --text-dim: #57606a;
+    --text-dimmer: #8c959f;
+    --sel-bg: rgba(27, 31, 36, 0.055);
+    --list-hover: rgba(27, 31, 36, 0.04);
+    --accent: #0969da;
+    --accent-solid: #0969da;
+    --accent-soft: rgba(9, 105, 218, 0.1);
+    --accent-border: rgba(9, 105, 218, 0.3);
+    --on-accent: #ffffff;
+    --ok: #1a7f37;
+    --ok-soft: rgba(26, 127, 55, 0.1);
+    --ok-border: rgba(26, 127, 55, 0.3);
+    --warn: #9a6700;
+    --warn-soft: rgba(154, 103, 0, 0.1);
+    --warn-border: rgba(154, 103, 0, 0.3);
+    --danger: #cf222e;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; height: 100%; overflow: hidden;
+    background: var(--bg-base); color: var(--text-bright);
+    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    font-size: var(--fs-body); line-height: 1.65;
+    -webkit-font-smoothing: antialiased;
+  }
+  code, pre, .mono { font-family: "JetBrains Mono", "SFMono-Regular", Consolas, Menlo, monospace; }
+  a { color: var(--accent); text-decoration: none; }
+
+  .topbar {
+    height: 48px; padding: 0 var(--sp-4);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3);
+  }
+  .topbar-left { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
+  .logo-badge {
+    width: 24px; height: 24px; border-radius: var(--r-xs);
+    background: var(--accent-solid); color: var(--on-accent);
+    display: inline-flex; align-items: center; justify-content: center;
+    font-weight: 700; font-size: var(--fs-meta); flex-shrink: 0;
+  }
+  .topbar-title { font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; }
+  .topbar-meta { font-size: var(--fs-meta); color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .topbar-actions { display: flex; align-items: center; gap: var(--sp-2); }
+  .tt-act {
+    height: 30px; padding: 0 var(--sp-3); border-radius: var(--r-xs);
+    border: 1px solid var(--border); background: transparent; color: var(--text-bright);
+    font-size: var(--fs-meta); display: inline-flex; align-items: center; gap: 6px;
+    cursor: pointer; text-decoration: none !important;
+  }
+  :where(html[data-pointer="fine"]) .tt-act:hover { background: var(--sel-bg); border-color: var(--text-dimmer); }
+  .tt-act.primary { background: var(--accent-solid); border-color: var(--accent-solid); color: var(--on-accent); }
+
+  .shell { height: calc(100vh - 48px); display: flex; min-height: 0; }
+  .toc-rail {
+    width: 248px; flex: 0 0 248px;
+    border-right: 1px solid var(--border-subtle);
+    padding: var(--sp-4) var(--sp-3); overflow-y: auto;
+    display: flex; flex-direction: column; gap: 4px;
+  }
+  .toc-label { font-size: var(--fs-micro); color: var(--text-dimmer); font-weight: 600; padding: 0 var(--sp-2) var(--sp-1); }
+  .toc-link {
+    display: block; padding: 6px var(--sp-2); border-radius: var(--r-xs);
+    font-size: var(--fs-sm); color: var(--text-dim); border-left: 2px solid transparent;
+  }
+  :where(html[data-pointer="fine"]) .toc-link:hover { background: var(--list-hover); color: var(--text-bright); }
+  .toc-link.active { background: var(--sel-bg); color: var(--text-bright); border-left-color: var(--accent); font-weight: 500; }
+
+  .doc-scroll { flex: 1; min-width: 0; overflow-y: auto; padding: var(--sp-5) var(--sp-5) 80px; }
+  .doc-inner { max-width: 960px; margin: 0 auto; display: flex; flex-direction: column; gap: 30px; }
+
+  .hero { border-bottom: 1px solid var(--border-subtle); padding-bottom: var(--sp-4); }
+  .hero h1 { margin: 0 0 8px; font-size: var(--fs-title); font-weight: 600; line-height: 1.3; }
+  .hero p { margin: 0; color: var(--text-dim); }
+  .meta-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: var(--sp-3); }
+  .chip {
+    display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px;
+    border-radius: var(--r-pill); font-size: var(--fs-meta);
+    background: var(--bg-container); border: 1px solid var(--border-subtle); color: var(--text-dim);
+  }
+  .chip.ok { color: var(--ok); background: var(--ok-soft); border-color: var(--ok-border); }
+  .chip.accent { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-border); }
+  .chip.warn { color: var(--warn); background: var(--warn-soft); border-color: var(--warn-border); }
+
+  section.block { scroll-margin-top: 20px; display: flex; flex-direction: column; gap: var(--sp-3); }
+  section.block h2 { margin: 0; font-size: var(--fs-lg); font-weight: 600; padding-bottom: 8px; border-bottom: 1px solid var(--border-subtle); }
+  section.block h3 { margin: 6px 0 0; font-size: var(--fs-body); font-weight: 600; }
+  section.block p { margin: 0; }
+  ul.clean { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
+
+  .card { background: var(--bg-container); border: 1px solid var(--border-subtle); border-radius: var(--r-card); padding: var(--sp-4); }
+  .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-3); }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-3); }
+  @media (max-width: 900px) {
+    .toc-rail { display: none; }
+    .grid-2, .grid-3 { grid-template-columns: 1fr; }
+  }
+
+  .callout {
+    padding: var(--sp-3) var(--sp-4); border-radius: var(--r-sm);
+    border: 1px solid var(--accent-border); background: var(--accent-soft); font-size: var(--fs-sm);
+  }
+  .callout.ok { border-color: var(--ok-border); background: var(--ok-soft); }
+  .callout.warn { border-color: var(--warn-border); background: var(--warn-soft); }
+
+  .code-wrap { border-radius: var(--r-sm); border: 1px solid var(--border-subtle); background: var(--bg-code); overflow: hidden; }
+  .code-head {
+    height: 32px; padding: 0 var(--sp-3); border-bottom: 1px solid var(--border-subtle);
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: var(--fs-micro); color: var(--text-dim); background: var(--bg-container);
+  }
+  .copy-btn {
+    height: 22px; padding: 0 8px; border-radius: var(--r-xs);
+    border: 1px solid var(--border-subtle); background: transparent; color: var(--text-dim);
+    font-size: var(--fs-micro); cursor: pointer;
+  }
+  pre { margin: 0; padding: var(--sp-3); overflow-x: auto; font-size: 12.5px; line-height: 1.55; }
+  p code, li code, td code {
+    font-size: 12.5px; padding: 1px 5px; border-radius: 4px;
+    background: var(--bg-container); border: 1px solid var(--border-subtle);
+  }
+
+  table.spec { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); border: 1px solid var(--border-subtle); border-radius: var(--r-sm); overflow: hidden; }
+  table.spec th, table.spec td { padding: 9px 12px; text-align: left; border-bottom: 1px solid var(--border-subtle); vertical-align: top; }
+  table.spec th { background: var(--bg-container); color: var(--text-dim); font-size: var(--fs-meta); font-weight: 600; }
+  table.spec tr:last-child td { border-bottom: none; }
+
+  .diagram-box { background: var(--bg-container); border: 1px solid var(--border-subtle); border-radius: var(--r-card); padding: var(--sp-4); overflow-x: auto; }
+  .diagram-box svg { display: block; width: 100%; height: auto; min-width: 700px; }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-left">
+    <span class="logo-badge">R</span>
+    <span class="topbar-title">会话设备实时屏 · 技术方案</span>
+    <span class="topbar-meta">大道至简 · 智能体零负担 · 展现形式丰富</span>
+  </div>
+  <div class="topbar-actions">
+    <button type="button" class="tt-act" id="btnTheme"><span id="themeText">浅色</span></button>
+    <a class="tt-act primary" href="./prototype.html">打开交互原型</a>
+  </div>
+</header>
+
+<div class="shell">
+  <nav class="toc-rail" aria-label="文档目录">
+    <div class="toc-label">精简架构目录</div>
+    <a class="toc-link active" href="#sec-principle">1. 大道至简：核心原则</a>
+    <a class="toc-link" href="#sec-zero-burden">2. 智能体零负担三板斧</a>
+    <a class="toc-link" href="#sec-arch">3. 极简后端架构（复用现有）</a>
+    <a class="toc-link" href="#sec-lifecycle">4. 感知操作与自动收放状态机</a>
+    <a class="toc-link" href="#sec-rich-ui">5. 低成本实现丰富展现形式</a>
+    <a class="toc-link" href="#sec-plan">6. 分期落地与验收清单</a>
+  </nav>
+
+  <main class="doc-scroll" id="docScroll">
+    <div class="doc-inner">
+      <div class="hero">
+        <h1>智能体会话浏览器与手机实时屏 · 精简技术方案</h1>
+        <p><strong>核心思路：后端做减法（不造新守护进程、不改 Agent 内核、不增新视频协议），体验做加法（自动弹屏、空闲自动收起、多 Tab 自动跟随、单屏/双屏/微缩胶囊/全局反查四种丰富形态）。</strong></p>
+        <div class="meta-row">
+          <span class="chip ok">CLI 零新增参数 · 智能体零负担</span>
+          <span class="chip accent">~150 行轻量活动账本 + 1 条 SSE</span>
+          <span class="chip">用时自动出 · 空闲 2m 自动收</span>
+          <span class="chip warn">遵守 Agent Runtime Boundary</span>
+        </div>
+      </div>
+
+      <!-- 1. 大道至简核心原则 -->
+      <section class="block" id="sec-principle">
+        <h2>1. 大道至简：把复杂度压到最低</h2>
+        <div class="grid-2">
+          <div class="card">
+            <h3>只做 3 个极简增量（不重复造轮子）</h3>
+            <ul class="clean">
+              <li><strong>1 个环境变量</strong>：直接复用 <code>roami-term</code> 已注入的 <code>$ROAMI_SESSION</code>（原生运行时由宿主上下文绑定）。</li>
+              <li><strong>1 张轻量活动表</strong>：新增 <code>internal/deviceactivity</code>（约 150 行 Go），统一记录「谁在操作哪个 Tab / 哪台手机、是否在执行中、最后活跃时间」并经 1 条 SSE 广播。</li>
+              <li><strong>1 个可选流参数</strong>：浏览器复用 <code>/api/browser/stream?target=</code>；手机仅给 <code>/api/phone/stream</code> 增加可选 <code>?serial=</code>，视频编码与 P2P/WS 背压一行不动。</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>不做过度设计（明确减法）</h3>
+            <ul class="clean">
+              <li><strong>不改 <code>agent-runtime</code> 内核</strong>：严守 Agent Runtime Boundary，宿主边界层完成归属识别。</li>
+              <li><strong>不强制加分布式设备锁</strong>：多会话撞同一台手机时只给温和黄色提示条，不阻塞/死锁正常命令。</li>
+              <li><strong>不新增页面壳层</strong>：直接复用现有 <code>InspectorPanels</code> 右侧栏与移动端 <code>MobileSubPage</code>。</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. 智能体零负担三板斧 -->
+      <section class="block" id="sec-zero-burden">
+        <h2>2. 智能体零负担三板斧（不背 ID、不背长序列号）</h2>
+        <div class="callout ok">
+          <strong>设计底线</strong>：日常场景下，智能体照常执行最简命令（<code>roami chrome goto/click</code>、<code>roami adb shell input tap</code>），<strong>不需要传 sessionId、不需要背 32 位 Tab ID、也不需要拼长串 ADB 序列号</strong>。
+        </div>
+
+        <table class="spec">
+          <thead>
+            <tr>
+              <th>标识</th>
+              <th>智能体怎么用</th>
+              <th>底层如何自动解析（零负担）</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>会话 ID</strong></td>
+              <td><strong>完全不传（CLI 零新增参数）</strong></td>
+              <td>复用宿主已有 <code>$ROAMI_SESSION</code>（原生运行时由宿主工具上下文绑定）；外部脚本如需指定直接用环境变量 <code>ROAMI_SESSION=&lt;id&gt;</code>，<strong>不给 <code>roami chrome</code> / <code>roami adb</code> 增加任何新参数或子命令</strong>。</td>
+            </tr>
+            <tr>
+              <td><strong>浏览器 Tab ID</strong></td>
+              <td><strong>默认不传</strong>（多页切换时可选 <code>--url</code>）</td>
+              <td>按 <code>$ROAMI_SESSION</code> 维护<strong>会话级粘性默认页 <code>activeTabId</code></strong>：未传 <code>--target</code> 时自动命中本会话当前活跃页（没有则自动新开），绝不串台到其他会话的标签页。</td>
+            </tr>
+            <tr>
+              <td><strong>手机序列号</strong></td>
+              <td><strong>单机不传；多机用极简短名</strong>（如 <code>emu1</code> / <code>s24</code> / <code>1</code>）</td>
+              <td>① 单机在线或会话已粘性绑定时免填 <code>-s</code>；<br/>② 多机时宿主自动生成极简短别名（如 <code>emu1</code>、<code>pixel</code>、<code>s24</code>）与数字序号（<code>1</code>、<code>2</code>），<code>roami adb -s s24 ...</code> 由包装层原地翻译成真实长序列号（如 TLS/USB serial）再透传给原生 <code>adb</code>。</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <!-- 3. 极简后端架构 -->
+      <section class="block" id="sec-arch">
+        <h2>3. 极简后端架构（全复用现有链路）</h2>
+        <div class="grid-2">
+          <div class="code-wrap">
+            <div class="code-head"><span>internal/browsertabs/catalog.go（仅加 4 个向后兼容字段）</span><button type="button" class="copy-btn">复制</button></div>
+            <pre><code>type Entry struct {
+    // 既有字段保持不变...
+    OwnerSessionID string `json:"ownerSessionId,omitempty"`
+    LastSessionID  string `json:"lastSessionId,omitempty"`
+    LastAction     string `json:"lastAction,omitempty"`
+    LastActiveAt   int64  `json:"lastActiveAt,omitempty"`
+}
+
+// driver.mjs 已有 _tab-event start/finish 回调：
+// - 操作类命令（new/goto/click/fill/screenshot/observe）触发 inFlight=true
+// - 纯列表命令（tabs/url/title）不触发自动弹屏</code></pre>
+          </div>
+          <div class="code-wrap">
+            <div class="code-head"><span>internal/deviceactivity/types.go（统一极简活动账本）</span><button type="button" class="copy-btn">复制</button></div>
+            <pre><code>type ActivityRecord struct {
+    SessionID  string `json:"sessionId"`
+    DeviceKind string `json:"deviceKind"` // "browser" | "phone"
+    ResourceID string `json:"resourceId"` // tabId 或 adb serial
+    Alias      string `json:"alias,omitempty"` // 手机短名如 emu1/s24
+    Action     string `json:"action"`     // 脱敏摘要（禁止明文密码）
+    ActiveAt   int64  `json:"activeAt"`   // Unix ms
+    InFlight   bool   `json:"inFlight"`   // 正在执行中
+}
+
+// 1 条统一 SSE 推送增量：GET /api/device-activity/events
+// 1 个快照接口：GET /api/device-activity</code></pre>
+          </div>
+        </div>
+
+        <p><strong><code>roami adb</code> 零新参数、零侵入埋点</strong>：不新增任何 Roami 专有参数，完全保持原生 <code>adb</code> 命令行形态；内部仅从 <code>$ROAMI_SESSION</code> 读取会话归属，对 <code>-s</code> 后的短别名/数字序号原地翻译为真实 serial，并对操作类子命令（<code>input tap/swipe/text/keyevent</code>、<code>am start</code>、<code>uiautomator</code>、<code>screencap</code>、<code>install</code>）发异步 <code>start / finish</code> 心跳（本地超时 <code>&lt;50ms</code>、失败静默），<strong>绝不向 stdout/stderr 写入任何字符，原样透传退出码</strong>。</p>
+      </section>
+
+      <!-- 4. 感知操作与自动收放状态机 -->
+      <section class="block" id="sec-lifecycle">
+        <h2>4. 感知正在操作 &amp; 自动收放状态机（不常驻占地）</h2>
+        <p>Agent 可能一会操作浏览器/手机、一会写 10 分钟代码，因此右侧实时屏遵循<strong>「操作即出 → 思考保活（2 分钟）→ 停用自动收起断流 → 再用自动召回」</strong>的极简状态机：</p>
+
+        <div class="diagram-box">
+          <svg viewBox="0 0 860 190" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor"/>
+              </marker>
+            </defs>
+            <rect x="16" y="42" width="170" height="86" rx="10" stroke="var(--border)" fill="var(--bg-base)"/>
+            <text x="32" y="72" fill="var(--text-bright)" font-size="13" font-weight="600">收起态（0 推流）</text>
+            <text x="32" y="94" fill="var(--text-dim)" font-size="11">对话占满宽屏</text>
+            <text x="32" y="112" fill="var(--text-dim)" font-size="11">顶栏留活跃时间胶囊</text>
+
+            <rect x="260" y="42" width="210" height="86" rx="10" stroke="var(--ok-border)" fill="var(--bg-base)"/>
+            <text x="276" y="72" fill="var(--ok)" font-size="13" font-weight="600">自动展开 · 观察模式</text>
+            <text x="276" y="94" fill="var(--text-dim)" font-size="11">control=0 · 实时光圈反馈</text>
+            <text x="276" y="112" fill="var(--text-dim)" font-size="11">多 Tab / 手机自动跟随焦点</text>
+
+            <rect x="544" y="42" width="140" height="86" rx="10" stroke="var(--warn-border)" fill="var(--bg-base)"/>
+            <text x="560" y="72" fill="var(--warn)" font-size="13" font-weight="600">空闲保活 2m</text>
+            <text x="560" y="94" fill="var(--text-dim)" font-size="11">覆盖思考间隙</text>
+            <text x="560" y="112" fill="var(--text-dim)" font-size="11">无新操作则自动收起</text>
+
+            <rect x="720" y="42" width="124" height="86" rx="10" stroke="var(--accent-border)" fill="var(--bg-base)"/>
+            <text x="734" y="72" fill="var(--accent)" font-size="13" font-weight="600">固定 / 接管</text>
+            <text x="734" y="94" fill="var(--text-dim)" font-size="11">手动打开或 Pin</text>
+            <text x="734" y="112" fill="var(--text-dim)" font-size="11">永不自动收起</text>
+
+            <g stroke="var(--text-dim)" stroke-width="1.5" marker-end="url(#arr)">
+              <path d="M 186 72 L 256 72" stroke="var(--ok)"/>
+              <path d="M 470 72 L 540 72"/>
+              <path d="M 614 128 L 614 162 L 100 162 L 100 132" stroke="var(--warn)"/>
+              <path d="M 470 104 L 716 104" stroke="var(--accent)"/>
+            </g>
+            <text x="192" y="64" fill="var(--ok)" font-size="10">operation_start</text>
+            <text x="476" y="64" fill="var(--text-dim)" font-size="10">finish</text>
+            <text x="295" y="155" fill="var(--warn)" font-size="10">空闲满 2 分钟（未悬停/未固定）→ 自动收起并断流</text>
+          </svg>
+        </div>
+
+        <ul class="clean">
+          <li><strong>不抢占人工阅读</strong>：若用户正在看右侧的 <code>files</code> / <code>git</code>，收到操作事件绝不强切，只在 <code>浏览器</code> / <code>手机</code> Tab 图标点亮绿色呼吸点。</li>
+          <li><strong>手动关闭本轮防打扰</strong>：用户手动点关闭右栏后，记录本轮 <code>dismissed</code>，后续连续 20 次操作不再反复弹窗；直到用户手动点开顶栏胶囊或发出下一轮新消息后重置。</li>
+          <li><strong>多 Tab / 手机自动跟随 + 手动固定</strong>：默认自动跟随当前正在操作的 <code>activeTabId</code> / <code>activeSerial</code>；用户手动点选其他 Tab 后自动锁定并显示「切回当前操作页」按钮。</li>
+        </ul>
+      </section>
+
+      <!-- 5. 低成本实现丰富展现形式 -->
+      <section class="block" id="sec-rich-ui">
+        <h2>5. 一套数据，四种丰富展现形式</h2>
+        <div class="grid-2">
+          <div class="card">
+            <h3>1) 单屏精看（浏览器 / 手机）</h3>
+            <p>会话专属标签条（只看本会话的页）、实时操作光圈与命令浮条、默认只读观察（<code>control=0</code>）一键切「接管操作」（<code>control=1</code>）、底部最近 3 条操作时间线。</p>
+          </div>
+          <div class="card">
+            <h3>2) 双屏联调（浏览器 + 手机并排）</h3>
+            <p>同一会话在 60s 内同时活跃 Web 与 App 且右栏宽敞（≥620px）时，可一键并排展示左浏览器 + 右手机，联调支付/扫码零切换。</p>
+          </div>
+          <div class="card">
+            <h3>3) 收起态微缩胶囊（顶栏 + 侧边栏）</h3>
+            <p>即使右侧自动收起（0 推流），会话顶栏与左侧会话树仍展示带呼吸绿点和相对活跃时间的紧凑胶囊（如 <code>浏览器 · 4秒前</code>、<code>emu1 · 12秒前</code>），点击秒开。</p>
+          </div>
+          <div class="card">
+            <h3>4) 全局反查 + 移动端二级页</h3>
+            <p>全局 <code>BrowserView</code> / <code>PhoneView</code> 反向展示操作者会话并可直达；手机端（&lt;600px）用顶栏活点进入全屏 <code>MobileSubPage</code>，严格遵守移动端单容器规范。</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- 6. 分期落地 -->
+      <section class="block" id="sec-plan">
+        <h2>6. 分期落地与验收清单</h2>
+        <table class="spec">
+          <thead>
+            <tr>
+              <th>阶段</th>
+              <th>最小改动范围</th>
+              <th>核心验收</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>P0（归属底座）</strong></td>
+              <td><code>internal/browsertabs/catalog.go</code> 扩 4 字段 + <code>internal/deviceactivity/</code> (~150 行) + <code>driver.mjs</code> 会话默认 Tab + <code>adb.go</code> 极简短名翻译与异步埋点 + SSE 接口</td>
+              <td>不传任何 ID/序列号即可准确归属；<code>adb exec-out screencap</code> 二进制零污染；敏感输入已脱敏</td>
+            </tr>
+            <tr>
+              <td><strong>P1（实时屏与收放）</strong></td>
+              <td><code>/api/phone/stream?serial=</code> + <code>InspectorPanels.tsx</code> 新增浏览器/手机/双屏 + 自动弹屏与 2m 空闲收起断流 + 观察/接管切换</td>
+              <td>操作即出、空闲 2m 自动收起且 WS 100% 断开；桌面 1280–3440px 布局无空带</td>
+            </tr>
+            <tr>
+              <td><strong>P2（反查与移动端）</strong></td>
+              <td>侧边栏/顶栏活跃胶囊 + 全局浏览器/手机反查操作者 + 手机同机冲突提示 + 移动端 <code>MobileSubPage</code> + 中英文 i18n</td>
+              <td>通过 <code>typecheck / i18n:check / hover:check / vitest / build</code> 及 Android 真机触控验收</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+    </div>
+  </main>
+</div>
+
+<script>
+(() => {
+  document.getElementById('btnTheme').addEventListener('click', () => {
+    const html = document.documentElement;
+    const next = html.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    html.setAttribute('data-theme', next);
+    document.getElementById('themeText').textContent = next === 'dark' ? '浅色' : '深色';
+  });
+
+  document.querySelectorAll('.copy-btn').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const code = btn.closest('.code-wrap')?.querySelector('pre')?.textContent || '';
+      try {
+        await navigator.clipboard.writeText(code);
+        btn.textContent = '已复制';
+        setTimeout(() => { btn.textContent = '复制'; }, 1500);
+      } catch {
+        btn.textContent = '请手动复制';
+        setTimeout(() => { btn.textContent = '复制'; }, 1500);
+      }
+    });
+  });
+
+  const scroller = document.getElementById('docScroll');
+  const links = [...document.querySelectorAll('.toc-link')];
+  const sections = links.map(a => document.querySelector(a.getAttribute('href'))).filter(Boolean);
+  scroller.addEventListener('scroll', () => {
+    const top = scroller.scrollTop + 90;
+    let activeId = sections[0]?.id;
+    for (const sec of sections) if (sec.offsetTop <= top) activeId = sec.id;
+    links.forEach(a => a.classList.toggle('active', a.getAttribute('href') === '#' + activeId));
+  }, { passive: true });
+})();
+</script>
+</body>
+</html>

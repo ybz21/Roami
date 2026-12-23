@@ -159,6 +159,7 @@ func Handler(c *gin.Context) {
 
 	sink := newWSSink(front)
 	opts := scOptions{
+		serial:  c.Query("serial"),
 		control: c.Query("control") == "1",
 		auto:    c.Query("auto") == "1",
 		q:       atoiDefault(c.Query("q"), 50),

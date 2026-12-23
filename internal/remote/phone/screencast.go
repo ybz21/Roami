@@ -89,9 +89,10 @@ type inMsg struct {
 // scOptions 是一次镜像会话的入参（从 WS query 或 DataChannel label 的 query 解析）。
 // 与底层传输无关，故 WS handler 与 DataChannel handler 共用。
 type scOptions struct {
-	control bool // 是否转发 tap/swipe/text/key 输入（默认只读镜像）
-	auto    bool // 自适应码率
-	q       int  // 手动模式初始 JPEG 质量（auto 时忽略）
+	serial  string // 可选定向设备 serial（为空时沿用 Current()）
+	control bool   // 是否转发 tap/swipe/text/key 输入（默认只读镜像）
+	auto    bool   // 自适应码率
+	q       int    // 手动模式初始 JPEG 质量（auto 时忽略）
 }
 
 // phoneFrameSink 是手机镜像传输层抽象：核心只用它「写帧 / 写控制 / 收控制 / 背压 / 关闭」，
@@ -124,7 +125,12 @@ type phoneFrameSink interface {
 // 不感知底层传输（WS/DataChannel）——只调 sink 的 writeBinary/writeText/awaitSlot 等。
 // 阻塞直到 sink 关闭。
 func runPhoneStream(sink phoneFrameSink, opts scOptions) {
-	dev := Current()
+	var dev Device
+	if opts.serial != "" {
+		dev = newAndroidDeviceForSerial(opts.serial)
+	} else {
+		dev = Current()
+	}
 	if err := dev.Ensure(); err != nil {
 		_ = sink.writeText(map[string]any{"type": "error", "msg": err.Error()})
 		return

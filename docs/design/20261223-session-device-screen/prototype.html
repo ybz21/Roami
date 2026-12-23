@@ -1,0 +1,2110 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark" data-pointer="fine">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Roami · 智能体会话浏览器与手机实时屏 · 交互原型</title>
+<style>
+  :root, html[data-theme="dark"] {
+    --bg-base: #0d1117;
+    --bg-container: #161b22;
+    --bg-elevated: #1b222b;
+    --bg-term: #0b0f14;
+    --border: #30363d;
+    --border-subtle: #21262d;
+    --text-bright: #e6edf3;
+    --text-dim: #8b949e;
+    --text-dimmer: #6e7681;
+    --sel-bg: rgba(255, 255, 255, 0.065);
+    --list-hover: rgba(255, 255, 255, 0.025);
+    --accent: #58a6ff;
+    --accent-solid: #1f6feb;
+    --accent-soft: rgba(88, 166, 255, 0.14);
+    --accent-border: rgba(88, 166, 255, 0.35);
+    --on-accent: #ffffff;
+    --ok: #3fb950;
+    --ok-solid: #238636;
+    --ok-soft: rgba(63, 185, 80, 0.14);
+    --ok-border: rgba(63, 185, 80, 0.35);
+    --warn: #d29922;
+    --warn-soft: rgba(210, 153, 34, 0.14);
+    --warn-border: rgba(210, 153, 34, 0.35);
+    --danger: #f85149;
+    --danger-soft: rgba(248, 81, 73, 0.14);
+    --danger-border: rgba(248, 81, 73, 0.35);
+    --brand-claude: #d97757;
+    --brand-codex: #e6edf3;
+    --fs-micro: 11px;
+    --fs-meta: 12px;
+    --fs-sm: 13px;
+    --fs-body: 14px;
+    --fs-lg: 16px;
+    --fs-title: 22px;
+    --r-xs: 6px;
+    --r-sm: 10px;
+    --r-card: 14px;
+    --r-pill: 999px;
+    --sp-1: 4px;
+    --sp-2: 8px;
+    --sp-3: 12px;
+    --sp-4: 16px;
+    --sp-5: 24px;
+    --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.45);
+    --screen-browser-bg: #11161d;
+    --screen-phone-bezel: #090c10;
+  }
+
+  html[data-theme="light"] {
+    --bg-base: #f6f8fa;
+    --bg-container: #ffffff;
+    --bg-elevated: #ffffff;
+    --bg-term: #ffffff;
+    --border: #d0d7de;
+    --border-subtle: #e6e9ec;
+    --text-bright: #1f2328;
+    --text-dim: #57606a;
+    --text-dimmer: #8c959f;
+    --sel-bg: rgba(27, 31, 36, 0.055);
+    --list-hover: rgba(27, 31, 36, 0.04);
+    --accent: #0969da;
+    --accent-solid: #0969da;
+    --accent-soft: rgba(9, 105, 218, 0.1);
+    --accent-border: rgba(9, 105, 218, 0.3);
+    --on-accent: #ffffff;
+    --ok: #1a7f37;
+    --ok-solid: #1a7f37;
+    --ok-soft: rgba(26, 127, 55, 0.1);
+    --ok-border: rgba(26, 127, 55, 0.3);
+    --warn: #9a6700;
+    --warn-soft: rgba(154, 103, 0, 0.1);
+    --warn-border: rgba(154, 103, 0, 0.3);
+    --danger: #cf222e;
+    --danger-soft: rgba(207, 34, 46, 0.1);
+    --danger-border: rgba(207, 34, 46, 0.3);
+    --brand-claude: #c25b3b;
+    --brand-codex: #1f2328;
+    --shadow-pop: 0 8px 24px rgba(31, 35, 40, 0.12);
+    --screen-browser-bg: #ffffff;
+    --screen-phone-bezel: #1f2328;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    overflow: hidden;
+    background: var(--bg-base);
+    color: var(--text-bright);
+    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    font-size: var(--fs-body);
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button, input, textarea {
+    font: inherit;
+    color: inherit;
+  }
+  button {
+    cursor: pointer;
+    background: transparent;
+    border: none;
+    padding: 0;
+  }
+  code, pre, .mono {
+    font-family: "JetBrains Mono", "SFMono-Regular", Consolas, Menlo, monospace;
+  }
+
+  .proto-bar {
+    height: 44px;
+    padding: 0 var(--sp-4);
+    border-bottom: 1px solid var(--border-subtle);
+    background: var(--bg-base);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-3);
+    flex-shrink: 0;
+  }
+  .proto-brand {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    min-width: 0;
+  }
+  .proto-logo {
+    width: 22px;
+    height: 22px;
+    border-radius: var(--r-xs);
+    background: var(--accent-solid);
+    color: var(--on-accent);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: var(--fs-meta);
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+  .proto-title {
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .seg-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border-radius: var(--r-sm);
+    background: var(--bg-container);
+    border: 1px solid var(--border-subtle);
+  }
+  .seg-btn {
+    height: 28px;
+    padding: 0 var(--sp-3);
+    border-radius: var(--r-xs);
+    font-size: var(--fs-meta);
+    color: var(--text-dim);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    transition: background .15s, color .15s;
+    white-space: nowrap;
+  }
+  :where(html[data-pointer="fine"]) .seg-btn:hover {
+    color: var(--text-bright);
+    background: var(--list-hover);
+  }
+  .seg-btn.active {
+    background: var(--accent-solid);
+    color: var(--on-accent);
+    font-weight: 500;
+  }
+
+  .proto-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .tt-act {
+    height: 28px;
+    padding: 0 10px;
+    border-radius: var(--r-xs);
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--text-bright);
+    font-size: var(--fs-meta);
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+    transition: border-color .15s, background .15s, color .15s;
+  }
+  :where(html[data-pointer="fine"]) .tt-act:hover {
+    background: var(--sel-bg);
+    border-color: var(--text-dimmer);
+  }
+  .tt-act.primary {
+    background: var(--accent-solid);
+    border-color: var(--accent-solid);
+    color: var(--on-accent);
+  }
+  .tt-act.ok {
+    color: var(--ok);
+    border-color: var(--ok-border);
+    background: var(--ok-soft);
+  }
+  .tt-act.warn {
+    color: var(--warn);
+    border-color: var(--warn-border);
+    background: var(--warn-soft);
+  }
+  .tt-act.ico {
+    width: 28px;
+    padding: 0;
+    justify-content: center;
+  }
+  .tt-act.ghost {
+    border-color: transparent;
+    color: var(--text-dim);
+  }
+  :where(html[data-pointer="fine"]) .tt-act.ghost:hover {
+    color: var(--text-bright);
+    background: var(--sel-bg);
+    border-color: transparent;
+  }
+
+  .app-root {
+    height: calc(100vh - 44px);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    background: var(--bg-base);
+  }
+
+  .desktop-shell {
+    flex: 1;
+    display: flex;
+    min-height: 0;
+    min-width: 0;
+    width: 100%;
+    background: var(--bg-base);
+  }
+
+  /* 左栏：项目与会话树 */
+  .nav-col {
+    width: 268px;
+    flex: 0 0 268px;
+    border-right: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    background: var(--bg-base);
+  }
+  .nav-head {
+    height: 44px;
+    padding: 0 var(--sp-3);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .nav-head-title {
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    color: var(--text-bright);
+  }
+  .nav-list {
+    flex: 1;
+    overflow-y: auto;
+    padding: var(--sp-2);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .nav-group-label {
+    padding: var(--sp-2) var(--sp-2) var(--sp-1);
+    font-size: var(--fs-micro);
+    color: var(--text-dimmer);
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .session-row {
+    width: 100%;
+    text-align: left;
+    padding: var(--sp-2);
+    border-radius: var(--r-sm);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    border-left: 2px solid transparent;
+    transition: background .12s;
+  }
+  :where(html[data-pointer="fine"]) .session-row:hover {
+    background: var(--list-hover);
+  }
+  .session-row.active {
+    background: var(--sel-bg);
+    border-left-color: var(--accent);
+  }
+  .session-row-top {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .agent-mark {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .session-name {
+    font-size: var(--fs-sm);
+    font-weight: 500;
+    color: var(--text-bright);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    flex: 1;
+  }
+  .session-id-tag {
+    font-size: var(--fs-micro);
+    color: var(--text-dimmer);
+    flex-shrink: 0;
+  }
+  .session-row-meta {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding-left: 20px;
+  }
+
+  .dev-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 20px;
+    padding: 0 7px;
+    border-radius: var(--r-pill);
+    font-size: var(--fs-micro);
+    color: var(--text-dim);
+    background: var(--bg-container);
+    border: 1px solid var(--border-subtle);
+  }
+  .dev-chip.live {
+    color: var(--ok);
+    background: var(--ok-soft);
+    border-color: var(--ok-border);
+  }
+  .dev-chip.warn {
+    color: var(--warn);
+    background: var(--warn-soft);
+    border-color: var(--warn-border);
+  }
+  .dev-chip.clickable { cursor: pointer; }
+  :where(html[data-pointer="fine"]) .dev-chip.clickable:hover {
+    border-color: var(--accent-border);
+    color: var(--text-bright);
+  }
+  .dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--text-dimmer);
+    flex-shrink: 0;
+  }
+  .dot.live {
+    background: var(--ok);
+    box-shadow: 0 0 0 3px var(--ok-soft);
+    animation: pulseDot 1.8s infinite;
+  }
+  .dot.warn { background: var(--warn); }
+  @keyframes pulseDot {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.4; }
+  }
+
+  /* 中栏：对话区 */
+  .center-col {
+    flex: 1;
+    min-width: 360px;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    background: var(--bg-base);
+  }
+  .session-header {
+    height: 44px;
+    padding: 0 var(--sp-4);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-2);
+    flex-shrink: 0;
+  }
+  .session-head-left {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    min-width: 0;
+  }
+  .session-head-title {
+    font-size: var(--fs-body);
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .env-pill {
+    font-size: var(--fs-micro);
+    color: var(--text-dim);
+    background: var(--bg-container);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-xs);
+    padding: 2px 6px;
+    white-space: nowrap;
+  }
+  .session-head-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  /* 轻提示条（演示自动收放/防打扰状态） */
+  .status-strip {
+    padding: 6px var(--sp-4);
+    border-bottom: 1px solid var(--border-subtle);
+    background: var(--bg-container);
+    font-size: var(--fs-meta);
+    color: var(--text-dim);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-2);
+  }
+  .status-strip strong { color: var(--text-bright); font-weight: 500; }
+
+  .chat-scroll {
+    flex: 1;
+    overflow-y: auto;
+    padding: var(--sp-4);
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-3);
+  }
+  .msg-block {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .msg-role {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    font-size: var(--fs-meta);
+    color: var(--text-dim);
+  }
+  .msg-role strong { color: var(--text-bright); font-weight: 600; }
+  .msg-text { font-size: var(--fs-body); color: var(--text-bright); line-height: 1.6; }
+  .tool-card {
+    background: var(--bg-container);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-sm);
+    padding: var(--sp-2) var(--sp-3);
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .tool-card-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-2);
+  }
+  .tool-cmd {
+    font-size: var(--fs-meta);
+    color: var(--accent);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .tool-meta {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    font-size: var(--fs-micro);
+    color: var(--text-dim);
+  }
+  .tool-jump {
+    font-size: var(--fs-micro);
+    color: var(--accent);
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 6px;
+    border-radius: var(--r-xs);
+    flex-shrink: 0;
+  }
+  :where(html[data-pointer="fine"]) .tool-jump:hover { background: var(--accent-soft); }
+
+  .composer-wrap {
+    padding: var(--sp-3) var(--sp-4) var(--sp-4);
+    border-top: 1px solid var(--border-subtle);
+    flex-shrink: 0;
+  }
+  .tt-composer {
+    background: var(--bg-container);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-card);
+    padding: var(--sp-3);
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-2);
+  }
+  .composer-input {
+    width: 100%;
+    border: none;
+    outline: none;
+    background: transparent;
+    color: var(--text-bright);
+    font-size: var(--fs-body);
+    resize: none;
+  }
+  .composer-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-2);
+  }
+  .composer-pills {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .tt-pill {
+    height: 26px;
+    padding: 0 8px;
+    border-radius: var(--r-xs);
+    font-size: var(--fs-meta);
+    color: var(--text-dim);
+    background: var(--bg-base);
+    border: 1px solid var(--border-subtle);
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  :where(html[data-pointer="fine"]) .tt-pill:hover {
+    color: var(--text-bright);
+    border-color: var(--border);
+  }
+  .tt-pill.on {
+    color: var(--accent);
+    background: var(--accent-soft);
+    border-color: var(--accent-border);
+  }
+  .tt-send {
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    background: var(--accent-solid);
+    color: var(--on-accent);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .split-rail {
+    width: 5px;
+    flex: 0 0 5px;
+    cursor: col-resize;
+    position: relative;
+  }
+  .split-rail::after {
+    content: "";
+    position: absolute;
+    top: 0; bottom: 0; left: 2px;
+    width: 1px;
+    background: var(--border-subtle);
+  }
+  :where(html[data-pointer="fine"]) .split-rail:hover::after,
+  .split-rail.dragging::after {
+    background: var(--accent);
+    width: 2px;
+  }
+
+  .inspector-col {
+    width: 540px;
+    flex: 0 0 540px;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    min-width: 0;
+    background: var(--bg-base);
+  }
+  .inspector-col.collapsed { display: none; }
+  .ins-tabs {
+    height: 44px;
+    padding: 0 var(--sp-3);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-2);
+    flex-shrink: 0;
+  }
+  .ins-tab-list { display: flex; align-items: center; gap: 2px; }
+  .ins-tab {
+    height: 30px;
+    padding: 0 9px;
+    border-radius: var(--r-xs);
+    font-size: var(--fs-meta);
+    color: var(--text-dim);
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  :where(html[data-pointer="fine"]) .ins-tab:hover {
+    color: var(--text-bright);
+    background: var(--list-hover);
+  }
+  .ins-tab.active {
+    color: var(--text-bright);
+    background: var(--sel-bg);
+    font-weight: 500;
+  }
+  .ins-end { display: flex; align-items: center; gap: 4px; }
+
+  .screen-pane {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    min-width: 0;
+  }
+  .screen-status-bar {
+    padding: var(--sp-2) var(--sp-3);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-2);
+    flex-wrap: wrap;
+    background: var(--bg-base);
+  }
+  .screen-identity {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    min-width: 0;
+    font-size: var(--fs-meta);
+  }
+  .screen-controls { display: flex; align-items: center; gap: 6px; }
+
+  .browser-tabs-strip {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 6px var(--sp-3) 0;
+    border-bottom: 1px solid var(--border-subtle);
+    overflow-x: auto;
+    background: var(--bg-base);
+  }
+  .b-tab {
+    height: 30px;
+    max-width: 195px;
+    padding: 0 10px;
+    border-radius: var(--r-xs) var(--r-xs) 0 0;
+    border: 1px solid transparent;
+    border-bottom: none;
+    font-size: var(--fs-meta);
+    color: var(--text-dim);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  :where(html[data-pointer="fine"]) .b-tab:hover {
+    color: var(--text-bright);
+    background: var(--list-hover);
+  }
+  .b-tab.active {
+    color: var(--text-bright);
+    background: var(--bg-container);
+    border-color: var(--border-subtle);
+  }
+  .b-tab-title { overflow: hidden; text-overflow: ellipsis; }
+
+  .follow-banner {
+    padding: 5px var(--sp-3);
+    background: var(--accent-soft);
+    border-bottom: 1px solid var(--accent-border);
+    font-size: var(--fs-meta);
+    color: var(--text-bright);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-2);
+  }
+  .conflict-banner {
+    padding: 6px var(--sp-3);
+    background: var(--warn-soft);
+    border-bottom: 1px solid var(--warn-border);
+    color: var(--warn);
+    font-size: var(--fs-meta);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-2);
+  }
+
+  .browser-omnibox {
+    padding: 6px var(--sp-3);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    background: var(--bg-container);
+  }
+  .omni-url {
+    flex: 1;
+    height: 28px;
+    padding: 0 10px;
+    border-radius: var(--r-xs);
+    background: var(--bg-base);
+    border: 1px solid var(--border-subtle);
+    font-size: var(--fs-meta);
+    color: var(--text-bright);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .omni-url span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .mirror-stage {
+    flex: 1;
+    min-height: 0;
+    position: relative;
+    background: var(--bg-base);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: var(--sp-3);
+    overflow: hidden;
+  }
+  .browser-canvas {
+    width: 100%;
+    height: 100%;
+    border-radius: var(--r-xs);
+    border: 1px solid var(--border-subtle);
+    background: var(--screen-browser-bg);
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .browser-canvas.takeover {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px var(--accent-border);
+  }
+  .sim-page-nav {
+    height: 36px;
+    padding: 0 var(--sp-3);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: var(--fs-meta);
+    background: var(--bg-container);
+  }
+  .sim-page-body {
+    flex: 1;
+    padding: var(--sp-4);
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-3);
+    overflow: hidden;
+  }
+  .sim-kpi-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--sp-2); }
+  .sim-card {
+    padding: var(--sp-3);
+    border-radius: var(--r-xs);
+    background: var(--bg-container);
+    border: 1px solid var(--border-subtle);
+  }
+  .sim-card-label { font-size: var(--fs-micro); color: var(--text-dim); }
+  .sim-card-val { font-size: var(--fs-lg); font-weight: 600; margin-top: 2px; }
+  .sim-table {
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-xs);
+    overflow: hidden;
+    font-size: var(--fs-meta);
+  }
+  .sim-tr {
+    display: grid;
+    grid-template-columns: 1.4fr 1fr 0.7fr 0.9fr;
+    padding: 7px 10px;
+    border-bottom: 1px solid var(--border-subtle);
+    align-items: center;
+  }
+  .sim-tr:last-child { border-bottom: none; }
+  .sim-tr.head { background: var(--bg-container); color: var(--text-dim); font-size: var(--fs-micro); }
+  .sim-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 24px;
+    padding: 0 8px;
+    border-radius: var(--r-xs);
+    background: var(--accent-soft);
+    color: var(--accent);
+    border: 1px solid var(--accent-border);
+    font-size: var(--fs-micro);
+  }
+
+  .agent-cursor-ring {
+    position: absolute;
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    border: 2px solid var(--ok);
+    background: var(--ok-soft);
+    transform: translate(-50%, -50%) scale(0.4);
+    opacity: 0;
+    pointer-events: none;
+    z-index: 5;
+  }
+  .agent-cursor-ring.fire { animation: tapPulse .75s ease-out forwards; }
+  @keyframes tapPulse {
+    0% { opacity: 1; transform: translate(-50%, -50%) scale(0.5); }
+    65% { opacity: 0.85; transform: translate(-50%, -50%) scale(1.25); }
+    100% { opacity: 0; transform: translate(-50%, -50%) scale(1.65); }
+  }
+  .agent-action-toast {
+    position: absolute;
+    left: var(--sp-3);
+    bottom: var(--sp-3);
+    padding: 4px 10px;
+    border-radius: var(--r-pill);
+    background: rgba(13, 17, 23, 0.86);
+    color: #e6edf3;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    font-size: var(--fs-micro);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    z-index: 6;
+  }
+
+  .phone-frame {
+    height: 100%;
+    max-height: 520px;
+    aspect-ratio: 9 / 19.2;
+    border-radius: 26px;
+    background: var(--screen-phone-bezel);
+    border: 2px solid var(--border);
+    padding: 10px 8px;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+    overflow: hidden;
+  }
+  .phone-frame.takeover {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px var(--accent-soft);
+  }
+  .phone-screen-inner {
+    flex: 1;
+    border-radius: 18px;
+    background: var(--bg-container);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+  }
+  .phone-os-bar {
+    height: 24px;
+    padding: 0 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 10px;
+    color: var(--text-dim);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .phone-app-body {
+    flex: 1;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .phone-app-card {
+    padding: 10px;
+    border-radius: var(--r-sm);
+    background: var(--bg-base);
+    border: 1px solid var(--border-subtle);
+  }
+  .phone-nav-keys {
+    height: 32px;
+    display: flex;
+    align-items: center;
+    justify-content: space-around;
+    border-top: 1px solid var(--border-subtle);
+    color: var(--text-dim);
+  }
+  .phone-nav-btn {
+    width: 36px;
+    height: 26px;
+    border-radius: var(--r-xs);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .activity-footer {
+    border-top: 1px solid var(--border-subtle);
+    padding: var(--sp-2) var(--sp-3);
+    background: var(--bg-base);
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    flex-shrink: 0;
+  }
+  .activity-footer-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: var(--fs-micro);
+    color: var(--text-dim);
+  }
+  .activity-log-list {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    max-height: 84px;
+    overflow-y: auto;
+  }
+  .activity-log-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-2);
+    font-size: var(--fs-meta);
+    padding: 3px 6px;
+    border-radius: var(--r-xs);
+  }
+  .activity-log-item:first-child { background: var(--sel-bg); }
+  .activity-log-cmd { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .activity-log-time { font-size: var(--fs-micro); color: var(--text-dim); flex-shrink: 0; }
+
+  .dual-stage {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: 1.35fr 0.85fr;
+    gap: var(--sp-2);
+    padding: var(--sp-2);
+  }
+  .dual-cell {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-xs);
+    overflow: hidden;
+  }
+  .dual-cell-head {
+    height: 30px;
+    padding: 0 var(--sp-2);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: var(--fs-micro);
+    background: var(--bg-container);
+  }
+
+  .global-view {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    padding: var(--sp-4);
+    gap: var(--sp-4);
+    overflow-y: auto;
+  }
+  .tt-pagehead { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-3); }
+  .tt-pagehead h2 { margin: 0; font-size: var(--fs-title); font-weight: 600; }
+  .tt-pagehead p { margin: 4px 0 0; font-size: var(--fs-sm); color: var(--text-dim); }
+  .global-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: var(--sp-3); }
+  .resource-card {
+    background: var(--bg-container);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-card);
+    padding: var(--sp-4);
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-3);
+  }
+  .resource-card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-2); }
+  .resource-title { font-size: var(--fs-body); font-weight: 600; }
+  .resource-url { font-size: var(--fs-meta); color: var(--text-dim); word-break: break-all; }
+  .owner-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: var(--sp-2) var(--sp-3);
+    border-radius: var(--r-sm);
+    background: var(--bg-base);
+    border: 1px solid var(--border-subtle);
+    font-size: var(--fs-meta);
+  }
+
+  .mobile-preview-wrap {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: var(--sp-4);
+  }
+  .mobile-device-shell {
+    width: 390px;
+    height: min(760px, 100%);
+    border-radius: 28px;
+    border: 1px solid var(--border);
+    background: var(--bg-base);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    box-shadow: var(--shadow-pop);
+  }
+  .mobile-topbar {
+    height: 56px;
+    padding: 0 var(--sp-3);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-2);
+    flex-shrink: 0;
+  }
+  .mobile-back-group { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .mobile-icon-btn {
+    width: 44px;
+    height: 44px;
+    border-radius: var(--r-sm);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+  }
+  .mobile-live-dot {
+    position: absolute;
+    top: 9px;
+    right: 9px;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--ok);
+    border: 2px solid var(--bg-base);
+  }
+  .mobile-body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+
+  .empty-state {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--sp-2);
+    color: var(--text-dim);
+    text-align: center;
+    padding: var(--sp-5);
+  }
+  .empty-state p { margin: 0; font-size: var(--fs-sm); max-width: 280px; }
+  .simple-tree { padding: var(--sp-3); display: flex; flex-direction: column; gap: 6px; font-size: var(--fs-sm); }
+  .tree-item { padding: 6px 8px; border-radius: var(--r-xs); display: flex; align-items: center; justify-content: space-between; color: var(--text-dim); }
+  .tree-item strong { color: var(--text-bright); font-weight: 500; }
+
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+
+<header class="proto-bar">
+  <div class="proto-brand">
+    <span class="proto-logo">R</span>
+    <span class="proto-title">会话设备实时屏 · 交互原型</span>
+  </div>
+
+  <div class="seg-group" role="tablist" aria-label="原型视图切换">
+    <button type="button" class="seg-btn active" data-view="session" role="tab" aria-selected="true">会话详情页</button>
+    <button type="button" class="seg-btn" data-view="global-browser" role="tab" aria-selected="false">全局浏览器归属</button>
+    <button type="button" class="seg-btn" data-view="global-phone" role="tab" aria-selected="false">全局手机归属</button>
+    <button type="button" class="seg-btn" data-view="mobile" role="tab" aria-selected="false">移动端二级页</button>
+  </div>
+
+  <div class="proto-actions">
+    <button type="button" class="tt-act ok" id="btnSimBrowser" title="模拟当前会话操作浏览器（若右栏已空闲收起，将自动弹出并切换活跃页）">模拟浏览器操作</button>
+    <button type="button" class="tt-act ok" id="btnSimPhone" title="模拟当前会话操作手机（短名 emu1/s24 自动绑定，自动弹出或切入双屏）">模拟手机操作</button>
+    <button type="button" class="tt-act warn" id="btnSimIdle" title="模拟连续 2 分钟无设备操作：非固定屏自动收起并断流，把空间还给对话">模拟 2m 空闲收起</button>
+    <button type="button" class="tt-act" id="btnTheme"><span id="themeLabel">浅色</span></button>
+    <a class="tt-act" href="./tech.html" style="text-decoration:none">技术方案</a>
+  </div>
+</header>
+
+<main class="app-root">
+  <!-- 视图 1：会话详情页 -->
+  <section class="desktop-shell" id="viewSession">
+    <aside class="nav-col" aria-label="项目会话列表">
+      <div class="nav-head">
+        <span class="nav-head-title">Roami · 电商支付重构</span>
+        <span class="env-pill">4 个会话</span>
+      </div>
+      <div class="nav-list" id="sessionList"></div>
+    </aside>
+
+    <section class="center-col" aria-label="会话对话区">
+      <div class="session-header">
+        <div class="session-head-left">
+          <span class="session-head-title" id="centerSessionTitle">结账页 E2E 回归验证</span>
+          <span class="env-pill mono" id="centerSessionId">自动携带 $ROAMI_SESSION</span>
+        </div>
+        <div class="session-head-right" id="headerDeviceCapsules"></div>
+      </div>
+
+      <!-- 自动收放状态反馈条 -->
+      <div class="status-strip" id="autoLifecycleStrip"></div>
+
+      <div class="chat-scroll" id="chatStream"></div>
+
+      <div class="composer-wrap">
+        <div class="tt-composer">
+          <textarea class="composer-input" id="composerInput" rows="2" placeholder="输入下一轮指令（发新消息会重置手动关闭的防打扰标记；命令零额外参数）"></textarea>
+          <div class="composer-bar">
+            <div class="composer-pills">
+              <button type="button" class="tt-pill on" id="pillAutoOpen">
+                <span>操作时自动弹屏</span>
+              </button>
+              <button type="button" class="tt-pill" id="pillSwitchTab">
+                <span>模拟切到第 2 个 Tab</span>
+              </button>
+            </div>
+            <button type="button" class="tt-send" id="btnSendMsg" aria-label="发送消息">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <div class="split-rail" id="splitRail" role="separator" aria-orientation="vertical" aria-label="调整右侧设备屏宽度"></div>
+
+    <aside class="inspector-col" id="inspectorCol" aria-label="会话检查器与实时设备屏">
+      <div class="ins-tabs">
+        <div class="ins-tab-list" role="tablist">
+          <button type="button" class="ins-tab" data-panel="files" role="tab">文件</button>
+          <button type="button" class="ins-tab" data-panel="git" role="tab">Git</button>
+          <button type="button" class="ins-tab active" data-panel="browser" role="tab">
+            <span>浏览器</span><span class="dot live" id="tabDotBrowser"></span>
+          </button>
+          <button type="button" class="ins-tab" data-panel="phone" role="tab">
+            <span>手机</span><span class="dot live" id="tabDotPhone"></span>
+          </button>
+          <button type="button" class="ins-tab" data-panel="dual" role="tab">双屏</button>
+        </div>
+
+        <div class="ins-end">
+          <button type="button" class="tt-act" id="btnPinPanel" title="固定右侧屏，空闲超过 2 分钟也不自动收起">固定</button>
+          <button type="button" class="tt-act ico ghost" id="btnCloseInspector" aria-label="手动关闭右侧面板（本轮不再自动打扰）">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="screen-pane" id="inspectorBody"></div>
+    </aside>
+  </section>
+
+  <!-- 视图 2：全局浏览器归属 -->
+  <section class="global-view hidden" id="viewGlobalBrowser"></section>
+
+  <!-- 视图 3：全局手机归属 -->
+  <section class="global-view hidden" id="viewGlobalPhone"></section>
+
+  <!-- 视图 4：移动端二级页 -->
+  <section class="mobile-preview-wrap hidden" id="viewMobile"></section>
+</main>
+
+<script>
+(() => {
+  const nowSec = () => Math.floor(Date.now() / 1000);
+
+  const state = {
+    view: 'session',
+    selectedSessionId: '2026-1223-1410-a9k2',
+    inspectorPanel: 'browser',
+    inspectorOpen: true,
+    inspectorOpenedBy: 'auto', // auto | user
+    inspectorPinned: false,
+    userDismissedThisTurn: false,
+    autoOpenEnabled: true,
+    inspectorWidth: 540,
+    browserTakeover: false,
+    phoneTakeover: false,
+    followActiveTab: true,
+    lastLifecycleNote: '检测到该会话正在操作浏览器，已自动展开右侧观察屏（空闲 2 分钟自动收起断流）',
+    mobileSubPageOpen: true,
+    mobileScreenTab: 'browser',
+    sessions: [
+      {
+        id: '2026-1223-1410-a9k2',
+        name: '结账页 E2E 回归验证',
+        agent: 'claude',
+        branch: 'feat/checkout-v2',
+        cwd: '/worktrees/checkout-v2',
+        browser: {
+          lastActiveAt: nowSec() - 4,
+          activeTabId: 'tab-91a',   // Agent 当前正在操作的页
+          viewingTabId: 'tab-91a',  // 用户当前正在看的页
+          tabs: [
+            {
+              id: 'tab-91a',
+              title: '订单确认 · Checkout',
+              url: 'https://staging.shop.internal/checkout/ORD-8824',
+              lastAction: 'click #btn-apply-coupon',
+              lastActiveAt: nowSec() - 4,
+              inFlight: true,
+              pageKind: 'checkout',
+              metrics: { latency: '26ms', fps: '18 fps' }
+            },
+            {
+              id: 'tab-91b',
+              title: 'Webhook 回调日志',
+              url: 'https://dashboard.stripe.internal/test/webhooks',
+              lastAction: 'observe webhook-list',
+              lastActiveAt: nowSec() - 48,
+              inFlight: false,
+              pageKind: 'logs',
+              metrics: { latency: '24ms', fps: '12 fps' }
+            }
+          ],
+          history: [
+            { cmd: 'roami chrome click "#btn-apply-coupon"', detail: '自动命中本会话默认页 tab-91a', at: nowSec() - 4 },
+            { cmd: 'roami chrome goto https://staging.shop.internal/checkout/ORD-8824', detail: '打开结账验证页', at: nowSec() - 41 }
+          ]
+        },
+        phone: {
+          alias: 'emu1',
+          serial: 'emulator-5554',
+          model: 'Pixel 8 Pro · Android 14',
+          lastActiveAt: nowSec() - 12,
+          inFlight: false,
+          app: 'com.shop.app (收银台)',
+          conflictWith: null,
+          history: [
+            { cmd: 'roami adb shell input tap 540 1680', detail: '已自动绑定 emu1（免填长序列号）', at: nowSec() - 12 },
+            { cmd: 'roami adb exec-out screencap -p', detail: '截取支付结果页', at: nowSec() - 29 }
+          ]
+        },
+        messages: [
+          { role: 'user', text: '跑一遍结账页优惠码和 Android 收银台联调，确认实付金额一致。', at: '14:38' },
+          { role: 'agent', text: '正在执行验证。宿主已自动注入 `$ROAMI_SESSION` 与会话默认设备，无需手动传任何 ID 或序列号。', at: '14:39' },
+          { role: 'tool', device: 'browser', cmd: 'roami chrome click "#btn-apply-coupon"', meta: '自动归属本会话 · tab-91a · 折后 ¥198.00', at: nowSec() - 4 },
+          { role: 'tool', device: 'phone', cmd: 'roami adb shell input tap 540 1680', meta: '短名 emu1 (Pixel 8 Pro) · 确认支付', at: nowSec() - 12 }
+        ]
+      },
+      {
+        id: '2026-1223-1355-c4m8',
+        name: '文档站暗色模式巡检',
+        agent: 'codex',
+        branch: 'fix/docs-contrast',
+        cwd: '/worktrees/docs-contrast',
+        browser: {
+          lastActiveAt: nowSec() - 9,
+          activeTabId: 'tab-44c',
+          viewingTabId: 'tab-44c',
+          tabs: [
+            {
+              id: 'tab-44c',
+              title: 'Roami Design Docs',
+              url: 'http://127.0.0.1:4173/docs/ui-tokens',
+              lastAction: 'screenshot /tmp/dark-check.png',
+              lastActiveAt: nowSec() - 9,
+              inFlight: false,
+              pageKind: 'docs',
+              metrics: { latency: '14ms', fps: '24 fps' }
+            }
+          ],
+          history: [
+            { cmd: 'roami chrome screenshot /tmp/dark-check.png', detail: '自动截取本会话当前页', at: nowSec() - 9 }
+          ]
+        },
+        phone: null,
+        messages: [
+          { role: 'user', text: '检查文档站暗色模式对比度并截图。', at: '14:20' },
+          { role: 'tool', device: 'browser', cmd: 'roami chrome screenshot /tmp/dark-check.png', meta: 'tab-44c · 已存档', at: nowSec() - 9 }
+        ]
+      },
+      {
+        id: '2026-1223-1428-p7x1',
+        name: 'Android 登录流弱网测试',
+        agent: 'claude',
+        branch: 'test/mobile-auth-retry',
+        cwd: '/worktrees/mobile-auth',
+        browser: null,
+        phone: {
+          alias: 's24',
+          serial: 'adb-R5CW21K89AB-x9Kp2Q._adb-tls-connect._tcp',
+          model: 'Galaxy S24 · 无线真机',
+          lastActiveAt: nowSec() - 2,
+          inFlight: true,
+          app: 'com.shop.app (验证码登录)',
+          conflictWith: {
+            sessionId: '2026-1223-1410-a9k2',
+            sessionName: '扫码风控回归',
+            lastActiveAt: nowSec() - 18
+          },
+          history: [
+            { cmd: 'roami adb -s s24 shell input text "******"', detail: '短名 s24 自动翻译长 TLS 序列号（敏感文本已脱敏）', at: nowSec() - 2 },
+            { cmd: 'roami adb shell input swipe 500 1400 500 600', detail: '会话粘性沿用 s24', at: nowSec() - 15 }
+          ]
+        },
+        messages: [
+          { role: 'user', text: '在真机 s24 上测一下弱网验证码重发。', at: '14:30' },
+          { role: 'tool', device: 'phone', cmd: 'roami adb -s s24 shell input text "******"', meta: 's24 · 短别名自动映射', at: nowSec() - 2 }
+        ]
+      },
+      {
+        id: '2026-1223-1120-h3v9',
+        name: '竞品价格调研（已空闲）',
+        agent: 'codex',
+        branch: 'research/pricing',
+        cwd: '/worktrees/pricing',
+        browser: {
+          lastActiveAt: nowSec() - 1140,
+          activeTabId: 'tab-12f',
+          viewingTabId: 'tab-12f',
+          tabs: [
+            {
+              id: 'tab-12f',
+              title: 'Pricing · Competitor',
+              url: 'https://competitor.example.com/pricing',
+              lastAction: 'text .pricing-table',
+              lastActiveAt: nowSec() - 1140,
+              sleeping: true,
+              inFlight: false,
+              pageKind: 'docs',
+              metrics: { latency: '-', fps: '休眠' }
+            }
+          ],
+          history: [
+            { cmd: 'roami chrome text .pricing-table', detail: '提取报价表', at: nowSec() - 1140 }
+          ]
+        },
+        phone: null,
+        messages: [
+          { role: 'user', text: '汇总竞品 2026 套餐价格。', at: '14:15' },
+          { role: 'agent', text: '已完成。由于超过 2 分钟未再使用浏览器，右侧屏已自动收起并断流，顶栏保留随时可点开的入口。', at: '14:24' }
+        ]
+      }
+    ]
+  };
+
+  function fmtRel(ts) {
+    const diff = Math.max(0, nowSec() - ts);
+    if (diff < 5) return '刚刚';
+    if (diff < 60) return `${diff}秒前`;
+    if (diff < 3600) return `${Math.floor(diff / 60)}分钟前`;
+    return `${Math.floor(diff / 3600)}小时前`;
+  }
+  function isLive(ts) { return (nowSec() - ts) <= 60; }
+  function curSession() { return state.sessions.find(s => s.id === state.selectedSessionId) || state.sessions[0]; }
+
+  function svgAgent(kind) {
+    if (kind === 'claude') {
+      return `<span class="agent-mark" style="color:var(--brand-claude)" title="Claude Code"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9"/></svg></span>`;
+    }
+    return `<span class="agent-mark" style="color:var(--brand-codex)" title="Codex"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 21 7 21 17 12 22 3 17 3 7 12 2"/><circle cx="12" cy="12" r="3"/></svg></span>`;
+  }
+  function svgGlobe(size = 12) {
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><line x1="3" y1="12" x2="21" y2="12"/><path d="M12 3a14 14 0 0 1 0 18"/></svg>`;
+  }
+  function svgPhone(size = 12) {
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2.5"/><line x1="10" y1="18" x2="14" y2="18"/></svg>`;
+  }
+
+  // 核心：基于「正在操作」事件决定是否自动展开右侧屏（防打扰状态机）
+  function onOperationStart(device, targetTabId) {
+    const s = curSession();
+    const t = nowSec();
+
+    if (device === 'browser') {
+      if (!s.browser) {
+        s.browser = {
+          lastActiveAt: t, activeTabId: 'tab-auto', viewingTabId: 'tab-auto',
+          tabs: [{ id: 'tab-auto', title: 'Roami Preview', url: 'http://127.0.0.1:8080/home', lastAction: 'goto /home', lastActiveAt: t, inFlight: true, pageKind: 'docs', metrics: { latency: '16ms', fps: '20 fps' } }],
+          history: []
+        };
+      }
+      const nextTab = targetTabId
+        ? (s.browser.tabs.find(x => x.id === targetTabId) || s.browser.tabs[0])
+        : (s.browser.tabs.find(x => x.id === s.browser.activeTabId) || s.browser.tabs[0]);
+      s.browser.tabs.forEach(x => { x.inFlight = false; });
+      nextTab.inFlight = true;
+      nextTab.sleeping = false;
+      nextTab.lastActiveAt = t;
+      nextTab.lastAction = targetTabId ? `observe ${nextTab.id}` : 'click #submit-order';
+      s.browser.activeTabId = nextTab.id;
+      s.browser.lastActiveAt = t;
+      if (state.followActiveTab) {
+        s.browser.viewingTabId = nextTab.id;
+      }
+      s.browser.history.unshift({ cmd: `roami chrome ${nextTab.lastAction}`, detail: `自动命中 ${nextTab.id}`, at: t });
+      s.messages.push({ role: 'tool', device: 'browser', cmd: `roami chrome ${nextTab.lastAction}`, meta: `${nextTab.id} · 刚刚`, at: t });
+    } else if (device === 'phone') {
+      if (!s.phone) {
+        s.phone = {
+          alias: 'emu1', serial: 'emulator-5554', model: 'Pixel 8 Pro · Android 14',
+          lastActiveAt: t, inFlight: true, app: 'com.shop.app', conflictWith: null, history: []
+        };
+      }
+      s.phone.lastActiveAt = t;
+      s.phone.inFlight = true;
+      s.phone.history.unshift({ cmd: `roami adb shell input tap 540 1680`, detail: `短名 ${s.phone.alias} 自动定向`, at: t });
+      s.messages.push({ role: 'tool', device: 'phone', cmd: `roami adb shell input tap 540 1680`, meta: `${s.phone.alias} · 刚刚`, at: t });
+    }
+
+    // 状态机决策
+    if (!state.inspectorOpen) {
+      if (state.autoOpenEnabled && !state.userDismissedThisTurn) {
+        state.inspectorOpen = true;
+        state.inspectorOpenedBy = 'auto';
+        state.inspectorPanel = device;
+        state.lastLifecycleNote = `感知到正在操作${device === 'browser' ? '浏览器' : '手机'} → 已自动展开右侧实时屏（空闲 2 分钟后自动收起断流）`;
+      } else if (state.userDismissedThisTurn) {
+        state.lastLifecycleNote = `感知到${device === 'browser' ? '浏览器' : '手机'}操作，因你本轮已手动关闭右栏，仅在顶栏亮绿点不打扰`;
+      }
+    } else {
+      if (state.inspectorPanel === 'files' || state.inspectorPanel === 'git') {
+        state.lastLifecycleNote = `你正在看「${state.inspectorPanel === 'files' ? '文件' : 'Git'}」，不抢占当前视图，仅点亮${device === 'browser' ? '浏览器' : '手机'} Tab 绿点`;
+      } else if ((device === 'browser' && state.phoneTakeover) || (device === 'phone' && state.browserTakeover)) {
+        state.lastLifecycleNote = `人工接管中，锁定当前屏不自动切换`;
+      } else if (state.inspectorPanel !== 'dual') {
+        const bothLive = s.browser && s.phone && isLive(s.browser.lastActiveAt) && isLive(s.phone.lastActiveAt);
+        if (bothLive && state.inspectorWidth >= 620) {
+          state.inspectorPanel = 'dual';
+          state.lastLifecycleNote = `浏览器与手机同时活跃且右栏宽敞 → 自动切入双屏并排`;
+        } else {
+          state.inspectorPanel = device;
+          state.lastLifecycleNote = device === 'browser' && !state.followActiveTab
+            ? `已固定在 ${s.browser.viewingTabId}；Agent 正在操作 ${s.browser.activeTabId}（可一键切回）`
+            : `已自动跟随到当前正在操作的${device === 'browser' ? '浏览器页 ' + s.browser.activeTabId : '手机 ' + s.phone.alias}`;
+        }
+      }
+    }
+
+    renderAll();
+    const ring = document.getElementById(device === 'browser' ? 'browserCursorRing' : 'phoneCursorRing');
+    if (ring) {
+      ring.style.left = device === 'browser' ? '74%' : '50%';
+      ring.style.top = device === 'browser' ? '82%' : '74%';
+      ring.classList.remove('fire');
+      void ring.offsetWidth;
+      ring.classList.add('fire');
+    }
+    const chat = document.getElementById('chatStream');
+    if (chat) chat.scrollTop = chat.scrollHeight;
+  }
+
+  // 模拟 2 分钟空闲自动收起
+  function simulateIdleTimeout() {
+    const s = curSession();
+    const past = nowSec() - 135; // 2 分 15 秒前
+    if (s.browser) {
+      s.browser.lastActiveAt = past;
+      s.browser.tabs.forEach(t => { t.inFlight = false; t.lastActiveAt = past; });
+    }
+    if (s.phone) {
+      s.phone.lastActiveAt = past;
+      s.phone.inFlight = false;
+    }
+
+    if (state.inspectorOpen && !state.inspectorPinned && !state.browserTakeover && !state.phoneTakeover && state.inspectorOpenedBy === 'auto') {
+      state.inspectorOpen = false;
+      state.lastLifecycleNote = '连续 2 分钟无设备操作 → 右侧实时屏已自动收起并断开视频流，把宽屏还给对话（下次操作将自动召回）';
+    } else if (state.inspectorOpen && (state.inspectorPinned || state.browserTakeover || state.phoneTakeover)) {
+      state.lastLifecycleNote = '已空闲 2 分钟，但因右侧屏处于「固定 / 接管」状态，保留画面并暂停后台推流';
+    } else {
+      state.lastLifecycleNote = '当前已为空闲收起状态（零推流消耗），点击顶部「模拟浏览器/手机操作」可测试自动召回';
+    }
+    renderAll();
+  }
+
+  function renderSessionList() {
+    const el = document.getElementById('sessionList');
+    const html = [`<div class="nav-group-label"><span>会话列表</span><span>活跃时间</span></div>`];
+    for (const s of state.sessions) {
+      const selected = s.id === state.selectedSessionId;
+      const chips = [];
+      if (s.browser) {
+        const live = isLive(s.browser.lastActiveAt);
+        chips.push(`<span class="dev-chip ${live ? 'live' : ''}" data-jump="browser"><span class="dot ${live ? 'live' : ''}"></span>${svgGlobe(11)}<span>${fmtRel(s.browser.lastActiveAt)}</span></span>`);
+      }
+      if (s.phone) {
+        const live = isLive(s.phone.lastActiveAt);
+        const warn = !!s.phone.conflictWith;
+        chips.push(`<span class="dev-chip ${warn ? 'warn' : (live ? 'live' : '')}" data-jump="phone"><span class="dot ${warn ? 'warn' : (live ? 'live' : '')}"></span>${svgPhone(11)}<span>${s.phone.alias} · ${fmtRel(s.phone.lastActiveAt)}</span></span>`);
+      }
+      html.push(`
+        <button type="button" class="session-row ${selected ? 'active' : ''}" data-sid="${s.id}">
+          <div class="session-row-top">
+            ${svgAgent(s.agent)}
+            <span class="session-name">${s.name}</span>
+            <span class="session-id-tag mono">${s.id.slice(-4)}</span>
+          </div>
+          <div class="session-row-meta">${chips.join('')}</div>
+        </button>
+      `);
+    }
+    el.innerHTML = html.join('');
+    el.querySelectorAll('[data-sid]').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        const jump = e.target.closest('[data-jump]')?.getAttribute('data-jump');
+        state.selectedSessionId = btn.getAttribute('data-sid');
+        state.browserTakeover = false;
+        state.phoneTakeover = false;
+        state.userDismissedThisTurn = false;
+        const s = curSession();
+        const hasLive = (s.browser && isLive(s.browser.lastActiveAt)) || (s.phone && isLive(s.phone.lastActiveAt));
+        if (jump) {
+          state.inspectorOpen = true;
+          state.inspectorOpenedBy = 'user';
+          state.inspectorPanel = jump;
+        } else if (!hasLive && !state.inspectorPinned) {
+          state.inspectorOpen = false;
+          state.lastLifecycleNote = '该会话当前无活跃设备操作，右侧默认收起，把空间留给对话（可点顶栏胶囊按需打开）';
+        } else {
+          state.inspectorOpen = true;
+          state.inspectorOpenedBy = 'auto';
+          state.inspectorPanel = s.browser && isLive(s.browser.lastActiveAt) ? 'browser' : (s.phone ? 'phone' : 'browser');
+          state.lastLifecycleNote = '该会话有活跃设备操作，右侧已自动展开实时屏';
+        }
+        renderAll();
+      });
+    });
+  }
+
+  function renderCenter() {
+    const s = curSession();
+    document.getElementById('centerSessionTitle').textContent = s.name;
+    document.getElementById('centerSessionId').textContent = `自动透传 ${s.id.slice(-8)}`;
+
+    // 顶栏设备胶囊（即使右侧收起，也一眼看见活跃状态并可一键展开）
+    const cap = document.getElementById('headerDeviceCapsules');
+    const items = [];
+    if (s.browser) {
+      const live = isLive(s.browser.lastActiveAt);
+      items.push(`<button type="button" class="dev-chip clickable ${live ? 'live' : ''}" data-head-open="browser"><span class="dot ${live ? 'live' : ''}"></span>${svgGlobe(11)}<span>浏览器 · ${fmtRel(s.browser.lastActiveAt)}</span></button>`);
+    }
+    if (s.phone) {
+      const live = isLive(s.phone.lastActiveAt);
+      items.push(`<button type="button" class="dev-chip clickable ${s.phone.conflictWith ? 'warn' : (live ? 'live' : '')}" data-head-open="phone"><span class="dot ${s.phone.conflictWith ? 'warn' : (live ? 'live' : '')}"></span>${svgPhone(11)}<span>${s.phone.alias} · ${fmtRel(s.phone.lastActiveAt)}</span></button>`);
+    }
+    cap.innerHTML = items.join('');
+    cap.querySelectorAll('[data-head-open]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.inspectorOpen = true;
+        state.inspectorOpenedBy = 'user';
+        state.userDismissedThisTurn = false;
+        state.inspectorPanel = btn.getAttribute('data-head-open');
+        state.lastLifecycleNote = '已手动打开右侧设备屏（手动打开的屏不会因空闲自动关闭）';
+        renderAll();
+      });
+    });
+
+    // 状态条
+    document.getElementById('autoLifecycleStrip').innerHTML = `
+      <span><strong>收放策略：</strong>${state.lastLifecycleNote}</span>
+      <span class="mono">${state.inspectorOpen ? (state.inspectorPinned ? '已固定' : (state.inspectorOpenedBy === 'auto' ? '自动展开 · 2m空闲收起' : '手动展开')) : '已收起 · 0 推流'}</span>
+    `;
+
+    // 消息流
+    const stream = document.getElementById('chatStream');
+    stream.innerHTML = s.messages.map(m => {
+      if (m.role === 'tool') {
+        return `
+          <div class="tool-card">
+            <div class="tool-card-top">
+              <code class="tool-cmd">$ ${m.cmd}</code>
+              <button type="button" class="tool-jump" data-open-device="${m.device}">
+                ${m.device === 'browser' ? svgGlobe(12) : svgPhone(12)}
+                <span>查看${m.device === 'browser' ? '浏览器' : '手机'}屏</span>
+              </button>
+            </div>
+            <div class="tool-meta"><span>${m.meta}</span><span>·</span><span>${fmtRel(m.at)}</span></div>
+          </div>
+        `;
+      }
+      return `
+        <div class="msg-block">
+          <div class="msg-role"><strong>${m.role === 'user' ? '你' : (s.agent === 'claude' ? 'Claude Code' : 'Codex')}</strong><span>${m.at}</span></div>
+          <div class="msg-text">${m.text}</div>
+        </div>
+      `;
+    }).join('');
+    stream.querySelectorAll('[data-open-device]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.inspectorOpen = true;
+        state.inspectorOpenedBy = 'user';
+        state.inspectorPanel = btn.getAttribute('data-open-device');
+        renderAll();
+      });
+    });
+  }
+
+  function renderBrowserMockContent(tab, takeover) {
+    if (tab.pageKind === 'checkout') {
+      return `
+        <div class="sim-page-nav">
+          <strong>Shop Staging · 订单确认</strong>
+          <span class="mono" style="color:var(--text-dim)">${takeover ? '人工接管中' : '观察模式'}</span>
+        </div>
+        <div class="sim-page-body">
+          <div class="sim-kpi-row">
+            <div class="sim-card"><div class="sim-card-label">商品小计</div><div class="sim-card-val">¥248.00</div></div>
+            <div class="sim-card"><div class="sim-card-label">优惠码</div><div class="sim-card-val" style="color:var(--ok)">-¥50.00</div></div>
+            <div class="sim-card"><div class="sim-card-label">实付金额</div><div class="sim-card-val" style="color:var(--accent)">¥198.00</div></div>
+          </div>
+          <div class="sim-table">
+            <div class="sim-tr head"><span>商品</span><span>SKU</span><span>数量</span><span>状态</span></div>
+            <div class="sim-tr"><span>无线机械键盘 Pro</span><span class="mono">KB-902</span><span>1</span><span style="color:var(--ok)">库存锁定</span></div>
+            <div class="sim-tr"><span>编织 Type-C 线</span><span class="mono">CB-104</span><span>2</span><span style="color:var(--ok)">库存锁定</span></div>
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-top:auto">
+            <span style="font-size:12px;color:var(--text-dim)">最近动作：<code class="mono">${tab.lastAction}</code></span>
+            <button type="button" class="sim-btn">提交并唤起支付</button>
+          </div>
+        </div>
+      `;
+    }
+    return `
+      <div class="sim-page-nav">
+        <strong>${tab.title}</strong>
+        <span class="mono" style="color:var(--text-dim)">${tab.sleeping ? '已休眠' : 'CDP 推流中'}</span>
+      </div>
+      <div class="sim-page-body">
+        <div class="sim-card">
+          <div class="sim-card-label">页面地址</div>
+          <div class="mono" style="font-size:12px;margin-top:4px;color:var(--accent)">${tab.url}</div>
+        </div>
+        <div class="sim-card" style="flex:1;display:flex;flex-direction:column;justify-content:center;gap:6px">
+          <div class="sim-card-label">后台 Tab 独立抽帧（不抢 Chrome 前台焦点）</div>
+          <div style="font-size:13px">最近动作：<code class="mono">${tab.lastAction}</code></div>
+          <div style="font-size:12px;color:var(--text-dim)">复用 /api/browser/stream?target=${tab.id}，面板收起后立即断流。</div>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderPhoneMock(phone, takeover) {
+    return `
+      <div class="phone-frame ${takeover ? 'takeover' : ''}">
+        <div class="phone-screen-inner">
+          <div class="phone-os-bar"><span>14:43</span><span>5G · 92%</span></div>
+          <div class="phone-app-body">
+            <div style="font-size:12px;font-weight:600">${phone.app}</div>
+            <div class="phone-app-card" title="完整 ADB 序列号：${phone.serial}">
+              <div style="font-size:11px;color:var(--text-dim)">极简设备短名</div>
+              <div class="mono" style="font-size:13px;margin-top:2px;color:var(--accent)">${phone.alias} · ${phone.model}</div>
+            </div>
+            <div class="phone-app-card" style="flex:1;display:flex;flex-direction:column;justify-content:space-between">
+              <div>
+                <div style="font-size:11px;color:var(--text-dim)">当前画面</div>
+                <div style="font-size:13px;font-weight:600;margin-top:4px">实付金额 ¥198.00</div>
+                <div style="font-size:11px;color:var(--text-dim);margin-top:4px">${phone.history[0]?.detail || ''}</div>
+              </div>
+              <button type="button" class="sim-btn" style="width:100%;height:30px">${takeover ? '人工接管中（可点按）' : '确认支付 ¥198.00'}</button>
+            </div>
+          </div>
+          <div class="phone-nav-keys">
+            <button type="button" class="phone-nav-btn" aria-label="返回"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="15 18 9 12 15 6"/></svg></button>
+            <button type="button" class="phone-nav-btn" aria-label="主页"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="7"/></svg></button>
+            <button type="button" class="phone-nav-btn" aria-label="最近任务"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="5" y="5" width="14" height="14" rx="2"/></svg></button>
+          </div>
+          <div class="agent-cursor-ring" id="phoneCursorRing"></div>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderInspector() {
+    const s = curSession();
+    const col = document.getElementById('inspectorCol');
+    const rail = document.getElementById('splitRail');
+    col.classList.toggle('collapsed', !state.inspectorOpen);
+    rail.classList.toggle('hidden', !state.inspectorOpen);
+    col.style.width = `${state.inspectorWidth}px`;
+    col.style.flexBasis = `${state.inspectorWidth}px`;
+
+    const pinBtn = document.getElementById('btnPinPanel');
+    pinBtn.classList.toggle('primary', state.inspectorPinned);
+    pinBtn.textContent = state.inspectorPinned ? '已固定' : '固定';
+
+    const bDot = document.getElementById('tabDotBrowser');
+    const pDot = document.getElementById('tabDotPhone');
+    bDot.classList.toggle('hidden', !s.browser);
+    bDot.classList.toggle('live', !!(s.browser && isLive(s.browser.lastActiveAt)));
+    pDot.classList.toggle('hidden', !s.phone);
+    pDot.classList.toggle('live', !!(s.phone && isLive(s.phone.lastActiveAt)));
+    pDot.classList.toggle('warn', !!(s.phone && s.phone.conflictWith));
+
+    document.querySelectorAll('.ins-tab').forEach(btn => {
+      const p = btn.getAttribute('data-panel');
+      btn.classList.toggle('active', p === state.inspectorPanel);
+    });
+
+    const body = document.getElementById('inspectorBody');
+
+    if (state.inspectorPanel === 'files') {
+      body.innerHTML = `<div class="simple-tree"><div style="font-size:12px;color:var(--text-dim)">工作目录：<span class="mono">${s.cwd}</span></div><div class="tree-item"><strong>internal/deviceactivity/ledger.go</strong><span class="mono">A</span></div><div class="tree-item"><strong>internal/cli/device/adb.go</strong><span class="mono">M</span></div><div class="tree-item"><strong>frontend/src/components/shell/InspectorPanels.tsx</strong><span class="mono">M</span></div></div>`;
+      return;
+    }
+    if (state.inspectorPanel === 'git') {
+      body.innerHTML = `<div class="simple-tree"><div style="font-size:12px;color:var(--text-dim)">分支：<span class="mono">${s.branch}</span></div><div class="tree-item"><span>正在查看 Git 时，Agent 操作设备不会强行切走本页</span><span class="dev-chip">防打扰</span></div></div>`;
+      return;
+    }
+
+    if (state.inspectorPanel === 'browser') {
+      if (!s.browser) {
+        body.innerHTML = `<div class="empty-state">${svgGlobe(28)}<p>该会话尚无浏览器标签。执行 <code class="mono">roami chrome</code> 将自动绑定并弹出实时屏。</p></div>`;
+        return;
+      }
+      const viewTab = s.browser.tabs.find(t => t.id === s.browser.viewingTabId) || s.browser.tabs[0];
+      const activeTab = s.browser.tabs.find(t => t.id === s.browser.activeTabId) || s.browser.tabs[0];
+      const live = isLive(s.browser.lastActiveAt);
+      const diverged = !state.followActiveTab && viewTab.id !== activeTab.id;
+
+      body.innerHTML = `
+        <div class="screen-status-bar">
+          <div class="screen-identity">
+            <span class="dev-chip ${live ? 'live' : ''}"><span class="dot ${live ? 'live' : ''}"></span><span>${live ? '操作活跃' : '空闲'} · ${fmtRel(s.browser.lastActiveAt)}</span></span>
+            <span class="mono" style="color:var(--text-dim)">${viewTab.metrics.latency} · ${viewTab.metrics.fps}</span>
+          </div>
+          <div class="screen-controls">
+            <button type="button" class="tt-act ${state.followActiveTab ? 'ok' : ''}" id="btnFollowTab">${state.followActiveTab ? '自动跟随' : '已固定本页'}</button>
+            <button type="button" class="tt-act ${state.browserTakeover ? 'primary' : ''}" id="btnBrowserTakeover">${state.browserTakeover ? '退出接管' : '接管操作'}</button>
+          </div>
+        </div>
+
+        <div class="browser-tabs-strip">
+          ${s.browser.tabs.map(t => `
+            <button type="button" class="b-tab ${t.id === viewTab.id ? 'active' : ''}" data-pick-tab="${t.id}" title="${t.title}">
+              <span class="dot ${t.id === activeTab.id && isLive(t.lastActiveAt) ? 'live' : ''}"></span>
+              <span class="b-tab-title">${t.title}</span>
+            </button>
+          `).join('')}
+        </div>
+
+        ${diverged ? `
+          <div class="follow-banner">
+            <span>Agent 当前正在操作另一个标签：<strong>${activeTab.title}</strong>（${fmtRel(activeTab.lastActiveAt)}）</span>
+            <button type="button" class="tt-act primary" id="btnJumpActiveTab" style="height:24px;padding:0 8px">切回当前操作页</button>
+          </div>
+        ` : ''}
+
+        <div class="browser-omnibox">
+          <div class="omni-url" title="${viewTab.url}">${svgGlobe(13)}<span class="mono">${viewTab.url}</span></div>
+          <span class="env-pill mono">${viewTab.id}</span>
+        </div>
+
+        <div class="mirror-stage">
+          <div class="browser-canvas ${state.browserTakeover ? 'takeover' : ''}">
+            ${renderBrowserMockContent(viewTab, state.browserTakeover)}
+            <div class="agent-cursor-ring" id="browserCursorRing"></div>
+            <div class="agent-action-toast">
+              <span class="dot ${live ? 'live' : ''}"></span>
+              <span>${state.browserTakeover ? '人工接管（control=1）' : '观察模式（control=0）'} · ${viewTab.lastAction}</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="activity-footer">
+          <div class="activity-footer-head"><span>最近操作（免传 sessionId / targetId）</span><span class="mono">${s.browser.tabs.length} 个标签</span></div>
+          <div class="activity-log-list">
+            ${s.browser.history.slice(0, 3).map(h => `<div class="activity-log-item"><span class="activity-log-cmd">${h.detail} · <code class="mono" style="color:var(--text-dim)">${h.cmd}</code></span><span class="activity-log-time">${fmtRel(h.at)}</span></div>`).join('')}
+          </div>
+        </div>
+      `;
+
+      body.querySelectorAll('[data-pick-tab]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const picked = btn.getAttribute('data-pick-tab');
+          s.browser.viewingTabId = picked;
+          if (picked !== s.browser.activeTabId) {
+            state.followActiveTab = false;
+            state.lastLifecycleNote = `已手动固定查看 ${picked}，Agent 切换其他标签时不会打断你`;
+          }
+          renderAll();
+        });
+      });
+      document.getElementById('btnFollowTab')?.addEventListener('click', () => {
+        state.followActiveTab = !state.followActiveTab;
+        if (state.followActiveTab) s.browser.viewingTabId = s.browser.activeTabId;
+        renderInspector();
+      });
+      document.getElementById('btnJumpActiveTab')?.addEventListener('click', () => {
+        state.followActiveTab = true;
+        s.browser.viewingTabId = s.browser.activeTabId;
+        state.lastLifecycleNote = `已切回并恢复自动跟随 ${s.browser.activeTabId}`;
+        renderAll();
+      });
+      document.getElementById('btnBrowserTakeover')?.addEventListener('click', () => {
+        state.browserTakeover = !state.browserTakeover;
+        renderInspector();
+      });
+      return;
+    }
+
+    if (state.inspectorPanel === 'phone') {
+      if (!s.phone) {
+        body.innerHTML = `<div class="empty-state">${svgPhone(28)}<p>该会话尚未使用手机。执行 <code class="mono">roami adb</code> 后将自动绑定设备短名并弹出实时屏。</p></div>`;
+        return;
+      }
+      const live = isLive(s.phone.lastActiveAt);
+      body.innerHTML = `
+        <div class="screen-status-bar">
+          <div class="screen-identity">
+            <span class="dev-chip ${s.phone.conflictWith ? 'warn' : (live ? 'live' : '')}">
+              <span class="dot ${s.phone.conflictWith ? 'warn' : (live ? 'live' : '')}"></span>
+              <span>${s.phone.alias} · ${fmtRel(s.phone.lastActiveAt)}</span>
+            </span>
+            <span style="color:var(--text-dim)" title="完整序列号：${s.phone.serial}">${s.phone.model}</span>
+          </div>
+          <div class="screen-controls">
+            <button type="button" class="tt-act ${state.phoneTakeover ? 'primary' : ''}" id="btnPhoneTakeover">${state.phoneTakeover ? '退出接管' : '接管操作'}</button>
+          </div>
+        </div>
+
+        ${s.phone.conflictWith ? `
+          <div class="conflict-banner">
+            <span>共享提示：<strong>${s.phone.alias}</strong> 在 ${fmtRel(s.phone.conflictWith.lastActiveAt)} 曾被「${s.phone.conflictWith.sessionName}」操作</span>
+            <button type="button" class="tt-act warn" id="btnDismissConflict" style="height:24px;padding:0 8px">已知晓</button>
+          </div>
+        ` : ''}
+
+        <div class="mirror-stage">${renderPhoneMock(s.phone, state.phoneTakeover)}</div>
+
+        <div class="activity-footer">
+          <div class="activity-footer-head"><span>最近 ADB 操作（短名 ${s.phone.alias}）</span><span class="mono">${state.phoneTakeover ? 'control=1' : 'control=0'}</span></div>
+          <div class="activity-log-list">
+            ${s.phone.history.slice(0, 3).map(h => `<div class="activity-log-item"><span class="activity-log-cmd">${h.detail} · <code class="mono" style="color:var(--text-dim)">${h.cmd}</code></span><span class="activity-log-time">${fmtRel(h.at)}</span></div>`).join('')}
+          </div>
+        </div>
+      `;
+      document.getElementById('btnPhoneTakeover')?.addEventListener('click', () => { state.phoneTakeover = !state.phoneTakeover; renderInspector(); });
+      document.getElementById('btnDismissConflict')?.addEventListener('click', () => { s.phone.conflictWith = null; renderAll(); });
+      return;
+    }
+
+    if (state.inspectorPanel === 'dual') {
+      const bTab = s.browser?.tabs.find(t => t.id === s.browser.viewingTabId) || s.browser?.tabs[0];
+      body.innerHTML = `
+        <div class="dual-stage">
+          <div class="dual-cell">
+            <div class="dual-cell-head"><span>${svgGlobe(12)} 浏览器 · ${s.browser ? fmtRel(s.browser.lastActiveAt) : '无'}</span><span class="mono">${bTab ? bTab.id : '-'}</span></div>
+            <div class="mirror-stage" style="padding:8px">${bTab ? `<div class="browser-canvas">${renderBrowserMockContent(bTab, false)}</div>` : '<div class="empty-state"><p>无浏览器标签</p></div>'}</div>
+          </div>
+          <div class="dual-cell">
+            <div class="dual-cell-head"><span>${svgPhone(12)} 手机 · ${s.phone ? s.phone.alias + ' · ' + fmtRel(s.phone.lastActiveAt) : '无'}</span></div>
+            <div class="mirror-stage" style="padding:8px">${s.phone ? renderPhoneMock(s.phone, false) : '<div class="empty-state"><p>无手机设备</p></div>'}</div>
+          </div>
+        </div>
+      `;
+    }
+  }
+
+  function renderGlobalBrowser() {
+    const el = document.getElementById('viewGlobalBrowser');
+    const cards = [];
+    for (const s of state.sessions) {
+      if (!s.browser) continue;
+      for (const tab of s.browser.tabs) {
+        const live = isLive(tab.lastActiveAt);
+        cards.push(`
+          <article class="resource-card">
+            <div class="resource-card-top">
+              <div><div class="resource-title">${tab.title}</div><div class="resource-url mono">${tab.url}</div></div>
+              <span class="dev-chip ${live ? 'live' : ''}"><span class="dot ${live ? 'live' : ''}"></span><span>${tab.sleeping ? '休眠' : fmtRel(tab.lastActiveAt)}</span></span>
+            </div>
+            <div class="owner-bar">
+              <div style="display:flex;align-items:center;gap:8px">${svgAgent(s.agent)}<div><div style="font-weight:500">${s.name}</div><div class="mono" style="font-size:11px;color:var(--text-dim)">${tab.id} · ${tab.lastAction}</div></div></div>
+              <button type="button" class="tt-act" data-goto="${s.id}" data-panel="browser">进入会话屏</button>
+            </div>
+          </article>
+        `);
+      }
+    }
+    el.innerHTML = `<div class="tt-pagehead"><div><h2>全局浏览器标签归属</h2><p>按会话归属反查每个标签页的创建者、当前操作者与活跃时间。</p></div></div><div class="global-grid">${cards.join('')}</div>`;
+    el.querySelectorAll('[data-goto]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.selectedSessionId = btn.getAttribute('data-goto');
+        state.inspectorPanel = btn.getAttribute('data-panel');
+        state.inspectorOpen = true;
+        state.inspectorOpenedBy = 'user';
+        switchView('session');
+      });
+    });
+  }
+
+  function renderGlobalPhone() {
+    const el = document.getElementById('viewGlobalPhone');
+    const cards = state.sessions.filter(s => s.phone).map(s => {
+      const p = s.phone;
+      const live = isLive(p.lastActiveAt);
+      return `
+        <article class="resource-card">
+          <div class="resource-card-top">
+            <div><div class="resource-title">${p.alias} · ${p.model}</div><div class="resource-url mono" title="${p.serial}">底层序列号：${p.serial}</div></div>
+            <span class="dev-chip ${p.conflictWith ? 'warn' : (live ? 'live' : '')}"><span class="dot ${p.conflictWith ? 'warn' : (live ? 'live' : '')}"></span><span>${fmtRel(p.lastActiveAt)}</span></span>
+          </div>
+          <div class="owner-bar">
+            <div style="display:flex;align-items:center;gap:8px">${svgAgent(s.agent)}<div><div style="font-weight:500">当前操作：${s.name}</div><div class="mono" style="font-size:11px;color:var(--text-dim)">${p.history[0]?.cmd || ''}</div></div></div>
+            <button type="button" class="tt-act" data-goto="${s.id}" data-panel="phone">查看实时屏</button>
+          </div>
+        </article>
+      `;
+    });
+    el.innerHTML = `<div class="tt-pagehead"><div><h2>全局手机设备占用与短名映射</h2><p>用极简短名（emu1 / s24）替代长序列号，一目了然知道哪台真机/模拟器正在被谁操作。</p></div></div><div class="global-grid">${cards.join('')}</div>`;
+    el.querySelectorAll('[data-goto]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.selectedSessionId = btn.getAttribute('data-goto');
+        state.inspectorPanel = btn.getAttribute('data-panel');
+        state.inspectorOpen = true;
+        state.inspectorOpenedBy = 'user';
+        switchView('session');
+      });
+    });
+  }
+
+  function renderMobile() {
+    const el = document.getElementById('viewMobile');
+    const s = curSession();
+    const bTab = s.browser?.tabs[0];
+    el.innerHTML = `
+      <div class="mobile-device-shell">
+        <div class="mobile-topbar">
+          <div class="mobile-back-group">
+            <button type="button" class="mobile-icon-btn" id="mobToggleSub" aria-label="返回"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="15 18 9 12 15 6"/></svg></button>
+            <div style="min-width:0">
+              <div style="font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${state.mobileSubPageOpen ? '实时设备屏' : s.name}</div>
+              <div style="font-size:11px;color:var(--text-dim)">${state.mobileSubPageOpen ? s.name : '顶栏绿点提示正在操作'}</div>
+            </div>
+          </div>
+          ${!state.mobileSubPageOpen ? `<button type="button" class="mobile-icon-btn" id="mobOpenScreen" aria-label="打开实时设备屏">${svgGlobe(20)}<span class="mobile-live-dot"></span></button>` : `
+            <div class="seg-group">
+              <button type="button" class="seg-btn ${state.mobileScreenTab === 'browser' ? 'active' : ''}" data-mob-tab="browser">浏览器</button>
+              <button type="button" class="seg-btn ${state.mobileScreenTab === 'phone' ? 'active' : ''}" data-mob-tab="phone">手机</button>
+            </div>
+          `}
+        </div>
+        <div class="mobile-body">
+          ${state.mobileSubPageOpen ? `
+            <div class="screen-status-bar">
+              <span class="dev-chip live"><span class="dot live"></span><span>${state.mobileScreenTab === 'browser' ? (s.browser ? fmtRel(s.browser.lastActiveAt) : '空闲') : (s.phone ? s.phone.alias + ' · ' + fmtRel(s.phone.lastActiveAt) : '空闲')}</span></span>
+              <span class="mono" style="font-size:11px;color:var(--text-dim)">MobileSubPage</span>
+            </div>
+            <div class="mirror-stage" style="padding:12px">
+              ${state.mobileScreenTab === 'browser'
+                ? (bTab ? `<div class="browser-canvas">${renderBrowserMockContent(bTab, false)}</div>` : '<div class="empty-state"><p>无浏览器标签</p></div>')
+                : (s.phone ? renderPhoneMock(s.phone, false) : '<div class="empty-state"><p>无手机设备</p></div>')}
+            </div>
+          ` : `
+            <div class="chat-scroll" style="padding:12px">
+              ${s.messages.slice(-3).map(m => `<div class="tool-card"><div style="font-size:12px">${m.role === 'tool' ? m.cmd : m.text}</div><div style="font-size:11px;color:var(--text-dim)">${m.role === 'tool' ? m.meta : m.at}</div></div>`).join('')}
+              <button type="button" class="tt-act primary" id="mobOpenScreenInline" style="justify-content:center;height:40px">正在操作设备 · 点击查看实时屏</button>
+            </div>
+          `}
+        </div>
+      </div>
+    `;
+    document.getElementById('mobToggleSub')?.addEventListener('click', () => { state.mobileSubPageOpen = !state.mobileSubPageOpen; renderMobile(); });
+    document.getElementById('mobOpenScreen')?.addEventListener('click', () => { state.mobileSubPageOpen = true; renderMobile(); });
+    document.getElementById('mobOpenScreenInline')?.addEventListener('click', () => { state.mobileSubPageOpen = true; renderMobile(); });
+    el.querySelectorAll('[data-mob-tab]').forEach(btn => btn.addEventListener('click', () => { state.mobileScreenTab = btn.getAttribute('data-mob-tab'); renderMobile(); }));
+  }
+
+  function switchView(view) {
+    state.view = view;
+    document.querySelectorAll('.seg-btn[data-view]').forEach(btn => {
+      const on = btn.getAttribute('data-view') === view;
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-selected', String(on));
+    });
+    document.getElementById('viewSession').classList.toggle('hidden', view !== 'session');
+    document.getElementById('viewGlobalBrowser').classList.toggle('hidden', view !== 'global-browser');
+    document.getElementById('viewGlobalPhone').classList.toggle('hidden', view !== 'global-phone');
+    document.getElementById('viewMobile').classList.toggle('hidden', view !== 'mobile');
+    renderAll();
+  }
+
+  function renderAll() {
+    renderSessionList();
+    renderCenter();
+    renderInspector();
+    if (state.view === 'global-browser') renderGlobalBrowser();
+    if (state.view === 'global-phone') renderGlobalPhone();
+    if (state.view === 'mobile') renderMobile();
+  }
+
+  document.querySelectorAll('.seg-btn[data-view]').forEach(btn => btn.addEventListener('click', () => switchView(btn.getAttribute('data-view'))));
+  document.querySelectorAll('.ins-tab').forEach(btn => btn.addEventListener('click', () => { state.inspectorPanel = btn.getAttribute('data-panel'); renderInspector(); }));
+
+  document.getElementById('btnPinPanel').addEventListener('click', () => {
+    state.inspectorPinned = !state.inspectorPinned;
+    state.lastLifecycleNote = state.inspectorPinned ? '已固定右侧屏：即使空闲超过 2 分钟也不自动收起' : '已取消固定：恢复空闲 2 分钟自动收起断流';
+    renderAll();
+  });
+
+  document.getElementById('btnCloseInspector').addEventListener('click', () => {
+    state.inspectorOpen = false;
+    state.inspectorPinned = false;
+    state.userDismissedThisTurn = true;
+    state.lastLifecycleNote = '你已手动关闭右栏：立即断流，本轮后续操作不再反复弹窗（发新消息或点顶栏胶囊可恢复）';
+    renderAll();
+  });
+
+  document.getElementById('pillAutoOpen').addEventListener('click', (e) => {
+    state.autoOpenEnabled = !state.autoOpenEnabled;
+    e.currentTarget.classList.toggle('on', state.autoOpenEnabled);
+    state.lastLifecycleNote = state.autoOpenEnabled ? '已开启「操作时自动弹屏」' : '已关闭自动弹屏，仅在顶栏和侧边栏显示活跃绿点';
+    renderCenter();
+  });
+
+  document.getElementById('pillSwitchTab').addEventListener('click', () => {
+    const s = curSession();
+    if (s.browser && s.browser.tabs.length > 1) {
+      const other = s.browser.tabs.find(t => t.id !== s.browser.activeTabId) || s.browser.tabs[0];
+      onOperationStart('browser', other.id);
+    } else {
+      onOperationStart('browser');
+    }
+  });
+
+  document.getElementById('btnSimBrowser').addEventListener('click', () => { if (state.view !== 'session') switchView('session'); onOperationStart('browser'); });
+  document.getElementById('btnSimPhone').addEventListener('click', () => { if (state.view !== 'session') switchView('session'); onOperationStart('phone'); });
+  document.getElementById('btnSimIdle').addEventListener('click', () => { if (state.view !== 'session') switchView('session'); simulateIdleTimeout(); });
+
+  document.getElementById('btnTheme').addEventListener('click', () => {
+    const html = document.documentElement;
+    const next = html.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    html.setAttribute('data-theme', next);
+    document.getElementById('themeLabel').textContent = next === 'dark' ? '浅色' : '深色';
+  });
+
+  document.getElementById('btnSendMsg').addEventListener('click', () => {
+    const input = document.getElementById('composerInput');
+    const text = input.value.trim();
+    if (!text) return;
+    const s = curSession();
+    s.messages.push({ role: 'user', text, at: '刚刚' });
+    input.value = '';
+    state.userDismissedThisTurn = false;
+    state.lastLifecycleNote = '已开启新一轮对话，自动弹屏防打扰标记已重置';
+    renderAll();
+    const chat = document.getElementById('chatStream');
+    chat.scrollTop = chat.scrollHeight;
+  });
+
+  const rail = document.getElementById('splitRail');
+  let dragging = false, startX = 0, startW = 540;
+  rail.addEventListener('pointerdown', (e) => { dragging = true; startX = e.clientX; startW = state.inspectorWidth; rail.classList.add('dragging'); rail.setPointerCapture(e.pointerId); });
+  rail.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    state.inspectorWidth = Math.max(360, Math.min(820, startW - (e.clientX - startX)));
+    const col = document.getElementById('inspectorCol');
+    col.style.width = `${state.inspectorWidth}px`;
+    col.style.flexBasis = `${state.inspectorWidth}px`;
+  });
+  rail.addEventListener('pointerup', () => { dragging = false; rail.classList.remove('dragging'); });
+
+  setInterval(() => { renderSessionList(); renderCenter(); if (state.inspectorOpen) renderInspector(); }, 5000);
+  renderAll();
+})();
+</script>
+</body>
+</html>

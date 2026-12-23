@@ -5,12 +5,13 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
-	"github.com/ybz21/Roami/internal/browsertabs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 
+	"github.com/ybz21/Roami/internal/browsertabs"
+	"github.com/ybz21/Roami/internal/deviceactivity"
 	"github.com/ybz21/Roami/internal/storage"
 )
 
@@ -61,6 +62,25 @@ func Run(args []string) error {
 		result, err := browsertabs.Apply(paths.Data, e)
 		if err != nil {
 			return err
+		}
+		if e.SessionID != "" && (e.Action == "create" || e.Action == "start" || e.Action == "finish") {
+			evType := "operation_finish"
+			inFlight := false
+			if e.Action == "create" || e.Action == "start" {
+				evType = "operation_start"
+				inFlight = e.Action == "start"
+			}
+			_, _ = deviceactivity.Apply(paths.Data, deviceactivity.Event{
+				SessionID:    e.SessionID,
+				DeviceKind:   deviceactivity.DeviceBrowser,
+				ResourceID:   e.TargetID,
+				ResourceName: e.Title,
+				URL:          e.URL,
+				Action:       e.ActionSummary,
+				OperationID:  e.Token,
+				InFlight:     inFlight,
+				EventType:    evType,
+			})
 		}
 		return json.NewEncoder(os.Stdout).Encode(result)
 	}

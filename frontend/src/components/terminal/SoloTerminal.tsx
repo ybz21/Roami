@@ -315,6 +315,7 @@ export default function SoloTerminal({ name }: { name: string }) {
           onPanel={pickPanel}
           dir={sessionDir}
           scope={inspectorScope}
+          sessionId={name}
           openTerm={paletteActions.openSession}
           onOpenFile={(path) => openFileTab(path)}
           selectedPath={activeFile}
