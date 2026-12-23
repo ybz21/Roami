@@ -10,7 +10,7 @@
 // 负责这 1~2 秒的空窗；扫完照旧整份替换，所以项目没了、worktree 没了都会自己收敛。
 import { currentNodeId } from '../cluster/node-url'
 import type { ProjectSwarm } from '../projects/okr/okr-directory'
-import type { SwarmV2Summary } from '../swarm/swarm-v2-api'
+import type { SwarmV2Summary } from '../swarm/swarm-api'
 import type { SessionAgent } from '../sessions/session-record'
 import type { SessionProject } from '../sessions/session-project'
 import type { SessionReview } from '../../session-overview'

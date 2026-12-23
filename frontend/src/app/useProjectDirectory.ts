@@ -5,8 +5,8 @@ import { useCurrentNodeId } from '../components/cluster/node-url'
 import { loadOkrDirectory, projectSwarmDirectory, type ProjectSwarm } from '../components/projects/okr/okr-directory'
 import { type OkrOverview } from '../components/projects/okr/okr-workspace'
 import { loadSwarmDirectory, standaloneSwarms, SWARM_PROFILE_CHANGED } from '../components/swarm/swarm-directory'
-import { listSwarmsV2, type SwarmV2Summary } from '../components/swarm/swarm-v2-api'
-import { isSwarmV2SessionId, managedSessionLabelMap, navigationSessionIds } from '../components/swarm/swarm-session-membership'
+import { listSwarmsV2, type SwarmV2Summary } from '../components/swarm/swarm-api'
+import { isSwarmSessionId, managedSessionLabelMap, navigationSessionIds } from '../components/swarm/swarm-session-membership'
 import { setManagedSessionLabels } from '../components/sessions/session-label'
 import { pollWhileVisible } from '../visible-poll'
 import { matchesSwarmProject, type SwarmSnapshot } from '../components/swarm/swarm-protocol'
@@ -110,18 +110,18 @@ export function useProjectDirectory(hasSider: boolean, gitDir: string, sessions:
   const projectV2Swarms = v2SwarmIndex?.node === node ? v2SwarmIndex.teams : undefined
   const baseManagedSwarmSessions = sessionIndex?.node === node ? sessionIndex.ids : undefined
   const managedSwarmSessions = useMemo<ReadonlySet<string> | undefined>(() => {
-    const v2Ids: string[] = []
+    const swarmSessionIds: string[] = []
     for (const s of sessions) {
-      if (isSwarmV2SessionId(s.name)) v2Ids.push(s.name)
+      if (isSwarmSessionId(s.name)) swarmSessionIds.push(s.name)
     }
     for (const team of projectV2Swarms ?? []) {
       for (const sid of team.sessionIds ?? []) {
-        if (sid) v2Ids.push(sid)
+        if (sid) swarmSessionIds.push(sid)
       }
     }
-    if (v2Ids.length === 0) return baseManagedSwarmSessions
+    if (swarmSessionIds.length === 0) return baseManagedSwarmSessions
     const merged = new Set(baseManagedSwarmSessions ?? [])
-    for (const id of v2Ids) merged.add(id)
+    for (const id of swarmSessionIds) merged.add(id)
     return merged
   }, [baseManagedSwarmSessions, sessions, projectV2Swarms])
   const teams = swarmIndex?.node === node ? swarmIndex.teams : undefined

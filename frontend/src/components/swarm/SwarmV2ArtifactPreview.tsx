@@ -26,7 +26,7 @@ import {
   listSwarmV2Artifacts,
   type SwarmV2Artifact,
   type SwarmV2Member,
-} from './swarm-v2-api'
+} from './swarm-api'
 import {
   artifactBaseName,
   formatArtifactBytes,

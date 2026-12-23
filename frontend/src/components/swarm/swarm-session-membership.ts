@@ -20,16 +20,16 @@ export function swarmSessionMembership(groups: SwarmSnapshot[]): Membership {
   return { sessions, pending }
 }
 
-const SWARM_V2_LEGACY_SESSION_RE = /^swarm-sw-[a-z0-9-]+$/i
-const SWARM_V2_SLUG_SESSION_RE = /^sw-[a-z0-9-]+-[a-z0-9-]+-[0-9a-f]{4}$/i
+const SWARM_LEGACY_SESSION_RE = /^swarm-sw-[a-z0-9-]+$/i
+const SWARM_SLUG_SESSION_RE = /^sw-[a-z0-9-]+-[a-z0-9-]+-[0-9a-f]{4}$/i
 
-export function isSwarmV2SessionId(sessionId: string | null | undefined): boolean {
+export function isSwarmSessionId(sessionId: string | null | undefined): boolean {
   const id = sessionId?.trim()
-  return !!id && (SWARM_V2_LEGACY_SESSION_RE.test(id) || SWARM_V2_SLUG_SESSION_RE.test(id))
+  return !!id && (SWARM_LEGACY_SESSION_RE.test(id) || SWARM_SLUG_SESSION_RE.test(id))
 }
 
 export function isManagedSwarmSession(sessionId: string | null | undefined, managed?: ReadonlySet<string>): boolean {
-  return !!sessionId && (isSwarmV2SessionId(sessionId) || !!managed?.has(sessionId))
+  return !!sessionId && (isSwarmSessionId(sessionId) || !!managed?.has(sessionId))
 }
 
 export function navigationSessionIds(group: SwarmSnapshot): string[] {

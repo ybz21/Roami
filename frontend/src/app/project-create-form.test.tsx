@@ -23,8 +23,8 @@ vi.mock('../components/swarm/swarm-v2-models', () => ({
   }),
 }))
 
-vi.mock('../components/swarm/swarm-v2-api', async original => ({
-  ...await original<typeof import('../components/swarm/swarm-v2-api')>(),
+vi.mock('../components/swarm/swarm-api', async original => ({
+  ...await original<typeof import('../components/swarm/swarm-api')>(),
   createSwarmV2: (...args: unknown[]) => mockApi.createSwarmV2(...args),
   sendSwarmV2Message: (...args: unknown[]) => mockApi.sendSwarmV2Message(...args),
 }))

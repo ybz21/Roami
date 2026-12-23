@@ -13,7 +13,7 @@ import {
   type SwarmV2MemoryScope,
   type SwarmV2MemoryStatusItem,
   type SwarmV2Summary,
-} from './swarm-v2-api'
+} from './swarm-api'
 import { toProjectRelativePath } from './swarm-v2-message-format'
 import { compactFlaggedMemoryScopes } from './compact-flagged-memory-scopes'
 import {

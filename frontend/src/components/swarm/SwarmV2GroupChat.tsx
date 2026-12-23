@@ -45,7 +45,7 @@ import type {
   SwarmV2Artifact,
   SwarmV2Member,
   SwarmV2Message,
-} from './swarm-v2-api'
+} from './swarm-api'
 import {
   artifactBaseName,
   formatReplyQuotePrefix,

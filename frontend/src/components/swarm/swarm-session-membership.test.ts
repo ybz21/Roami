@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { isSwarmV2SessionId, managedSessionLabelMap, swarmSessionMembership } from './swarm-session-membership'
+import { isSwarmSessionId, managedSessionLabelMap, swarmSessionMembership } from './swarm-session-membership'
 import type { SwarmSnapshot, SwarmWork } from './swarm-protocol'
 
 it('uses actual attempt sessions and stable group IDs, excluding archived groups and pending work with no session', () => {
@@ -79,13 +79,13 @@ it('attributes no-work member historical generations and Main generations strict
   })
 })
 
-it('recognizes both legacy and slug Swarm v2 member session IDs without matching ordinary sessions', () => {
-  expect(isSwarmV2SessionId('swarm-sw-63020cb63-mem-3893yjcu-80f730a4')).toBe(true)
-  expect(isSwarmV2SessionId('sw-swarm-main-6a17')).toBe(true)
-  expect(isSwarmV2SessionId('sw-swarm-backend-a539')).toBe(true)
-  expect(isSwarmV2SessionId('sw-my-team-qa-lead-0f9a')).toBe(true)
-  expect(isSwarmV2SessionId('swarm-review-续')).toBe(false)
-  expect(isSwarmV2SessionId('sw-notes')).toBe(false)
-  expect(isSwarmV2SessionId('2026-1223-1200-x442')).toBe(false)
-  expect(isSwarmV2SessionId('')).toBe(false)
+it('recognizes both legacy and slug Swarm member session IDs without matching ordinary sessions', () => {
+  expect(isSwarmSessionId('swarm-sw-63020cb63-mem-3893yjcu-80f730a4')).toBe(true)
+  expect(isSwarmSessionId('sw-swarm-main-6a17')).toBe(true)
+  expect(isSwarmSessionId('sw-swarm-backend-a539')).toBe(true)
+  expect(isSwarmSessionId('sw-my-team-qa-lead-0f9a')).toBe(true)
+  expect(isSwarmSessionId('swarm-review-续')).toBe(false)
+  expect(isSwarmSessionId('sw-notes')).toBe(false)
+  expect(isSwarmSessionId('2026-1223-1200-x442')).toBe(false)
+  expect(isSwarmSessionId('')).toBe(false)
 })

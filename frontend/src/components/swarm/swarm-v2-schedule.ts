@@ -1,4 +1,4 @@
-import type { SwarmV2Cron, SwarmV2CronDeliveryMode } from './swarm-v2-api'
+import type { SwarmV2Cron, SwarmV2CronDeliveryMode } from './swarm-api'
 
 export type ScheduleFrequency = 'daily' | 'hourly' | 'weekly' | 'once' | 'custom'
 export type ScheduleWeekday = 0 | 1 | 2 | 3 | 4 | 5 | 6

@@ -9,7 +9,7 @@ import {
   createSwarmV2,
   sendSwarmV2Message,
   type SwarmV2Executor,
-} from './swarm-v2-api'
+} from './swarm-api'
 import { executorFullLabel, useSwarmV2GatewayCatalog } from './swarm-v2-models'
 import './swarm-builder.css'
 

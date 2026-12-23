@@ -25,7 +25,7 @@ import BackButton from '../BackButton'
 import {
   sendSwarmV2Message,
   type SwarmV2Member,
-} from './swarm-v2-api'
+} from './swarm-api'
 import { joinProjectRelPath, resolveMemberGuideRelPath } from './swarm-v2-paths'
 import {
   formatMemberRuntimeLabel,

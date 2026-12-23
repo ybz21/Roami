@@ -7,7 +7,7 @@ import {
   partitionArtifactsByRecency,
 } from './swarm-v2-acceptance'
 import { stripInlineMarkdown } from './swarm-v2-message-format'
-import type { SwarmV2Artifact, SwarmV2Member, SwarmV2Message, SwarmV2Task } from './swarm-v2-api'
+import type { SwarmV2Artifact, SwarmV2Member, SwarmV2Message, SwarmV2Task } from './swarm-api'
 import {
   buildModelTitleLookup,
   filterGatewayModelsForExecutor,

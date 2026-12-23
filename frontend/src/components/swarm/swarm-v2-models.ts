@@ -17,7 +17,7 @@ import {
   type ModelDirectoryEntry,
 } from '../capabilities/models/model-hub-api'
 import { shortModelName } from './swarm-chat-model'
-import { SWARM_V2_EXECUTORS, type SwarmV2Executor } from './swarm-v2-api'
+import { SWARM_V2_EXECUTORS, type SwarmV2Executor } from './swarm-api'
 
 export type SwarmV2ExecutorMeta = {
   id: SwarmV2Executor

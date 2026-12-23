@@ -38,7 +38,7 @@ import {
   type UpdateSwarmV2MemberRequest,
   type UpdateSwarmV2Request,
   type UpdateSwarmV2TaskRequest,
-} from './swarm-v2-api'
+} from './swarm-api'
 
 const INITIAL_MESSAGE_LIMIT = 50
 const BACKOFF_BASE_MS = 1_000

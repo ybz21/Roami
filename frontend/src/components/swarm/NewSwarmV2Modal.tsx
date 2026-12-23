@@ -8,7 +8,7 @@ import {
   SWARM_V2_EXECUTORS,
   createSwarmV2,
   type SwarmV2Executor,
-} from './swarm-v2-api'
+} from './swarm-api'
 import { executorFullLabel, useSwarmV2GatewayCatalog } from './swarm-v2-models'
 import './swarm-v2.css'
 

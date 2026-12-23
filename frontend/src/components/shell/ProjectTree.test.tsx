@@ -178,7 +178,7 @@ it('shows agent icon and lifecycle status for attention and preparing sessions',
   expect(prepRow.querySelector('.tm')?.textContent).toMatch(/准备中|Preparing/)
 })
 
-it('hides Swarm v2 member sessions from the project sidebar even without an explicit managedSwarmSessions set', () => {
+it('hides Swarm member sessions from the project sidebar even without an explicit managedSwarmSessions set', () => {
   const worktree = task('/promo', 'Roami promotion', [
     { name: 'user-regular', label: 'Regular session', agent: 'claude' },
     { name: 'swarm-sw-63020cb63-mem-3893yjcu-62472725', label: 'Roami宣传执行/Main', agent: 'mcode' },

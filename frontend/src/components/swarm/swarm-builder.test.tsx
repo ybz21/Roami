@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NewSwarmV2Modal } from './NewSwarmV2Modal'
 import SwarmBuilderWorkspace from './SwarmBuilderWorkspace'
 import SwarmV2Workspace from './SwarmV2Workspace'
-import type { SwarmV2Snapshot } from './swarm-v2-api'
+import type { SwarmV2Snapshot } from './swarm-api'
 
 const mocks = vi.hoisted(() => ({
   api: vi.fn(),
