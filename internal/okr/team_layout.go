@@ -6,8 +6,11 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/ybz21/Roami/internal/teammemory"
 )
 
 const teamsRoot = ".roami/teams"
@@ -190,6 +193,10 @@ type memoryTarget struct {
 	memoryFile string
 	archiveDir string
 	activeTeam bool
+}
+
+func (s *Store) lockMemoryTarget(projectID string, target *memoryTarget) func() {
+	return teammemory.LockPath(filepath.Join(s.projects()[projectID], filepath.FromSlash(target.memoryFile)))
 }
 
 func (t *memoryTarget) Close() {
