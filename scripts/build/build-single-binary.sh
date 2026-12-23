@@ -3,26 +3,66 @@
 # 适用于仅挂载单个二进制文件的 Linux 沙盒环境，升级只需替换这一个可执行文件。
 #
 # 用法：
-#   scripts/build/build-single-binary.sh                  # 默认构建 backend/dist/roami-linux-amd64
+#   scripts/build/build-single-binary.sh                  # 默认构建当前宿主平台 backend/dist/roami-<os>-<arch>
+#   GOOS=linux GOARCH=amd64 scripts/build/build-single-binary.sh
 #   SKIP_FRONTEND=1 scripts/build/build-single-binary.sh  # 复用已构建的 frontend/dist
 #   ROAMI_BUILD_VERSION=v0.3.0 scripts/build/build-single-binary.sh
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
 
-TARGET_OS="${GOOS:-linux}"
-TARGET_ARCH="${GOARCH:-amd64}"
+HOST_OS="$(go env GOOS)"
+HOST_ARCH="$(go env GOARCH)"
+TARGET_OS="${GOOS:-$HOST_OS}"
+TARGET_ARCH="${GOARCH:-$HOST_ARCH}"
+TARGET="$TARGET_OS-$TARGET_ARCH"
 VER="${ROAMI_BUILD_VERSION:-dev}"
 CHANNEL="${ROAMI_BUILD_CHANNEL:-release}"
 case "$CHANNEL" in release|development) ;; *) echo "Unknown build channel: $CHANNEL" >&2; exit 1 ;; esac
-PYTHON_VERSION="${ROAMI_EMBED_PYTHON_VERSION:-3.12}"
-OUT="${OUT:-backend/dist/roami-$TARGET_OS-$TARGET_ARCH}"
+PYTHON_VERSION="${ROAMI_EMBED_PYTHON_VERSION:-3.12.13}"
+PYTHON_SHORT="$(printf '%s' "$PYTHON_VERSION" | awk -F. '{print $1"."$2}')"
+PYTHON_ABI="cp${PYTHON_SHORT/./}"
+OUT="${OUT:-backend/dist/roami-$TARGET}"
 
 WEBUI_DIST="$ROOT/internal/webui/site"
 EMBED_DIR="$ROOT/internal/embedded/assets"
 TERM_NAME="roami-term"
 if [ "$TARGET_OS" = "windows" ]; then
   TERM_NAME="roami-term.exe"
+fi
+
+WHEEL_ARGS=(--only-binary=:all:)
+if [ "$TARGET" != "$HOST_OS-$HOST_ARCH" ]; then
+  case "$TARGET" in
+    linux-amd64)
+      WHEEL_ARGS+=(
+        --platform manylinux_2_34_x86_64
+        --platform manylinux_2_28_x86_64
+        --platform manylinux_2_17_x86_64
+        --platform manylinux2014_x86_64
+        --platform linux_x86_64
+        --python-version "$PYTHON_SHORT"
+        --implementation cp
+        --abi "$PYTHON_ABI"
+      )
+      ;;
+    linux-arm64)
+      WHEEL_ARGS+=(
+        --platform manylinux_2_34_aarch64
+        --platform manylinux_2_28_aarch64
+        --platform manylinux_2_17_aarch64
+        --platform manylinux2014_aarch64
+        --platform linux_aarch64
+        --python-version "$PYTHON_SHORT"
+        --implementation cp
+        --abi "$PYTHON_ABI"
+      )
+      ;;
+    *)
+      echo "Unsupported cross-target wheel build: host=$HOST_OS-$HOST_ARCH target=$TARGET" >&2
+      exit 1
+      ;;
+  esac
 fi
 
 WORK="$(mktemp -d)"
@@ -48,20 +88,28 @@ CGO_ENABLED=0 GOOS="$TARGET_OS" GOARCH="$TARGET_ARCH" \
   go build -ldflags="-s -w -X main.version=${VER}" \
   -o "$EMBED_DIR/$TERM_NAME" ./cmd/roami-term
 
-echo "==> 3/5 Building offline agent-runtime wheels (Python $PYTHON_VERSION)..."
-mkdir -p "$WORK/runtime/wheels"
+echo "==> 3/5 Building offline agent-runtime wheels (Python $PYTHON_VERSION, target=$TARGET)..."
+mkdir -p "$WORK/runtime/wheels" "$WORK/runtime/pip-bootstrap"
+PYTHON_STORE="${UV_PYTHON_INSTALL_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/roami-build/python}"
+uv python install "$PYTHON_VERSION" --install-dir "$PYTHON_STORE" --no-bin
+PYTHON_EXE="$(UV_PYTHON_INSTALL_DIR="$PYTHON_STORE" uv python find --managed-python --no-python-downloads "$PYTHON_VERSION")"
+
 ROAMI_AGENT_PRODUCT_BUNDLE=1 uv build --wheel --out-dir "$WORK/runtime/wheels" agent-runtime
 uv export --project agent-runtime --frozen --no-dev --no-emit-project \
   --format requirements.txt --output-file "$WORK/requirements.lock.txt" >/dev/null
 
-PYTHON_EXE="$(uv python find "$PYTHON_VERSION" 2>/dev/null || command -v python3)"
+if [ "$TARGET" != "$HOST_OS-$HOST_ARCH" ]; then
+  uv run --no-project --python "$PYTHON_EXE" --with pip==25.3 \
+    python -m pip download --no-deps --require-hashes --no-cache-dir "${WHEEL_ARGS[@]}" \
+    --dest "$WORK/runtime/wheels" -r "$WORK/requirements.lock.txt"
+else
+  uv run --no-project --python "$PYTHON_EXE" --with pip==25.3 \
+    python -m pip wheel --require-hashes --no-cache-dir "${WHEEL_ARGS[@]}" \
+    --wheel-dir "$WORK/runtime/wheels" -r "$WORK/requirements.lock.txt"
+fi
 uv run --no-project --python "$PYTHON_EXE" --with pip==25.3 \
-  python -m pip wheel --require-hashes --no-cache-dir --only-binary=:all: \
-  --wheel-dir "$WORK/runtime/wheels" -r "$WORK/requirements.lock.txt"
-mkdir -p "$WORK/runtime/pip-bootstrap"
-uv run --no-project --python "$PYTHON_EXE" --with pip==25.3 \
-  python -m pip wheel --no-deps --no-cache-dir --only-binary=:all: \
-  --wheel-dir "$WORK/runtime/pip-bootstrap" pip==25.3
+  python -m pip download --no-deps --no-cache-dir --only-binary=:all: \
+  --dest "$WORK/runtime/pip-bootstrap" pip==25.3
 
 cp "$ROOT/agent-runtime/pyproject.toml" "$WORK/runtime/pyproject.toml"
 "$PYTHON_EXE" - "$WORK/runtime" <<'PY'

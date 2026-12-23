@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -317,6 +318,10 @@ func agentRuntimeDir(explicit string) (string, error) {
 }
 
 func (build Build) initialize(dir string) error {
+	return build.initializeContext(context.Background(), dir)
+}
+
+func (build Build) initializeContext(ctx context.Context, dir string) error {
 	p, err := storage.ResolvePaths("", "")
 	if err != nil {
 		return err
@@ -349,13 +354,17 @@ func (build Build) initialize(dir string) error {
 			return err
 		}
 	}
-	if err = build.runPython(dir, paths, true); err != nil {
+	if err = build.runPythonContext(ctx, dir, paths, true); err != nil {
 		return err
 	}
 	return p.Register(paths.Descriptor("ready"))
 }
 
 func (build Build) pythonCommand(dir string, p agentruntime.Paths, initialize bool) (*exec.Cmd, error) {
+	return build.pythonCommandContext(context.Background(), dir, p, initialize)
+}
+
+func (build Build) pythonCommandContext(ctx context.Context, dir string, p agentruntime.Paths, initialize bool) (*exec.Cmd, error) {
 	python := os.Getenv("ROAMI_AGENT_PYTHON")
 	var venvDir string
 	if python == "" {
@@ -367,9 +376,14 @@ func (build Build) pythonCommand(dir string, p agentruntime.Paths, initialize bo
 		python = venvPythonPath(venvDir)
 	}
 	if venvDir != "" {
-		if _, reqErr := os.Stat(filepath.Join(dir, "requirements.txt")); reqErr == nil && !venvIsReady(dir, venvDir) {
-			if setupErr := setupBundledAgent(dir, venvDir); setupErr != nil {
-				return nil, setupErr
+		if _, reqErr := os.Stat(filepath.Join(dir, "requirements.txt")); reqErr == nil {
+			_, lookErr := exec.LookPath(python)
+			// Never wipe an explicitly configured custom venv that already has a python binary.
+			needsSetup := lookErr != nil || (os.Getenv("ROAMI_AGENT_VENV") == "" && !venvIsReady(dir, venvDir))
+			if needsSetup {
+				if setupErr := setupBundledAgentContext(ctx, dir, venvDir); setupErr != nil {
+					return nil, setupErr
+				}
 			}
 		}
 	}
@@ -377,7 +391,13 @@ func (build Build) pythonCommand(dir string, p agentruntime.Paths, initialize bo
 		return nil, fmt.Errorf("AGENT_DEPENDENCIES_MISSING: run roami agent setup --runtime-dir %q", dir)
 	}
 	args := agentRuntimeArgs(p, initialize, build.Channel)
-	cmd := exec.Command(python, args...)
+	var cmd *exec.Cmd
+	if initialize {
+		cmd = exec.CommandContext(ctx, python, args...)
+	} else {
+		// Long-running daemon shutdown is managed gracefully by supervisor (pipe EOF -> SIGTERM -> SIGKILL).
+		cmd = exec.Command(python, args...)
+	}
 	cmd.Env = agentEnvironment()
 	if !initialize {
 		cmd.Env = append(cmd.Env, "ROAMI_MODEL_GATEWAY_SOCKET="+modelgateway.Socket(p.Socket))
@@ -391,7 +411,11 @@ func (build Build) pythonCommand(dir string, p agentruntime.Paths, initialize bo
 }
 
 func (build Build) runPython(dir string, p agentruntime.Paths, initialize bool) error {
-	cmd, err := build.pythonCommand(dir, p, initialize)
+	return build.runPythonContext(context.Background(), dir, p, initialize)
+}
+
+func (build Build) runPythonContext(ctx context.Context, dir string, p agentruntime.Paths, initialize bool) error {
+	cmd, err := build.pythonCommandContext(ctx, dir, p, initialize)
 	if err != nil {
 		return err
 	}

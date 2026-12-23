@@ -3,6 +3,7 @@ package agent
 import (
 	"archive/tar"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -225,6 +226,13 @@ func extractAgentBundle(archive, destination string) error {
 }
 
 func setupBundledAgent(dir, venv string) error {
+	return setupBundledAgentContext(context.Background(), dir, venv)
+}
+
+func setupBundledAgentContext(ctx context.Context, dir, venv string) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("AGENT_ENVIRONMENT_SETUP_FAILED: %w", err)
+	}
 	var err error
 	if venv == "" {
 		venv, err = resolveVenvDir(dir, "")
@@ -266,7 +274,11 @@ func setupBundledAgent(dir, venv string) error {
 		{envPython, "-I", "-c", "from roami_okr.runtime import Runtime, create_app; from roami_agent.storage.migrations import initial_schema; assert initial_schema()"},
 	}
 	for _, argv := range commands {
-		cmd := exec.Command(argv[0], argv[1:]...)
+		if err := ctx.Err(); err != nil {
+			_ = os.RemoveAll(venv)
+			return fmt.Errorf("AGENT_ENVIRONMENT_SETUP_FAILED: %w", err)
+		}
+		cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 		cmd.Env = agentEnvironment()
 		cmd.Dir = dir
 		cmd.Stdout = os.Stdout

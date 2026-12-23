@@ -49,9 +49,12 @@ func EnsureTermBinary(baseDir string) string {
 
 func ensureTermBytes(baseDir, binName string, data []byte) string {
 	sum := sha256.Sum256(data)
-	dir := filepath.Join(baseDir, "embedded", "term-"+hex.EncodeToString(sum[:])[:12])
+	parent := filepath.Join(baseDir, "embedded")
+	keep := "term-" + hex.EncodeToString(sum[:])[:12]
+	dir := filepath.Join(parent, keep)
 	target := filepath.Join(dir, binName)
 	if info, err := os.Stat(target); err == nil && info.Size() == int64(len(data)) {
+		pruneStaleDirs(parent, "term-", keep)
 		return target
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -79,10 +82,12 @@ func ensureTermBytes(baseDir, binName string, data []byte) string {
 	if err := os.Rename(tmpPath, target); err != nil {
 		_ = os.Remove(tmpPath)
 		if info, statErr := os.Stat(target); statErr == nil && info.Size() == int64(len(data)) {
+			pruneStaleDirs(parent, "term-", keep)
 			return target
 		}
 		return ""
 	}
+	pruneStaleDirs(parent, "term-", keep)
 	return target
 }
 
@@ -100,9 +105,11 @@ func EnsureAgentRuntime(baseDir string) string {
 func ensureAgentRuntimeBytes(baseDir string, data []byte) string {
 	sum := sha256.Sum256(data)
 	parent := filepath.Join(baseDir, "embedded")
-	dir := filepath.Join(parent, "runtime-"+hex.EncodeToString(sum[:])[:12])
+	keep := "runtime-" + hex.EncodeToString(sum[:])[:12]
+	dir := filepath.Join(parent, keep)
 	stamp := filepath.Join(dir, ".ok")
 	if _, err := os.Stat(stamp); err == nil {
+		pruneStaleDirs(parent, "runtime-", keep)
 		return dir
 	}
 	if err := os.MkdirAll(parent, 0o755); err != nil {
@@ -123,11 +130,27 @@ func ensureAgentRuntimeBytes(baseDir string, data []byte) string {
 	if err := os.Rename(tmpDir, dir); err != nil {
 		_ = os.RemoveAll(tmpDir)
 		if _, statErr := os.Stat(stamp); statErr == nil {
+			pruneStaleDirs(parent, "runtime-", keep)
 			return dir
 		}
 		return ""
 	}
+	pruneStaleDirs(parent, "runtime-", keep)
 	return dir
+}
+
+func pruneStaleDirs(parent, prefix, keep string) {
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.IsDir() || name == keep || !strings.HasPrefix(name, prefix) {
+			continue
+		}
+		_ = os.RemoveAll(filepath.Join(parent, name))
+	}
 }
 
 func extractTarGz(raw []byte, dst string) error {

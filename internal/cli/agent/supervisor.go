@@ -74,10 +74,13 @@ func (build Build) StartSupervisor() (func(), error) {
 		defer close(done)
 		delay := time.Second
 		for ctx.Err() == nil {
-			if err := build.initialize(dir); err != nil {
+			if err := build.initializeContext(ctx, dir); err != nil {
+				if ctx.Err() != nil {
+					return
+				}
 				log.Printf("智能体初始化失败，稍后重试: %v", err)
 			} else {
-				cmd, err := build.pythonCommand(dir, paths, false)
+				cmd, err := build.pythonCommandContext(ctx, dir, paths, false)
 				if err != nil {
 					report(err)
 					return
@@ -153,10 +156,13 @@ func (build Build) StartSupervisor() (func(), error) {
 		}
 	}()
 	stop := func() { cancel(); <-done }
-	// First-time offline wheel venv creation can exceed the 30s startup wait;
-	// let the supervisor finish bootstrapping in the background so web binds immediately.
-	if os.Getenv("ROAMI_AGENT_PYTHON") == "" {
-		if _, reqErr := os.Stat(filepath.Join(dir, "requirements.txt")); reqErr == nil {
+	// For single-binary embedded runtimes (no release manifest.json), first-time offline
+	// wheel venv creation can exceed the 30s startup wait; let the supervisor bootstrap in
+	// the background while preserving fail-fast behavior for complete release bundles.
+	if os.Getenv("ROAMI_AGENT_PYTHON") == "" && os.Getenv("ROAMI_AGENT_VENV") == "" {
+		_, hasReq := os.Stat(filepath.Join(dir, "requirements.txt"))
+		_, hasManifest := os.Stat(filepath.Join(filepath.Dir(dir), "manifest.json"))
+		if hasReq == nil && hasManifest != nil {
 			if venvDir, err := resolveVenvDir(dir, ""); err == nil && !venvIsReady(dir, venvDir) {
 				log.Printf("智能体运行环境正在后台离线初始化（%s），Web 服务先行启动", venvDir)
 				return stop, nil

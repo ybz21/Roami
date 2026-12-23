@@ -48,6 +48,9 @@ func TestEnsureTermBytesExtractsAndReuses(t *testing.T) {
 	if upgraded == "" || upgraded == first {
 		t.Fatalf("expected new hash directory for upgraded binary, got %q (same as %q)", upgraded, first)
 	}
+	if _, err := os.Stat(filepath.Dir(first)); !os.IsNotExist(err) {
+		t.Fatalf("expected stale term dir %q to be pruned, stat err=%v", filepath.Dir(first), err)
+	}
 }
 
 func TestEnsureAgentRuntimeBytesExtractsAndReuses(t *testing.T) {
@@ -71,6 +74,19 @@ func TestEnsureAgentRuntimeBytesExtractsAndReuses(t *testing.T) {
 	}
 	if second := ensureAgentRuntimeBytes(base, archive); second != dir {
 		t.Fatalf("expected idempotent dir %q, got %q", dir, second)
+	}
+
+	archiveV2 := buildTestTarGz(t, map[string]string{
+		"pyproject.toml":       "[project]\nname = \"roami-agent\"\n",
+		"requirements.txt":     "roami-agent==0.2.0\n",
+		"wheels/dummy-0.2.whl": "wheel-v2",
+	})
+	dirV2 := ensureAgentRuntimeBytes(base, archiveV2)
+	if dirV2 == "" || dirV2 == dir {
+		t.Fatalf("expected new runtime dir for v2, got %q", dirV2)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("expected stale runtime dir %q to be pruned, stat err=%v", dir, err)
 	}
 }
 
