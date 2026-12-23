@@ -191,22 +191,28 @@ vi.mock('antd', () => {
     />
   )
 
-  const Modal = ({ open, title, children }: { open?: boolean; title?: ReactNode; children?: ReactNode }) =>
-    open ? (
-      <div role="dialog" aria-label={typeof title === 'string' ? title : 'dialog'}>
-        {children}
-      </div>
-    ) : null
+  const Dropdown = ({ children }: { children?: ReactNode }) => <>{children}</>
+
+  const Modal = Object.assign(
+    ({ open, title, children }: { open?: boolean; title?: ReactNode; children?: ReactNode }) =>
+      open ? (
+        <div role="dialog" aria-label={typeof title === 'string' ? title : 'dialog'}>
+          {children}
+        </div>
+      ) : null,
+    { confirm: vi.fn() },
+  )
 
   const Spin = () => <span role="progressbar">loading</span>
+  const message = { info: vi.fn(), error: vi.fn(), success: vi.fn(), warning: vi.fn() }
 
   const App = {
     useApp: () => ({
-      message: { info: vi.fn(), error: vi.fn(), success: vi.fn(), warning: vi.fn() },
+      message,
     }),
   }
 
-  return { App, Button, Input, Select, Switch, Modal, Spin }
+  return { App, Button, Dropdown, Input, Select, Switch, Modal, Spin, message }
 })
 
 function makeSnapshot(overrides?: Partial<SwarmV2Snapshot>): SwarmV2Snapshot {

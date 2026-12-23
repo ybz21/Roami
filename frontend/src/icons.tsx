@@ -131,7 +131,17 @@ export const GithubIcon = ({ size = 18 }: P) => solid(
 export const WindowsIcon = ({ size = 12 }: P) => line(<><rect x="3" y="6" width="12" height="12" rx="2" /><path d="M9 6V4.5a1.5 1.5 0 0 1 1.5-1.5H19.5A1.5 1.5 0 0 1 21 4.5V13.5a1.5 1.5 0 0 1-1.5 1.5H18" /></>, size)
 /** 回复某条：原来写作 ⤷ */
 export const ReplyIcon = ({ size = 12 }: P) => line(<><path d="M7 5v5a3 3 0 0 0 3 3h8" /><path d="m14 9 4 4-4 4" /></>, size)
-export const SwarmIcon = ({ size = 13 }: P) => line(<path d="M12 3.2 20 7.6v8.8L12 20.8 4 16.4V7.6Z" />, size)
+export const SwarmIcon = ({ size = 13 }: P) => line(
+  <>
+    <circle cx="12" cy="8.2" r="2.7" />
+    <path d="M6.8 19.5a5.2 5.2 0 0 1 10.4 0" />
+    <circle cx="5.2" cy="10.2" r="2" />
+    <path d="M2.2 19.5a3.5 3.5 0 0 1 3-3.6" />
+    <circle cx="18.8" cy="10.2" r="2" />
+    <path d="M21.8 19.5a3.5 3.5 0 0 0-3-3.6" />
+  </>,
+  size,
+)
 /** 合入 / 已并到主干：原来写作 ⇥ */
 export const MergeIcon = ({ size = 13 }: P) => line(
   <><circle cx="6" cy="6" r="2.2" /><circle cx="6" cy="18" r="2.2" /><circle cx="18" cy="12" r="2.2" /><path d="M6 8.2v7.6" /><path d="M8.2 6h3.3a4 4 0 0 1 4 4v.3" /><path d="M8.2 18h3.3a4 4 0 0 0 4-4v-.3" /></>, size)

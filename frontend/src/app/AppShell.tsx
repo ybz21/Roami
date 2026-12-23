@@ -230,6 +230,7 @@ function AppShellContent({ routing, logout }: AppShellProps) {
                 activeOkrProject={tab === 'projects' && routing.projectView === 'okr' && !routing.projectSwarm ? routing.projectSub : undefined}
                 onSwarm={project => go(projectSwarmPath(project))}
                 onOpenSwarm={swarmId => go('swarm/' + encodeURIComponent(swarmId))}
+                onDeleteSwarm={team => projectActions.deleteSwarm(team, tab === 'swarm' && routing.swarmSub === team.id)}
                 onOpenOkr={(project, build) => go(build ? projectOkrBuildPath(project) : projectPath(project, true))}
                 onProject={onTreeProject} onSession={(key, name) => openTerm(name, key)}
                 onAddProject={projectActions.addProject}

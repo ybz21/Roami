@@ -1,16 +1,18 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Spin, message } from 'antd'
+import { Dropdown, Modal, Spin, message } from 'antd'
 import {
   AgentLogo,
   CloseIcon,
   GearIcon,
   HashIcon,
+  MoreIcon,
   NotebookIcon,
   PanelRightIcon,
   PauseIcon,
   PencilIcon,
   PlayIcon,
   PlusIcon,
+  TrashIcon,
   UserIcon,
   WarnIcon,
 } from '../../icons'
@@ -31,11 +33,13 @@ import {
   type SwarmV2WaitingReplyItem,
 } from './swarm-v2-acceptance'
 import {
+  deleteSwarmV2,
   getSwarmV2MemoryStatus,
   type SwarmV2Artifact,
   type SwarmV2Member,
   type SwarmV2MemoryStatusItem,
 } from './swarm-api'
+import { SWARM_PROFILE_CHANGED } from './swarm-directory'
 import { compactFlaggedMemoryScopes } from './compact-flagged-memory-scopes'
 import {
   artifactBaseName,
@@ -380,6 +384,30 @@ export default function SwarmV2Workspace({
     }
   }, [pauseBusy, swarm, t])
 
+  const handleDeleteTeam = useCallback(() => {
+    if (!swarm.data) return
+    const name = swarm.data.swarm.name
+    Modal.confirm({
+      title: t('swarm.deleteTeamConfirm', { name }),
+      content: t('swarm.deleteTeamDesc'),
+      okText: t('swarm.deleteTeam'),
+      okButtonProps: { danger: true },
+      cancelText: t('common.cancel'),
+      onOk: async () => {
+        try {
+          await deleteSwarmV2(swarmId)
+          message.success(t('swarm.teamDeleted'))
+          window.dispatchEvent(new Event(SWARM_PROFILE_CHANGED))
+          if (onBack) onBack()
+          else location.hash = '#/projects'
+        } catch (cause) {
+          const reason = cause instanceof Error ? cause.message : String(cause)
+          setWorkspaceError(t('swarm.v2.actionFailed', { reason }))
+        }
+      },
+    })
+  }, [onBack, swarm.data, swarmId, t])
+
   if (adjusting && !embedded) {
     return (
       <Suspense fallback={<div className="swarm-v2"><div className="swarm-v2-empty"><Spin /></div></div>}>
@@ -510,6 +538,32 @@ export default function SwarmV2Workspace({
           >
             <PlusIcon size={14} />
           </button>
+          <Dropdown
+            trigger={['click']}
+            placement="bottomRight"
+            menu={{
+              items: [
+                {
+                  key: 'delete',
+                  icon: <TrashIcon size={14} />,
+                  label: t('swarm.deleteTeam'),
+                  danger: true,
+                  onClick: () => {
+                    if (inMobileDrawer) setMobileMembersOpen(false)
+                    handleDeleteTeam()
+                  },
+                },
+              ],
+            }}
+          >
+            <button
+              type="button"
+              className="tt-act ico ghost"
+              aria-label={t('common.more')}
+            >
+              <MoreIcon size={14} />
+            </button>
+          </Dropdown>
         </div>
       </div>
 

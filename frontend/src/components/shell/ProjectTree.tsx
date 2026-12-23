@@ -48,7 +48,7 @@ function dot(o: { running?: boolean; waiting?: boolean; lifecycle?: TreeSession[
   return tone ? <i className={`dot ${tone}`} role="img" aria-label={t(o.waiting ? 'mobile.st.waiting' : 'mobile.st.running')} /> : null
 }
 
-function ProjectTreeInner({ tree, activeTask, activeSession, projectSwarms, projectOkrIds, projectV2Swarms, managedSwarmSessions, activeSwarmProject, activeSwarmId, activeOkrProject, onProject, onSession, onSwarm, onOpenSwarm, onOpenOkr, onAddProject, onRename, onNewTask, onKill, onNewInTask, onRemoveProject }: {
+function ProjectTreeInner({ tree, activeTask, activeSession, projectSwarms, projectOkrIds, projectV2Swarms, managedSwarmSessions, activeSwarmProject, activeSwarmId, activeOkrProject, onProject, onSession, onSwarm, onOpenSwarm, onDeleteSwarm, onOpenOkr, onAddProject, onRename, onNewTask, onKill, onNewInTask, onRemoveProject }: {
   tree: TaskTree
   activeTask: TaskKey | null
   /** 当前会话用文字和选中线标识。 */
@@ -64,6 +64,7 @@ function ProjectTreeInner({ tree, activeTask, activeSession, projectSwarms, proj
   onSession: (key: TaskKey, name: string) => void
   onSwarm?: (project: string) => void
   onOpenSwarm?: (swarmId: string) => void
+  onDeleteSwarm?: (team: SwarmV2Summary) => void
   onOpenOkr?: (projectKey: string, build: boolean) => void
   onAddProject?: () => void
   /** 双击 / 右键会话行：改会话展示名 */
@@ -241,19 +242,31 @@ function ProjectTreeInner({ tree, activeTask, activeSession, projectSwarms, proj
                 <span className="ic"><TargetIcon size={14} /></span>
                 <span className="nm">{t('okr.title')}</span>
               </button>}
-              {standaloneV2Teams.map(team => (
-                <button key={team.id} type="button"
-                  className={`tt-nav-item tt-tree-row tt-tree-swarm${activeSwarmId === team.id ? ' on' : ''}`}
-                  title={team.name}
-                  aria-current={activeSwarmId === team.id ? 'page' : undefined}
-                  onClick={() => onOpenSwarm ? onOpenSwarm(team.id) : undefined}>
-                  <span className="ic"><SwarmMark name={team.name} logo="swarm" compact /></span>
-                  <span className="nm">{team.name}</span>
-                  {(team.workingCount ?? 0) > 0
-                    ? <span className="tt-tree-tag ok">{t('project.teams.workingCount', { count: team.workingCount! })}</span>
-                    : (team.memberCount ?? 0) > 0 && <span className="tm">{team.memberCount}</span>}
-                </button>
-              ))}
+              {standaloneV2Teams.map(team => {
+                const row = (
+                  <button type="button"
+                    className={`tt-nav-item tt-tree-row tt-tree-swarm${activeSwarmId === team.id ? ' on' : ''}`}
+                    title={team.name}
+                    aria-current={activeSwarmId === team.id ? 'page' : undefined}
+                    onClick={() => onOpenSwarm ? onOpenSwarm(team.id) : undefined}>
+                    <span className="ic"><SwarmMark name={team.name} logo="swarm" compact /></span>
+                    <span className="nm">{team.name}</span>
+                    {(team.workingCount ?? 0) > 0
+                      ? <span className="tt-tree-tag ok">{t('project.teams.workingCount', { count: team.workingCount! })}</span>
+                      : (team.memberCount ?? 0) > 0 && <span className="tm">{team.memberCount}</span>}
+                  </button>
+                )
+                if (!onDeleteSwarm) return <Fragment key={team.id}>{row}</Fragment>
+                return (
+                  <Dropdown key={team.id} trigger={['contextMenu']} menu={{ items: [
+                    ...(onOpenSwarm ? [{ key: 'open', icon: <OpenInIcon size={14} />, label: t('tree.menu.open'), onClick: () => onOpenSwarm(team.id) }] : []),
+                    ...(onOpenSwarm ? [{ type: 'divider' as const }] : []),
+                    { key: 'delete', icon: <TrashIcon size={14} />, label: t('swarm.deleteTeam'), danger: true, onClick: () => onDeleteSwarm(team) },
+                  ] }}>
+                    {row}
+                  </Dropdown>
+                )
+              })}
               {regular.map(branch => branchRows(branch))}
               {managed.length > 0 && (
                 <div className="tt-tree-managed" role="group" aria-label={t('tree.managed')}>
