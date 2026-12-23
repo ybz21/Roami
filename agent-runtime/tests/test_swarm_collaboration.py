@@ -1171,7 +1171,7 @@ async def test_project_memory_uses_canonical_cli_and_never_falls_back(collaborat
     await swarms.list("alice")
     assert not calls
     memory = await swarms.memory_read("alice", created["id"])
-    assert memory["content"] == content and memory["source"] == ".roami/okr/memory/team.md"
+    assert memory["content"] == content and memory["source"] == "memory/team.md"
     await swarms.memory_write(
         "alice", created["id"], {"content": content, "expectedSha256": digest(content)}
     )

@@ -114,6 +114,34 @@ def text_bytes(value, limit):
     raise DomainError("SWARM_PROJECT_MEMORY_UNAVAILABLE", 503)
 
 
+def valid_operation_receipt(receipt, kind, *, key=None):
+    return (
+        isinstance(receipt, dict)
+        and receipt.get("kind") == kind
+        and isinstance(receipt.get("key"), str)
+        and bool(receipt["key"])
+        and (key is None or receipt["key"] == key)
+        and all(
+            isinstance(receipt.get(field), str) and re.fullmatch(r"[0-9a-f]{64}", receipt[field])
+            for field in ("requestSha256", "previousSha256", "resultSha256")
+        )
+        and isinstance(receipt.get("recordedAt"), str)
+        and bool(receipt["recordedAt"])
+    )
+
+
+def team_memory_source(workspace):
+    files = workspace.get("projectFiles")
+    memory = workspace.get("memory")
+    for value in (
+        files.get("teamMemoryFile") if isinstance(files, dict) else None,
+        memory.get("source") if isinstance(memory, dict) else None,
+    ):
+        if isinstance(value, str) and value:
+            return value
+    return ".roami/okr/memory/team.md"
+
+
 def from_project(workspace):
     files = workspace["projectFiles"]
     content, sha = files.get("teamMemory", ""), files.get("teamMemorySha256")
@@ -123,7 +151,7 @@ def from_project(workspace):
     result = {
         "content": content,
         "sha256": sha,
-        "source": ".roami/okr/memory/team.md",
+        "source": team_memory_source(workspace),
         "sizeBytes": len(body),
         "limitBytes": MEMORY_LIMIT_BYTES,
         "available": True,
@@ -132,18 +160,7 @@ def from_project(workspace):
         result["operationReceiptsSupported"] = True
     receipt = files.get("operationReceipt")
     if receipt is not None:
-        if (
-            not isinstance(receipt, dict)
-            or receipt.get("kind") != "memory_append"
-            or not isinstance(receipt.get("key"), str)
-            or not receipt["key"]
-            or any(
-                not isinstance(receipt.get(k), str) or not re.fullmatch(r"[0-9a-f]{64}", receipt[k])
-                for k in ("requestSha256", "previousSha256", "resultSha256")
-            )
-            or not isinstance(receipt.get("recordedAt"), str)
-            or not receipt["recordedAt"]
-        ):
+        if not valid_operation_receipt(receipt, "memory_append"):
             raise DomainError("SWARM_PROJECT_MEMORY_UNAVAILABLE", 503)
         result["operationReceipt"] = receipt
     instructions = files.get("mainInstructions", "")
@@ -207,8 +224,6 @@ def project_guidance_references(memory):
 
 
 class ProjectSwarmMemory:
-    rollover_threshold_bytes = MEMORY_LIMIT_BYTES * 4 // 5
-
     @staticmethod
     async def read(swarms, owner, sid):
         try:
@@ -241,6 +256,4 @@ class ProjectSwarmMemory:
             await ScopeAccess.memory_changed(swarms, owner, sid)
             return result
 
-    # The project store archives and applies the write under its existing operation lock.
-    archive = write
     references = staticmethod(project_guidance_references)

@@ -312,7 +312,7 @@ async def test_retention_protects_approval_and_reconciliation_evidence(store, wi
         await runtime.close()
 
 
-async def test_host_schedules_atomic_memory_archive_at_utf8_threshold(store):
+async def test_host_delegates_memory_write_without_pre_read(store):
     runtime = Runtime(store, ConversationModel())
     calls = []
 
@@ -320,14 +320,11 @@ async def test_host_schedules_atomic_memory_archive_at_utf8_threshold(store):
         rollover_threshold_bytes = 10
 
         async def read(self, *_):
+            calls.append(("read", None))
             return {"content": "团队"}
 
         async def write(self, _swarms, _owner, _team, spec):
             calls.append(("write", spec))
-            return {"available": True}
-
-        async def archive(self, _swarms, _owner, _team, spec):
-            calls.append(("archive", spec))
             return {"available": True}
 
     try:
@@ -337,7 +334,7 @@ async def test_host_schedules_atomic_memory_archive_at_utf8_threshold(store):
         append = {**replace, "mode": "append", "operationKey": "same-key"}
         await write_memory(runtime.swarms, "alice", team["id"], replace)
         await write_memory(runtime.swarms, "alice", team["id"], append)
-        assert calls == [("write", replace), ("archive", append)]
+        assert calls == [("write", replace), ("write", append)]
     finally:
         await runtime.close()
 

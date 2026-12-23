@@ -8,6 +8,7 @@ from roami_agent.protocol.serialization import encoded
 from roami_agent.protocol.swarm_memory import MEMORY_LIMIT_BYTES
 from roami_agent.protocol.tools import Tool, object_schema
 from roami_okr.project import bound_project, operation
+from roami_okr.swarm_memory import team_memory_source, valid_operation_receipt
 
 
 def memory_edit_fields():
@@ -65,20 +66,12 @@ def memory_edit_receipt(workspace, project_id, operation_key):
         files.get("memoryEditsSupported") is not True
         or not isinstance(digest, str)
         or not re.fullmatch(r"[0-9a-f]{64}", digest)
-        or not isinstance(receipt, dict)
-        or receipt.get("kind") != "memory_edit"
-        or receipt.get("key") != operation_key
-        or any(
-            not isinstance(receipt.get(key), str) or not re.fullmatch(r"[0-9a-f]{64}", receipt[key])
-            for key in ("requestSha256", "previousSha256", "resultSha256")
-        )
-        or not isinstance(receipt.get("recordedAt"), str)
-        or not receipt["recordedAt"]
+        or not valid_operation_receipt(receipt, "memory_edit", key=operation_key)
     ):
         raise DomainError("PROJECT_MEMORY_EDIT_RECEIPT_UNAVAILABLE", 503)
     return {
         "available": True,
-        "source": ".roami/okr/memory/team.md",
+        "source": team_memory_source(workspace),
         "sha256": digest,
         "operationReceipt": receipt,
     }
