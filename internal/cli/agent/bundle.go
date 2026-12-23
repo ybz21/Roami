@@ -3,6 +3,7 @@ package agent
 import (
 	"archive/tar"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -225,6 +226,13 @@ func extractAgentBundle(archive, destination string) error {
 }
 
 func setupBundledAgent(dir, venv string) error {
+	return setupBundledAgentContext(context.Background(), dir, venv)
+}
+
+func setupBundledAgentContext(ctx context.Context, dir, venv string) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("AGENT_ENVIRONMENT_SETUP_FAILED: %w", err)
+	}
 	var err error
 	if venv == "" {
 		venv, err = resolveVenvDir(dir, "")
@@ -242,15 +250,35 @@ func setupBundledAgent(dir, venv string) error {
 		return fmt.Errorf("AGENT_ENVIRONMENT_SETUP_FAILED: %w", err)
 	}
 	python := bundledPythonPath(dir)
+	useSystemPython := false
+	if _, err := os.Stat(python); err != nil {
+		if sysPy, lookErr := exec.LookPath("python3"); lookErr == nil {
+			python = sysPy
+			useSystemPython = true
+		}
+	}
 	envPython := venvPythonPath(venv)
+	venvCmd := []string{python, "-I", "-m", "venv", venv}
+	pipPrefix := []string{envPython, "-I", "-m", "pip"}
+	if useSystemPython {
+		if pipWheels, _ := filepath.Glob(filepath.Join(dir, "pip-bootstrap", "pip-*.whl")); len(pipWheels) > 0 {
+			// Minimal Linux sandboxes often lack python3-venv/ensurepip; bootstrap via bundled pip wheel.
+			venvCmd = []string{python, "-I", "-m", "venv", "--without-pip", venv}
+			pipPrefix = []string{envPython, "-I", filepath.Join(pipWheels[0], "pip")}
+		}
+	}
 	commands := [][]string{
-		{python, "-I", "-m", "venv", venv},
-		{envPython, "-I", "-m", "pip", "--isolated", "install", "--no-index", "--no-cache-dir", "--only-binary=:all:", "--require-hashes", "--find-links", filepath.Join(dir, "wheels"), "-r", filepath.Join(dir, "requirements.txt")},
-		{envPython, "-I", "-m", "pip", "--isolated", "check"},
+		venvCmd,
+		append(append([]string{}, pipPrefix...), "--isolated", "install", "--no-index", "--no-cache-dir", "--only-binary=:all:", "--require-hashes", "--find-links", filepath.Join(dir, "wheels"), "-r", filepath.Join(dir, "requirements.txt")),
+		append(append([]string{}, pipPrefix...), "--isolated", "check"),
 		{envPython, "-I", "-c", "from roami_okr.runtime import Runtime, create_app; from roami_agent.storage.migrations import initial_schema; assert initial_schema()"},
 	}
 	for _, argv := range commands {
-		cmd := exec.Command(argv[0], argv[1:]...)
+		if err := ctx.Err(); err != nil {
+			_ = os.RemoveAll(venv)
+			return fmt.Errorf("AGENT_ENVIRONMENT_SETUP_FAILED: %w", err)
+		}
+		cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 		cmd.Env = agentEnvironment()
 		cmd.Dir = dir
 		cmd.Stdout = os.Stdout

@@ -13,9 +13,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ybz21/Roami/internal/embedded"
 	"github.com/ybz21/Roami/internal/filelock"
 	"github.com/ybz21/Roami/internal/session/backend"
 	"github.com/ybz21/Roami/internal/session/coord"
+	"github.com/ybz21/Roami/internal/storage"
 	"github.com/ybz21/Roami/internal/terminal"
 )
 
@@ -688,6 +690,11 @@ func ResolveTerminalBinary(roamiBin string) string {
 	}
 	if found, err := exec.LookPath(binName); err == nil {
 		return found
+	}
+	if paths, err := storage.ResolvePaths("", ""); err == nil && paths.Data != "" {
+		if termBin := embedded.EnsureTermBinary(paths.Data); termBin != "" {
+			return termBin
+		}
 	}
 	return ""
 }
