@@ -2,9 +2,9 @@
 
 import json
 
+from roami_agent.context.period_summaries import read_daily
 from roami_agent.conversation.message_content import message_content
 from roami_agent.conversation.pages import lineage, position
-from roami_agent.memory.period_summaries import read_daily
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.serialization import encoded
 from roami_agent.retrieval.conversation_search import (

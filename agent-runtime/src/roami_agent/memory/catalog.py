@@ -1,8 +1,14 @@
 """Owner-wide browsing with server-side scope, review filtering and pagination."""
 
+from roami_agent.memory.visibility import (
+    FORGOTTEN_PROMOTED_PREFERENCE,
+    INVALID_ARTIFACT_SOURCE,
+    OMITTED_SOURCE,
+    VALID_WINDOW,
+    like_escape,
+)
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.identity import now_ms
-from roami_agent.retrieval.memory_search import FORGOTTEN_PROMOTED_PREFERENCE
 from roami_agent.storage.database import row, rows
 from roami_agent.storage.transcript_repository import owned
 
@@ -23,13 +29,13 @@ LIST_FIELDS = (
     "(SELECT COUNT(*) FROM memory_sources s WHERE s.memory_id=r.id) AS source_count"
 )
 ACTIVE = (
-    "r.valid_from_ms<=? AND (r.valid_until_ms IS NULL OR r.valid_until_ms>?) "
-    "AND (r.expires_ms IS NULL OR r.expires_ms>?) AND NOT "
+    VALID_WINDOW
+    + " AND NOT "
     + FORGOTTEN_PROMOTED_PREFERENCE
-    + " AND NOT EXISTS (SELECT 1 FROM memory_sources s JOIN context_omissions o ON o.message_id=s.message_id AND o.owner_id=r.owner_id WHERE s.memory_id=r.id)"
-    + " AND NOT EXISTS (SELECT 1 FROM memory_sources s LEFT JOIN artifacts a ON a.id=s.artifact_id "
-    "WHERE s.memory_id=r.id AND s.artifact_id IS NOT NULL "
-    "AND (a.id IS NULL OR a.deleted_ms IS NOT NULL OR a.owner_id!=r.owner_id))"
+    + " AND "
+    + OMITTED_SOURCE
+    + " AND "
+    + INVALID_ARTIFACT_SOURCE
 )
 SCOPES = {
     "personal": "r.conversation_id IS NULL AND r.project_id IS NULL AND r.task_id IS NULL AND r.day_key IS NULL",
@@ -44,13 +50,7 @@ def catalog_conditions(owner, state, category):
         raise DomainError("INVALID_MEMORY_STATE")
     if category not in {"all", "knowledge", "activity"}:
         raise DomainError("INVALID_MEMORY_CATEGORY")
-    conditions, args = (
-        [
-            "r.owner_id=?",
-            "NOT EXISTS (SELECT 1 FROM memory_sources s JOIN context_omissions o ON o.message_id=s.message_id AND o.owner_id=r.owner_id WHERE s.memory_id=r.id)",
-        ],
-        [owner],
-    )
+    conditions, args = ["r.owner_id=?"], [owner]
     if state == "review":
         conditions.append("r.state IN ('candidate','conflict')")
     else:
@@ -61,6 +61,8 @@ def catalog_conditions(owner, state, category):
     if state == "active":
         conditions.append(ACTIVE)
         args.extend([now_ms()] * 3)
+    else:
+        conditions.append(OMITTED_SOURCE)
     return conditions, args
 
 
@@ -113,14 +115,7 @@ class MemoryCatalog:
             if scope != "all":
                 conditions.append(SCOPES[scope])
             if query.strip():
-                literal = (
-                    "%"
-                    + query.strip()[:1000]
-                    .replace("\\", "\\\\")
-                    .replace("%", "\\%")
-                    .replace("_", "\\_")
-                    + "%"
-                )
+                literal = "%" + like_escape(query.strip()[:1000]) + "%"
                 conditions.append("(r.title LIKE ? ESCAPE '\\' OR r.body LIKE ? ESCAPE '\\')")
                 args.extend([literal, literal])
             where = " AND ".join(conditions)

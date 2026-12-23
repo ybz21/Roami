@@ -31,7 +31,7 @@ async def test_remember_request_persists_before_reply_and_is_idempotent(store):
     assert hits[0]["sourceRefs"][0]["message_id"] == first["messageId"]
     assert again["messageId"] == first["messageId"] and again["reused"]
     assert not await memory.search("bob", "codex")
-    await memory.delete("alice", hits[0]["id"])
+    await memory.forget("alice", hits[0]["id"], forget_sources=False)
     await conversations.accept("alice", c["id"], "remember", text)
     assert not await memory.search("alice", "codex")
 
@@ -137,7 +137,7 @@ async def test_automatic_extraction_and_recall_without_memory_tool_call(store):
         )
         await PromptManifests(store).record(turn, 1, "fixture", "hash", plan, [], "main")
         await store.call(lambda db: assert_context_admitted(db, turn))
-        await runtime.memory.delete("alice", memory["id"])
+        await runtime.memory.forget("alice", memory["id"], forget_sources=False)
         with pytest.raises(DomainError, match="CONTEXT_SOURCE_FORGOTTEN"):
             await store.call(lambda db: assert_context_admitted(db, turn))
         _, prompt = await builder.build(turn, "", [], None)
@@ -284,7 +284,7 @@ async def test_explicit_preference_extraction_keeps_one_active_memory(store, sco
                 lambda db: row(db, "SELECT state FROM memory_records WHERE id=?", (original["id"],))
             )
             assert historical["state"] == "superseded"
-        await runtime.memory.delete("alice", memory["id"])
+        await runtime.memory.forget("alice", memory["id"], forget_sources=False)
         assert not await runtime.memory.search("alice", "codex")
     finally:
         await runtime.close()
@@ -341,7 +341,7 @@ async def test_personal_preference_scope_requires_direct_source_and_forgetting_i
                     (first["id"],),
                 )
             )
-            await runtime.memory.delete("alice", local["id"])
+            await runtime.memory.forget("alice", local["id"], forget_sources=False)
             plan, _ = await builder.build(turn, "", [], None)
             assert not plan["memoryEvidence"]
     finally:
@@ -448,7 +448,7 @@ async def test_reextraction_reuses_promoted_preference_and_retires_legacy_duplic
         await store.call(lambda db: db.execute("SELECT COUNT(*) FROM memory_records").fetchone()[0])
         == 2
     )
-    await memory.delete("alice", local["id"])
+    await memory.forget("alice", local["id"], forget_sources=False)
     assert not await memory.search("alice", "codex")
 
 
@@ -542,7 +542,7 @@ async def test_startup_reconciles_only_equivalent_legacy_promotions(store, diffe
         assert (await runtime.memory.get("alice", promoted["id"]))["id"] == promoted["id"]
     if difference is None:
         assert (await runtime.memory.catalog.list("alice", kind="preference"))["total"] == 1
-        await runtime.memory.delete("alice", local["id"])
+        await runtime.memory.forget("alice", local["id"], forget_sources=False)
         assert not await runtime.memory.search("alice", "codex")
 
 

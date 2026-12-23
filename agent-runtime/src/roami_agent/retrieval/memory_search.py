@@ -3,19 +3,13 @@
 import re
 import time
 
+from roami_agent.memory.visibility import (
+    ACTIVE_VISIBLE,
+)
 from roami_agent.protocol.identity import now_ms
 from roami_agent.retrieval.tokens import search_tokens
 from roami_agent.storage.database import row, rows
 from roami_agent.storage.transcript_repository import owned
-
-FORGOTTEN_PROMOTED_PREFERENCE = (
-    "EXISTS (SELECT 1 FROM memory_edges p JOIN memory_records g ON g.id=p.derived_id "
-    "JOIN context_omissions o ON o.source_memory_id=g.id AND o.owner_id=r.owner_id "
-    "JOIN memory_sources s ON s.memory_id=r.id AND s.message_id=o.message_id "
-    "WHERE p.parent_id=r.id AND r.kind='preference' AND g.kind='preference' "
-    "AND g.owner_id=r.owner_id AND g.conversation_id IS NULL AND g.project_id IS NULL "
-    "AND g.task_id IS NULL)"
-)
 
 TOKENIZER_VERSION = "cjk-bigram-v2"
 RANKING_VERSION = "fts-scope-v1"
@@ -25,9 +19,9 @@ class MemorySearch:
     def __init__(self, database):
         self.db = database
 
-    async def recall(self, owner, query="", **scope):
+    async def recall(self, owner, query="", *, include_sources=True, **scope):
         started = time.monotonic()
-        result = await self._search(owner, query, **scope)
+        result = await self._search(owner, query, include_sources=include_sources, **scope)
         return {
             **result,
             "tookMs": round((time.monotonic() - started) * 1000, 2),
@@ -51,6 +45,7 @@ class MemorySearch:
         limit=20,
         include_global=False,
         kind=None,
+        include_sources=True,
     ):
         limit = min(max(limit, 1), 100)
         query = query[:1000]
@@ -61,16 +56,7 @@ class MemorySearch:
             timestamp = now_ms()
             conditions = [
                 "r.owner_id=?",
-                "r.state='active'",
-                "r.valid_from_ms<=?",
-                "(r.valid_until_ms IS NULL OR r.valid_until_ms>?)",
-                "(r.expires_ms IS NULL OR r.expires_ms>?)",
-                "NOT " + FORGOTTEN_PROMOTED_PREFERENCE,
-                (
-                    "NOT EXISTS (SELECT 1 FROM memory_sources s LEFT JOIN artifacts a ON a.id=s.artifact_id "
-                    "WHERE s.memory_id=r.id AND s.artifact_id IS NOT NULL "
-                    "AND (a.id IS NULL OR a.deleted_ms IS NOT NULL OR a.owner_id!=r.owner_id))"
-                ),
+                ACTIVE_VISIBLE,
             ]
             args = [owner, timestamp, timestamp, timestamp]
             if kind is not None:
@@ -149,7 +135,9 @@ class MemorySearch:
                         db,
                         "SELECT source_key,message_id,event_id,artifact_id,source_sha256 FROM memory_sources WHERE memory_id=? ORDER BY source_key LIMIT 64",
                         (item["id"],),
-                    ),
+                    )
+                    if include_sources
+                    else [],
                     rankReason=reason,
                     tokenEstimate=len(item["body"].encode()),
                     scope={
