@@ -15,12 +15,12 @@ export default function SessionReviewStatus({ name, open }: { name: string; open
   const { value } = useSessionOverview()
   const review = value.find(item => item.name === name)?.review
   const [history, setHistory] = useState<{ session: string; rounds?: ReviewVerdict[]; error?: boolean }>()
-  const [continuing, setContinuing] = useState(false)
-  const [continueFailed, setContinueFailed] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
+  const [submitError, setSubmitError] = useState<string>()
   if (!review) return null
   const hasPeer = value.some(item => item.name === review.peer)
-  const canContinue = review.phase === 'limit' && hasPeer
-  const showRound = review.round > 0 && !['stale', 'checking', 'clean'].includes(review.phase)
+  const canSubmit = hasPeer && (review.phase === 'waiting' || review.phase === 'changes' || review.phase === 'approved')
+  const showRound = (review.round ?? 0) > 0
   const path = `/sessions/${encodeURIComponent(name)}/review`
   const loadHistory = async () => {
     setHistory({ session: name })
@@ -31,16 +31,17 @@ export default function SessionReviewStatus({ name, open }: { name: string; open
       setHistory(current => current?.session === name ? { session: name, error: true } : current)
     }
   }
-  const continueReview = async () => {
-    setContinueFailed(false)
-    setContinuing(true)
+  const submitNow = async () => {
+    setSubmitError(undefined)
+    setSubmitting(true)
     try {
-      await api('POST', `${path}/continue`, { round: review.round })
+      await api('POST', `${path}/submit`)
       window.dispatchEvent(new Event('roami:sessions-changed'))
-    } catch {
-      setContinueFailed(true)
+    } catch (err: any) {
+      const code = err?.code || err?.data?.error?.code
+      setSubmitError(code === 'SESSION_REVIEW_NO_CHANGES' ? t('session.review.submitNoChanges') : t('session.review.submitFailed'))
     } finally {
-      setContinuing(false)
+      setSubmitting(false)
     }
   }
   const dismissHistory = () => setHistory(undefined)
@@ -57,16 +58,15 @@ export default function SessionReviewStatus({ name, open }: { name: string; open
   )
   return <div className="tt-session-review">
     <span role="status">
-      {canContinue ? t('session.review.continuePrompt', { round: review.round }) : t(`session.review.phase.${review.phase}`)}
-      {showRound && !canContinue && <span className="tt-review-round">{t('session.review.round', { round: review.round })}</span>}
-      {review.newVersion && <span className="tt-review-round">{t('session.review.newVersion')}</span>}
+      {t(`session.review.phase.${review.phase}`)}
+      {showRound && <span className="tt-review-round">{t('session.review.round', { round: review.round })}</span>}
     </span>
-    {canContinue && <button type="button" className="tt-act" disabled={continuing} onClick={() => void continueReview()}>{t('session.review.resume')}</button>}
+    {canSubmit && <button type="button" className="tt-act" disabled={submitting} onClick={() => void submitNow()}>{t('session.review.submitNow')}</button>}
     {open && hasPeer && <button type="button" className="tt-act" onClick={() => open(review.peer)}>
       {t(review.role === 'author' ? 'session.review.openReviewer' : 'session.review.openAuthor')}
     </button>}
-    {review.round > 0 && <button type="button" className="tt-act" onClick={() => void loadHistory()}>{historyTitle}</button>}
-    {continueFailed && review.phase === 'limit' && <span role="alert">{t('session.review.resumeFailed')}</span>}
+    {showRound && <button type="button" className="tt-act" onClick={() => void loadHistory()}>{historyTitle}</button>}
+    {submitError && <span role="alert">{submitError}</span>}
     {historyContent && (phone ?
       <MobileSubPage title={historyTitle} dialogLabel={historyTitle} onBack={dismissHistory} layer="session" search={false}>{historyContent}</MobileSubPage> :
       <Modal open title={historyTitle} onCancel={dismissHistory} footer={null}>{historyContent}</Modal>)}

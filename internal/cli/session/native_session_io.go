@@ -273,35 +273,31 @@ func nativeCLISend(cli nativeTerminalBackend, args []string, out io.Writer, errO
 	defer cancel()
 	if strings.HasPrefix(payload, "[review.") {
 		source := strings.TrimSpace(os.Getenv("ROAMI_SESSION"))
-		sourcePane := strings.TrimSpace(os.Getenv("ROAMI_PANE"))
 		if source == "" {
 			fmt.Fprintln(errOut, "cannot verify the source review session")
 			return true, 1
 		}
 		rt := roamirt.New()
 		rt.Context = ctx
-		store := sessionreview.Open(rt)
-		state, err := cli.Observe(ctx, source)
-		endpoint, bindErr := store.Endpoint(rt, source)
-		root := endpoint.NativeRoot(state)
-		if err != nil || bindErr != nil || (endpoint.RequiresPaneVerification() && (endpoint.Pane != sourcePane || root <= 1)) {
-			fmt.Fprintln(errOut, "cannot verify the source review pane")
-			return true, 1
-		}
 		target := strings.TrimSpace(args[0])
 		if resolved, err := resolveNativeSessionID(ctx, cli, target); err == nil {
 			target = resolved
 		}
-		identity := "native:" + state.HostInstanceID + ":" + state.SessionID
-		if state.Backend == sessionbackend.BackendAgentAPI && state.ProcessID != "" {
-			identity = state.ProcessID
-		}
-		_, err = store.QueueCLINative(ctx, rt, source, sourcePane, identity, root, target, payload)
+		store := sessionreview.Open(rt)
+		_, err := store.HandleCLIMessage(ctx, rt, source, target, payload, func(to, body string) error {
+			_, err := cli.Submit(ctx, sessionbackend.Target{SessionID: to}, sessionbackend.SubmitReq{
+				RequestID:      "review-" + uuid.NewString(),
+				Payload:        body,
+				SubmitEnter:    true,
+				BracketedPaste: true,
+			})
+			return err
+		})
 		if err != nil {
 			ui.Err(errOut, "%s", err)
 			return true, 1
 		}
-		ui.Ok(out, "互审消息已排队发送到 %s", ui.Bold(target))
+		ui.Ok(out, "互审消息已发送到 %s", ui.Bold(target))
 		return true, 0
 	}
 	sessionID, err := resolveNativeSessionID(ctx, cli, args[0])

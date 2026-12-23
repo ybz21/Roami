@@ -132,10 +132,8 @@ func (a *Handler) SessionsOverview(c *gin.Context) {
 			authors[s.Parent] = true
 		}
 	}
-	now := time.Now()
 	sessionreview.Open(lifecycleRuntime(ctx)).ForAuthors(authors, func(pair sessionreview.Pair) {
-		version, verified := a.reviewWorkspaces.get(pair.Author.Session, now)
-		pair.Statuses(reviews, version, verified)
+		pair.Statuses(reviews)
 	})
 	items := make([]overviewItem, 0, len(list))
 	for _, s := range list {

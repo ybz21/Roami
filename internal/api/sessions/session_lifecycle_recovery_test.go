@@ -216,7 +216,7 @@ func TestPeerReviewCreatesNativePair(t *testing.T) {
 		t.Fatalf("review pair was not bound: %+v %v", pair, err)
 	}
 	for _, endpoint := range []sessionreview.Endpoint{pair.Author, pair.Reviewer} {
-		if identity, err := a.resolveSessionIdentity(ctx, endpoint.Session); err != nil || !conversations.IsNativeIdentity(identity) || identity != endpoint.Identity {
+		if identity, err := a.resolveSessionIdentity(ctx, endpoint.Session); err != nil || !conversations.IsNativeIdentity(identity) {
 			t.Fatalf("mismatched native review endpoint: %+v %q %v", endpoint, identity, err)
 		}
 	}

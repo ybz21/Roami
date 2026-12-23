@@ -7,30 +7,14 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	runtime "github.com/ybz21/Roami/internal/runtime"
+	"github.com/google/uuid"
+	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
 	sessionreview "github.com/ybz21/Roami/internal/session/review"
-	sessmeta "github.com/ybz21/Roami/internal/session/store"
 )
-
-var errReviewSessionChanged = errors.New("review session binding changed")
-
-func sessionReviewPair(rt runtime.Runtime, store *sessionreview.Store, name string) (sessionreview.Pair, error) {
-	meta := sessmeta.New(rt.HomeDir)
-	meta.DataDir = rt.DataDir
-	owner := name
-	if row, ok := meta.Get(name); ok && row.CreatedBy == "review" {
-		owner = row.Parent
-	}
-	pair, err := store.Load(owner)
-	if err == nil && name != pair.Author.Session && name != pair.Reviewer.Session {
-		err = errReviewSessionChanged
-	}
-	return pair, err
-}
 
 func (a *Handler) SessionReviewHistory(c *gin.Context) {
 	rt := lifecycleRuntime(c.Request.Context())
-	pair, err := sessionReviewPair(rt, sessionreview.Open(rt), c.Param("name"))
+	pair, err := sessionreview.Open(rt).FindPair(rt, c.Param("name"))
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "SESSION_REVIEW_NOT_FOUND"}})
 		return
@@ -50,34 +34,48 @@ func (a *Handler) SessionReviewHistory(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"data": gin.H{"rounds": rows}})
 }
 
-func (a *Handler) ContinueSessionReview(c *gin.Context) {
-	var input struct {
-		Round int `json:"round" binding:"required,min=1"`
-	}
-	if c.ShouldBindJSON(&input) != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "SESSION_REVIEW_ROUND_REQUIRED"}})
-		return
-	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Second)
+func (a *Handler) SubmitSessionReview(c *gin.Context) {
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
 	defer cancel()
 	rt := lifecycleRuntime(ctx)
 	store := sessionreview.Open(rt)
-	pair, err := sessionReviewPair(rt, store, c.Param("name"))
+	pair, err := store.FindPair(rt, c.Param("name"))
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "SESSION_REVIEW_NOT_FOUND"}})
 		return
 	}
-	if err := store.Continue(ctx, pair.Author.Session, input.Round, func(pair sessionreview.Pair) error {
-		for _, endpoint := range []sessionreview.Endpoint{pair.Author, pair.Reviewer} {
-			identity, err := a.resolveSessionIdentity(ctx, endpoint.Session)
-			if err != nil || identity != endpoint.Identity {
-				return errReviewSessionChanged
-			}
-		}
-		return nil
-	}); err != nil {
-		c.JSON(http.StatusConflict, gin.H{"error": gin.H{"code": "SESSION_REVIEW_CONTINUE_FAILED"}})
+	if !pair.Active() {
+		c.JSON(http.StatusConflict, gin.H{"error": gin.H{"code": "SESSION_REVIEW_SUBMIT_FAILED"}})
 		return
 	}
-	c.Status(http.StatusNoContent)
+	if pair.Phase == "reviewing" {
+		c.JSON(http.StatusConflict, gin.H{"error": gin.H{"code": "SESSION_REVIEW_BUSY"}})
+		return
+	}
+	childDirs := sessionreview.ChildWorktrees(rt, pair.Author.Session, pair.Directory)
+	round, err := store.SubmitRequest(ctx, pair.Author.Session, childDirs, "Review requested manually.", true, func(reviewer, body string) error {
+		return a.submitReviewMessage(ctx, reviewer, body)
+	})
+	if err != nil {
+		code := "SESSION_REVIEW_SUBMIT_FAILED"
+		if errors.Is(err, sessionreview.ErrNoChanges) {
+			code = "SESSION_REVIEW_NO_CHANGES"
+		}
+		c.JSON(http.StatusConflict, gin.H{"error": gin.H{"code": code}})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": gin.H{"version": round.Version}})
+}
+
+func (a *Handler) submitReviewMessage(ctx context.Context, sessionID, body string) error {
+	if a.NativeBackend == nil {
+		return errors.New("session backend unavailable")
+	}
+	_, err := a.NativeBackend.Submit(ctx, sessionbackend.Target{SessionID: sessionID}, sessionbackend.SubmitReq{
+		RequestID:      "review-" + uuid.NewString(),
+		Payload:        body,
+		SubmitEnter:    true,
+		BracketedPaste: true,
+	})
+	return err
 }
