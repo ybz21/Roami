@@ -108,7 +108,15 @@ export const InfoIcon = ({ size = 14 }: P) => line(<><circle cx="12" cy="12" r="
 export const QuestionIcon = ({ size = 14 }: P) => line(
   <><circle cx="12" cy="12" r="9" /><path d="M9.4 9.2A2.7 2.7 0 0 1 14.6 10c0 1.8-2.6 2.3-2.6 4" /><path d="M12 17.5h.01" /></>, size)
 export const BlockIcon = ({ size = 14 }: P) => line(<><circle cx="12" cy="12" r="9" /><path d="M12 7.5v5.5" /><path d="M12 16.5h.01" /></>, size)
-export const TargetIcon = ({ size = 14 }: P) => line(<><circle cx="12" cy="12" r="8.5" /><circle cx="12" cy="12" r="3.5" /></>, size)
+export const TargetIcon = ({ size = 14 }: P) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden>
+    <path d="M20.2 12a8.2 8.2 0 1 1-8.2-8.2" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" />
+    <circle cx="12" cy="12" r="4.5" stroke="currentColor" strokeWidth="2" />
+    <circle cx="12" cy="12" r="2" fill="currentColor" />
+    <path d="M12 12 20.5 3.5" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" />
+    <path d="M16.5 3.5h4v4" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+)
 export const MegaphoneIcon = ({ size = 14 }: P) => line(
   <><path d="M4 10v4a1 1 0 0 0 1 1h3l7 4V5L8 9H5a1 1 0 0 0-1 1Z" /><path d="M18.5 9a4 4 0 0 1 0 6" /></>, size)
 export const FlagIcon = ({ size = 13 }: P) => line(<><path d="M5 21V4" /><path d="M5 4.5h11l-2 4 2 4H5" /></>, size)

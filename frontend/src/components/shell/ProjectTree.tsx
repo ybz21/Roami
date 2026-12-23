@@ -7,7 +7,6 @@ import { type AgentKind } from '../../agent-kind'
 
 import { AgentLogo, ChevronDown, CloseIcon, HomeIcon, MoreIcon, OpenInIcon, PencilIcon, PlusIcon, SwarmIcon, TargetIcon, TerminalIcon, TrashIcon } from '../../icons'
 import type { ProjectSwarm } from '../projects/okr/okr-directory'
-import SwarmMark from '../swarm/SwarmMark'
 import type { SwarmV2Summary } from '../swarm/swarm-api'
 import { isManagedSwarmSession } from '../swarm/swarm-session-membership'
 import { formatSessionLabel, useSessionLabelRevision } from '../sessions/session-label'
@@ -231,15 +230,15 @@ function ProjectTreeInner({ tree, activeTask, activeSession, projectSwarms, proj
                 onClick={(e) => { e.stopPropagation(); toggle(p.key) }}><ChevronDown size={14} /></span>
             </button>
             {open && <div className="tt-tree-sessions tt-tree-roots">
-              {swarm && onSwarm && <button type="button" className={`tt-nav-item tt-tree-row tt-tree-swarm${activeSwarmProject === p.key ? ' on' : ''}`} title={swarm.name}
+              {swarm && onSwarm && <button type="button" className={`tt-nav-item tt-tree-row ${hasOkr ? 'tt-tree-okr' : 'tt-tree-swarm'}${activeSwarmProject === p.key ? ' on' : ''}`} title={swarm.name}
                 aria-current={activeSwarmProject === p.key ? 'page' : undefined} onClick={() => onSwarm(p.key)}>
-                <span className="ic"><SwarmMark name={swarm.name} logo={swarm.logo} compact /></span>
+                <span className="ic">{hasOkr ? <TargetIcon size={17} /> : <SwarmIcon size={17} />}</span>
                 <span className="nm">{swarm.name}</span>
                 {hasOkr && <span className="tt-tree-tag okr">{t('okr.title')}</span>}
               </button>}
               {!swarm && hasOkr && onOpenOkr && <button type="button" className={`tt-nav-item tt-tree-row tt-tree-okr${activeOkrProject === p.key ? ' on' : ''}`} title={t('okr.title')}
                 aria-current={activeOkrProject === p.key ? 'page' : undefined} onClick={() => onOpenOkr(p.key, false)}>
-                <span className="ic"><TargetIcon size={14} /></span>
+                <span className="ic"><TargetIcon size={17} /></span>
                 <span className="nm">{t('okr.title')}</span>
               </button>}
               {standaloneV2Teams.map(team => {
