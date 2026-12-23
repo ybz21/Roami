@@ -19,16 +19,26 @@ import (
 	"time"
 )
 
-// androidDevice 无状态：每次按设置页的 phone-config 决定目标设备（serial）。
-type androidDevice struct{}
+// androidDevice 无状态：每次按设置页的 phone-config 决定目标设备（serial）；
+// 指定 overrideSerial 时定向到该设备（供会话级多设备实时屏使用）。
+type androidDevice struct {
+	overrideSerial string
+}
 
 func newAndroidDevice() *androidDevice { return &androidDevice{} }
 
+func newAndroidDeviceForSerial(serial string) *androidDevice {
+	return &androidDevice{overrideSerial: strings.TrimSpace(serial)}
+}
+
 // target 返回当前要操作的 adb 设备标识：
-// 配置里的 Address（emulator-xxxx / host:port / USB serial）；
+// 定向 overrideSerial 优先；其次配置里的 Address（emulator-xxxx / host:port / USB serial）；
 // avd 模式下只选了名字（那台还没跑起来）时，按名字反查 serial；
 // 都没有则回落 ANDROID_SERIAL（为空 = adb 默认设备）。
 func (d *androidDevice) target() string {
+	if d.overrideSerial != "" {
+		return d.overrideSerial
+	}
 	a := androidCfg()
 	if a.Address != "" {
 		return a.Address

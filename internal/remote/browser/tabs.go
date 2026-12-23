@@ -35,10 +35,22 @@ func Tabs(c *gin.Context) {
 		reply(c, err)
 		return
 	}
+	sessionFilter := c.Query("sessionId")
 	out := make([]gin.H, 0, len(pages))
 	for _, t := range pages {
 		meta := catalog.Entries[t.ID]
-		out = append(out, gin.H{"id": t.ID, "title": t.Title, "url": t.URL, "origin": meta.Origin, "createdBy": meta.CreatedBy, "pinned": meta.Pinned, "sleeping": meta.Sleeping})
+		if sessionFilter != "" && meta.LastSessionID != sessionFilter && meta.OwnerSessionID != sessionFilter {
+			continue
+		}
+		out = append(out, gin.H{
+			"id": t.ID, "title": t.Title, "url": t.URL,
+			"origin": meta.Origin, "createdBy": meta.CreatedBy,
+			"pinned": meta.Pinned, "sleeping": meta.Sleeping,
+			"ownerSessionId": meta.OwnerSessionID,
+			"lastSessionId":  meta.LastSessionID,
+			"lastAction":     meta.LastAction,
+			"lastActiveAt":   meta.LastActiveAt,
+		})
 	}
 	c.JSON(http.StatusOK, gin.H{"data": out})
 }

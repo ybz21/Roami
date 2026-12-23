@@ -7,7 +7,19 @@ import MobileSubPage from '../MobileSubPage'
 import { tabCloseTargets } from '../shell/tab-actions'
 import { splitUrl } from './mirror'
 
-export interface TabInfo { id: string; title: string; url: string; origin?: 'human' | 'agent'; createdBy?: 'human' | 'agent'; sleeping?: boolean; pinned?: boolean }
+export interface TabInfo {
+  id: string
+  title: string
+  url: string
+  origin?: 'human' | 'agent'
+  createdBy?: 'human' | 'agent'
+  sleeping?: boolean
+  pinned?: boolean
+  ownerSessionId?: string
+  lastSessionId?: string
+  lastAction?: string
+  lastActiveAt?: number
+}
 
 const label = (t: TabInfo) => t.title || splitUrl(t.url).host || 'about:blank'
 
@@ -46,6 +58,7 @@ export function TabStrip({ tabs, active, pinned, onSelect, onClose, onCloseMany,
             <Dropdown key={tb.id} trigger={['contextMenu']} menu={{ onClick: ({ domEvent }) => domEvent.stopPropagation(), items: [
               { key: 'pin', label: t(pinned.has(tb.id) ? 'tabs.unpin' : 'tabs.pin'), onClick: () => onPin(tb.id) },
               { key: 'creator', disabled: true, label: t('browser.createdBy', { creator: t(`browser.group.${tb.createdBy || tb.origin || 'agent'}`) }) },
+              ...((tb.lastSessionId || tb.ownerSessionId) ? [{ key: 'sessionOwner', disabled: true, label: t('deviceScreen.sessionOwner', { session: tb.lastSessionId || tb.ownerSessionId || '' }) }] : []),
               ...(onOrigin ? [{ key: 'origin', label: t(tb.origin === 'human' ? 'browser.moveToAgent' : 'browser.moveToHuman'), onClick: () => onOrigin(tb.id, tb.origin === 'human' ? 'agent' : 'human') }] : []),
               { type: 'divider' },
               { key: 'close', label: t('common.close'), onClick: () => onClose(tb.id) },
@@ -140,6 +153,7 @@ export function TabSheet({ open, tabs, active, pinned, onClose, onSelect, onClos
             <Dropdown trigger={['click']} menu={{ onClick: ({ domEvent }) => domEvent.stopPropagation(), items: [
               { key: 'pin', label: t(pinned.has(tb.id) ? 'tabs.unpin' : 'tabs.pin'), onClick: () => onPin(tb.id) },
               { key: 'creator', disabled: true, label: t('browser.createdBy', { creator: t(`browser.group.${tb.createdBy || tb.origin || 'agent'}`) }) },
+              ...((tb.lastSessionId || tb.ownerSessionId) ? [{ key: 'sessionOwner', disabled: true, label: t('deviceScreen.sessionOwner', { session: tb.lastSessionId || tb.ownerSessionId || '' }) }] : []),
               ...(onOrigin ? [{ key: 'origin', label: t(tb.origin === 'human' ? 'browser.moveToAgent' : 'browser.moveToHuman'), onClick: () => onOrigin(tb.id, tb.origin === 'human' ? 'agent' : 'human') }] : []),
               { type: 'divider' },
               { key: 'close', label: t('common.close'), onClick: () => onCloseTab(tb.id) },

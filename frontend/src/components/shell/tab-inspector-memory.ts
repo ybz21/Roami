@@ -24,7 +24,8 @@ export function tabKey(o: { active: string; activeFile: string }): string {
   return o.active ? `s:${o.active}` : ''
 }
 
-const isPanel = (v: unknown): v is InspectorPanelKind => v === 'files' || v === 'git' || v === 'worktree'
+const isPanel = (v: unknown): v is InspectorPanelKind =>
+  v === 'files' || v === 'git' || v === 'worktree' || v === 'browser' || v === 'phone'
 
 function readAll(): Record<string, TabInspector> {
   try {

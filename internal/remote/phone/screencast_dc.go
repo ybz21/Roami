@@ -165,6 +165,7 @@ func parseDCOptions(label string) scOptions {
 	if err != nil {
 		return opts
 	}
+	opts.serial = q.Get("serial")
 	opts.control = q.Get("control") == "1"
 	opts.auto = q.Get("auto") == "1"
 	opts.q = atoiDefault(q.Get("q"), 50)

@@ -1,0 +1,221 @@
+.tt-devscreen {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-base);
+}
+
+.tt-devscreen-bar {
+  padding: var(--sp-2) var(--sp-3);
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
+
+.tt-devscreen-id {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  font-size: var(--fs-meta);
+  color: var(--text-dim);
+}
+
+.tt-devscreen-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.tt-dev-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 var(--sp-2);
+  border-radius: var(--r-pill);
+  font-size: var(--fs-micro);
+  color: var(--text-dim);
+  background: var(--bg-container);
+  border: 1px solid var(--border-subtle);
+  white-space: nowrap;
+}
+
+.tt-dev-chip.live {
+  color: var(--ok);
+  background: var(--ok-soft);
+  border-color: var(--ok-border);
+}
+
+.tt-dev-chip.warn {
+  color: var(--warn);
+  background: var(--warn-soft);
+  border-color: var(--warn-border);
+}
+
+.tt-dev-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-dimmer);
+  flex-shrink: 0;
+}
+
+.tt-dev-dot.live {
+  background: var(--ok);
+  box-shadow: 0 0 0 3px var(--ok-soft);
+}
+
+.tt-dev-dot.warn {
+  background: var(--warn);
+}
+
+.tt-devscreen-tabs {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: var(--sp-1) var(--sp-3) 0;
+  border-bottom: 1px solid var(--border-subtle);
+  overflow-x: auto;
+}
+
+.tt-devscreen-tab {
+  height: 28px;
+  max-width: 180px;
+  padding: 0 var(--sp-2);
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: var(--r-xs) var(--r-xs) 0 0;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: var(--fs-meta);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+:where(html[data-pointer="fine"]) .tt-devscreen-tab:hover {
+  color: var(--text-bright);
+  background: var(--list-hover);
+}
+
+.tt-devscreen-tab.active {
+  color: var(--text-bright);
+  background: var(--bg-container);
+  border-color: var(--border-subtle);
+}
+
+.tt-devscreen-tab-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tt-devscreen-banner {
+  padding: var(--sp-1) var(--sp-3);
+  border-bottom: 1px solid var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--text-bright);
+  font-size: var(--fs-meta);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.tt-devscreen-banner.warn {
+  border-bottom-color: var(--warn-border);
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.tt-devscreen-stage {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--sp-2);
+  background: var(--bg-base);
+  overflow: hidden;
+}
+
+.tt-devscreen-img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-term);
+  display: block;
+}
+
+.tt-devscreen-img.takeover {
+  border-color: var(--accent);
+}
+
+.tt-devscreen-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  padding: var(--sp-5);
+  text-align: center;
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+}
+
+.tt-devscreen-footer {
+  border-top: 1px solid var(--border-subtle);
+  padding: var(--sp-2) var(--sp-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  flex-shrink: 0;
+}
+
+.tt-devscreen-log {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  font-size: var(--fs-meta);
+  color: var(--text-dim);
+}
+
+.tt-devscreen-log-cmd {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-bright);
+}
+
+.tt-devscreen-log-time {
+  font-size: var(--fs-micro);
+  color: var(--text-dim);
+  flex-shrink: 0;
+}
+
+.tt-ins-tab-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+
+.tt-ins-tab-dot.warn {
+  background: var(--warn);
+}

@@ -74,6 +74,10 @@ type Entry struct {
 	CreatedAt      int64             `json:"createdAt"`
 	LastUsedAt     int64             `json:"lastUsedAt"`
 	Busy           map[string]string `json:"busy,omitempty"`
+	OwnerSessionID string            `json:"ownerSessionId,omitempty"`
+	LastSessionID  string            `json:"lastSessionId,omitempty"`
+	LastAction     string            `json:"lastAction,omitempty"`
+	LastActiveAt   int64             `json:"lastActiveAt,omitempty"`
 }
 type Event struct {
 	CreatedBy      string   `json:"createdBy,omitempty"`
@@ -88,6 +92,10 @@ type Event struct {
 	Token          string   `json:"token"`
 	Known          bool     `json:"known"`
 	Sleeping       bool     `json:"sleeping"`
+	SessionID      string   `json:"sessionId,omitempty"`
+	ActionSummary  string   `json:"actionSummary,omitempty"`
+	Title          string   `json:"title,omitempty"`
+	URL            string   `json:"url,omitempty"`
 }
 type Result struct {
 	Entries  map[string]Entry `json:"entries"`
@@ -184,6 +192,14 @@ func Apply(root string, e Event) (Result, error) {
 			if e.Action == "create" {
 				v.CreatedBy = v.Origin
 				v.ExplicitOrigin = true
+				if e.SessionID != "" {
+					v.OwnerSessionID = e.SessionID
+					v.LastSessionID = e.SessionID
+					v.LastActiveAt = max(now, v.LastActiveAt)
+				}
+				if e.ActionSummary != "" {
+					v.LastAction = e.ActionSummary
+				}
 			}
 			if e.Action == "restore" {
 				if e.CreatedBy != "agent" && e.CreatedBy != "human" {
@@ -230,6 +246,16 @@ func Apply(root string, e Event) (Result, error) {
 				v.Busy[e.Token] = "maintenance"
 			} else {
 				v.LastUsedAt = max(now, v.LastUsedAt+1)
+				if e.SessionID != "" {
+					if v.OwnerSessionID == "" {
+						v.OwnerSessionID = e.SessionID
+					}
+					v.LastSessionID = e.SessionID
+					v.LastActiveAt = max(now, v.LastActiveAt)
+				}
+				if e.ActionSummary != "" {
+					v.LastAction = e.ActionSummary
+				}
 			}
 		case "abort":
 			delete(v.Busy, e.Token)
@@ -247,6 +273,16 @@ func Apply(root string, e Event) (Result, error) {
 				} else {
 					v.Sleeping = false
 					v.LastUsedAt = max(now, v.LastUsedAt+1)
+					if e.SessionID != "" {
+						if v.OwnerSessionID == "" {
+							v.OwnerSessionID = e.SessionID
+						}
+						v.LastSessionID = e.SessionID
+						v.LastActiveAt = max(now, v.LastActiveAt)
+					}
+					if e.ActionSummary != "" {
+						v.LastAction = e.ActionSummary
+					}
 				}
 			}
 		default:
