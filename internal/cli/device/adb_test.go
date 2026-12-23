@@ -45,3 +45,31 @@ func TestClassifyADBActionRedactsTextAndSkipsProbes(t *testing.T) {
 		t.Fatalf("expected screencap, got %q %v", act, ok)
 	}
 }
+
+func TestGlobalFlagScanningAndExplicitTargetSelectors(t *testing.T) {
+	devs := []adbDevice{
+		{Serial: "emulator-5554", Model: "Pixel 8 Pro", Alias: "emu1", State: "device"},
+		{Serial: "R5CW21K89AB", Model: "Galaxy S24", Alias: "galaxys24", State: "device"},
+	}
+
+	// -H host -P 5037 -s emu1 must still locate and translate -s emu1.
+	got, serial, alias, _ := resolveADBArgsWithDevices(
+		[]string{"-H", "127.0.0.1", "-P", "5037", "-s", "emu1", "shell", "input", "tap", "10", "20"},
+		"session-a", "", func() []adbDevice { return devs },
+	)
+	if serial != "emulator-5554" || alias != "emu1" || got[5] != "emulator-5554" {
+		t.Fatalf("expected translated -s emulator-5554, got args=%v serial=%q alias=%q", got, serial, alias)
+	}
+
+	// Explicit -d / -e / -t must NOT inject a conflicting -s.
+	for _, flagArgs := range [][]string{
+		{"-d", "shell", "input", "tap", "10", "20"},
+		{"-e", "shell", "input", "tap", "10", "20"},
+		{"-t", "1", "shell", "input", "tap", "10", "20"},
+	} {
+		forwarded, _, _, _ := resolveADBArgsWithDevices(flagArgs, "session-a", t.TempDir(), func() []adbDevice { return devs })
+		if forwarded[0] == "-s" {
+			t.Fatalf("must not inject -s when explicit selector is present: %v -> %v", flagArgs, forwarded)
+		}
+	}
+}

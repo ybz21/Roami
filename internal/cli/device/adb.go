@@ -1,6 +1,8 @@
 package device
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -31,6 +33,7 @@ func Run(args []string) int {
 	// Resolve short alias / numeric index after -s and infer target serial without adding any new CLI flags.
 	forwarded, targetSerial, targetAlias, targetModel := resolveADBArgs(args, sessionID, dataDir)
 	action, track := classifyADBAction(forwarded)
+	opID := newOperationID()
 
 	if track && dataDir != "" && targetSerial != "" {
 		_, _ = deviceactivity.Apply(dataDir, deviceactivity.Event{
@@ -40,6 +43,7 @@ func Run(args []string) int {
 			ResourceName: targetModel,
 			Alias:        targetAlias,
 			Action:       action,
+			OperationID:  opID,
 			InFlight:     true,
 			EventType:    "operation_start",
 		})
@@ -57,6 +61,7 @@ func Run(args []string) int {
 			ResourceName: targetModel,
 			Alias:        targetAlias,
 			Action:       action,
+			OperationID:  opID,
 			InFlight:     false,
 			EventType:    "operation_finish",
 		})
@@ -88,18 +93,34 @@ func resolveDataDir() string {
 	return paths.Data
 }
 
+func newOperationID() string {
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err == nil {
+		return "adb-" + hex.EncodeToString(b[:])
+	}
+	return fmt.Sprintf("adb-%d", os.Getpid())
+}
+
 // resolveADBArgs resolves short aliases / 1-based indexes / unique prefixes passed to -s
 // into real adb serials, and infers target metadata when -s is omitted.
 func resolveADBArgs(args []string, sessionID, dataDir string) ([]string, string, string, string) {
-	out := append([]string(nil), args...)
-	sIdx := findSerialFlagIndex(out)
+	return resolveADBArgsWithDevices(args, sessionID, dataDir, listADBDevices)
+}
 
-	// Fast path for non-action metadata commands without -s.
+func resolveADBArgsWithDevices(args []string, sessionID, dataDir string, getDevices func() []adbDevice) ([]string, string, string, string) {
+	out := append([]string(nil), args...)
+	sIdx, hasExplicitTarget := scanADBGlobalFlags(out)
+
+	// Fast path when -s is absent.
 	if sIdx < 0 {
+		if hasExplicitTarget {
+			// Respect explicit -d / -e / -t without injecting a conflicting -s.
+			return out, "", "", ""
+		}
 		if _, track := classifyADBAction(out); !track {
 			return out, "", "", ""
 		}
-		devs := listADBDevices()
+		devs := getDevices()
 		if envSerial := strings.TrimSpace(os.Getenv("ANDROID_SERIAL")); envSerial != "" {
 			if d, ok := matchDevice(devs, envSerial); ok {
 				return out, d.Serial, d.Alias, d.Model
@@ -119,7 +140,7 @@ func resolveADBArgs(args []string, sessionID, dataDir string) ([]string, string,
 	}
 
 	rawTarget := out[sIdx+1]
-	devs := listADBDevices()
+	devs := getDevices()
 	if d, ok := matchDevice(devs, rawTarget); ok {
 		out[sIdx+1] = d.Serial
 		return out, d.Serial, d.Alias, d.Model
@@ -127,17 +148,41 @@ func resolveADBArgs(args []string, sessionID, dataDir string) ([]string, string,
 	return out, rawTarget, shortAliasFor(rawTarget, ""), ""
 }
 
-func findSerialFlagIndex(args []string) int {
-	for i := 0; i < len(args)-1; i++ {
-		if args[i] == "-s" {
-			return i
+// scanADBGlobalFlags scans leading adb global flags before the subcommand, properly
+// skipping value-taking flags (-s, -t, -H, -P, -L) and detecting explicit device selectors (-s/-d/-e/-t).
+func scanADBGlobalFlags(args []string) (serialIdx int, hasExplicitTarget bool) {
+	serialIdx = -1
+	for i := 0; i < len(args); {
+		a := args[i]
+		if a == "-s" {
+			hasExplicitTarget = true
+			if i+1 < len(args) {
+				serialIdx = i
+			}
+			i += 2
+			continue
 		}
-		// Stop scanning global adb flags once a subcommand starts.
-		if !strings.HasPrefix(args[i], "-") {
-			return -1
+		if a == "-t" {
+			hasExplicitTarget = true
+			i += 2
+			continue
 		}
+		if a == "-H" || a == "-P" || a == "-L" {
+			i += 2
+			continue
+		}
+		if a == "-d" || a == "-e" {
+			hasExplicitTarget = true
+			i++
+			continue
+		}
+		if strings.HasPrefix(a, "-") {
+			i++
+			continue
+		}
+		break
 	}
-	return -1
+	return serialIdx, hasExplicitTarget
 }
 
 func listADBDevices() []adbDevice {

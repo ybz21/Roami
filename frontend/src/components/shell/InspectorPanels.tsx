@@ -7,7 +7,7 @@
 import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Select, Spin, Tooltip } from 'antd'
 import { api } from '../../api'
-import { useSessionDeviceActivity } from '../../device-activity'
+import { isConflictActive, useSessionDeviceActivity } from '../../device-activity'
 import { useI18n } from '../../i18n'
 import { DeviceIcon, FolderIcon, GitIcon, GlobeIcon, WorktreeIcon } from '../../icons'
 import { BranchIcon } from '../git/parts'
@@ -69,7 +69,7 @@ export function InspectorPanels({ open, panel, onPanel, dir, scope, sessionId, o
     return () => { requestId.current++ }
   }, [open, loadWorktrees])
   const devActivity = useSessionDeviceActivity(sessionId)
-  const phoneConflict = devActivity.phoneRecords.some((r) => !!r.conflictWith)
+  const phoneConflict = devActivity.phoneRecords.some((r) => isConflictActive(r.conflictWith, devActivity.now))
   const acts: { key: InspectorPanelKind; label: string; icon: ReactNode; dot?: 'live' | 'warn' }[] = [
     { key: 'files', label: t('nav.files'), icon: <FolderIcon size={17} /> },
     { key: 'git', label: t('git.title'), icon: <GitIcon size={17} /> },
@@ -126,6 +126,7 @@ export function InspectorPanels({ open, panel, onPanel, dir, scope, sessionId, o
         <div className="tt-ins-body" style={{ display: panel === 'browser' ? 'flex' : 'none' }}>
           <EmbeddedBrowserScreen
             active={open && panel === 'browser'}
+            sessionId={sessionId}
             records={devActivity.browserRecords}
             activeTabId={devActivity.summary?.activeBrowserTab}
             now={devActivity.now}
@@ -134,6 +135,7 @@ export function InspectorPanels({ open, panel, onPanel, dir, scope, sessionId, o
         <div className="tt-ins-body" style={{ display: panel === 'phone' ? 'flex' : 'none' }}>
           <EmbeddedPhoneScreen
             active={open && panel === 'phone'}
+            sessionId={sessionId}
             records={devActivity.phoneRecords}
             activeSerial={devActivity.summary?.activePhoneSerial}
             now={devActivity.now}

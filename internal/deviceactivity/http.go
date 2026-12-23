@@ -1,6 +1,7 @@
 package deviceactivity
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -15,11 +16,12 @@ import (
 type Hub struct {
 	root string
 
-	mu      sync.Mutex
-	clients map[chan []byte]struct{}
-	stop    chan struct{}
-	lastMod time.Time
-	lastTS  int64
+	mu          sync.Mutex
+	clients     map[chan []byte]struct{}
+	stop        chan struct{}
+	lastMod     time.Time
+	lastPayload []byte
+	hasExpiring bool
 }
 
 func NewHub(root string) *Hub {
@@ -94,6 +96,15 @@ func (h *Hub) unsubscribe(ch chan []byte) {
 	close(ch)
 }
 
+func snapshotHasExpiring(snap Snapshot) bool {
+	for _, r := range snap.Records {
+		if r.InFlight || r.ConflictWith != nil {
+			return true
+		}
+	}
+	return false
+}
+
 func (h *Hub) watchLoop(stop <-chan struct{}) {
 	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
@@ -105,33 +116,39 @@ func (h *Hub) watchLoop(stop <-chan struct{}) {
 			return
 		case <-ticker.C:
 			st, err := os.Stat(path)
+			fileChanged := false
+			if err == nil {
+				mod := st.ModTime()
+				h.mu.Lock()
+				if !mod.Equal(h.lastMod) {
+					h.lastMod = mod
+					fileChanged = true
+				}
+				expiring := h.hasExpiring
+				h.mu.Unlock()
+				if !fileChanged && !expiring {
+					continue
+				}
+			} else {
+				continue
+			}
+
+			snap := ReadSnapshot(h.root)
+			b, err := json.Marshal(snap)
 			if err != nil {
 				continue
 			}
-			mod := st.ModTime()
 			h.mu.Lock()
-			changed := !mod.Equal(h.lastMod)
-			if changed {
-				h.lastMod = mod
-			}
-			h.mu.Unlock()
-			if !changed {
-				continue
-			}
-			snap := ReadSnapshot(h.root)
-			h.mu.Lock()
-			if snap.UpdatedAt == h.lastTS && h.lastTS != 0 {
+			h.hasExpiring = snapshotHasExpiring(snap)
+			if bytes.Equal(b, h.lastPayload) {
 				h.mu.Unlock()
 				continue
 			}
-			h.lastTS = snap.UpdatedAt
-			b, err := json.Marshal(snap)
-			if err == nil {
-				for ch := range h.clients {
-					select {
-					case ch <- b:
-					default:
-					}
+			h.lastPayload = b
+			for ch := range h.clients {
+				select {
+				case ch <- b:
+				default:
 				}
 			}
 			h.mu.Unlock()

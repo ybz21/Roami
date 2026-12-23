@@ -77,6 +77,7 @@ func Run(args []string) error {
 				ResourceName: e.Title,
 				URL:          e.URL,
 				Action:       e.ActionSummary,
+				OperationID:  e.Token,
 				InFlight:     inFlight,
 				EventType:    evType,
 			})

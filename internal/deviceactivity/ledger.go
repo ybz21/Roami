@@ -34,15 +34,22 @@ type Event struct {
 	Alias        string     `json:"alias,omitempty"`
 	URL          string     `json:"url,omitempty"`
 	Action       string     `json:"action,omitempty"`
+	OperationID  string     `json:"operationId,omitempty"`
 	ActiveAt     int64      `json:"activeAt,omitempty"`
 	InFlight     bool       `json:"inFlight"`
 	EventType    string     `json:"eventType,omitempty"` // operation_start | operation_finish | touch
 }
 
 type HistoryItem struct {
+	OperationID string `json:"operationId,omitempty"`
+	SessionID   string `json:"sessionId"`
+	Action      string `json:"action"`
+	At          int64  `json:"at"`
+}
+
+type InFlightOp struct {
 	SessionID string `json:"sessionId"`
-	Action    string `json:"action"`
-	At        int64  `json:"at"`
+	StartedAt int64  `json:"startedAt"`
 }
 
 type ConflictInfo struct {
@@ -51,18 +58,19 @@ type ConflictInfo struct {
 }
 
 type Record struct {
-	DeviceKind     DeviceKind    `json:"deviceKind"`
-	ResourceID     string        `json:"resourceId"`
-	ResourceName   string        `json:"resourceName,omitempty"`
-	Alias          string        `json:"alias,omitempty"`
-	URL            string        `json:"url,omitempty"`
-	OwnerSessionID string        `json:"ownerSessionId,omitempty"`
-	LastSessionID  string        `json:"lastSessionId"`
-	LastAction     string        `json:"lastAction,omitempty"`
-	LastActiveAt   int64         `json:"lastActiveAt"`
-	InFlight       bool          `json:"inFlight"`
-	ConflictWith   *ConflictInfo `json:"conflictWith,omitempty"`
-	History        []HistoryItem `json:"history,omitempty"`
+	DeviceKind     DeviceKind            `json:"deviceKind"`
+	ResourceID     string                `json:"resourceId"`
+	ResourceName   string                `json:"resourceName,omitempty"`
+	Alias          string                `json:"alias,omitempty"`
+	URL            string                `json:"url,omitempty"`
+	OwnerSessionID string                `json:"ownerSessionId,omitempty"`
+	LastSessionID  string                `json:"lastSessionId"`
+	LastAction     string                `json:"lastAction,omitempty"`
+	LastActiveAt   int64                 `json:"lastActiveAt"`
+	InFlight       bool                  `json:"inFlight"`
+	InFlightOps    map[string]InFlightOp `json:"inFlightOps,omitempty"`
+	ConflictWith   *ConflictInfo         `json:"conflictWith,omitempty"`
+	History        []HistoryItem         `json:"history,omitempty"`
 }
 
 type SessionSummary struct {
@@ -114,6 +122,34 @@ func ledgerPath(root string) string {
 	return filepath.Join(root, "device-activity.json")
 }
 
+func pruneExpiredInFlightOps(ops map[string]InFlightOp, now int64) map[string]InFlightOp {
+	if len(ops) == 0 {
+		return nil
+	}
+	out := make(map[string]InFlightOp, len(ops))
+	for k, op := range ops {
+		if now-op.StartedAt <= inFlightStaleMs {
+			out[k] = op
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func latestInFlightSession(ops map[string]InFlightOp) (string, int64) {
+	var bestSID string
+	var bestAt int64
+	for _, op := range ops {
+		if op.StartedAt >= bestAt {
+			bestAt = op.StartedAt
+			bestSID = op.SessionID
+		}
+	}
+	return bestSID, bestAt
+}
+
 // Apply records a single activity event into the file-locked ledger.
 func Apply(root string, ev Event) (Record, error) {
 	if root == "" || (ev.DeviceKind != DeviceBrowser && ev.DeviceKind != DevicePhone) || strings.TrimSpace(ev.ResourceID) == "" {
@@ -160,27 +196,65 @@ func Apply(root string, ev Event) (Record, error) {
 		rec.OwnerSessionID = sid
 	}
 
+	rec.InFlightOps = pruneExpiredInFlightOps(rec.InFlightOps, now)
+	opKey := strings.TrimSpace(ev.OperationID)
+	if opKey == "" {
+		opKey = sid
+	}
+
 	// Phone conflict detection: different non-external session operated same phone within 30s.
-	if ev.DeviceKind == DevicePhone && rec.LastSessionID != "" && rec.LastSessionID != sid &&
+	if ev.EventType != "operation_finish" && ev.DeviceKind == DevicePhone &&
+		rec.LastSessionID != "" && rec.LastSessionID != sid &&
 		rec.LastSessionID != "external" && sid != "external" && now-rec.LastActiveAt <= conflictWindowMs {
 		rec.ConflictWith = &ConflictInfo{SessionID: rec.LastSessionID, ActiveAt: rec.LastActiveAt}
 	} else if rec.ConflictWith != nil && now-rec.ConflictWith.ActiveAt > conflictWindowMs {
 		rec.ConflictWith = nil
 	}
 
-	rec.LastSessionID = sid
 	action := SanitizeAction(ev.Action)
-	if action != "" {
-		rec.LastAction = action
+	if ev.EventType == "operation_finish" || (!ev.InFlight && ev.EventType != "operation_start") {
+		if rec.InFlightOps != nil {
+			delete(rec.InFlightOps, opKey)
+			if len(rec.InFlightOps) == 0 {
+				rec.InFlightOps = nil
+			}
+		}
+		// Keep attribution on another still-running session rather than clobbering it on finish.
+		if activeSID, _ := latestInFlightSession(rec.InFlightOps); activeSID != "" && activeSID != sid {
+			rec.LastSessionID = activeSID
+			rec.InFlight = true
+		} else {
+			rec.LastSessionID = sid
+			if action != "" {
+				rec.LastAction = action
+			}
+			rec.InFlight = len(rec.InFlightOps) > 0
+		}
+		rec.LastActiveAt = max(now, rec.LastActiveAt)
+	} else {
+		if ev.InFlight {
+			if rec.InFlightOps == nil {
+				rec.InFlightOps = map[string]InFlightOp{}
+			}
+			rec.InFlightOps[opKey] = InFlightOp{SessionID: sid, StartedAt: now}
+		}
+		rec.LastSessionID = sid
+		if action != "" {
+			rec.LastAction = action
+		}
+		rec.LastActiveAt = max(now, rec.LastActiveAt)
+		rec.InFlight = ev.InFlight || len(rec.InFlightOps) > 0
 	}
-	rec.LastActiveAt = max(now, rec.LastActiveAt)
-	rec.InFlight = ev.InFlight
 
-	if action != "" && (ev.EventType == "operation_start" || ev.EventType == "" || len(rec.History) == 0 || rec.History[0].Action != action || now-rec.History[0].At > 2000) {
-		item := HistoryItem{SessionID: sid, Action: action, At: now}
-		rec.History = append([]HistoryItem{item}, rec.History...)
-		if len(rec.History) > maxHistoryPerResource {
-			rec.History = rec.History[:maxHistoryPerResource]
+	// Append history once per operation (avoid duplicating long >2s operations on finish).
+	if action != "" {
+		duplicateOp := ev.EventType == "operation_finish" && hasHistoryOperation(rec.History, ev.OperationID, sid, action)
+		if !duplicateOp {
+			item := HistoryItem{OperationID: ev.OperationID, SessionID: sid, Action: action, At: now}
+			rec.History = append([]HistoryItem{item}, rec.History...)
+			if len(rec.History) > maxHistoryPerResource {
+				rec.History = rec.History[:maxHistoryPerResource]
+			}
 		}
 	}
 
@@ -193,6 +267,18 @@ func Apply(root string, ev Event) (Record, error) {
 	return rec, nil
 }
 
+func hasHistoryOperation(history []HistoryItem, opID, sid, action string) bool {
+	if opID != "" {
+		for _, item := range history {
+			if item.OperationID == opID {
+				return true
+			}
+		}
+		return false
+	}
+	return len(history) > 0 && history[0].SessionID == sid && history[0].Action == action
+}
+
 // ReadSnapshot reads the current device activity snapshot without mutating disk.
 func ReadSnapshot(root string) Snapshot {
 	now := time.Now().UnixMilli()
@@ -203,7 +289,10 @@ func ReadSnapshot(root string) Snapshot {
 	bySession := map[string]SessionSummary{}
 
 	for _, rec := range ledger.Records {
-		if rec.InFlight && now-rec.LastActiveAt > inFlightStaleMs {
+		rec.InFlightOps = pruneExpiredInFlightOps(rec.InFlightOps, now)
+		if len(rec.InFlightOps) > 0 {
+			rec.InFlight = true
+		} else if rec.InFlight && now-rec.LastActiveAt > inFlightStaleMs {
 			rec.InFlight = false
 		}
 		if rec.ConflictWith != nil && now-rec.ConflictWith.ActiveAt > conflictWindowMs {

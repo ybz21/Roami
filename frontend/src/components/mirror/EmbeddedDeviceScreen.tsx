@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   formatRelativeActiveAge,
+  isConflictActive,
   isDeviceLive,
   type DeviceActivityRecord,
 } from '../../device-activity'
@@ -13,11 +14,13 @@ import './embedded-device-screen.css'
 
 export function EmbeddedBrowserScreen({
   active,
+  sessionId,
   records,
   activeTabId,
   now,
 }: {
   active: boolean
+  sessionId?: string
   records: DeviceActivityRecord[]
   activeTabId?: string
   now: number
@@ -38,6 +41,11 @@ export function EmbeddedBrowserScreen({
   const currentRec = records.find((r) => r.resourceId === currentTabId) || records[0]
   const activeRec = records.find((r) => r.resourceId === activeTabId)
   const diverged = !follow && !!activeRec && !!currentRec && activeRec.resourceId !== currentRec.resourceId
+
+  // Never carry takeover control across session or tab switches.
+  useEffect(() => {
+    setControl(false)
+  }, [sessionId, currentTabId])
 
   useEffect(() => {
     if (!active || !currentTabId || !imgRef.current) {
@@ -61,13 +69,15 @@ export function EmbeddedBrowserScreen({
     }
   }, [active, currentTabId, control])
 
-  const sendMouse = (type: string, e: React.MouseEvent<HTMLImageElement>) => {
+  const sendMouse = (sub: 'down' | 'up' | 'move', e: React.MouseEvent<HTMLImageElement>) => {
     if (!control || !tpRef.current || !imgRef.current) return
     const r = imgRef.current.getBoundingClientRect()
     if (!r.width || !r.height) return
     const x = Math.round(((e.clientX - r.left) / r.width) * sizeRef.current.w)
     const y = Math.round(((e.clientY - r.top) / r.height) * sizeRef.current.h)
-    tpRef.current.send(JSON.stringify({ type: 'mouse', event: type, x, y, button: 'left' }))
+    const button = e.button === 2 ? 'right' : e.button === 1 ? 'middle' : 'left'
+    const modifiers = (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.metaKey ? 4 : 0) | (e.shiftKey ? 8 : 0)
+    tpRef.current.send(JSON.stringify({ type: 'mouse', sub, x, y, button, buttons: e.buttons, modifiers }))
   }
 
   if (!currentRec) {
@@ -154,8 +164,9 @@ export function EmbeddedBrowserScreen({
           alt={currentRec.resourceName || t('deviceScreen.browserTitle')}
           className={`tt-devscreen-img${control ? ' takeover' : ''}`}
           draggable={false}
-          onMouseDown={(e) => sendMouse('mousePressed', e)}
-          onMouseUp={(e) => sendMouse('mouseReleased', e)}
+          onMouseDown={(e) => sendMouse('down', e)}
+          onMouseUp={(e) => sendMouse('up', e)}
+          onMouseMove={(e) => { if (control) sendMouse('move', e) }}
         />
       </div>
 
@@ -175,11 +186,13 @@ export function EmbeddedBrowserScreen({
 
 export function EmbeddedPhoneScreen({
   active,
+  sessionId,
   records,
   activeSerial,
   now,
 }: {
   active: boolean
+  sessionId?: string
   records: DeviceActivityRecord[]
   activeSerial?: string
   now: number
@@ -196,6 +209,11 @@ export function EmbeddedPhoneScreen({
     ? selectedSerial
     : (activeSerial || records[0]?.resourceId || '')
   const currentRec = records.find((r) => r.resourceId === serial) || records[0]
+
+  // Never carry takeover control across session or device switches.
+  useEffect(() => {
+    setControl(false)
+  }, [sessionId, serial])
 
   useEffect(() => {
     if (!active || !serial || !imgRef.current) {
@@ -238,14 +256,15 @@ export function EmbeddedPhoneScreen({
   }
 
   const live = isDeviceLive(currentRec.lastActiveAt, currentRec.inFlight, now)
+  const conflictActive = isConflictActive(currentRec.conflictWith, now)
   const label = currentRec.alias || currentRec.resourceName || currentRec.resourceId
 
   return (
     <div className="tt-devscreen">
       <div className="tt-devscreen-bar">
         <div className="tt-devscreen-id">
-          <span className={`tt-dev-chip${currentRec.conflictWith ? ' warn' : (live ? ' live' : '')}`} title={currentRec.resourceId}>
-            <span className={`tt-dev-dot${currentRec.conflictWith ? ' warn' : (live ? ' live' : '')}`} />
+          <span className={`tt-dev-chip${conflictActive ? ' warn' : (live ? ' live' : '')}`} title={currentRec.resourceId}>
+            <span className={`tt-dev-dot${conflictActive ? ' warn' : (live ? ' live' : '')}`} />
             <span>{label} · {formatRelativeActiveAge(currentRec.lastActiveAt, t, now)}</span>
           </span>
           {!connected && active && <span>{t('deviceScreen.connecting')}</span>}
@@ -284,7 +303,7 @@ export function EmbeddedPhoneScreen({
         </div>
       )}
 
-      {currentRec.conflictWith && (
+      {conflictActive && currentRec.conflictWith && (
         <div className="tt-devscreen-banner warn">
           <span>
             {t('deviceScreen.phoneConflict', {

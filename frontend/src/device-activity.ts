@@ -49,6 +49,8 @@ export interface DeviceActivitySnapshot {
 }
 
 export const DEVICE_LIVE_WINDOW_MS = 60_000
+export const DEVICE_INFLIGHT_STALE_MS = 90_000
+export const DEVICE_CONFLICT_WINDOW_MS = 30_000
 export const DEVICE_AUTO_COLLAPSE_IDLE_MS = 120_000
 
 const EMPTY: DeviceActivitySnapshot = { records: [], bySession: {}, updatedAt: 0 }
@@ -151,9 +153,15 @@ export function useDeviceActivity(): DeviceActivitySnapshot {
 }
 
 export function isDeviceLive(activeAt: number | undefined, inFlight = false, now = Date.now()): boolean {
-  if (inFlight) return true
   if (!activeAt || activeAt <= 0) return false
-  return now - activeAt <= DEVICE_LIVE_WINDOW_MS
+  const age = now - activeAt
+  if (inFlight && age <= DEVICE_INFLIGHT_STALE_MS) return true
+  return age <= DEVICE_LIVE_WINDOW_MS
+}
+
+export function isConflictActive(conflict: DeviceConflictInfo | undefined, now = Date.now()): boolean {
+  if (!conflict || !conflict.activeAt) return false
+  return now - conflict.activeAt <= DEVICE_CONFLICT_WINDOW_MS
 }
 
 export function formatRelativeActiveAge(

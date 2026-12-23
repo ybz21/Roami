@@ -5,65 +5,98 @@ import (
 	"time"
 )
 
-func TestApplyAndSnapshotWithConflict(t *testing.T) {
+func TestApplyAndSnapshotWithConflictAndConcurrency(t *testing.T) {
 	root := t.TempDir()
 	now := time.Now().UnixMilli()
 
-	// Session A operates browser tab and phone.
+	// Session A starts a slow browser op (>2s) and finishes it -> must appear ONCE in history.
 	if _, err := Apply(root, Event{
-		SessionID:    "2026-1223-1410-a9k2",
-		DeviceKind:   DeviceBrowser,
-		ResourceID:   "tab-91a",
-		ResourceName: "Checkout",
-		URL:          "https://staging.example.com/checkout",
-		Action:       "click #pay",
-		ActiveAt:     now - 5000,
-		InFlight:     true,
-		EventType:    "operation_start",
+		SessionID:   "2026-1223-1410-a9k2",
+		DeviceKind:  DeviceBrowser,
+		ResourceID:  "tab-91a",
+		Action:      "goto https://staging.example.com/checkout",
+		OperationID: "op-browser-1",
+		ActiveAt:    now - 10_000,
+		InFlight:    true,
+		EventType:   "operation_start",
 	}); err != nil {
-		t.Fatalf("apply browser: %v", err)
+		t.Fatalf("apply browser start: %v", err)
 	}
-	if _, err := Apply(root, Event{
-		SessionID:    "2026-1223-1410-a9k2",
-		DeviceKind:   DevicePhone,
-		ResourceID:   "emulator-5554",
-		ResourceName: "Pixel 8 Pro",
-		Alias:        "emu1",
-		Action:       "tap (540, 1680)",
-		ActiveAt:     now - 4000,
-		InFlight:     false,
-		EventType:    "operation_finish",
-	}); err != nil {
-		t.Fatalf("apply phone A: %v", err)
-	}
-
-	// Session B touches same phone within 30s -> conflict recorded.
-	recB, err := Apply(root, Event{
-		SessionID:    "2026-1223-1428-p7x1",
-		DeviceKind:   DevicePhone,
-		ResourceID:   "emulator-5554",
-		ResourceName: "Pixel 8 Pro",
-		Alias:        "emu1",
-		Action:       "input text (len=6)",
-		ActiveAt:     now - 1000,
-		InFlight:     true,
-		EventType:    "operation_start",
+	recBrowser, err := Apply(root, Event{
+		SessionID:   "2026-1223-1410-a9k2",
+		DeviceKind:  DeviceBrowser,
+		ResourceID:  "tab-91a",
+		Action:      "goto https://staging.example.com/checkout",
+		OperationID: "op-browser-1",
+		ActiveAt:    now - 4_000,
+		InFlight:    false,
+		EventType:   "operation_finish",
 	})
 	if err != nil {
-		t.Fatalf("apply phone B: %v", err)
+		t.Fatalf("apply browser finish: %v", err)
 	}
-	if recB.ConflictWith == nil || recB.ConflictWith.SessionID != "2026-1223-1410-a9k2" {
-		t.Fatalf("expected conflict with session A, got %+v", recB.ConflictWith)
+	if len(recBrowser.History) != 1 {
+		t.Fatalf("expected 1 deduplicated history item for >2s op, got %d", len(recBrowser.History))
 	}
 
-	snap := ReadSnapshot(root)
-	if len(snap.Records) != 2 {
-		t.Fatalf("expected 2 records, got %d", len(snap.Records))
+	// Concurrent phone ops: A starts, B starts, then A finishes while B is still running.
+	if _, err := Apply(root, Event{
+		SessionID:   "session-A",
+		DeviceKind:  DevicePhone,
+		ResourceID:  "emulator-5554",
+		Alias:       "emu1",
+		Action:      "tap (100, 200)",
+		OperationID: "op-a",
+		ActiveAt:    now - 5_000,
+		InFlight:    true,
+		EventType:   "operation_start",
+	}); err != nil {
+		t.Fatalf("apply phone A start: %v", err)
 	}
+	recBStart, err := Apply(root, Event{
+		SessionID:   "session-B",
+		DeviceKind:  DevicePhone,
+		ResourceID:  "emulator-5554",
+		Alias:       "emu1",
+		Action:      "input text (len=6)",
+		OperationID: "op-b",
+		ActiveAt:    now - 3_000,
+		InFlight:    true,
+		EventType:   "operation_start",
+	})
+	if err != nil {
+		t.Fatalf("apply phone B start: %v", err)
+	}
+	if recBStart.ConflictWith == nil || recBStart.ConflictWith.SessionID != "session-A" {
+		t.Fatalf("expected conflict with session-A, got %+v", recBStart.ConflictWith)
+	}
+
+	// A finishes while B is still running -> B must stay LastSessionID and InFlight must remain true.
+	recAFinish, err := Apply(root, Event{
+		SessionID:   "session-A",
+		DeviceKind:  DevicePhone,
+		ResourceID:  "emulator-5554",
+		Alias:       "emu1",
+		Action:      "tap (100, 200)",
+		OperationID: "op-a",
+		ActiveAt:    now - 1_000,
+		InFlight:    false,
+		EventType:   "operation_finish",
+	})
+	if err != nil {
+		t.Fatalf("apply phone A finish: %v", err)
+	}
+	if !recAFinish.InFlight {
+		t.Fatal("expected phone to remain InFlight while session-B op-b is still running")
+	}
+	if recAFinish.LastSessionID != "session-B" {
+		t.Fatalf("expected LastSessionID to stay session-B, got %q", recAFinish.LastSessionID)
+	}
+
 	if got := LastSessionResource(root, "2026-1223-1410-a9k2", DeviceBrowser); got != "tab-91a" {
 		t.Fatalf("expected tab-91a, got %q", got)
 	}
-	if got := LastSessionResource(root, "2026-1223-1428-p7x1", DevicePhone); got != "emulator-5554" {
+	if got := LastSessionResource(root, "session-B", DevicePhone); got != "emulator-5554" {
 		t.Fatalf("expected emulator-5554, got %q", got)
 	}
 }

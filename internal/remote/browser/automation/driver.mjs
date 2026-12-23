@@ -653,7 +653,7 @@ class Session {
     this.targetId = targetId
     return this.browser
   }
-  async run(verb, flags, pos, timeoutMs, io, callerSessionId = '') {
+  async run(verb, flags, pos, timeoutMs, io, callerSessionId) {
     const cdp = flags.cdp || process.env.TTMUX_CHROME_CDP || 'http://127.0.0.1:9222'
     const fail = message => { throw new ChromeError(message) }
     if (verb === 'record' && pos[0] !== 'start') {
@@ -699,16 +699,23 @@ class Session {
         return { i, targetId: t.targetId, title: t.title, url: t.url, ...meta, ...catalog.policies[meta.origin] }
       })); return
     }
-    const sessionId = String(callerSessionId || process.env.ROAMI_SESSION || process.env.ROAMI_CONVERSATION_ID || '').trim()
+    // Only fall back to process.env for direct (non-daemon) calls; daemon requests always pass an explicit string (possibly "").
+    const sessionId = callerSessionId !== undefined
+      ? String(callerSessionId).trim()
+      : String(process.env.ROAMI_SESSION || process.env.ROAMI_CONVERSATION_ID || '').trim()
     const actionSummary = ACTIVE_UI_VERBS.has(verb) ? buildActionSummary(verb, pos) : ''
     let created
+    const createSessionTab = async (origin, initialUrl) => {
+      const limit = catalog.policies[origin].maxTabs
+      if (limit > 0 && targets.filter(t => (catalog.entries[t.targetId]?.origin || 'agent') === origin).length >= limit) throw new ChromeError('BROWSER_TAB_BUDGET_EXCEEDED')
+      const t = await control.request('Target.createTarget', { url: 'about:blank', background: !!flags['no-focus'] })
+      await catalogEvent({ action: 'create', browserId: discovered.id, targetId: t.targetId, origin, ...(sessionId ? { sessionId, actionSummary, url: initialUrl || 'about:blank' } : {}) })
+      return t
+    }
     if (verb === 'new') {
       if (flags.origin && !['human', 'agent'].includes(flags.origin)) throw new ChromeError('INVALID_BROWSER_TAB_METADATA')
       const origin = flags.origin || 'agent'
-      const limit = catalog.policies[origin].maxTabs
-      if (limit > 0 && targets.filter(t => (catalog.entries[t.targetId]?.origin || 'agent') === origin).length >= limit) throw new ChromeError('BROWSER_TAB_BUDGET_EXCEEDED')
-      created = await control.request('Target.createTarget', { url: 'about:blank', background: !!flags['no-focus'] })
-      await catalogEvent({ action: 'create', browserId: discovered.id, targetId: created.targetId, origin: flags.origin || 'agent', ...(sessionId ? { sessionId, actionSummary, url: pos[0] || 'about:blank' } : {}) })
+      created = await createSessionTab(origin, pos[0] || 'about:blank')
       if (!pos[0]) {
         const i = (await listTargets()).findIndex(t => t.targetId === created.targetId)
         io.log({ ...(i >= 0 ? { i } : {}), targetId: created.targetId, url: 'about:blank' })
@@ -716,7 +723,17 @@ class Session {
       }
     }
     const explicitTarget = flags.target != null || flags.tab != null || flags.url != null
-    const selectedTarget = created || (!explicitTarget ? pickSessionTarget(targets, catalog, sessionId) : null) || selectTarget(targets, flags)
+    let selectedTarget = created
+    if (!selectedTarget) {
+      if (!explicitTarget && sessionId) {
+        selectedTarget = pickSessionTarget(targets, catalog, sessionId)
+        if (!selectedTarget && ACTIVE_UI_VERBS.has(verb)) {
+          const origin = flags.origin && ['human', 'agent'].includes(flags.origin) ? flags.origin : 'agent'
+          selectedTarget = await createSessionTab(origin, verb === 'goto' ? (pos[0] || 'about:blank') : 'about:blank')
+        }
+      }
+      if (!selectedTarget) selectedTarget = selectTarget(targets, flags)
+    }
     const targetId = selectedTarget.targetId
     const scopedFlags = { ...flags, target: targetId }
     delete scopedFlags.tab; delete scopedFlags.url
@@ -856,12 +873,14 @@ async function handleConnection(conn, session) {
       const receipts = new OperationReceipts(flags['receipt-root'])
       const record = await receipts.execute(flags['operation-id'], OperationReceipts.hash(operationPayload(verb, flags, pos)), async () => {
         const output = makeIO()
-        await session.run(verb, flags, pos, timeoutMs, output, req.sessionId || '')
+        const callerSid = typeof req.sessionId === 'string' ? req.sessionId : ''
+        await session.run(verb, flags, pos, timeoutMs, output, callerSid)
         return { stdout: output.lines.length ? output.lines.join('\n') + '\n' : '' }
       })
       io.log(record)
     } else {
-      await session.run(verb, flags, pos, timeoutMs, io, req.sessionId || '')
+      const callerSid = typeof req.sessionId === 'string' ? req.sessionId : ''
+      await session.run(verb, flags, pos, timeoutMs, io, callerSid)
     }
   } catch (e) {
     code = 1
@@ -1298,7 +1317,7 @@ async function daemonRequest(argv, timeoutS) {
         client.on('timeout', () => reject(new Error('daemon request timeout')))
         client.on('error', reject)
         const sessionId = (process.env.ROAMI_SESSION || process.env.ROAMI_CONVERSATION_ID || '').trim()
-        client.write(JSON.stringify({ argv, cwd: process.cwd(), ...(sessionId ? { sessionId } : {}) }) + '\n')
+        client.write(JSON.stringify({ argv, cwd: process.cwd(), sessionId }) + '\n')
       })
       return { resp: JSON.parse(respText), sentBeforeFailure: false }
     } catch {
