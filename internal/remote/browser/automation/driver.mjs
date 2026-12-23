@@ -34,11 +34,22 @@ function parsePositiveMs(raw, fallbackMs, multiplier = 1) {
 }
 
 const SELF_PATH = fileURLToPath(import.meta.url)
-const SOCK_PATH = (process.env.TTMUX_CHROME_SOCK || '/tmp/ttmux-chrome-cli.sock') + '.scoped-v6'
+const SOCK_PATH = (process.env.TTMUX_CHROME_SOCK || '/tmp/ttmux-chrome-cli.sock') + '.scoped-v7'
 const DAEMON_LOG = process.env.TTMUX_CHROME_DAEMON_LOG || '/tmp/ttmux-chrome-cli.log'
 const DAEMON_IDLE_MS = parsePositiveMs(process.env.TTMUX_CHROME_DAEMON_IDLE, 300000, 1000)
 const DAEMON_START_GRACE_MS = parsePositiveMs(process.env.TTMUX_CHROME_DAEMON_START_GRACE_MS, 10000)
 const DAEMON_OWNERSHIP_CHECK_MS = parsePositiveMs(process.env.TTMUX_CHROME_DAEMON_OWNERSHIP_CHECK_MS, 30000)
+
+const WORKTREE_SESSION_RE = /(?:^|\/)\.worktrees\/(\d{4}-\d{4}-\d{4}-[a-z0-9]{4})(?:\/|$)/
+function sessionFromWorktreeCwd(cwd) {
+  const m = String(cwd || '').match(WORKTREE_SESSION_RE)
+  return m ? m[1] : ''
+}
+function resolveCallerSessionId(cwd) {
+  // Shared-daemon agents (e.g. Antigravity CLI) may inherit a stale ROAMI_SESSION from an older
+  // session while setting the exact worktree cwd for the current session.
+  return sessionFromWorktreeCwd(cwd) || String(process.env.ROAMI_SESSION || process.env.ROAMI_CONVERSATION_ID || '').trim()
+}
 
 const ACTIVE_UI_VERBS = new Set(['new', 'goto', 'click', 'fill', 'type', 'press', 'screenshot', 'shot', 'observe', 'upload', 'record'])
 function buildActionSummary(verb, pos) {
@@ -699,10 +710,10 @@ class Session {
         return { i, targetId: t.targetId, title: t.title, url: t.url, ...meta, ...catalog.policies[meta.origin] }
       })); return
     }
-    // Only fall back to process.env for direct (non-daemon) calls; daemon requests always pass an explicit string (possibly "").
+    // Only fall back to process.env/cwd for direct (non-daemon) calls; daemon requests always pass an explicit string (possibly "").
     const sessionId = callerSessionId !== undefined
       ? String(callerSessionId).trim()
-      : String(process.env.ROAMI_SESSION || process.env.ROAMI_CONVERSATION_ID || '').trim()
+      : resolveCallerSessionId(process.cwd())
     const actionSummary = ACTIVE_UI_VERBS.has(verb) ? buildActionSummary(verb, pos) : ''
     let created
     const createSessionTab = async (origin, initialUrl) => {
@@ -1316,8 +1327,9 @@ async function daemonRequest(argv, timeoutS) {
         client.on('end', () => resolve(out))
         client.on('timeout', () => reject(new Error('daemon request timeout')))
         client.on('error', reject)
-        const sessionId = (process.env.ROAMI_SESSION || process.env.ROAMI_CONVERSATION_ID || '').trim()
-        client.write(JSON.stringify({ argv, cwd: process.cwd(), sessionId }) + '\n')
+        const cwd = process.cwd()
+        const sessionId = resolveCallerSessionId(cwd)
+        client.write(JSON.stringify({ argv, cwd, sessionId }) + '\n')
       })
       return { resp: JSON.parse(respText), sentBeforeFailure: false }
     } catch {

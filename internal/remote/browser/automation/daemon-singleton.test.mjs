@@ -184,7 +184,7 @@ test('terminateStaleDaemon escalates to SIGKILL when orphan ignores SIGTERM', as
 test('concurrent _daemon launches converge to a single live process and clean up on SIGTERM', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'chrome-daemon-race-'))
   const baseSock = join(dir, 'cli.sock')
-  const sockPath = baseSock + '.scoped-v6'
+  const sockPath = baseSock + '.scoped-v7'
   const lockPath = sockPath + '.lock'
   const children = []
   try {
@@ -369,7 +369,7 @@ test('waitForStartingDaemon bounds unreachable socket by grace deadline and succ
 test('running _daemon exits cleanly if its lock file is superseded', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'chrome-ownership-'))
   const baseSock = join(dir, 'cli.sock')
-  const sockPath = baseSock + '.scoped-v6'
+  const sockPath = baseSock + '.scoped-v7'
   const lockPath = sockPath + '.lock'
   let child
   try {

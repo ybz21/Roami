@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -78,7 +79,21 @@ func Run(args []string) int {
 	return 0
 }
 
+var worktreeSessionRe = regexp.MustCompile(`(?:^|/)\.worktrees/(\d{4}-\d{4}-\d{4}-[a-z0-9]{4})(?:/|$)`)
+
+func sessionFromWorktreeCwd(cwd string) string {
+	if m := worktreeSessionRe.FindStringSubmatch(cwd); len(m) == 2 {
+		return m[1]
+	}
+	return ""
+}
+
 func resolveSessionID() string {
+	if cwd, err := os.Getwd(); err == nil {
+		if s := sessionFromWorktreeCwd(cwd); s != "" {
+			return s
+		}
+	}
 	if s := deviceactivity.NormalizeSessionID(os.Getenv("ROAMI_SESSION")); s != "" {
 		return s
 	}
