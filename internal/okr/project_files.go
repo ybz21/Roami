@@ -917,6 +917,8 @@ func (s *Store) updateMemory(projectID, content, expectedSha256 string, appendCo
 		return nil, err
 	}
 	defer target.Close()
+	unlockMemory := s.lockMemoryTarget(projectID, target)
+	defer unlockMemory()
 	current, err := target.readCurrent(root)
 	if err != nil {
 		return nil, err

@@ -12,6 +12,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/ybz21/Roami/internal/teammemory"
 )
 
 const (
@@ -275,6 +277,8 @@ func (s *Service) ReadMemory(ctx context.Context, swarmID string, req ReadMemory
 	if err != nil {
 		return MemoryDocument{}, err
 	}
+	unlockPath := teammemory.LockPath(target.absPath)
+	defer unlockPath()
 	if err := verifyNoSymlinkComponents(entry.ProjectDir, target.relPath); err != nil {
 		return MemoryDocument{}, err
 	}
@@ -322,6 +326,8 @@ func (s *Service) WriteMemory(ctx context.Context, swarmID string, req WriteMemo
 	if err != nil {
 		return MemoryDocument{}, err
 	}
+	unlockPath := teammemory.LockPath(target.absPath)
+	defer unlockPath()
 	return s.writeMemoryLocked(entry, target, req.Content, strings.TrimSpace(req.ExpectedSHA256))
 }
 
@@ -345,6 +351,8 @@ func (s *Service) AppendMemory(ctx context.Context, swarmID string, req AppendMe
 	if err != nil {
 		return MemoryDocument{}, err
 	}
+	unlockPath := teammemory.LockPath(target.absPath)
+	defer unlockPath()
 	if err := verifyNoSymlinkComponents(entry.ProjectDir, target.relPath); err != nil {
 		return MemoryDocument{}, err
 	}
@@ -397,6 +405,8 @@ func (s *Service) CompactMemory(ctx context.Context, swarmID string, req Compact
 	if err != nil {
 		return MemoryCompactResult{}, err
 	}
+	unlockPath := teammemory.LockPath(target.absPath)
+	defer unlockPath()
 	if err := verifyNoSymlinkComponents(entry.ProjectDir, target.relPath); err != nil {
 		return MemoryCompactResult{}, err
 	}
@@ -505,6 +515,8 @@ func (s *Service) CheckMemoryStatus(ctx context.Context, swarmID string) (Memory
 	}
 
 	checkTarget := func(target resolvedMemoryTarget) error {
+		unlockPath := teammemory.LockPath(target.absPath)
+		defer unlockPath()
 		if err := verifyNoSymlinkComponents(entry.ProjectDir, target.relPath); err != nil {
 			return err
 		}
