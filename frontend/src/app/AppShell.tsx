@@ -223,7 +223,7 @@ function AppShellContent({ routing, logout }: AppShellProps) {
               nodeMenu={nodeItems}
               onSearch={openPalette}
               searchHint={keys.search.label}
-              tree={<ProjectTree tree={tree} activeTask={activeTask} activeSession={active}
+              tree={<ProjectTree tree={tree} activeTask={space.mode === 'page' ? null : activeTask} activeSession={space.mode === 'page' ? null : active}
                 projectSwarms={directory.projectSwarms} projectOkrIds={directory.projectOkrIds} projectV2Swarms={directory.projectV2Swarms} managedSwarmSessions={directory.managedSwarmSessions}
                 activeSwarmProject={routing.projectSwarm ? routing.projectSub : undefined}
                 activeSwarmId={tab === 'swarm' ? routing.swarmSub : undefined}

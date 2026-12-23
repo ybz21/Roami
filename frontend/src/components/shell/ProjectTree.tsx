@@ -247,7 +247,7 @@ function ProjectTreeInner({ tree, activeTask, activeSession, projectSwarms, proj
                   title={team.name}
                   aria-current={activeSwarmId === team.id ? 'page' : undefined}
                   onClick={() => onOpenSwarm ? onOpenSwarm(team.id) : undefined}>
-                  <span className="ic"><SwarmMark name={team.name} compact /></span>
+                  <span className="ic"><SwarmMark name={team.name} logo="swarm" compact /></span>
                   <span className="nm">{team.name}</span>
                   {(team.workingCount ?? 0) > 0
                     ? <span className="tt-tree-tag ok">{t('project.teams.workingCount', { count: team.workingCount! })}</span>

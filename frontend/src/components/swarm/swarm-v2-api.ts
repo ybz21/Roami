@@ -39,6 +39,7 @@ export type SwarmV2Summary = {
   memberCount?: number
   onlineCount?: number
   workingCount?: number
+  sessionIds?: string[]
 }
 
 export type SwarmV2Member = {

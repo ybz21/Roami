@@ -107,22 +107,27 @@ export function useProjectDirectory(hasSider: boolean, gitDir: string, sessions:
   const [sessionIndex, setSessionIndex] = useState<{ node: string | null; ids: ReadonlySet<string> } | undefined>(() =>
     treeSrc.managedSwarmSessions ? { node, ids: new Set(treeSrc.managedSwarmSessions) } : undefined,
   )
+  const projectV2Swarms = v2SwarmIndex?.node === node ? v2SwarmIndex.teams : undefined
   const baseManagedSwarmSessions = sessionIndex?.node === node ? sessionIndex.ids : undefined
   const managedSwarmSessions = useMemo<ReadonlySet<string> | undefined>(() => {
     const v2Ids: string[] = []
     for (const s of sessions) {
       if (isSwarmV2SessionId(s.name)) v2Ids.push(s.name)
     }
+    for (const team of projectV2Swarms ?? []) {
+      for (const sid of team.sessionIds ?? []) {
+        if (sid) v2Ids.push(sid)
+      }
+    }
     if (v2Ids.length === 0) return baseManagedSwarmSessions
     const merged = new Set(baseManagedSwarmSessions ?? [])
     for (const id of v2Ids) merged.add(id)
     return merged
-  }, [baseManagedSwarmSessions, sessions])
+  }, [baseManagedSwarmSessions, sessions, projectV2Swarms])
   const teams = swarmIndex?.node === node ? swarmIndex.teams : undefined
   const projectSwarms = Array.isArray(teams) ? teams : null
   const projectSwarmsError = teams === 'failed'
   const projectOkrIds = okrIndex?.node === node ? okrIndex.ids : undefined
-  const projectV2Swarms = v2SwarmIndex?.node === node ? v2SwarmIndex.teams : undefined
   const projectSwarmsRef = useRef(projectSwarms)
   const projectOkrIdsRef = useRef(projectOkrIds)
   const projectV2SwarmsRef = useRef(projectV2Swarms)

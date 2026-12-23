@@ -170,7 +170,7 @@ export default function MobileProjectDetail({ projectId, dir, swarm, hasOkr = fa
       {swarm && <a className="tt-msess-row" href={'#/' + projectSwarmPath(swarm.projectId) + (query ? '?' + query : '')}><span className="ic"><SwarmMark name={swarm.name} logo={swarm.logo} compact /></span><span className="t"><b>{swarm.name}</b></span><ChevronRight /></a>}
       {v2Teams.map(team => (
         <a key={team.id} className="tt-msess-row" href={'#/swarm/' + encodeURIComponent(team.id) + (query ? '?' + query : '')}>
-          <span className="ic"><SwarmMark name={team.name} compact /></span>
+          <span className="ic"><SwarmMark name={team.name} logo="swarm" compact /></span>
           <span className="t"><b>{team.name}</b></span>
           <ChevronRight />
         </a>
