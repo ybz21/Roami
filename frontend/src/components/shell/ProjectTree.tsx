@@ -5,7 +5,7 @@ import { Dropdown, Tooltip } from 'antd'
 import { useI18n } from '../../i18n'
 import { type AgentKind } from '../../agent-kind'
 
-import { AgentLogo, ChevronDown, CloseIcon, HomeIcon, MoreIcon, OpenInIcon, PencilIcon, PlusIcon, TargetIcon, TerminalIcon, TrashIcon } from '../../icons'
+import { AgentLogo, ChevronDown, CloseIcon, HomeIcon, MoreIcon, OpenInIcon, PencilIcon, PlusIcon, SwarmIcon, TargetIcon, TerminalIcon, TrashIcon } from '../../icons'
 import type { ProjectSwarm } from '../projects/okr/okr-directory'
 import SwarmMark from '../swarm/SwarmMark'
 import type { SwarmV2Summary } from '../swarm/swarm-api'
@@ -249,7 +249,7 @@ function ProjectTreeInner({ tree, activeTask, activeSession, projectSwarms, proj
                     title={team.name}
                     aria-current={activeSwarmId === team.id ? 'page' : undefined}
                     onClick={() => onOpenSwarm ? onOpenSwarm(team.id) : undefined}>
-                    <span className="ic"><SwarmMark name={team.name} logo="swarm" compact /></span>
+                    <span className="ic"><SwarmIcon size={17} /></span>
                     <span className="nm">{team.name}</span>
                     {(team.workingCount ?? 0) > 0
                       ? <span className="tt-tree-tag ok">{t('project.teams.workingCount', { count: team.workingCount! })}</span>
