@@ -131,14 +131,14 @@ export const GithubIcon = ({ size = 18 }: P) => solid(
 export const WindowsIcon = ({ size = 12 }: P) => line(<><rect x="3" y="6" width="12" height="12" rx="2" /><path d="M9 6V4.5a1.5 1.5 0 0 1 1.5-1.5H19.5A1.5 1.5 0 0 1 21 4.5V13.5a1.5 1.5 0 0 1-1.5 1.5H18" /></>, size)
 /** 回复某条：原来写作 ⤷ */
 export const ReplyIcon = ({ size = 12 }: P) => line(<><path d="M7 5v5a3 3 0 0 0 3 3h8" /><path d="m14 9 4 4-4 4" /></>, size)
-export const SwarmIcon = ({ size = 13 }: P) => line(
+export const SwarmIcon = ({ size = 13 }: P) => solid(
   <>
-    <circle cx="12" cy="8.2" r="2.7" />
-    <path d="M6.8 19.5a5.2 5.2 0 0 1 10.4 0" />
-    <circle cx="5.2" cy="10.2" r="2" />
-    <path d="M2.2 19.5a3.5 3.5 0 0 1 3-3.6" />
-    <circle cx="18.8" cy="10.2" r="2" />
-    <path d="M21.8 19.5a3.5 3.5 0 0 0-3-3.6" />
+    <circle cx="12" cy="7.5" r="3.3" />
+    <path d="M6.2 20.5c0-3.2 2.6-5.7 5.8-5.7s5.8 2.5 5.8 5.7Z" />
+    <circle cx="4.8" cy="10" r="2.3" />
+    <path d="M1.2 20.5c0-2.3 1.5-4.2 3.7-4.5.3 1.3.8 2.9.8 4.5Z" />
+    <circle cx="19.2" cy="10" r="2.3" />
+    <path d="M22.8 20.5c0-2.3-1.5-4.2-3.7-4.5-.3 1.3-.8 2.9-.8 4.5Z" />
   </>,
   size,
 )
