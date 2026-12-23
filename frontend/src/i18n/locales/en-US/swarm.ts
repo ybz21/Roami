@@ -758,6 +758,7 @@ export default {
   'swarm.v2.memory.compact': 'Compact',
   'swarm.v2.memory.compactDone': 'Memory compacted',
   'swarm.v2.memory.compactFailed': 'Memory compact failed: {reason}',
+  'swarm.v2.memory.saveFailed': 'Memory was not saved: {reason}',
   'swarm.v2.memory.driftSummary': '{count} memory files exceed limits or drifted',
   'swarm.v2.memory.unavailable': 'No memory file available to preview',
   'swarm.v2.cron.idleTickTitle': 'Idle Tick guardrail',

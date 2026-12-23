@@ -32,7 +32,7 @@ export default function AgentMemory({ cid = '', projects, select, fullPage = fal
   const catalog = useMemoryCatalog(route, cid, defaultGroup === 'conversation')
   const status = useAgentData<{ memoryTimezone: string }>('/agent/status', 60_000)
   const detailPath = route.id ? '/agent/memories/' + encodeURIComponent(route.id) + '/detail' : null
-  const detail = useAgentData<Detail>(detailPath, 5000)
+  const detail = useAgentData<Detail>(detailPath, 30_000)
   const [filters, setFilters] = useState(false), [busy, setBusy] = useState(false), [mobileMenu, setMobileMenu] = useState(false), [mutationError, setMutationError] = useState(''), [revision, setRevision] = useState(0)
   const busyRef = useRef(false), alive = useRef(true), currentScope = useRef(catalog.scope), currentId = useRef(route.id)
   currentScope.current = catalog.scope; currentId.current = route.id

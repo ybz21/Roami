@@ -218,6 +218,7 @@ vi.mock('../files/fileview/FileView', () => ({
 }))
 
 vi.mock('antd', () => ({
+  message: { success: vi.fn(), error: vi.fn() },
   Button: ({
     loading,
     htmlType,
@@ -542,6 +543,11 @@ describe('SwarmV2Workspace regression & finalized UI suite', () => {
     mocks.sizeOverride = null
     mocks.reducedMotion = false
     mocks.api.mockReset()
+    mocks.api.mockImplementation(async (method: string, path: string) => {
+      if (method === 'GET' && path.includes('/memory?')) return { data: { content: '# Team memory', sha256: 'memory-sha' } }
+      if (method === 'PUT' && path.endsWith('/memory')) return { data: { content: '# Team memory', sha256: 'memory-sha' } }
+      return { data: {} }
+    })
     mocks.upload.mockReset()
     mocks.openEventStream.mockReset()
     mocks.studioCreate.mockReset()

@@ -2975,3 +2975,22 @@ html[data-pointer="coarse"] .swarm-v2-exec-opt {
   min-width: 0;
   min-height: 0;
 }
+
+.swarm-v2-managed-memory {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-height: 0;
+  padding: var(--sp-3);
+}
+
+.swarm-v2-managed-memory .ant-input-textarea {
+  flex: 1;
+  min-height: 0;
+}
+
+.swarm-v2-managed-memory textarea {
+  height: 100%;
+  resize: none;
+}

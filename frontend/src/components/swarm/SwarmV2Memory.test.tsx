@@ -120,6 +120,7 @@ describe('SwarmV2Workspace mobile memory entry', () => {
     mocks.openEventStream.mockImplementation(() => new Promise(() => {}))
     mocks.api.mockImplementation(async (_method: string, path: string) => {
       if (path === '/v2/swarms/sw-promo') return { data: snapshot }
+      if (path.startsWith('/v2/swarms/sw-promo/memory?')) return { data: { content: 'managed memory', sha256: 'memory-sha' } }
       if (path === '/v2/swarms/sw-promo/memory/status') {
         throw Object.assign(new Error('NOT_FOUND'), { status: 404 })
       }
@@ -139,14 +140,11 @@ describe('SwarmV2Workspace mobile memory entry', () => {
     expect(memoryBtn.className).toContain('ico')
 
     fireEvent.click(memoryBtn)
-    await waitFor(() => {
-      expect(screen.getByTestId('memory-file-view').textContent).toBe('/repo/promo/.roami/teams/promo/MEMORY.md')
-    })
+    expect((await screen.findByRole('textbox', { name: 'swarm.v2.memory.title' }) as HTMLTextAreaElement).value).toBe('managed memory')
 
-    // Switching to Main tab shows .roami/teams/promo/roles/main/AGENTS.md
     fireEvent.click(screen.getByRole('tab', { name: 'Main' }))
     await waitFor(() => {
-      expect(screen.getByTestId('memory-file-view').textContent).toBe('/repo/promo/.roami/teams/promo/roles/main/AGENTS.md')
+      expect(mocks.api).toHaveBeenCalledWith('GET', expect.stringContaining('scope=member'))
     })
   })
 })

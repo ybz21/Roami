@@ -1,22 +1,21 @@
 import { useEffect, useId, useMemo, useState } from 'react'
-import { message } from 'antd'
+import { Button, Input, Spin, message } from 'antd'
+import { api } from '../../api'
 import { useI18n } from '../../i18n'
 import {
   CloseIcon,
   NotebookIcon,
   OpenInIcon,
-  RefreshIcon,
   WarnIcon,
 } from '../../icons'
-import { FileView } from '../files/fileview/FileView'
 import {
-  compactSwarmV2Memory,
   type SwarmV2Member,
   type SwarmV2MemoryScope,
   type SwarmV2MemoryStatusItem,
   type SwarmV2Summary,
 } from './swarm-v2-api'
 import { toProjectRelativePath } from './swarm-v2-message-format'
+import { compactFlaggedMemoryScopes } from './compact-flagged-memory-scopes'
 import {
   joinProjectRelPath,
   normalizeAsciiSlug,
@@ -57,7 +56,12 @@ export default function SwarmV2MemoryDrawer({
   const titleId = useId()
   const [selectedKey, setSelectedKey] = useState<string>('team')
   const [compactingKey, setCompactingKey] = useState<string | null>(null)
-  const [refreshing, setRefreshing] = useState(false)
+  const [memoryDoc, setMemoryDoc] = useState<{ content: string; sha256: string } | null>(null)
+  const [draft, setDraft] = useState('')
+  const [memoryLoading, setMemoryLoading] = useState(false)
+  const [memorySaving, setMemorySaving] = useState(false)
+  const [memoryFailed, setMemoryFailed] = useState(false)
+  const [memoryRevision, setMemoryRevision] = useState(0)
 
   const targets = useMemo<MemoryTarget[]>(() => {
     const list: MemoryTarget[] = []
@@ -108,8 +112,6 @@ export default function SwarmV2MemoryDrawer({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [open, onClose])
 
-  if (!open) return null
-
   const activeTarget = targets.find(item => item.key === selectedKey) || targets[0] || null
   const flaggedItems = statusItems.filter(item => item.overLimit || item.drifted)
   const activeStatus = activeTarget
@@ -124,21 +126,31 @@ export default function SwarmV2MemoryDrawer({
     ? joinProjectRelPath(summary.projectDir, activeTarget.relPath)
     : ''
 
-  const handleRefresh = async () => {
-    if (refreshing) return
-    setRefreshing(true)
-    try {
-      await onRefreshStatus()
-    } finally {
-      setRefreshing(false)
-    }
-  }
+  useEffect(() => {
+    if (!open || !activeTarget) return
+    let alive = true
+    setMemoryLoading(true)
+    setMemoryFailed(false)
+    const query = new URLSearchParams({ scope: activeTarget.scope })
+    if (activeTarget.memberSlug) query.set('member', activeTarget.memberSlug)
+    void api('GET', `/v2/swarms/${encodeURIComponent(swarmId)}/memory?${query}`)
+      .then(({ data }) => {
+        if (!alive) return
+        const next = { content: String(data?.content || ''), sha256: String(data?.sha256 || '') }
+        setMemoryDoc(next); setDraft(next.content)
+      })
+      .catch(() => { if (alive) setMemoryFailed(true) })
+      .finally(() => { if (alive) setMemoryLoading(false) })
+    return () => { alive = false }
+  }, [open, swarmId, activeTarget?.key, activeTarget?.memberSlug, activeTarget?.scope, memoryRevision])
+
+  if (!open) return null
 
   const handleCompact = async (scope: SwarmV2MemoryScope, memberSlug?: string, key = 'all') => {
     if (compactingKey) return
     setCompactingKey(key)
     try {
-      await compactSwarmV2Memory(swarmId, scope, memberSlug)
+      await compactFlaggedMemoryScopes(swarmId, [{ scope, memberSlug }])
       message.success(t('swarm.v2.memory.compactDone'))
       await onRefreshStatus()
     } catch (cause) {
@@ -153,9 +165,7 @@ export default function SwarmV2MemoryDrawer({
     if (compactingKey || flaggedItems.length === 0) return
     setCompactingKey('all')
     try {
-      for (const item of flaggedItems) {
-        await compactSwarmV2Memory(swarmId, item.scope, item.memberSlug)
-      }
+      await compactFlaggedMemoryScopes(swarmId, flaggedItems)
       message.success(t('swarm.v2.memory.compactDone'))
       await onRefreshStatus()
     } catch (cause) {
@@ -164,6 +174,22 @@ export default function SwarmV2MemoryDrawer({
     } finally {
       setCompactingKey(null)
     }
+  }
+
+  const saveMemory = async () => {
+    if (!activeTarget || !memoryDoc?.sha256 || memorySaving || draft === memoryDoc.content) return
+    setMemorySaving(true)
+    try {
+      const body: Record<string, string> = { scope: activeTarget.scope, content: draft, expectedSha256: memoryDoc.sha256 }
+      if (activeTarget.memberSlug) body.member = activeTarget.memberSlug
+      const { data } = await api('PUT', `/v2/swarms/${encodeURIComponent(swarmId)}/memory`, body)
+      const next = { content: String(data?.content ?? draft), sha256: String(data?.sha256 || '') }
+      setMemoryDoc(next); setDraft(next.content)
+      await onRefreshStatus()
+    } catch (cause) {
+      const reason = cause instanceof Error ? cause.message : String(cause)
+      message.error(t('swarm.v2.memory.saveFailed', { reason }))
+    } finally { setMemorySaving(false) }
   }
 
   const openNormalizedFile = (target: string) => {
@@ -191,15 +217,6 @@ export default function SwarmV2MemoryDrawer({
             <span>{t('swarm.v2.memory.title')}</span>
           </div>
           <div className="swarm-v2-memory-head-acts">
-            <button
-              type="button"
-              className="tt-act ico ghost"
-              aria-label={t('swarm.v2.memory.refresh')}
-              disabled={refreshing}
-              onClick={() => void handleRefresh()}
-            >
-              <RefreshIcon size={13} />
-            </button>
             <button
               type="button"
               className="tt-act ico ghost"
@@ -290,16 +307,12 @@ export default function SwarmV2MemoryDrawer({
 
         <div className="swarm-v2-memory-viewer">
           {resolvedAbsPath ? (
-            <FileView
-              key={resolvedAbsPath}
-              path={resolvedAbsPath}
-              accent="var(--accent)"
-              inline
-              tabbed
-              forcePreview
-              onClose={onClose}
-              onOpenPath={openNormalizedFile}
-            />
+            <div className="swarm-v2-managed-memory">
+              {memoryLoading ? <Spin /> : memoryFailed ? <div role="alert"><p>{t('swarm.managed.memoryUnavailable')}</p><Button onClick={() => setMemoryRevision(value => value + 1)}>{t('agent.retry')}</Button></div> : <>
+                <Input.TextArea aria-label={t('swarm.v2.memory.title')} value={draft} onChange={event => setDraft(event.target.value)} rows={14} disabled={memorySaving} />
+                <div className="swarm-v2-memory-path-acts"><Button disabled={memorySaving || !memoryDoc?.sha256 || draft === memoryDoc?.content} loading={memorySaving} onClick={() => void saveMemory()}>{t('swarm.managed.memorySave')}</Button></div>
+              </>}
+            </div>
           ) : (
             <p className="swarm-v2-empty">{t('swarm.v2.memory.unavailable')}</p>
           )}
