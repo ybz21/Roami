@@ -6,7 +6,7 @@ import {
   type DeviceActivityRecord,
 } from '../../device-activity'
 import { useI18n } from '../../i18n'
-import { DeviceIcon, GlobeIcon } from '../../icons'
+import { BrowserIcon, PhoneIcon } from '../../icons'
 import { connect, type DuplexTransport } from '../../p2p/transport'
 import { nodeWs } from '../cluster/node-url'
 import { connectBrowserStream } from './browser-stream'
@@ -83,7 +83,7 @@ export function EmbeddedBrowserScreen({
   if (!currentRec) {
     return (
       <div className="tt-devscreen-empty">
-        <GlobeIcon size={24} />
+        <BrowserIcon size={24} />
         <span>{t('deviceScreen.emptyBrowser')}</span>
       </div>
     )
@@ -249,7 +249,7 @@ export function EmbeddedPhoneScreen({
   if (!currentRec) {
     return (
       <div className="tt-devscreen-empty">
-        <DeviceIcon size={24} />
+        <PhoneIcon size={24} />
         <span>{t('deviceScreen.emptyPhone')}</span>
       </div>
     )

@@ -1,4 +1,4 @@
-import { ChecklistIcon, InfoIcon, TargetIcon } from '../icons'
+import { BrowserIcon, ChecklistIcon, InfoIcon, PhoneIcon, TargetIcon } from '../icons'
 // 侧栏/底栏导航的图标集：路由 key → 图标，成组只服务导航，所以单独放一处。
 //
 // 画法与 icons.tsx 一致（24 网格、currentColor 描边、无 emoji）。svg() 只在本文件内用——
@@ -23,8 +23,8 @@ export const ICONS: Record<string, any> = {
   swarm: svg(<><circle cx="12" cy="5" r="2.4" /><circle cx="5" cy="17" r="2.4" /><circle cx="19" cy="17" r="2.4" /><line x1="12" y1="7.4" x2="6.5" y2="14.8" /><line x1="12" y1="7.4" x2="17.5" y2="14.8" /></>),
   files: svg(<><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /><path d="M7 12h10" /><path d="M7 16h6" /></>),
   settings: svg(<><line x1="4" y1="7" x2="20" y2="7" /><circle cx="9" cy="7" r="2.3" /><line x1="4" y1="17" x2="20" y2="17" /><circle cx="15" cy="17" r="2.3" /></>),
-  browser: svg(<><rect x="3" y="4" width="18" height="16" rx="2" /><line x1="3" y1="9" x2="21" y2="9" /><circle cx="6" cy="6.5" r="0.6" /><circle cx="8.4" cy="6.5" r="0.6" /></>),
-  phone: svg(<><rect x="6" y="2" width="12" height="20" rx="2.5" /><line x1="10" y1="18.5" x2="14" y2="18.5" /></>),
+  browser: <BrowserIcon size={18} />,
+  phone: <PhoneIcon size={18} />,
   // 「四格缺一角」是 VS Code 侧栏「扩展」的图形，装插件的人第一眼就认得；
   // 拼图块那版在 20px 下只剩一团带凸起的圆疙瘩，跟隔壁线性图标也不是一套语言。
   // VS Code 侧栏「扩展」那个记号：三格 + 右上角一枚转 45° 探出去的方块（不是四格棋盘）。

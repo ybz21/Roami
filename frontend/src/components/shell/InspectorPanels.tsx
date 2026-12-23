@@ -9,7 +9,7 @@ import { Select, Spin, Tooltip } from 'antd'
 import { api } from '../../api'
 import { isConflictActive, useSessionDeviceActivity } from '../../device-activity'
 import { useI18n } from '../../i18n'
-import { DeviceIcon, FolderIcon, GitIcon, GlobeIcon, WorktreeIcon } from '../../icons'
+import { BrowserIcon, FolderIcon, GitIcon, PhoneIcon, WorktreeIcon } from '../../icons'
 import { BranchIcon } from '../git/parts'
 import FileBrowser from '../files/FileBrowser'
 import { EmbeddedBrowserScreen, EmbeddedPhoneScreen } from '../mirror/EmbeddedDeviceScreen'
@@ -74,8 +74,8 @@ export function InspectorPanels({ open, panel, onPanel, dir, scope, sessionId, o
     { key: 'files', label: t('nav.files'), icon: <FolderIcon size={17} /> },
     { key: 'git', label: t('git.title'), icon: <GitIcon size={17} /> },
     { key: 'worktree', label: t('worktree.title'), icon: <WorktreeIcon size={17} /> },
-    { key: 'browser', label: t('deviceScreen.browserTitle'), icon: <GlobeIcon size={17} />, dot: devActivity.browserLive ? 'live' : undefined },
-    { key: 'phone', label: t('deviceScreen.phoneTitle'), icon: <DeviceIcon size={17} />, dot: phoneConflict ? 'warn' : (devActivity.phoneLive ? 'live' : undefined) },
+    { key: 'browser', label: t('deviceScreen.browserTitle'), icon: <BrowserIcon size={17} />, dot: devActivity.browserLive ? 'live' : undefined },
+    { key: 'phone', label: t('deviceScreen.phoneTitle'), icon: <PhoneIcon size={17} />, dot: phoneConflict ? 'warn' : (devActivity.phoneLive ? 'live' : undefined) },
   ]
   const fallback = <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}><Spin /></div>
 
