@@ -1,4 +1,4 @@
-import { compactSwarmV2Memory, type SwarmV2MemoryScope } from './swarm-v2-api'
+import { compactSwarmV2Memory, type SwarmV2MemoryScope } from './swarm-api'
 
 export async function compactFlaggedMemoryScopes(swarmId: string, items: { scope: SwarmV2MemoryScope; memberSlug?: string }[]) {
   for (const item of items) {

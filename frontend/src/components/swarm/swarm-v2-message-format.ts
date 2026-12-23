@@ -1,4 +1,4 @@
-import type { SwarmV2Artifact, SwarmV2Message } from './swarm-v2-api'
+import type { SwarmV2Artifact, SwarmV2Message } from './swarm-api'
 
 export type SwarmV2ReplyTarget = {
   messageId: number

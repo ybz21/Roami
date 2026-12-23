@@ -4,7 +4,7 @@ import type {
   SwarmV2Message,
   SwarmV2RuntimeState,
   SwarmV2Snapshot,
-} from './swarm-v2-api'
+} from './swarm-api'
 import type { StudioNode, StudioTraffic } from './swarm-protocol'
 import { artifactBaseName, parseSwarmV2Reply, stripInlineMarkdown } from './swarm-v2-message-format'
 

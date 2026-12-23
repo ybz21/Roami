@@ -25,7 +25,7 @@ import { readMobileOverview, writeMobileOverview, type OverviewItem } from './mo
 import { readMobileProjects, writeMobileProjects, type MobileProject } from './mobile-project-cache'
 import { projectOkrBuildPath, projectPath, projectSwarmPath, projectTeamBuildPath } from '../projects/okr/okr-workspace'
 import type { ProjectSwarm } from '../projects/okr/okr-directory'
-import type { SwarmV2Summary } from '../swarm/swarm-v2-api'
+import type { SwarmV2Summary } from '../swarm/swarm-api'
 import { getHashParams, setHashParams } from '../../route-hash'
 import { useSessionOverview } from '../../session-overview'
 import { formatSessionLabel, useSessionLabelRevision } from '../sessions/session-label'

@@ -3,7 +3,7 @@ import { isAgentKind } from '../../agent-kind'
 import { useI18n } from '../../i18n'
 import Timestamp from '../Timestamp'
 import type { SwarmV2WaitingReplyItem } from './swarm-v2-acceptance'
-import type { SwarmV2Member } from './swarm-v2-api'
+import type { SwarmV2Member } from './swarm-api'
 import { stripInlineMarkdown } from './swarm-v2-message-format'
 
 type Props = {

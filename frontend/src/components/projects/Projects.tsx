@@ -6,9 +6,9 @@ import SessionHierarchy from '../sessions/SessionHierarchy'
 import { nodeApi, useCurrentNodeId } from '../cluster/node-url'
 import '../swarm/swarm.css'
 import { loadSwarmDirectory, SWARM_PROFILE_CHANGED } from '../swarm/swarm-directory'
-import { listSwarmsV2, type SwarmV2Summary } from '../swarm/swarm-v2-api'
+import { listSwarmsV2, type SwarmV2Summary } from '../swarm/swarm-api'
 import SwarmMark from '../swarm/SwarmMark'
-import { isManagedSwarmSession, isSwarmV2SessionId } from '../swarm/swarm-session-membership'
+import { isManagedSwarmSession, isSwarmSessionId } from '../swarm/swarm-session-membership'
 import { swarmStateToken, type SwarmSnapshot } from '../swarm/swarm-protocol'
 import { pollWhileVisible } from '../../visible-poll'
 import { useSettingsDraft } from '../settings/settings-draft'
@@ -508,28 +508,28 @@ function ProjectList({ data: source, loaded, openTerm, refresh, projectSwarms, m
 
   const projectTeams = useMemo(() => new Map(projectSwarms?.map(team => [team.projectId, team])), [projectSwarms])
   const data = useMemo(() => {
-    const v2Managed = new Set<string>(managedSwarmSessions ?? [])
+    const managedIds = new Set<string>(managedSwarmSessions ?? [])
     for (const item of source.overview ?? []) {
-      if (isSwarmV2SessionId(item.name)) v2Managed.add(item.name)
+      if (isSwarmSessionId(item.name)) managedIds.add(item.name)
     }
     for (const project of source.projects) {
       for (const item of project.top ?? []) {
-        if (isSwarmV2SessionId(item.name)) v2Managed.add(item.name)
+        if (isSwarmSessionId(item.name)) managedIds.add(item.name)
       }
       for (const item of project.needs ?? []) {
-        if (isSwarmV2SessionId(item.name)) v2Managed.add(item.name)
+        if (isSwarmSessionId(item.name)) managedIds.add(item.name)
       }
     }
-    if (!v2Managed.size) return source
-    const managedProjects = new Set(source.overview?.filter(item => v2Managed.has(item.name)).map(item => item.projectKey))
+    if (!managedIds.size) return source
+    const managedProjects = new Set(source.overview?.filter(item => managedIds.has(item.name)).map(item => item.projectKey))
     return {
       ...source,
       projects: source.projects.map(project => managedProjects.has(project.key)
-        || project.top?.some(item => v2Managed.has(item.name))
-        || project.needs?.some(item => v2Managed.has(item.name))
-        ? independentProjectSessions(project, v2Managed, source.overview)
+        || project.top?.some(item => managedIds.has(item.name))
+        || project.needs?.some(item => managedIds.has(item.name))
+        ? independentProjectSessions(project, managedIds, source.overview)
         : project),
-      overview: source.overview?.filter(item => !v2Managed.has(item.name)) ?? null,
+      overview: source.overview?.filter(item => !managedIds.has(item.name)) ?? null,
     }
   }, [source, managedSwarmSessions])
   const acts = useRecentActivity(data.projects)

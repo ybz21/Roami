@@ -10,7 +10,7 @@ import { useLayout } from '../../layout'
 import { usePageActive } from '../../page-activity'
 import { usePersistedViewState } from '../../view-state'
 import Timestamp from '../Timestamp'
-import type { SwarmV2Message, SwarmV2Snapshot } from './swarm-v2-api'
+import type { SwarmV2Message, SwarmV2Snapshot } from './swarm-api'
 import type { createStudio } from './studio/studio-scene'
 import {
   buildSwarmV2StageModel,

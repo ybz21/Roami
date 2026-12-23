@@ -15,7 +15,7 @@ import type {
   SwarmV2Member,
   SwarmV2Message,
   SwarmV2SessionAction,
-} from './swarm-v2-api'
+} from './swarm-api'
 import { formatMemberRuntimeLabel, formatPendingSwitchTarget } from './swarm-v2-models'
 
 type Props = {

@@ -12,7 +12,7 @@ import { clearOkrMessageReference, readOkrMessageReference } from './okr-agent-p
 import { getHashParams } from '../../../route-hash'
 import { useViewScope, useViewState } from '../../../view-state'
 import { loadSwarmDirectory, SWARM_PROFILE_CHANGED } from '../../swarm/swarm-directory'
-import { listSwarmsV2, probeSwarmV2 } from '../../swarm/swarm-v2-api'
+import { listSwarmsV2, probeSwarmV2 } from '../../swarm/swarm-api'
 import OkrConfiguration, { type SwarmOption } from './OkrConfiguration'
 import { configurationOf, emptyConfiguration, projectPath, workspaceUpdated, type Configuration, type Workspace } from './okr-workspace'
 import OkrDashboard from './OkrDashboard'

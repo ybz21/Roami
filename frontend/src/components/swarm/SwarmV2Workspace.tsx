@@ -35,7 +35,7 @@ import {
   type SwarmV2Artifact,
   type SwarmV2Member,
   type SwarmV2MemoryStatusItem,
-} from './swarm-v2-api'
+} from './swarm-api'
 import { compactFlaggedMemoryScopes } from './compact-flagged-memory-scopes'
 import {
   artifactBaseName,

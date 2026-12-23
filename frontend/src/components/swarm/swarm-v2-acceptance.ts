@@ -1,4 +1,4 @@
-import type { SwarmV2Artifact, SwarmV2Member, SwarmV2Message, SwarmV2Task } from './swarm-v2-api'
+import type { SwarmV2Artifact, SwarmV2Member, SwarmV2Message, SwarmV2Task } from './swarm-api'
 import {
   artifactBaseName,
   parseSwarmV2Reply,

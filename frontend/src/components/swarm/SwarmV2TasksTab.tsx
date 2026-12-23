@@ -18,7 +18,7 @@ import type {
   SwarmV2Task,
   SwarmV2TaskStatus,
   UpdateSwarmV2TaskRequest,
-} from './swarm-v2-api'
+} from './swarm-api'
 import { artifactBaseName } from './swarm-v2-message-format'
 
 type TaskStatusFilter = 'all' | SwarmV2TaskStatus

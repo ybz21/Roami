@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { SwarmV2Snapshot } from './swarm-v2-api'
+import type { SwarmV2Snapshot } from './swarm-api'
 import { buildSwarmV2StageModel } from './swarm-v2-stage-adapter'
 import { applySwarmV2Event } from './useSwarmV2'
 

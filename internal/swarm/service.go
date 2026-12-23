@@ -73,9 +73,10 @@ type CreateSwarmRequest struct {
 // SwarmSummary combines global catalog metadata with live member counts.
 type SwarmSummary struct {
 	SwarmEntry
-	MemberCount  int `json:"memberCount"`
-	OnlineCount  int `json:"onlineCount"`
-	WorkingCount int `json:"workingCount"`
+	MemberCount  int      `json:"memberCount"`
+	OnlineCount  int      `json:"onlineCount"`
+	WorkingCount int      `json:"workingCount"`
+	SessionIDs   []string `json:"sessionIds,omitempty"`
 }
 
 // SwarmSnapshot is the unified single-source view for a Swarm instance.
@@ -443,6 +444,9 @@ func (s *Service) ListSwarms(ctx context.Context, filter SwarmFilter) ([]SwarmSu
 			}); err == nil {
 				summary.MemberCount = len(members)
 				for _, m := range members {
+					if sid := strings.TrimSpace(m.SessionID); sid != "" {
+						summary.SessionIDs = append(summary.SessionIDs, sid)
+					}
 					if s.activeSwitchStep(entry.ID, m.ID) > 0 {
 						summary.OnlineCount++
 						continue

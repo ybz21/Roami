@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import SwarmV2ArtifactPreview from './SwarmV2ArtifactPreview'
-import type { SwarmV2Artifact, SwarmV2Member } from './swarm-v2-api'
+import type { SwarmV2Artifact, SwarmV2Member } from './swarm-api'
 
 const mocks = vi.hoisted(() => ({
   api: vi.fn(),

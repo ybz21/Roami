@@ -930,6 +930,9 @@ func TestSwarmLifecycleDeleteStopsSessionsAndRetirePreservesHistory(t *testing.T
 	if err != nil || len(summaries) != 1 || summaries[0].MemberCount != 1 || summaries[0].OnlineCount != 1 {
 		t.Fatalf("unexpected swarm summaries: %+v err=%v", summaries, err)
 	}
+	if len(summaries[0].SessionIDs) != 1 || summaries[0].SessionIDs[0] != mainM.SessionID {
+		t.Fatalf("expected active member sessionIds [%q], got %+v", mainM.SessionID, summaries[0].SessionIDs)
+	}
 
 	// DeleteSwarm stops remaining active sessions and removes catalog entry.
 	if err := svc.DeleteSwarm(ctx, swarmID); err != nil {

@@ -1,4 +1,4 @@
-import type { SwarmV2Member, SwarmV2Summary } from './swarm-v2-api'
+import type { SwarmV2Member, SwarmV2Summary } from './swarm-api'
 
 const SLUG_MAX_LENGTH = 32
 

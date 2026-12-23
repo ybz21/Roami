@@ -178,23 +178,31 @@ it('shows agent icon and lifecycle status for attention and preparing sessions',
   expect(prepRow.querySelector('.tm')?.textContent).toMatch(/准备中|Preparing/)
 })
 
-it('hides Swarm v2 member sessions from the project sidebar even without an explicit managedSwarmSessions set', () => {
+it('hides Swarm member sessions from the project sidebar even without an explicit managedSwarmSessions set', () => {
   const worktree = task('/promo', 'Roami promotion', [
     { name: 'user-regular', label: 'Regular session', agent: 'claude' },
     { name: 'swarm-sw-63020cb63-mem-3893yjcu-62472725', label: 'Roami宣传执行/Main', agent: 'mcode' },
     { name: 'swarm-sw-63020cb63-7b87658e704b-613dadf4', label: 'Roami宣传执行/数据分析', agent: 'mcode' },
+    { name: 'sw-swarm-main-6a17', label: 'Swarm/Main', agent: 'mcode' },
+    { name: 'sw-swarm-backend-a539', label: 'Swarm/后端安全', agent: 'codex' },
   ])
   render(<I18nProvider><ProjectTree
     tree={{
       projects: [{ key: 'promo', name: 'Roami 宣传', dir: '/promo', needs: 0, tasks: [worktree] }],
-      loose: [{ name: 'swarm-sw-a1b2c3d4-mem-1-deadbeef', label: 'Loose Swarm Member' }],
+      loose: [
+        { name: 'swarm-sw-a1b2c3d4-mem-1-deadbeef', label: 'Loose Swarm Member' },
+        { name: 'sw-swarm-qa-22f4', label: 'Swarm/验收与治理' },
+      ],
     }}
     activeTask={null} activeSession={null} onProject={vi.fn()} onSession={vi.fn()}
   /></I18nProvider>)
   expect(screen.getByText('Regular session')).toBeTruthy()
   expect(screen.queryByText('Roami宣传执行/Main')).toBeNull()
   expect(screen.queryByText('Roami宣传执行/数据分析')).toBeNull()
+  expect(screen.queryByText('Swarm/Main')).toBeNull()
+  expect(screen.queryByText('Swarm/后端安全')).toBeNull()
   expect(screen.queryByText('Loose Swarm Member')).toBeNull()
+  expect(screen.queryByText('Swarm/验收与治理')).toBeNull()
 })
 
 it('drags a session row as a session reference for the conversation area', () => {

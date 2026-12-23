@@ -19,7 +19,7 @@ import {
   type SwarmV2SessionAction,
   type SwarmV2SwitchMode,
   type UpdateSwarmV2MemberRequest,
-} from './swarm-v2-api'
+} from './swarm-api'
 import {
   executorFullLabel,
   getSwarmV2Executors,

@@ -16,7 +16,7 @@ import type {
   SwarmV2CronDeliveryMode,
   SwarmV2Member,
   UpdateSwarmV2CronRequest,
-} from './swarm-v2-api'
+} from './swarm-api'
 import { stripInlineMarkdown } from './swarm-v2-message-format'
 import {
   DEFAULT_SCHEDULE_DRAFT,
