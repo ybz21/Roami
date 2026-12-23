@@ -564,18 +564,9 @@ func (s *Service) CheckMemoryStatus(ctx context.Context, swarmID string) (Memory
 		if m.Slug == "" {
 			continue
 		}
-		mTarget := resolvedMemoryTarget{
-			scope:      MemoryScopeMember,
-			scopeKey:   "member:" + m.Slug,
-			memberSlug: m.Slug,
-			relPath:    filepath.ToSlash(filepath.Join(".roami", "teams", entry.Slug, "roles", m.Slug, "AGENTS.md")),
-			absPath:    filepath.Join(entry.ProjectDir, ".roami", "teams", entry.Slug, "roles", m.Slug, "AGENTS.md"),
-			archiveRel: filepath.ToSlash(filepath.Join(".roami", "teams", entry.Slug, "roles", m.Slug, "archive")),
-			archiveDir: filepath.Join(entry.ProjectDir, ".roami", "teams", entry.Slug, "roles", m.Slug, "archive"),
-			maxBytes:   memberMemoryMaxBytes,
-			maxLines:   memberMemoryMaxLines,
-			softBytes:  memberMemoryMaxBytes * memorySoftRatioPercent / 100,
-			softLines:  memberMemoryMaxLines * memorySoftRatioPercent / 100,
+		mTarget, err := s.resolveMemoryTarget(entry, MemoryScopeMember, m.ID, "", false)
+		if err != nil {
+			return MemoryStatusReport{}, err
 		}
 		if err := checkTarget(mTarget); err != nil {
 			return MemoryStatusReport{}, err
@@ -819,13 +810,15 @@ func appendEntryToSection(content, sectionHeading, entry string) string {
 
 func classifyMemorySection(heading string) (protected bool, priority int) {
 	h := strings.TrimSpace(heading)
-	if strings.Contains(h, "现行口径") || strings.Contains(h, "现行规则") || strings.Contains(h, "长期保留") {
+	// Chinese headings remain compatible; common English headings receive the same policy.
+	lower := strings.ToLower(h)
+	if strings.Contains(h, "现行口径") || strings.Contains(h, "现行规则") || strings.Contains(h, "长期保留") || strings.Contains(lower, "current") || strings.Contains(lower, "rules") {
 		return true, 99
 	}
-	if strings.Contains(h, "当前交接上下文") || strings.Contains(h, "交接上下文") {
+	if strings.Contains(h, "当前交接上下文") || strings.Contains(h, "交接上下文") || strings.Contains(lower, "handoff") {
 		return false, 0 // highest archive priority (rolling handoff context)
 	}
-	if strings.Contains(h, "实操避坑") || strings.Contains(h, "实操经验沉淀") || strings.Contains(h, "有效命令") {
+	if strings.Contains(h, "实操避坑") || strings.Contains(h, "实操经验沉淀") || strings.Contains(h, "有效命令") || strings.Contains(lower, "pitfalls") || strings.Contains(lower, "lessons") {
 		return false, 1
 	}
 	return false, 2
