@@ -73,3 +73,15 @@ func TestGlobalFlagScanningAndExplicitTargetSelectors(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionFromWorktreeCwd(t *testing.T) {
+	if got := sessionFromWorktreeCwd("/home/ai/codes/ttmux/.worktrees/2026-1223-1704-xgc3"); got != "2026-1223-1704-xgc3" {
+		t.Fatalf("expected 2026-1223-1704-xgc3, got %q", got)
+	}
+	if got := sessionFromWorktreeCwd("/home/ai/codes/ttmux/.worktrees/2026-1223-1704-xgc3/frontend"); got != "2026-1223-1704-xgc3" {
+		t.Fatalf("expected 2026-1223-1704-xgc3 from subdir, got %q", got)
+	}
+	if got := sessionFromWorktreeCwd("/home/ai/codes/ttmux"); got != "" {
+		t.Fatalf("expected empty for non-worktree dir, got %q", got)
+	}
+}
