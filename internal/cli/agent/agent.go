@@ -375,16 +375,9 @@ func (build Build) pythonCommandContext(ctx context.Context, dir string, p agent
 		}
 		python = venvPythonPath(venvDir)
 	}
-	if venvDir != "" {
-		if _, reqErr := os.Stat(filepath.Join(dir, "requirements.txt")); reqErr == nil {
-			_, lookErr := exec.LookPath(python)
-			// Never wipe an explicitly configured custom venv that already has a python binary.
-			needsSetup := lookErr != nil || (os.Getenv("ROAMI_AGENT_VENV") == "" && !venvIsReady(dir, venvDir))
-			if needsSetup {
-				if setupErr := setupBundledAgentContext(ctx, dir, venvDir); setupErr != nil {
-					return nil, setupErr
-				}
-			}
+	if needsBundledAgentSetup(dir, venvDir) {
+		if setupErr := setupBundledAgentContext(ctx, dir, venvDir); setupErr != nil {
+			return nil, setupErr
 		}
 	}
 	if _, err := exec.LookPath(python); err != nil {

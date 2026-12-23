@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 )
@@ -152,4 +153,41 @@ func writeVenvReadyStamp(runtimeDir, venvDir string) error {
 		return err
 	}
 	return os.WriteFile(filepath.Join(venvDir, ".ready.json"), append(raw, '\n'), 0644)
+}
+
+func isEmbeddedRuntimeDir(runtimeDir string) bool {
+	_, err := os.Stat(filepath.Join(runtimeDir, ".ok"))
+	return err == nil
+}
+
+// needsBundledAgentSetup reports whether a runtime directory with requirements.txt
+// should (re)build venvDir from its bundled wheels.
+//
+// It preserves any pre-existing venv that already has a python binary unless:
+//   - it is an embedded single-binary runtime whose venv is not yet stamped ready, or
+//   - it already carries a .ready.json stamp whose digest no longer matches the manifest.
+//
+// This avoids wiping pre-built dev/custom venvs that sit alongside requirements.txt
+// without a .ready.json stamp.
+func needsBundledAgentSetup(runtimeDir, venvDir string) bool {
+	if venvDir == "" {
+		return false
+	}
+	if _, err := os.Stat(filepath.Join(runtimeDir, "requirements.txt")); err != nil {
+		return false
+	}
+	if _, err := exec.LookPath(venvPythonPath(venvDir)); err != nil {
+		return true
+	}
+	if os.Getenv("ROAMI_AGENT_VENV") != "" {
+		return false
+	}
+	if venvIsReady(runtimeDir, venvDir) {
+		return false
+	}
+	if isEmbeddedRuntimeDir(runtimeDir) {
+		return true
+	}
+	_, hasStamp := os.Stat(filepath.Join(venvDir, ".ready.json"))
+	return hasStamp == nil
 }
