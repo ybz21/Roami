@@ -216,7 +216,7 @@
         <h1>智能体会话浏览器与手机实时屏 · 精简技术方案</h1>
         <p><strong>核心思路：后端做减法（不造新守护进程、不改 Agent 内核、不增新视频协议），体验做加法（自动弹屏、空闲自动收起、多 Tab 自动跟随、单屏/双屏/微缩胶囊/全局反查四种丰富形态）。</strong></p>
         <div class="meta-row">
-          <span class="chip ok">智能体零负担（免传 ID/长序列号）</span>
+          <span class="chip ok">CLI 零新增参数 · 智能体零负担</span>
           <span class="chip accent">~150 行轻量活动账本 + 1 条 SSE</span>
           <span class="chip">用时自动出 · 空闲 2m 自动收</span>
           <span class="chip warn">遵守 Agent Runtime Boundary</span>
@@ -264,8 +264,8 @@
           <tbody>
             <tr>
               <td><strong>会话 ID</strong></td>
-              <td><strong>完全不传</strong></td>
-              <td>优先级：受管工具上下文 → 显式 <code>--session</code>（仅外部脚本逃生舱）→ <code>$ROAMI_SESSION</code>（自动注入）→ <code>human</code> / <code>external</code>。</td>
+              <td><strong>完全不传（CLI 零新增参数）</strong></td>
+              <td>复用宿主已有 <code>$ROAMI_SESSION</code>（原生运行时由宿主工具上下文绑定）；外部脚本如需指定直接用环境变量 <code>ROAMI_SESSION=&lt;id&gt;</code>，<strong>不给 <code>roami chrome</code> / <code>roami adb</code> 增加任何新参数或子命令</strong>。</td>
             </tr>
             <tr>
               <td><strong>浏览器 Tab ID</strong></td>
@@ -316,7 +316,7 @@
           </div>
         </div>
 
-        <p><strong><code>roami adb</code> 零侵入埋点约束</strong>：在 <code>internal/cli/device/adb.go</code> 中仅对操作类子命令（<code>input tap/swipe/text/keyevent</code>、<code>am start</code>、<code>uiautomator</code>、<code>screencap</code>、<code>install</code>）发异步 <code>start / finish</code> 心跳（本地超时 <code>&lt;50ms</code>、失败静默），<strong>绝不向 stdout/stderr 写入任何字符，原样透传退出码</strong>，保证 <code>exec-out screencap -p</code> 等二进制输出字节级无损。</p>
+        <p><strong><code>roami adb</code> 零新参数、零侵入埋点</strong>：不新增任何 Roami 专有参数，完全保持原生 <code>adb</code> 命令行形态；内部仅从 <code>$ROAMI_SESSION</code> 读取会话归属，对 <code>-s</code> 后的短别名/数字序号原地翻译为真实 serial，并对操作类子命令（<code>input tap/swipe/text/keyevent</code>、<code>am start</code>、<code>uiautomator</code>、<code>screencap</code>、<code>install</code>）发异步 <code>start / finish</code> 心跳（本地超时 <code>&lt;50ms</code>、失败静默），<strong>绝不向 stdout/stderr 写入任何字符，原样透传退出码</strong>。</p>
       </section>
 
       <!-- 4. 感知操作与自动收放状态机 -->
