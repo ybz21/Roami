@@ -38,8 +38,10 @@ self.addEventListener('fetch', (event) => {
     event.respondWith((async () => {
       try {
         const net = await fetch(req)
-        const cache = await caches.open(SHELL)
-        cache.put('/index.html', net.clone())
+        if (net && net.ok) {
+          const copy = net.clone()
+          caches.open(SHELL).then((c) => c.put('/index.html', copy)).catch(() => {})
+        }
         return net
       } catch {
         const cached = await caches.match('/index.html')
@@ -54,7 +56,10 @@ self.addEventListener('fetch', (event) => {
     event.respondWith((async () => {
       const cached = await caches.match(req)
       const network = fetch(req).then((res) => {
-        if (res && res.ok) caches.open(SHELL).then((c) => c.put(req, res.clone()))
+        if (res && res.ok) {
+          const copy = res.clone()
+          caches.open(SHELL).then((c) => c.put(req, copy)).catch(() => {})
+        }
         return res
       }).catch(() => cached)
       return cached || network
@@ -68,7 +73,7 @@ async function snapshot(req) {
   const cache = await caches.open(SNAP)
   try {
     const net = await fetch(req)
-    if (net.ok) cache.put(req, net.clone())
+    if (net.ok) cache.put(req, net.clone()).catch(() => {})
     return net
   } catch (e) {
     const cached = await cache.match(req)
