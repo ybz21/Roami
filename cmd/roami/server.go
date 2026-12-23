@@ -23,10 +23,12 @@ import (
 	plugincmd "github.com/ybz21/Roami/internal/cli/plugin"
 	"github.com/ybz21/Roami/internal/cli/session"
 	"github.com/ybz21/Roami/internal/cluster/node"
+	"github.com/ybz21/Roami/internal/embedded"
 	"github.com/ybz21/Roami/internal/remote/browser"
 	"github.com/ybz21/Roami/internal/server"
 	"github.com/ybz21/Roami/internal/server/config"
 	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
+	sessionipc "github.com/ybz21/Roami/internal/session/ipc"
 	"github.com/ybz21/Roami/internal/webui"
 )
 
@@ -169,6 +171,11 @@ func runServer() {
 			}
 		}
 		cfg.NodeClient = cl
+		if sessionipc.ResolveTerminalBinary(bin) == "" {
+			if termBin := embedded.EnsureTermBinary(instance.DataDir()); termBin != "" {
+				_ = os.Setenv("ROAMI_TERM_BIN", termBin)
+			}
+		}
 		nativeBackend, stopNative := session.ConnectNativeTerminal(bin, instance.DataDir())
 		cfg.NativeSessionBackend = nativeBackend
 		defer stopNative()

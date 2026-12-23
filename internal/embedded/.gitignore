@@ -1,0 +1,3 @@
+# Embedded single-binary payloads (populated by build script, not committed)
+assets/*
+!assets/.gitkeep

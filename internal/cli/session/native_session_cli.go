@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/ybz21/Roami/internal/cli/instance"
+	"github.com/ybz21/Roami/internal/embedded"
 	"github.com/ybz21/Roami/internal/memguard"
 	"github.com/ybz21/Roami/internal/server/config"
 	sessionbackend "github.com/ybz21/Roami/internal/session/backend"
@@ -136,6 +137,9 @@ func dispatchNativeSessionCLI(cmd string, args []string, in io.Reader, out, errO
 		}
 	}
 	termBin := sessionipc.ResolveTerminalBinary(selfBin)
+	if termBin == "" {
+		termBin = embedded.EnsureTermBinary(paths.Data)
+	}
 	mgr := sessionipc.NewManager(paths.Data, termBin, config.ResolvePath(), memguard.EnvMax, memguard.EnvHigh, memguard.EnvSwap)
 	defer mgr.Close()
 

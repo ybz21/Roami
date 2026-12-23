@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -152,6 +153,16 @@ func (build Build) StartSupervisor() (func(), error) {
 		}
 	}()
 	stop := func() { cancel(); <-done }
+	// First-time offline wheel venv creation can exceed the 30s startup wait;
+	// let the supervisor finish bootstrapping in the background so web binds immediately.
+	if os.Getenv("ROAMI_AGENT_PYTHON") == "" {
+		if _, reqErr := os.Stat(filepath.Join(dir, "requirements.txt")); reqErr == nil {
+			if venvDir, err := resolveVenvDir(dir, ""); err == nil && !venvIsReady(dir, venvDir) {
+				log.Printf("智能体运行环境正在后台离线初始化（%s），Web 服务先行启动", venvDir)
+				return stop, nil
+			}
+		}
+	}
 	select {
 	case err := <-ready:
 		if err != nil {
