@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Roami · 智能体会话浏览器与手机实时屏 · 技术方案</title>
+<title>Roami · 智能体会话浏览器与手机实时屏 · 技术方案（精简落地版）</title>
 <style>
   :root, html[data-theme="dark"] {
     --bg-base: #0d1117;
@@ -29,7 +29,6 @@
     --warn-soft: rgba(210, 153, 34, 0.14);
     --warn-border: rgba(210, 153, 34, 0.35);
     --danger: #f85149;
-    --danger-soft: rgba(248, 81, 73, 0.14);
     --fs-micro: 11px;
     --fs-meta: 12px;
     --fs-sm: 13px;
@@ -71,368 +70,119 @@
     --warn-soft: rgba(154, 103, 0, 0.1);
     --warn-border: rgba(154, 103, 0, 0.3);
     --danger: #cf222e;
-    --danger-soft: rgba(207, 34, 46, 0.1);
   }
 
   * { box-sizing: border-box; }
   html, body {
-    margin: 0;
-    padding: 0;
-    height: 100%;
-    overflow: hidden;
-    background: var(--bg-base);
-    color: var(--text-bright);
+    margin: 0; padding: 0; height: 100%; overflow: hidden;
+    background: var(--bg-base); color: var(--text-bright);
     font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-    font-size: var(--fs-body);
-    line-height: 1.65;
+    font-size: var(--fs-body); line-height: 1.65;
     -webkit-font-smoothing: antialiased;
   }
-  code, pre, .mono {
-    font-family: "JetBrains Mono", "SFMono-Regular", Consolas, Menlo, monospace;
-  }
+  code, pre, .mono { font-family: "JetBrains Mono", "SFMono-Regular", Consolas, Menlo, monospace; }
   a { color: var(--accent); text-decoration: none; }
-  :where(html[data-pointer="fine"]) a:hover { text-decoration: underline; }
 
   .topbar {
-    height: 48px;
-    padding: 0 var(--sp-4);
+    height: 48px; padding: 0 var(--sp-4);
     border-bottom: 1px solid var(--border-subtle);
-    background: var(--bg-base);
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--sp-3);
+    display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3);
   }
-  .topbar-left {
-    display: flex;
-    align-items: center;
-    gap: var(--sp-2);
-    min-width: 0;
-  }
+  .topbar-left { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
   .logo-badge {
-    width: 24px;
-    height: 24px;
-    border-radius: var(--r-xs);
-    background: var(--accent-solid);
-    color: var(--on-accent);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    font-weight: 700;
-    font-size: var(--fs-meta);
-    flex-shrink: 0;
+    width: 24px; height: 24px; border-radius: var(--r-xs);
+    background: var(--accent-solid); color: var(--on-accent);
+    display: inline-flex; align-items: center; justify-content: center;
+    font-weight: 700; font-size: var(--fs-meta); flex-shrink: 0;
   }
-  .topbar-title {
-    font-size: var(--fs-sm);
-    font-weight: 600;
-    white-space: nowrap;
-  }
-  .topbar-meta {
-    font-size: var(--fs-meta);
-    color: var(--text-dim);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .topbar-actions {
-    display: flex;
-    align-items: center;
-    gap: var(--sp-2);
-  }
+  .topbar-title { font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; }
+  .topbar-meta { font-size: var(--fs-meta); color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .topbar-actions { display: flex; align-items: center; gap: var(--sp-2); }
   .tt-act {
-    height: 30px;
-    padding: 0 var(--sp-3);
-    border-radius: var(--r-xs);
-    border: 1px solid var(--border);
-    background: transparent;
-    color: var(--text-bright);
-    font-size: var(--fs-meta);
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    cursor: pointer;
-    text-decoration: none !important;
+    height: 30px; padding: 0 var(--sp-3); border-radius: var(--r-xs);
+    border: 1px solid var(--border); background: transparent; color: var(--text-bright);
+    font-size: var(--fs-meta); display: inline-flex; align-items: center; gap: 6px;
+    cursor: pointer; text-decoration: none !important;
   }
-  :where(html[data-pointer="fine"]) .tt-act:hover {
-    background: var(--sel-bg);
-    border-color: var(--text-dimmer);
-  }
-  .tt-act.primary {
-    background: var(--accent-solid);
-    border-color: var(--accent-solid);
-    color: var(--on-accent);
-  }
+  :where(html[data-pointer="fine"]) .tt-act:hover { background: var(--sel-bg); border-color: var(--text-dimmer); }
+  .tt-act.primary { background: var(--accent-solid); border-color: var(--accent-solid); color: var(--on-accent); }
 
-  .shell {
-    height: calc(100vh - 48px);
-    display: flex;
-    min-height: 0;
-  }
-
-  /* 左侧目录 */
+  .shell { height: calc(100vh - 48px); display: flex; min-height: 0; }
   .toc-rail {
-    width: 256px;
-    flex: 0 0 256px;
+    width: 248px; flex: 0 0 248px;
     border-right: 1px solid var(--border-subtle);
-    padding: var(--sp-4) var(--sp-3);
-    overflow-y: auto;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
+    padding: var(--sp-4) var(--sp-3); overflow-y: auto;
+    display: flex; flex-direction: column; gap: 4px;
   }
-  .toc-label {
-    font-size: var(--fs-micro);
-    color: var(--text-dimmer);
-    font-weight: 600;
-    padding: 0 var(--sp-2) var(--sp-1);
-    letter-spacing: 0.03em;
-  }
+  .toc-label { font-size: var(--fs-micro); color: var(--text-dimmer); font-weight: 600; padding: 0 var(--sp-2) var(--sp-1); }
   .toc-link {
-    display: block;
-    padding: 6px var(--sp-2);
-    border-radius: var(--r-xs);
-    font-size: var(--fs-sm);
-    color: var(--text-dim);
-    border-left: 2px solid transparent;
-    text-decoration: none !important;
+    display: block; padding: 6px var(--sp-2); border-radius: var(--r-xs);
+    font-size: var(--fs-sm); color: var(--text-dim); border-left: 2px solid transparent;
   }
-  :where(html[data-pointer="fine"]) .toc-link:hover {
-    background: var(--list-hover);
-    color: var(--text-bright);
-  }
-  .toc-link.active {
-    background: var(--sel-bg);
-    color: var(--text-bright);
-    border-left-color: var(--accent);
-    font-weight: 500;
-  }
+  :where(html[data-pointer="fine"]) .toc-link:hover { background: var(--list-hover); color: var(--text-bright); }
+  .toc-link.active { background: var(--sel-bg); color: var(--text-bright); border-left-color: var(--accent); font-weight: 500; }
 
-  /* 正文区 */
-  .doc-scroll {
-    flex: 1;
-    min-width: 0;
-    overflow-y: auto;
-    padding: var(--sp-5) var(--sp-5) 80px;
-  }
-  .doc-inner {
-    max-width: 980px;
-    margin: 0 auto;
-    display: flex;
-    flex-direction: column;
-    gap: 32px;
-  }
+  .doc-scroll { flex: 1; min-width: 0; overflow-y: auto; padding: var(--sp-5) var(--sp-5) 80px; }
+  .doc-inner { max-width: 960px; margin: 0 auto; display: flex; flex-direction: column; gap: 30px; }
 
-  .hero {
-    border-bottom: 1px solid var(--border-subtle);
-    padding-bottom: var(--sp-4);
-  }
-  .hero h1 {
-    margin: 0 0 8px;
-    font-size: var(--fs-title);
-    font-weight: 600;
-    line-height: 1.3;
-  }
-  .hero p {
-    margin: 0;
-    color: var(--text-dim);
-    font-size: var(--fs-body);
-  }
-  .meta-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    margin-top: var(--sp-3);
-  }
+  .hero { border-bottom: 1px solid var(--border-subtle); padding-bottom: var(--sp-4); }
+  .hero h1 { margin: 0 0 8px; font-size: var(--fs-title); font-weight: 600; line-height: 1.3; }
+  .hero p { margin: 0; color: var(--text-dim); }
+  .meta-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: var(--sp-3); }
   .chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    height: 24px;
-    padding: 0 10px;
-    border-radius: var(--r-pill);
-    font-size: var(--fs-meta);
-    background: var(--bg-container);
-    border: 1px solid var(--border-subtle);
-    color: var(--text-dim);
+    display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px;
+    border-radius: var(--r-pill); font-size: var(--fs-meta);
+    background: var(--bg-container); border: 1px solid var(--border-subtle); color: var(--text-dim);
   }
   .chip.ok { color: var(--ok); background: var(--ok-soft); border-color: var(--ok-border); }
   .chip.accent { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-border); }
   .chip.warn { color: var(--warn); background: var(--warn-soft); border-color: var(--warn-border); }
 
-  section.block {
-    scroll-margin-top: 20px;
-    display: flex;
-    flex-direction: column;
-    gap: var(--sp-3);
-  }
-  section.block h2 {
-    margin: 0;
-    font-size: var(--fs-lg);
-    font-weight: 600;
-    padding-bottom: 8px;
-    border-bottom: 1px solid var(--border-subtle);
-  }
-  section.block h3 {
-    margin: 8px 0 0;
-    font-size: var(--fs-body);
-    font-weight: 600;
-    color: var(--text-bright);
-  }
-  section.block p {
-    margin: 0;
-    color: var(--text-bright);
-  }
-  ul.clean {
-    margin: 0;
-    padding-left: 20px;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
+  section.block { scroll-margin-top: 20px; display: flex; flex-direction: column; gap: var(--sp-3); }
+  section.block h2 { margin: 0; font-size: var(--fs-lg); font-weight: 600; padding-bottom: 8px; border-bottom: 1px solid var(--border-subtle); }
+  section.block h3 { margin: 6px 0 0; font-size: var(--fs-body); font-weight: 600; }
+  section.block p { margin: 0; }
+  ul.clean { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
 
-  .card {
-    background: var(--bg-container);
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--r-card);
-    padding: var(--sp-4);
-  }
-  .grid-2 {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--sp-3);
-  }
-  .grid-3 {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: var(--sp-3);
-  }
+  .card { background: var(--bg-container); border: 1px solid var(--border-subtle); border-radius: var(--r-card); padding: var(--sp-4); }
+  .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-3); }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-3); }
   @media (max-width: 900px) {
     .toc-rail { display: none; }
     .grid-2, .grid-3 { grid-template-columns: 1fr; }
   }
 
   .callout {
-    padding: var(--sp-3) var(--sp-4);
-    border-radius: var(--r-sm);
-    border: 1px solid var(--accent-border);
-    background: var(--accent-soft);
-    font-size: var(--fs-sm);
+    padding: var(--sp-3) var(--sp-4); border-radius: var(--r-sm);
+    border: 1px solid var(--accent-border); background: var(--accent-soft); font-size: var(--fs-sm);
   }
-  .callout.warn {
-    border-color: var(--warn-border);
-    background: var(--warn-soft);
-  }
-  .callout strong { color: var(--text-bright); }
+  .callout.ok { border-color: var(--ok-border); background: var(--ok-soft); }
+  .callout.warn { border-color: var(--warn-border); background: var(--warn-soft); }
 
-  .code-wrap {
-    position: relative;
-    border-radius: var(--r-sm);
-    border: 1px solid var(--border-subtle);
-    background: var(--bg-code);
-    overflow: hidden;
-  }
+  .code-wrap { border-radius: var(--r-sm); border: 1px solid var(--border-subtle); background: var(--bg-code); overflow: hidden; }
   .code-head {
-    height: 32px;
-    padding: 0 var(--sp-3);
-    border-bottom: 1px solid var(--border-subtle);
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    font-size: var(--fs-micro);
-    color: var(--text-dim);
-    background: var(--bg-container);
+    height: 32px; padding: 0 var(--sp-3); border-bottom: 1px solid var(--border-subtle);
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: var(--fs-micro); color: var(--text-dim); background: var(--bg-container);
   }
   .copy-btn {
-    height: 22px;
-    padding: 0 8px;
-    border-radius: var(--r-xs);
-    border: 1px solid var(--border-subtle);
-    background: transparent;
-    color: var(--text-dim);
-    font-size: var(--fs-micro);
-    cursor: pointer;
+    height: 22px; padding: 0 8px; border-radius: var(--r-xs);
+    border: 1px solid var(--border-subtle); background: transparent; color: var(--text-dim);
+    font-size: var(--fs-micro); cursor: pointer;
   }
-  :where(html[data-pointer="fine"]) .copy-btn:hover {
-    color: var(--text-bright);
-    background: var(--sel-bg);
-  }
-  pre {
-    margin: 0;
-    padding: var(--sp-3);
-    overflow-x: auto;
-    font-size: 12.5px;
-    line-height: 1.55;
-    color: var(--text-bright);
-  }
+  pre { margin: 0; padding: var(--sp-3); overflow-x: auto; font-size: 12.5px; line-height: 1.55; }
   p code, li code, td code {
-    font-size: 12.5px;
-    padding: 1px 5px;
-    border-radius: 4px;
-    background: var(--bg-container);
-    border: 1px solid var(--border-subtle);
+    font-size: 12.5px; padding: 1px 5px; border-radius: 4px;
+    background: var(--bg-container); border: 1px solid var(--border-subtle);
   }
 
-  table.spec {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: var(--fs-sm);
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--r-sm);
-    overflow: hidden;
-  }
-  table.spec th, table.spec td {
-    padding: 9px 12px;
-    text-align: left;
-    border-bottom: 1px solid var(--border-subtle);
-    vertical-align: top;
-  }
-  table.spec th {
-    background: var(--bg-container);
-    color: var(--text-dim);
-    font-size: var(--fs-meta);
-    font-weight: 600;
-  }
+  table.spec { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); border: 1px solid var(--border-subtle); border-radius: var(--r-sm); overflow: hidden; }
+  table.spec th, table.spec td { padding: 9px 12px; text-align: left; border-bottom: 1px solid var(--border-subtle); vertical-align: top; }
+  table.spec th { background: var(--bg-container); color: var(--text-dim); font-size: var(--fs-meta); font-weight: 600; }
   table.spec tr:last-child td { border-bottom: none; }
 
-  .diagram-box {
-    background: var(--bg-container);
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--r-card);
-    padding: var(--sp-4);
-    overflow-x: auto;
-  }
-  .diagram-box svg {
-    display: block;
-    width: 100%;
-    height: auto;
-    min-width: 720px;
-  }
-
-  .tab-bar {
-    display: inline-flex;
-    gap: 2px;
-    padding: 2px;
-    border-radius: var(--r-sm);
-    background: var(--bg-container);
-    border: 1px solid var(--border-subtle);
-    align-self: flex-start;
-  }
-  .tab-btn {
-    height: 28px;
-    padding: 0 12px;
-    border-radius: var(--r-xs);
-    border: none;
-    background: transparent;
-    color: var(--text-dim);
-    font-size: var(--fs-meta);
-    cursor: pointer;
-  }
-  .tab-btn.active {
-    background: var(--accent-solid);
-    color: var(--on-accent);
-    font-weight: 500;
-  }
-  .tab-pane.hidden { display: none; }
+  .diagram-box { background: var(--bg-container); border: 1px solid var(--border-subtle); border-radius: var(--r-card); padding: var(--sp-4); overflow-x: auto; }
+  .diagram-box svg { display: block; width: 100%; height: auto; min-width: 700px; }
 </style>
 </head>
 <body>
@@ -441,431 +191,234 @@
   <div class="topbar-left">
     <span class="logo-badge">R</span>
     <span class="topbar-title">会话设备实时屏 · 技术方案</span>
-    <span class="topbar-meta">docs/design/20261223-session-device-screen/tech.html</span>
+    <span class="topbar-meta">大道至简 · 智能体零负担 · 展现形式丰富</span>
   </div>
   <div class="topbar-actions">
-    <button type="button" class="tt-act" id="btnTheme">
-      <span id="themeText">浅色</span>
-    </button>
+    <button type="button" class="tt-act" id="btnTheme"><span id="themeText">浅色</span></button>
     <a class="tt-act primary" href="./prototype.html">打开交互原型</a>
   </div>
 </header>
 
 <div class="shell">
   <nav class="toc-rail" aria-label="文档目录">
-    <div class="toc-label">技术方案目录</div>
-    <a class="toc-link active" href="#sec-overview">1. 背景与核心目标</a>
-    <a class="toc-link" href="#sec-arch">2. 系统架构与数据流</a>
-    <a class="toc-link" href="#sec-identity">3. 会话 ID 透传与优先级</a>
-    <a class="toc-link" href="#sec-browser">4. 浏览器归属与实时屏</a>
-    <a class="toc-link" href="#sec-phone">5. 手机归属与多设备流</a>
-    <a class="toc-link" href="#sec-realtime">6. 活跃时间与刷新预算</a>
-    <a class="toc-link" href="#sec-frontend">7. 前端会话详情页集成</a>
-    <a class="toc-link" href="#sec-plan">8. 边界约束与分期落地</a>
+    <div class="toc-label">精简架构目录</div>
+    <a class="toc-link active" href="#sec-principle">1. 大道至简：核心原则</a>
+    <a class="toc-link" href="#sec-zero-burden">2. 智能体零负担三板斧</a>
+    <a class="toc-link" href="#sec-arch">3. 极简后端架构（复用现有）</a>
+    <a class="toc-link" href="#sec-lifecycle">4. 感知操作与自动收放状态机</a>
+    <a class="toc-link" href="#sec-rich-ui">5. 低成本实现丰富展现形式</a>
+    <a class="toc-link" href="#sec-plan">6. 分期落地与验收清单</a>
   </nav>
 
   <main class="doc-scroll" id="docScroll">
     <div class="doc-inner">
       <div class="hero">
-        <h1>智能体会话关联浏览器与手机实时屏 · 技术方案</h1>
-        <p>通过在 <code>roami chrome</code> 与 <code>roami adb</code> 链路自动/显式透传会话 ID（<code>sessionId</code>），建立统一的设备操作归属与活跃时间账本，并在会话详情页的右侧检查器中按需嵌入浏览器与手机实时镜像屏。</p>
+        <h1>智能体会话浏览器与手机实时屏 · 精简技术方案</h1>
+        <p><strong>核心思路：后端做减法（不造新守护进程、不改 Agent 内核、不增新视频协议），体验做加法（自动弹屏、空闲自动收起、多 Tab 自动跟随、单屏/双屏/微缩胶囊/全局反查四种丰富形态）。</strong></p>
         <div class="meta-row">
-          <span class="chip accent">基于 Roami 现有代码架构</span>
-          <span class="chip ok">零破坏现有 CLI / WS 协议</span>
-          <span class="chip">复用 browsertabs + screencast + InspectorColumn</span>
+          <span class="chip ok">智能体零负担（免传 ID/长序列号）</span>
+          <span class="chip accent">~150 行轻量活动账本 + 1 条 SSE</span>
+          <span class="chip">用时自动出 · 空闲 2m 自动收</span>
           <span class="chip warn">遵守 Agent Runtime Boundary</span>
         </div>
       </div>
 
-      <!-- 1. 背景与目标 -->
-      <section class="block" id="sec-overview">
-        <h2>1. 背景与核心目标</h2>
+      <!-- 1. 大道至简核心原则 -->
+      <section class="block" id="sec-principle">
+        <h2>1. 大道至简：把复杂度压到最低</h2>
         <div class="grid-2">
           <div class="card">
-            <h3>当前代码现状与痛点</h3>
+            <h3>只做 3 个极简增量（不重复造轮子）</h3>
             <ul class="clean">
-              <li><strong>浏览器只有粗粒度来源</strong>：<code>internal/browsertabs/catalog.go</code> 的 <code>Entry</code> 仅记录 <code>Origin: "agent" | "human"</code>，多个 Agent 会话并行操作同一台全局 Chrome 时，无法知道每个标签页是谁打开的、最后一次操作在几秒前。</li>
-              <li><strong>手机 CLI 是裸透传</strong>：<code>internal/cli/device/adb.go</code> 直接 <code>exec.Command("adb", args...)</code>，没有记录操作者会话、目标 <code>serial</code>、动作摘要或时间戳；同时 <code>/api/phone/stream</code> 仅镜像全局唯一 <code>phone.Current()</code>，不支持按设备序列号定向拉流。</li>
-              <li><strong>会话页缺少直观实时屏</strong>：在会话详情页看 Agent 跑 E2E / 真机回归时，用户只能切到全局「浏览器」或「手机」页面盲找标签和设备，脱离了当前对话上下文。</li>
+              <li><strong>1 个环境变量</strong>：直接复用 <code>roami-term</code> 已注入的 <code>$ROAMI_SESSION</code>（原生运行时由宿主上下文绑定）。</li>
+              <li><strong>1 张轻量活动表</strong>：新增 <code>internal/deviceactivity</code>（约 150 行 Go），统一记录「谁在操作哪个 Tab / 哪台手机、是否在执行中、最后活跃时间」并经 1 条 SSE 广播。</li>
+              <li><strong>1 个可选流参数</strong>：浏览器复用 <code>/api/browser/stream?target=</code>；手机仅给 <code>/api/phone/stream</code> 增加可选 <code>?serial=</code>，视频编码与 P2P/WS 背压一行不动。</li>
             </ul>
           </div>
           <div class="card">
-            <h3>设计目标</h3>
+            <h3>不做过度设计（明确减法）</h3>
             <ul class="clean">
-              <li><strong>双向可追溯</strong>：从「会话详情页」直接看到它正在操作的浏览器标签与手机实时屏；从「全局浏览器/手机页」一眼反查当前是哪个会话在操作。</li>
-              <li><strong>零摩擦自动归属 + 显式透传</strong>：在 <code>roami-term</code> 内自动读取 <code>$ROAMI_SESSION</code>，同时支持 <code>--session &lt;id&gt;</code>（及 <code>--conversation &lt;id&gt;</code> 别名）显式传入。</li>
-              <li><strong>带实时活跃时间</strong>：精准区分「实时活跃（≤60s 绿点）」「近期操作（相对时间）」「历史空闲/休眠」，且支持多会话共用同一台真机时的非阻塞冲突提示。</li>
-              <li><strong>严格控制资源预算</strong>：设备屏折叠或不可见时立即断开视频流（零后台截屏消耗），活跃元数据统一走轻量 SSE 事件流。</li>
+              <li><strong>不改 <code>agent-runtime</code> 内核</strong>：严守 Agent Runtime Boundary，宿主边界层完成归属识别。</li>
+              <li><strong>不强制加分布式设备锁</strong>：多会话撞同一台手机时只给温和黄色提示条，不阻塞/死锁正常命令。</li>
+              <li><strong>不新增页面壳层</strong>：直接复用现有 <code>InspectorPanels</code> 右侧栏与移动端 <code>MobileSubPage</code>。</li>
             </ul>
           </div>
         </div>
       </section>
 
-      <!-- 2. 总体架构与数据流 -->
-      <section class="block" id="sec-arch">
-        <h2>2. 系统架构与数据流</h2>
-        <p>整体方案完全复用了 Roami 现有的三块基础设施：<strong><code>internal/browsertabs</code></strong>（文件锁持久化标签元数据）、<strong><code>internal/remote/{browser,phone}</code></strong>（WS/WebRTC DataChannel 二进制 JPEG 镜像流）与 <strong><code>InspectorColumn</code></strong>（会话详情页右侧可拖拽检查器），仅新增一个轻量的统一活动账本 <code>internal/deviceactivity</code>。</p>
-
-        <div class="diagram-box">
-          <svg viewBox="0 0 880 350" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <defs>
-              <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-                <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor"/>
-              </marker>
-            </defs>
-            <!-- 列 1：执行侧 -->
-            <rect x="16" y="20" width="210" height="310" rx="10" stroke="var(--border)" fill="var(--bg-base)"/>
-            <text x="32" y="46" fill="var(--text-dim)" font-size="12" font-weight="600">1. 执行侧（自动 / 显式传 ID）</text>
-
-            <rect x="30" y="64" width="182" height="68" rx="8" stroke="var(--accent-border)" fill="var(--bg-container)"/>
-            <text x="42" y="86" fill="var(--text-bright)" font-size="13" font-weight="600">Agent 会话 / 终端</text>
-            <text x="42" y="106" fill="var(--text-dim)" font-size="11">roami-term 自动注入</text>
-            <text x="42" y="122" fill="var(--accent)" font-size="11" font-family="monospace">$ROAMI_SESSION</text>
-
-            <rect x="30" y="150" width="182" height="72" rx="8" stroke="var(--border)" fill="var(--bg-container)"/>
-            <text x="42" y="172" fill="var(--text-bright)" font-size="13" font-weight="600">roami chrome CLI</text>
-            <text x="42" y="191" fill="var(--text-dim)" font-size="11">driver.mjs · _tab-event</text>
-            <text x="42" y="208" fill="var(--text-dim)" font-size="11">支持 --session 覆盖</text>
-
-            <rect x="30" y="240" width="182" height="72" rx="8" stroke="var(--border)" fill="var(--bg-container)"/>
-            <text x="42" y="262" fill="var(--text-bright)" font-size="13" font-weight="600">roami adb CLI</text>
-            <text x="42" y="281" fill="var(--text-dim)" font-size="11">零侵入埋点 + 透传 adb</text>
-            <text x="42" y="298" fill="var(--text-dim)" font-size="11">提取 -s SERIAL 与动作</text>
-
-            <!-- 列 2：宿主存储与推流层 -->
-            <rect x="276" y="20" width="290" height="310" rx="10" stroke="var(--border)" fill="var(--bg-base)"/>
-            <text x="292" y="46" fill="var(--text-dim)" font-size="12" font-weight="600">2. Go 宿主层（账本 + 镜像流）</text>
-
-            <rect x="292" y="64" width="258" height="74" rx="8" stroke="var(--ok-border)" fill="var(--bg-container)"/>
-            <text x="304" y="86" fill="var(--text-bright)" font-size="13" font-weight="600">internal/browsertabs (扩展)</text>
-            <text x="304" y="105" fill="var(--text-dim)" font-size="11">ownerSessionId · lastSessionId</text>
-            <text x="304" y="122" fill="var(--text-dim)" font-size="11">lastAction · lastActiveAt</text>
-
-            <rect x="292" y="152" width="258" height="74" rx="8" stroke="var(--ok-border)" fill="var(--bg-container)"/>
-            <text x="304" y="174" fill="var(--text-bright)" font-size="13" font-weight="600">internal/deviceactivity (新增)</text>
-            <text x="304" y="193" fill="var(--text-dim)" font-size="11">统一会话↔设备映射 · 活跃时间 · 冲突检测</text>
-            <text x="304" y="210" fill="var(--ok)" font-size="11" font-family="monospace">SSE /api/device-activity/events</text>
-
-            <rect x="292" y="240" width="258" height="72" rx="8" stroke="var(--accent-border)" fill="var(--bg-container)"/>
-            <text x="304" y="262" fill="var(--text-bright)" font-size="13" font-weight="600">Screencast 镜像引擎（复用）</text>
-            <text x="304" y="281" fill="var(--text-dim)" font-size="11">/api/browser/stream?target=&amp;control=</text>
-            <text x="304" y="298" fill="var(--text-dim)" font-size="11">/api/phone/stream?serial=&amp;control=</text>
-
-            <!-- 列 3：前端工作台 -->
-            <rect x="616" y="20" width="248" height="310" rx="10" stroke="var(--border)" fill="var(--bg-base)"/>
-            <text x="632" y="46" fill="var(--text-dim)" font-size="12" font-weight="600">3. Web / Mobile 前端</text>
-
-            <rect x="632" y="64" width="216" height="86" rx="8" stroke="var(--accent-border)" fill="var(--bg-container)"/>
-            <text x="644" y="86" fill="var(--text-bright)" font-size="13" font-weight="600">会话详情页 Inspector</text>
-            <text x="644" y="106" fill="var(--text-dim)" font-size="11">Files | Git | 浏览器 | 手机 | 双屏</text>
-            <text x="644" y="123" fill="var(--text-dim)" font-size="11">默认观察（control=0）· 一键接管</text>
-            <text x="644" y="139" fill="var(--ok)" font-size="11">折叠/不可见时自动断开流</text>
-
-            <rect x="632" y="166" width="216" height="66" rx="8" stroke="var(--border)" fill="var(--bg-container)"/>
-            <text x="644" y="188" fill="var(--text-bright)" font-size="13" font-weight="600">侧边栏 &amp; 全局反查页</text>
-            <text x="644" y="207" fill="var(--text-dim)" font-size="11">会话树实时绿点 + 相对活跃时间</text>
-            <text x="644" y="222" fill="var(--text-dim)" font-size="11">全局 Browser/Phone 页显示操作者</text>
-
-            <rect x="632" y="248" width="216" height="64" rx="8" stroke="var(--border)" fill="var(--bg-container)"/>
-            <text x="644" y="270" fill="var(--text-bright)" font-size="13" font-weight="600">移动端 MobileSubPage</text>
-            <text x="644" y="289" fill="var(--text-dim)" font-size="11">顶栏图标带活点 → 全屏二级页</text>
-            <text x="644" y="304" fill="var(--text-dim)" font-size="11">单容器滚动 · 分段切浏览器/手机</text>
-
-            <!-- 连线 -->
-            <g stroke="var(--text-dim)" stroke-width="1.5" marker-end="url(#arrow)">
-              <path d="M 212 186 L 288 102"/>
-              <path d="M 212 186 L 288 186"/>
-              <path d="M 212 276 L 288 198"/>
-              <path d="M 550 186 L 628 196"/>
-              <path d="M 550 186 L 628 112"/>
-              <path d="M 550 276 L 628 124" stroke="var(--accent)"/>
-              <path d="M 550 276 L 628 280" stroke="var(--accent)"/>
-            </g>
-          </svg>
-        </div>
-      </section>
-
-      <!-- 3. 会话 ID 透传与优先级 -->
-      <section class="block" id="sec-identity">
-        <h2>3. 会话 / 对话 ID 透传与可信优先级契约</h2>
-        <div class="callout">
-          <strong>架构边界遵守（Agent Runtime Boundary）</strong>：不向 <code>agent-runtime</code> 内部注入或持久化 Roami 会话元信息。身份透传完全通过<strong>宿主环境变量</strong>（<code>$ROAMI_SESSION</code>）与<strong>显式 CLI 参数 / HTTP Header</strong>在边界层完成，宿主账本是唯一真源。
+      <!-- 2. 智能体零负担三板斧 -->
+      <section class="block" id="sec-zero-burden">
+        <h2>2. 智能体零负担三板斧（不背 ID、不背长序列号）</h2>
+        <div class="callout ok">
+          <strong>设计底线</strong>：日常场景下，智能体照常执行最简命令（<code>roami chrome goto/click</code>、<code>roami adb shell input tap</code>），<strong>不需要传 sessionId、不需要背 32 位 Tab ID、也不需要拼长串 ADB 序列号</strong>。
         </div>
 
-        <h3>3.1 解析优先级（由高到低）</h3>
         <table class="spec">
           <thead>
             <tr>
-              <th>优先级</th>
-              <th>来源</th>
-              <th>适用场景</th>
-              <th>可信度与说明</th>
+              <th>标识</th>
+              <th>智能体怎么用</th>
+              <th>底层如何自动解析（零负担）</th>
             </tr>
           </thead>
           <tbody>
             <tr>
-              <td><strong>P1</strong></td>
-              <td>受管工具上下文（宿主绑定）</td>
-              <td>Roami 原生 Agent 通过 <code>ManagedChrome</code> / 宿主工具调用</td>
-              <td>宿主强绑定，防模型幻觉伪造其他会话 ID</td>
+              <td><strong>会话 ID</strong></td>
+              <td><strong>完全不传</strong></td>
+              <td>优先级：受管工具上下文 → 显式 <code>--session</code>（仅外部脚本逃生舱）→ <code>$ROAMI_SESSION</code>（自动注入）→ <code>human</code> / <code>external</code>。</td>
             </tr>
             <tr>
-              <td><strong>P2</strong></td>
-              <td>显式参数 <code>--session &lt;id&gt;</code> / <code>--conversation &lt;id&gt;</code> / Header <code>X-Roami-Session</code></td>
-              <td>跨会话脚本、子任务显式指定归属、外部 SDK 接入</td>
-              <td>经合法 ID 校验（<code>^[A-Za-z0-9_.:-]{1,128}$</code>）；可选择归并到父会话或独立展示</td>
+              <td><strong>浏览器 Tab ID</strong></td>
+              <td><strong>默认不传</strong>（多页切换时可选 <code>--url</code>）</td>
+              <td>按 <code>$ROAMI_SESSION</code> 维护<strong>会话级粘性默认页 <code>activeTabId</code></strong>：未传 <code>--target</code> 时自动命中本会话当前活跃页（没有则自动新开），绝不串台到其他会话的标签页。</td>
             </tr>
             <tr>
-              <td><strong>P3</strong></td>
-              <td>环境变量 <code>$ROAMI_SESSION</code>（回落 <code>$ROAMI_CONVERSATION_ID</code>）</td>
-              <td>所有运行在 <code>roami-term</code> 内的 Claude Code / Codex / OpenCode / Pi / Agy / MCode</td>
-              <td><strong>零改动默认生效</strong>：<code>roami-term</code> 已在每个会话内自动注入 <code>$ROAMI_SESSION</code></td>
-            </tr>
-            <tr>
-              <td><strong>P4</strong></td>
-              <td>缺省回落</td>
-              <td>Web UI 手动操作记为 <code>human</code>；宿主机脱离 Roami 的外部 CLI 记为 <code>external</code></td>
-              <td>不影响原有治理策略（<code>human</code> 标签永不被 Agent 策略自动关闭）</td>
+              <td><strong>手机序列号</strong></td>
+              <td><strong>单机不传；多机用极简短名</strong>（如 <code>emu1</code> / <code>s24</code> / <code>1</code>）</td>
+              <td>① 单机在线或会话已粘性绑定时免填 <code>-s</code>；<br/>② 多机时宿主自动生成极简短别名（如 <code>emu1</code>、<code>pixel</code>、<code>s24</code>）与数字序号（<code>1</code>、<code>2</code>），<code>roami adb -s s24 ...</code> 由包装层原地翻译成真实长序列号（如 TLS/USB serial）再透传给原生 <code>adb</code>。</td>
             </tr>
           </tbody>
         </table>
-
-        <h3>3.2 会话 ID 与对话 ID 统一归一化</h3>
-        <p>Roami 中存在终端会话稳定 ID（如 <code>2026-1223-1442-d8o4</code>）与原生对话 ID（如 <code>native:&lt;id&gt;</code> / <code>conversationId</code>）。宿主账本统一存储 <code>sessionId</code> 作为主键，并在写入或查询时通过 <code>sessmeta</code> 解析展示名（<code>label</code>）与父子关系（<code>parentSessionId</code>）：当子会话（fork）操作浏览器/手机时，既归属到该子会话，也支持在父会话详情页按需折叠展示子会话设备。</p>
       </section>
 
-      <!-- 4. 浏览器侧改造 -->
-      <section class="block" id="sec-browser">
-        <h2>4. 浏览器归属与实时屏改造</h2>
-        <p>现有 <code>internal/browsertabs/catalog.go</code> 已经具备文件锁与 <code>browser-tabs.json</code> 持久化，且 <code>driver.mjs</code> 每次动作都已回调 <code>roami chrome _tab-event</code>。改造工作量极小且完全向后兼容。</p>
-
-        <div class="tab-bar" data-tabs="browser">
-          <button type="button" class="tab-btn active" data-tab="b-schema">Entry 数据结构扩展</button>
-          <button type="button" class="tab-btn" data-tab="b-cli">CLI 与 driver.mjs</button>
-          <button type="button" class="tab-btn" data-tab="b-api">REST 与治理协同</button>
-        </div>
-
-        <div class="tab-pane" data-pane="b-schema">
+      <!-- 3. 极简后端架构 -->
+      <section class="block" id="sec-arch">
+        <h2>3. 极简后端架构（全复用现有链路）</h2>
+        <div class="grid-2">
           <div class="code-wrap">
-            <div class="code-head"><span>internal/browsertabs/catalog.go（向后兼容扩展字段）</span><button type="button" class="copy-btn">复制</button></div>
+            <div class="code-head"><span>internal/browsertabs/catalog.go（仅加 4 个向后兼容字段）</span><button type="button" class="copy-btn">复制</button></div>
             <pre><code>type Entry struct {
-    CreatedBy      string            `json:"createdBy"`      // "agent" | "human"
-    Origin         string            `json:"origin"`         // "agent" | "human"
-    ExplicitOrigin bool              `json:"explicitOrigin,omitempty"`
-    Pinned         bool              `json:"pinned"`
-    Sleeping       bool              `json:"sleeping"`
-    CreatedAt      int64             `json:"createdAt"`
-    LastUsedAt     int64             `json:"lastUsedAt"`
-    Busy           map[string]string `json:"busy,omitempty"`
-
-    // 新增：会话归属与活跃追踪（omitempty 保证旧版 browser-tabs.json 无缝反序列化）
-    OwnerSessionID string            `json:"ownerSessionId,omitempty"` // 首次创建该标签的会话 ID
-    LastSessionID  string            `json:"lastSessionId,omitempty"`  // 最近一次操作该标签的会话 ID
-    LastAction     string            `json:"lastAction,omitempty"`     // 脱敏后的简短动作摘要，如 "click #submit"
-    LastActiveAt   int64             `json:"lastActiveAt,omitempty"`   // 最近一次真实操作时间戳（Unix ms）
-}</code></pre>
-          </div>
-        </div>
-
-        <div class="tab-pane hidden" data-pane="b-cli">
-          <div class="code-wrap">
-            <div class="code-head"><span>roami chrome CLI 用法与 driver.mjs 事件载荷</span><button type="button" class="copy-btn">复制</button></div>
-            <pre><code># 1) 在 Roami 会话内执行：无需任何额外参数，自动读取 $ROAMI_SESSION
-roami chrome goto https://staging.shop.internal/checkout --target tab-91a
-
-# 2) 跨会话或外部脚本显式指定对话/会话 ID（--conversation 为 --session 别名）
-roami chrome click "#btn-pay" --target tab-91a --session 2026-1223-1410-a9k2
-
-# 3) driver.mjs 上报 _tab-event 时附带归属字段（动作摘要截断 ≤ 120 字符，禁止记录 fill/type 明文值）
-{
-  "action": "finish",
-  "browserId": "chrome-9222-...",
-  "targetId": "tab-91a",
-  "token": "op-8f2a...",
-  "known": true,
-  "sessionId": "2026-1223-1410-a9k2",
-  "actionSummary": "click #btn-pay"
-}</code></pre>
-          </div>
-        </div>
-
-        <div class="tab-pane hidden" data-pane="b-api">
-          <div class="code-wrap">
-            <div class="code-head"><span>GET /api/browser/tabs 响应扩展 &amp; tab_governance.go 保护</span><button type="button" class="copy-btn">复制</button></div>
-            <pre><code>// GET /api/browser/tabs?sessionId=2026-1223-1410-a9k2（省略 sessionId 返回全部标签）
-{
-  "data": [
-    {
-      "id": "tab-91a",
-      "title": "订单确认 · Checkout Staging",
-      "url": "https://staging.shop.internal/checkout/ORD-8824",
-      "origin": "agent",
-      "pinned": false,
-      "sleeping": false,
-      "ownerSessionId": "2026-1223-1410-a9k2",
-      "lastSessionId": "2026-1223-1410-a9k2",
-      "lastSessionLabel": "结账页 E2E 回归验证",
-      "lastAction": "click #btn-apply-coupon",
-      "lastActiveAt": 1798008180000
-    }
-  ]
+    // 既有字段保持不变...
+    OwnerSessionID string `json:"ownerSessionId,omitempty"`
+    LastSessionID  string `json:"lastSessionId,omitempty"`
+    LastAction     string `json:"lastAction,omitempty"`
+    LastActiveAt   int64  `json:"lastActiveAt,omitempty"`
 }
 
-// 治理协同：
-// 1. 会话详情页打开的嵌入式浏览器屏复用 registerScreencastTarget(tabId)，
-//    自动受到 tab_governance.go 的 mirrored 集合保护，观察期间不会被后台巡检误休眠/误关闭。
-// 2. 会话关闭（session kill）时，可选将归属该会话且无镜像观看的 agent 标签标记为可优先回收。</code></pre>
+// driver.mjs 已有 _tab-event start/finish 回调：
+// - 操作类命令（new/goto/click/fill/screenshot/observe）触发 inFlight=true
+// - 纯列表命令（tabs/url/title）不触发自动弹屏</code></pre>
           </div>
-        </div>
-      </section>
-
-      <!-- 5. 手机侧改造与统一账本 -->
-      <section class="block" id="sec-phone">
-        <h2>5. 手机归属、多设备定向流与统一设备账本</h2>
-
-        <h3>5.1 <code>roami adb</code> 零侵入埋点（严守二进制输出完整性）</h3>
-        <p><code>roami adb exec-out screencap -p &gt; /tmp/phone.png</code> 等命令对 <code>stdout</code> 字节流极其敏感。因此在 <code>internal/cli/device/adb.go</code> 中必须遵循以下硬约束：</p>
-        <ul class="clean">
-          <li><strong>参数剥离</strong>：仅在 <code>adb</code> 子命令前识别并剥离 Roami 专属参数 <code>--roami-session &lt;id&gt;</code>（以及 <code>--session &lt;id&gt;</code> 当不在 <code>shell</code> 之后时），绝不向原生 <code>adb</code> 传递未知标志；默认读取 <code>$ROAMI_SESSION</code>。</li>
-          <li><strong>目标序列号解析</strong>：优先取命令行 <code>-s &lt;serial&gt;</code>，其次取 <code>$ANDROID_SERIAL</code>，再其次取 <code>phone-config.json</code> 当前选中设备或唯一在线设备。</li>
-          <li><strong>静默异步上报</strong>：命令开始/结束时向本机 <code>internal/deviceactivity</code> 写入轻量事件（本地 Unix socket 或文件锁原子更新，超时上限 <code>50ms</code>，失败静默忽略），<strong>绝不向 stdout/stderr 打印任何额外字符，原样透传 adb 退出码</strong>。</li>
-          <li><strong>敏感内容脱敏</strong>：对 <code>shell input text ...</code> 仅记录摘要 <code>input text (len=6)</code>，不落盘明文密码或验证码。</li>
-        </ul>
-
-        <h3>5.2 统一设备活动账本 <code>internal/deviceactivity</code></h3>
-        <div class="code-wrap">
-          <div class="code-head"><span>internal/deviceactivity/types.go</span><button type="button" class="copy-btn">复制</button></div>
-          <pre><code>type DeviceKind string
-
-const (
-    DeviceBrowser DeviceKind = "browser"
-    DevicePhone   DeviceKind = "phone"
-)
-
-type ActivityRecord struct {
-    SessionID    string     `json:"sessionId"`
-    DeviceKind   DeviceKind `json:"deviceKind"`
-    ResourceID   string     `json:"resourceId"`   // browser: tabId | phone: adb serial / ios udid
-    ResourceName string     `json:"resourceName"` // tab title or device model
-    URL          string     `json:"url,omitempty"`
-    Action       string     `json:"action"`       // e.g. "click #pay", "tap (540,1680)"
-    ActiveAt     int64      `json:"activeAt"`     // Unix ms
-    InFlight     bool       `json:"inFlight"`     // 命令正在执行中
+          <div class="code-wrap">
+            <div class="code-head"><span>internal/deviceactivity/types.go（统一极简活动账本）</span><button type="button" class="copy-btn">复制</button></div>
+            <pre><code>type ActivityRecord struct {
+    SessionID  string `json:"sessionId"`
+    DeviceKind string `json:"deviceKind"` // "browser" | "phone"
+    ResourceID string `json:"resourceId"` // tabId 或 adb serial
+    Alias      string `json:"alias,omitempty"` // 手机短名如 emu1/s24
+    Action     string `json:"action"`     // 脱敏摘要（禁止明文密码）
+    ActiveAt   int64  `json:"activeAt"`   // Unix ms
+    InFlight   bool   `json:"inFlight"`   // 正在执行中
 }
 
-// 内存保留最近 20 条/资源的操作环形队列；落盘 device-activity.json 仅保存聚合态，
-// 启动及每 10 分钟自动清理超过 24 小时且对应会话已结束的历史记录。</code></pre>
-        </div>
-
-        <h3>5.3 多手机设备定向推流改造（<code>internal/remote/phone</code>）</h3>
-        <p>目前 <code>internal/remote/phone/screencast_ws.go</code> 直接调用 <code>phone.Current()</code>，只支持全局单台设备。新增可选查询参数 <code>?serial=&lt;adb_serial&gt;</code>（以及 DataChannel label 同名参数）：</p>
-        <ul class="clean">
-          <li>当 <code>serial</code> 为空时，完全保持原有行为（连接设置页选中的默认设备）。</li>
-          <li>当 <code>serial</code> 非空且在 <code>adb devices</code> 在线列表中时，<code>runPhoneStream</code> 创建绑定该 <code>serial</code> 的 <code>androidDevice{overrideSerial: serial}</code> 实例，使会话 A 看模拟器 <code>emulator-5554</code>、会话 B 看 USB 真机 <code>R5CW21K89AB</code> 互不干扰。</li>
-          <li><strong>同机冲突检测</strong>：当不同会话在 <code>30s</code> 窗口内先后操作同一台物理/虚拟手机（同一 <code>serial</code>）时，<code>deviceactivity</code> 在该设备的活跃态中标注 <code>conflictWith</code>，前端在手机屏顶部展示温和的黄色提示条（不阻断执行，告知操作者）。</li>
-        </ul>
-      </section>
-
-      <!-- 6. 活跃时间与刷新预算 -->
-      <section class="block" id="sec-realtime">
-        <h2>6. 实时推送、活跃时间状态机与刷新预算</h2>
-        <div class="grid-3">
-          <div class="card">
-            <h3>活跃三态模型</h3>
-            <ul class="clean">
-              <li><strong>实时活跃（Live）</strong>：<code>InFlight == true</code> 或 <code>now - activeAt ≤ 60s</code>，显示绿色呼吸点 + 相对时间（<code>刚刚</code> / <code>12秒前</code>）。</li>
-              <li><strong>近期使用（Recent）</strong>：<code>60s &lt; delta ≤ 30m</code>，显示中性图标 + 相对时间（<code>8分钟前</code>）。</li>
-              <li><strong>历史空闲（Idle）</strong>：<code>&gt; 30m</code> 或标签已休眠，侧边栏降噪折叠，详情页按需点击唤醒。</li>
-            </ul>
-          </div>
-          <div class="card">
-            <h3>轻量 SSE 统一订阅</h3>
-            <ul class="clean">
-              <li>新增 <code>GET /api/device-activity/events</code>（SSE），仅在有设备操作事件发生时推送增量 JSON（含 <code>sessionId</code>、<code>deviceKind</code>、<code>resourceId</code>、<code>action</code>、<code>activeAt</code>）。</li>
-              <li>遵循 <code>Refresh Budgets</code>：页面隐藏（<code>document.hidden</code>）时自动暂停订阅，恢复可见时拉取一次 <code>GET /api/device-activity</code> 快照对齐。</li>
-              <li>绝不按会话逐个轮询。</li>
-            </ul>
-          </div>
-          <div class="card">
-            <h3>镜像流生命周期门禁</h3>
-            <ul class="clean">
-              <li><strong>按需建连</strong>：仅当右侧 <code>InspectorColumn</code> 展开且当前 Tab 为 <code>browser</code> / <code>phone</code> / <code>dual</code> 时，才打开 WS/P2P 帧流。</li>
-              <li><strong>瞬时释放</strong>：切换回 <code>files</code> / <code>git</code>、折叠右栏、或切换浏览器标签页隐藏时，立即关闭 <code>DuplexTransport</code>，停止 CDP <code>Page.startScreencast</code> 与 ADB 截屏循环。</li>
-              <li><strong>自适应码率</strong>：默认开启 <code>auto=1</code>，在侧栏窄宽（440–640px）下自然落入流畅/标清档，降低 CPU 与带宽占用。</li>
-            </ul>
+// 1 条统一 SSE 推送增量：GET /api/device-activity/events
+// 1 个快照接口：GET /api/device-activity</code></pre>
           </div>
         </div>
+
+        <p><strong><code>roami adb</code> 零侵入埋点约束</strong>：在 <code>internal/cli/device/adb.go</code> 中仅对操作类子命令（<code>input tap/swipe/text/keyevent</code>、<code>am start</code>、<code>uiautomator</code>、<code>screencap</code>、<code>install</code>）发异步 <code>start / finish</code> 心跳（本地超时 <code>&lt;50ms</code>、失败静默），<strong>绝不向 stdout/stderr 写入任何字符，原样透传退出码</strong>，保证 <code>exec-out screencap -p</code> 等二进制输出字节级无损。</p>
       </section>
 
-      <!-- 7. 前端会话详情页集成 -->
-      <section class="block" id="sec-frontend">
-        <h2>7. 前端会话详情页与全局反查集成</h2>
-        <h3>7.1 复用 <code>InspectorPanels</code>，不造第二套壳</h3>
-        <p>现有 <code>frontend/src/components/shell/InspectorPanels.tsx</code> 的 <code>InspectorPanelKind</code> 为 <code>'files' | 'git' | 'worktree'</code>。将其扩展为 <code>'files' | 'git' | 'worktree' | 'browser' | 'phone'</code>（并在会话同时活跃两类设备时提供紧凑双屏切换）：</p>
-        <ul class="clean">
-          <li><strong>默认观察模式（<code>control=0</code>）</strong>：避免用户在滚轮浏览或误触画面时打断 Agent 的焦点/表单状态；同时接收 SSE 的操作事件在画布上短暂叠加操作反馈（Toast / 坐标光圈）。</li>
-          <li><strong>一键人工接管（<code>control=1</code>）</strong>：点击「接管操作」后热切换控制权限（处理验证码、人工登录、排查异常），完成后「退出接管」还原只读观察。</li>
-          <li><strong>自动跟随 vs 固定标签</strong>：浏览器屏默认开启「自动跟随」——当该会话在 Chrome 新开或切到另一个标签页时，画面自动切换 <code>target</code>；用户也可手动点选某一标签固定观察。</li>
-          <li><strong>移动端适配</strong>：在 <code>compact</code>（&lt;600px）与 <code>medium</code> 档位，严禁把桌面右栏硬塞进对话页；在会话顶栏右侧增加一枚带活跃绿点的图标按钮（命中区 ≥44px），点击进入全屏 <code>MobileSubPage</code>（单返回栏 + 单滚动容器 + 浏览器/手机分段切换）。</li>
-        </ul>
+      <!-- 4. 感知操作与自动收放状态机 -->
+      <section class="block" id="sec-lifecycle">
+        <h2>4. 感知正在操作 &amp; 自动收放状态机（不常驻占地）</h2>
+        <p>Agent 可能一会操作浏览器/手机、一会写 10 分钟代码，因此右侧实时屏遵循<strong>「操作即出 → 思考保活（2 分钟）→ 停用自动收起断流 → 再用自动召回」</strong>的极简状态机：</p>
 
-        <h3>7.2 全局页面反向归属</h3>
+        <div class="diagram-box">
+          <svg viewBox="0 0 860 190" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor"/>
+              </marker>
+            </defs>
+            <rect x="16" y="42" width="170" height="86" rx="10" stroke="var(--border)" fill="var(--bg-base)"/>
+            <text x="32" y="72" fill="var(--text-bright)" font-size="13" font-weight="600">收起态（0 推流）</text>
+            <text x="32" y="94" fill="var(--text-dim)" font-size="11">对话占满宽屏</text>
+            <text x="32" y="112" fill="var(--text-dim)" font-size="11">顶栏留活跃时间胶囊</text>
+
+            <rect x="260" y="42" width="210" height="86" rx="10" stroke="var(--ok-border)" fill="var(--bg-base)"/>
+            <text x="276" y="72" fill="var(--ok)" font-size="13" font-weight="600">自动展开 · 观察模式</text>
+            <text x="276" y="94" fill="var(--text-dim)" font-size="11">control=0 · 实时光圈反馈</text>
+            <text x="276" y="112" fill="var(--text-dim)" font-size="11">多 Tab / 手机自动跟随焦点</text>
+
+            <rect x="544" y="42" width="140" height="86" rx="10" stroke="var(--warn-border)" fill="var(--bg-base)"/>
+            <text x="560" y="72" fill="var(--warn)" font-size="13" font-weight="600">空闲保活 2m</text>
+            <text x="560" y="94" fill="var(--text-dim)" font-size="11">覆盖思考间隙</text>
+            <text x="560" y="112" fill="var(--text-dim)" font-size="11">无新操作则自动收起</text>
+
+            <rect x="720" y="42" width="124" height="86" rx="10" stroke="var(--accent-border)" fill="var(--bg-base)"/>
+            <text x="734" y="72" fill="var(--accent)" font-size="13" font-weight="600">固定 / 接管</text>
+            <text x="734" y="94" fill="var(--text-dim)" font-size="11">手动打开或 Pin</text>
+            <text x="734" y="112" fill="var(--text-dim)" font-size="11">永不自动收起</text>
+
+            <g stroke="var(--text-dim)" stroke-width="1.5" marker-end="url(#arr)">
+              <path d="M 186 72 L 256 72" stroke="var(--ok)"/>
+              <path d="M 470 72 L 540 72"/>
+              <path d="M 614 128 L 614 162 L 100 162 L 100 132" stroke="var(--warn)"/>
+              <path d="M 470 104 L 716 104" stroke="var(--accent)"/>
+            </g>
+            <text x="192" y="64" fill="var(--ok)" font-size="10">operation_start</text>
+            <text x="476" y="64" fill="var(--text-dim)" font-size="10">finish</text>
+            <text x="295" y="155" fill="var(--warn)" font-size="10">空闲满 2 分钟（未悬停/未固定）→ 自动收起并断流</text>
+          </svg>
+        </div>
+
         <ul class="clean">
-          <li><strong><code>BrowserView.tsx</code> / <code>browser-tabs.tsx</code></strong>：在 <code>TabStrip</code> 右键菜单与 <code>TabSheet</code> 列表行展示 <code>ownerSessionLabel</code> 与活跃时间，支持按会话筛选标签、点击直达对应会话详情页。</li>
-          <li><strong><code>PhoneView.tsx</code></strong>：顶部设备状态条追加当前操作会话胶囊（如 <code>Android 登录流弱网测试 · 2秒前</code>），一目了然知道谁正在点按这台手机。</li>
+          <li><strong>不抢占人工阅读</strong>：若用户正在看右侧的 <code>files</code> / <code>git</code>，收到操作事件绝不强切，只在 <code>浏览器</code> / <code>手机</code> Tab 图标点亮绿色呼吸点。</li>
+          <li><strong>手动关闭本轮防打扰</strong>：用户手动点关闭右栏后，记录本轮 <code>dismissed</code>，后续连续 20 次操作不再反复弹窗；直到用户手动点开顶栏胶囊或发出下一轮新消息后重置。</li>
+          <li><strong>多 Tab / 手机自动跟随 + 手动固定</strong>：默认自动跟随当前正在操作的 <code>activeTabId</code> / <code>activeSerial</code>；用户手动点选其他 Tab 后自动锁定并显示「切回当前操作页」按钮。</li>
         </ul>
       </section>
 
-      <!-- 8. 边界约束与分期落地 -->
+      <!-- 5. 低成本实现丰富展现形式 -->
+      <section class="block" id="sec-rich-ui">
+        <h2>5. 一套数据，四种丰富展现形式</h2>
+        <div class="grid-2">
+          <div class="card">
+            <h3>1) 单屏精看（浏览器 / 手机）</h3>
+            <p>会话专属标签条（只看本会话的页）、实时操作光圈与命令浮条、默认只读观察（<code>control=0</code>）一键切「接管操作」（<code>control=1</code>）、底部最近 3 条操作时间线。</p>
+          </div>
+          <div class="card">
+            <h3>2) 双屏联调（浏览器 + 手机并排）</h3>
+            <p>同一会话在 60s 内同时活跃 Web 与 App 且右栏宽敞（≥620px）时，可一键并排展示左浏览器 + 右手机，联调支付/扫码零切换。</p>
+          </div>
+          <div class="card">
+            <h3>3) 收起态微缩胶囊（顶栏 + 侧边栏）</h3>
+            <p>即使右侧自动收起（0 推流），会话顶栏与左侧会话树仍展示带呼吸绿点和相对活跃时间的紧凑胶囊（如 <code>浏览器 · 4秒前</code>、<code>emu1 · 12秒前</code>），点击秒开。</p>
+          </div>
+          <div class="card">
+            <h3>4) 全局反查 + 移动端二级页</h3>
+            <p>全局 <code>BrowserView</code> / <code>PhoneView</code> 反向展示操作者会话并可直达；手机端（&lt;600px）用顶栏活点进入全屏 <code>MobileSubPage</code>，严格遵守移动端单容器规范。</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- 6. 分期落地 -->
       <section class="block" id="sec-plan">
-        <h2>8. 安全边界、性能约束与分期落地计划</h2>
-
-        <div class="callout warn">
-          <strong>关键约束核对</strong>：① 所有新增前端文本走 i18n（<code>zh-CN</code> / <code>en-US</code>）；② 严禁使用 Emoji 或文字符号，统一使用 <code>frontend/src/icons.tsx</code> 的 24×24 SVG 图标；③ 所有 <code>:hover</code> 规则加 <code>:where(html[data-pointer="fine"])</code> 前缀；④ ADB 脱敏禁止落盘明文密码/验证码。
-        </div>
-
-        <h3>8.1 分阶段实施路线</h3>
+        <h2>6. 分期落地与验收清单</h2>
         <table class="spec">
           <thead>
             <tr>
               <th>阶段</th>
-              <th>核心交付</th>
-              <th>涉及主要文件</th>
-              <th>验收标准</th>
+              <th>最小改动范围</th>
+              <th>核心验收</th>
             </tr>
           </thead>
           <tbody>
             <tr>
               <td><strong>P0（归属底座）</strong></td>
-              <td><code>browsertabs</code> 会话字段扩展 + <code>deviceactivity</code> 账本 + <code>roami chrome</code> / <code>roami adb</code> 透传与埋点 + REST &amp; SSE 接口</td>
-              <td>
-                <code>internal/browsertabs/catalog.go</code><br/>
-                <code>internal/deviceactivity/*</code><br/>
-                <code>internal/remote/browser/automation/{process.go,driver.mjs}</code><br/>
-                <code>internal/cli/device/adb.go</code><br/>
-                <code>internal/remote/browser/tabs.go</code>
-              </td>
-              <td>单测覆盖 4 级 ID 解析、旧 JSON 兼容、<code>adb exec-out screencap</code> 二进制零污染、并发文件锁无竞态</td>
+              <td><code>internal/browsertabs/catalog.go</code> 扩 4 字段 + <code>internal/deviceactivity/</code> (~150 行) + <code>driver.mjs</code> 会话默认 Tab + <code>adb.go</code> 极简短名翻译与异步埋点 + SSE 接口</td>
+              <td>不传任何 ID/序列号即可准确归属；<code>adb exec-out screencap</code> 二进制零污染；敏感输入已脱敏</td>
             </tr>
             <tr>
-              <td><strong>P1（会话实时屏）</strong></td>
-              <td><code>/api/phone/stream?serial=</code> 多设备流 + 前端 <code>InspectorPanels</code> 集成嵌入式浏览器/手机屏 + 观察/接管切换 + 活跃时间</td>
-              <td>
-                <code>internal/remote/phone/{android.go,screencast_ws.go,screencast_dc.go}</code><br/>
-                <code>frontend/src/components/shell/InspectorPanels.tsx</code><br/>
-                <code>frontend/src/components/mirror/{EmbeddedBrowserScreen.tsx,EmbeddedPhoneScreen.tsx}</code>
-              </td>
-              <td>桌面 1280/1920/2560/3440px 与折叠态布局无空带；面板关闭后 WS 100% 断开；接管与观察切换流畅</td>
+              <td><strong>P1（实时屏与收放）</strong></td>
+              <td><code>/api/phone/stream?serial=</code> + <code>InspectorPanels.tsx</code> 新增浏览器/手机/双屏 + 自动弹屏与 2m 空闲收起断流 + 观察/接管切换</td>
+              <td>操作即出、空闲 2m 自动收起且 WS 100% 断开；桌面 1280–3440px 布局无空带</td>
             </tr>
             <tr>
               <td><strong>P2（反查与移动端）</strong></td>
-              <td>侧边栏会话设备绿点 + 全局 <code>BrowserView</code> / <code>PhoneView</code> 操作者反查 + 手机同机冲突提示 + 移动端 <code>MobileSubPage</code></td>
-              <td>
-                <code>frontend/src/components/mirror/{BrowserView.tsx,browser-tabs.tsx,PhoneView.tsx}</code><br/>
-                <code>frontend/src/components/sessions/Sessions.tsx</code><br/>
-                <code>frontend/src/i18n/locales/{zh-CN,en-US}/*</code>
-              </td>
-              <td>通过 <code>typecheck / i18n:check / hover:check / vitest / build</code> 及 Android 真机触控导航验收</td>
+              <td>侧边栏/顶栏活跃胶囊 + 全局浏览器/手机反查操作者 + 手机同机冲突提示 + 移动端 <code>MobileSubPage</code> + 中英文 i18n</td>
+              <td>通过 <code>typecheck / i18n:check / hover:check / vitest / build</code> 及 Android 真机触控验收</td>
             </tr>
           </tbody>
         </table>
@@ -876,7 +429,6 @@ type ActivityRecord struct {
 
 <script>
 (() => {
-  // 主题切换
   document.getElementById('btnTheme').addEventListener('click', () => {
     const html = document.documentElement;
     const next = html.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
@@ -884,21 +436,6 @@ type ActivityRecord struct {
     document.getElementById('themeText').textContent = next === 'dark' ? '浅色' : '深色';
   });
 
-  // 代码块标签切换
-  document.querySelectorAll('.tab-bar').forEach(bar => {
-    bar.querySelectorAll('.tab-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const target = btn.getAttribute('data-tab');
-        const section = bar.closest('section');
-        bar.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b === btn));
-        section.querySelectorAll('.tab-pane').forEach(p => {
-          p.classList.toggle('hidden', p.getAttribute('data-pane') !== target);
-        });
-      });
-    });
-  });
-
-  // 一键复制代码块
   document.querySelectorAll('.copy-btn').forEach(btn => {
     btn.addEventListener('click', async () => {
       const code = btn.closest('.code-wrap')?.querySelector('pre')?.textContent || '';
@@ -913,16 +450,13 @@ type ActivityRecord struct {
     });
   });
 
-  // 滚动同步目录高亮
   const scroller = document.getElementById('docScroll');
   const links = [...document.querySelectorAll('.toc-link')];
   const sections = links.map(a => document.querySelector(a.getAttribute('href'))).filter(Boolean);
   scroller.addEventListener('scroll', () => {
     const top = scroller.scrollTop + 90;
     let activeId = sections[0]?.id;
-    for (const sec of sections) {
-      if (sec.offsetTop <= top) activeId = sec.id;
-    }
+    for (const sec of sections) if (sec.offsetTop <= top) activeId = sec.id;
     links.forEach(a => a.classList.toggle('active', a.getAttribute('href') === '#' + activeId));
   }, { passive: true });
 })();

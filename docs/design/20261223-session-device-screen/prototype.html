@@ -102,7 +102,7 @@
     -webkit-font-smoothing: antialiased;
   }
 
-  button, input {
+  button, input, textarea {
     font: inherit;
     color: inherit;
   }
@@ -116,7 +116,6 @@
     font-family: "JetBrains Mono", "SFMono-Regular", Consolas, Menlo, monospace;
   }
 
-  /* 顶部原型演示栏（仅原型切换视图用，克制融合） */
   .proto-bar {
     height: 44px;
     padding: 0 var(--sp-4);
@@ -151,13 +150,6 @@
     font-size: var(--fs-sm);
     font-weight: 600;
     white-space: nowrap;
-  }
-  .proto-sub {
-    font-size: var(--fs-meta);
-    color: var(--text-dim);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
 
   .seg-group {
@@ -194,12 +186,12 @@
   .proto-actions {
     display: flex;
     align-items: center;
-    gap: var(--sp-2);
+    gap: 6px;
   }
 
   .tt-act {
-    height: 30px;
-    padding: 0 var(--sp-3);
+    height: 28px;
+    padding: 0 10px;
     border-radius: var(--r-xs);
     border: 1px solid var(--border);
     background: transparent;
@@ -207,7 +199,7 @@
     font-size: var(--fs-meta);
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: 5px;
     white-space: nowrap;
     transition: border-color .15s, background .15s, color .15s;
   }
@@ -220,9 +212,6 @@
     border-color: var(--accent-solid);
     color: var(--on-accent);
   }
-  :where(html[data-pointer="fine"]) .tt-act.primary:hover {
-    filter: brightness(1.08);
-  }
   .tt-act.ok {
     color: var(--ok);
     border-color: var(--ok-border);
@@ -234,7 +223,7 @@
     background: var(--warn-soft);
   }
   .tt-act.ico {
-    width: 30px;
+    width: 28px;
     padding: 0;
     justify-content: center;
   }
@@ -248,7 +237,6 @@
     border-color: transparent;
   }
 
-  /* 应用主壳 */
   .app-root {
     height: calc(100vh - 44px);
     display: flex;
@@ -257,7 +245,6 @@
     background: var(--bg-base);
   }
 
-  /* 桌面三栏工作区 */
   .desktop-shell {
     flex: 1;
     display: flex;
@@ -303,7 +290,6 @@
     font-size: var(--fs-micro);
     color: var(--text-dimmer);
     font-weight: 600;
-    letter-spacing: 0.02em;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -311,7 +297,7 @@
   .session-row {
     width: 100%;
     text-align: left;
-    padding: var(--sp-2) var(--sp-2);
+    padding: var(--sp-2);
     border-radius: var(--r-sm);
     display: flex;
     flex-direction: column;
@@ -360,19 +346,17 @@
     padding-left: 20px;
   }
 
-  /* 设备活跃胶囊 */
   .dev-chip {
     display: inline-flex;
     align-items: center;
     gap: 4px;
     height: 20px;
-    padding: 0 6px;
+    padding: 0 7px;
     border-radius: var(--r-pill);
     font-size: var(--fs-micro);
     color: var(--text-dim);
     background: var(--bg-container);
     border: 1px solid var(--border-subtle);
-    transition: border-color .15s, color .15s;
   }
   .dev-chip.live {
     color: var(--ok);
@@ -384,6 +368,11 @@
     background: var(--warn-soft);
     border-color: var(--warn-border);
   }
+  .dev-chip.clickable { cursor: pointer; }
+  :where(html[data-pointer="fine"]) .dev-chip.clickable:hover {
+    border-color: var(--accent-border);
+    color: var(--text-bright);
+  }
   .dot {
     width: 6px;
     height: 6px;
@@ -394,17 +383,15 @@
   .dot.live {
     background: var(--ok);
     box-shadow: 0 0 0 3px var(--ok-soft);
-    animation: pulseDot 2s infinite;
+    animation: pulseDot 1.8s infinite;
   }
-  .dot.warn {
-    background: var(--warn);
-  }
+  .dot.warn { background: var(--warn); }
   @keyframes pulseDot {
     0%, 100% { opacity: 1; }
-    50% { opacity: 0.45; }
+    50% { opacity: 0.4; }
   }
 
-  /* 中栏：会话对话与命令流 */
+  /* 中栏：对话区 */
   .center-col {
     flex: 1;
     min-width: 360px;
@@ -420,7 +407,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: var(--sp-3);
+    gap: var(--sp-2);
     flex-shrink: 0;
   }
   .session-head-left {
@@ -448,9 +435,23 @@
   .session-head-right {
     display: flex;
     align-items: center;
-    gap: var(--sp-2);
+    gap: 6px;
     flex-shrink: 0;
   }
+
+  /* 轻提示条（演示自动收放/防打扰状态） */
+  .status-strip {
+    padding: 6px var(--sp-4);
+    border-bottom: 1px solid var(--border-subtle);
+    background: var(--bg-container);
+    font-size: var(--fs-meta);
+    color: var(--text-dim);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-2);
+  }
+  .status-strip strong { color: var(--text-bright); font-weight: 500; }
 
   .chat-scroll {
     flex: 1;
@@ -472,15 +473,8 @@
     font-size: var(--fs-meta);
     color: var(--text-dim);
   }
-  .msg-role strong {
-    color: var(--text-bright);
-    font-weight: 600;
-  }
-  .msg-text {
-    font-size: var(--fs-body);
-    color: var(--text-bright);
-    line-height: 1.6;
-  }
+  .msg-role strong { color: var(--text-bright); font-weight: 600; }
+  .msg-text { font-size: var(--fs-body); color: var(--text-bright); line-height: 1.6; }
   .tool-card {
     background: var(--bg-container);
     border: 1px solid var(--border-subtle);
@@ -488,7 +482,7 @@
     padding: var(--sp-2) var(--sp-3);
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 5px;
   }
   .tool-card-top {
     display: flex;
@@ -518,10 +512,9 @@
     gap: 4px;
     padding: 2px 6px;
     border-radius: var(--r-xs);
+    flex-shrink: 0;
   }
-  :where(html[data-pointer="fine"]) .tool-jump:hover {
-    background: var(--accent-soft);
-  }
+  :where(html[data-pointer="fine"]) .tool-jump:hover { background: var(--accent-soft); }
 
   .composer-wrap {
     padding: var(--sp-3) var(--sp-4) var(--sp-4);
@@ -591,23 +584,18 @@
     flex-shrink: 0;
   }
 
-  /* 可拖拽分栏线 */
   .split-rail {
     width: 5px;
     flex: 0 0 5px;
     cursor: col-resize;
     position: relative;
-    background: transparent;
   }
   .split-rail::after {
     content: "";
     position: absolute;
-    top: 0;
-    bottom: 0;
-    left: 2px;
+    top: 0; bottom: 0; left: 2px;
     width: 1px;
     background: var(--border-subtle);
-    transition: background .15s, width .15s;
   }
   :where(html[data-pointer="fine"]) .split-rail:hover::after,
   .split-rail.dragging::after {
@@ -615,7 +603,6 @@
     width: 2px;
   }
 
-  /* 右栏：InspectorColumn（文件 / Git / 浏览器实时屏 / 手机实时屏） */
   .inspector-col {
     width: 540px;
     flex: 0 0 540px;
@@ -625,9 +612,7 @@
     min-width: 0;
     background: var(--bg-base);
   }
-  .inspector-col.collapsed {
-    display: none;
-  }
+  .inspector-col.collapsed { display: none; }
   .ins-tabs {
     height: 44px;
     padding: 0 var(--sp-3);
@@ -638,21 +623,16 @@
     gap: var(--sp-2);
     flex-shrink: 0;
   }
-  .ins-tab-list {
-    display: flex;
-    align-items: center;
-    gap: 2px;
-  }
+  .ins-tab-list { display: flex; align-items: center; gap: 2px; }
   .ins-tab {
     height: 30px;
-    padding: 0 10px;
+    padding: 0 9px;
     border-radius: var(--r-xs);
     font-size: var(--fs-meta);
     color: var(--text-dim);
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    position: relative;
+    gap: 5px;
   }
   :where(html[data-pointer="fine"]) .ins-tab:hover {
     color: var(--text-bright);
@@ -663,8 +643,8 @@
     background: var(--sel-bg);
     font-weight: 500;
   }
+  .ins-end { display: flex; align-items: center; gap: 4px; }
 
-  /* 实时屏工作区 */
   .screen-pane {
     flex: 1;
     display: flex;
@@ -689,13 +669,8 @@
     min-width: 0;
     font-size: var(--fs-meta);
   }
-  .screen-controls {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
+  .screen-controls { display: flex; align-items: center; gap: 6px; }
 
-  /* 浏览器内部标签条与地址栏 */
   .browser-tabs-strip {
     display: flex;
     align-items: center;
@@ -707,7 +682,7 @@
   }
   .b-tab {
     height: 30px;
-    max-width: 185px;
+    max-width: 195px;
     padding: 0 10px;
     border-radius: var(--r-xs) var(--r-xs) 0 0;
     border: 1px solid transparent;
@@ -729,10 +704,31 @@
     background: var(--bg-container);
     border-color: var(--border-subtle);
   }
-  .b-tab-title {
-    overflow: hidden;
-    text-overflow: ellipsis;
+  .b-tab-title { overflow: hidden; text-overflow: ellipsis; }
+
+  .follow-banner {
+    padding: 5px var(--sp-3);
+    background: var(--accent-soft);
+    border-bottom: 1px solid var(--accent-border);
+    font-size: var(--fs-meta);
+    color: var(--text-bright);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-2);
   }
+  .conflict-banner {
+    padding: 6px var(--sp-3);
+    background: var(--warn-soft);
+    border-bottom: 1px solid var(--warn-border);
+    color: var(--warn);
+    font-size: var(--fs-meta);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-2);
+  }
+
   .browser-omnibox {
     padding: 6px var(--sp-3);
     border-bottom: 1px solid var(--border-subtle);
@@ -755,13 +751,8 @@
     gap: 6px;
     min-width: 0;
   }
-  .omni-url span {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
+  .omni-url span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-  /* 镜像舞台 */
   .mirror-stage {
     flex: 1;
     min-height: 0;
@@ -788,7 +779,6 @@
     border-color: var(--accent);
     box-shadow: 0 0 0 1px var(--accent-border);
   }
-  /* 模拟真实网页内容 */
   .sim-page-nav {
     height: 36px;
     padding: 0 var(--sp-3);
@@ -807,26 +797,15 @@
     gap: var(--sp-3);
     overflow: hidden;
   }
-  .sim-kpi-row {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: var(--sp-2);
-  }
+  .sim-kpi-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--sp-2); }
   .sim-card {
     padding: var(--sp-3);
     border-radius: var(--r-xs);
     background: var(--bg-container);
     border: 1px solid var(--border-subtle);
   }
-  .sim-card-label {
-    font-size: var(--fs-micro);
-    color: var(--text-dim);
-  }
-  .sim-card-val {
-    font-size: var(--fs-lg);
-    font-weight: 600;
-    margin-top: 2px;
-  }
+  .sim-card-label { font-size: var(--fs-micro); color: var(--text-dim); }
+  .sim-card-val { font-size: var(--fs-lg); font-weight: 600; margin-top: 2px; }
   .sim-table {
     border: 1px solid var(--border-subtle);
     border-radius: var(--r-xs);
@@ -835,17 +814,13 @@
   }
   .sim-tr {
     display: grid;
-    grid-template-columns: 1.4fr 1fr 0.8fr 0.8fr;
+    grid-template-columns: 1.4fr 1fr 0.7fr 0.9fr;
     padding: 7px 10px;
     border-bottom: 1px solid var(--border-subtle);
     align-items: center;
   }
   .sim-tr:last-child { border-bottom: none; }
-  .sim-tr.head {
-    background: var(--bg-container);
-    color: var(--text-dim);
-    font-size: var(--fs-micro);
-  }
+  .sim-tr.head { background: var(--bg-container); color: var(--text-dim); font-size: var(--fs-micro); }
   .sim-btn {
     display: inline-flex;
     align-items: center;
@@ -859,7 +834,6 @@
     font-size: var(--fs-micro);
   }
 
-  /* Agent 实时操作光圈 */
   .agent-cursor-ring {
     position: absolute;
     width: 34px;
@@ -872,9 +846,7 @@
     pointer-events: none;
     z-index: 5;
   }
-  .agent-cursor-ring.fire {
-    animation: tapPulse .75s ease-out forwards;
-  }
+  .agent-cursor-ring.fire { animation: tapPulse .75s ease-out forwards; }
   @keyframes tapPulse {
     0% { opacity: 1; transform: translate(-50%, -50%) scale(0.5); }
     65% { opacity: 0.85; transform: translate(-50%, -50%) scale(1.25); }
@@ -893,14 +865,12 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    backdrop-filter: blur(6px);
     z-index: 6;
   }
 
-  /* 手机仿真框架 */
   .phone-frame {
     height: 100%;
-    max-height: 540px;
+    max-height: 520px;
     aspect-ratio: 9 / 19.2;
     border-radius: 26px;
     background: var(--screen-phone-bezel);
@@ -963,19 +933,14 @@
     align-items: center;
     justify-content: center;
   }
-  :where(html[data-pointer="fine"]) .phone-nav-btn:hover {
-    background: var(--sel-bg);
-    color: var(--text-bright);
-  }
 
-  /* 底部操作时间线（紧凑条） */
   .activity-footer {
     border-top: 1px solid var(--border-subtle);
     padding: var(--sp-2) var(--sp-3);
     background: var(--bg-base);
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 5px;
     flex-shrink: 0;
   }
   .activity-footer-head {
@@ -988,8 +953,8 @@
   .activity-log-list {
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    max-height: 92px;
+    gap: 3px;
+    max-height: 84px;
     overflow-y: auto;
   }
   .activity-log-item {
@@ -1001,22 +966,10 @@
     padding: 3px 6px;
     border-radius: var(--r-xs);
   }
-  .activity-log-item:first-child {
-    background: var(--sel-bg);
-  }
-  .activity-log-cmd {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    color: var(--text-bright);
-  }
-  .activity-log-time {
-    font-size: var(--fs-micro);
-    color: var(--text-dim);
-    flex-shrink: 0;
-  }
+  .activity-log-item:first-child { background: var(--sel-bg); }
+  .activity-log-cmd { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .activity-log-time { font-size: var(--fs-micro); color: var(--text-dim); flex-shrink: 0; }
 
-  /* 双屏模式 */
   .dual-stage {
     flex: 1;
     min-height: 0;
@@ -1024,7 +977,6 @@
     grid-template-columns: 1.35fr 0.85fr;
     gap: var(--sp-2);
     padding: var(--sp-2);
-    background: var(--bg-base);
   }
   .dual-cell {
     display: flex;
@@ -1045,20 +997,6 @@
     background: var(--bg-container);
   }
 
-  /* 冲突提示条 */
-  .conflict-banner {
-    padding: 6px var(--sp-3);
-    background: var(--warn-soft);
-    border-bottom: 1px solid var(--warn-border);
-    color: var(--warn);
-    font-size: var(--fs-meta);
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--sp-2);
-  }
-
-  /* 全局反查视图（全局浏览器 / 全局手机） */
   .global-view {
     flex: 1;
     min-height: 0;
@@ -1068,27 +1006,10 @@
     gap: var(--sp-4);
     overflow-y: auto;
   }
-  .tt-pagehead {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: var(--sp-3);
-  }
-  .tt-pagehead h2 {
-    margin: 0;
-    font-size: var(--fs-title);
-    font-weight: 600;
-  }
-  .tt-pagehead p {
-    margin: 4px 0 0;
-    font-size: var(--fs-sm);
-    color: var(--text-dim);
-  }
-  .global-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
-    gap: var(--sp-3);
-  }
+  .tt-pagehead { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-3); }
+  .tt-pagehead h2 { margin: 0; font-size: var(--fs-title); font-weight: 600; }
+  .tt-pagehead p { margin: 4px 0 0; font-size: var(--fs-sm); color: var(--text-dim); }
+  .global-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: var(--sp-3); }
   .resource-card {
     background: var(--bg-container);
     border: 1px solid var(--border-subtle);
@@ -1098,21 +1019,9 @@
     flex-direction: column;
     gap: var(--sp-3);
   }
-  .resource-card-top {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: var(--sp-2);
-  }
-  .resource-title {
-    font-size: var(--fs-body);
-    font-weight: 600;
-  }
-  .resource-url {
-    font-size: var(--fs-meta);
-    color: var(--text-dim);
-    word-break: break-all;
-  }
+  .resource-card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-2); }
+  .resource-title { font-size: var(--fs-body); font-weight: 600; }
+  .resource-url { font-size: var(--fs-meta); color: var(--text-dim); word-break: break-all; }
   .owner-bar {
     display: flex;
     align-items: center;
@@ -1124,7 +1033,6 @@
     font-size: var(--fs-meta);
   }
 
-  /* 移动端视图（390px 模拟容器） */
   .mobile-preview-wrap {
     flex: 1;
     min-height: 0;
@@ -1132,11 +1040,10 @@
     align-items: center;
     justify-content: center;
     padding: var(--sp-4);
-    background: var(--bg-base);
   }
   .mobile-device-shell {
     width: 390px;
-    height: min(780px, 100%);
+    height: min(760px, 100%);
     border-radius: 28px;
     border: 1px solid var(--border);
     background: var(--bg-base);
@@ -1155,12 +1062,7 @@
     gap: var(--sp-2);
     flex-shrink: 0;
   }
-  .mobile-back-group {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-  }
+  .mobile-back-group { display: flex; align-items: center; gap: 6px; min-width: 0; }
   .mobile-icon-btn {
     width: 44px;
     height: 44px;
@@ -1169,7 +1071,6 @@
     align-items: center;
     justify-content: center;
     position: relative;
-    color: var(--text-bright);
   }
   .mobile-live-dot {
     position: absolute;
@@ -1181,13 +1082,8 @@
     background: var(--ok);
     border: 2px solid var(--bg-base);
   }
-  .mobile-body {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-  }
+  .mobile-body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+
   .empty-state {
     flex: 1;
     display: flex;
@@ -1199,28 +1095,9 @@
     text-align: center;
     padding: var(--sp-5);
   }
-  .empty-state p {
-    margin: 0;
-    font-size: var(--fs-sm);
-    max-width: 280px;
-  }
-
-  /* 文件/Git 占位视图 */
-  .simple-tree {
-    padding: var(--sp-3);
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    font-size: var(--fs-sm);
-  }
-  .tree-item {
-    padding: 6px 8px;
-    border-radius: var(--r-xs);
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    color: var(--text-dim);
-  }
+  .empty-state p { margin: 0; font-size: var(--fs-sm); max-width: 280px; }
+  .simple-tree { padding: var(--sp-3); display: flex; flex-direction: column; gap: 6px; font-size: var(--fs-sm); }
+  .tree-item { padding: 6px 8px; border-radius: var(--r-xs); display: flex; align-items: center; justify-content: space-between; color: var(--text-dim); }
   .tree-item strong { color: var(--text-bright); font-weight: 500; }
 
   .hidden { display: none !important; }
@@ -1228,92 +1105,63 @@
 </head>
 <body>
 
-<!-- 原型导航条：切换视角、主题、模拟 Agent 实时操作 -->
 <header class="proto-bar">
   <div class="proto-brand">
     <span class="proto-logo">R</span>
     <span class="proto-title">会话设备实时屏 · 交互原型</span>
-    <span class="proto-sub">Session ID 透传浏览器与手机 · 活跃时间 · 实时观察与接管</span>
   </div>
 
   <div class="seg-group" role="tablist" aria-label="原型视图切换">
-    <button type="button" class="seg-btn active" data-view="session" role="tab" aria-selected="true">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/><line x1="15" y1="4" x2="15" y2="20"/></svg>
-      <span>会话详情页</span>
-    </button>
-    <button type="button" class="seg-btn" data-view="global-browser" role="tab" aria-selected="false">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><line x1="3" y1="12" x2="21" y2="12"/><path d="M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
-      <span>全局浏览器归属</span>
-    </button>
-    <button type="button" class="seg-btn" data-view="global-phone" role="tab" aria-selected="false">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2.5"/><line x1="10" y1="18" x2="14" y2="18"/></svg>
-      <span>全局手机归属</span>
-    </button>
-    <button type="button" class="seg-btn" data-view="mobile" role="tab" aria-selected="false">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="3" width="10" height="18" rx="2"/><circle cx="12" cy="17.5" r="0.8" fill="currentColor"/></svg>
-      <span>移动端二级页</span>
-    </button>
+    <button type="button" class="seg-btn active" data-view="session" role="tab" aria-selected="true">会话详情页</button>
+    <button type="button" class="seg-btn" data-view="global-browser" role="tab" aria-selected="false">全局浏览器归属</button>
+    <button type="button" class="seg-btn" data-view="global-phone" role="tab" aria-selected="false">全局手机归属</button>
+    <button type="button" class="seg-btn" data-view="mobile" role="tab" aria-selected="false">移动端二级页</button>
   </div>
 
   <div class="proto-actions">
-    <button type="button" class="tt-act ok" id="btnSimAction" title="模拟当前选中会话执行一次浏览器或手机操作">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 4 20 12 6 20 6 4"/></svg>
-      <span>模拟 Agent 操作</span>
-    </button>
-    <button type="button" class="tt-act" id="btnTheme" aria-label="切换深浅色主题">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
-      <span id="themeLabel">浅色</span>
-    </button>
-    <a class="tt-act" href="./tech.html" style="text-decoration:none">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-      <span>技术方案</span>
-    </a>
+    <button type="button" class="tt-act ok" id="btnSimBrowser" title="模拟当前会话操作浏览器（若右栏已空闲收起，将自动弹出并切换活跃页）">模拟浏览器操作</button>
+    <button type="button" class="tt-act ok" id="btnSimPhone" title="模拟当前会话操作手机（短名 emu1/s24 自动绑定，自动弹出或切入双屏）">模拟手机操作</button>
+    <button type="button" class="tt-act warn" id="btnSimIdle" title="模拟连续 2 分钟无设备操作：非固定屏自动收起并断流，把空间还给对话">模拟 2m 空闲收起</button>
+    <button type="button" class="tt-act" id="btnTheme"><span id="themeLabel">浅色</span></button>
+    <a class="tt-act" href="./tech.html" style="text-decoration:none">技术方案</a>
   </div>
 </header>
 
 <main class="app-root">
-  <!-- 视图 1：会话详情页（桌面三栏） -->
+  <!-- 视图 1：会话详情页 -->
   <section class="desktop-shell" id="viewSession">
-    <!-- 左栏：项目会话树 -->
     <aside class="nav-col" aria-label="项目会话列表">
       <div class="nav-head">
         <span class="nav-head-title">Roami · 电商支付重构</span>
-        <span class="env-pill">4 个活跃会话</span>
+        <span class="env-pill">4 个会话</span>
       </div>
       <div class="nav-list" id="sessionList"></div>
     </aside>
 
-    <!-- 中栏：Agent 对话与执行记录 -->
     <section class="center-col" aria-label="会话对话区">
       <div class="session-header">
         <div class="session-head-left">
           <span class="session-head-title" id="centerSessionTitle">结账页 E2E 回归验证</span>
-          <span class="env-pill mono" id="centerSessionId">ROAMI_SESSION=2026-1223-1410-a9k2</span>
+          <span class="env-pill mono" id="centerSessionId">自动携带 $ROAMI_SESSION</span>
         </div>
-        <div class="session-head-right">
-          <button type="button" class="tt-act" id="btnToggleInspector">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="15" y1="4" x2="15" y2="20"/></svg>
-            <span id="toggleInspectorText">收起设备屏</span>
-          </button>
-        </div>
+        <div class="session-head-right" id="headerDeviceCapsules"></div>
       </div>
+
+      <!-- 自动收放状态反馈条 -->
+      <div class="status-strip" id="autoLifecycleStrip"></div>
 
       <div class="chat-scroll" id="chatStream"></div>
 
       <div class="composer-wrap">
         <div class="tt-composer">
-          <textarea class="composer-input" id="composerInput" rows="2" placeholder="向当前会话下达指令（回车发送；命令将自动透传 $ROAMI_SESSION）"></textarea>
+          <textarea class="composer-input" id="composerInput" rows="2" placeholder="输入下一轮指令（发新消息会重置手动关闭的防打扰标记；命令零额外参数）"></textarea>
           <div class="composer-bar">
             <div class="composer-pills">
-              <button type="button" class="tt-pill on" id="pillAutoFollow">
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></svg>
-                <span>实时跟随设备屏</span>
+              <button type="button" class="tt-pill on" id="pillAutoOpen">
+                <span>操作时自动弹屏</span>
               </button>
-              <button type="button" class="tt-pill" id="pillQuickBrowser">
-                <span>派发浏览器点击</span>
-              </button>
-              <button type="button" class="tt-pill" id="pillQuickPhone">
-                <span>派发手机点按</span>
+              <button type="button" class="tt-pill" id="pillSwitchTab">
+                <span>模拟切到第 2 个 Tab</span>
               </button>
             </div>
             <button type="button" class="tt-send" id="btnSendMsg" aria-label="发送消息">
@@ -1324,54 +1172,41 @@
       </div>
     </section>
 
-    <!-- 可拖拽分隔线 -->
     <div class="split-rail" id="splitRail" role="separator" aria-orientation="vertical" aria-label="调整右侧设备屏宽度"></div>
 
-    <!-- 右栏：InspectorColumn（文件 / Git / 浏览器 / 手机 / 双屏） -->
     <aside class="inspector-col" id="inspectorCol" aria-label="会话检查器与实时设备屏">
       <div class="ins-tabs">
         <div class="ins-tab-list" role="tablist">
-          <button type="button" class="ins-tab" data-panel="files" role="tab">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
-            <span>文件</span>
+          <button type="button" class="ins-tab" data-panel="files" role="tab">文件</button>
+          <button type="button" class="ins-tab" data-panel="git" role="tab">Git</button>
+          <button type="button" class="ins-tab active" data-panel="browser" role="tab">
+            <span>浏览器</span><span class="dot live" id="tabDotBrowser"></span>
           </button>
-          <button type="button" class="ins-tab" data-panel="git" role="tab">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M6 8.5v7M18 8.5c0 4-3 5-12 5"/></svg>
-            <span>Git</span>
+          <button type="button" class="ins-tab" data-panel="phone" role="tab">
+            <span>手机</span><span class="dot live" id="tabDotPhone"></span>
           </button>
-          <button type="button" class="ins-tab active" data-panel="browser" role="tab" id="tabBtnBrowser">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><line x1="3" y1="12" x2="21" y2="12"/><path d="M12 3a14 14 0 0 1 0 18"/></svg>
-            <span>浏览器</span>
-            <span class="dot live" id="tabDotBrowser"></span>
-          </button>
-          <button type="button" class="ins-tab" data-panel="phone" role="tab" id="tabBtnPhone">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2.5"/><line x1="10" y1="18" x2="14" y2="18"/></svg>
-            <span>手机</span>
-            <span class="dot live" id="tabDotPhone"></span>
-          </button>
-          <button type="button" class="ins-tab" data-panel="dual" role="tab" id="tabBtnDual">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="11" height="16" rx="1.5"/><rect x="16" y="4" width="5" height="16" rx="1.5"/></svg>
-            <span>双屏</span>
-          </button>
+          <button type="button" class="ins-tab" data-panel="dual" role="tab">双屏</button>
         </div>
 
-        <button type="button" class="tt-act ico ghost" id="btnCloseInspector" aria-label="关闭右侧面板">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-        </button>
+        <div class="ins-end">
+          <button type="button" class="tt-act" id="btnPinPanel" title="固定右侧屏，空闲超过 2 分钟也不自动收起">固定</button>
+          <button type="button" class="tt-act ico ghost" id="btnCloseInspector" aria-label="手动关闭右侧面板（本轮不再自动打扰）">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
       </div>
 
-      <!-- 面板内容由 JS 渲染 -->
       <div class="screen-pane" id="inspectorBody"></div>
     </aside>
   </section>
 
-  <!-- 视图 2：全局浏览器（反查谁在打开什么页面） -->
+  <!-- 视图 2：全局浏览器归属 -->
   <section class="global-view hidden" id="viewGlobalBrowser"></section>
 
-  <!-- 视图 3：全局手机（反查谁在操作哪台手机） -->
+  <!-- 视图 3：全局手机归属 -->
   <section class="global-view hidden" id="viewGlobalPhone"></section>
 
-  <!-- 视图 4：移动端二级页（MobileSubPage） -->
+  <!-- 视图 4：移动端二级页 -->
   <section class="mobile-preview-wrap hidden" id="viewMobile"></section>
 </main>
 
@@ -1379,16 +1214,20 @@
 (() => {
   const nowSec = () => Math.floor(Date.now() / 1000);
 
-  // 初始模拟数据：4 个会话覆盖「双设备活跃」「仅浏览器活跃」「仅手机活跃（带共享冲突）」「历史空闲」
   const state = {
     view: 'session',
     selectedSessionId: '2026-1223-1410-a9k2',
-    inspectorPanel: 'browser', // files | git | browser | phone | dual
+    inspectorPanel: 'browser',
     inspectorOpen: true,
+    inspectorOpenedBy: 'auto', // auto | user
+    inspectorPinned: false,
+    userDismissedThisTurn: false,
+    autoOpenEnabled: true,
     inspectorWidth: 540,
     browserTakeover: false,
     phoneTakeover: false,
     followActiveTab: true,
+    lastLifecycleNote: '检测到该会话正在操作浏览器，已自动展开右侧观察屏（空闲 2 分钟自动收起断流）',
     mobileSubPageOpen: true,
     mobileScreenTab: 'browser',
     sessions: [
@@ -1399,54 +1238,54 @@
         branch: 'feat/checkout-v2',
         cwd: '/worktrees/checkout-v2',
         browser: {
-          active: true,
           lastActiveAt: nowSec() - 4,
-          activeTabId: 'tab-91a',
+          activeTabId: 'tab-91a',   // Agent 当前正在操作的页
+          viewingTabId: 'tab-91a',  // 用户当前正在看的页
           tabs: [
             {
               id: 'tab-91a',
-              title: '订单确认 · Checkout Staging',
+              title: '订单确认 · Checkout',
               url: 'https://staging.shop.internal/checkout/ORD-8824',
               lastAction: 'click #btn-apply-coupon',
               lastActiveAt: nowSec() - 4,
+              inFlight: true,
               pageKind: 'checkout',
-              metrics: { latency: '28ms', fps: '18 fps', quality: '清晰' }
+              metrics: { latency: '26ms', fps: '18 fps' }
             },
             {
               id: 'tab-91b',
-              title: 'Stripe Sandbox Webhook Logs',
+              title: 'Webhook 回调日志',
               url: 'https://dashboard.stripe.internal/test/webhooks',
-              lastAction: 'observe --resource tab-91b',
-              lastActiveAt: nowSec() - 52,
+              lastAction: 'observe webhook-list',
+              lastActiveAt: nowSec() - 48,
+              inFlight: false,
               pageKind: 'logs',
-              metrics: { latency: '26ms', fps: '12 fps', quality: '清晰' }
+              metrics: { latency: '24ms', fps: '12 fps' }
             }
           ],
           history: [
-            { cmd: 'roami chrome click "#btn-apply-coupon" --target tab-91a', detail: '应用优惠码 SUMMER20', at: nowSec() - 4 },
-            { cmd: 'roami chrome fill "#coupon-input" "SUMMER20" --target tab-91a', detail: '填写折扣码', at: nowSec() - 18 },
+            { cmd: 'roami chrome click "#btn-apply-coupon"', detail: '自动命中本会话默认页 tab-91a', at: nowSec() - 4 },
             { cmd: 'roami chrome goto https://staging.shop.internal/checkout/ORD-8824', detail: '打开结账验证页', at: nowSec() - 41 }
           ]
         },
         phone: {
-          active: true,
+          alias: 'emu1',
           serial: 'emulator-5554',
           model: 'Pixel 8 Pro · Android 14',
-          lastActiveAt: nowSec() - 11,
-          app: 'com.shop.app (收银台 H5 唤起)',
+          lastActiveAt: nowSec() - 12,
+          inFlight: false,
+          app: 'com.shop.app (收银台)',
           conflictWith: null,
           history: [
-            { cmd: 'roami adb -s emulator-5554 shell input tap 540 1680', detail: '点击「确认支付 ¥198.00」', at: nowSec() - 11 },
-            { cmd: 'roami adb -s emulator-5554 exec-out screencap -p', detail: '截取支付结果页校验', at: nowSec() - 29 },
-            { cmd: 'roami adb -s emulator-5554 shell am start -n com.shop.app/.PayActivity', detail: '拉起 App 支付页', at: nowSec() - 65 }
+            { cmd: 'roami adb shell input tap 540 1680', detail: '已自动绑定 emu1（免填长序列号）', at: nowSec() - 12 },
+            { cmd: 'roami adb exec-out screencap -p', detail: '截取支付结果页', at: nowSec() - 29 }
           ]
         },
         messages: [
-          { role: 'user', text: '帮我跑一遍结账页优惠码和 Android App 唤起支付的联调，确认两边的实付金额一致。', at: '14:38' },
-          { role: 'agent', text: '正在分别通过 `roami chrome` 和 `roami adb` 验证 Web 结账页与 Android 端收银台。两者均已自动携带当前 `$ROAMI_SESSION`，你可以在右侧实时屏直接观察进度。', at: '14:39' },
-          { role: 'tool', device: 'browser', cmd: 'roami chrome goto https://staging.shop.internal/checkout/ORD-8824', meta: 'tab-91a · 归属已自动绑定', at: nowSec() - 41 },
-          { role: 'tool', device: 'browser', cmd: 'roami chrome click "#btn-apply-coupon" --target tab-91a', meta: '折后金额 ¥198.00 已生效', at: nowSec() - 4 },
-          { role: 'tool', device: 'phone', cmd: 'roami adb -s emulator-5554 shell input tap 540 1680', meta: 'emulator-5554 · 支付确认中', at: nowSec() - 11 }
+          { role: 'user', text: '跑一遍结账页优惠码和 Android 收银台联调，确认实付金额一致。', at: '14:38' },
+          { role: 'agent', text: '正在执行验证。宿主已自动注入 `$ROAMI_SESSION` 与会话默认设备，无需手动传任何 ID 或序列号。', at: '14:39' },
+          { role: 'tool', device: 'browser', cmd: 'roami chrome click "#btn-apply-coupon"', meta: '自动归属本会话 · tab-91a · 折后 ¥198.00', at: nowSec() - 4 },
+          { role: 'tool', device: 'phone', cmd: 'roami adb shell input tap 540 1680', meta: '短名 emu1 (Pixel 8 Pro) · 确认支付', at: nowSec() - 12 }
         ]
       },
       {
@@ -1456,30 +1295,29 @@
         branch: 'fix/docs-contrast',
         cwd: '/worktrees/docs-contrast',
         browser: {
-          active: true,
           lastActiveAt: nowSec() - 9,
           activeTabId: 'tab-44c',
+          viewingTabId: 'tab-44c',
           tabs: [
             {
               id: 'tab-44c',
-              title: 'Roami Design Docs · Local Preview',
+              title: 'Roami Design Docs',
               url: 'http://127.0.0.1:4173/docs/ui-tokens',
               lastAction: 'screenshot /tmp/dark-check.png',
               lastActiveAt: nowSec() - 9,
+              inFlight: false,
               pageKind: 'docs',
-              metrics: { latency: '14ms', fps: '24 fps', quality: '高清' }
+              metrics: { latency: '14ms', fps: '24 fps' }
             }
           ],
           history: [
-            { cmd: 'roami chrome screenshot /tmp/dark-check.png --target tab-44c', detail: '暗色对比度截图存档', at: nowSec() - 9 },
-            { cmd: 'roami chrome goto http://127.0.0.1:4173/docs/ui-tokens', detail: '切换到令牌规范页', at: nowSec() - 34 }
+            { cmd: 'roami chrome screenshot /tmp/dark-check.png', detail: '自动截取本会话当前页', at: nowSec() - 9 }
           ]
         },
         phone: null,
         messages: [
-          { role: 'user', text: '检查文档站在暗色模式下的表格边框和代码块对比度，并截图留证。', at: '14:20' },
-          { role: 'agent', text: '已在本地预览服务打开 `/docs/ui-tokens`，完成暗色主题切换并截取对比度样本。', at: '14:22' },
-          { role: 'tool', device: 'browser', cmd: 'roami chrome screenshot /tmp/dark-check.png --target tab-44c', meta: 'tab-44c · 1920×1080', at: nowSec() - 9 }
+          { role: 'user', text: '检查文档站暗色模式对比度并截图。', at: '14:20' },
+          { role: 'tool', device: 'browser', cmd: 'roami chrome screenshot /tmp/dark-check.png', meta: 'tab-44c · 已存档', at: nowSec() - 9 }
         ]
       },
       {
@@ -1490,25 +1328,25 @@
         cwd: '/worktrees/mobile-auth',
         browser: null,
         phone: {
-          active: true,
-          serial: 'R5CW21K89AB',
-          model: 'Galaxy S24 · USB 真机',
+          alias: 's24',
+          serial: 'adb-R5CW21K89AB-x9Kp2Q._adb-tls-connect._tcp',
+          model: 'Galaxy S24 · 无线真机',
           lastActiveAt: nowSec() - 2,
-          app: 'com.shop.app (短信验证码登录)',
+          inFlight: true,
+          app: 'com.shop.app (验证码登录)',
           conflictWith: {
             sessionId: '2026-1223-1410-a9k2',
-            sessionName: '扫码风控回归（子会话）',
-            lastActiveAt: nowSec() - 24
+            sessionName: '扫码风控回归',
+            lastActiveAt: nowSec() - 18
           },
           history: [
-            { cmd: 'roami adb -s R5CW21K89AB shell input text "849201"', detail: '输入 6 位短信验证码', at: nowSec() - 2 },
-            { cmd: 'roami adb -s R5CW21K89AB shell input swipe 500 1400 500 600 220', detail: '向上滑动查看协议按钮', at: nowSec() - 16 }
+            { cmd: 'roami adb -s s24 shell input text "******"', detail: '短名 s24 自动翻译长 TLS 序列号（敏感文本已脱敏）', at: nowSec() - 2 },
+            { cmd: 'roami adb shell input swipe 500 1400 500 600', detail: '会话粘性沿用 s24', at: nowSec() - 15 }
           ]
         },
         messages: [
-          { role: 'user', text: '在 USB 真机 R5CW21K89AB 上测一下弱网重发验证码，注意不要误操作其他设备。', at: '14:30' },
-          { role: 'agent', text: '已锁定 `-s R5CW21K89AB` 执行登录流回归。检测到另一会话 24 秒前也曾操作过此真机，界面已给出租约提示。', at: '14:31' },
-          { role: 'tool', device: 'phone', cmd: 'roami adb -s R5CW21K89AB shell input text "849201"', meta: 'R5CW21K89AB · 刚完成输入', at: nowSec() - 2 }
+          { role: 'user', text: '在真机 s24 上测一下弱网验证码重发。', at: '14:30' },
+          { role: 'tool', device: 'phone', cmd: 'roami adb -s s24 shell input text "******"', meta: 's24 · 短别名自动映射', at: nowSec() - 2 }
         ]
       },
       {
@@ -1518,29 +1356,30 @@
         branch: 'research/pricing',
         cwd: '/worktrees/pricing',
         browser: {
-          active: false,
-          lastActiveAt: nowSec() - 1140, // 19 分钟前
+          lastActiveAt: nowSec() - 1140,
           activeTabId: 'tab-12f',
+          viewingTabId: 'tab-12f',
           tabs: [
             {
               id: 'tab-12f',
-              title: 'Pricing · Competitor Cloud',
+              title: 'Pricing · Competitor',
               url: 'https://competitor.example.com/pricing',
               lastAction: 'text .pricing-table',
               lastActiveAt: nowSec() - 1140,
               sleeping: true,
+              inFlight: false,
               pageKind: 'docs',
-              metrics: { latency: '-', fps: '休眠', quality: '已省电' }
+              metrics: { latency: '-', fps: '休眠' }
             }
           ],
           history: [
-            { cmd: 'roami chrome text .pricing-table --target tab-12f', detail: '提取阶梯报价表', at: nowSec() - 1140 }
+            { cmd: 'roami chrome text .pricing-table', detail: '提取报价表', at: nowSec() - 1140 }
           ]
         },
         phone: null,
         messages: [
-          { role: 'user', text: '汇总竞品 2026 套餐价格并写入对比表。', at: '14:15' },
-          { role: 'agent', text: '价格提取已完成并写入报告。关联浏览器标签已超过空闲阈值自动休眠，点击实时屏可按需唤醒。', at: '14:24' }
+          { role: 'user', text: '汇总竞品 2026 套餐价格。', at: '14:15' },
+          { role: 'agent', text: '已完成。由于超过 2 分钟未再使用浏览器，右侧屏已自动收起并断流，顶栏保留随时可点开的入口。', at: '14:24' }
         ]
       }
     ]
@@ -1553,14 +1392,8 @@
     if (diff < 3600) return `${Math.floor(diff / 60)}分钟前`;
     return `${Math.floor(diff / 3600)}小时前`;
   }
-
-  function isLive(ts) {
-    return (nowSec() - ts) <= 60;
-  }
-
-  function curSession() {
-    return state.sessions.find(s => s.id === state.selectedSessionId) || state.sessions[0];
-  }
+  function isLive(ts) { return (nowSec() - ts) <= 60; }
+  function curSession() { return state.sessions.find(s => s.id === state.selectedSessionId) || state.sessions[0]; }
 
   function svgAgent(kind) {
     if (kind === 'claude') {
@@ -1568,126 +1401,253 @@
     }
     return `<span class="agent-mark" style="color:var(--brand-codex)" title="Codex"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 21 7 21 17 12 22 3 17 3 7 12 2"/><circle cx="12" cy="12" r="3"/></svg></span>`;
   }
-
   function svgGlobe(size = 12) {
     return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><line x1="3" y1="12" x2="21" y2="12"/><path d="M12 3a14 14 0 0 1 0 18"/></svg>`;
   }
-
   function svgPhone(size = 12) {
     return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2.5"/><line x1="10" y1="18" x2="14" y2="18"/></svg>`;
   }
 
-  // 渲染左侧会话树
+  // 核心：基于「正在操作」事件决定是否自动展开右侧屏（防打扰状态机）
+  function onOperationStart(device, targetTabId) {
+    const s = curSession();
+    const t = nowSec();
+
+    if (device === 'browser') {
+      if (!s.browser) {
+        s.browser = {
+          lastActiveAt: t, activeTabId: 'tab-auto', viewingTabId: 'tab-auto',
+          tabs: [{ id: 'tab-auto', title: 'Roami Preview', url: 'http://127.0.0.1:8080/home', lastAction: 'goto /home', lastActiveAt: t, inFlight: true, pageKind: 'docs', metrics: { latency: '16ms', fps: '20 fps' } }],
+          history: []
+        };
+      }
+      const nextTab = targetTabId
+        ? (s.browser.tabs.find(x => x.id === targetTabId) || s.browser.tabs[0])
+        : (s.browser.tabs.find(x => x.id === s.browser.activeTabId) || s.browser.tabs[0]);
+      s.browser.tabs.forEach(x => { x.inFlight = false; });
+      nextTab.inFlight = true;
+      nextTab.sleeping = false;
+      nextTab.lastActiveAt = t;
+      nextTab.lastAction = targetTabId ? `observe ${nextTab.id}` : 'click #submit-order';
+      s.browser.activeTabId = nextTab.id;
+      s.browser.lastActiveAt = t;
+      if (state.followActiveTab) {
+        s.browser.viewingTabId = nextTab.id;
+      }
+      s.browser.history.unshift({ cmd: `roami chrome ${nextTab.lastAction}`, detail: `自动命中 ${nextTab.id}`, at: t });
+      s.messages.push({ role: 'tool', device: 'browser', cmd: `roami chrome ${nextTab.lastAction}`, meta: `${nextTab.id} · 刚刚`, at: t });
+    } else if (device === 'phone') {
+      if (!s.phone) {
+        s.phone = {
+          alias: 'emu1', serial: 'emulator-5554', model: 'Pixel 8 Pro · Android 14',
+          lastActiveAt: t, inFlight: true, app: 'com.shop.app', conflictWith: null, history: []
+        };
+      }
+      s.phone.lastActiveAt = t;
+      s.phone.inFlight = true;
+      s.phone.history.unshift({ cmd: `roami adb shell input tap 540 1680`, detail: `短名 ${s.phone.alias} 自动定向`, at: t });
+      s.messages.push({ role: 'tool', device: 'phone', cmd: `roami adb shell input tap 540 1680`, meta: `${s.phone.alias} · 刚刚`, at: t });
+    }
+
+    // 状态机决策
+    if (!state.inspectorOpen) {
+      if (state.autoOpenEnabled && !state.userDismissedThisTurn) {
+        state.inspectorOpen = true;
+        state.inspectorOpenedBy = 'auto';
+        state.inspectorPanel = device;
+        state.lastLifecycleNote = `感知到正在操作${device === 'browser' ? '浏览器' : '手机'} → 已自动展开右侧实时屏（空闲 2 分钟后自动收起断流）`;
+      } else if (state.userDismissedThisTurn) {
+        state.lastLifecycleNote = `感知到${device === 'browser' ? '浏览器' : '手机'}操作，因你本轮已手动关闭右栏，仅在顶栏亮绿点不打扰`;
+      }
+    } else {
+      if (state.inspectorPanel === 'files' || state.inspectorPanel === 'git') {
+        state.lastLifecycleNote = `你正在看「${state.inspectorPanel === 'files' ? '文件' : 'Git'}」，不抢占当前视图，仅点亮${device === 'browser' ? '浏览器' : '手机'} Tab 绿点`;
+      } else if ((device === 'browser' && state.phoneTakeover) || (device === 'phone' && state.browserTakeover)) {
+        state.lastLifecycleNote = `人工接管中，锁定当前屏不自动切换`;
+      } else if (state.inspectorPanel !== 'dual') {
+        const bothLive = s.browser && s.phone && isLive(s.browser.lastActiveAt) && isLive(s.phone.lastActiveAt);
+        if (bothLive && state.inspectorWidth >= 620) {
+          state.inspectorPanel = 'dual';
+          state.lastLifecycleNote = `浏览器与手机同时活跃且右栏宽敞 → 自动切入双屏并排`;
+        } else {
+          state.inspectorPanel = device;
+          state.lastLifecycleNote = device === 'browser' && !state.followActiveTab
+            ? `已固定在 ${s.browser.viewingTabId}；Agent 正在操作 ${s.browser.activeTabId}（可一键切回）`
+            : `已自动跟随到当前正在操作的${device === 'browser' ? '浏览器页 ' + s.browser.activeTabId : '手机 ' + s.phone.alias}`;
+        }
+      }
+    }
+
+    renderAll();
+    const ring = document.getElementById(device === 'browser' ? 'browserCursorRing' : 'phoneCursorRing');
+    if (ring) {
+      ring.style.left = device === 'browser' ? '74%' : '50%';
+      ring.style.top = device === 'browser' ? '82%' : '74%';
+      ring.classList.remove('fire');
+      void ring.offsetWidth;
+      ring.classList.add('fire');
+    }
+    const chat = document.getElementById('chatStream');
+    if (chat) chat.scrollTop = chat.scrollHeight;
+  }
+
+  // 模拟 2 分钟空闲自动收起
+  function simulateIdleTimeout() {
+    const s = curSession();
+    const past = nowSec() - 135; // 2 分 15 秒前
+    if (s.browser) {
+      s.browser.lastActiveAt = past;
+      s.browser.tabs.forEach(t => { t.inFlight = false; t.lastActiveAt = past; });
+    }
+    if (s.phone) {
+      s.phone.lastActiveAt = past;
+      s.phone.inFlight = false;
+    }
+
+    if (state.inspectorOpen && !state.inspectorPinned && !state.browserTakeover && !state.phoneTakeover && state.inspectorOpenedBy === 'auto') {
+      state.inspectorOpen = false;
+      state.lastLifecycleNote = '连续 2 分钟无设备操作 → 右侧实时屏已自动收起并断开视频流，把宽屏还给对话（下次操作将自动召回）';
+    } else if (state.inspectorOpen && (state.inspectorPinned || state.browserTakeover || state.phoneTakeover)) {
+      state.lastLifecycleNote = '已空闲 2 分钟，但因右侧屏处于「固定 / 接管」状态，保留画面并暂停后台推流';
+    } else {
+      state.lastLifecycleNote = '当前已为空闲收起状态（零推流消耗），点击顶部「模拟浏览器/手机操作」可测试自动召回';
+    }
+    renderAll();
+  }
+
   function renderSessionList() {
     const el = document.getElementById('sessionList');
-    const html = [
-      `<div class="nav-group-label"><span>活跃设备会话</span><span>实时归属</span></div>`
-    ];
+    const html = [`<div class="nav-group-label"><span>会话列表</span><span>活跃时间</span></div>`];
     for (const s of state.sessions) {
       const selected = s.id === state.selectedSessionId;
       const chips = [];
       if (s.browser) {
         const live = isLive(s.browser.lastActiveAt);
-        chips.push(`<span class="dev-chip ${live ? 'live' : ''}" data-jump-panel="browser" data-sid="${s.id}" title="打开该会话的浏览器实时屏"><span class="dot ${live ? 'live' : ''}"></span>${svgGlobe(11)}<span>${fmtRel(s.browser.lastActiveAt)}</span></span>`);
+        chips.push(`<span class="dev-chip ${live ? 'live' : ''}" data-jump="browser"><span class="dot ${live ? 'live' : ''}"></span>${svgGlobe(11)}<span>${fmtRel(s.browser.lastActiveAt)}</span></span>`);
       }
       if (s.phone) {
         const live = isLive(s.phone.lastActiveAt);
         const warn = !!s.phone.conflictWith;
-        chips.push(`<span class="dev-chip ${warn ? 'warn' : (live ? 'live' : '')}" data-jump-panel="phone" data-sid="${s.id}" title="打开该会话的手机实时屏"><span class="dot ${warn ? 'warn' : (live ? 'live' : '')}"></span>${svgPhone(11)}<span>${fmtRel(s.phone.lastActiveAt)}</span></span>`);
+        chips.push(`<span class="dev-chip ${warn ? 'warn' : (live ? 'live' : '')}" data-jump="phone"><span class="dot ${warn ? 'warn' : (live ? 'live' : '')}"></span>${svgPhone(11)}<span>${s.phone.alias} · ${fmtRel(s.phone.lastActiveAt)}</span></span>`);
       }
       html.push(`
-        <button type="button" class="session-row ${selected ? 'active' : ''}" data-select-session="${s.id}">
+        <button type="button" class="session-row ${selected ? 'active' : ''}" data-sid="${s.id}">
           <div class="session-row-top">
             ${svgAgent(s.agent)}
             <span class="session-name">${s.name}</span>
             <span class="session-id-tag mono">${s.id.slice(-4)}</span>
           </div>
-          <div class="session-row-meta">
-            ${chips.length ? chips.join('') : '<span class="dev-chip">未使用设备</span>'}
-          </div>
+          <div class="session-row-meta">${chips.join('')}</div>
         </button>
       `);
     }
     el.innerHTML = html.join('');
-
-    el.querySelectorAll('[data-select-session]').forEach(btn => {
+    el.querySelectorAll('[data-sid]').forEach(btn => {
       btn.addEventListener('click', (e) => {
-        const chip = e.target.closest('[data-jump-panel]');
-        const sid = btn.getAttribute('data-select-session');
-        state.selectedSessionId = sid;
+        const jump = e.target.closest('[data-jump]')?.getAttribute('data-jump');
+        state.selectedSessionId = btn.getAttribute('data-sid');
         state.browserTakeover = false;
         state.phoneTakeover = false;
-        if (chip) {
-          state.inspectorPanel = chip.getAttribute('data-jump-panel');
+        state.userDismissedThisTurn = false;
+        const s = curSession();
+        const hasLive = (s.browser && isLive(s.browser.lastActiveAt)) || (s.phone && isLive(s.phone.lastActiveAt));
+        if (jump) {
           state.inspectorOpen = true;
+          state.inspectorOpenedBy = 'user';
+          state.inspectorPanel = jump;
+        } else if (!hasLive && !state.inspectorPinned) {
+          state.inspectorOpen = false;
+          state.lastLifecycleNote = '该会话当前无活跃设备操作，右侧默认收起，把空间留给对话（可点顶栏胶囊按需打开）';
         } else {
-          const s = curSession();
-          if (state.inspectorPanel === 'browser' && !s.browser && s.phone) state.inspectorPanel = 'phone';
-          if (state.inspectorPanel === 'phone' && !s.phone && s.browser) state.inspectorPanel = 'browser';
+          state.inspectorOpen = true;
+          state.inspectorOpenedBy = 'auto';
+          state.inspectorPanel = s.browser && isLive(s.browser.lastActiveAt) ? 'browser' : (s.phone ? 'phone' : 'browser');
+          state.lastLifecycleNote = '该会话有活跃设备操作，右侧已自动展开实时屏';
         }
         renderAll();
       });
     });
   }
 
-  // 渲染中间对话流
   function renderCenter() {
     const s = curSession();
     document.getElementById('centerSessionTitle').textContent = s.name;
-    document.getElementById('centerSessionId').textContent = `ROAMI_SESSION=${s.id}`;
+    document.getElementById('centerSessionId').textContent = `自动透传 ${s.id.slice(-8)}`;
+
+    // 顶栏设备胶囊（即使右侧收起，也一眼看见活跃状态并可一键展开）
+    const cap = document.getElementById('headerDeviceCapsules');
+    const items = [];
+    if (s.browser) {
+      const live = isLive(s.browser.lastActiveAt);
+      items.push(`<button type="button" class="dev-chip clickable ${live ? 'live' : ''}" data-head-open="browser"><span class="dot ${live ? 'live' : ''}"></span>${svgGlobe(11)}<span>浏览器 · ${fmtRel(s.browser.lastActiveAt)}</span></button>`);
+    }
+    if (s.phone) {
+      const live = isLive(s.phone.lastActiveAt);
+      items.push(`<button type="button" class="dev-chip clickable ${s.phone.conflictWith ? 'warn' : (live ? 'live' : '')}" data-head-open="phone"><span class="dot ${s.phone.conflictWith ? 'warn' : (live ? 'live' : '')}"></span>${svgPhone(11)}<span>${s.phone.alias} · ${fmtRel(s.phone.lastActiveAt)}</span></button>`);
+    }
+    cap.innerHTML = items.join('');
+    cap.querySelectorAll('[data-head-open]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.inspectorOpen = true;
+        state.inspectorOpenedBy = 'user';
+        state.userDismissedThisTurn = false;
+        state.inspectorPanel = btn.getAttribute('data-head-open');
+        state.lastLifecycleNote = '已手动打开右侧设备屏（手动打开的屏不会因空闲自动关闭）';
+        renderAll();
+      });
+    });
+
+    // 状态条
+    document.getElementById('autoLifecycleStrip').innerHTML = `
+      <span><strong>收放策略：</strong>${state.lastLifecycleNote}</span>
+      <span class="mono">${state.inspectorOpen ? (state.inspectorPinned ? '已固定' : (state.inspectorOpenedBy === 'auto' ? '自动展开 · 2m空闲收起' : '手动展开')) : '已收起 · 0 推流'}</span>
+    `;
+
+    // 消息流
     const stream = document.getElementById('chatStream');
     stream.innerHTML = s.messages.map(m => {
       if (m.role === 'tool') {
-        const devLabel = m.device === 'browser' ? '浏览器' : '手机';
         return `
           <div class="tool-card">
             <div class="tool-card-top">
               <code class="tool-cmd">$ ${m.cmd}</code>
               <button type="button" class="tool-jump" data-open-device="${m.device}">
                 ${m.device === 'browser' ? svgGlobe(12) : svgPhone(12)}
-                <span>查看${devLabel}屏</span>
+                <span>查看${m.device === 'browser' ? '浏览器' : '手机'}屏</span>
               </button>
             </div>
-            <div class="tool-meta">
-              <span>${m.meta}</span>
-              <span>·</span>
-              <span>${fmtRel(m.at)}</span>
-            </div>
+            <div class="tool-meta"><span>${m.meta}</span><span>·</span><span>${fmtRel(m.at)}</span></div>
           </div>
         `;
       }
       return `
         <div class="msg-block">
-          <div class="msg-role">
-            <strong>${m.role === 'user' ? '你' : (s.agent === 'claude' ? 'Claude Code' : 'Codex')}</strong>
-            <span>${m.at}</span>
-          </div>
+          <div class="msg-role"><strong>${m.role === 'user' ? '你' : (s.agent === 'claude' ? 'Claude Code' : 'Codex')}</strong><span>${m.at}</span></div>
           <div class="msg-text">${m.text}</div>
         </div>
       `;
     }).join('');
-
     stream.querySelectorAll('[data-open-device]').forEach(btn => {
       btn.addEventListener('click', () => {
-        state.inspectorPanel = btn.getAttribute('data-open-device');
         state.inspectorOpen = true;
+        state.inspectorOpenedBy = 'user';
+        state.inspectorPanel = btn.getAttribute('data-open-device');
         renderAll();
       });
     });
   }
 
-  // 渲染浏览器画布内部模拟页面
   function renderBrowserMockContent(tab, takeover) {
     if (tab.pageKind === 'checkout') {
       return `
         <div class="sim-page-nav">
           <strong>Shop Staging · 订单确认</strong>
-          <span class="mono" style="color:var(--text-dim)">ORD-8824 · ${takeover ? '人工接管中' : 'Agent 自动操作中'}</span>
+          <span class="mono" style="color:var(--text-dim)">${takeover ? '人工接管中' : '观察模式'}</span>
         </div>
         <div class="sim-page-body">
           <div class="sim-kpi-row">
             <div class="sim-card"><div class="sim-card-label">商品小计</div><div class="sim-card-val">¥248.00</div></div>
-            <div class="sim-card"><div class="sim-card-label">优惠码 SUMMER20</div><div class="sim-card-val" style="color:var(--ok)">-¥50.00</div></div>
+            <div class="sim-card"><div class="sim-card-label">优惠码</div><div class="sim-card-val" style="color:var(--ok)">-¥50.00</div></div>
             <div class="sim-card"><div class="sim-card-label">实付金额</div><div class="sim-card-val" style="color:var(--accent)">¥198.00</div></div>
           </div>
           <div class="sim-table">
@@ -1697,7 +1657,7 @@
           </div>
           <div style="display:flex;justify-content:space-between;align-items:center;margin-top:auto">
             <span style="font-size:12px;color:var(--text-dim)">最近动作：<code class="mono">${tab.lastAction}</code></span>
-            <button type="button" class="sim-btn" id="simCheckoutBtn">${takeover ? '点击测试接管交互' : '提交并唤起支付'}</button>
+            <button type="button" class="sim-btn">提交并唤起支付</button>
           </div>
         </div>
       `;
@@ -1705,7 +1665,7 @@
     return `
       <div class="sim-page-nav">
         <strong>${tab.title}</strong>
-        <span class="mono" style="color:var(--text-dim)">${tab.sleeping ? '标签已休眠' : '已连接 CDP'}</span>
+        <span class="mono" style="color:var(--text-dim)">${tab.sleeping ? '已休眠' : 'CDP 推流中'}</span>
       </div>
       <div class="sim-page-body">
         <div class="sim-card">
@@ -1713,50 +1673,38 @@
           <div class="mono" style="font-size:12px;margin-top:4px;color:var(--accent)">${tab.url}</div>
         </div>
         <div class="sim-card" style="flex:1;display:flex;flex-direction:column;justify-content:center;gap:6px">
-          <div class="sim-card-label">实时画面快照（JPEG 二进制流 · 自适应码率）</div>
-          <div style="font-size:13px;color:var(--text-bright)">最近命令：<code class="mono">${tab.lastAction}</code></div>
-          <div style="font-size:12px;color:var(--text-dim)">${tab.sleeping ? '该标签已超过空闲阈值自动冻结，点击唤醒或执行新命令后恢复推流。' : '帧传输经由现有 /api/browser/stream?target=' + tab.id + ' 复用，关闭右侧面板时自动断开。'}</div>
+          <div class="sim-card-label">后台 Tab 独立抽帧（不抢 Chrome 前台焦点）</div>
+          <div style="font-size:13px">最近动作：<code class="mono">${tab.lastAction}</code></div>
+          <div style="font-size:12px;color:var(--text-dim)">复用 /api/browser/stream?target=${tab.id}，面板收起后立即断流。</div>
         </div>
       </div>
     `;
   }
 
-  // 渲染手机画布内部模拟页面
   function renderPhoneMock(phone, takeover) {
     return `
-      <div class="phone-frame ${takeover ? 'takeover' : ''}" id="phoneFrameBox">
-        <div class="phone-screen-inner" id="phoneScreenInner">
-          <div class="phone-os-bar">
-            <span>14:43</span>
-            <span>5G · 92%</span>
-          </div>
+      <div class="phone-frame ${takeover ? 'takeover' : ''}">
+        <div class="phone-screen-inner">
+          <div class="phone-os-bar"><span>14:43</span><span>5G · 92%</span></div>
           <div class="phone-app-body">
-            <div style="font-size:12px;font-weight:600;color:var(--text-bright)">${phone.app}</div>
-            <div class="phone-app-card">
-              <div style="font-size:11px;color:var(--text-dim)">设备标识</div>
-              <div class="mono" style="font-size:12px;margin-top:2px;color:var(--accent)">${phone.serial}</div>
+            <div style="font-size:12px;font-weight:600">${phone.app}</div>
+            <div class="phone-app-card" title="完整 ADB 序列号：${phone.serial}">
+              <div style="font-size:11px;color:var(--text-dim)">极简设备短名</div>
+              <div class="mono" style="font-size:13px;margin-top:2px;color:var(--accent)">${phone.alias} · ${phone.model}</div>
             </div>
             <div class="phone-app-card" style="flex:1;display:flex;flex-direction:column;justify-content:space-between">
               <div>
-                <div style="font-size:11px;color:var(--text-dim)">当前屏幕状态</div>
+                <div style="font-size:11px;color:var(--text-dim)">当前画面</div>
                 <div style="font-size:13px;font-weight:600;margin-top:4px">实付金额 ¥198.00</div>
-                <div style="font-size:11px;color:var(--text-dim);margin-top:4px">最近操作：${phone.history[0]?.detail || '等待操作'}</div>
+                <div style="font-size:11px;color:var(--text-dim);margin-top:4px">${phone.history[0]?.detail || ''}</div>
               </div>
-              <button type="button" class="sim-btn" style="width:100%;height:30px" id="simPhoneTapBtn">
-                ${takeover ? '点击此处发送人工 Tap' : '确认支付 ¥198.00'}
-              </button>
+              <button type="button" class="sim-btn" style="width:100%;height:30px">${takeover ? '人工接管中（可点按）' : '确认支付 ¥198.00'}</button>
             </div>
           </div>
           <div class="phone-nav-keys">
-            <button type="button" class="phone-nav-btn" title="返回" aria-label="返回">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
-            </button>
-            <button type="button" class="phone-nav-btn" title="主页" aria-label="主页">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="7"/></svg>
-            </button>
-            <button type="button" class="phone-nav-btn" title="最近任务" aria-label="最近任务">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>
-            </button>
+            <button type="button" class="phone-nav-btn" aria-label="返回"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="15 18 9 12 15 6"/></svg></button>
+            <button type="button" class="phone-nav-btn" aria-label="主页"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="7"/></svg></button>
+            <button type="button" class="phone-nav-btn" aria-label="最近任务"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="5" y="5" width="14" height="14" rx="2"/></svg></button>
           </div>
           <div class="agent-cursor-ring" id="phoneCursorRing"></div>
         </div>
@@ -1764,7 +1712,6 @@
     `;
   }
 
-  // 渲染右侧 Inspector
   function renderInspector() {
     const s = curSession();
     const col = document.getElementById('inspectorCol');
@@ -1773,9 +1720,11 @@
     rail.classList.toggle('hidden', !state.inspectorOpen);
     col.style.width = `${state.inspectorWidth}px`;
     col.style.flexBasis = `${state.inspectorWidth}px`;
-    document.getElementById('toggleInspectorText').textContent = state.inspectorOpen ? '收起设备屏' : '展开设备屏';
 
-    // Tab 活跃点状态
+    const pinBtn = document.getElementById('btnPinPanel');
+    pinBtn.classList.toggle('primary', state.inspectorPinned);
+    pinBtn.textContent = state.inspectorPinned ? '已固定' : '固定';
+
     const bDot = document.getElementById('tabDotBrowser');
     const pDot = document.getElementById('tabDotPhone');
     bDot.classList.toggle('hidden', !s.browser);
@@ -1787,237 +1736,168 @@
     document.querySelectorAll('.ins-tab').forEach(btn => {
       const p = btn.getAttribute('data-panel');
       btn.classList.toggle('active', p === state.inspectorPanel);
-      btn.setAttribute('aria-selected', String(p === state.inspectorPanel));
     });
 
     const body = document.getElementById('inspectorBody');
 
     if (state.inspectorPanel === 'files') {
-      body.innerHTML = `
-        <div class="simple-tree">
-          <div style="font-size:12px;color:var(--text-dim);margin-bottom:4px">工作目录：<span class="mono">${s.cwd}</span></div>
-          <div class="tree-item"><strong>frontend/src/components/shell/InspectorPanels.tsx</strong><span class="mono">M</span></div>
-          <div class="tree-item"><strong>internal/browsertabs/catalog.go</strong><span class="mono">M</span></div>
-          <div class="tree-item"><strong>internal/cli/device/adb.go</strong><span class="mono">M</span></div>
-          <div class="tree-item"><strong>internal/deviceactivity/ledger.go</strong><span class="mono">A</span></div>
-        </div>
-      `;
+      body.innerHTML = `<div class="simple-tree"><div style="font-size:12px;color:var(--text-dim)">工作目录：<span class="mono">${s.cwd}</span></div><div class="tree-item"><strong>internal/deviceactivity/ledger.go</strong><span class="mono">A</span></div><div class="tree-item"><strong>internal/cli/device/adb.go</strong><span class="mono">M</span></div><div class="tree-item"><strong>frontend/src/components/shell/InspectorPanels.tsx</strong><span class="mono">M</span></div></div>`;
       return;
     }
-
     if (state.inspectorPanel === 'git') {
-      body.innerHTML = `
-        <div class="simple-tree">
-          <div style="font-size:12px;color:var(--text-dim);margin-bottom:4px">当前分支：<span class="mono">${s.branch}</span></div>
-          <div class="tree-item"><span>工作区改动：4 个文件待提交</span><span class="dev-chip">clean</span></div>
-          <div class="tree-item"><span>与远程 main 同步状态</span><span class="mono">ahead 2</span></div>
-        </div>
-      `;
+      body.innerHTML = `<div class="simple-tree"><div style="font-size:12px;color:var(--text-dim)">分支：<span class="mono">${s.branch}</span></div><div class="tree-item"><span>正在查看 Git 时，Agent 操作设备不会强行切走本页</span><span class="dev-chip">防打扰</span></div></div>`;
       return;
     }
 
     if (state.inspectorPanel === 'browser') {
       if (!s.browser) {
-        body.innerHTML = `
-          <div class="empty-state">
-            ${svgGlobe(28)}
-            <p>该会话尚未打开浏览器标签。执行 <code class="mono">roami chrome</code> 后将自动绑定并展示实时屏。</p>
-            <button type="button" class="tt-act" id="btnBindMockBrowser">为此会话打开新标签</button>
-          </div>
-        `;
-        document.getElementById('btnBindMockBrowser')?.addEventListener('click', () => {
-          s.browser = {
-            active: true,
-            lastActiveAt: nowSec(),
-            activeTabId: 'tab-new',
-            tabs: [{ id: 'tab-new', title: 'Roami Dev Preview', url: 'http://127.0.0.1:8080/home', lastAction: 'new http://127.0.0.1:8080/home', lastActiveAt: nowSec(), pageKind: 'docs', metrics: { latency: '16ms', fps: '20 fps', quality: '清晰' } }],
-            history: [{ cmd: 'roami chrome new http://127.0.0.1:8080/home', detail: '新建会话专属标签', at: nowSec() }]
-          };
-          renderAll();
-        });
+        body.innerHTML = `<div class="empty-state">${svgGlobe(28)}<p>该会话尚无浏览器标签。执行 <code class="mono">roami chrome</code> 将自动绑定并弹出实时屏。</p></div>`;
         return;
       }
-
+      const viewTab = s.browser.tabs.find(t => t.id === s.browser.viewingTabId) || s.browser.tabs[0];
       const activeTab = s.browser.tabs.find(t => t.id === s.browser.activeTabId) || s.browser.tabs[0];
       const live = isLive(s.browser.lastActiveAt);
+      const diverged = !state.followActiveTab && viewTab.id !== activeTab.id;
 
       body.innerHTML = `
         <div class="screen-status-bar">
           <div class="screen-identity">
-            <span class="dev-chip ${live ? 'live' : ''}"><span class="dot ${live ? 'live' : ''}"></span><span>${live ? '实时活跃' : '已空闲'} · ${fmtRel(s.browser.lastActiveAt)}</span></span>
-            <span class="mono" style="color:var(--text-dim)">${activeTab.metrics.latency} · ${activeTab.metrics.fps}</span>
+            <span class="dev-chip ${live ? 'live' : ''}"><span class="dot ${live ? 'live' : ''}"></span><span>${live ? '操作活跃' : '空闲'} · ${fmtRel(s.browser.lastActiveAt)}</span></span>
+            <span class="mono" style="color:var(--text-dim)">${viewTab.metrics.latency} · ${viewTab.metrics.fps}</span>
           </div>
           <div class="screen-controls">
-            <button type="button" class="tt-act ${state.followActiveTab ? 'ok' : ''}" id="btnFollowTab" title="Agent 切换标签时画面自动跟随">
-              <span>${state.followActiveTab ? '自动跟随' : '已固定标签'}</span>
-            </button>
-            <button type="button" class="tt-act ${state.browserTakeover ? 'primary' : ''}" id="btnBrowserTakeover">
-              <span>${state.browserTakeover ? '退出接管' : '接管操作'}</span>
-            </button>
+            <button type="button" class="tt-act ${state.followActiveTab ? 'ok' : ''}" id="btnFollowTab">${state.followActiveTab ? '自动跟随' : '已固定本页'}</button>
+            <button type="button" class="tt-act ${state.browserTakeover ? 'primary' : ''}" id="btnBrowserTakeover">${state.browserTakeover ? '退出接管' : '接管操作'}</button>
           </div>
         </div>
 
         <div class="browser-tabs-strip">
           ${s.browser.tabs.map(t => `
-            <button type="button" class="b-tab ${t.id === activeTab.id ? 'active' : ''}" data-pick-tab="${t.id}" title="${t.title} · ${t.url}">
-              <span class="dot ${isLive(t.lastActiveAt) ? 'live' : ''}"></span>
+            <button type="button" class="b-tab ${t.id === viewTab.id ? 'active' : ''}" data-pick-tab="${t.id}" title="${t.title}">
+              <span class="dot ${t.id === activeTab.id && isLive(t.lastActiveAt) ? 'live' : ''}"></span>
               <span class="b-tab-title">${t.title}</span>
             </button>
           `).join('')}
         </div>
 
-        <div class="browser-omnibox">
-          <div class="omni-url" title="${activeTab.url}">
-            ${svgGlobe(13)}
-            <span class="mono">${activeTab.url}</span>
+        ${diverged ? `
+          <div class="follow-banner">
+            <span>Agent 当前正在操作另一个标签：<strong>${activeTab.title}</strong>（${fmtRel(activeTab.lastActiveAt)}）</span>
+            <button type="button" class="tt-act primary" id="btnJumpActiveTab" style="height:24px;padding:0 8px">切回当前操作页</button>
           </div>
-          <span class="env-pill mono">${activeTab.id}</span>
+        ` : ''}
+
+        <div class="browser-omnibox">
+          <div class="omni-url" title="${viewTab.url}">${svgGlobe(13)}<span class="mono">${viewTab.url}</span></div>
+          <span class="env-pill mono">${viewTab.id}</span>
         </div>
 
         <div class="mirror-stage">
-          <div class="browser-canvas ${state.browserTakeover ? 'takeover' : ''}" id="browserCanvasBox">
-            ${renderBrowserMockContent(activeTab, state.browserTakeover)}
+          <div class="browser-canvas ${state.browserTakeover ? 'takeover' : ''}">
+            ${renderBrowserMockContent(viewTab, state.browserTakeover)}
             <div class="agent-cursor-ring" id="browserCursorRing"></div>
-            <div class="agent-action-toast" id="browserActionToast">
+            <div class="agent-action-toast">
               <span class="dot ${live ? 'live' : ''}"></span>
-              <span>${state.browserTakeover ? '人工接管模式（control=1）' : '观察模式（control=0）'} · ${activeTab.lastAction}</span>
+              <span>${state.browserTakeover ? '人工接管（control=1）' : '观察模式（control=0）'} · ${viewTab.lastAction}</span>
             </div>
           </div>
         </div>
 
         <div class="activity-footer">
-          <div class="activity-footer-head">
-            <span>最近浏览器操作（会话归属）</span>
-            <span class="mono">${s.browser.tabs.length} 个标签</span>
-          </div>
+          <div class="activity-footer-head"><span>最近操作（免传 sessionId / targetId）</span><span class="mono">${s.browser.tabs.length} 个标签</span></div>
           <div class="activity-log-list">
-            ${s.browser.history.slice(0, 4).map(h => `
-              <div class="activity-log-item">
-                <span class="activity-log-cmd">${h.detail} · <code class="mono" style="color:var(--text-dim)">${h.cmd}</code></span>
-                <span class="activity-log-time">${fmtRel(h.at)}</span>
-              </div>
-            `).join('')}
+            ${s.browser.history.slice(0, 3).map(h => `<div class="activity-log-item"><span class="activity-log-cmd">${h.detail} · <code class="mono" style="color:var(--text-dim)">${h.cmd}</code></span><span class="activity-log-time">${fmtRel(h.at)}</span></div>`).join('')}
           </div>
         </div>
       `;
 
       body.querySelectorAll('[data-pick-tab]').forEach(btn => {
         btn.addEventListener('click', () => {
-          s.browser.activeTabId = btn.getAttribute('data-pick-tab');
-          renderInspector();
+          const picked = btn.getAttribute('data-pick-tab');
+          s.browser.viewingTabId = picked;
+          if (picked !== s.browser.activeTabId) {
+            state.followActiveTab = false;
+            state.lastLifecycleNote = `已手动固定查看 ${picked}，Agent 切换其他标签时不会打断你`;
+          }
+          renderAll();
         });
       });
       document.getElementById('btnFollowTab')?.addEventListener('click', () => {
         state.followActiveTab = !state.followActiveTab;
+        if (state.followActiveTab) s.browser.viewingTabId = s.browser.activeTabId;
         renderInspector();
+      });
+      document.getElementById('btnJumpActiveTab')?.addEventListener('click', () => {
+        state.followActiveTab = true;
+        s.browser.viewingTabId = s.browser.activeTabId;
+        state.lastLifecycleNote = `已切回并恢复自动跟随 ${s.browser.activeTabId}`;
+        renderAll();
       });
       document.getElementById('btnBrowserTakeover')?.addEventListener('click', () => {
         state.browserTakeover = !state.browserTakeover;
         renderInspector();
-      });
-      document.getElementById('simCheckoutBtn')?.addEventListener('click', () => {
-        triggerVisualPulse('browser', 78, 84, state.browserTakeover ? '人工点击：提交并唤起支付' : 'Agent 点击：提交并唤起支付');
       });
       return;
     }
 
     if (state.inspectorPanel === 'phone') {
       if (!s.phone) {
-        body.innerHTML = `
-          <div class="empty-state">
-            ${svgPhone(28)}
-            <p>该会话尚未使用手机设备。执行 <code class="mono">roami adb</code> 后将自动绑定对应设备序列号并展示实时屏。</p>
-          </div>
-        `;
+        body.innerHTML = `<div class="empty-state">${svgPhone(28)}<p>该会话尚未使用手机。执行 <code class="mono">roami adb</code> 后将自动绑定设备短名并弹出实时屏。</p></div>`;
         return;
       }
-
       const live = isLive(s.phone.lastActiveAt);
       body.innerHTML = `
         <div class="screen-status-bar">
           <div class="screen-identity">
             <span class="dev-chip ${s.phone.conflictWith ? 'warn' : (live ? 'live' : '')}">
               <span class="dot ${s.phone.conflictWith ? 'warn' : (live ? 'live' : '')}"></span>
-              <span>${live ? '操作中' : '空闲'} · ${fmtRel(s.phone.lastActiveAt)}</span>
+              <span>${s.phone.alias} · ${fmtRel(s.phone.lastActiveAt)}</span>
             </span>
-            <span class="mono" style="color:var(--text-dim)">${s.phone.model}</span>
+            <span style="color:var(--text-dim)" title="完整序列号：${s.phone.serial}">${s.phone.model}</span>
           </div>
           <div class="screen-controls">
-            <button type="button" class="tt-act ${state.phoneTakeover ? 'primary' : ''}" id="btnPhoneTakeover">
-              <span>${state.phoneTakeover ? '退出接管' : '接管操作'}</span>
-            </button>
+            <button type="button" class="tt-act ${state.phoneTakeover ? 'primary' : ''}" id="btnPhoneTakeover">${state.phoneTakeover ? '退出接管' : '接管操作'}</button>
           </div>
         </div>
 
         ${s.phone.conflictWith ? `
           <div class="conflict-banner">
-            <span>共享提示：设备 <strong class="mono">${s.phone.serial}</strong> 在 ${fmtRel(s.phone.conflictWith.lastActiveAt)} 曾被「${s.phone.conflictWith.sessionName}」操作</span>
+            <span>共享提示：<strong>${s.phone.alias}</strong> 在 ${fmtRel(s.phone.conflictWith.lastActiveAt)} 曾被「${s.phone.conflictWith.sessionName}」操作</span>
             <button type="button" class="tt-act warn" id="btnDismissConflict" style="height:24px;padding:0 8px">已知晓</button>
           </div>
         ` : ''}
 
-        <div class="mirror-stage">
-          ${renderPhoneMock(s.phone, state.phoneTakeover)}
-        </div>
+        <div class="mirror-stage">${renderPhoneMock(s.phone, state.phoneTakeover)}</div>
 
         <div class="activity-footer">
-          <div class="activity-footer-head">
-            <span>最近 ADB 操作（${s.phone.serial}）</span>
-            <span class="mono">${state.phoneTakeover ? 'control=1' : 'control=0'}</span>
-          </div>
+          <div class="activity-footer-head"><span>最近 ADB 操作（短名 ${s.phone.alias}）</span><span class="mono">${state.phoneTakeover ? 'control=1' : 'control=0'}</span></div>
           <div class="activity-log-list">
-            ${s.phone.history.slice(0, 4).map(h => `
-              <div class="activity-log-item">
-                <span class="activity-log-cmd">${h.detail} · <code class="mono" style="color:var(--text-dim)">${h.cmd}</code></span>
-                <span class="activity-log-time">${fmtRel(h.at)}</span>
-              </div>
-            `).join('')}
+            ${s.phone.history.slice(0, 3).map(h => `<div class="activity-log-item"><span class="activity-log-cmd">${h.detail} · <code class="mono" style="color:var(--text-dim)">${h.cmd}</code></span><span class="activity-log-time">${fmtRel(h.at)}</span></div>`).join('')}
           </div>
         </div>
       `;
-
-      document.getElementById('btnPhoneTakeover')?.addEventListener('click', () => {
-        state.phoneTakeover = !state.phoneTakeover;
-        renderInspector();
-      });
-      document.getElementById('btnDismissConflict')?.addEventListener('click', () => {
-        s.phone.conflictWith = null;
-        renderAll();
-      });
-      document.getElementById('simPhoneTapBtn')?.addEventListener('click', () => {
-        triggerVisualPulse('phone', 50, 74, state.phoneTakeover ? '人工点按 (540, 1680)' : 'Agent 点按 (540, 1680)');
-      });
+      document.getElementById('btnPhoneTakeover')?.addEventListener('click', () => { state.phoneTakeover = !state.phoneTakeover; renderInspector(); });
+      document.getElementById('btnDismissConflict')?.addEventListener('click', () => { s.phone.conflictWith = null; renderAll(); });
       return;
     }
 
     if (state.inspectorPanel === 'dual') {
-      const bTab = s.browser?.tabs.find(t => t.id === s.browser.activeTabId) || s.browser?.tabs[0];
+      const bTab = s.browser?.tabs.find(t => t.id === s.browser.viewingTabId) || s.browser?.tabs[0];
       body.innerHTML = `
         <div class="dual-stage">
           <div class="dual-cell">
-            <div class="dual-cell-head">
-              <span>${svgGlobe(12)} 浏览器 · ${s.browser ? fmtRel(s.browser.lastActiveAt) : '未启用'}</span>
-              <span class="mono" style="color:var(--text-dim)">${bTab ? bTab.id : '-'}</span>
-            </div>
-            <div class="mirror-stage" style="padding:8px">
-              ${bTab ? `<div class="browser-canvas">${renderBrowserMockContent(bTab, false)}</div>` : '<div class="empty-state"><p>无浏览器标签</p></div>'}
-            </div>
+            <div class="dual-cell-head"><span>${svgGlobe(12)} 浏览器 · ${s.browser ? fmtRel(s.browser.lastActiveAt) : '无'}</span><span class="mono">${bTab ? bTab.id : '-'}</span></div>
+            <div class="mirror-stage" style="padding:8px">${bTab ? `<div class="browser-canvas">${renderBrowserMockContent(bTab, false)}</div>` : '<div class="empty-state"><p>无浏览器标签</p></div>'}</div>
           </div>
           <div class="dual-cell">
-            <div class="dual-cell-head">
-              <span>${svgPhone(12)} 手机 · ${s.phone ? fmtRel(s.phone.lastActiveAt) : '未启用'}</span>
-              <span class="mono" style="color:var(--text-dim)">${s.phone ? s.phone.serial : '-'}</span>
-            </div>
-            <div class="mirror-stage" style="padding:8px">
-              ${s.phone ? renderPhoneMock(s.phone, false) : '<div class="empty-state"><p>无手机设备</p></div>'}
-            </div>
+            <div class="dual-cell-head"><span>${svgPhone(12)} 手机 · ${s.phone ? s.phone.alias + ' · ' + fmtRel(s.phone.lastActiveAt) : '无'}</span></div>
+            <div class="mirror-stage" style="padding:8px">${s.phone ? renderPhoneMock(s.phone, false) : '<div class="empty-state"><p>无手机设备</p></div>'}</div>
           </div>
         </div>
       `;
     }
   }
 
-  // 全局浏览器反查视图
   function renderGlobalBrowser() {
     const el = document.getElementById('viewGlobalBrowser');
     const cards = [];
@@ -2028,46 +1908,29 @@
         cards.push(`
           <article class="resource-card">
             <div class="resource-card-top">
-              <div>
-                <div class="resource-title">${tab.title}</div>
-                <div class="resource-url mono">${tab.url}</div>
-              </div>
+              <div><div class="resource-title">${tab.title}</div><div class="resource-url mono">${tab.url}</div></div>
               <span class="dev-chip ${live ? 'live' : ''}"><span class="dot ${live ? 'live' : ''}"></span><span>${tab.sleeping ? '休眠' : fmtRel(tab.lastActiveAt)}</span></span>
             </div>
             <div class="owner-bar">
-              <div style="display:flex;align-items:center;gap:8px;min-width:0">
-                ${svgAgent(s.agent)}
-                <div style="min-width:0">
-                  <div style="font-weight:500">${s.name}</div>
-                  <div class="mono" style="font-size:11px;color:var(--text-dim)">${s.id} · ${tab.lastAction}</div>
-                </div>
-              </div>
-              <button type="button" class="tt-act" data-goto-session="${s.id}" data-goto-panel="browser">进入会话屏</button>
+              <div style="display:flex;align-items:center;gap:8px">${svgAgent(s.agent)}<div><div style="font-weight:500">${s.name}</div><div class="mono" style="font-size:11px;color:var(--text-dim)">${tab.id} · ${tab.lastAction}</div></div></div>
+              <button type="button" class="tt-act" data-goto="${s.id}" data-panel="browser">进入会话屏</button>
             </div>
           </article>
         `);
       }
     }
-    el.innerHTML = `
-      <div class="tt-pagehead">
-        <div>
-          <h2>全局浏览器标签归属</h2>
-          <p>按 <code class="mono">ownerSessionId</code> 实时反查每个 Chrome 标签页对应的智能体会话与最近活跃时间。</p>
-        </div>
-      </div>
-      <div class="global-grid">${cards.join('')}</div>
-    `;
-    el.querySelectorAll('[data-goto-session]').forEach(btn => {
+    el.innerHTML = `<div class="tt-pagehead"><div><h2>全局浏览器标签归属</h2><p>按会话归属反查每个标签页的创建者、当前操作者与活跃时间。</p></div></div><div class="global-grid">${cards.join('')}</div>`;
+    el.querySelectorAll('[data-goto]').forEach(btn => {
       btn.addEventListener('click', () => {
-        state.selectedSessionId = btn.getAttribute('data-goto-session');
-        state.inspectorPanel = btn.getAttribute('data-goto-panel');
+        state.selectedSessionId = btn.getAttribute('data-goto');
+        state.inspectorPanel = btn.getAttribute('data-panel');
         state.inspectorOpen = true;
+        state.inspectorOpenedBy = 'user';
         switchView('session');
       });
     });
   }
 
-  // 全局手机反查视图
   function renderGlobalPhone() {
     const el = document.getElementById('viewGlobalPhone');
     const cards = state.sessions.filter(s => s.phone).map(s => {
@@ -2076,48 +1939,28 @@
       return `
         <article class="resource-card">
           <div class="resource-card-top">
-            <div>
-              <div class="resource-title">${p.model}</div>
-              <div class="resource-url mono">${p.serial} · ${p.app}</div>
-            </div>
-            <span class="dev-chip ${p.conflictWith ? 'warn' : (live ? 'live' : '')}">
-              <span class="dot ${p.conflictWith ? 'warn' : (live ? 'live' : '')}"></span>
-              <span>${fmtRel(p.lastActiveAt)}</span>
-            </span>
+            <div><div class="resource-title">${p.alias} · ${p.model}</div><div class="resource-url mono" title="${p.serial}">底层序列号：${p.serial}</div></div>
+            <span class="dev-chip ${p.conflictWith ? 'warn' : (live ? 'live' : '')}"><span class="dot ${p.conflictWith ? 'warn' : (live ? 'live' : '')}"></span><span>${fmtRel(p.lastActiveAt)}</span></span>
           </div>
           <div class="owner-bar">
-            <div style="display:flex;align-items:center;gap:8px">
-              ${svgAgent(s.agent)}
-              <div>
-                <div style="font-weight:500">当前操作：${s.name}</div>
-                <div class="mono" style="font-size:11px;color:var(--text-dim)">${p.history[0]?.cmd || ''}</div>
-              </div>
-            </div>
-            <button type="button" class="tt-act" data-goto-session="${s.id}" data-goto-panel="phone">查看实时屏</button>
+            <div style="display:flex;align-items:center;gap:8px">${svgAgent(s.agent)}<div><div style="font-weight:500">当前操作：${s.name}</div><div class="mono" style="font-size:11px;color:var(--text-dim)">${p.history[0]?.cmd || ''}</div></div></div>
+            <button type="button" class="tt-act" data-goto="${s.id}" data-panel="phone">查看实时屏</button>
           </div>
         </article>
       `;
     });
-    el.innerHTML = `
-      <div class="tt-pagehead">
-        <div>
-          <h2>全局手机设备占用与归属</h2>
-          <p>通过 <code class="mono">roami adb</code> 轻量活动账本，实时掌握每台 Android 真机 / 模拟器的当前操作会话与最近活跃时间。</p>
-        </div>
-      </div>
-      <div class="global-grid">${cards.join('')}</div>
-    `;
-    el.querySelectorAll('[data-goto-session]').forEach(btn => {
+    el.innerHTML = `<div class="tt-pagehead"><div><h2>全局手机设备占用与短名映射</h2><p>用极简短名（emu1 / s24）替代长序列号，一目了然知道哪台真机/模拟器正在被谁操作。</p></div></div><div class="global-grid">${cards.join('')}</div>`;
+    el.querySelectorAll('[data-goto]').forEach(btn => {
       btn.addEventListener('click', () => {
-        state.selectedSessionId = btn.getAttribute('data-goto-session');
-        state.inspectorPanel = btn.getAttribute('data-goto-panel');
+        state.selectedSessionId = btn.getAttribute('data-goto');
+        state.inspectorPanel = btn.getAttribute('data-panel');
         state.inspectorOpen = true;
+        state.inspectorOpenedBy = 'user';
         switchView('session');
       });
     });
   }
 
-  // 移动端二级页视图（遵循 Mobile Material UI：不压缩桌面三栏，顶栏图标进全屏二级页）
   function renderMobile() {
     const el = document.getElementById('viewMobile');
     const s = curSession();
@@ -2126,20 +1969,13 @@
       <div class="mobile-device-shell">
         <div class="mobile-topbar">
           <div class="mobile-back-group">
-            <button type="button" class="mobile-icon-btn" id="mobToggleSub" aria-label="${state.mobileSubPageOpen ? '返回会话对话' : '返回会话列表'}">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
-            </button>
+            <button type="button" class="mobile-icon-btn" id="mobToggleSub" aria-label="返回"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="15 18 9 12 15 6"/></svg></button>
             <div style="min-width:0">
               <div style="font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${state.mobileSubPageOpen ? '实时设备屏' : s.name}</div>
-              <div style="font-size:11px;color:var(--text-dim)">${state.mobileSubPageOpen ? s.name : 'ROAMI_SESSION=' + s.id.slice(-8)}</div>
+              <div style="font-size:11px;color:var(--text-dim)">${state.mobileSubPageOpen ? s.name : '顶栏绿点提示正在操作'}</div>
             </div>
           </div>
-          ${!state.mobileSubPageOpen ? `
-            <button type="button" class="mobile-icon-btn" id="mobOpenScreen" aria-label="打开实时设备屏">
-              ${svgGlobe(20)}
-              <span class="mobile-live-dot"></span>
-            </button>
-          ` : `
+          ${!state.mobileSubPageOpen ? `<button type="button" class="mobile-icon-btn" id="mobOpenScreen" aria-label="打开实时设备屏">${svgGlobe(20)}<span class="mobile-live-dot"></span></button>` : `
             <div class="seg-group">
               <button type="button" class="seg-btn ${state.mobileScreenTab === 'browser' ? 'active' : ''}" data-mob-tab="browser">浏览器</button>
               <button type="button" class="seg-btn ${state.mobileScreenTab === 'phone' ? 'active' : ''}" data-mob-tab="phone">手机</button>
@@ -2149,79 +1985,27 @@
         <div class="mobile-body">
           ${state.mobileSubPageOpen ? `
             <div class="screen-status-bar">
-              <span class="dev-chip live"><span class="dot live"></span><span>${state.mobileScreenTab === 'browser' ? (s.browser ? fmtRel(s.browser.lastActiveAt) : '空闲') : (s.phone ? fmtRel(s.phone.lastActiveAt) : '空闲')}</span></span>
-              <span class="mono" style="font-size:11px;color:var(--text-dim)">观察模式 · 单容器滚动</span>
+              <span class="dev-chip live"><span class="dot live"></span><span>${state.mobileScreenTab === 'browser' ? (s.browser ? fmtRel(s.browser.lastActiveAt) : '空闲') : (s.phone ? s.phone.alias + ' · ' + fmtRel(s.phone.lastActiveAt) : '空闲')}</span></span>
+              <span class="mono" style="font-size:11px;color:var(--text-dim)">MobileSubPage</span>
             </div>
             <div class="mirror-stage" style="padding:12px">
               ${state.mobileScreenTab === 'browser'
-                ? (bTab ? `<div class="browser-canvas">${renderBrowserMockContent(bTab, false)}</div>` : '<div class="empty-state"><p>该会话尚无浏览器标签</p></div>')
-                : (s.phone ? renderPhoneMock(s.phone, false) : '<div class="empty-state"><p>该会话尚无手机设备</p></div>')}
+                ? (bTab ? `<div class="browser-canvas">${renderBrowserMockContent(bTab, false)}</div>` : '<div class="empty-state"><p>无浏览器标签</p></div>')
+                : (s.phone ? renderPhoneMock(s.phone, false) : '<div class="empty-state"><p>无手机设备</p></div>')}
             </div>
           ` : `
             <div class="chat-scroll" style="padding:12px">
-              ${s.messages.slice(-3).map(m => `
-                <div class="tool-card">
-                  <div style="font-size:12px;color:var(--text-bright)">${m.role === 'tool' ? m.cmd : m.text}</div>
-                  <div style="font-size:11px;color:var(--text-dim)">${m.role === 'tool' ? m.meta : m.at}</div>
-                </div>
-              `).join('')}
-              <button type="button" class="tt-act primary" id="mobOpenScreenInline" style="justify-content:center;height:40px">查看会话实时设备屏（2 个活跃）</button>
+              ${s.messages.slice(-3).map(m => `<div class="tool-card"><div style="font-size:12px">${m.role === 'tool' ? m.cmd : m.text}</div><div style="font-size:11px;color:var(--text-dim)">${m.role === 'tool' ? m.meta : m.at}</div></div>`).join('')}
+              <button type="button" class="tt-act primary" id="mobOpenScreenInline" style="justify-content:center;height:40px">正在操作设备 · 点击查看实时屏</button>
             </div>
           `}
         </div>
       </div>
     `;
-    document.getElementById('mobToggleSub')?.addEventListener('click', () => {
-      state.mobileSubPageOpen = !state.mobileSubPageOpen;
-      renderMobile();
-    });
-    document.getElementById('mobOpenScreen')?.addEventListener('click', () => {
-      state.mobileSubPageOpen = true;
-      renderMobile();
-    });
-    document.getElementById('mobOpenScreenInline')?.addEventListener('click', () => {
-      state.mobileSubPageOpen = true;
-      renderMobile();
-    });
-    el.querySelectorAll('[data-mob-tab]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        state.mobileScreenTab = btn.getAttribute('data-mob-tab');
-        renderMobile();
-      });
-    });
-  }
-
-  // 触发视觉点击光圈与状态更新
-  function triggerVisualPulse(device, xPct, yPct, summary) {
-    const s = curSession();
-    const t = nowSec();
-    if (device === 'browser' && s.browser) {
-      s.browser.lastActiveAt = t;
-      const tab = s.browser.tabs.find(x => x.id === s.browser.activeTabId) || s.browser.tabs[0];
-      tab.lastActiveAt = t;
-      tab.sleeping = false;
-      tab.lastAction = summary;
-      s.browser.history.unshift({ cmd: `roami chrome click "#submit" --target ${tab.id}`, detail: summary, at: t });
-      s.messages.push({ role: 'tool', device: 'browser', cmd: `roami chrome click "#submit" --target ${tab.id}`, meta: `${tab.id} · ${summary}`, at: t });
-    } else if (device === 'phone' && s.phone) {
-      s.phone.lastActiveAt = t;
-      s.phone.history.unshift({ cmd: `roami adb -s ${s.phone.serial} shell input tap 540 1680`, detail: summary, at: t });
-      s.messages.push({ role: 'tool', device: 'phone', cmd: `roami adb -s ${s.phone.serial} shell input tap 540 1680`, meta: `${s.phone.serial} · ${summary}`, at: t });
-    }
-    renderAll();
-
-    // 重新触发动画光圈
-    const ringId = device === 'browser' ? 'browserCursorRing' : 'phoneCursorRing';
-    const ring = document.getElementById(ringId);
-    if (ring) {
-      ring.style.left = `${xPct}%`;
-      ring.style.top = `${yPct}%`;
-      ring.classList.remove('fire');
-      void ring.offsetWidth;
-      ring.classList.add('fire');
-    }
-    const chat = document.getElementById('chatStream');
-    if (chat) chat.scrollTop = chat.scrollHeight;
+    document.getElementById('mobToggleSub')?.addEventListener('click', () => { state.mobileSubPageOpen = !state.mobileSubPageOpen; renderMobile(); });
+    document.getElementById('mobOpenScreen')?.addEventListener('click', () => { state.mobileSubPageOpen = true; renderMobile(); });
+    document.getElementById('mobOpenScreenInline')?.addEventListener('click', () => { state.mobileSubPageOpen = true; renderMobile(); });
+    el.querySelectorAll('[data-mob-tab]').forEach(btn => btn.addEventListener('click', () => { state.mobileScreenTab = btn.getAttribute('data-mob-tab'); renderMobile(); }));
   }
 
   function switchView(view) {
@@ -2247,65 +2031,49 @@
     if (state.view === 'mobile') renderMobile();
   }
 
-  // 事件绑定
-  document.querySelectorAll('.seg-btn[data-view]').forEach(btn => {
-    btn.addEventListener('click', () => switchView(btn.getAttribute('data-view')));
+  document.querySelectorAll('.seg-btn[data-view]').forEach(btn => btn.addEventListener('click', () => switchView(btn.getAttribute('data-view'))));
+  document.querySelectorAll('.ins-tab').forEach(btn => btn.addEventListener('click', () => { state.inspectorPanel = btn.getAttribute('data-panel'); renderInspector(); }));
+
+  document.getElementById('btnPinPanel').addEventListener('click', () => {
+    state.inspectorPinned = !state.inspectorPinned;
+    state.lastLifecycleNote = state.inspectorPinned ? '已固定右侧屏：即使空闲超过 2 分钟也不自动收起' : '已取消固定：恢复空闲 2 分钟自动收起断流';
+    renderAll();
   });
 
-  document.querySelectorAll('.ins-tab').forEach(btn => {
-    btn.addEventListener('click', () => {
-      state.inspectorPanel = btn.getAttribute('data-panel');
-      renderInspector();
-    });
-  });
-
-  document.getElementById('btnToggleInspector').addEventListener('click', () => {
-    state.inspectorOpen = !state.inspectorOpen;
-    renderInspector();
-  });
   document.getElementById('btnCloseInspector').addEventListener('click', () => {
     state.inspectorOpen = false;
-    renderInspector();
+    state.inspectorPinned = false;
+    state.userDismissedThisTurn = true;
+    state.lastLifecycleNote = '你已手动关闭右栏：立即断流，本轮后续操作不再反复弹窗（发新消息或点顶栏胶囊可恢复）';
+    renderAll();
   });
+
+  document.getElementById('pillAutoOpen').addEventListener('click', (e) => {
+    state.autoOpenEnabled = !state.autoOpenEnabled;
+    e.currentTarget.classList.toggle('on', state.autoOpenEnabled);
+    state.lastLifecycleNote = state.autoOpenEnabled ? '已开启「操作时自动弹屏」' : '已关闭自动弹屏，仅在顶栏和侧边栏显示活跃绿点';
+    renderCenter();
+  });
+
+  document.getElementById('pillSwitchTab').addEventListener('click', () => {
+    const s = curSession();
+    if (s.browser && s.browser.tabs.length > 1) {
+      const other = s.browser.tabs.find(t => t.id !== s.browser.activeTabId) || s.browser.tabs[0];
+      onOperationStart('browser', other.id);
+    } else {
+      onOperationStart('browser');
+    }
+  });
+
+  document.getElementById('btnSimBrowser').addEventListener('click', () => { if (state.view !== 'session') switchView('session'); onOperationStart('browser'); });
+  document.getElementById('btnSimPhone').addEventListener('click', () => { if (state.view !== 'session') switchView('session'); onOperationStart('phone'); });
+  document.getElementById('btnSimIdle').addEventListener('click', () => { if (state.view !== 'session') switchView('session'); simulateIdleTimeout(); });
 
   document.getElementById('btnTheme').addEventListener('click', () => {
     const html = document.documentElement;
     const next = html.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
     html.setAttribute('data-theme', next);
     document.getElementById('themeLabel').textContent = next === 'dark' ? '浅色' : '深色';
-  });
-
-  const simSteps = [
-    { device: 'browser', x: 76, y: 82, text: '点击「提交并唤起支付」' },
-    { device: 'phone', x: 50, y: 74, text: '点击 Android 收银台确认按钮' },
-    { device: 'browser', x: 42, y: 46, text: '校验订单列表状态变更' }
-  ];
-  let simIdx = 0;
-  document.getElementById('btnSimAction').addEventListener('click', () => {
-    const s = curSession();
-    let step = simSteps[simIdx++ % simSteps.length];
-    if (step.device === 'browser' && !s.browser && s.phone) step = { device: 'phone', x: 50, y: 74, text: '执行 ADB 点按校验' };
-    if (step.device === 'phone' && !s.phone && s.browser) step = { device: 'browser', x: 64, y: 60, text: '执行浏览器截图核对' };
-    if (state.view === 'session') {
-      state.inspectorOpen = true;
-      if (state.inspectorPanel !== 'dual') state.inspectorPanel = step.device;
-    }
-    triggerVisualPulse(step.device, step.x, step.y, step.text);
-  });
-
-  document.getElementById('pillQuickBrowser').addEventListener('click', () => {
-    const s = curSession();
-    if (!s.browser) { state.inspectorPanel = 'browser'; renderInspector(); return; }
-    state.inspectorOpen = true;
-    state.inspectorPanel = 'browser';
-    triggerVisualPulse('browser', 72, 78, '手动触发：点击校验按钮');
-  });
-  document.getElementById('pillQuickPhone').addEventListener('click', () => {
-    const s = curSession();
-    if (!s.phone) { state.inspectorPanel = 'phone'; renderInspector(); return; }
-    state.inspectorOpen = true;
-    state.inspectorPanel = 'phone';
-    triggerVisualPulse('phone', 50, 74, '手动触发：ADB 点按确认');
   });
 
   document.getElementById('btnSendMsg').addEventListener('click', () => {
@@ -2315,42 +2083,26 @@
     const s = curSession();
     s.messages.push({ role: 'user', text, at: '刚刚' });
     input.value = '';
-    renderCenter();
+    state.userDismissedThisTurn = false;
+    state.lastLifecycleNote = '已开启新一轮对话，自动弹屏防打扰标记已重置';
+    renderAll();
     const chat = document.getElementById('chatStream');
     chat.scrollTop = chat.scrollHeight;
   });
 
-  // 拖拽调整右侧 Inspector 宽度
   const rail = document.getElementById('splitRail');
   let dragging = false, startX = 0, startW = 540;
-  rail.addEventListener('pointerdown', (e) => {
-    dragging = true;
-    startX = e.clientX;
-    startW = state.inspectorWidth;
-    rail.classList.add('dragging');
-    rail.setPointerCapture(e.pointerId);
-  });
+  rail.addEventListener('pointerdown', (e) => { dragging = true; startX = e.clientX; startW = state.inspectorWidth; rail.classList.add('dragging'); rail.setPointerCapture(e.pointerId); });
   rail.addEventListener('pointermove', (e) => {
     if (!dragging) return;
-    const next = Math.max(360, Math.min(820, startW - (e.clientX - startX)));
-    state.inspectorWidth = next;
+    state.inspectorWidth = Math.max(360, Math.min(820, startW - (e.clientX - startX)));
     const col = document.getElementById('inspectorCol');
-    col.style.width = `${next}px`;
-    col.style.flexBasis = `${next}px`;
+    col.style.width = `${state.inspectorWidth}px`;
+    col.style.flexBasis = `${state.inspectorWidth}px`;
   });
-  rail.addEventListener('pointerup', () => {
-    dragging = false;
-    rail.classList.remove('dragging');
-  });
+  rail.addEventListener('pointerup', () => { dragging = false; rail.classList.remove('dragging'); });
 
-  // 每 5 秒刷新相对活跃时间文案
-  setInterval(() => {
-    renderSessionList();
-    if (state.view === 'session' && state.inspectorOpen && (state.inspectorPanel === 'browser' || state.inspectorPanel === 'phone')) {
-      renderInspector();
-    }
-  }, 5000);
-
+  setInterval(() => { renderSessionList(); renderCenter(); if (state.inspectorOpen) renderInspector(); }, 5000);
   renderAll();
 })();
 </script>
