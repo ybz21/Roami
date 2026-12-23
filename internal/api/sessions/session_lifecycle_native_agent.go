@@ -173,10 +173,7 @@ func (a *Handler) lifecycleLaunchAPIAgent(ctx context.Context, o life.Operation,
 		if err != nil || reviewer.Session == "" {
 			return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_REVIEW_NOT_READY"))
 		}
-		if identity, err := a.resolveSessionIdentity(ctx, reviewer.Session); err != nil || identity == "" || identity != reviewer.Identity {
-			return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_REVIEW_NOT_READY"))
-		}
-		appendix := authorReviewAppendix(reviewer.Session, o.Intent.Review.Trigger)
+		appendix := authorReviewAppendix(reviewer.Session)
 		if startupPrompt != "" {
 			startupPrompt += appendix
 		} else {
@@ -210,15 +207,6 @@ func (a *Handler) lifecycleLaunchAPIAgent(ctx context.Context, o life.Operation,
 	meta.DataDir = rt.DataDir
 	if err := meta.SetAgentSession(o.ResourceID, ref.AgentSessionUUID); err != nil {
 		return nil, err
-	}
-	if o.Intent.Review != nil {
-		_ = sessionreview.Open(rt).Change(ctx, o.ResourceID, func(p *sessionreview.Pair) (bool, error) {
-			if p.Author.Identity == ref.ProcessID {
-				return false, nil
-			}
-			p.Author.Identity = ref.ProcessID
-			return true, nil
-		})
 	}
 	return lifecycleLaunchResult{HandedOff: true, AgentUUID: ref.AgentSessionUUID, TaskID: ref.TaskID}, nil
 }

@@ -33,7 +33,6 @@ type Handler struct {
 // State is shared by a node's request handlers and its background workers.
 type State struct {
 	lifecycleContext context.Context
-	reviewWorkspaces reviewWorkspaceTable
 	agentLink        *conversations.Linker
 }
 

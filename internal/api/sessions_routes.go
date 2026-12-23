@@ -6,28 +6,28 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func (a *API) ActivePane(c *gin.Context)            { a.sessionsRoutes().ActivePane(c) }
-func (a *API) AgentLinkLoop()                       { a.sessionsRoutes().AgentLinkLoop() }
-func (a *API) Capture(c *gin.Context)               { a.sessionsRoutes().Capture(c) }
-func (a *API) ClosePane(c *gin.Context)             { a.sessionsRoutes().ClosePane(c) }
-func (a *API) ContinueSessionReview(c *gin.Context) { a.sessionsRoutes().ContinueSessionReview(c) }
-func (a *API) GitBranches(c *gin.Context)           { a.sessionsRoutes().GitBranches(c) }
-func (a *API) Keys(c *gin.Context)                  { a.sessionsRoutes().Keys(c) }
-func (a *API) KillSession(c *gin.Context)           { a.sessionsRoutes().KillSession(c) }
-func (a *API) LifecycleAccept(c *gin.Context)       { a.sessionsRoutes().LifecycleAccept(c) }
-func (a *API) LifecycleAction(c *gin.Context)       { a.sessionsRoutes().LifecycleAction(c) }
-func (a *API) LifecycleEvents(c *gin.Context)       { a.sessionsRoutes().LifecycleEvents(c) }
-func (a *API) LifecycleGet(c *gin.Context)          { a.sessionsRoutes().LifecycleGet(c) }
-func (a *API) LifecycleList(c *gin.Context)         { a.sessionsRoutes().LifecycleList(c) }
-func (a *API) NewSession(c *gin.Context)            { a.sessionsRoutes().NewSession(c) }
-func (a *API) RaceCleanup(c *gin.Context)           { a.sessionsRoutes().RaceCleanup(c) }
-func (a *API) RaceCreate(c *gin.Context)            { a.sessionsRoutes().RaceCreate(c) }
-func (a *API) RaceCrown(c *gin.Context)             { a.sessionsRoutes().RaceCrown(c) }
-func (a *API) RaceDelete(c *gin.Context)            { a.sessionsRoutes().RaceDelete(c) }
-func (a *API) RaceList(c *gin.Context)              { a.sessionsRoutes().RaceList(c) }
-func (a *API) RenameSession(c *gin.Context)         { a.sessionsRoutes().RenameSession(c) }
-func (a *API) Send(c *gin.Context)                  { a.sessionsRoutes().Send(c) }
-func (a *API) SessionAnnotations(c *gin.Context)    { a.sessionsRoutes().SessionAnnotations(c) }
+func (a *API) ActivePane(c *gin.Context)          { a.sessionsRoutes().ActivePane(c) }
+func (a *API) AgentLinkLoop()                     { a.sessionsRoutes().AgentLinkLoop() }
+func (a *API) Capture(c *gin.Context)             { a.sessionsRoutes().Capture(c) }
+func (a *API) ClosePane(c *gin.Context)           { a.sessionsRoutes().ClosePane(c) }
+func (a *API) SubmitSessionReview(c *gin.Context) { a.sessionsRoutes().SubmitSessionReview(c) }
+func (a *API) GitBranches(c *gin.Context)         { a.sessionsRoutes().GitBranches(c) }
+func (a *API) Keys(c *gin.Context)                { a.sessionsRoutes().Keys(c) }
+func (a *API) KillSession(c *gin.Context)         { a.sessionsRoutes().KillSession(c) }
+func (a *API) LifecycleAccept(c *gin.Context)     { a.sessionsRoutes().LifecycleAccept(c) }
+func (a *API) LifecycleAction(c *gin.Context)     { a.sessionsRoutes().LifecycleAction(c) }
+func (a *API) LifecycleEvents(c *gin.Context)     { a.sessionsRoutes().LifecycleEvents(c) }
+func (a *API) LifecycleGet(c *gin.Context)        { a.sessionsRoutes().LifecycleGet(c) }
+func (a *API) LifecycleList(c *gin.Context)       { a.sessionsRoutes().LifecycleList(c) }
+func (a *API) NewSession(c *gin.Context)          { a.sessionsRoutes().NewSession(c) }
+func (a *API) RaceCleanup(c *gin.Context)         { a.sessionsRoutes().RaceCleanup(c) }
+func (a *API) RaceCreate(c *gin.Context)          { a.sessionsRoutes().RaceCreate(c) }
+func (a *API) RaceCrown(c *gin.Context)           { a.sessionsRoutes().RaceCrown(c) }
+func (a *API) RaceDelete(c *gin.Context)          { a.sessionsRoutes().RaceDelete(c) }
+func (a *API) RaceList(c *gin.Context)            { a.sessionsRoutes().RaceList(c) }
+func (a *API) RenameSession(c *gin.Context)       { a.sessionsRoutes().RenameSession(c) }
+func (a *API) Send(c *gin.Context)                { a.sessionsRoutes().Send(c) }
+func (a *API) SessionAnnotations(c *gin.Context)  { a.sessionsRoutes().SessionAnnotations(c) }
 func (a *API) SessionCloseWithWorktree(c *gin.Context) {
 	a.sessionsRoutes().SessionCloseWithWorktree(c)
 }

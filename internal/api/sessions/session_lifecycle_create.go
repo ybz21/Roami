@@ -420,13 +420,7 @@ func (a *Handler) lifecycleLaunch(ctx context.Context, o life.Operation) (any, e
 		pane = session.Pane.PaneID
 	}
 	if o.Intent.Review != nil {
-		pair, err := sessionreview.Open(rt).Load(o.ResourceID)
-		if err != nil || pair.Author.Session != o.ResourceID || pair.Author.Identity != session.Identity ||
-			pair.Author.Agent != launch.Agent || (pane != "" && pair.Author.Pane != pane) {
-			return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_REVIEW_NOT_READY"))
-		}
-		pane = pair.Author.Pane
-		if !a.boundReviewPaneExists(ctx, pair.Author) {
+		if pair, err := sessionreview.Open(rt).Load(o.ResourceID); err != nil || pair.Author.Session != o.ResourceID {
 			return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_REVIEW_NOT_READY"))
 		}
 	}
@@ -473,11 +467,7 @@ func (a *Handler) lifecycleLaunch(ctx context.Context, o life.Operation) (any, e
 			if err != nil || reviewer.Session == "" {
 				return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_REVIEW_NOT_READY"))
 			}
-			if identity, err := a.resolveSessionIdentity(ctx, reviewer.Session); err != nil || identity == "" || identity != reviewer.Identity {
-				return nil, lifecycleFailure(fmt.Errorf("LIFECYCLE_REVIEW_NOT_READY"))
-			}
-			prompt += authorReviewAppendix(reviewer.Session, o.Intent.Review.Trigger)
-			command = reviewAgentCommand(ctx, launch.Agent, command)
+			prompt += authorReviewAppendix(reviewer.Session)
 		}
 		if !deferred {
 			if flag := descriptor.PromptFlag; descriptor.InitialPromptMode == agent.InitialPromptFlag && flag != "" {

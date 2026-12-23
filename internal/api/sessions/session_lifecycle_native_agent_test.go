@@ -667,8 +667,8 @@ func TestLifecycleNativeAgentParentAndPeerReview(t *testing.T) {
 	if !ok2 || reviewerRow.Parent != authorSession || reviewerRow.CreatedBy != "review" || reviewerRow.AgentUUID == "" {
 		t.Fatalf("unexpected reviewer sessmeta: ok=%v %+v", ok2, reviewerRow)
 	}
-	if pair.Author.Identity != backendagentapi.Identity(authorRow.AgentUUID) {
-		t.Fatalf("expected author pair identity=%s, got %s", backendagentapi.Identity(authorRow.AgentUUID), pair.Author.Identity)
+	if pair.Author.Session != authorSession || pair.Reviewer.Session != reviewerRow.Session {
+		t.Fatalf("unexpected review pair endpoints: %+v", pair)
 	}
 	mu.Lock()
 	authorRec := sessions[authorRow.AgentUUID]
@@ -681,29 +681,21 @@ func TestLifecycleNativeAgentParentAndPeerReview(t *testing.T) {
 		t.Fatalf("unexpected reviewer runtime call: %+v", reviewerRec)
 	}
 
-	// Make a change in the author's worktree and queue a native review request, then drive delivery.
+	// Make a change in the author's worktree and submit a review request directly.
 	if err := os.WriteFile(filepath.Join(pair.Directory, "change.txt"), []byte("hello\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	queued, err := store.QueueCLINative(context.Background(), rt, authorSession, "", pair.Author.Identity, 0, pair.Reviewer.Session, "[review.request] Please review change.txt")
-	if err != nil || !queued {
-		t.Fatalf("QueueCLINative failed: queued=%v err=%v", queued, err)
+	handled, err := store.HandleCLIMessage(context.Background(), rt, authorSession, pair.Reviewer.Session, "[review.request] Please review change.txt", func(to, body string) error {
+		return h.submitReviewMessage(context.Background(), to, body)
+	})
+	if err != nil || !handled {
+		t.Fatalf("HandleCLIMessage failed: handled=%v err=%v", handled, err)
 	}
 
-	now := time.Now()
-	h.Live.set(authorSession, liveSnap{Agent: "native", At: now})
-	h.Live.set(pair.Reviewer.Session, liveSnap{Agent: "native", At: now})
-	h.driveSessionReviews(
-		map[string]string{authorSession: "Child task", pair.Reviewer.Session: "review"},
-		map[string]bool{authorSession: true, pair.Reviewer.Session: true},
-		nil,
-		map[string]idleReviewProbe{},
-		now,
-	)
 	mu.Lock()
 	delivered := append([]string(nil), steered[reviewerRec.taskID]...)
 	mu.Unlock()
-	if len(delivered) != 1 || !strings.Contains(delivered[0], "[review.request] r1 rev=") {
+	if len(delivered) != 1 || !strings.Contains(delivered[0], "[review.request] r1") {
 		t.Fatalf("expected review request steered to native reviewer, got %v", delivered)
 	}
 

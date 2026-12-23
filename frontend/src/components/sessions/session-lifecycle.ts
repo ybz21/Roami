@@ -10,7 +10,7 @@ import { briefPreamble, type BriefWhere } from './kickoff-brief'
 import { refreshSessionLists } from './native-session-list'
 import { sessionLabel } from './session-label'
 
-export type ReviewIntent = { agent: string; command: string; trigger: 'submit' | 'idle' }
+export type ReviewIntent = { agent: string; command: string }
 
 export type LifecycleIntent = {
   review?: ReviewIntent

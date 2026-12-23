@@ -84,7 +84,7 @@ func (a *Handler) LifecycleAccept(c *gin.Context) {
 				(agent.IsAPI(launch.Agent) || strings.TrimSpace(launch.Command) != "")
 			reviewValid := agent.Get(review.Agent) != nil &&
 				(agent.IsAPI(review.Agent) || (strings.TrimSpace(review.Command) != "" && len(review.Command) <= 8192))
-			if !launchValid || !reviewValid || (review.Trigger != "submit" && review.Trigger != "idle") || launch.AutoReview {
+			if !launchValid || !reviewValid || launch.AutoReview {
 				respond.LifecycleError(c, fmt.Errorf("LIFECYCLE_REVIEW_INVALID"))
 				return
 			}

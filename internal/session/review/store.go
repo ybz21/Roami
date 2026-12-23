@@ -1,4 +1,4 @@
-// Package sessionreview owns ordinary-session review bindings and message receipts.
+// Package sessionreview owns ordinary-session review bindings and round history.
 package sessionreview
 
 import (
@@ -11,26 +11,14 @@ import (
 	"github.com/ybz21/Roami/internal/id"
 	"github.com/ybz21/Roami/internal/runtime"
 	"github.com/ybz21/Roami/internal/session/lifecycle"
+	"github.com/ybz21/Roami/internal/session/store"
 )
 
-const MaxRounds = 10
-
-var ErrReviewNotAtLimit = errors.New("the review round limit is no longer current")
+const MaxAutoRounds = 10
 
 type Endpoint struct {
-	Session    string `json:"session"`
-	Identity   string `json:"identity"`
-	Pane       string `json:"pane,omitempty"`
-	Agent      string `json:"agent"`
-	RootPID    int    `json:"rootPid,omitempty"`
-	ProcessID  string `json:"processIdentity,omitempty"`
-	VerifyPane bool   `json:"verifyPane,omitempty"`
-}
-
-// RequiresPaneVerification reports whether this endpoint binds a terminal pane/process
-// identity that must be verified on CLI review submissions.
-func (e Endpoint) RequiresPaneVerification() bool {
-	return e.VerifyPane || e.Pane != ""
+	Session string `json:"session"`
+	Agent   string `json:"agent,omitempty"`
 }
 
 type Pair struct {
@@ -38,35 +26,23 @@ type Pair struct {
 	Reviewer    Endpoint `json:"reviewer"`
 	Directory   string   `json:"directory"`
 	Base        string   `json:"base"`
-	Trigger     string   `json:"trigger"`
 	Phase       string   `json:"phase"`
-	BatchStart  int      `json:"batchStart,omitempty"`
 	Rounds      []Round  `json:"rounds,omitempty"`
-	Pending     *Message `json:"pending,omitempty"`
 	Interrupted string   `json:"interrupted,omitempty"`
 }
 
 type Round struct {
 	Version string `json:"version"`
-	Request string `json:"request"`
+	Request string `json:"request,omitempty"`
 	Result  string `json:"result,omitempty"`
 	Verdict string `json:"verdict,omitempty"`
 }
 
-type Message struct {
-	Kind    string `json:"kind"`
-	Round   int    `json:"round"`
-	Version string `json:"version"`
-	Text    string `json:"text"`
-	Started bool   `json:"started,omitempty"`
-}
-
 type Status struct {
-	Peer       string `json:"peer"`
-	Role       string `json:"role"`
-	Phase      string `json:"phase"`
-	Round      int    `json:"round,omitempty"`
-	NewVersion bool   `json:"newVersion,omitempty"`
+	Peer  string `json:"peer"`
+	Role  string `json:"role"`
+	Phase string `json:"phase"`
+	Round int    `json:"round,omitempty"`
 }
 
 type Store struct {
@@ -92,8 +68,31 @@ func (s *Store) Load(author string) (Pair, error) {
 	if err != nil {
 		return p, err
 	}
-	err = json.Unmarshal(data, &p)
-	return p, err
+	if err = json.Unmarshal(data, &p); err != nil {
+		return p, err
+	}
+	// Normalize legacy "limit" phase from older persisted pairs so they stay actionable.
+	if p.Phase == "limit" {
+		p.Phase = "changes"
+	}
+	return p, nil
+}
+
+func (s *Store) FindPair(rt runtime.Runtime, sessionID string) (Pair, error) {
+	owner := sessionID
+	meta := sessmeta.New(rt.HomeDir)
+	meta.DataDir = rt.DataDir
+	if row, ok := meta.Get(sessionID); ok && row.CreatedBy == "review" && row.Parent != "" {
+		owner = row.Parent
+	}
+	pair, err := s.Load(owner)
+	if err != nil {
+		return Pair{}, err
+	}
+	if sessionID != pair.Author.Session && sessionID != pair.Reviewer.Session {
+		return Pair{}, os.ErrNotExist
+	}
+	return pair, nil
 }
 
 func (s *Store) save(p Pair) error {
@@ -148,7 +147,8 @@ func (s *Store) Bind(ctx context.Context, p Pair) error {
 	defer release()
 	current, err := s.Load(p.Author.Session)
 	if err == nil {
-		if current.Author != p.Author || current.Reviewer != p.Reviewer || current.Trigger != p.Trigger || current.Directory != p.Directory || current.Base != p.Base {
+		if current.Author.Session != p.Author.Session || current.Reviewer.Session != p.Reviewer.Session ||
+			current.Directory != p.Directory || current.Base != p.Base {
 			return errors.New("review pair already bound")
 		}
 		return nil
@@ -184,12 +184,12 @@ func (p Pair) Active() bool {
 	return p.Phase != "interrupted"
 }
 
-func (p Pair) canQueue() bool {
+func (p Pair) CanRequest() bool {
 	return p.Phase == "waiting" || p.Phase == "changes" || p.Phase == "approved"
 }
 
-func (p Pair) AutoQueue() bool {
-	return p.canQueue() && p.Pending == nil && (p.Trigger == "idle" || len(p.Rounds) > 0)
+func (p Pair) CanAutoRequest() bool {
+	return p.CanRequest() && len(p.Rounds) < MaxAutoRounds
 }
 
 func (p Pair) Reviewed(version string) bool {
@@ -201,60 +201,12 @@ func (p Pair) Reviewed(version string) bool {
 	return false
 }
 
-func (p Pair) Statuses(view map[string]Status, version string, verified bool) {
+func (p Pair) Statuses(view map[string]Status) {
 	status := Status{Phase: p.Phase, Round: len(p.Rounds)}
-	switch {
-	case p.Phase == "reviewing":
-		status.NewVersion = verified && version != "" && len(p.Rounds) > 0 && version != p.Rounds[len(p.Rounds)-1].Version
-	case p.Phase == "approved" || p.Phase == "changes":
-		status.Phase = p.workspacePhase(version, verified)
-		if status.Phase == "approved" {
-			for i, round := range p.Rounds {
-				if round.Version == version {
-					status.Round = i + 1
-					break
-				}
-			}
-		}
-	}
 	status.Peer, status.Role = p.Reviewer.Session, "author"
 	view[p.Author.Session] = status
 	status.Peer, status.Role = p.Author.Session, "reviewer"
 	view[p.Reviewer.Session] = status
-}
-
-func (p Pair) workspacePhase(version string, verified bool) string {
-	if p.Pending != nil {
-		return "stale"
-	}
-	if !verified {
-		return "checking"
-	}
-	if version == "" {
-		return "clean"
-	}
-	for _, round := range p.Rounds {
-		if round.Version == version {
-			if round.Verdict == "approved" {
-				return "approved"
-			}
-			return "changes"
-		}
-	}
-	return "stale"
-}
-
-func (s *Store) Continue(ctx context.Context, author string, round int, verify func(Pair) error) error {
-	return s.Change(ctx, author, func(p *Pair) (bool, error) {
-		if p.Phase != "limit" || len(p.Rounds) != round || p.Pending != nil {
-			return false, ErrReviewNotAtLimit
-		}
-		if err := verify(*p); err != nil {
-			return false, err
-		}
-		p.BatchStart, p.Phase = len(p.Rounds), "changes"
-		return true, nil
-	})
 }
 
 func (s *Store) Interrupt(ctx context.Context, author, reason string) error {
