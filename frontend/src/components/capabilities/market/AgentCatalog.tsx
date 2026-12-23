@@ -122,11 +122,19 @@ function ProfessionalAgentCatalog({ initialKind, initialSection, onSelect, onLau
     try { await onLaunch(current) } catch { message.error(t('capabilities.agents.openFailed')) }
     finally { setLaunching(false) }
   }
-  const installAction = (kind: AgentKind, row?: RegisteredAgent) => row && row.canInstall !== false && <Popconfirm classNames={{ root: 'tt-agent-install-confirm' }}
-    title={t(row.installed ? 'capabilities.agents.updateConfirm' : 'agentDiscovery.installConfirm', { name: names[kind] })}
-    onConfirm={() => row.installed ? upgrade(kind) : install(kind)} okText={t(row.installed ? 'capabilities.agents.update' : 'agentDiscovery.install')} cancelText={t('common.cancel')}>
-    <Button disabled={!!busy || (row.installed && row.canUpgrade === false)} loading={busy === (row.installed ? 'upgrade:' : 'install:') + kind}>{t(row.installed ? 'capabilities.agents.update' : 'agentDiscovery.install')}</Button>
-  </Popconfirm>
+  const installAction = (kind: AgentKind, row?: RegisteredAgent, card = false) => {
+    if (!row || row.canInstall === false) return null
+    const label = t(row.installed ? 'capabilities.agents.update' : 'agentDiscovery.install')
+    const disabled = !!busy || (row.installed && row.canUpgrade === false)
+    const loading = busy === (row.installed ? 'upgrade:' : 'install:') + kind
+    return <Popconfirm classNames={{ root: 'tt-agent-install-confirm' }}
+      title={t(row.installed ? 'capabilities.agents.updateConfirm' : 'agentDiscovery.installConfirm', { name: names[kind] })}
+      onConfirm={() => row.installed ? upgrade(kind) : install(kind)} okText={label} cancelText={t('common.cancel')}>
+      {card
+        ? <button type="button" className="tt-act" disabled={disabled} aria-busy={loading}>{label}</button>
+        : <Button disabled={disabled} loading={loading}>{label}</Button>}
+    </Popconfirm>
+  }
   const verify = async (kind: AgentKind) => {
     if (busy) return
     setBusy('verify:' + kind)
@@ -166,14 +174,29 @@ function ProfessionalAgentCatalog({ initialKind, initialSection, onSelect, onLau
     {failed && <Alert type="error" className="tt-capability-alert" showIcon message={t('agent.professional.loadFailed')} action={<Button onClick={() => setVersion(value => value + 1)}>{t('agent.retry')}</Button>} />}
     {!agents && !failed && <Spin />}
     {agents && !filtered.length && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('capabilities.agents.empty')} />}
-    <div className="tt-capability-list">{!query && <article className="tt-capability-row" aria-label={t('hub.roamiModels')}><div className="tt-capability-cardhead"><span className="tt-agentmark"><RoamiLogo size={32} /></span><strong>Roami</strong></div><p className="tt-capability-description">{t('hub.roamiModels')}</p>{mainVerified !== undefined && <span role="status">{t(mainVerified ? 'onboarding.verified' : 'onboarding.pending')}</span>}<GatewayBalance quota={gatewayQuota} /><button type="button" className="tt-act" onClick={() => onSelect('roami')}>{t('capabilities.agents.manage')}</button></article>}{filtered.map(kind => {
+    <div className="tt-capability-list">{!query && <article className="tt-capability-row" aria-label={t('hub.roamiModels')}>
+      <div className="tt-capability-cardhead tt-agent-cardhead">
+        <span className="tt-agentmark"><RoamiLogo size={32} /></span>
+        <span className="tt-capability-source">{t('capabilities.source.builtin')}</span>
+        {mainVerified !== undefined && <span className={'tt-capability-connection' + (mainVerified ? ' connected' : '')} role="status"><i aria-hidden="true" />{t(mainVerified ? 'onboarding.verified' : 'onboarding.pending')}</span>}
+      </div>
+      <div className="tt-capability-cardname">
+        <button type="button" className="tt-capability-open" onClick={() => onSelect('roami')}><strong>Roami</strong></button>
+      </div>
+      <p className="tt-capability-description">{t('hub.roamiModels')}</p>
+      <GatewayBalance quota={gatewayQuota} />
+      <div className="tt-capability-cardfooter">
+        <div><button type="button" className="tt-act" onClick={() => onSelect('roami')}><GearIcon size={14} />{t('capabilities.agents.manage')}</button></div>
+      </div>
+    </article>}{filtered.map(kind => {
       const row = rows.find(row => row.kind === kind)
+      const versionText = row?.installed ? (row.version || t('capabilities.agents.versionUnknown')) : ''
       return <article className="tt-capability-row" key={kind} aria-label={names[kind]}>
         <div className="tt-capability-cardhead tt-agent-cardhead"><span className="tt-agentmark"><AgentLogo kind={kind} size={32} /></span>
           <span className={'tt-capability-connection' + (row?.installed ? ' connected' : '')}><i aria-hidden="true" />{installation(row)}</span></div>
-        <div className="tt-agent-identity">
+        <div className="tt-capability-cardname">
           <button type="button" className="tt-capability-open" onClick={() => onSelect(kind)}><strong>{names[kind]}</strong></button>
-          {row?.installed && <span className="tt-agent-version">{row.version || t('capabilities.agents.versionUnknown')}</span>}
+          {versionText && <span className="tt-agent-version" title={versionText}>{versionText}</span>}
         </div>
         <p className="tt-capability-description">{description(kind)}</p>
         <div className="tt-agent-meta"><span>{row?.verified ? t('onboarding.verified') : authentication(row)}</span></div>
@@ -181,7 +204,7 @@ function ProfessionalAgentCatalog({ initialKind, initialSection, onSelect, onLau
         <div className="tt-capability-cardfooter"><div><button type="button" className="tt-act" onClick={() => onSelect(kind)}><GearIcon size={14} />{t('capabilities.agents.manage')}</button>
           {row?.models !== false && <button type="button" className="tt-act" onClick={() => onSelect(kind + '/models')}>{t('capabilities.models.manage')}</button>}
           {row?.settings !== false && <button type="button" className="tt-act" onClick={() => onSelect(kind + '/settings')}>{t('capabilities.settings.manage')}</button>}</div>
-          <div>{installAction(kind, row)}</div>
+          <div>{installAction(kind, row, true)}</div>
         </div>
         {row?.installed && row.canUpgrade === false && <p className="tt-agent-upgrade-hint">{t('capabilities.agents.manualUpgrade')}</p>}
       </article>
