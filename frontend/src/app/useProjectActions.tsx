@@ -18,6 +18,8 @@ import { sessionLabel } from '../components/sessions/session-label'
 import { projectIdForDir, sessionProject } from '../components/sessions/session-project'
 import { isLooseTask, looseSessionOf, type TaskKey } from '../components/sessions/task-key'
 import { firstSessionOf, taskPathOf } from '../components/shell/ProjectTree'
+import { deleteSwarmV2 } from '../components/swarm/swarm-api'
+import { SWARM_PROFILE_CHANGED } from '../components/swarm/swarm-directory'
 import { lastTabOf } from '../components/shell/task-last-tab'
 import { buildTaskTree, type TreeTask } from '../components/shell/task-tree'
 import { type TreeSrc } from '../components/shell/task-tree-snapshot'
@@ -172,6 +174,24 @@ export function useProjectActions({ data, directory, workspace, runtime, isMobil
     title: t('project.removeConfirm'), okText: t('project.remove'), okButtonProps: { danger: true }, cancelText: t('common.cancel'),
     onOk: async () => { try { await api('DELETE', `/projects/${encodeURIComponent(key)}`); antMessage.success(t('project.removed')); directory.refresh() } catch (e: any) { antMessage.error(e.message) } },
   })
+  const deleteSwarm = (team: { id: string; name: string }, isActive = false) => antModal.confirm({
+    title: t('swarm.deleteTeamConfirm', { name: team.name }),
+    content: t('swarm.deleteTeamDesc'),
+    okText: t('swarm.deleteTeam'),
+    okButtonProps: { danger: true },
+    cancelText: t('common.cancel'),
+    onOk: async () => {
+      try {
+        await deleteSwarmV2(team.id)
+        antMessage.success(t('swarm.teamDeleted'))
+        window.dispatchEvent(new Event(SWARM_PROFILE_CHANGED))
+        directory.refresh()
+        if (isActive) go('projects')
+      } catch (e: any) {
+        antMessage.error(e.message)
+      }
+    },
+  })
   const newTask = (dir?: string) => {
     const current = dir || treeSrcRef.current.projects[0]?.dir
     if (current) { setNewTaskDir(current); return }
@@ -227,7 +247,7 @@ export function useProjectActions({ data, directory, workspace, runtime, isMobil
 
   </>
   return {
-    tree, openTerm, closeTerm, renameOpenTerm, onTreeTask, onTreeProject, newTerminalInTask, newTerminalAt, activeTaskLabel, finishTask, removeProject,
+    tree, openTerm, closeTerm, renameOpenTerm, onTreeTask, onTreeProject, newTerminalInTask, newTerminalAt, activeTaskLabel, finishTask, removeProject, deleteSwarm,
     newTask,
     setNewTaskDir, addProject: () => setNewProjectOpen(true), renameSession: setRenameInTree,
     renameTask: (key: TaskKey, name: string) => { setRenameTask({ key, name }); setRenameTaskVal(prefs.taskNames?.[key] || name) },

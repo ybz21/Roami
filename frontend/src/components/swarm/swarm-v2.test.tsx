@@ -243,23 +243,44 @@ vi.mock('antd', () => ({
       ),
     },
   ),
-  Modal: ({
-    open,
-    title,
+  Dropdown: ({
+    menu,
     children,
-    onCancel,
   }: {
-    open: boolean
-    title?: ReactNode
+    menu?: { items?: Array<{ key?: string; label?: ReactNode; onClick?: () => void }> }
     children?: ReactNode
-    onCancel?: () => void
-  }) => (open ? (
-    <div role="dialog" aria-label={typeof title === 'string' ? title : 'modal'}>
-      <h2>{title}</h2>
-      <button type="button" aria-label="modal-close" onClick={onCancel}>close</button>
+  }) => (
+    <span data-testid="mock-dropdown">
       {children}
-    </div>
-  ) : null),
+      {menu?.items?.map(item => (
+        <button key={item.key} type="button" role="menuitem" onClick={item.onClick}>
+          {item.label}
+        </button>
+      ))}
+    </span>
+  ),
+  Modal: Object.assign(
+    ({
+      open,
+      title,
+      children,
+      onCancel,
+    }: {
+      open: boolean
+      title?: ReactNode
+      children?: ReactNode
+      onCancel?: () => void
+    }) => (open ? (
+      <div role="dialog" aria-label={typeof title === 'string' ? title : 'modal'}>
+        <h2>{title}</h2>
+        <button type="button" aria-label="modal-close" onClick={onCancel}>close</button>
+        {children}
+      </div>
+    ) : null),
+    {
+      confirm: vi.fn((cfg: { onOk?: () => void | Promise<void> }) => { void cfg.onOk?.() }),
+    },
+  ),
   Select: ({
     id,
     options = [],

@@ -287,3 +287,25 @@ it('renders merged OKR team rows, standalone OKR rows, and independent project S
   fireEvent.click(soloOkrBtn)
   expect(onOpenOkr).toHaveBeenCalledWith('solo-okr', false)
 })
+
+it('opens a context menu on standalone Swarm rows to delete the team', async () => {
+  const onOpenSwarm = vi.fn()
+  const onDeleteSwarm = vi.fn()
+  const team = { id: 'sw-dev', name: 'Docs Squad', projectId: 'promo', projectDir: '/promo', paused: false, archived: false, createdMs: 1, updatedMs: 3, memberCount: 3, workingCount: 1 }
+  render(<I18nProvider><ProjectTree
+    tree={{ projects: [{ key: 'promo', name: 'Promo', dir: '/promo', needs: 0, tasks: [] }], loose: [] }}
+    projectV2Swarms={[team]}
+    activeTask={null}
+    activeSession={null}
+    onProject={vi.fn()}
+    onSession={vi.fn()}
+    onOpenSwarm={onOpenSwarm}
+    onDeleteSwarm={onDeleteSwarm}
+  /></I18nProvider>)
+
+  fireEvent.contextMenu(screen.getByRole('button', { name: /Docs Squad/ }))
+  fireEvent.click(await screen.findByRole('menuitem', { name: /删除团队|Delete team/ }))
+  expect(onDeleteSwarm).toHaveBeenCalledOnce()
+  expect(onDeleteSwarm).toHaveBeenCalledWith(team)
+  expect(onOpenSwarm).not.toHaveBeenCalled()
+})
