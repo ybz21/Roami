@@ -255,12 +255,12 @@ export default function PluginsPanel({ initialId, onSelect, subPath = [], onNav,
           : <div className="tt-capability-list">
             {filtered.map(plugin => <article className="tt-capability-row" key={plugin.manifest.id} aria-label={name(plugin)}>
               <div className="tt-capability-cardhead">
-                <span className="tt-capability-icon"><PlugIcon size={22} /></span>
+                <span className="tt-capability-icon"><PlugIcon size={24} /></span>
                 <span className="tt-capability-source">{t(isBuiltin(plugin) ? 'capabilities.source.builtin' : 'capabilities.source.managed')}</span>
                 {!isBuiltin(plugin) && <div className="tt-capability-state"><Switch size="small" aria-label={t('agent.capabilities.enable', { name: name(plugin) })}
                   checked={plugin.enabled} disabled={!!saving} loading={saving === plugin.manifest.id} onChange={enabled => { void toggle(plugin, enabled) }} /></div>}
               </div>
-              <div className="tt-plugin-cardname"><button type="button" className="tt-capability-open" onClick={() => open(plugin.manifest.id)}><strong>{name(plugin)}</strong></button><span>{plugin.manifest.version}</span></div>
+              <div className="tt-capability-cardname"><button type="button" className="tt-capability-open" onClick={() => open(plugin.manifest.id)}><strong>{name(plugin)}</strong></button><span>{plugin.manifest.version}</span></div>
               <p className="tt-capability-description">{lt(plugin.manifest.description, locale)}</p>
               <div className="tt-capability-cardfooter">
                 <button type="button" className="tt-act" onClick={() => open(plugin.manifest.id)}>{t('plugins.details')}</button>

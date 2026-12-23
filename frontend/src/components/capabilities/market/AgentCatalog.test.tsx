@@ -314,3 +314,20 @@ it('uses fast follow-up polling while quotas refresh and reuses cached cards acr
   expect(screen.getByText('agent.professional.remaining{"percent":75}')).toBeTruthy()
   await act(async () => { resolveSlow({ agents: [{ ...snapshot, kind: 'antigravity', displayName: 'Antigravity CLI', version: '1.5.29' }] }) })
 })
+
+it('aligns Roami and agent card anatomy with capability cards', async () => {
+  const select = vi.fn()
+  render(<AgentCatalog onSelect={select} />)
+  const roami = screen.getByRole('article', { name: 'hub.roamiModels' })
+  expect(roami.querySelector('.tt-capability-cardhead')).toBeTruthy()
+  expect(roami.querySelector('.tt-capability-cardname .tt-capability-open')?.textContent).toBe('Roami')
+  expect(roami.querySelector('.tt-capability-cardfooter .tt-act')).toBeTruthy()
+  fireEvent.click(within(roami).getByRole('button', { name: 'Roami' }))
+  expect(select).toHaveBeenCalledWith('roami')
+
+  const codex = await screen.findByRole('article', { name: 'Codex' })
+  expect(codex.querySelector('.tt-capability-cardname .tt-capability-open')?.textContent).toBe('Codex')
+  expect(codex.querySelector('.tt-capability-cardfooter .tt-act')?.textContent).toContain('capabilities.agents.manage')
+  const update = within(codex).getByRole('button', { name: 'capabilities.agents.update' })
+  expect(update.classList.contains('tt-act')).toBe(true)
+})
