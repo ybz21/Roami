@@ -76,7 +76,8 @@ function pickSessionTarget(targets, catalog, sessionId) {
 
 class ChromeError extends Error {}
 const OPERATION_VERBS = new Set(['new', 'goto', 'url', 'title', 'click', 'fill', 'type', 'press', 'close', 'screenshot', 'shot', 'text', 'html', 'attr', 'wait', 'pdf', 'observe', 'snapshot', 'dialog', 'sleep', 'wake', 'upload'])
-const DEFAULT_DIRECT_VERBS = new Set(['observe', 'snapshot', 'dialog', 'url', 'title', 'text', 'eval'])
+const SUPPORTED_DIRECT_VERBS = new Set(['observe', 'snapshot', 'dialog', 'url', 'title'])
+const DEFAULT_DIRECT_VERBS = new Set(['observe', 'snapshot', 'dialog', 'url', 'title'])
 function configuredDirectVerbs() {
   const raw = process.env.ROAMI_CHROME_DIRECT_VERBS
   if (raw == null) return DEFAULT_DIRECT_VERBS
@@ -85,7 +86,7 @@ function configuredDirectVerbs() {
   const verbs = new Set(['snapshot', 'dialog'])
   for (const part of trimmed.split(',')) {
     const v = part.trim()
-    if (v) verbs.add(v)
+    if (SUPPORTED_DIRECT_VERBS.has(v)) verbs.add(v)
   }
   return verbs
 }
@@ -130,7 +131,7 @@ function parseArgs(argv) {
   const rest = argv.slice(1)
   const flags = {}
   const pos = []
-  const booleanFlags = new Set(['full', 'fast', 'fresh', 'mobile', 'no-retry', 'no-focus', 'no-start', 'only-if-background', 'viewport', 'interactive'])
+  const booleanFlags = new Set(['full', 'fast', 'fresh', 'mobile', 'no-retry', 'no-focus', 'no-start', 'only-if-background', 'interactive'])
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i]
     if (a.startsWith('--')) {
@@ -659,11 +660,18 @@ class Session {
   }
   async directSessionFor(discovered, cdp, targetId, timeoutMs) {
     const key = JSON.stringify([cdp, discovered.id, targetId])
+    const refKey = `${discovered.id}:${targetId}`
     let direct = this.directSessions.get(key)
     if (direct && !direct._closed) return direct
-    direct = await this.connectDirect(discovered.websocketUrl, { targetId, timeoutMs: timeoutMs || 15000 })
+    direct = await this.connectDirect(discovered.websocketUrl, { targetId, timeoutMs: timeoutMs > 0 ? timeoutMs : 15000 })
     this.directSessions.set(key, direct)
-    const cleanup = () => { if (this.directSessions.get(key) === direct) this.directSessions.delete(key) }
+    direct.on?.('Page.frameNavigated', ev => {
+      if (!ev?.params?.frame?.parentId) this.refRegistry.invalidate(refKey)
+    })
+    const cleanup = () => {
+      if (this.directSessions.get(key) === direct) this.directSessions.delete(key)
+      this.refRegistry.invalidate(refKey)
+    }
     direct.socket?.once?.('close', cleanup)
     return direct
   }
@@ -675,18 +683,21 @@ class Session {
     return configuredDirectVerbs().has(verb)
   }
   async runDirectVerb(direct, verb, flags, pos, timeoutMs, io, refKey, browserId) {
-    const to = effectiveTimeoutMs(verb, timeoutMs) || 15000
+    const to = effectiveTimeoutMs(verb, timeoutMs)
     if (flags['expected-scene'] != null) {
-      const current = await observeDirectPage(direct, null, { timeoutMs: to })
       const expected = String(flags['expected-scene'])
+      if (!/^[a-f0-9]{64}$/.test(expected)) throw new ChromeError('CHROME_SCENE_INVALID')
+      const current = await observeDirectPage(direct, null, { timeoutMs: to })
       if (current.signature !== expected && !(verb === 'goto' && current.navigationSignature === expected)) {
         throw new ChromeError('CHROME_SCENE_CHANGED')
       }
     }
+    if (!flags['no-focus']) {
+      await direct.send('Page.bringToFront', {}, { timeoutMs: to > 0 ? Math.min(to, 3000) : 3000 }).catch(() => {})
+    }
     switch (verb) {
       case 'snapshot': {
         const snap = await captureSnapshot(direct, {
-          viewport: !!flags.viewport,
           interactive: !!flags.interactive,
           maxChars: num(flags['max-chars'], 12000),
           timeoutMs: to,
@@ -711,23 +722,13 @@ class Session {
       case 'title':
         io.log(await direct.evaluate('document.title', { timeoutMs: to }))
         return
-      case 'text': {
-        const sel = pos[0] || 'body'
-        const expr = `(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) throw new Error('Element not found: ' + ${JSON.stringify(sel)}); return el.innerText; })()`
-        io.log(await direct.evaluate(expr, { timeoutMs: to }))
-        return
-      }
-      case 'eval': {
-        const res = await direct.evaluate(pos[0], { timeoutMs: to })
-        io.log(res === undefined ? 'undefined' : res)
-        return
-      }
       case 'click': {
         const ref = this.refRegistry.resolve(refKey, pos[0])
         const point = await resolveRefPoint(direct, ref, { timeoutMs: to })
-        await direct.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: point.x, y: point.y, button: 'none', buttons: 0 }, { sessionId: point.sessionId, timeoutMs: to })
-        await direct.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: point.x, y: point.y, button: 'left', buttons: 1, clickCount: 1 }, { sessionId: point.sessionId, timeoutMs: to })
-        await direct.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: point.x, y: point.y, button: 'left', buttons: 0, clickCount: 1 }, { sessionId: point.sessionId, timeoutMs: to })
+        const dispatchSessionId = point.dispatchSessionId || direct.sessionId
+        await direct.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: point.x, y: point.y, button: 'none', buttons: 0 }, { sessionId: dispatchSessionId, timeoutMs: to })
+        await direct.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: point.x, y: point.y, button: 'left', buttons: 1, clickCount: 1 }, { sessionId: dispatchSessionId, timeoutMs: to })
+        await direct.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: point.x, y: point.y, button: 'left', buttons: 0, clickCount: 1 }, { sessionId: dispatchSessionId, timeoutMs: to })
         io.log('ok')
         return
       }
@@ -802,7 +803,7 @@ class Session {
     }
     for (const [key, direct] of this.directSessions) {
       const [dc, db, dt] = JSON.parse(key)
-      if (dc === cdp && db === discovered.id && !liveTargets.has(dt)) {
+      if (dc === cdp && (db !== discovered.id || !liveTargets.has(dt) || direct._closed)) {
         this.directSessions.delete(key)
         this.refRegistry.invalidate(`${db}:${dt}`)
         try { direct.close() } catch {}
@@ -875,6 +876,7 @@ class Session {
       }
       return
     }
+    if (verb === 'goto') this.refRegistry.invalidate(`${discovered.id}:${targetId}`)
     const browser = await this.browserFor(cdp, targetId)
     try {
       if (!maintenance && catalog.entries[targetId]?.sleeping) await executeVerb(browser, 'wake', { target: targetId, 'no-focus': true }, [], timeoutMs, { log: () => {} }, this.browserId)
@@ -930,7 +932,7 @@ class Session {
 // 压测实测过的、明确是"瞬时性"而非"真错误"的失败特征：内存紧张/高并发时 Chrome/CDP 连接
 // 被打断的典型报错。命中这些且动词在 IDEMPOTENT_VERBS 里才会被自动重试；其它错误（选择器
 // 超时、URL 无效等）原样报给调用方，不能被这里的重试悄悄吞掉。
-const TRANSIENT_ERROR_MARKERS = ['Page crashed', 'has been closed', 'Connection closed while reading from the driver', 'ERR_ABORTED']
+const TRANSIENT_ERROR_MARKERS = ['Page crashed', 'has been closed', 'Connection closed while reading from the driver', 'ERR_ABORTED', 'CHROME_CONNECTION_CLOSED']
 // click/press/fill/type/eval/close 有副作用，"命令发出去了但没等到回复"这种不确定状态下
 // 重试可能悄悄重复执行（比如表单重复提交）——不放进这个白名单，交给 agent 自己判断要不要
 // 手动重试。其余只读或"重复执行等效于一次"的动词才安全自动重试。

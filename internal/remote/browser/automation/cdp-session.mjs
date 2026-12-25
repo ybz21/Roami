@@ -36,15 +36,19 @@ function collectFrameTree(node, out = []) {
 }
 
 // Fallback for test environments without npm-installed `ws`; runtime always resolves `ws` first.
-function openNativeWebSocket(wsUrl, handshakeTimeoutMs) {
+function createNativeWebSocket(wsUrl) {
   const raw = new globalThis.WebSocket(wsUrl)
   const emitter = new EventEmitter()
   emitter.send = data => raw.send(data)
   emitter.close = () => { try { raw.close() } catch { /* ignore */ } }
   raw.addEventListener('message', ev => emitter.emit('message', ev.data))
   raw.addEventListener('close', () => emitter.emit('close'))
-  raw.addEventListener('error', ev => emitter.emit('error', ev.error || new Error('CHROME_WEBSOCKET_ERROR')))
-  return new Promise((resolve, reject) => {
+  raw.addEventListener('error', ev => {
+    if (emitter.listenerCount('error') > 0) {
+      emitter.emit('error', ev.error || new Error('CHROME_WEBSOCKET_ERROR'))
+    }
+  })
+  const waitOpen = handshakeTimeoutMs => new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       emitter.close()
       reject(new Error('CHROME_CONNECTION_TIMEOUT'))
@@ -55,16 +59,17 @@ function openNativeWebSocket(wsUrl, handshakeTimeoutMs) {
       raw.removeEventListener('error', onError)
       raw.removeEventListener('close', onClose)
     }
-    const onOpen = () => { cleanup(); resolve(emitter) }
+    const onOpen = () => { cleanup(); resolve() }
     const onError = ev => { cleanup(); reject(ev.error || new Error('CHROME_WEBSOCKET_ERROR')) }
     const onClose = () => { cleanup(); reject(new Error('CHROME_CONNECTION_CLOSED')) }
     raw.addEventListener('open', onOpen)
     raw.addEventListener('error', onError)
     raw.addEventListener('close', onClose)
   })
+  return { socket: emitter, waitOpen }
 }
 
-async function openSocket(wsUrl) {
+async function createSocket(wsUrl) {
   let WebSocketCtor = null
   try {
     const mod = await import('ws')
@@ -72,13 +77,13 @@ async function openSocket(wsUrl) {
   } catch (err) {
     if (err?.code !== 'ERR_MODULE_NOT_FOUND' || typeof globalThis.WebSocket !== 'function') throw err
   }
-  if (!WebSocketCtor) return openNativeWebSocket(wsUrl, HANDSHAKE_TIMEOUT_MS)
+  if (!WebSocketCtor) return createNativeWebSocket(wsUrl)
 
   const socket = new WebSocketCtor(wsUrl, {
     handshakeTimeout: HANDSHAKE_TIMEOUT_MS,
     maxPayload: MAX_PAYLOAD_BYTES,
   })
-  await new Promise((resolve, reject) => {
+  const waitOpen = () => new Promise((resolve, reject) => {
     const cleanup = () => {
       socket.removeListener('open', onOpen)
       socket.removeListener('error', onError)
@@ -91,7 +96,7 @@ async function openSocket(wsUrl) {
     socket.once('error', onError)
     socket.once('close', onClose)
   })
-  return socket
+  return { socket, waitOpen }
 }
 
 export class CdpDialogOpenedError extends Error {
@@ -125,10 +130,12 @@ export class DirectCdpSession {
   }
 
   static async connect(wsUrl, { targetId, timeoutMs = 15000 } = {}) {
-    const socket = await openSocket(wsUrl)
+    const { socket, waitOpen } = await createSocket(wsUrl)
+    // Attach error/close listeners before awaiting open so handshake failures never crash the process.
     const session = new DirectCdpSession(socket, { targetId, timeoutMs })
-    if (!targetId) return session
     try {
+      await waitOpen(HANDSHAKE_TIMEOUT_MS)
+      if (!targetId) return session
       const attached = await session.send(
         'Target.attachToTarget',
         { targetId, flatten: true },
@@ -189,15 +196,17 @@ export class DirectCdpSession {
       : { id, method, params }
 
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this._pending.delete(id)
-        reject(new Error('CHROME_CDP_TIMEOUT'))
-      }, timeoutMs)
+      const timer = timeoutMs > 0
+        ? setTimeout(() => {
+            this._pending.delete(id)
+            reject(new Error('CHROME_CDP_TIMEOUT'))
+          }, timeoutMs)
+        : null
       this._pending.set(id, { method, sessionId: effectiveSessionId, resolve, reject, timer })
       try {
         this.socket.send(JSON.stringify(payload))
       } catch (err) {
-        clearTimeout(timer)
+        if (timer) clearTimeout(timer)
         this._pending.delete(id)
         reject(err)
       }
@@ -296,7 +305,9 @@ export class DirectCdpSession {
     }
 
     const seenOopifSessions = new Set()
-    for (const entry of [...byFrameId.values()]) {
+    const queue = [...byFrameId.values()]
+    while (queue.length > 0) {
+      const entry = queue.shift()
       if (!entry.isOopif || seenOopifSessions.has(entry.sessionId)) continue
       seenOopifSessions.add(entry.sessionId)
       const subTree = await this.send('Page.getFrameTree', {}, { sessionId: entry.sessionId, timeoutMs }).catch(() => null)
@@ -307,13 +318,15 @@ export class DirectCdpSession {
         if (nestedOopif) {
           try { subSessionId = await attachOopif(sub.frameId) } catch { continue }
         }
-        byFrameId.set(sub.frameId, {
+        const added = {
           frameId: sub.frameId,
           parentFrameId: sub.parentFrameId ?? entry.frameId,
           sessionId: subSessionId,
           isOopif: nestedOopif,
           url: sub.url || iframeTargets.get(sub.frameId)?.url || '',
-        })
+        }
+        byFrameId.set(sub.frameId, added)
+        if (nestedOopif) queue.push(added)
       }
     }
 
@@ -323,11 +336,16 @@ export class DirectCdpSession {
   }
 
   async handleDialog(accept, promptText = '') {
-    await this.send('Page.handleJavaScriptDialog', {
-      accept: Boolean(accept),
-      promptText: String(promptText ?? ''),
-    })
-    this._pendingDialog = null
+    try {
+      await this.send('Page.handleJavaScriptDialog', {
+        accept: Boolean(accept),
+        promptText: String(promptText ?? ''),
+      })
+      this._pendingDialog = null
+    } catch (err) {
+      if (/No dialog is showing/i.test(err?.message || '')) this._pendingDialog = null
+      throw err
+    }
   }
 
   close() {
@@ -393,7 +411,7 @@ export class DirectCdpSession {
     } else if (method === 'Page.javascriptDialogClosed') {
       this._pendingDialog = null
     } else if (method === 'Target.attachedToTarget') {
-      if (params.sessionId && params.sessionId !== this.sessionId) {
+      if (params.sessionId && params.sessionId !== this.sessionId && params.targetInfo?.type === 'iframe') {
         this._childSessions.set(params.sessionId, {
           sessionId: params.sessionId,
           targetId: params.targetInfo?.targetId ?? null,

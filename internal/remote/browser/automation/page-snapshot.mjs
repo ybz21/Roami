@@ -276,8 +276,15 @@ export async function captureSnapshot(
   const treesBySession = new Map(treeEntries)
   const rootTree = treesBySession.get(mainFrame.sessionId) || []
 
-  // Mount child frames that have their own CDP session (OOPIFs) under their parent's iframe node.
-  const oopifFrames = frames.filter(f => f.sessionId !== mainFrame.sessionId)
+  // Mount only one root frame per non-main CDP session: same-process child iframes inside an
+  // OOPIF share its sessionId and are already included in that session's AXTree.
+  const mountedSessions = new Set([mainFrame.sessionId])
+  const oopifFrames = []
+  for (const frame of frames) {
+    if (mountedSessions.has(frame.sessionId)) continue
+    mountedSessions.add(frame.sessionId)
+    oopifFrames.push(frame)
+  }
   const treeByFrameId = new Map([[mainFrame.frameId, rootTree]])
   for (const frame of oopifFrames) {
     const childTree = treesBySession.get(frame.sessionId) || []
@@ -397,14 +404,20 @@ export class RefRegistry {
 
 export async function resolveRefPoint(session, refEntry, { timeoutMs = 5000 } = {}) {
   const { sessionId, backendNodeId } = refEntry
-  const resolved = await session.send(
-    'DOM.resolveNode',
-    { backendNodeId },
-    { sessionId, timeoutMs },
-  )
+  let resolved
+  try {
+    resolved = await session.send(
+      'DOM.resolveNode',
+      { backendNodeId },
+      { sessionId, timeoutMs },
+    )
+  } catch {
+    throw new Error('CHROME_REF_STALE')
+  }
   const objectId = resolved?.object?.objectId
   if (!objectId) throw new Error('CHROME_REF_STALE')
 
+  let x, y
   try {
     await session.send(
       'DOM.scrollIntoViewIfNeeded',
@@ -412,18 +425,27 @@ export async function resolveRefPoint(session, refEntry, { timeoutMs = 5000 } = 
       { sessionId, timeoutMs },
     ).catch(() => {})
 
-    const box = await session.send(
-      'DOM.getBoxModel',
-      { objectId },
-      { sessionId, timeoutMs },
-    )
+    let box
+    try {
+      box = await session.send(
+        'DOM.getBoxModel',
+        { objectId },
+        { sessionId, timeoutMs },
+      )
+    } catch {
+      throw new Error('CHROME_REF_NOT_VISIBLE')
+    }
     const quad = box?.model?.content
     if (!Array.isArray(quad) || quad.length < 8) {
       throw new Error('CHROME_REF_NOT_VISIBLE')
     }
-    const x = (quad[0] + quad[2] + quad[4] + quad[6]) / 4
-    const y = (quad[1] + quad[3] + quad[5] + quad[7]) / 4
-    return { x, y, sessionId, backendNodeId }
+    const width = Math.hypot(quad[2] - quad[0], quad[3] - quad[1])
+    const height = Math.hypot(quad[6] - quad[0], quad[7] - quad[1])
+    if (!(width > 0 && height > 0)) {
+      throw new Error('CHROME_REF_NOT_VISIBLE')
+    }
+    x = (quad[0] + quad[2] + quad[4] + quad[6]) / 4
+    y = (quad[1] + quad[3] + quad[5] + quad[7]) / 4
   } finally {
     await session.send(
       'Runtime.releaseObject',
@@ -431,4 +453,36 @@ export async function resolveRefPoint(session, refEntry, { timeoutMs = 5000 } = 
       { sessionId, timeoutMs },
     ).catch(() => {})
   }
+
+  // Translate OOPIF-local coordinates into the top-level viewport by walking ancestor <iframe> owners.
+  let dispatchSessionId = sessionId
+  if (refEntry.isOopif && session.sessionId && sessionId !== session.sessionId && typeof session.frameSessions === 'function') {
+    const frames = await session.frameSessions({ timeoutMs }).catch(() => [])
+    const byId = new Map(frames.map(f => [f.frameId, f]))
+    let current = byId.get(refEntry.frameId)
+    const visited = new Set()
+    while (current?.parentFrameId && !visited.has(current.frameId)) {
+      visited.add(current.frameId)
+      const parent = byId.get(current.parentFrameId)
+      if (!parent) break
+      try {
+        const owner = await session.send('DOM.getFrameOwner', { frameId: current.frameId }, { sessionId: parent.sessionId, timeoutMs })
+        if (owner?.backendNodeId) {
+          await session.send('DOM.scrollIntoViewIfNeeded', { backendNodeId: owner.backendNodeId }, { sessionId: parent.sessionId, timeoutMs }).catch(() => {})
+          const ownerBox = await session.send('DOM.getBoxModel', { backendNodeId: owner.backendNodeId }, { sessionId: parent.sessionId, timeoutMs })
+          const oq = ownerBox?.model?.content
+          if (Array.isArray(oq) && oq.length >= 8) {
+            x += oq[0]
+            y += oq[1]
+          }
+        }
+      } catch {
+        throw new Error('CHROME_REF_NOT_VISIBLE')
+      }
+      current = parent
+    }
+    dispatchSessionId = session.sessionId
+  }
+
+  return { x, y, sessionId, dispatchSessionId, backendNodeId }
 }

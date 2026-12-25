@@ -203,12 +203,20 @@ ROAMI_SCOPED_CDP
     cat > "$cdp_tmp" <<'ROAMI_CDP_SESSION'
 @@CDP_SESSION@@
 ROAMI_CDP_SESSION
-    mv -f "$cdp_tmp" "${CHROME_DIR}/cdp-session.mjs"
+    if [ -f "${CHROME_DIR}/cdp-session.mjs" ] && cmp -s "$cdp_tmp" "${CHROME_DIR}/cdp-session.mjs"; then
+        rm -f "$cdp_tmp"
+    else
+        mv -f "$cdp_tmp" "${CHROME_DIR}/cdp-session.mjs"
+    fi
     local snap_tmp="${CHROME_DIR}/page-snapshot.mjs.$$.tmp"
     cat > "$snap_tmp" <<'ROAMI_PAGE_SNAPSHOT'
 @@PAGE_SNAPSHOT@@
 ROAMI_PAGE_SNAPSHOT
-    mv -f "$snap_tmp" "${CHROME_DIR}/page-snapshot.mjs"
+    if [ -f "${CHROME_DIR}/page-snapshot.mjs" ] && cmp -s "$snap_tmp" "${CHROME_DIR}/page-snapshot.mjs"; then
+        rm -f "$snap_tmp"
+    else
+        mv -f "$snap_tmp" "${CHROME_DIR}/page-snapshot.mjs"
+    fi
     if [ -f "${CHROME_DIR}/driver.mjs" ] && cmp -s "$tmp" "${CHROME_DIR}/driver.mjs"; then
         rm -f "$tmp"
         return 0
@@ -345,7 +353,7 @@ roami chrome — 浏览器自动化（Playwright over CDP，驱动 ttmux Web 镜
 
   roami chrome setup                     安装/更新依赖 (node + playwright-core)
   roami chrome goto <url> [--wait-until load|domcontentloaded|commit]  打开网址
-  roami chrome click <选择器>            点击
+  roami chrome click <选择器|@ref>       点击（支持跨 iframe @ref）
   roami chrome fill  <选择器> <文本>     填表单（直接设值）
   roami chrome type  <选择器> <文本>     逐字键入
   roami chrome upload <文件输入框选择器> <绝对文件路径> --target <id>  选择一个本机文件

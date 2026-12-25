@@ -372,6 +372,7 @@ test('resolveRefPoint resolves node, scrolls, computes box center, and releases 
     x: 120,
     y: 210,
     sessionId: 'sess-oopif',
+    dispatchSessionId: 'sess-oopif',
     backendNodeId: 777,
   })
   assert.deepEqual(
@@ -409,7 +410,7 @@ test('resolveRefPoint always calls Runtime.releaseObject even when DOM.getBoxMod
 
   await assert.rejects(
     () => resolveRefPoint(session, refEntry),
-    /Could not compute box model/,
+    /CHROME_REF_NOT_VISIBLE/,
   )
   assert.deepEqual(
     calls.map(c => c.method),
