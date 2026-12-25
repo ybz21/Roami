@@ -35,7 +35,13 @@ html[data-pointer="coarse"] .conversation-composer :is(.tt-pill,.tt-send)::after
 .conversation-transcript-empty { display:grid; justify-items:center; gap:var(--sp-2); padding:var(--sp-5) var(--sp-2); color:var(--text-dim); text-align:center; }
 html[data-pointer="coarse"] .conversation-transcript-empty > button { min-height:var(--tap); }
 .conversation-message-prose { display:flex; flex-direction:column; gap:var(--sp-1); padding:0; border:0; border-radius:0; background:transparent; color:var(--text-bright); }
-.conversation-user-bubble { max-width:88%; padding:var(--sp-2) var(--sp-3); border:1px solid var(--border-subtle); border-radius:var(--r-card); background:var(--bg-container); color:var(--text-bright); display:flex; flex-direction:column; gap:var(--sp-1); }
+.conversation-user-bubble { max-width:88%; padding:var(--sp-2) var(--sp-3); border:0; border-radius:var(--r-card); background:var(--accent-solid); color:var(--on-accent); display:flex; flex-direction:column; gap:var(--sp-1); }
+.tt-atfile { display:inline-flex; align-items:center; gap:var(--sp-1); max-width:100%; min-height:26px; padding:2px var(--sp-2); border:1px solid var(--border); border-radius:var(--r-sm); background:var(--bg-container); color:var(--text-bright); font:inherit; font-size:var(--fs-meta); cursor:pointer; }
+.tt-atfile.on-accent { border-color:rgba(255,255,255,.32); background:rgba(255,255,255,.14); color:var(--on-accent); }
+.tt-atfile > svg { flex:none; opacity:.85; }
+.tt-atfile > span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+:where(html[data-pointer="fine"]) .tt-atfile:hover { border-color:var(--accent-border); }
+:where(html[data-pointer="fine"]) .tt-atfile.on-accent:hover { background:rgba(255,255,255,.22); border-color:rgba(255,255,255,.5); }
 .conversation-message-footer > button { position:relative; min-height:var(--sp-5); }
 .conversation-message-footer > button:focus-visible { outline:2px solid var(--accent-border); outline-offset:1px; }
 .conversation-message-footer .conversation-copy-icon { display:inline-flex; align-items:center; justify-content:center; width:var(--sp-5); height:var(--sp-5); border-radius:var(--r-xs); color:var(--text-dim); }

@@ -47,7 +47,7 @@ export default memo(function AntigravityChat({ name, identity, sessionIdentity, 
       hasEarlier={hasEarlier}
       onLoadEarlier={loadEarlier}
       onTranscriptRefresh={refresh}
-      renderMessage={(message, index) => <ChatMessage key={message.id || index} m={message} results={results} side="antigravity" allowImages={false} />}
+      renderMessage={(message, index) => <ChatMessage key={message.id || index} m={message} results={results} side="antigravity" />}
       pending={serverPending ? <Typing color={CODEX_ACCENT} /> : undefined}
       busy={serverPending}
       onSend={onSend}

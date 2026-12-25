@@ -11,7 +11,8 @@ import { Timestamp } from '../Timestamp'
 import { useI18n } from '../../i18n'
 import type { Block, Msg } from './types'
 import { LooseResult, ToolView } from './tool-render'
-import { CheckIcon, CopyIcon, TerminalIcon } from '../../icons'
+import { CheckIcon, CopyIcon, FileTextIcon, TerminalIcon } from '../../icons'
+import { useChatActions } from './actions'
 import { splitAtPaths } from '../../agent-paths'
 import { isClaudeLocalRecord } from './claude-local-records'
 import { noticePrefixOf } from '../shell/session-drop'
@@ -93,15 +94,35 @@ const isImagePath = (p: string) => IMG_EXT.includes((p.split('.').pop() || '').t
  * 就地替换而不是「正文照旧、图片另起一排」：路径常常嵌在句子里（「看看 @/tmp/a.png
  * 这个问题」），把它抽到底下，句子就断在半空；而留在原地又等于把同一件事说两遍。
  */
+function MentionedFileChip({ path, onAccent }: { path: string; onAccent?: boolean }) {
+  const { openFile } = useChatActions()
+  const name = path.split('/').filter(Boolean).pop() || path
+  const shown = name.length > 36 ? `${name.slice(0, 22)}…${name.slice(-11)}` : name
+  return (
+    <button
+      type="button"
+      className={`tt-atfile${onAccent ? ' on-accent' : ''}`}
+      title={path}
+      onClick={() => openFile?.(path)}
+    >
+      <FileTextIcon size={13} />
+      <span>{shown}</span>
+    </button>
+  )
+}
+
 function BodyWithImages({ text, accent, allowImages = true }: { text: string; accent: string; allowImages?: boolean }) {
   const restricted = useContext(RestrictedMarkdown)
+  const onAccent = accent === '#fff' || accent === 'var(--on-accent)'
   if (!allowImages || restricted) return <Markdown accent={accent} allowImages={false}>{text}</Markdown>
-  const segs = splitAtPaths(text, isImagePath)
+  const segs = splitAtPaths(text, (path, structured) => structured || isImagePath(path))
   if (segs.length === 1 && segs[0].kind === 'text') return <Markdown accent={accent}>{text}</Markdown>
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', alignItems: 'flex-start' }}>
       {segs.map((sg, i) => (sg.kind === 'path'
-        ? <MentionedImage key={i} path={sg.path} onAccent={accent === '#fff'} />
+        ? (isImagePath(sg.path)
+          ? <MentionedImage key={i} path={sg.path} onAccent={onAccent} />
+          : <MentionedFileChip key={i} path={sg.path} onAccent={onAccent} />)
         : <Markdown key={i} accent={accent}>{sg.text}</Markdown>))}
     </div>
   )
@@ -130,7 +151,7 @@ function UserMessage({ m, accent, allowImages, footerActions, onCopy }: { m: Msg
     <div className="conversation-user-bubble">
       {m.blocks.map((block, index) => block.text && (/<!--|<\/?[a-z][^>]*>/i.test(block.text) ?
         <span className="conversation-literal-text" key={index}>{block.text}</span> :
-        <BodyWithImages key={index} text={block.text} accent={accent} allowImages={allowImages} />))}
+        <BodyWithImages key={index} text={block.text} accent="var(--on-accent)" allowImages={allowImages} />))}
     </div>
     <Footer m={m} actions={footerActions} onCopy={onCopy} />
   </div>

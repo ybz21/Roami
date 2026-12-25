@@ -59,6 +59,14 @@ describe('对话里被 @ 引用的图片', () => {
     expect(screen.getByRole('button', { name: /b\.jpg/ })).toBeTruthy()
   })
 
+  it('支持统一格式 @file[path=...] 渲染图片卡与可点击文件芯片', () => {
+    show('看看 @file[path=/tmp/my shot.png] 和 @file[path=/home/ai/repo/app.ts]')
+    const imgCard = screen.getByRole('button', { name: /my shot\.png/ })
+    expect(imgCard.querySelector('img')?.getAttribute('src')).toContain(encodeURIComponent('/tmp/my shot.png'))
+    const fileChip = screen.getByRole('button', { name: /app\.ts/ })
+    expect(fileChip.getAttribute('title')).toBe('/home/ai/repo/app.ts')
+  })
+
   it('没有图片的消息照常走 Markdown', () => {
     const { container } = show('普通一句话')
     expect(container.querySelector('.tt-atimg')).toBeNull()

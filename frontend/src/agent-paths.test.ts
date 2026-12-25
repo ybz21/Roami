@@ -2,18 +2,19 @@ import { describe, expect, it } from 'vitest'
 import { appendPaths, atPath, atPaths, splitAtPaths } from './agent-paths'
 
 describe('交给 agent 的路径写法', () => {
-  it('每个路径都带上 @', () => {
-    expect(atPaths(['/tmp/a.png', '/w/b.txt'])).toBe('@/tmp/a.png @/w/b.txt ')
+  it('每个路径统一封装为 @file[path=...]', () => {
+    expect(atPaths(['/tmp/a.png', '/w/b.txt'])).toBe('@file[path=/tmp/a.png] @file[path=/w/b.txt] ')
   })
 
-  // 末尾这个空格是有用的：粘完接着打字不会和路径粘成 "@/tmp/a.png然后"
+  // 末尾这个空格是有用的：粘完接着打字不会和路径粘成 "@file[path=/tmp/a.png]然后"
   it('末尾留一个空格', () => {
     expect(atPaths(['/tmp/a.png']).endsWith(' ')).toBe(true)
   })
 
-  it('已经带 @ 的不再叠一个', () => {
-    expect(atPath('@/tmp/a.png')).toBe('@/tmp/a.png')
-    expect(atPaths(['@/tmp/a.png', '/tmp/b.png'])).toBe('@/tmp/a.png @/tmp/b.png ')
+  it('已封装或旧 @ 写法归一为统一格式且不重复叠加', () => {
+    expect(atPath('@/tmp/a.png')).toBe('@file[path=/tmp/a.png]')
+    expect(atPath('@file[path=/tmp/a.png]')).toBe('@file[path=/tmp/a.png]')
+    expect(atPaths(['@/tmp/a.png', '/tmp/b.png'])).toBe('@file[path=/tmp/a.png] @file[path=/tmp/b.png] ')
   })
 
   // 上传失败/返回空数组时不该往输入框里塞一个孤零零的空格
@@ -25,13 +26,13 @@ describe('交给 agent 的路径写法', () => {
   })
 
   it('接到已有文字后面时补一个空格', () => {
-    expect(appendPaths('看看这个', ['/tmp/a.png'])).toBe('看看这个 @/tmp/a.png ')
+    expect(appendPaths('看看这个', ['/tmp/a.png'])).toBe('看看这个 @file[path=/tmp/a.png] ')
   })
 
   // 用户已经打了空格的话别再加一个，否则连点几次会攒出一串空格
   it('已有文字末尾的空白折成一个', () => {
-    expect(appendPaths('看看这个   ', ['/tmp/a.png'])).toBe('看看这个 @/tmp/a.png ')
-    expect(appendPaths('', ['/tmp/a.png'])).toBe('@/tmp/a.png ')
+    expect(appendPaths('看看这个   ', ['/tmp/a.png'])).toBe('看看这个 @file[path=/tmp/a.png] ')
+    expect(appendPaths('', ['/tmp/a.png'])).toBe('@file[path=/tmp/a.png] ')
   })
 })
 
@@ -70,6 +71,14 @@ describe('splitAtPaths', () => {
       { kind: 'path', path: '/tmp/b.png' },
     ])
     expect(splitAtPaths('', png)).toEqual([])
+  })
+
+  it('支持新版 @file[path=...] 及含空格路径', () => {
+    expect(splitAtPaths('看看 @file[path=/tmp/my shot.png] 这个', png)).toEqual([
+      { kind: 'text', text: '看看 ' },
+      { kind: 'path', path: '/tmp/my shot.png', structured: true },
+      { kind: 'text', text: ' 这个' },
+    ])
   })
 
   it('atPaths 拼出来的东西切得回来——两个方向必须对得上', () => {
