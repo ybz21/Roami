@@ -79,7 +79,7 @@ function pickSessionTarget(targets, catalog, sessionId) {
 class ChromeError extends Error {}
 const OPERATION_VERBS = new Set(['new', 'goto', 'url', 'title', 'click', 'fill', 'type', 'press', 'close', 'screenshot', 'shot', 'text', 'html', 'attr', 'wait', 'pdf', 'observe', 'snapshot', 'dialog', 'sleep', 'wake', 'upload'])
 const SUPPORTED_DIRECT_VERBS = new Set(['observe', 'snapshot', 'dialog', 'batch', 'url', 'title', 'click', 'fill', 'type', 'press', 'wait', 'goto'])
-const DEFAULT_DIRECT_VERBS = new Set(['observe', 'snapshot', 'dialog', 'batch', 'url', 'title'])
+const DEFAULT_DIRECT_VERBS = new Set(SUPPORTED_DIRECT_VERBS)
 function configuredDirectVerbs() {
   const raw = process.env.ROAMI_CHROME_DIRECT_VERBS
   if (raw == null) return DEFAULT_DIRECT_VERBS

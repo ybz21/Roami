@@ -523,7 +523,9 @@ export async function directGoto(session, url, { waitUntil = 'load', timeoutMs =
   let tlsEnabled = false
   try {
     try {
-      await session.send('Security.setIgnoreCertificateErrors', { ignore: true }, { sessionId: session.sessionId, timeoutMs: timeoutMs > 0 ? Math.min(timeoutMs, 3000) : 3000 })
+      const tlsTimeout = timeoutMs > 0 ? Math.min(timeoutMs, 3000) : 3000
+      await session.send('Security.enable', {}, { sessionId: session.sessionId, timeoutMs: tlsTimeout })
+      await session.send('Security.setIgnoreCertificateErrors', { ignore: true }, { sessionId: session.sessionId, timeoutMs: tlsTimeout })
       tlsEnabled = true
     } catch { /* best-effort for self-signed LAN HTTPS */ }
     const nav = await session.send(

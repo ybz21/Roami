@@ -359,7 +359,11 @@ window.__probeReady = true;
   let session = null
 
   try {
-    const env = { ...process.env }
+    const env = {
+      ...process.env,
+      XDG_CONFIG_HOME: join(profileDir, '.config'),
+      XDG_CACHE_HOME: join(profileDir, '.cache'),
+    }
     for (const key of Object.keys(env)) {
       if (/proxy/i.test(key)) delete env[key]
     }
