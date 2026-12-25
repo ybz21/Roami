@@ -1,0 +1,2112 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Roami · 全局输入框高度与边距统一 · 交互原型</title>
+<style>
+  /* ── Roami Design Tokens (exact match to frontend/src/styles/tokens.css & theme.tsx) ── */
+  :root, html[data-theme="dark"] {
+    --bg-base: #0d1117;
+    --bg-container: #161b22;
+    --bg-elevated: #1b222b;
+    --bg-term: #0b0f14;
+    --border: #30363d;
+    --border-subtle: #21262d;
+    --text-bright: #e6edf3;
+    --text-dim: #8b949e;
+    --text-dimmer: #6e7681;
+    --sel-bg: rgba(255, 255, 255, 0.065);
+    --list-hover: rgba(255, 255, 255, 0.025);
+    --accent: #58a6ff;
+    --accent-solid: #1f6feb;
+    --accent-soft: rgba(31, 111, 235, 0.14);
+    --accent-border: rgba(88, 166, 255, 0.45);
+    --on-accent: #ffffff;
+    --ok: #3fb950;
+    --ok-soft: rgba(63, 185, 80, 0.14);
+    --ok-border: rgba(63, 185, 80, 0.42);
+    --warn: #d29922;
+    --warn-soft: rgba(210, 153, 34, 0.12);
+    --danger: #f85149;
+    --danger-soft: rgba(248, 81, 73, 0.16);
+    --danger-border: rgba(248, 81, 73, 0.45);
+    --brand-claude: #d97757;
+    --brand-codex: #e6edf3;
+
+    --fs-micro: 11px;
+    --fs-meta: 12px;
+    --fs-sm: 13px;
+    --fs-body: 14px;
+    --fs-lg: 16px;
+    --fs-title: 22px;
+
+    --r-xs: 6px;
+    --r-sm: 10px;
+    --r-card: 14px;
+    --r-pill: 999px;
+
+    --sp-1: 4px;
+    --sp-2: 8px;
+    --sp-3: 12px;
+    --sp-4: 16px;
+    --sp-5: 24px;
+
+    --tap: 44px;
+    --ctl-h: 32px;
+    --pad-page: 16px;
+
+    /* Interactive tuning vars */
+    --proto-mobile-margin-x: 12px;
+    --proto-desktop-min-h: 21px;
+    --proto-stage-bg: #080b10;
+    --proto-phone-bezel: #1c222b;
+  }
+
+  html[data-theme="light"] {
+    --bg-base: #f6f8fa;
+    --bg-container: #ffffff;
+    --bg-elevated: #ffffff;
+    --bg-term: #ffffff;
+    --border: #d0d7de;
+    --border-subtle: #e6e9ec;
+    --text-bright: #1f2328;
+    --text-dim: #57606a;
+    --text-dimmer: #8c959f;
+    --sel-bg: rgba(27, 31, 36, 0.055);
+    --list-hover: rgba(27, 31, 36, 0.04);
+    --accent: #0969da;
+    --accent-solid: #0969da;
+    --accent-soft: rgba(9, 105, 218, 0.10);
+    --accent-border: rgba(9, 105, 218, 0.40);
+    --on-accent: #ffffff;
+    --ok: #1a7f37;
+    --ok-soft: rgba(26, 127, 55, 0.10);
+    --ok-border: rgba(26, 127, 55, 0.35);
+    --warn: #9a6700;
+    --warn-soft: rgba(154, 103, 0, 0.10);
+    --danger: #cf222e;
+    --danger-soft: rgba(207, 34, 46, 0.10);
+    --danger-border: rgba(207, 34, 46, 0.35);
+    --brand-codex: #1f2328;
+    --proto-stage-bg: #eaeef2;
+    --proto-phone-bezel: #d0d7de;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    background: var(--proto-stage-bg);
+    color: var(--text-bright);
+    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans SC", sans-serif;
+    font-size: var(--fs-body);
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* ── Prototype Shell Header ── */
+  .proto-shell {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .proto-topbar {
+    position: sticky;
+    top: 0;
+    z-index: 50;
+    background: var(--bg-base);
+    border-bottom: 1px solid var(--border-subtle);
+    padding: var(--sp-3) var(--sp-4);
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-2);
+  }
+
+  .proto-topbar-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-3);
+    flex-wrap: wrap;
+  }
+
+  .proto-title-wrap {
+    display: flex;
+    align-items: baseline;
+    gap: var(--sp-3);
+    flex-wrap: wrap;
+  }
+
+  .proto-title {
+    margin: 0;
+    font-size: var(--fs-lg);
+    font-weight: 600;
+    color: var(--text-bright);
+  }
+
+  .proto-subtitle {
+    font-size: var(--fs-meta);
+    color: var(--text-dim);
+  }
+
+  .proto-seg {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border-radius: var(--r-sm);
+    background: var(--bg-container);
+    border: 1px solid var(--border-subtle);
+  }
+
+  .proto-seg button {
+    border: 0;
+    background: transparent;
+    color: var(--text-dim);
+    font: inherit;
+    font-size: var(--fs-meta);
+    padding: 5px 10px;
+    border-radius: var(--r-xs);
+    cursor: pointer;
+    white-space: nowrap;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sp-1);
+    transition: background .15s, color .15s;
+  }
+
+  .proto-seg button:hover { color: var(--text-bright); background: var(--list-hover); }
+  .proto-seg button.is-active {
+    background: var(--accent-solid);
+    color: var(--on-accent);
+    font-weight: 500;
+  }
+
+  .proto-controls {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-3);
+    flex-wrap: wrap;
+    font-size: var(--fs-meta);
+    color: var(--text-dim);
+  }
+
+  .proto-ctrl-group {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sp-2);
+  }
+
+  .proto-ctrl-label {
+    font-size: var(--fs-meta);
+    color: var(--text-dim);
+    white-space: nowrap;
+  }
+
+  .proto-toggle-btn {
+    border: 1px solid var(--border);
+    background: var(--bg-container);
+    color: var(--text-dim);
+    font: inherit;
+    font-size: var(--fs-meta);
+    padding: 4px 10px;
+    border-radius: var(--r-xs);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sp-1);
+    transition: border-color .15s, color .15s, background .15s;
+  }
+  .proto-toggle-btn:hover { color: var(--text-bright); border-color: var(--text-dim); }
+  .proto-toggle-btn.is-on {
+    color: var(--accent);
+    border-color: var(--accent-border);
+    background: var(--accent-soft);
+  }
+
+  /* ── Main Stage ── */
+  .proto-stage {
+    flex: 1;
+    padding: var(--sp-5) var(--sp-4);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--sp-5);
+  }
+
+  .proto-view { width: 100%; max-width: 1360px; display: none; flex-direction: column; gap: var(--sp-4); }
+  .proto-view.is-active { display: flex; }
+
+  /* Summary Metric Banner */
+  .metric-strip {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: var(--sp-3);
+  }
+
+  .metric-card {
+    background: var(--bg-container);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-card);
+    padding: var(--sp-3) var(--sp-4);
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-1);
+  }
+
+  .metric-card-label { font-size: var(--fs-meta); color: var(--text-dim); }
+  .metric-card-val {
+    display: flex;
+    align-items: baseline;
+    gap: var(--sp-2);
+    font-size: var(--fs-lg);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .metric-old { color: var(--text-dimmer); text-decoration: line-through; font-size: var(--fs-sm); font-weight: 400; }
+  .metric-delta {
+    font-size: var(--fs-micro);
+    font-weight: 600;
+    padding: 2px 6px;
+    border-radius: var(--r-pill);
+    background: var(--ok-soft);
+    color: var(--ok);
+  }
+  .metric-card-note { font-size: var(--fs-meta); color: var(--text-dimmer); }
+
+  /* ── Phone Comparison Grid ── */
+  .phone-compare-grid {
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    gap: 40px;
+    flex-wrap: wrap;
+  }
+
+  .phone-col {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--sp-3);
+  }
+
+  .col-badge-row {
+    width: 390px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-2);
+  }
+
+  .col-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sp-2);
+    font-size: var(--fs-sm);
+    font-weight: 600;
+  }
+
+  .pill-tag {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: var(--r-pill);
+    font-size: var(--fs-micro);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .pill-tag.old { background: var(--danger-soft); color: var(--danger); border: 1px solid var(--danger-border); }
+  .pill-tag.new { background: var(--ok-soft); color: var(--ok); border: 1px solid var(--ok-border); }
+  .pill-tag.info { background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border); }
+
+  /* Phone Bezel (390 x 780 CSS px) */
+  .phone-frame {
+    width: 390px;
+    height: 760px;
+    background: var(--bg-base);
+    border: 6px solid var(--proto-phone-bezel);
+    border-radius: 36px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
+  }
+
+  /* Android Status Bar */
+  .phone-sysbar {
+    height: 28px;
+    flex: none;
+    padding: 0 18px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-bright);
+    background: var(--bg-base);
+  }
+  .phone-sysbar-right { display: flex; align-items: center; gap: 6px; color: var(--text-dim); }
+
+  /* Mobile Top Bar */
+  .phone-topbar {
+    height: 56px;
+    flex: none;
+    padding: 0 12px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    background: var(--bg-base);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .phone-topbar-title {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .phone-topbar-title strong {
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--text-bright);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .phone-topbar-title small {
+    font-size: var(--fs-meta);
+    color: var(--text-dim);
+  }
+
+  /* Sub Tabs (Swarm / Session) */
+  .phone-subtabs {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 0 16px;
+    height: 40px;
+    border-bottom: 1px solid var(--border-subtle);
+    font-size: var(--fs-sm);
+    color: var(--text-dim);
+    background: var(--bg-base);
+  }
+  .phone-subtabs span.active {
+    color: var(--accent);
+    font-weight: 500;
+    height: 100%;
+    display: inline-flex;
+    align-items: center;
+    border-bottom: 2px solid var(--accent);
+  }
+
+  /* ── Unified Message Stream Styles (Before vs After) ── */
+  .msg-stream-before {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: var(--sp-3) var(--sp-4);
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-3);
+    background: var(--bg-base);
+  }
+  .msg-stream-after {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: var(--sp-3) var(--proto-mobile-margin-x);
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-3);
+    background: var(--bg-base);
+  }
+  .msg-stream-after.is-desktop {
+    padding: var(--sp-4);
+  }
+
+  /* Old: Swarm indented avatar column on phone (leaves ~44px dead left gutter) */
+  .msg-swarm-before {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+  }
+  .msg-avatar {
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-border);
+    color: var(--accent);
+    font-size: 12px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+  }
+  .msg-avatar.sm {
+    width: 20px;
+    height: 20px;
+    font-size: 10px;
+  }
+
+  /* New: Unified flat message block (zero outer card box for AI prose, full-width on phone) */
+  .u-msg-user {
+    align-self: flex-start;
+    max-width: 88%;
+    padding: var(--sp-2) var(--sp-3);
+    border-radius: var(--r-card);
+    background: var(--bg-container);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-bright);
+    font-size: var(--fs-body);
+    line-height: 1.55;
+  }
+  .u-msg-user-old {
+    align-self: flex-start;
+    max-width: 86%;
+    padding: var(--sp-2) var(--sp-3);
+    border-radius: var(--r-card);
+    background: var(--accent-solid);
+    color: #fff;
+    font-size: var(--fs-body);
+    line-height: 1.55;
+  }
+  .u-msg-prose {
+    color: var(--text-bright);
+    font-size: var(--fs-body);
+    line-height: 1.6;
+  }
+  .u-msg-prose code, .msg-bubble code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: var(--fs-meta);
+    padding: 1px 5px;
+    border-radius: var(--r-xs);
+    background: var(--sel-bg);
+    color: var(--text-bright);
+  }
+  .u-msg-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 4px;
+    font-size: var(--fs-sm);
+  }
+  .u-msg-head strong { color: var(--text-bright); font-weight: 600; }
+  .u-msg-head .role-pill {
+    font-size: var(--fs-micro);
+    padding: 0 6px;
+    height: 18px;
+    display: inline-flex;
+    align-items: center;
+    border-radius: var(--r-pill);
+    background: var(--sel-bg);
+    color: var(--text-dim);
+  }
+  .u-msg-head time { margin-left: auto; font-size: var(--fs-meta); color: var(--text-dimmer); }
+  .u-msg-footer {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    margin-top: 4px;
+    font-size: var(--fs-meta);
+    color: var(--text-dimmer);
+  }
+  .u-msg-footer-btn {
+    border: 0;
+    background: transparent;
+    color: var(--text-dimmer);
+    padding: 2px;
+    border-radius: var(--r-xs);
+    display: inline-flex;
+    align-items: center;
+    cursor: pointer;
+  }
+  .u-msg-footer-btn:hover { color: var(--text-bright); background: var(--list-hover); }
+
+  /* Message Stream */
+  .msg-stream {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: var(--sp-3) var(--sp-4);
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-3);
+    background: var(--bg-base);
+  }
+
+  .msg-bubble {
+    background: var(--bg-container);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-card);
+    padding: var(--sp-3);
+    font-size: var(--fs-body);
+    line-height: 1.6;
+    color: var(--text-bright);
+  }
+  .msg-bubble.plain {
+    background: transparent;
+    border: 0;
+    padding: 0;
+  }
+  .msg-bubble code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: var(--fs-meta);
+    padding: 1px 5px;
+    border-radius: var(--r-xs);
+    background: var(--sel-bg);
+    color: var(--text-bright);
+  }
+  .msg-mention {
+    display: inline-block;
+    padding: 0 6px;
+    border-radius: var(--r-xs);
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: var(--fs-sm);
+  }
+  .msg-tool-block {
+    border: 1px solid var(--border-subtle);
+    border-left: 2px solid var(--ok);
+    border-radius: var(--r-sm);
+    background: var(--bg-container);
+    padding: var(--sp-2) var(--sp-3);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: var(--fs-meta);
+    color: var(--text-dim);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .msg-tool-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .msg-tool-cmd { color: var(--text-bright); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .msg-live-status {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    font-size: var(--fs-meta);
+    color: var(--text-dim);
+    padding-top: var(--sp-1);
+  }
+  .pulse-bars { display: inline-flex; align-items: flex-end; gap: 2px; height: 12px; }
+  .pulse-bars i { width: 2px; background: var(--accent); border-radius: 1px; display: block; }
+
+  /* Mobile Bottom Nav */
+  .phone-bottomnav {
+    height: 60px;
+    flex: none;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    align-items: center;
+    background: var(--bg-base);
+    border-top: 1px solid var(--border-subtle);
+    padding-bottom: 4px;
+  }
+  .phone-nav-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    font-size: 11px;
+    color: var(--text-dim);
+  }
+  .phone-nav-item.active { color: var(--accent); font-weight: 600; }
+
+  /* Home Gesture Bar (when bottom nav is hidden in full-screen Session) */
+  .phone-gesture-bar {
+    height: 16px;
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--bg-base);
+  }
+  .phone-gesture-bar span {
+    width: 110px;
+    height: 4px;
+    border-radius: 999px;
+    background: var(--border);
+  }
+
+  /* ═══════════════════════════════════════════════════════════════════════
+     BEFORE COMPOSER STYLES (Exact reproduction of current CSS bloat)
+     ═══════════════════════════════════════════════════════════════════════ */
+  .dock-before-swarm {
+    flex: none;
+    padding: 8px 16px 8px;
+    background: var(--bg-base);
+  }
+  .dock-before-session {
+    flex: none;
+    padding: 8px 16px 0; /* Current bug: no safe-b + top border divider */
+    border-top: 1px solid var(--border-subtle);
+    background: var(--bg-base);
+  }
+  .dock-before-home {
+    flex: none;
+    padding: 8px 16px;
+    background: var(--bg-base);
+  }
+
+  .composer-before {
+    position: relative;
+    width: 100%;
+    padding: 12px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-card);
+    background: var(--bg-container);
+  }
+  .composer-before.is-session {
+    border-color: var(--accent-border);
+  }
+  .composer-before.is-home {
+    padding: 0;
+  }
+
+  .composer-before .status-before {
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 8px;
+    font-size: var(--fs-meta);
+    color: var(--text-dim);
+  }
+
+  .composer-before .ta-before {
+    width: 100%;
+    min-height: 72px; /* calc(var(--sp-5) * 3) = 72px! */
+    padding: 4px 4px 12px;
+    border: 0;
+    background: transparent;
+    color: var(--text-bright);
+    font: inherit;
+    font-size: 15px;
+    line-height: 1.6;
+    resize: none;
+    outline: none;
+    display: block;
+  }
+  .composer-before.is-home .ta-before {
+    min-height: 0;
+    padding: 12px 16px 8px;
+  }
+  .composer-before .ta-before::placeholder { color: var(--text-dim); }
+
+  .composer-before .bar-before {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 0 0;
+  }
+  .composer-before.is-home .bar-before {
+    padding: 4px 8px 8px;
+  }
+
+  .composer-before .btn-before {
+    width: 36px;
+    height: 36px;
+    border: 0;
+    border-radius: var(--r-sm);
+    background: transparent;
+    color: var(--text-dim);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+  .composer-before .model-before {
+    height: 36px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: var(--r-sm);
+    background: transparent;
+    color: var(--text-bright);
+    font: inherit;
+    font-size: var(--fs-sm);
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .composer-before .send-before {
+    width: 40px;
+    height: 40px;
+    border: 0;
+    border-radius: 50%;
+    background: var(--accent-solid);
+    color: var(--on-accent);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+  .composer-before .send-before.dim { opacity: 0.38; }
+
+  /* ═══════════════════════════════════════════════════════════════════════
+     AFTER COMPOSER STYLES (Unified Global Contract — Mobile & Desktop)
+     ═══════════════════════════════════════════════════════════════════════ */
+  .u-dock {
+    flex: none;
+    background: var(--bg-base);
+    padding: var(--sp-2) var(--proto-mobile-margin-x) var(--sp-2);
+    /* No border-top divider — card border is the clean boundary */
+  }
+  .u-dock.is-desktop {
+    padding: var(--sp-2) var(--sp-4) var(--sp-3);
+  }
+  .u-dock.is-fullscreen-mobile {
+    padding: var(--sp-2) var(--proto-mobile-margin-x) var(--sp-2);
+  }
+
+  .u-composer {
+    position: relative;
+    width: 100%;
+    padding: 0; /* Card never adds outer inner-padding; each zone owns its own */
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-card);
+    background: var(--bg-container);
+    transition: border-color .15s;
+  }
+  .u-composer:focus-within {
+    border-color: var(--accent-border);
+  }
+
+  /* Optional compact status strip (28px visual height, 44px touch hit via ::after) */
+  .u-status {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    height: 28px;
+    padding: var(--sp-1) var(--sp-3) 0;
+    font-size: var(--fs-meta);
+    color: var(--text-dim);
+  }
+  .u-status-chip {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 24px;
+    padding: 0 4px;
+    border: 0;
+    border-radius: var(--r-xs);
+    background: transparent;
+    color: var(--text-dim);
+    font: inherit;
+    font-size: var(--fs-meta);
+    cursor: pointer;
+  }
+  .u-status-chip:hover { color: var(--text-bright); background: var(--list-hover); }
+
+  /* Optional reply banner / attachment chips inside unified card */
+  .u-reply {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    margin: var(--sp-2) var(--sp-3) 0;
+    padding: var(--sp-1) var(--sp-2);
+    border-left: 2px solid var(--accent);
+    border-radius: 0 var(--r-xs) var(--r-xs) 0;
+    background: var(--sel-bg);
+    font-size: var(--fs-meta);
+    color: var(--text-dim);
+  }
+  .u-reply strong { color: var(--text-bright); font-weight: 500; }
+  .u-reply span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .u-attachments {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--sp-2);
+    padding: var(--sp-2) var(--sp-3) 0;
+  }
+  .u-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 26px;
+    padding: 0 var(--sp-2);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-sm);
+    background: var(--bg-base);
+    font-size: var(--fs-meta);
+    color: var(--text-bright);
+  }
+
+  /* Unified Textarea: content-driven height, zero min-height dead air! */
+  .u-ta {
+    width: 100%;
+    min-height: 0;
+    margin: 0;
+    padding: var(--sp-2) var(--sp-3) var(--sp-1); /* 8px 12px 4px on mobile */
+    border: 0;
+    background: transparent;
+    color: var(--text-bright);
+    font: inherit;
+    font-size: 15px;
+    line-height: 1.5; /* 22.5px per line */
+    resize: none;
+    outline: none;
+    display: block;
+    overflow-y: auto;
+    max-height: 124px; /* ~5 lines on mobile */
+  }
+  .u-composer.is-desktop .u-ta {
+    padding: var(--sp-3) var(--sp-3) var(--sp-1); /* 12px 12px 4px on desktop */
+    font-size: var(--fs-body); /* 14px */
+    line-height: 1.5; /* 21px per line */
+    min-height: calc(var(--proto-desktop-min-h) + 16px);
+    max-height: 184px; /* ~8 lines on desktop */
+  }
+  .u-ta::placeholder { color: var(--text-dim); }
+
+  /* Unified Toolbar */
+  .u-bar {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--sp-2);
+    padding: var(--sp-1) var(--sp-2) var(--sp-2); /* 4px 8px 8px */
+  }
+  .u-bar-lead, .u-bar-end {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-1);
+    flex: none;
+  }
+  .u-bar-mid {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-1);
+    min-width: 0;
+  }
+
+  .u-pill {
+    position: relative;
+    height: 32px; /* Coarse visual 32px, hit-area 44px via ::after */
+    padding: 0 var(--sp-2);
+    border: 0;
+    border-radius: var(--r-sm);
+    background: transparent;
+    color: var(--text-dim);
+    font: inherit;
+    font-size: var(--fs-sm);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--sp-1);
+    cursor: pointer;
+    min-width: 0;
+    transition: background .15s, color .15s;
+  }
+  .u-pill.ico { width: 32px; padding: 0; flex: none; }
+  .u-pill:hover { background: var(--list-hover); color: var(--text-bright); }
+  .u-pill.model { color: var(--text-bright); max-width: 100%; justify-content: flex-start; }
+  .u-pill.model span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .u-composer.is-desktop .u-pill { height: 28px; }
+  .u-composer.is-desktop .u-pill.ico { width: 28px; }
+
+  .u-send {
+    position: relative;
+    width: 34px;
+    height: 34px;
+    border: 0;
+    border-radius: 50%;
+    background: var(--accent-solid);
+    color: var(--on-accent);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex: none;
+    transition: opacity .15s, transform .12s;
+  }
+  .u-composer.is-desktop .u-send { width: 30px; height: 30px; }
+  .u-send.dim { opacity: 0.35; cursor: default; }
+  .u-send:not(.dim):hover { transform: scale(1.05); }
+
+  /* 44px Coarse Touch Hit-Area Pseudo-Elements */
+  .u-composer:not(.is-desktop) .u-pill::after,
+  .u-composer:not(.is-desktop) .u-send::after,
+  .u-composer:not(.is-desktop) .u-status-chip::after {
+    content: '';
+    position: absolute;
+    left: -4px;
+    right: -4px;
+    top: 50%;
+    height: 44px;
+    transform: translateY(-50%);
+    pointer-events: auto;
+  }
+
+  /* Touch Target Overlay Visualizer */
+  body.show-touch .u-composer:not(.is-desktop) .u-pill::after,
+  body.show-touch .u-composer:not(.is-desktop) .u-send::after,
+  body.show-touch .u-composer:not(.is-desktop) .u-status-chip::after {
+    border: 1px dashed var(--accent);
+    background: var(--accent-soft);
+    border-radius: 6px;
+  }
+
+  /* Unified Plus Popover Menu (Interactive in Prototype) */
+  .u-plus-menu {
+    position: absolute;
+    left: 0;
+    bottom: calc(100% + 6px);
+    z-index: 30;
+    width: 224px;
+    padding: var(--sp-1);
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    background: var(--bg-elevated);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+    display: none;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .u-plus-menu.is-open { display: flex; }
+  .u-plus-item {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    width: 100%;
+    height: 36px;
+    padding: 0 var(--sp-2);
+    border: 0;
+    border-radius: var(--r-xs);
+    background: transparent;
+    color: var(--text-bright);
+    font: inherit;
+    font-size: var(--fs-sm);
+    text-align: left;
+    cursor: pointer;
+  }
+  .u-plus-item:hover { background: var(--list-hover); }
+  .u-plus-item svg { color: var(--text-dim); }
+  .u-plus-item small { margin-left: auto; color: var(--text-dimmer); font-size: var(--fs-micro); }
+  .u-plus-sep { height: 1px; background: var(--border-subtle); margin: 2px var(--sp-1); }
+
+  /* Height Callout Tag on Composer */
+  .height-tag {
+    position: absolute;
+    right: 10px;
+    top: -11px;
+    font-size: 11px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    padding: 1px 7px;
+    border-radius: var(--r-pill);
+    z-index: 5;
+    pointer-events: none;
+  }
+  .height-tag.old { background: var(--danger); color: #fff; }
+  .height-tag.new { background: var(--ok); color: #fff; }
+
+  /* Quick test action bar below phone */
+  .quick-fill-bar {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+
+  /* ── Desktop Frame (1280px simulated) ── */
+  .desktop-frame {
+    width: 100%;
+    height: 620px;
+    background: var(--bg-base);
+    border: 1px solid var(--border);
+    border-radius: var(--r-card);
+    overflow: hidden;
+    display: grid;
+    grid-template-columns: 240px minmax(0, 1fr);
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.28);
+  }
+
+  .desktop-sidebar {
+    background: var(--bg-base);
+    border-right: 1px solid var(--border-subtle);
+    padding: var(--sp-3);
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-2);
+  }
+  .desktop-brand {
+    font-size: var(--fs-lg);
+    font-weight: 700;
+    padding: var(--sp-1) var(--sp-2) var(--sp-3);
+    color: var(--text-bright);
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+  }
+  .desktop-nav-item {
+    height: 34px;
+    padding: 0 var(--sp-2);
+    border-radius: var(--r-sm);
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    font-size: var(--fs-sm);
+    color: var(--text-dim);
+  }
+  .desktop-nav-item.active { background: var(--sel-bg); color: var(--text-bright); font-weight: 500; }
+
+  .desktop-main {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    background: var(--bg-base);
+  }
+  .desktop-header {
+    height: 44px;
+    flex: none;
+    padding: 0 var(--sp-4);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: var(--fs-sm);
+  }
+  .desktop-stream {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: var(--sp-4);
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-3);
+  }
+
+  /* ── Matrix Grid (4 Surfaces) ── */
+  .matrix-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+    gap: var(--sp-4);
+  }
+  .matrix-card {
+    background: var(--bg-base);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-card);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .matrix-head {
+    padding: var(--sp-3) var(--sp-4);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-2);
+  }
+  .matrix-head strong { font-size: var(--fs-sm); }
+  .matrix-body {
+    padding: var(--sp-4) 0 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-2);
+    background: var(--bg-base);
+  }
+  .matrix-hint {
+    padding: 0 var(--sp-4);
+    font-size: var(--fs-meta);
+    color: var(--text-dim);
+  }
+
+  /* ── Spec Table & Anatomy ── */
+  .spec-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+    gap: var(--sp-4);
+  }
+  @media (max-width: 960px) {
+    .spec-grid { grid-template-columns: 1fr; }
+    .desktop-frame { grid-template-columns: 1fr; }
+    .desktop-sidebar { display: none; }
+  }
+  .spec-panel {
+    background: var(--bg-container);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-card);
+    padding: var(--sp-4);
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-3);
+  }
+  .spec-panel h3 { margin: 0; font-size: var(--fs-lg); font-weight: 600; }
+  .spec-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: var(--fs-meta);
+  }
+  .spec-table th, .spec-table td {
+    text-align: left;
+    padding: var(--sp-2) var(--sp-2);
+    border-bottom: 1px solid var(--border-subtle);
+    vertical-align: top;
+  }
+  .spec-table th { color: var(--text-dim); font-weight: 500; }
+  .spec-table code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--sel-bg);
+    color: var(--accent);
+  }
+
+  .anatomy-box {
+    background: var(--bg-base);
+    border: 1px dashed var(--border);
+    border-radius: var(--r-sm);
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    font-size: var(--fs-meta);
+  }
+  .anatomy-zone {
+    border: 1px dashed var(--accent-border);
+    background: var(--accent-soft);
+    border-radius: var(--r-xs);
+    padding: 6px 10px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    color: var(--text-bright);
+  }
+  .anatomy-zone.ok {
+    border-color: var(--ok-border);
+    background: var(--ok-soft);
+  }
+  .anatomy-zone span { color: var(--text-dim); font-family: ui-monospace, monospace; font-size: 11px; }
+
+  svg { display: block; flex: none; }
+</style>
+</head>
+<body>
+<div class="proto-shell">
+  <!-- ── Top Prototype Bar ── -->
+  <header class="proto-topbar">
+    <div class="proto-topbar-row">
+      <div class="proto-title-wrap">
+        <h1 class="proto-title">Roami 全局对话区 &amp; 输入框统一原型</h1>
+        <span class="proto-subtitle">统一渲染消息流（去冗余气泡、齐平边距、紧凑群聊头）+ 输入卡（高度、边距、+ 菜单）</span>
+      </div>
+      <div class="proto-seg" role="tablist" aria-label="视图切换">
+        <button type="button" class="is-active" data-view="phone">手机对比（前 vs 后）</button>
+        <button type="button" data-view="desktop">桌面端对比</button>
+        <button type="button" data-view="matrix">全站 4 入口矩阵</button>
+        <button type="button" data-view="spec">尺寸与令牌规范</button>
+      </div>
+    </div>
+
+    <div class="proto-topbar-row">
+      <div class="proto-controls">
+        <div class="proto-ctrl-group" id="scenario-group">
+          <span class="proto-ctrl-label">场景</span>
+          <div class="proto-seg" role="group" aria-label="场景切换">
+            <button type="button" class="is-active" data-scenario="swarm">Swarm 群聊（图1）</button>
+            <button type="button" data-scenario="session">会话运行中（图2）</button>
+            <button type="button" data-scenario="home">首页 Agent</button>
+            <button type="button" data-scenario="rich">含附件 + 引用</button>
+          </div>
+        </div>
+
+        <div class="proto-ctrl-group">
+          <span class="proto-ctrl-label">左端动作</span>
+          <div class="proto-seg" role="group" aria-label="左端动作统一方式">
+            <button type="button" class="is-active" data-lead="plus">全站统一 +（推荐）</button>
+            <button type="button" data-lead="plus-at">群聊保留 + 与 @</button>
+          </div>
+        </div>
+
+        <div class="proto-ctrl-group">
+          <span class="proto-ctrl-label">手机侧边距</span>
+          <div class="proto-seg" role="group" aria-label="手机外边距">
+            <button type="button" class="is-active" data-margin="12">12px (--sp-3 推荐)</button>
+            <button type="button" data-margin="16">16px (--sp-4)</button>
+          </div>
+        </div>
+
+        <div class="proto-ctrl-group" id="desktop-rows-group">
+          <span class="proto-ctrl-label">桌面初始行数</span>
+          <div class="proto-seg" role="group" aria-label="桌面初始行数">
+            <button type="button" class="is-active" data-drows="1">1 行（推荐）</button>
+            <button type="button" data-drows="2">2 行</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="proto-controls">
+        <button type="button" class="proto-toggle-btn" id="btn-touch">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="4" stroke-dasharray="3 3"/><circle cx="12" cy="12" r="3"/></svg>
+          <span>透视 44px 触控区</span>
+        </button>
+        <button type="button" class="proto-toggle-btn" id="btn-theme">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+          <span id="theme-label">浅色主题</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="proto-stage">
+    <!-- ═══════════════════════════════════════════════════════════════════
+         VIEW 1: PHONE BEFORE vs AFTER
+         ═══════════════════════════════════════════════════════════════════ -->
+    <section class="proto-view is-active" id="view-phone">
+      <div class="metric-strip">
+        <div class="metric-card">
+          <span class="metric-card-label">Swarm 群聊输入卡空态高度</span>
+          <div class="metric-card-val">
+            <span>82px</span>
+            <span class="metric-old">142px</span>
+            <span class="metric-delta">-42%</span>
+          </div>
+          <span class="metric-card-note">取消 textarea min-height: 72px，1 行起步自动撑高</span>
+        </div>
+        <div class="metric-card">
+          <span class="metric-card-label">会话对话输入卡空态高度（含状态条）</span>
+          <div class="metric-card-val">
+            <span>108px</span>
+            <span class="metric-old">192px</span>
+            <span class="metric-delta">-44%</span>
+          </div>
+          <span class="metric-card-note">状态条视觉收紧至 28px（命中区仍 44px），去掉多余顶线</span>
+        </div>
+        <div class="metric-card">
+          <span class="metric-card-label">全站外边距契约</span>
+          <div class="metric-card-val">
+            <span id="metric-margin-val">8 / 12 / 8</span>
+            <span class="metric-delta">全站统一</span>
+          </div>
+          <span class="metric-card-note">去掉 dock border-top，全屏会话底部自动避让安全区</span>
+        </div>
+        <div class="metric-card">
+          <span class="metric-card-label">触控可用性（粗指针）</span>
+          <div class="metric-card-val">
+            <span>≥ 44px</span>
+            <span class="metric-delta">规范达标</span>
+          </div>
+          <span class="metric-card-note">视觉按钮 32/34px，伪元素 ::after 撑满 44px 命中区</span>
+        </div>
+      </div>
+
+      <div class="phone-compare-grid">
+        <!-- BEFORE PHONE -->
+        <div class="phone-col">
+          <div class="col-badge-row">
+            <span class="col-badge">
+              <span>改造前（现状）</span>
+              <span class="pill-tag old" id="before-height-badge">卡片 142px</span>
+            </span>
+            <span style="font-size:12px;color:var(--text-dim);">390 × 760 CSS px</span>
+          </div>
+          <div class="phone-frame" id="phone-before"></div>
+        </div>
+
+        <!-- AFTER PHONE -->
+        <div class="phone-col">
+          <div class="col-badge-row">
+            <span class="col-badge">
+              <span>改造后（统一方案 · 可打字）</span>
+              <span class="pill-tag new" id="after-height-badge">卡片 83px</span>
+            </span>
+            <span style="font-size:12px;color:var(--ok);white-space:nowrap;" id="after-delta-badge">省出 59px</span>
+          </div>
+          <div class="phone-frame" id="phone-after"></div>
+          <div class="quick-fill-bar">
+            <button type="button" class="proto-toggle-btn" data-fill="">清空（1 行空态）</button>
+            <button type="button" class="proto-toggle-btn" data-fill="帮我看下 PR #5635 合并后的 CI 状态">填入 1 行文本</button>
+            <button type="button" class="proto-toggle-btn" data-fill="请按以下三点整理：&#10;1. 核对手机与桌面输入框统一高度&#10;2. 确认 44px 触控命中区不缩水&#10;3. 补充深浅主题与安全区截图">填入 4 行多行</button>
+          </div>
+        </div>
+        <div class="spec-panel" style="grid-column: 1 / -1;">
+          <h3>渲染对话流（消息区）统一对照表</h3>
+          <table class="spec-table">
+            <thead>
+              <tr>
+                <th>维度</th>
+                <th>现状（三套渲染各自为政）</th>
+                <th>统一规范（全站对话流一套规则）</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>AI 回复正文容器</strong></td>
+                <td>首页 Agent 无框平面正文；会话页（Claude/Codex/Antigravity）套一层 <code>1px solid --border</code> 灰底圆角框，挤压手机宽度</td>
+                <td>全站统一为<strong>无框平面正文</strong>（<code>background: transparent; border: 0; padding: 0</code>），仅工具块/代码块自带边界，消除框套框</td>
+              </tr>
+              <tr>
+                <td><strong>用户消息气泡</strong></td>
+                <td>高饱和实心蓝块（<code>--accent-solid</code>），长段文字视觉压迫感强</td>
+                <td>统一靠左轻量气泡（<code>--bg-container</code> + <code>1px solid --border-subtle</code>，<code>--r-card</code>，最大宽 <code>88%</code>），与平面 AI 回复形成清晰主次</td>
+              </tr>
+              <tr>
+                <td><strong>Swarm 群聊手机端缩进</strong></td>
+                <td>左侧固定头像列 + 12px 间距，正文右侧整段缩进 ~44px，手机阅读行宽过窄</td>
+                <td>手机端改为<strong>头部单行「20px 头像 + 名字 + 角色 + 时间」</strong>，正文通栏铺满，每行多出 4–5 字；桌面端保持同样清晰排版</td>
+              </tr>
+              <tr>
+                <td><strong>消息流水平留白</strong></td>
+                <td>首页 <code>16px</code>、会话 <code>8px 16px</code>、Swarm v2 桌面 <code>16px 24px</code></td>
+                <td>与下方 <code>.conversation-composer-dock</code> 严格同边距对齐（手机随侧边距 <code>12px/16px</code>，桌面 <code>16px</code>）</td>
+              </tr>
+              <tr>
+                <td><strong>消息底部操作（Footer）</strong></td>
+                <td>首页用图标钮（复制/记忆/删除），会话页用纯文字“复制”</td>
+                <td>全站统一为「时间 + 简洁 SVG 图标按钮」（桌面 hover 浮现，触屏常显 + <code>::after</code> 44px 命中区）</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══════════════════════════════════════════════════════════════════
+         VIEW 2: DESKTOP BEFORE vs AFTER
+         ═══════════════════════════════════════════════════════════════════ -->
+    <section class="proto-view" id="view-desktop">
+      <div class="proto-topbar-row" style="padding: 0 2px;">
+        <div class="proto-ctrl-group">
+          <span class="proto-ctrl-label">桌面端模式</span>
+          <div class="proto-seg" id="desktop-mode-seg">
+            <button type="button" data-dmode="before">改造前（现状 · 142px + 割裂边距）</button>
+            <button type="button" class="is-active" data-dmode="after">改造后（统一方案 · 84px 自动撑高）</button>
+          </div>
+        </div>
+        <div class="quick-fill-bar">
+          <button type="button" class="proto-toggle-btn" data-dfill="">清空</button>
+          <button type="button" class="proto-toggle-btn" data-dfill="把对话页和 Swarm 群聊的输入框边距统一成一套 CSS 契约">填入 1 行</button>
+          <button type="button" class="proto-toggle-btn" data-dfill="请帮我实现以下改动：&#10;1. 移除 conversation.css 里 textarea 的 72px min-height&#10;2. 统一 .conversation-composer-dock 外边距与去顶线&#10;3. 验证手机与桌面四档视口">填入 4 行</button>
+        </div>
+      </div>
+
+      <div class="desktop-frame" id="desktop-preview"></div>
+    </section>
+
+    <!-- ═══════════════════════════════════════════════════════════════════
+         VIEW 3: ALL 4 SURFACES MATRIX
+         ═══════════════════════════════════════════════════════════════════ -->
+    <section class="proto-view" id="view-matrix">
+      <div class="matrix-grid" id="matrix-grid"></div>
+    </section>
+
+    <!-- ═══════════════════════════════════════════════════════════════════
+         VIEW 4: SPEC & TOKEN ANATOMY
+         ═══════════════════════════════════════════════════════════════════ -->
+    <section class="proto-view" id="view-spec">
+      <div class="spec-grid">
+        <div class="spec-panel">
+          <h3>统一前后尺寸对比表（全令牌驱动）</h3>
+          <table class="spec-table">
+            <thead>
+              <tr>
+                <th>区域 / 属性</th>
+                <th>现状（各处漂移）</th>
+                <th>统一规范（Mobile）</th>
+                <th>统一规范（Desktop）</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Dock 外边距<br><code>.conversation-composer-dock</code></td>
+                <td>Swarm v2: <code>8 24 16</code><br>ChatShell: <code>8 16</code> + <code>border-top</code><br>旧 Swarm: 卡片 <code>margin: 8 16 12</code></td>
+                <td><code>padding: var(--sp-2) max(var(--sp-3), var(--safe-l/r)) max(var(--sp-2), var(--safe-b))</code><br>无 <code>border-top</code></td>
+                <td><code>padding: var(--sp-2) var(--sp-4) var(--sp-3)</code><br>无 <code>border-top</code></td>
+              </tr>
+              <tr>
+                <td>卡片容器<br><code>.conversation-composer</code></td>
+                <td>Swarm/ChatShell <code>padding: 12px</code><br>Home Agent <code>padding: 0</code></td>
+                <td colspan="2">统一 <code>padding: 0</code>，<code>background: var(--bg-container)</code>，<code>border: 1px solid var(--border-subtle)</code>，<code>border-radius: var(--r-card)</code></td>
+              </tr>
+              <tr>
+                <td>可选状态条<br><code>.cc-statusbar</code></td>
+                <td>粗指针 <code>min-height: 44px</code> + <code>margin-bottom: 8px</code> = 52px</td>
+                <td>视觉高 <code>28px</code>（<code>padding: 4px 12px 0</code>），可点项 <code>::after</code> 44px</td>
+                <td>视觉高 <code>28px</code>（<code>padding: 4px 12px 0</code>）</td>
+              </tr>
+              <tr>
+                <td>文本输入框<br><code>textarea</code></td>
+                <td><code>min-height: 72px</code> + <code>minRows: 2</code> + <code>padding: 4 4 12</code></td>
+                <td><code>min-height: 0</code>，<code>minRows: 1</code>（最多 5 行）<br><code>padding: var(--sp-2) var(--sp-3) var(--sp-1)</code><br><code>line-height: 1.5</code></td>
+                <td><code>min-height: 0</code>，<code>minRows: 1</code>（最多 8 行）<br><code>padding: var(--sp-3) var(--sp-3) var(--sp-1)</code><br><code>line-height: 1.5</code></td>
+              </tr>
+              <tr>
+                <td>底部工具条<br><code>.conversation-composer-bar</code></td>
+                <td>内边距 <code>4 0 0</code> 或 <code>4 8 8</code>，按钮 <code>36/40px</code>；左端一边是 <code>+</code>，Swarm 却是 <code>📎 @</code></td>
+                <td><code>padding: var(--sp-1) var(--sp-2) var(--sp-2)</code><br>全站左端统一 <code>+</code> 菜单（Swarm 内含附件与 @ 提及）；图标钮 <code>32px</code> / 发送 <code>34px</code>（<code>::after</code> 44px）</td>
+                <td><code>padding: var(--sp-1) var(--sp-2) var(--sp-2)</code><br>全站左端统一 <code>+</code> 菜单；图标钮 <code>28px</code> / 发送 <code>30px</code></td>
+              </tr>
+              <tr>
+                <td><strong>空态总卡高</strong></td>
+                <td>Swarm <strong>142px</strong> / 会话 <strong>192px</strong> / 首页 <strong>96px</strong></td>
+                <td><strong>82px</strong>（含状态条 <strong>108px</strong>）</td>
+                <td><strong>84px</strong>（含状态条 <strong>110px</strong>）</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="spec-panel">
+          <h3>统一卡片内部解剖图（零双重留白）</h3>
+          <div class="anatomy-box">
+            <div style="display:flex;justify-content:space-between;color:var(--text-dim);font-size:11px;">
+              <span>.conversation-composer-dock（无 border-top）</span>
+              <span>Mobile: 8 / 12 / 8 · Desktop: 8 / 16 / 12</span>
+            </div>
+            <div style="border:1px solid var(--border);border-radius:var(--r-card);background:var(--bg-container);padding:8px;display:flex;flex-direction:column;gap:6px;">
+              <div style="font-size:11px;color:var(--text-dimmer);">.conversation-composer（padding: 0 · r-card: 14px）</div>
+              <div class="anatomy-zone">
+                <strong>① 可选状态条 / 回复引用 / 附件</strong>
+                <span>height: 28px · pad: 4 12 0</span>
+              </div>
+              <div class="anatomy-zone ok">
+                <strong>② Textarea（1 行起，自动撑高）</strong>
+                <span>min-height: 0 · pad: 8 12 4 (M) / 12 12 4 (D)</span>
+              </div>
+              <div class="anatomy-zone">
+                <strong>③ 控制条 .conversation-composer-bar</strong>
+                <span>pad: 4 8 8 · btn: 32/34 (M) · 28/30 (D)</span>
+              </div>
+            </div>
+          </div>
+
+          <h3 style="margin-top:8px;">涉及收口的源码文件（确认原型后实施）</h3>
+          <table class="spec-table">
+            <tbody>
+              <tr><td><code>components/chat/conversation.css</code></td><td>单一真相源：去掉 72px min-height，统一卡片/textarea/toolbar/dock 尺寸</td></tr>
+              <tr><td><code>components/chat/ConversationComposer.tsx</code></td><td>默认 <code>minRows = 1</code>（手机横屏 1 行，竖屏 1→5 行，桌面 1→8 行）</td></tr>
+              <tr><td><code>components/agent/chat/agent-chat.css</code></td><td>删除 <code>.agent-compose-card</code> 定制覆写，复用公共 dock</td></tr>
+              <tr><td><code>components/swarm/swarm-v2.css</code> &amp; <code>swarm.css</code></td><td>统一外边距到 dock 契约，删除卡片独立 margin/width</td></tr>
+              <tr><td><code>styles/chat-session.css</code></td><td>粗指针 <code>.cc-statusbar</code> 视觉高 28px，保持 <code>::after</code> 44px 触控区</td></tr>
+              <tr><td><code>docs/development/ui-design-system.md</code></td><td>同步更新 §6 手机输入区尺寸契约</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="spec-panel" style="grid-column: 1 / -1;">
+          <h3>渲染对话流（消息区）统一对照表</h3>
+          <table class="spec-table">
+            <thead>
+              <tr>
+                <th>维度</th>
+                <th>现状（三套渲染各自为政）</th>
+                <th>统一规范（全站对话流一套规则）</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>AI 回复正文容器</strong></td>
+                <td>首页 Agent 无框平面正文；会话页（Claude/Codex/Antigravity）套一层 <code>1px solid --border</code> 灰底圆角框，挤压手机宽度</td>
+                <td>全站统一为<strong>无框平面正文</strong>（<code>background: transparent; border: 0; padding: 0</code>），仅工具块/代码块自带边界，消除框套框</td>
+              </tr>
+              <tr>
+                <td><strong>用户消息气泡</strong></td>
+                <td>高饱和实心蓝块（<code>--accent-solid</code>），长段文字视觉压迫感强</td>
+                <td>统一靠左轻量气泡（<code>--bg-container</code> + <code>1px solid --border-subtle</code>，<code>--r-card</code>，最大宽 <code>88%</code>），与平面 AI 回复形成清晰主次</td>
+              </tr>
+              <tr>
+                <td><strong>Swarm 群聊手机端缩进</strong></td>
+                <td>左侧固定头像列 + 12px 间距，正文右侧整段缩进 ~44px，手机阅读行宽过窄</td>
+                <td>手机端改为<strong>头部单行「20px 头像 + 名字 + 角色 + 时间」</strong>，正文通栏铺满，每行多出 4–5 字；桌面端保持同样清晰排版</td>
+              </tr>
+              <tr>
+                <td><strong>消息流水平留白</strong></td>
+                <td>首页 <code>16px</code>、会话 <code>8px 16px</code>、Swarm v2 桌面 <code>16px 24px</code></td>
+                <td>与下方 <code>.conversation-composer-dock</code> 严格同边距对齐（手机随侧边距 <code>12px/16px</code>，桌面 <code>16px</code>）</td>
+              </tr>
+              <tr>
+                <td><strong>消息底部操作（Footer）</strong></td>
+                <td>首页用图标钮（复制/记忆/删除），会话页用纯文字“复制”</td>
+                <td>全站统一为「时间 + 简洁 SVG 图标按钮」（桌面 hover 浮现，触屏常显 + <code>::after</code> 44px 命中区）</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<script>
+  // ── SVG Icon Library (matching frontend/src/icons.tsx 24x24 stroke 1.8) ──
+  const ICONS = {
+    back: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>`,
+    arrowLeft: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg>`,
+    edit: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>`,
+    more: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg>`,
+    paperclip: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>`,
+    at: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-3.92 7.94"/></svg>`,
+    plus: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>`,
+    mic: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></svg>`,
+    up: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="M5 12l7-7 7 7"/></svg>`,
+    stop: `<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2.5"/></svg>`,
+    chevDown: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>`,
+    copy: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`,
+    clock: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>`,
+    file: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>`,
+    close: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>`,
+    home: `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg>`,
+    projects: `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M6 8.5v7M18 8.5c0 4-4 4-12 4"/></svg>`,
+    tools: `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>`,
+    settings: `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2.5" fill="var(--bg-base)"/><circle cx="15" cy="17" r="2.5" fill="var(--bg-base)"/></svg>`,
+  };
+
+  // ── State ──
+  const state = {
+    view: 'phone',
+    scenario: 'swarm', // swarm | session | home | rich
+    leadMode: 'plus', // plus | plus-at
+    mobileMargin: 12,
+    desktopRows: 1,
+    desktopMode: 'after',
+    draft: '',
+    desktopDraft: '',
+  };
+
+  const SCENARIOS = {
+    swarm: {
+      title: 'Roami 宣传 · OKR',
+      subtitle: '',
+      tabs: ['聊天', '待处理 2', '舞台', '产物'],
+      hasBottomNav: true,
+      navActive: 1,
+      placeholder: '发消息给团队，输入 @ 提及成员...',
+      hasStatus: false,
+      hasRich: false,
+      isRunning: false,
+      mode: 'swarm',
+      streamBeforeHtml: `
+        <div class="msg-swarm-before">
+          <span class="msg-avatar">M</span>
+          <div style="flex:1;min-width:0;">
+            <div style="font-size:12px;color:var(--text-dim);margin-bottom:4px;"><strong style="color:var(--text-bright);">Main</strong> · 10:10</div>
+            <div class="u-msg-prose">
+              Pictures+索引，若手机只是重插恢复则资产俱在）+dump 逐字比对 +fxtwitter 含 media.photos=1 核验+OKR 写库 +群报真实 ID；<br/>
+              ③ 手机硬卡点知悉——USB+WiFi 双离线疑似关机/没电，等 <span class="msg-mention">@human</span> 物理处置；恢复进展任何线报群我即跟进。<br/>
+              草案 v1 保持冻结就绪零损失。今晚 19:55 见。
+            </div>
+          </div>
+        </div>
+        <div class="msg-live-status">
+          <span class="pulse-bars"><i style="height:5px"></i><i style="height:10px"></i><i style="height:7px"></i></span>
+          <span>Main、运营、数据分析、X维护、B站维护和小红书运营 处理中...</span>
+        </div>
+      `,
+      streamAfterHtml: `
+        <div>
+          <div class="u-msg-head">
+            <span class="msg-avatar sm">M</span>
+            <strong>Main</strong>
+            <span class="role-pill">主控</span>
+            <time>10:10</time>
+          </div>
+          <div class="u-msg-prose">
+            Pictures+索引，若手机只是重插恢复则资产俱在）+dump 逐字比对 +fxtwitter 含 media.photos=1 核验+OKR 写库 +群报真实 ID；<br/>
+            ③ 手机硬卡点知悉——USB+WiFi 双离线疑似关机/没电，等 <span class="msg-mention">@human</span> 物理处置；恢复进展任何线报群我即跟进。<br/>
+            草案 v1 保持冻结就绪零损失。今晚 19:55 见。
+          </div>
+          <div class="u-msg-footer">
+            <button type="button" class="u-msg-footer-btn" aria-label="复制">${ICONS.copy}</button>
+          </div>
+        </div>
+        <div class="msg-live-status">
+          <span class="pulse-bars"><i style="height:5px"></i><i style="height:10px"></i><i style="height:7px"></i></span>
+          <span>Main、运营、数据分析、X维护、B站维护和小红书运营 处理中...</span>
+        </div>
+      `
+    },
+    session: {
+      title: '蓝图编PocketBase方案',
+      subtitle: 'blade-agent',
+      tabs: ['对话', 'supabase-k8s.yaml'],
+      hasBottomNav: false,
+      navActive: 1,
+      placeholder: '给 蓝图编PocketBase方案 发消息...',
+      hasStatus: true,
+      hasRich: false,
+      isRunning: true,
+      mode: 'session',
+      streamBeforeHtml: `
+        <div class="u-msg-user-old">把刚才 Review 的 4 项改进补齐并合并 PR</div>
+        <div class="msg-tool-block">
+          <div class="msg-tool-row"><span class="msg-tool-cmd">$ git checkout -b feat/bluep...</span><span>50 行</span></div>
+          <div class="msg-tool-row"><span class="msg-tool-cmd">$ git push -u origin...</span><span>+18 行</span></div>
+          <div class="msg-tool-row"><span class="msg-tool-cmd">$ gh pr merge 5635 --squash</span><span style="color:var(--accent)">运行中</span></div>
+        </div>
+        <div class="msg-bubble">
+          已补齐刚才 Review 的 4 项改进（企业级合规防线、<code>action.checks</code> + <code>before()</code>、<code>canList/canView</code> 与内置实体），并新建干净 PR 合并入 <code>main</code>：<br/>
+          · 已合入 PR #5635（已 squash-merge，合入提交 <code>bb07943b3</code>）
+        </div>
+        <div style="font-size:12px;color:var(--text-dimmer);display:flex;gap:8px;"><span>10:11</span><span>复制</span></div>
+      `,
+      streamAfterHtml: `
+        <div class="u-msg-user">把刚才 Review 的 4 项改进补齐并合并 PR</div>
+        <div class="msg-tool-block">
+          <div class="msg-tool-row"><span class="msg-tool-cmd">$ git checkout -b feat/bluep...</span><span>50 行</span></div>
+          <div class="msg-tool-row"><span class="msg-tool-cmd">$ git push -u origin...</span><span>+18 行</span></div>
+          <div class="msg-tool-row"><span class="msg-tool-cmd">$ gh pr merge 5635 --squash</span><span style="color:var(--accent)">运行中</span></div>
+        </div>
+        <div class="u-msg-prose">
+          已补齐刚才 Review 的 4 项改进（企业级合规防线、<code>action.checks</code> + <code>before()</code>、<code>canList/canView</code> 与内置实体），并新建干净 PR 合并入 <code>main</code>：<br/>
+          · 已合入 PR #5635（已 squash-merge，合入提交 <code>bb07943b3</code>）
+        </div>
+        <div class="u-msg-footer">
+          <span>10:11</span>
+          <button type="button" class="u-msg-footer-btn" aria-label="复制">${ICONS.copy}</button>
+        </div>
+      `
+    },
+    home: {
+      title: 'Roami 助手',
+      subtitle: '',
+      tabs: [],
+      hasBottomNav: true,
+      navActive: 0,
+      placeholder: '发消息给 Roami，输入 / 查看指令...',
+      hasStatus: false,
+      hasRich: false,
+      isRunning: false,
+      mode: 'home',
+      streamBeforeHtml: `
+        <div class="u-msg-user-old">帮我看下还有哪些工作区没合入</div>
+        <div class="u-msg-prose">
+          已经帮你整理好 3 个工作区的待合并变更。需要我直接发起 PR，还是先跑一遍 <code>check.sh quick</code>？
+        </div>
+        <div class="u-msg-footer"><span>今天 10:11</span><button type="button" class="u-msg-footer-btn" aria-label="复制">${ICONS.copy}</button></div>
+      `,
+      streamAfterHtml: `
+        <div class="u-msg-user">帮我看下还有哪些工作区没合入</div>
+        <div class="u-msg-prose">
+          已经帮你整理好 3 个工作区的待合并变更。需要我直接发起 PR，还是先跑一遍 <code>check.sh quick</code>？
+        </div>
+        <div class="u-msg-footer"><span>今天 10:11</span><button type="button" class="u-msg-footer-btn" aria-label="复制">${ICONS.copy}</button></div>
+      `
+    },
+    rich: {
+      title: 'Roami 宣传 · OKR',
+      subtitle: '',
+      tabs: ['聊天', '待处理 2', '舞台', '产物'],
+      hasBottomNav: true,
+      navActive: 1,
+      placeholder: '回复并补充说明...',
+      hasStatus: false,
+      hasRich: true,
+      isRunning: false,
+      mode: 'swarm',
+      streamBeforeHtml: `
+        <div class="msg-bubble">
+          手机端输入框高度过高的问题已经定位到 <code>conversation.css</code> 的 <code>min-height: 72px</code> 和状态条 <code>44px</code> 撑高。
+        </div>
+      `,
+      streamAfterHtml: `
+        <div class="u-msg-prose">
+          手机端输入框高度过高的问题已经定位到 <code>conversation.css</code> 的 <code>min-height: 72px</code> 和状态条 <code>44px</code> 撑高。
+        </div>
+        <div class="u-msg-footer"><span>10:12</span><button type="button" class="u-msg-footer-btn" aria-label="复制">${ICONS.copy}</button></div>
+      `
+    }
+  };
+
+  function phoneChromeTop(sc) {
+    return `
+      <div class="phone-sysbar">
+        <span>10:11</span>
+        <div class="phone-sysbar-right"><span>5G</span><span>84%</span></div>
+      </div>
+      <div class="phone-topbar">
+        <span style="color:var(--text-dim);display:inline-flex;">${sc.mode === 'session' ? ICONS.arrowLeft : ICONS.back}</span>
+        <div class="phone-topbar-title">
+          <strong>${sc.title}</strong>
+          ${sc.subtitle ? `<small>${sc.subtitle}</small>` : ''}
+        </div>
+        <span style="color:var(--text-dim);display:inline-flex;">${sc.mode === 'session' ? ICONS.more : ICONS.edit}</span>
+      </div>
+      ${sc.tabs.length ? `<div class="phone-subtabs">${sc.tabs.map((t, i) => `<span class="${i === 0 ? 'active' : ''}">${t}</span>`).join('')}</div>` : ''}
+    `;
+  }
+
+  function phoneChromeBottom(sc) {
+    if (!sc.hasBottomNav) {
+      return `<div class="phone-gesture-bar"><span></span></div>`;
+    }
+    const items = [
+      { icon: ICONS.home, label: '首页' },
+      { icon: ICONS.projects, label: '项目' },
+      { icon: ICONS.tools, label: '工具' },
+      { icon: ICONS.settings, label: '设置' },
+    ];
+    return `
+      <div class="phone-bottomnav">
+        ${items.map((it, i) => `<div class="phone-nav-item ${i === sc.navActive ? 'active' : ''}">${it.icon}<span>${it.label}</span></div>`).join('')}
+      </div>
+    `;
+  }
+
+  function renderBeforeComposer(sc, isDesktop = false) {
+    const dockCls = sc.mode === 'session' ? 'dock-before-session' : sc.mode === 'home' ? 'dock-before-home' : 'dock-before-swarm';
+    const cardCls = `composer-before${sc.mode === 'session' ? ' is-session' : ''}${sc.mode === 'home' ? ' is-home' : ''}`;
+    const leadHtml = sc.mode === 'swarm'
+      ? `<button type="button" class="btn-before" aria-label="附件">${ICONS.paperclip}</button><button type="button" class="btn-before" aria-label="提及">${ICONS.at}</button>`
+      : `<button type="button" class="btn-before" aria-label="更多">${ICONS.plus}</button>`;
+    const midHtml = sc.mode === 'swarm'
+      ? ''
+      : `<button type="button" class="model-before"><span>gemini-4-neon-m...</span>${ICONS.chevDown}</button>`;
+    const endHtml = `
+      <button type="button" class="btn-before" aria-label="语音">${ICONS.mic}</button>
+      <button type="button" class="send-before ${sc.isRunning ? '' : 'dim'}" aria-label="${sc.isRunning ? '停止' : '发送'}">${sc.isRunning ? ICONS.stop : ICONS.up}</button>
+    `;
+
+    return `
+      <div class="${dockCls}" style="${isDesktop && sc.mode === 'swarm' ? 'padding:8px 24px 16px;' : ''}">
+        <div class="${cardCls}" data-measure="before">
+          <span class="height-tag old" data-tag="before">--px</span>
+          ${sc.hasStatus ? `<div class="status-before">${ICONS.clock}<span>26m 3s</span></div>` : ''}
+          ${sc.hasRich ? `<div class="u-reply" style="margin:0 0 8px;"><strong>回复 Main</strong><span>草案 v1 保持冻结就绪零损失</span></div>` : ''}
+          <textarea class="ta-before" rows="${sc.mode === 'home' && !isDesktop ? 1 : 2}" placeholder="${sc.placeholder}" readonly>${isDesktop ? state.desktopDraft : state.draft}</textarea>
+          <div class="bar-before">
+            <div style="display:flex;align-items:center;gap:6px;">${leadHtml}</div>
+            <div style="display:flex;align-items:center;min-width:0;">${midHtml}</div>
+            <div style="display:flex;align-items:center;gap:8px;">${endHtml}</div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderPlusMenuItems(mode) {
+    if (mode === 'swarm') {
+      return `
+        <button type="button" class="u-plus-item" data-plus-act="file">${ICONS.paperclip}<span>添加文件或图片</span></button>
+        <button type="button" class="u-plus-item" data-plus-act="mention">${ICONS.at}<span>提及成员</span><small>或键入 @</small></button>
+      `;
+    }
+    if (mode === 'session') {
+      return `
+        <button type="button" class="u-plus-item" data-plus-act="file">${ICONS.paperclip}<span>添加文件</span></button>
+        <div class="u-plus-sep"></div>
+        <button type="button" class="u-plus-item" data-plus-act="mode">${ICONS.settings}<span>权限模式</span><small>自动</small></button>
+        <button type="button" class="u-plus-item" data-plus-act="compact">${ICONS.file}<span>压缩上下文</span><small>42%</small></button>
+      `;
+    }
+    return `
+      <button type="button" class="u-plus-item" data-plus-act="file">${ICONS.paperclip}<span>添加文件</span></button>
+      <button type="button" class="u-plus-item" data-plus-act="task">${ICONS.projects}<span>切换任务模式</span></button>
+      <div class="u-plus-sep"></div>
+      <button type="button" class="u-plus-item" data-plus-act="skill">${ICONS.file}<span>技能与指令</span><small>/</small></button>
+    `;
+  }
+
+  function renderAfterComposer(sc, opts = {}) {
+    const isDesktop = Boolean(opts.isDesktop);
+    const idAttr = opts.taId ? `id="${opts.taId}"` : '';
+    const val = opts.value ?? (isDesktop ? state.desktopDraft : state.draft);
+    const dockCls = `u-dock${isDesktop ? ' is-desktop' : ''}${!sc.hasBottomNav && !isDesktop ? ' is-fullscreen-mobile' : ''}`;
+    const cardCls = `u-composer${isDesktop ? ' is-desktop' : ''}`;
+
+    const showAtBtn = sc.mode === 'swarm' && state.leadMode === 'plus-at';
+    const leadHtml = `
+      <button type="button" class="u-pill ico" data-plus-trigger aria-label="添加与更多" title="点按查看统一 + 菜单">${ICONS.plus}</button>
+      ${showAtBtn ? `<button type="button" class="u-pill ico" data-at-trigger aria-label="提及成员">${ICONS.at}</button>` : ''}
+    `;
+
+    const midHtml = sc.mode === 'swarm'
+      ? ''
+      : `<button type="button" class="u-pill model" aria-label="模型"><span>gemini-4-neon-m...</span>${ICONS.chevDown}</button>`;
+
+    const hasText = Boolean(val && val.trim().length > 0);
+    const sendBtn = sc.isRunning && !hasText
+      ? `<button type="button" class="u-send" aria-label="停止">${ICONS.stop}</button>`
+      : `<button type="button" class="u-send ${hasText || sc.hasRich ? '' : 'dim'}" aria-label="发送">${ICONS.up}</button>`;
+
+    return `
+      <div class="${dockCls}">
+        <div class="${cardCls}" data-measure="${opts.measureKey || 'after'}">
+          ${opts.hideTag ? '' : `<span class="height-tag new" data-tag="${opts.measureKey || 'after'}">--px</span>`}
+          <div class="u-plus-menu" role="menu">${renderPlusMenuItems(sc.mode)}</div>
+          ${sc.hasStatus ? `<div class="u-status"><button type="button" class="u-status-chip">${ICONS.clock}<span>26m 3s</span></button><button type="button" class="u-status-chip"><span>上下文 42%</span></button></div>` : ''}
+          ${sc.hasRich ? `
+            <div class="u-reply"><strong>回复 Main</strong><span>草案 v1 保持冻结就绪零损失</span>${ICONS.close}</div>
+            <div class="u-attachments"><span class="u-chip">${ICONS.file}<span>composer-spec.png</span>${ICONS.close}</span></div>
+          ` : ''}
+          <textarea ${idAttr} class="u-ta" rows="${isDesktop ? state.desktopRows : 1}" placeholder="${sc.placeholder}">${val}</textarea>
+          <div class="u-bar">
+            <div class="u-bar-lead">${leadHtml}</div>
+            <div class="u-bar-mid">${midHtml}</div>
+            <div class="u-bar-end">
+              <button type="button" class="u-pill ico" aria-label="语音">${ICONS.mic}</button>
+              ${sendBtn}
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function autoResizeTextarea(ta) {
+    if (!ta) return;
+    ta.style.height = 'auto';
+    ta.style.height = ta.scrollHeight + 'px';
+  }
+
+  function measureAll() {
+    requestAnimationFrame(() => {
+      let beforeH = 0, afterH = 0;
+      document.querySelectorAll('[data-measure]').forEach(el => {
+        const key = el.getAttribute('data-measure');
+        const h = Math.round(el.getBoundingClientRect().height);
+        const tag = el.querySelector(`[data-tag="${key}"]`);
+        if (tag) tag.textContent = h + 'px';
+        if (key === 'before') beforeH = h;
+        if (key === 'after') afterH = h;
+      });
+      if (beforeH && afterH) {
+        const saved = beforeH - afterH;
+        const pct = Math.round((saved / beforeH) * 100);
+        document.getElementById('before-height-badge').textContent = `卡片 ${beforeH}px`;
+        document.getElementById('after-height-badge').textContent = `卡片 ${afterH}px`;
+        document.getElementById('after-delta-badge').textContent = saved > 0 ? `省出 ${saved}px (-${pct}%)` : `高度 ${afterH}px`;
+      }
+    });
+  }
+
+  function renderPhoneView() {
+    const sc = SCENARIOS[state.scenario];
+    const beforeEl = document.getElementById('phone-before');
+    const afterEl = document.getElementById('phone-after');
+
+    beforeEl.innerHTML = `
+      ${phoneChromeTop(sc)}
+      <div class="msg-stream-before">${sc.streamBeforeHtml}</div>
+      ${renderBeforeComposer(sc, false)}
+      ${phoneChromeBottom(sc)}
+    `;
+
+    afterEl.innerHTML = `
+      ${phoneChromeTop(sc)}
+      <div class="msg-stream-after">${sc.streamAfterHtml}</div>
+      ${renderAfterComposer(sc, { isDesktop: false, taId: 'phone-after-ta', measureKey: 'after' })}
+      ${phoneChromeBottom(sc)}
+    `;
+
+    const ta = document.getElementById('phone-after-ta');
+    autoResizeTextarea(ta);
+    ta.addEventListener('input', () => {
+      state.draft = ta.value;
+      autoResizeTextarea(ta);
+      const sendBtn = afterEl.querySelector('.u-send');
+      if (sendBtn && !sc.isRunning) {
+        sendBtn.classList.toggle('dim', !ta.value.trim() && !sc.hasRich);
+      }
+      measureAll();
+    });
+    measureAll();
+  }
+
+  function renderDesktopView() {
+    const sc = SCENARIOS[state.scenario];
+    const el = document.getElementById('desktop-preview');
+    const isBefore = state.desktopMode === 'before';
+
+    el.innerHTML = `
+      <aside class="desktop-sidebar">
+        <div class="desktop-brand">Roami</div>
+        <div class="desktop-nav-item ${sc.mode === 'home' ? 'active' : ''}">${ICONS.home}<span>首页</span></div>
+        <div class="desktop-nav-item ${sc.mode !== 'home' ? 'active' : ''}">${ICONS.projects}<span>项目与团队</span></div>
+        <div class="desktop-nav-item">${ICONS.tools}<span>工具</span></div>
+        <div class="desktop-nav-item">${ICONS.settings}<span>设置</span></div>
+      </aside>
+      <div class="desktop-main">
+        <div class="desktop-header">
+          <strong>${sc.title}${sc.subtitle ? ' · ' + sc.subtitle : ''}</strong>
+          <span class="pill-tag ${isBefore ? 'old' : 'new'}">${isBefore ? '改造前（现状）' : '改造后（统一方案）'}</span>
+        </div>
+        <div class="${isBefore ? 'msg-stream-before' : 'msg-stream-after is-desktop'}">${isBefore ? sc.streamBeforeHtml : sc.streamAfterHtml}</div>
+        ${isBefore
+          ? renderBeforeComposer(sc, true)
+          : renderAfterComposer(sc, { isDesktop: true, taId: 'desktop-after-ta', measureKey: 'desktop-after' })}
+      </div>
+    `;
+
+    const ta = document.getElementById('desktop-after-ta');
+    if (ta) {
+      autoResizeTextarea(ta);
+      ta.addEventListener('input', () => {
+        state.desktopDraft = ta.value;
+        autoResizeTextarea(ta);
+        measureAll();
+      });
+    }
+    measureAll();
+  }
+
+  function renderMatrixView() {
+    const grid = document.getElementById('matrix-grid');
+    const cards = [
+      { key: 'home', title: '1. 首页 Agent 主对话', hint: '外边距 8/12/8 · 1 行起 · 含 + / 模型 / 语音 / 发送', sc: SCENARIOS.home },
+      { key: 'session', title: '2. 会话对话（运行中 + 状态条）', hint: '状态条收紧至 28px · 去掉 dock 顶部分隔线', sc: SCENARIOS.session },
+      { key: 'swarm', title: '3. Swarm v2 群聊', hint: '左端统一为 + 菜单（含文件 / @ 提及）· 与首页完全同高同结构', sc: SCENARIOS.swarm },
+      { key: 'rich', title: '4. 含回复引用 + 附件芯片', hint: '顶部区块自适应叠放，无双重内边距', sc: SCENARIOS.rich },
+    ];
+    grid.innerHTML = cards.map(c => `
+      <div class="matrix-card">
+        <div class="matrix-head">
+          <strong>${c.title}</strong>
+          <span class="pill-tag new">统一契约</span>
+        </div>
+        <div class="matrix-body">
+          <div class="matrix-hint">${c.hint}</div>
+          ${renderAfterComposer(c.sc, { isDesktop: false, value: '', measureKey: 'm-' + c.key })}
+        </div>
+      </div>
+    `).join('');
+    grid.querySelectorAll('.u-ta').forEach(ta => {
+      autoResizeTextarea(ta);
+      ta.addEventListener('input', () => { autoResizeTextarea(ta); measureAll(); });
+    });
+    measureAll();
+  }
+
+  function renderAll() {
+    document.documentElement.style.setProperty('--proto-mobile-margin-x', state.mobileMargin + 'px');
+    document.documentElement.style.setProperty('--proto-desktop-min-h', (state.desktopRows * 21) + 'px');
+    document.getElementById('metric-margin-val').textContent = `8 / ${state.mobileMargin} / 8`;
+
+    document.querySelectorAll('.proto-view').forEach(v => v.classList.remove('is-active'));
+    document.getElementById('view-' + state.view).classList.add('is-active');
+
+    if (state.view === 'phone') renderPhoneView();
+    if (state.view === 'desktop') renderDesktopView();
+    if (state.view === 'matrix') renderMatrixView();
+  }
+
+  // ── Event Bindings ──
+  document.querySelectorAll('[data-view]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('[data-view]').forEach(b => b.classList.remove('is-active'));
+      btn.classList.add('is-active');
+      state.view = btn.dataset.view;
+      renderAll();
+    });
+  });
+
+  document.querySelectorAll('[data-scenario]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('[data-scenario]').forEach(b => b.classList.remove('is-active'));
+      btn.classList.add('is-active');
+      state.scenario = btn.dataset.scenario;
+      renderAll();
+    });
+  });
+
+  document.querySelectorAll('[data-lead]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('[data-lead]').forEach(b => b.classList.remove('is-active'));
+      btn.classList.add('is-active');
+      state.leadMode = btn.dataset.lead;
+      renderAll();
+    });
+  });
+
+  // Interactive "+" popover toggle across all unified composers
+  document.addEventListener('click', e => {
+    const trigger = e.target.closest('[data-plus-trigger]');
+    if (trigger) {
+      e.stopPropagation();
+      const card = trigger.closest('.u-composer');
+      const menu = card && card.querySelector('.u-plus-menu');
+      const wasOpen = menu && menu.classList.contains('is-open');
+      document.querySelectorAll('.u-plus-menu.is-open').forEach(m => m.classList.remove('is-open'));
+      if (menu && !wasOpen) menu.classList.add('is-open');
+      return;
+    }
+    const item = e.target.closest('[data-plus-act]');
+    if (item) {
+      const card = item.closest('.u-composer');
+      const ta = card && card.querySelector('.u-ta');
+      if (item.dataset.plusAct === 'mention' && ta) {
+        ta.value = (ta.value ? ta.value + ' ' : '') + '@Main ';
+        ta.dispatchEvent(new Event('input', { bubbles: true }));
+        ta.focus();
+      }
+      document.querySelectorAll('.u-plus-menu.is-open').forEach(m => m.classList.remove('is-open'));
+      return;
+    }
+    document.querySelectorAll('.u-plus-menu.is-open').forEach(m => m.classList.remove('is-open'));
+  });
+
+  document.querySelectorAll('[data-margin]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('[data-margin]').forEach(b => b.classList.remove('is-active'));
+      btn.classList.add('is-active');
+      state.mobileMargin = Number(btn.dataset.margin);
+      renderAll();
+    });
+  });
+
+  document.querySelectorAll('[data-drows]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('[data-drows]').forEach(b => b.classList.remove('is-active'));
+      btn.classList.add('is-active');
+      state.desktopRows = Number(btn.dataset.drows);
+      renderAll();
+    });
+  });
+
+  document.querySelectorAll('[data-dmode]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('[data-dmode]').forEach(b => b.classList.remove('is-active'));
+      btn.classList.add('is-active');
+      state.desktopMode = btn.dataset.dmode;
+      renderDesktopView();
+    });
+  });
+
+  document.querySelectorAll('[data-fill]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.draft = btn.dataset.fill;
+      renderPhoneView();
+    });
+  });
+
+  document.querySelectorAll('[data-dfill]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.desktopDraft = btn.dataset.dfill;
+      renderDesktopView();
+    });
+  });
+
+  const touchBtn = document.getElementById('btn-touch');
+  touchBtn.addEventListener('click', () => {
+    const on = document.body.classList.toggle('show-touch');
+    touchBtn.classList.toggle('is-on', on);
+  });
+
+  const themeBtn = document.getElementById('btn-theme');
+  themeBtn.addEventListener('click', () => {
+    const isDark = document.documentElement.getAttribute('data-theme') !== 'light';
+    document.documentElement.setAttribute('data-theme', isDark ? 'light' : 'dark');
+    document.getElementById('theme-label').textContent = isDark ? '深色主题' : '浅色主题';
+  });
+
+  renderAll();
+</script>
+</body>
+</html>

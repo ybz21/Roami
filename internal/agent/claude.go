@@ -11,21 +11,27 @@ import (
 	"github.com/ybz21/Roami/internal/id"
 )
 
-func init() { Register(claude{}) }
+func init() {
+	Register(claude{
+		BaseAgent: NewBase("claude", "Claude Code", "claude", Capabilities{
+			DriverMode:  DriverModeTerm,
+			Interactive: true,
+			Managed:     true,
+			PinsConvID:  true,
+			Transcript:  true,
+			Models:      true,
+			PromptPanel: true,
+			AllowImages: true,
+			CanInstall:  true,
+		}),
+	})
+}
 
 // claude 是 Claude Code。
 //
 // 它是三件事都齐的那一型：能在启动时**指定**对话 id（--session-id），
 // 于是「哪份 transcript 属于哪个会话」由构造保证，不用事后猜。
-type claude struct{}
-
-func (claude) Kind() string        { return "claude" }
-func (claude) DisplayName() string { return "Claude Code" }
-func (claude) Bin() string         { return "claude" }
-
-// 靠 --session-id 指定。这是它和 codex 最要紧的区别：
-// 关联由构造保证，会话死了、目录里又开过别的 agent，也认得回来。
-func (claude) PinsConversationID() bool { return true }
+type claude struct{ BaseAgent }
 
 func (claude) InteractiveArgs(opt StartOpts) []string {
 	var a []string
@@ -72,9 +78,6 @@ func (c claude) ResumeCommand(convID string) string {
 	}
 	return c.Bin() + " --resume " + convID
 }
-
-// 用不上：这一型的 id 是我们指定的，不需要事后认。
-func (claude) DetectConversationID(string) string { return "" }
 
 // claudeProjectsRoot 是 Claude Code 存对话的根目录（~/.claude/projects）。
 // 做成变量是留给测试注入的。

@@ -45,8 +45,8 @@ function messageText(m: Msg): string {
   return m.blocks.map((b) => (b.kind === 'tool_use' ? b.input || '' : b.text || '')).filter(Boolean).join('\n\n')
 }
 
-// 消息尾巴：时间 + 复制。工具段不给尾巴——那不是「谁说的话」。
-function Footer({ m, actions, compact = false, onCopy }: { m: Msg; actions?: ReactNode; compact?: boolean; onCopy?: () => Promise<boolean> | boolean }) {
+// 消息尾巴：时间 + 统一 SVG 图标钮。工具段不给尾巴——那不是「谁说的话」。
+function Footer({ m, actions, onCopy }: { m: Msg; actions?: ReactNode; onCopy?: () => Promise<boolean> | boolean }) {
   const { t } = useI18n()
   const [copied, setCopied] = useState(false)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -62,7 +62,7 @@ function Footer({ m, actions, compact = false, onCopy }: { m: Msg; actions?: Rea
   return (
     <span className="conversation-message-footer" style={{ display: 'inline-flex', alignSelf: 'flex-start', alignItems: 'center', gap: 'var(--sp-2)', fontSize: 'var(--fs-meta)', color: 'var(--text-dimmer)', padding: '0 var(--sp-1)' }}>
       {m.ts && <Timestamp value={m.ts} />}
-      <button type="button" className={'cc-msg-copy' + (compact ? ' conversation-copy-icon' : '') + (copied ? ' is-copied' : '')} aria-label={copyLabel} title={copyLabel} onClick={() => { void handleCopy() }}>{compact ? (copied ? <CheckIcon size={16} /> : <CopyIcon size={16} />) : copyLabel}</button>{actions}
+      <button type="button" className={'cc-msg-copy conversation-copy-icon' + (copied ? ' is-copied' : '')} aria-label={copyLabel} title={copyLabel} onClick={() => { void handleCopy() }}>{copied ? <CheckIcon size={15} /> : <CopyIcon size={15} />}</button>{actions}
     </span>
   )
 }
@@ -125,14 +125,14 @@ function RoamNotice({ m }: { m: Msg }) {
   )
 }
 
-function UserMessage({ m, accent, allowImages, compactActions = false, footerActions, onCopy }: { m: Msg; accent: string; allowImages?: boolean; compactActions?: boolean; footerActions?: ReactNode; onCopy?: () => Promise<boolean> | boolean }) {
+function UserMessage({ m, accent, allowImages, footerActions, onCopy }: { m: Msg; accent: string; allowImages?: boolean; footerActions?: ReactNode; onCopy?: () => Promise<boolean> | boolean }) {
   return <div className="cc-msg" data-msg-id={m.id} style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', margin: 'var(--sp-1) 0', gap: 'var(--sp-1)' }}>
-    <div style={{ maxWidth: '86%', background: accent, borderRadius: 'var(--r-card)', padding: 'var(--sp-2) var(--sp-3)', color: '#fff', display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
+    <div className="conversation-user-bubble">
       {m.blocks.map((block, index) => block.text && (/<!--|<\/?[a-z][^>]*>/i.test(block.text) ?
         <span className="conversation-literal-text" key={index}>{block.text}</span> :
-        <BodyWithImages key={index} text={block.text} accent="#fff" allowImages={allowImages} />))}
+        <BodyWithImages key={index} text={block.text} accent={accent} allowImages={allowImages} />))}
     </div>
-    <Footer m={m} actions={footerActions} compact={compactActions} onCopy={onCopy} />
+    <Footer m={m} actions={footerActions} onCopy={onCopy} />
   </div>
 }
 
@@ -151,14 +151,13 @@ function ClaudeLocalRecord({ m }: { m: Msg }) {
 
 export const ChatMessage = memo(function ChatMessage({ m, results, side, resolveHref, footerActions, onCopy, allowImages }: { allowImages?: boolean; m: Msg; results: Record<string, Block>; side: Side; resolveHref?: ResolveHref; footerActions?: ReactNode; onCopy?: () => Promise<boolean> | boolean }) {
   const accent = 'var(--accent)'
-  const solid = 'var(--accent-solid)'
 
   // Roam 自己塞进去的那段话（如「旁边还有一个会话」的介绍词）：它是经
   // SendPromptSubmit 投进输入框并回车的，转录里就记成一个 user turn——可它不是
-  // 你说的话，画成实心蓝气泡会把对话搅浑。收成一条可展开的通知。
+  // 你说的话，画成用户气泡会把对话搅浑。收成一条可展开的通知。
   if (side === 'claude' && isClaudeLocalRecord(m)) return <ClaudeLocalRecord m={m} />
   if (m.role === 'user' && isRoamNotice(m)) return <RoamNotice m={m} />
-  if (m.role === 'user') return <UserMessage m={m} accent={solid} allowImages={allowImages} compactActions={side === 'native'} footerActions={footerActions} onCopy={onCopy} />
+  if (m.role === 'user') return <UserMessage m={m} accent={accent} allowImages={allowImages} footerActions={footerActions} onCopy={onCopy} />
 
   const segs = segments(m.blocks)
   const hasProse = segs.some((sg) => !sg.tool)
@@ -177,7 +176,7 @@ export const ChatMessage = memo(function ChatMessage({ m, results, side, resolve
           <Prose blocks={sg.blocks} accent={accent} side={side} resolveHref={resolveHref} allowImages={allowImages} />
         </div>
       )))}
-      {hasProse && <Footer m={m} actions={footerActions} compact={side === 'native'} onCopy={onCopy} />}
+      {hasProse && <Footer m={m} actions={footerActions} onCopy={onCopy} />}
     </div>
   )
 })

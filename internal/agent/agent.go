@@ -98,6 +98,13 @@ func Register(a Agent) {
 	registry[a.Kind()] = a
 }
 
+// Unregister 移除指定 kind 的注册项（主要用于测试清理，避免污染全局注册表）。
+func Unregister(kind string) {
+	mu.Lock()
+	defer mu.Unlock()
+	delete(registry, strings.ToLower(strings.TrimSpace(kind)))
+}
+
 // Get 按类型名取。认不出返回 nil —— 调用方**必须**处理这种情况：
 // 台账里可能存着旧版本写下的、或者别人手工改进去的 kind。
 func Get(kind string) Agent {

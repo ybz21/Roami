@@ -8,7 +8,21 @@ import (
 	"strings"
 )
 
-func init() { Register(codex{}) }
+func init() {
+	Register(codex{
+		BaseAgent: NewBase("codex", "Codex", "codex", Capabilities{
+			DriverMode:      DriverModeTerm,
+			Interactive:     true,
+			Managed:         true,
+			PinsConvID:      false,
+			Transcript:      true,
+			Models:          true,
+			ReasoningEffort: true,
+			AllowImages:     true,
+			CanInstall:      true,
+		}),
+	})
+}
 
 // codex 是 OpenAI Codex CLI。
 //
@@ -19,14 +33,7 @@ func init() { Register(codex{}) }
 // 代码里一度写着「codex 没有对应参数，忽略」，于是 codex 会话恢复出来永远只有壳。
 // 那句话在写下时是对的，但 codex 后来加了 `codex resume <SESSION_ID>`——
 // 假设过期了没人回头改，是这类分支最容易烂掉的地方。
-type codex struct{}
-
-func (codex) Kind() string        { return "codex" }
-func (codex) DisplayName() string { return "Codex" }
-func (codex) Bin() string         { return "codex" }
-
-// 没有 --session-id 这类参数：id 由它自己生成，只能事后从 rollout 文件名认。
-func (codex) PinsConversationID() bool { return false }
+type codex struct{ BaseAgent }
 
 func (codex) InteractiveArgs(opt StartOpts) []string {
 	var a []string
@@ -66,10 +73,6 @@ func (c codex) ResumeCommand(convID string) string {
 
 // rolloutRE 从 rollout-2026-08-08T09-33-53-019fdf01-....jsonl 里抠出末尾的 uuid。
 var rolloutRE = regexp.MustCompile(`rollout-.*-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$`)
-
-// ConversationDir 不知道：rollout 文件名里没有 cwd，session_meta 里那个字段没核实过格式，
-// 猜错会把会话建到别的目录去。退回台账记的归属目录。
-func (codex) ConversationDir(string) string { return "" }
 
 // DetectConversationID 在 ~/.codex/sessions 下找最近写过的那段对话。
 //

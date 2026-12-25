@@ -1009,16 +1009,17 @@ html[data-pointer="coarse"] .swarm-msg-actions {
 .swarm-composer-wrap {
   position: relative;
   flex-shrink: 0;
+  padding: var(--sp-2) var(--sp-4) var(--sp-3);
+  background: var(--bg-base);
 }
 
 .swarm-chat-composer {
-  width: calc(100% - var(--sp-4) * 2);
-  margin: var(--sp-2) var(--sp-4) var(--sp-3);
-  padding: var(--sp-3);
   flex-shrink: 0;
 }
 
-.swarm-conversation-pane :is(.conversation-composer, .swarm-chat-composer) {
+.swarm-conversation-pane > :is(.conversation-composer, .swarm-chat-composer),
+.swarm-chat > .swarm-chat-composer,
+.swarm-member-transcript > .swarm-chat-composer {
   flex-shrink: 0;
   width: calc(100% - var(--sp-4) * 2);
   margin: var(--sp-2) var(--sp-4) var(--sp-3);
@@ -1997,16 +1998,22 @@ html:is([data-size="compact"], [data-size="medium"]) .swarm-head-text {
 }
 
 html:is([data-size="compact"], [data-size="medium"]) .swarm-chat-log {
-  padding: var(--sp-3) var(--pad-page);
+  padding: var(--sp-3) max(var(--sp-3), var(--safe-r)) var(--sp-3) max(var(--sp-3), var(--safe-l));
 }
 
 html:is([data-size="compact"], [data-size="medium"]) .swarm-chat-live {
-  padding-inline: var(--pad-page);
+  padding-inline: max(var(--sp-3), var(--safe-l));
 }
 
-html:is([data-size="compact"], [data-size="medium"]) .swarm-conversation-pane :is(.conversation-composer, .swarm-chat-composer) {
-  width: calc(100% - var(--pad-page) * 2);
-  margin: var(--sp-2) var(--pad-page) var(--sp-2);
+html:is([data-size="compact"], [data-size="medium"]) .swarm-composer-wrap {
+  padding: var(--sp-2) max(var(--sp-3), var(--safe-r)) max(var(--sp-2), var(--safe-b)) max(var(--sp-3), var(--safe-l));
+}
+
+html:is([data-size="compact"], [data-size="medium"]) .swarm-conversation-pane > :is(.conversation-composer, .swarm-chat-composer),
+html:is([data-size="compact"], [data-size="medium"]) .swarm-chat > .swarm-chat-composer,
+html:is([data-size="compact"], [data-size="medium"]) .swarm-member-transcript > .swarm-chat-composer {
+  width: calc(100% - max(var(--sp-3), var(--safe-l)) - max(var(--sp-3), var(--safe-r)));
+  margin: var(--sp-2) max(var(--sp-3), var(--safe-r)) max(var(--sp-2), var(--safe-b), var(--kb, 0px)) max(var(--sp-3), var(--safe-l));
 }
 
 html:is([data-size="compact"], [data-size="medium"]) .swarm-mention-popover {

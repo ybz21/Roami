@@ -11,17 +11,18 @@ const (
 
 // Descriptor is the UI and discovery contract for a registered harness.
 type Descriptor struct {
-	Kind              string `json:"kind"`
-	DisplayName       string `json:"displayName"`
-	DriverMode        string `json:"driverMode,omitempty"`
-	PromptFlag        string `json:"promptFlag,omitempty"`
-	InitialPromptMode string `json:"initialPromptMode,omitempty"`
-	SetupCommand      string `json:"setupCommand,omitempty"`
-	Command           string `json:"command"`
-	Interactive       bool   `json:"interactive"`
-	Managed           bool   `json:"managed"`
-	Models            bool   `json:"models"`
-	CanInstall        bool   `json:"canInstall"`
+	Kind              string       `json:"kind"`
+	DisplayName       string       `json:"displayName"`
+	DriverMode        string       `json:"driverMode,omitempty"`
+	PromptFlag        string       `json:"promptFlag,omitempty"`
+	InitialPromptMode string       `json:"initialPromptMode,omitempty"`
+	SetupCommand      string       `json:"setupCommand,omitempty"`
+	Command           string       `json:"command"`
+	Interactive       bool         `json:"interactive"`
+	Managed           bool         `json:"managed"`
+	Models            bool         `json:"models"`
+	CanInstall        bool         `json:"canInstall"`
+	Capabilities      Capabilities `json:"capabilities"`
 }
 
 type Package struct {
@@ -35,6 +36,9 @@ func Describe(a Agent) Descriptor {
 	if custom, ok := a.(interface{ Descriptor() Descriptor }); ok {
 		d = custom.Descriptor()
 		d.Kind, d.DisplayName = a.Kind(), a.DisplayName()
+	}
+	if caps, ok := a.(interface{ Capabilities() Capabilities }); ok {
+		d.Capabilities = caps.Capabilities()
 	}
 	if _, ok := a.(interface{ ModelConfiguration() }); ok {
 		d.Models = true
@@ -59,6 +63,12 @@ func Describe(a Agent) Descriptor {
 	_, npm := InstallPackage(a.Kind())
 	d.CanInstall = d.CanInstall || npm
 	d.Managed = true
+	d.Capabilities.DriverMode = d.DriverMode
+	d.Capabilities.Interactive = d.Interactive
+	d.Capabilities.Managed = d.Managed
+	d.Capabilities.PinsConvID = a.PinsConversationID()
+	d.Capabilities.Models = d.Models
+	d.Capabilities.CanInstall = d.CanInstall
 	return d
 }
 

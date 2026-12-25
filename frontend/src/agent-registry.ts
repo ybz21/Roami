@@ -2,6 +2,19 @@ import { api } from './api'
 import { createSessionPoll } from './session-poll'
 import { nodeApi } from './components/cluster/node-url'
 
+export type AgentCapabilities = {
+  driverMode?: 'term' | 'api'
+  interactive?: boolean
+  managed?: boolean
+  pinsConvId?: boolean
+  transcript?: boolean
+  models?: boolean
+  reasoningEffort?: boolean
+  promptPanel?: boolean
+  allowImages?: boolean
+  canInstall?: boolean
+}
+
 export type AgentDefinition = {
   kind: string
   displayName: string
@@ -13,6 +26,7 @@ export type AgentDefinition = {
   managed?: boolean
   models: boolean
   canInstall: boolean
+  capabilities?: AgentCapabilities
 }
 const definitions = new Map<string, AgentDefinition[]>()
 const emptyDefinitions: AgentDefinition[] = []

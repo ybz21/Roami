@@ -321,7 +321,7 @@ func New(cfg Config) *gin.Engine {
 		g.POST("/sessions/:name/type", h.SessionType)                // 字面量打字进 pane（终端页语音回填）
 		g.GET("/sessions/:name/cwd", h.SessionCwd)                   // 会话工作目录（文件侧栏定位）
 		g.GET("/sessions/:name/claude", h.ClaudeStatus)              // 检测是否在跑 claude
-		g.GET("/sessions/:name/transcript", h.ClaudeTranscript)      // 读 claude 对话记录
+		g.GET("/sessions/:name/transcript", h.SessionTranscript)     // 统一转录分发（默认向后兼容 claude）
 		g.GET("/sessions/:name/codex", h.CodexStatus)                // 检测是否在跑 codex
 		g.GET("/sessions/:name/codex-transcript", h.CodexTranscript) // 读 codex 对话记录
 		g.GET("/sessions/:name/opencode", h.OpenCodeStatus)
