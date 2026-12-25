@@ -4,6 +4,7 @@ package browsertabs
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -78,6 +79,8 @@ type Entry struct {
 	LastSessionID  string            `json:"lastSessionId,omitempty"`
 	LastAction     string            `json:"lastAction,omitempty"`
 	LastActiveAt   int64             `json:"lastActiveAt,omitempty"`
+	ControlState   string            `json:"controlState,omitempty"`
+	ControlReason  string            `json:"controlReason,omitempty"`
 }
 type Event struct {
 	CreatedBy      string   `json:"createdBy,omitempty"`
@@ -92,6 +95,9 @@ type Event struct {
 	Token          string   `json:"token"`
 	Known          bool     `json:"known"`
 	Sleeping       bool     `json:"sleeping"`
+	Mutating       bool     `json:"mutating,omitempty"`
+	ControlState   string   `json:"controlState,omitempty"`
+	ControlReason  string   `json:"controlReason,omitempty"`
 	SessionID      string   `json:"sessionId,omitempty"`
 	ActionSummary  string   `json:"actionSummary,omitempty"`
 	Title          string   `json:"title,omitempty"`
@@ -105,10 +111,24 @@ type Result struct {
 var identifier = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 var ErrBusy = errors.New("BROWSER_TAB_BUSY")
 var ErrInvalid = errors.New("INVALID_BROWSER_TAB_METADATA")
+var ErrUserInControl = errors.New("CHROME_USER_IN_CONTROL")
+
+func validControlState(s string) bool {
+	return s == "" || s == "agent" || s == "user_in_control"
+}
+
+func validControlReason(r string) bool {
+	switch r {
+	case "", "manual_takeover", "captcha_challenge", "permission_prompt", "login_required":
+		return true
+	default:
+		return false
+	}
+}
 
 func Apply(root string, e Event) (Result, error) {
 	result := Result{Policies: ReadPolicies(root)}
-	if !identifier.MatchString(e.BrowserID) || (e.Origin != "" && e.Origin != "human" && e.Origin != "agent") {
+	if !identifier.MatchString(e.BrowserID) || (e.Origin != "" && e.Origin != "human" && e.Origin != "agent") || !validControlState(e.ControlState) || !validControlReason(e.ControlReason) {
 		return result, ErrInvalid
 	}
 	if e.Action != "sync" && !identifier.MatchString(e.TargetID) {
@@ -215,6 +235,29 @@ func Apply(root string, e Event) (Result, error) {
 			if e.Pinned != nil {
 				v.Pinned = *e.Pinned
 			}
+			if e.ControlState == "user_in_control" {
+				v.ControlState = "user_in_control"
+				if e.ControlReason != "" {
+					v.ControlReason = e.ControlReason
+				} else if v.ControlReason == "" {
+					v.ControlReason = "manual_takeover"
+				}
+			} else if e.ControlState == "agent" {
+				v.ControlState = "agent"
+				v.ControlReason = ""
+			}
+			v.LastUsedAt = max(now, v.LastUsedAt+1)
+		case "handoff":
+			v.ControlState = "user_in_control"
+			if e.ControlReason != "" {
+				v.ControlReason = e.ControlReason
+			} else {
+				v.ControlReason = "manual_takeover"
+			}
+			v.LastUsedAt = max(now, v.LastUsedAt+1)
+		case "takeover":
+			v.ControlState = "agent"
+			v.ControlReason = ""
 			v.LastUsedAt = max(now, v.LastUsedAt+1)
 		case "touch":
 			for _, kind := range v.Busy {
@@ -226,6 +269,13 @@ func Apply(root string, e Event) (Result, error) {
 		case "start", "maintain":
 			if !identifier.MatchString(e.Token) {
 				return result, ErrInvalid
+			}
+			if e.Action == "start" && e.Mutating && v.ControlState == "user_in_control" {
+				reason := v.ControlReason
+				if reason == "" {
+					reason = "manual_takeover"
+				}
+				return result, fmt.Errorf("%w:%s", ErrUserInControl, reason)
 			}
 			for _, kind := range v.Busy {
 				if kind == "maintenance" {

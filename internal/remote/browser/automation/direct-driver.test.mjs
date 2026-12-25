@@ -223,6 +223,8 @@ test('operationFailureCode recognizes direct CDP pre-execution failure codes', (
   assert.equal(operationFailureCode('CHROME_REF_STALE'), 'CHROME_REF_STALE')
   assert.equal(operationFailureCode('CHROME_REF_NOT_VISIBLE'), 'CHROME_REF_NOT_VISIBLE')
   assert.equal(operationFailureCode('CHROME_SCENE_INVALID'), 'CHROME_SCENE_INVALID')
+  assert.equal(operationFailureCode('CHROME_USER_IN_CONTROL'), 'CHROME_USER_IN_CONTROL')
+  assert.equal(operationFailureCode('CHROME_USER_IN_CONTROL:captcha_challenge'), 'CHROME_USER_IN_CONTROL:captcha_challenge')
 })
 
 test('Session batch verb executes declarative multi-step JSON via stdin without node:vm', async () => {
@@ -293,6 +295,20 @@ test('Session batch verb executes declarative multi-step JSON via stdin without 
     () => session.run('batch', { target: 'T1' }, [], 5000, { log: () => {} }, '', '[{"op":"eval","code":"1+1"}]'),
     /CHROME_BATCH_INVALID/,
   )
+
+  // Handoff and takeover verbs validate reason and return structured control state.
+  const handoffOut = []
+  await session.run('handoff', { target: 'T1', reason: 'captcha_challenge' }, [], 5000, { log: x => handoffOut.push(x) }, '')
+  assert.deepEqual(handoffOut, [{ ok: true, targetId: 'T1', controlState: 'user_in_control', controlReason: 'captcha_challenge' }])
+
+  await assert.rejects(
+    () => session.run('handoff', { target: 'T1', reason: 'invalid_reason' }, [], 5000, { log: () => {} }, ''),
+    /INVALID_BROWSER_TAB_METADATA/,
+  )
+
+  const takeoverOut = []
+  await session.run('takeover', { target: 'T1' }, [], 5000, { log: x => takeoverOut.push(x) }, '')
+  assert.deepEqual(takeoverOut, [{ ok: true, targetId: 'T1', controlState: 'agent', controlReason: '' }])
 
   await session.close()
 })

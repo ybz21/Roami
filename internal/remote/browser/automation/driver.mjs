@@ -93,6 +93,9 @@ function configuredDirectVerbs() {
   return verbs
 }
 
+const MUTATING_VERBS = new Set(['goto', 'click', 'fill', 'type', 'press', 'upload', 'eval', 'dialog', 'batch'])
+const VALID_CONTROL_REASONS = new Set(['manual_takeover', 'captcha_challenge', 'permission_prompt', 'login_required'])
+
 const runCatalog = promisify(execFile)
 async function catalogEvent(event) {
   const binary = process.env.ROAMI_CHROME_CATALOG_BIN
@@ -101,7 +104,10 @@ async function catalogEvent(event) {
     const { stdout } = await runCatalog(binary, ['chrome', '_tab-event', JSON.stringify(event)], { timeout: 5000, maxBuffer: 4 * 1024 * 1024 })
     return JSON.parse(stdout)
   } catch (error) {
-    if (error.stderr?.includes('BROWSER_TAB_BUSY')) throw new ChromeError('CHROME_TARGET_IN_USE')
+    const stderr = String(error.stderr || '')
+    const uic = stderr.match(/CHROME_USER_IN_CONTROL(?::[a-z_]+)?/)
+    if (uic) throw new ChromeError(uic[0])
+    if (stderr.includes('BROWSER_TAB_BUSY')) throw new ChromeError('CHROME_TARGET_IN_USE')
     throw error
   }
 }
@@ -852,7 +858,7 @@ class Session {
       await control.request('Browser.getVersion')
       const targets = (await control.request('Target.getTargets')).targetInfos.filter(t => t.type === 'page' && userPages([{ url: () => t.url }]).length)
       const catalog = await catalogEvent({ action: 'sync', browserId: discovered.id, targets: targets.map(t => t.targetId) })
-      io.log({ version: 'roami-browser-v1', browserId: discovered.id, tabPolicies: catalog.policies, fileUpload: { maxBytes: MAX_FILE_UPLOAD_BYTES, limitSource: 'playwright-cdp', confirmation: 'selected' }, features: ['target_id', 'operation_receipts', 'scene_observation', 'expected_scene', 'background_tab_close', 'tab_catalog', 'background_tab_sleep', 'file_upload', 'direct_cdp', 'ax_snapshot', 'dialog_control', 'direct_actions', 'batch_steps'] })
+      io.log({ version: 'roami-browser-v1', browserId: discovered.id, tabPolicies: catalog.policies, fileUpload: { maxBytes: MAX_FILE_UPLOAD_BYTES, limitSource: 'playwright-cdp', confirmation: 'selected' }, features: ['target_id', 'operation_receipts', 'scene_observation', 'expected_scene', 'background_tab_close', 'tab_catalog', 'background_tab_sleep', 'file_upload', 'direct_cdp', 'ax_snapshot', 'dialog_control', 'direct_actions', 'batch_steps', 'control_boundary'] })
       return
     }
     const listTargets = async () => (await control.request('Target.getTargets')).targetInfos
@@ -916,12 +922,24 @@ class Session {
       if (!selectedTarget) selectedTarget = selectTarget(targets, flags)
     }
     const targetId = selectedTarget.targetId
+    if (verb === 'handoff') {
+      const reason = String(flags.reason || pos[0] || 'manual_takeover').trim()
+      if (!VALID_CONTROL_REASONS.has(reason)) throw new ChromeError('INVALID_BROWSER_TAB_METADATA')
+      await catalogEvent({ action: 'handoff', browserId: discovered.id, targetId, controlReason: reason })
+      io.log({ ok: true, targetId, controlState: 'user_in_control', controlReason: reason })
+      return
+    }
+    if (verb === 'takeover') {
+      await catalogEvent({ action: 'takeover', browserId: discovered.id, targetId })
+      io.log({ ok: true, targetId, controlState: 'agent', controlReason: '' })
+      return
+    }
     const scopedFlags = { ...flags, target: targetId }
     delete scopedFlags.tab; delete scopedFlags.url
     const token = flags['operation-id'] || randomUUID()
     const maintenance = verb === 'sleep' || (verb === 'close' && flags['only-if-background'])
     const activityMeta = (!maintenance && sessionId && ACTIVE_UI_VERBS.has(verb)) ? { sessionId, actionSummary, title: selectedTarget.title || '', url: selectedTarget.url || '' } : {}
-    await catalogEvent({ action: maintenance ? 'maintain' : 'start', browserId: discovered.id, targetId, token, origin: flags['expected-origin'] || 'agent', ...(flags['expected-last-used'] ? { lastUsedAt: Number(flags['expected-last-used']) } : {}), ...activityMeta })
+    await catalogEvent({ action: maintenance ? 'maintain' : 'start', browserId: discovered.id, targetId, token, mutating: !maintenance && MUTATING_VERBS.has(verb), origin: flags['expected-origin'] || 'agent', ...(flags['expected-last-used'] ? { lastUsedAt: Number(flags['expected-last-used']) } : {}), ...activityMeta })
     let known = false, succeeded = false
     const useDirect = !created && verb !== 'record' && !maintenance && this.shouldUseDirect(verb, pos)
     if (useDirect) {

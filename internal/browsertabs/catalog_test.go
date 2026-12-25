@@ -2,6 +2,7 @@ package browsertabs
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"sync"
@@ -110,5 +111,59 @@ func TestConcurrentCatalogWritersPreserveEveryTab(t *testing.T) {
 	r, err := Apply(root, Event{Action: "sync", BrowserID: "b", Targets: []string{"one", "two", "three", "four"}})
 	if err != nil || len(r.Entries) != 4 {
 		t.Fatal(r, err)
+	}
+}
+
+func TestControlBoundaryBlocksMutatingActionsAndAllowsReadOnly(t *testing.T) {
+	root := t.TempDir()
+	apply := func(e Event) Result {
+		t.Helper()
+		e.BrowserID = "browser"
+		r, err := Apply(root, e)
+		if err != nil {
+			t.Fatalf("%s failed: %v", e.Action, err)
+		}
+		return r
+	}
+
+	apply(Event{Action: "create", TargetID: "tab1", Origin: "agent"})
+	r := apply(Event{Action: "handoff", TargetID: "tab1", ControlReason: "captcha_challenge"})
+	if r.Entries["tab1"].ControlState != "user_in_control" || r.Entries["tab1"].ControlReason != "captcha_challenge" {
+		t.Fatalf("unexpected handoff state: %+v", r.Entries["tab1"])
+	}
+
+	// Mutating actions are blocked with CHROME_USER_IN_CONTROL:<reason>.
+	if _, err := Apply(root, Event{Action: "start", BrowserID: "browser", TargetID: "tab1", Token: "tok1", Mutating: true}); err == nil || !errors.Is(err, ErrUserInControl) || err.Error() != "CHROME_USER_IN_CONTROL:captcha_challenge" {
+		t.Fatalf("expected CHROME_USER_IN_CONTROL:captcha_challenge, got %v", err)
+	}
+
+	// Read-only actions (Mutating=false) remain allowed.
+	apply(Event{Action: "start", TargetID: "tab1", Token: "read1", Mutating: false})
+	apply(Event{Action: "finish", TargetID: "tab1", Token: "read1", Known: true})
+
+	// Invalid control state or reason is rejected.
+	if _, err := Apply(root, Event{Action: "handoff", BrowserID: "browser", TargetID: "tab1", ControlReason: "bogus"}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("expected ErrInvalid for bad reason, got %v", err)
+	}
+	if _, err := Apply(root, Event{Action: "update", BrowserID: "browser", TargetID: "tab1", ControlState: "bogus"}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("expected ErrInvalid for bad state, got %v", err)
+	}
+
+	// Takeover restores agent control and unblocks mutating actions.
+	r = apply(Event{Action: "takeover", TargetID: "tab1"})
+	if r.Entries["tab1"].ControlState != "agent" || r.Entries["tab1"].ControlReason != "" {
+		t.Fatalf("unexpected takeover state: %+v", r.Entries["tab1"])
+	}
+	apply(Event{Action: "start", TargetID: "tab1", Token: "tok2", Mutating: true})
+	apply(Event{Action: "finish", TargetID: "tab1", Token: "tok2", Known: true})
+
+	// Update action can also toggle controlState (used by REST PATCH /api/browser/tabs/:id).
+	r = apply(Event{Action: "update", TargetID: "tab1", ControlState: "user_in_control", ControlReason: "login_required"})
+	if r.Entries["tab1"].ControlState != "user_in_control" || r.Entries["tab1"].ControlReason != "login_required" {
+		t.Fatalf("unexpected update control state: %+v", r.Entries["tab1"])
+	}
+	r = apply(Event{Action: "update", TargetID: "tab1", ControlState: "agent"})
+	if r.Entries["tab1"].ControlState != "agent" || r.Entries["tab1"].ControlReason != "" {
+		t.Fatalf("expected controlReason cleared on agent restore: %+v", r.Entries["tab1"])
 	}
 }
