@@ -615,8 +615,9 @@ describe('SwarmV2Workspace regression & finalized UI suite', () => {
     const mentions = Array.from(container.querySelectorAll('.swarm-v2-mention')).map(el => el.textContent)
     expect(mentions).toEqual(['@XOps', '@human'])
 
-    // Open @mention popover in unified composer and pick XOps (no permanent pill bar above composer)
-    fireEvent.click(screen.getByRole('button', { name: 'swarm.chat.mentionMember' }))
+    // Open unified + menu -> Mention popover in unified composer and pick XOps (no permanent pill bar above composer)
+    fireEvent.click(screen.getByRole('button', { name: 'agent.composer.more' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'swarm.chat.mentionMember' }))
     const listbox = screen.getByRole('listbox', { name: 'swarm.chat.mentionSuggestions' })
     fireEvent.click(within(listbox).getByRole('option', { name: /@XOps/ }))
 
@@ -1277,7 +1278,9 @@ describe('SwarmV2Workspace regression & finalized UI suite', () => {
     await waitFor(() => expect(screen.getByText('Roami Promo')).toBeTruthy())
 
     expect(screen.getByTestId('voice-input-btn')).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'agent.composer.addFiles' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'agent.composer.more' }))
+    expect(screen.getByRole('menuitem', { name: 'agent.composer.addFiles' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'agent.composer.more' }))
 
     // Click inline artifact card inside group chat -> opens Artifact detail preview
     const main = screen.getByRole('main')
@@ -1759,7 +1762,8 @@ describe('SwarmV2Workspace regression & finalized UI suite', () => {
     render(<SwarmV2Workspace swarmId="sw-a7k9m2p4" />)
     await screen.findByText('Roami Promo')
 
-    fireEvent.click(screen.getByRole('button', { name: 'swarm.chat.mentionMember' }))
+    fireEvent.click(screen.getByRole('button', { name: 'agent.composer.more' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'swarm.chat.mentionMember' }))
     const listbox = screen.getByRole('listbox', { name: 'swarm.chat.mentionSuggestions' })
     expect(within(listbox).getByRole('option', { name: /Analyst/ }).textContent).toContain('swarm.v2.mentionOfflineWake')
 

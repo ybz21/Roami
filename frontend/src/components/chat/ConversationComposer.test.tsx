@@ -257,8 +257,9 @@ it('cancels pending mention rAF and ignores late upload callbacks after unmount 
     />,
   )
 
-  // Trigger mention selection (schedules rAF) and start an upload
-  fireEvent.click(screen.getByRole('button', { name: 'swarm.chat.mentionMember' }))
+  // Trigger mention selection via unified + menu (schedules rAF) and start an upload
+  fireEvent.click(screen.getByRole('button', { name: 'agent.composer.more' }))
+  fireEvent.click(screen.getByRole('menuitem', { name: 'swarm.chat.mentionMember' }))
   fireEvent.click(screen.getByRole('option', { name: /@Main/ }))
 
   const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]')!

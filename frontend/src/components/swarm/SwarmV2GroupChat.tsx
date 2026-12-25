@@ -717,12 +717,19 @@ export default function SwarmV2GroupChat({
                       className={`swarm-v2-msg${isFlash ? ' is-flash' : ''}`}
                       data-author="human"
                     >
-                      <span className="swarm-v2-av sm human" aria-hidden="true">
-                        <UserIcon size={14} />
-                      </span>
+                      {!phone && (
+                        <span className="swarm-v2-av sm human" aria-hidden="true">
+                          <UserIcon size={14} />
+                        </span>
+                      )}
                       <div className="swarm-v2-msg-main">
                         <div className="swarm-v2-msg-head">
                           <div className="swarm-v2-msg-meta">
+                            {phone && (
+                              <span className="swarm-v2-av inline human" aria-hidden="true">
+                                <UserIcon size={11} />
+                              </span>
+                            )}
                             <span className="swarm-v2-msg-author">{authorLabel}</span>
                             {recipientMember && (
                               <span className="swarm-v2-dm-route-tag">
@@ -804,16 +811,27 @@ export default function SwarmV2GroupChat({
                     className={`swarm-v2-msg${isFlash ? ' is-flash' : ''}`}
                     data-author="member"
                   >
-                    <span
-                      className="swarm-v2-av sm"
-                      data-state={authorMember?.state || 'idle'}
-                      aria-hidden="true"
-                    >
-                      <AgentLogo kind={logoKind} size={15} />
-                    </span>
+                    {!phone && (
+                      <span
+                        className="swarm-v2-av sm"
+                        data-state={authorMember?.state || 'idle'}
+                        aria-hidden="true"
+                      >
+                        <AgentLogo kind={logoKind} size={15} />
+                      </span>
+                    )}
                     <div className="swarm-v2-msg-main">
                       <div className="swarm-v2-msg-head">
                         <div className="swarm-v2-msg-meta">
+                          {phone && (
+                            <span
+                              className="swarm-v2-av inline"
+                              data-state={authorMember?.state || 'idle'}
+                              aria-hidden="true"
+                            >
+                              <AgentLogo kind={logoKind} size={12} />
+                            </span>
+                          )}
                           <span className="swarm-v2-msg-author">{authorLabel}</span>
                           {authorMember?.role === 'main' && (
                             <span className="swarm-v2-role-tag">{t('swarm.v2.role.main')}</span>
@@ -908,11 +926,18 @@ export default function SwarmV2GroupChat({
                 const logoKind = authorMember && isAgentKind(authorMember.executor) ? authorMember.executor : 'native'
                 return (
                   <li key={`art-${artifact.id}`} className="swarm-v2-msg" data-author="member">
-                    <span className="swarm-v2-av sm" data-state={authorMember?.state || 'idle'} aria-hidden="true">
-                      <AgentLogo kind={logoKind} size={15} />
-                    </span>
+                    {!phone && (
+                      <span className="swarm-v2-av sm" data-state={authorMember?.state || 'idle'} aria-hidden="true">
+                        <AgentLogo kind={logoKind} size={15} />
+                      </span>
+                    )}
                     <div className="swarm-v2-msg-main">
                       <div className="swarm-v2-msg-head">
+                        {phone && (
+                          <span className="swarm-v2-av inline" data-state={authorMember?.state || 'idle'} aria-hidden="true">
+                            <AgentLogo kind={logoKind} size={12} />
+                          </span>
+                        )}
                         <span className="swarm-v2-msg-author">{artifact.memberName || t('swarm.v2.system')}</span>
                         <span className="swarm-v2-msg-time"><Timestamp value={artifact.createdMs} /></span>
                       </div>
@@ -947,7 +972,7 @@ export default function SwarmV2GroupChat({
         </div>
       </div>
 
-      <div className="swarm-v2-composer-wrap">
+      <div className="conversation-composer-dock swarm-v2-composer-wrap">
         <div className="swarm-v2-composer-inner">
           {filter === 'dm' ? (
             <p className="swarm-v2-dm-audit-note" role="note">
