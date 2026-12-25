@@ -186,6 +186,19 @@ user-facing text untranslated, say why in the PR or task summary.
 
 # Style
 
+## Keep Architecture Simple and Code Well-Structured
+
+Simplicity is the default — both in architecture and in code layout.
+
+- **Prefer subtraction over addition**: solve problems with the fewest moving parts, fewest layers,
+  and one clear owner for each piece of state. Do not introduce parallel paths, redundant wrapper
+  layers, speculative abstractions, or extra flags unless a concrete requirement demands them;
+  when a new mechanism supersedes an old one, converge instead of maintaining two paths indefinitely.
+- **Keep code structure cohesive and clean**: split modules by concrete domain responsibility so
+  each file has one clear job, a minimal public surface, and shallow dependencies. Separate
+  orchestration/routing from protocol/IO drivers and pure data logic; avoid both monolithic
+  god-files and over-fragmented tiny wrappers.
+
 ## Concise, Non-obvious Comments Only
 
 - DO NOT be verbose, explain the obvious, or narrate the code. Comments say WHY, not HOW.

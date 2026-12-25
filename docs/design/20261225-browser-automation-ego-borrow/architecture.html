@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Roami Chrome 浏览器自动化演进架构图</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&family=Noto+Sans+TC:wght@400;500;600&family=Noto+Serif+TC:wght@400&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #2d3142;
+      --color-ink:     #f5f5f5;
+      --color-muted:   #bfc0c0;
+      --color-accent:  #f08a59;
+      --font-sans:     'Geist', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:    'Instrument Serif', 'Noto Serif', 'Noto Serif TC', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1120px; width: 100%; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.66rem;
+      font-weight: 500;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-serif);
+      font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem);
+      font-weight: 400;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    svg { width: 100%; min-width: 1000px; display: block; }
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">ARCHITECTURE · ROAMI CHROME EVOLUTION</p>
+    <h1>Roami Chrome Direct-CDP Architecture</h1>
+
+    <div class="diagram-container">
+      <svg viewBox="0 0 1000 544" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="roami-chrome-arch-title roami-chrome-arch-desc">
+        <title id="roami-chrome-arch-title">Roami Chrome Direct-CDP Architecture</title>
+        <desc id="roami-chrome-arch-desc">Layered architecture showing Agent CLI routing through driver.mjs daemon into direct CDP session, unified page actions, optional script runner, narrow Playwright fallback, and Chrome browser.</desc>
+        <defs>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bfc0c0"/></marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#f08a59"/></marker>
+          <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#739fdf"/></marker>
+        </defs>
+
+        <!-- Background -->
+        <rect width="100%" height="100%" fill="#2d3142"/>
+
+        <!-- Zone: Daemon Process -->
+        <rect x="40" y="136" width="920" height="224" rx="8"
+              fill="rgba(245,245,245,0.02)" stroke="rgba(245,245,245,0.14)" stroke-width="0.8"/>
+        <rect x="56" y="140" width="160" height="12" rx="2" fill="#2d3142"/>
+        <text x="136" y="149" fill="#949eb2" font-size="7" font-family="'Geist Mono', ui-monospace, monospace"
+              text-anchor="middle" letter-spacing="0.14em">DAEMON · .SCOPED-V8</text>
+
+        <!-- Connectors (drawn before nodes for clean z-order) -->
+        <!-- 1. Agent CLI -> driver.mjs -->
+        <line x1="500" y1="88" x2="500" y2="164" stroke="#bfc0c0" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <rect x="456" y="108" width="88" height="16" rx="2" fill="#2d3142"/>
+        <text x="500" y="119" fill="#bfc0c0" font-size="8" font-family="'Geist Mono', ui-monospace, monospace"
+              text-anchor="middle" letter-spacing="0.06em">UNIX SOCKET</text>
+
+        <!-- 2. driver.mjs -> page-actions.mjs (focal path) -->
+        <line x1="392" y1="228" x2="392" y2="272" stroke="#f08a59" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
+
+        <!-- 3. driver.mjs -> script-runner.mjs (P1 optional) -->
+        <line x1="624" y1="228" x2="624" y2="272" stroke="#bfc0c0" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow)"/>
+
+        <!-- 4. driver.mjs -> scoped-cdp.mjs (Playwright narrow fallback) -->
+        <path d="M 660,196 H 840 Q 848,196 848,204 V 272"
+              fill="none" stroke="#bfc0c0" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow)"/>
+        <rect x="708" y="188" width="96" height="16" rx="2" fill="#2d3142"/>
+        <text x="756" y="199" fill="#949eb2" font-size="8" font-family="'Geist Mono', ui-monospace, monospace"
+              text-anchor="middle" letter-spacing="0.06em">PDF / RECORD</text>
+
+        <!-- 5. page-actions.mjs -> cdp-session.mjs (focal path) -->
+        <line x1="292" y1="308" x2="264" y2="308" stroke="#f08a59" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
+
+        <!-- 6. script-runner.mjs -> page-actions.mjs (P1 reuses same primitives) -->
+        <line x1="524" y1="308" x2="496" y2="308" stroke="#bfc0c0" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow)"/>
+
+        <!-- 7. cdp-session.mjs -> Chrome Browser (Direct CDP WS, no Runtime.enable) -->
+        <line x1="160" y1="340" x2="160" y2="412" stroke="#739fdf" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+        <rect x="108" y="368" width="104" height="16" rx="2" fill="#2d3142"/>
+        <text x="160" y="379" fill="#739fdf" font-size="8" font-family="'Geist Mono', ui-monospace, monospace"
+              text-anchor="middle" letter-spacing="0.06em">RAW CDP WS</text>
+
+        <!-- 8. scoped-cdp.mjs -> Chrome Browser (Playwright fallback WS) -->
+        <line x1="848" y1="340" x2="848" y2="412" stroke="#739fdf" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow-link)"/>
+        <rect x="788" y="368" width="120" height="16" rx="2" fill="#2d3142"/>
+        <text x="848" y="379" fill="#949eb2" font-size="8" font-family="'Geist Mono', ui-monospace, monospace"
+              text-anchor="middle" letter-spacing="0.06em">PLAYWRIGHT CDP</text>
+
+        <!-- Node 1: Agent / CLI -->
+        <rect x="340" y="28" width="320" height="60" rx="6" fill="#2d3142"/>
+        <rect x="340" y="28" width="320" height="60" rx="6" fill="rgba(245,245,245,0.03)" stroke="#bfc0c0" stroke-width="1"/>
+        <rect x="352" y="36" width="44" height="14" rx="2" fill="rgba(245,245,245,0.08)"/>
+        <text x="374" y="46" fill="#bfc0c0" font-size="7" font-family="'Geist Mono', ui-monospace, monospace"
+              text-anchor="middle" letter-spacing="0.12em">ENTRY</text>
+        <text x="408" y="48" fill="#f5f5f5" font-size="12" font-weight="600"
+              font-family="'Geist', 'Noto Sans SC', 'PingFang SC', sans-serif">Agent / roami chrome CLI</text>
+        <text x="352" y="72" fill="#949eb2" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">verb | snapshot | batch | dialog · --operation-id</text>
+
+        <!-- Node 2: driver.mjs (Orchestrator) -->
+        <rect x="340" y="168" width="320" height="60" rx="6" fill="#2d3142"/>
+        <rect x="340" y="168" width="320" height="60" rx="6" fill="rgba(245,245,245,0.04)" stroke="#f5f5f5" stroke-width="1"/>
+        <rect x="352" y="176" width="84" height="14" rx="2" fill="rgba(245,245,245,0.08)"/>
+        <text x="394" y="186" fill="#bfc0c0" font-size="7" font-family="'Geist Mono', ui-monospace, monospace"
+              text-anchor="middle" letter-spacing="0.12em">ORCHESTRATOR</text>
+        <text x="448" y="188" fill="#f5f5f5" font-size="12" font-weight="600"
+              font-family="'Geist', 'Noto Sans SC', 'PingFang SC', sans-serif">driver.mjs</text>
+        <text x="352" y="212" fill="#949eb2" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">Router · Watchdog · Receipts · Control Gate</text>
+
+        <!-- Node 3: cdp-session.mjs (FOCAL 1) -->
+        <rect x="60" y="276" width="200" height="64" rx="6" fill="#2d3142"/>
+        <rect x="60" y="276" width="200" height="64" rx="6" fill="rgba(240,138,89,0.10)" stroke="#f08a59" stroke-width="1.2"/>
+        <rect x="72" y="284" width="64" height="14" rx="2" fill="rgba(240,138,89,0.20)"/>
+        <text x="104" y="294" fill="#f08a59" font-size="7" font-family="'Geist Mono', ui-monospace, monospace"
+              text-anchor="middle" letter-spacing="0.12em">P0 · CORE</text>
+        <text x="72" y="314" fill="#f5f5f5" font-size="12" font-weight="600"
+              font-family="'Geist', 'Noto Sans SC', 'PingFang SC', sans-serif">cdp-session.mjs</text>
+        <text x="72" y="330" fill="#bfc0c0" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">No Runtime.enable · OOPIF · Dialog</text>
+
+        <!-- Node 4: page-actions.mjs (FOCAL 2) -->
+        <rect x="292" y="276" width="200" height="64" rx="6" fill="#2d3142"/>
+        <rect x="292" y="276" width="200" height="64" rx="6" fill="rgba(240,138,89,0.10)" stroke="#f08a59" stroke-width="1.2"/>
+        <rect x="304" y="284" width="64" height="14" rx="2" fill="rgba(240,138,89,0.20)"/>
+        <text x="336" y="294" fill="#f08a59" font-size="7" font-family="'Geist Mono', ui-monospace, monospace"
+              text-anchor="middle" letter-spacing="0.12em">P0 · CORE</text>
+        <text x="304" y="314" fill="#f5f5f5" font-size="12" font-weight="600"
+              font-family="'Geist', 'Noto Sans SC', 'PingFang SC', sans-serif">page-snapshot / actions</text>
+        <text x="304" y="330" fill="#bfc0c0" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">AXTree @ref · Scene · Input</text>
+
+        <!-- Node 5: batch-runner.mjs (P1 Optional) -->
+        <rect x="524" y="276" width="200" height="64" rx="6" fill="#2d3142"/>
+        <rect x="524" y="276" width="200" height="64" rx="6" fill="rgba(245,245,245,0.03)" stroke="#949eb2" stroke-width="1" stroke-dasharray="4,3"/>
+        <rect x="536" y="284" width="68" height="14" rx="2" fill="rgba(245,245,245,0.08)"/>
+        <text x="570" y="294" fill="#949eb2" font-size="7" font-family="'Geist Mono', ui-monospace, monospace"
+              text-anchor="middle" letter-spacing="0.12em">P1 · BATCH</text>
+        <text x="536" y="314" fill="#f5f5f5" font-size="12" font-weight="600"
+              font-family="'Geist', 'Noto Sans SC', 'PingFang SC', sans-serif">batch-runner.mjs</text>
+        <text x="536" y="330" fill="#949eb2" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">Declarative JSON · No node:vm</text>
+
+        <!-- Node 6: scoped-cdp.mjs (Playwright Fallback) -->
+        <rect x="756" y="276" width="184" height="64" rx="6" fill="#2d3142"/>
+        <rect x="756" y="276" width="184" height="64" rx="6" fill="rgba(245,245,245,0.03)" stroke="#949eb2" stroke-width="1" stroke-dasharray="4,3"/>
+        <rect x="768" y="284" width="68" height="14" rx="2" fill="rgba(245,245,245,0.08)"/>
+        <text x="802" y="294" fill="#949eb2" font-size="7" font-family="'Geist Mono', ui-monospace, monospace"
+              text-anchor="middle" letter-spacing="0.12em">FALLBACK</text>
+        <text x="768" y="314" fill="#f5f5f5" font-size="12" font-weight="600"
+              font-family="'Geist', 'Noto Sans SC', 'PingFang SC', sans-serif">scoped-cdp.mjs</text>
+        <text x="768" y="330" fill="#949eb2" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">Playwright · pdf / record only</text>
+
+        <!-- Node 7: Chrome Browser -->
+        <rect x="60" y="416" width="880" height="60" rx="6" fill="#2d3142"/>
+        <rect x="60" y="416" width="880" height="60" rx="6" fill="rgba(115,159,223,0.08)" stroke="#739fdf" stroke-width="1"/>
+        <rect x="76" y="424" width="60" height="14" rx="2" fill="rgba(115,159,223,0.18)"/>
+        <text x="106" y="434" fill="#739fdf" font-size="7" font-family="'Geist Mono', ui-monospace, monospace"
+              text-anchor="middle" letter-spacing="0.12em">RUNTIME</text>
+        <text x="148" y="436" fill="#f5f5f5" font-size="12" font-weight="600"
+              font-family="'Geist', 'Noto Sans SC', 'PingFang SC', sans-serif">Chrome Browser Process (Unmodified Chromium)</text>
+        <text x="76" y="460" fill="#bfc0c0" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">127.0.0.1:&lt;cdpPort&gt; · Linux / macOS · --headless=new · LAN Web &amp; Mobile Mirror (screencast_cdp.go)</text>
+
+        <!-- Bottom Legend Strip -->
+        <line x1="40" y1="504" x2="960" y2="504" stroke="rgba(245,245,245,0.12)" stroke-width="0.8"/>
+        <rect x="40" y="516" width="12" height="12" rx="2" fill="rgba(240,138,89,0.14)" stroke="#f08a59" stroke-width="1"/>
+        <text x="60" y="525" fill="#bfc0c0" font-size="8" font-family="'Geist Mono', ui-monospace, monospace">FOCAL NEW MODULE (P0)</text>
+
+        <line x1="224" y1="522" x2="252" y2="522" stroke="#f08a59" stroke-width="1.2"/>
+        <text x="260" y="525" fill="#bfc0c0" font-size="8" font-family="'Geist Mono', ui-monospace, monospace">DEFAULT DIRECT PATH</text>
+
+        <line x1="420" y1="522" x2="448" y2="522" stroke="#bfc0c0" stroke-width="1" stroke-dasharray="4,3"/>
+        <text x="456" y="525" fill="#bfc0c0" font-size="8" font-family="'Geist Mono', ui-monospace, monospace">OPTIONAL / FALLBACK</text>
+
+        <line x1="616" y1="522" x2="644" y2="522" stroke="#739fdf" stroke-width="1.2"/>
+        <text x="652" y="525" fill="#bfc0c0" font-size="8" font-family="'Geist Mono', ui-monospace, monospace">CDP WEBSOCKET</text>
+      </svg>
+    </div>
+  </div>
+</body>
+</html>
