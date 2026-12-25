@@ -2,7 +2,7 @@ import { useViewState, useViewRef } from '../../view-state'
 import { useI18n } from '../../i18n'
 import { ConfigProvider, Dropdown, Input, Segmented } from 'antd'
 import { useEffect, useRef, useState } from 'react'
-import { CloseIcon, GlobeIcon, MoreIcon, PlusIcon, TabsIcon } from '../../icons'
+import { CloseIcon, GlobeIcon, MoreIcon, PlusIcon, TabsIcon, UserIcon } from '../../icons'
 import MobileSubPage from '../MobileSubPage'
 import { tabCloseTargets } from '../shell/tab-actions'
 import { splitUrl } from './mirror'
@@ -19,6 +19,48 @@ export interface TabInfo {
   lastSessionId?: string
   lastAction?: string
   lastActiveAt?: number
+  controlState?: 'agent' | 'user_in_control'
+  controlReason?: string
+}
+
+const CONTROL_REASON_KEYS: Record<string, string> = {
+  manual_takeover: 'browser.userInControl.manual_takeover',
+  captcha_challenge: 'browser.userInControl.captcha_challenge',
+  permission_prompt: 'browser.userInControl.permission_prompt',
+  login_required: 'browser.userInControl.login_required',
+}
+
+export function BrowserControlBanner({ tab, onReturnToAgent }: {
+  tab: TabInfo | undefined
+  onReturnToAgent: (id: string) => void
+}) {
+  const { t } = useI18n()
+  if (!tab || tab.controlState !== 'user_in_control') return null
+  const reasonKey = CONTROL_REASON_KEYS[tab.controlReason || ''] || 'browser.userInControl.generic'
+  return (
+    <div
+      role="status"
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 'var(--sp-3)',
+        padding: 'var(--sp-2) var(--sp-3)',
+        background: 'var(--bg-base)',
+        borderBottom: '1px solid var(--border-subtle)',
+        fontSize: 'var(--fs-sm)',
+        color: 'var(--text-dim)',
+      }}
+    >
+      <span style={{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', minWidth: 0 }}>
+        <UserIcon size={14} />
+        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t(reasonKey)}</span>
+      </span>
+      <button type="button" className="tt-act ok" onClick={() => onReturnToAgent(tab.id)}>
+        {t('browser.returnToAgent')}
+      </button>
+    </div>
+  )
 }
 
 const label = (t: TabInfo) => t.title || splitUrl(t.url).host || 'about:blank'

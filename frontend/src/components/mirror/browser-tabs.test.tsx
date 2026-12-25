@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { I18nProvider } from '../../i18n'
 import { useState } from 'react'
-import { TabSheet, TabStrip } from './browser-tabs'
+import { BrowserControlBanner, TabSheet, TabStrip } from './browser-tabs'
 
 afterEach(cleanup)
 
@@ -100,4 +100,30 @@ it('keeps an empty chosen group stable as background pages arrive', () => {
   expect(screen.getByText('暂无页面')).toBeTruthy()
   rerender(<I18nProvider><TabStrip {...props} tabs={[first, { ...first, id: 'a2', title: 'Second' }]} /></I18nProvider>)
   expect(screen.getByText('暂无页面')).toBeTruthy(); expect(screen.queryByRole('button', { name: 'Second' })).toBeNull()
+})
+
+it('renders BrowserControlBanner only when user_in_control and invokes onReturnToAgent', () => {
+  const onReturn = vi.fn()
+  const { rerender } = render(
+    <I18nProvider>
+      <BrowserControlBanner
+        tab={{ id: 't1', title: 'Checkout', url: 'https://shop.test', controlState: 'agent' }}
+        onReturnToAgent={onReturn}
+      />
+    </I18nProvider>,
+  )
+  expect(screen.queryByRole('status')).toBeNull()
+
+  rerender(
+    <I18nProvider>
+      <BrowserControlBanner
+        tab={{ id: 't1', title: 'Checkout', url: 'https://shop.test', controlState: 'user_in_control', controlReason: 'captcha_challenge' }}
+        onReturnToAgent={onReturn}
+      />
+    </I18nProvider>,
+  )
+  expect(screen.getByRole('status')).toBeTruthy()
+  expect(screen.getByText('遇到验证码，智能体已暂停等待人工处理')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '交还智能体' }))
+  expect(onReturn).toHaveBeenCalledWith('t1')
 })

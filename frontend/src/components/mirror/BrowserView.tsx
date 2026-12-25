@@ -19,7 +19,7 @@ import {
 import {
   fmtRate, IconBtn, MirrorChrome, MirrorMenu, Omnibox, StatusChip, StreamControl, useFullscreen, useShelf, type Quality,
 } from './mirror'
-import { TabSheet, TabStrip, type TabInfo } from './browser-tabs'
+import { BrowserControlBanner, TabSheet, TabStrip, type TabInfo } from './browser-tabs'
 import { pollWhileVisible } from '../../visible-poll'
 import { connectBrowserStream } from './browser-stream'
 
@@ -718,9 +718,21 @@ export default function BrowserView({ initialTarget = '', browserInstance = '' }
     send({ type: 'key', sub: 'up', key: e.key, modifiers: mods(e) })
   }
 
+  const activeTab = tabs.find((tab) => tab.id === target)
+  const userInControl = activeTab?.controlState === 'user_in_control'
+  const setTabControl = (id: string, controlState: 'agent' | 'user_in_control', controlReason = '') => {
+    void changeTab(id, { controlState, controlReason })
+  }
+
   // ⋯ 菜单：低频动作一律进这里，主行永远只有四个目标（设计 17 §3）。
   // 窄档下把「前进 / 主页」也收进来——它们是次高频，后退才是必须留在外面的那一枚。
   const menuItems: MenuProps['items'] = [
+    ...(activeTab ? [{
+      key: 'control',
+      icon: userInControl ? <BotIcon size={15} /> : <UserIcon size={15} />,
+      label: t(userInControl ? 'browser.returnToAgent' : 'browser.handoffToUser'),
+      onClick: () => setTabControl(activeTab.id, userInControl ? 'agent' : 'user_in_control', userInControl ? '' : 'manual_takeover'),
+    }] : []),
     { key: 'follow', icon: followPaused ? <BotIcon size={15} /> : <UserIcon size={15} />,
       label: t(followPaused ? 'browser.resumeFollow' : 'browser.pauseFollow'), onClick: () => followPaused ? resumeFollow() : pauseFollow() },
     // 全屏摆在最前：远端视口固定之后，「黑边多厚」只取决于观看区多大，铺满显示器就是把黑边挤没
@@ -824,6 +836,7 @@ export default function BrowserView({ initialTarget = '', browserInstance = '' }
           onPin={togglePin} onOrigin={changeOrigin} onCloseMany={closeTabs} onClose={() => setTabsOpen(false)}
           onSelect={(id) => { switchTab(id); setTabsOpen(false) }}
           onCloseTab={closeTab} onAdd={() => { newTab(); setTabsOpen(false) }} />
+        <BrowserControlBanner tab={activeTab} onReturnToAgent={(id) => setTabControl(id, 'agent', '')} />
         <style>{`
           .bv-ripple{position:absolute;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;
             border:2px solid var(--accent);pointer-events:none;animation:bvRip .45s ease-out forwards;}
