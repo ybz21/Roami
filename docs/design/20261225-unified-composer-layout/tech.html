@@ -1,0 +1,795 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Roami · 全局统一对话与输入组件技术方案</title>
+<style>
+  :root, html[data-theme="dark"] {
+    --bg-base: #0d1117;
+    --bg-container: #161b22;
+    --bg-elevated: #1b222b;
+    --bg-term: #0b0f14;
+    --border: #30363d;
+    --border-subtle: #21262d;
+    --text-bright: #e6edf3;
+    --text-dim: #8b949e;
+    --text-dimmer: #6e7681;
+    --sel-bg: rgba(255, 255, 255, 0.065);
+    --list-hover: rgba(255, 255, 255, 0.025);
+    --accent: #58a6ff;
+    --accent-solid: #1f6feb;
+    --accent-soft: rgba(31, 111, 235, 0.14);
+    --accent-border: rgba(88, 166, 255, 0.45);
+    --ok: #3fb950;
+    --ok-soft: rgba(63, 185, 80, 0.14);
+    --ok-border: rgba(63, 185, 80, 0.42);
+    --warn: #d29922;
+    --warn-soft: rgba(210, 153, 34, 0.12);
+    --warn-border: rgba(210, 153, 34, 0.40);
+    --danger: #f85149;
+    --danger-soft: rgba(248, 81, 73, 0.16);
+    --swarm: #a371f7;
+    --swarm-soft: rgba(163, 113, 247, 0.12);
+    --swarm-border: rgba(163, 113, 247, 0.38);
+
+    --fs-micro: 11px;
+    --fs-meta: 12px;
+    --fs-sm: 13px;
+    --fs-body: 14px;
+    --fs-lg: 16px;
+    --fs-title: 22px;
+    --r-xs: 6px;
+    --r-sm: 10px;
+    --r-card: 14px;
+    --r-pill: 999px;
+    --sp-1: 4px;
+    --sp-2: 8px;
+    --sp-3: 12px;
+    --sp-4: 16px;
+    --sp-5: 24px;
+  }
+
+  html[data-theme="light"] {
+    --bg-base: #f6f8fa;
+    --bg-container: #ffffff;
+    --bg-elevated: #ffffff;
+    --bg-term: #f6f8fa;
+    --border: #d0d7de;
+    --border-subtle: #e6e9ec;
+    --text-bright: #1f2328;
+    --text-dim: #57606a;
+    --text-dimmer: #8c959f;
+    --sel-bg: rgba(27, 31, 36, 0.055);
+    --list-hover: rgba(27, 31, 36, 0.04);
+    --accent: #0969da;
+    --accent-solid: #0969da;
+    --accent-soft: rgba(9, 105, 218, 0.10);
+    --accent-border: rgba(9, 105, 218, 0.35);
+    --ok: #1a7f37;
+    --ok-soft: rgba(26, 127, 55, 0.10);
+    --ok-border: rgba(26, 127, 55, 0.35);
+    --warn: #9a6700;
+    --warn-soft: rgba(154, 103, 0, 0.10);
+    --warn-border: rgba(154, 103, 0, 0.35);
+    --danger: #cf222e;
+    --swarm: #8250df;
+    --swarm-soft: rgba(130, 80, 223, 0.10);
+    --swarm-border: rgba(130, 80, 223, 0.35);
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg-base);
+    color: var(--text-bright);
+    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans SC", sans-serif;
+    font-size: var(--fs-body);
+    line-height: 1.6;
+  }
+
+  .wrap {
+    max-width: 1120px;
+    margin: 0 auto;
+    padding: var(--sp-5) var(--sp-4) 64px;
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-5);
+  }
+
+  header.doc-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--sp-4);
+    flex-wrap: wrap;
+    padding-bottom: var(--sp-4);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  header.doc-head h1 { margin: 0 0 6px; font-size: var(--fs-title); font-weight: 600; }
+  header.doc-head p { margin: 0; color: var(--text-dim); font-size: var(--fs-sm); max-width: 720px; }
+
+  .head-actions { display: flex; align-items: center; gap: var(--sp-2); }
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    border-radius: var(--r-xs);
+    border: 1px solid var(--border);
+    background: var(--bg-container);
+    color: var(--text-bright);
+    font: inherit;
+    font-size: var(--fs-meta);
+    text-decoration: none;
+    cursor: pointer;
+  }
+  .btn:hover { border-color: var(--accent-border); color: var(--accent); }
+
+  section.sec {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-3);
+  }
+  section.sec h2 {
+    margin: 0;
+    font-size: var(--fs-lg);
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+  }
+  .sec-num {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border-radius: var(--r-xs);
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: var(--fs-meta);
+    font-weight: 700;
+  }
+  section.sec > p { margin: 0; color: var(--text-dim); font-size: var(--fs-sm); }
+
+  .card {
+    background: var(--bg-container);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-card);
+    padding: var(--sp-4);
+  }
+
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+    gap: var(--sp-3);
+  }
+  .grid-4 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: var(--sp-3);
+  }
+
+  .block-item {
+    background: var(--bg-container);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-sm);
+    padding: var(--sp-3);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .block-item-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-2);
+  }
+  .block-item strong { font-size: var(--fs-sm); color: var(--text-bright); }
+  .block-item p { margin: 0; font-size: var(--fs-meta); color: var(--text-dim); line-height: 1.5; }
+
+  .tag {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 7px;
+    border-radius: var(--r-pill);
+    font-size: var(--fs-micro);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .tag.blue { background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border); }
+  .tag.green { background: var(--ok-soft); color: var(--ok); border: 1px solid var(--ok-border); }
+  .tag.warn { background: var(--warn-soft); color: var(--warn); border: 1px solid var(--warn-border); }
+  .tag.purple { background: var(--swarm-soft); color: var(--swarm); border: 1px solid var(--swarm-border); }
+
+  pre {
+    margin: 0;
+    padding: var(--sp-3);
+    border-radius: var(--r-sm);
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-term);
+    color: var(--text-bright);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: var(--fs-meta);
+    line-height: 1.55;
+    overflow-x: auto;
+  }
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--sel-bg);
+    color: var(--accent);
+  }
+  pre code { padding: 0; background: transparent; color: inherit; }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: var(--fs-meta);
+  }
+  th, td {
+    text-align: left;
+    padding: 9px 10px;
+    border-bottom: 1px solid var(--border-subtle);
+    vertical-align: top;
+  }
+  th { color: var(--text-dim); font-weight: 600; background: var(--bg-base); }
+
+  /* Architecture Flow Diagram */
+  .pipe {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: var(--sp-3);
+  }
+  @media (max-width: 860px) {
+    .pipe { grid-template-columns: 1fr; }
+  }
+  .pipe-step {
+    background: var(--bg-base);
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    padding: var(--sp-3);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    position: relative;
+  }
+  .pipe-step .step-kicker { font-size: var(--fs-micro); color: var(--accent); font-weight: 700; text-transform: uppercase; }
+  .pipe-step strong { font-size: var(--fs-sm); }
+  .pipe-step ul { margin: 0; padding-left: 16px; color: var(--text-dim); font-size: var(--fs-meta); display: flex; flex-direction: column; gap: 3px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="doc-head">
+    <div>
+      <h1>Roami 全局统一对话流与输入组件 · 技术架构</h1>
+      <p>回答三个核心技术问题：① 统一消息组件覆盖哪些消息与内容块；② 消息如何从各端事件流渲染到界面；③ Claude / Codex / OpenCode / Pi / Antigravity / Native / Swarm 及未来新 Agent 如何低成本适配。</p>
+    </div>
+    <div class="head-actions">
+      <a class="btn" href="./prototype.html">返回交互原型</a>
+      <button type="button" class="btn" id="theme-btn">切换浅色主题</button>
+    </div>
+  </header>
+
+  <!-- ═══════════════════════════════════════════════════════════════════
+       1. MESSAGE TAXONOMY
+       ═══════════════════════════════════════════════════════════════════ -->
+  <section class="sec">
+    <h2><span class="sec-num">1</span>统一消息体系：4 种消息角色 × 8 类标准内容块</h2>
+    <p>现有 <code>chat/types.ts</code> 只有 4 种基础块（<code>text / thinking / tool_use / tool_result</code>），导致附件、提问卡、回复引用、任务回执、系统记录全部散落在各页面组件里。统一后收口为一套 Canonical Schema，<strong>渲染组件只认块类型，不认 Agent 名称</strong>。</p>
+
+    <div class="grid-4">
+      <div class="block-item">
+        <div class="block-item-head"><strong>1. text</strong><span class="tag blue">正文</span></div>
+        <p>Markdown 正文、代码高亮、行内 <code>@路径</code> / <code>@成员</code> 胶囊、链接解析。AI 回复统一无框平面渲染。</p>
+      </div>
+      <div class="block-item">
+        <div class="block-item-head"><strong>2. thinking</strong><span class="tag blue">推理</span></div>
+        <p>思考/推理过程统一折叠块（<code>Collapsible</code>），标题由可选 <code>label</code> 指定，默认收起不占屏。</p>
+      </div>
+      <div class="block-item">
+        <div class="block-item-head"><strong>3. tool_use / tool_result</strong><span class="tag green">工具</span></div>
+        <p>按 <code>toolUseId</code> 配对，连续工具经 <code>runs.ts</code> 自动折成 <code>ToolRun</code>；未知工具名自动降级为通用折叠卡。</p>
+      </div>
+      <div class="block-item">
+        <div class="block-item-head"><strong>4. attachment</strong><span class="tag blue">附件</span></div>
+        <p>图片自动渲染为可全屏预览缩略图，普通文件渲染为统一芯片卡；收口 Agent / Chat / Swarm 三套附件实现。</p>
+      </div>
+      <div class="block-item">
+        <div class="block-item-head"><strong>5. quote</strong><span class="tag purple">引用</span></div>
+        <p>回复引用条（左侧 <code>2px solid var(--accent)</code>），覆盖 Swarm 回复某条消息与会话引用片段。</p>
+      </div>
+      <div class="block-item">
+        <div class="block-item-head"><strong>6. question</strong><span class="tag warn">交互</span></div>
+        <p>结构化提问选项与权限确认卡（合并 <code>AgentQuestion</code> 与外部会话 <code>PromptPanel</code> 视觉规范）。</p>
+      </div>
+      <div class="block-item">
+        <div class="block-item-head"><strong>7. status</strong><span class="tag green">回执</span></div>
+        <p>任务状态回执、产物交付卡、压缩上下文摘要、跨会话回复状态等结构化结果块。</p>
+      </div>
+      <div class="block-item">
+        <div class="block-item-head"><strong>8. notice</strong><span class="tag warn">系统</span></div>
+        <p>宿主提示（<code>RoamNotice</code>）、本地命令记录（<code>ClaudeLocalRecord</code>）、中断/错误告警与 Swarm 系统事件。</p>
+      </div>
+    </div>
+
+    <div class="card">
+      <pre><code>// frontend/src/components/chat/types.ts（演进后的统一标准契约）
+export type MessageRole = 'user' | 'assistant' | 'system'
+
+export interface MessageAuthor {
+  id: string
+  name: string
+  role?: string        // 如 "主控" / "前端"；仅群聊传，1v1 不传即隐藏头部
+  avatar?: string
+  agentKind?: AgentKind
+}
+
+export type Block =
+  | { kind: 'text'; text: string }
+  | { kind: 'thinking'; text: string; label?: string }
+  | { kind: 'tool_use'; id: string; name: string; input?: string }
+  | { kind: 'tool_result'; toolUseId: string; text?: string; isError?: boolean }
+  | { kind: 'attachment'; id: string; name: string; url: string; mimeType?: string; sizeBytes?: number }
+  | { kind: 'quote'; author?: string; excerpt: string; targetId?: string }
+  | { kind: 'question'; prompt: string; options: { label: string; description?: string }[]; answered?: string }
+  | { kind: 'status'; state: 'progress' | 'blocked' | 'completed' | 'failed'; title: string; detail?: string }
+  | { kind: 'notice'; tone?: 'info' | 'warn' | 'danger'; title: string; detail?: string; collapsible?: boolean }
+
+export interface ConversationItem {
+  id: string
+  role: MessageRole
+  blocks: Block[]
+  ts?: string
+  author?: MessageAuthor         // 有 author → 单行头部（群聊）；无 author → 1v1 平面正文
+  state?: 'streaming' | 'queued' | 'completed' | 'interrupted' | 'failed'
+}</code></pre>
+    </div>
+  </section>
+
+  <!-- ═══════════════════════════════════════════════════════════════════
+       2. RENDERING PIPELINE
+       ═══════════════════════════════════════════════════════════════════ -->
+  <section class="sec">
+    <h2><span class="sec-num">2</span>消息如何渲染：四层单向数据流（零 Agent 名称特判）</h2>
+    <p>把「取数 / 归一」「预处理」「纯渲染」「壳层交互」严格分层，彻底删掉 <code>side === 'native'</code>、<code>side === 'claude'</code> 这类散布在 CSS 和 TSX 里的特判。</p>
+
+    <div class="card">
+      <div class="pipe">
+        <div class="pipe-step">
+          <span class="step-kicker">Layer 1 · Adapter</span>
+          <strong>薄适配层（按 Agent）</strong>
+          <ul>
+            <li>后端 Go 解析各 Agent 日志/事件流为标准 <code>Msg[]</code></li>
+            <li>前端仅 30–50 行容器：绑定数据源 + 声明 <code>ComposerCapabilities</code></li>
+            <li>工具名映射到标准语义名（Bash/Read/Edit...）</li>
+          </ul>
+        </div>
+        <div class="pipe-step">
+          <span class="step-kicker">Layer 2 · Pipeline</span>
+          <strong>公共纯函数预处理</strong>
+          <ul>
+            <li><code>pairToolResults()</code>：把 tool_result 挂回 tool_use</li>
+            <li><code>groupToolRuns()</code>：连续工具自动折成 <code>ToolRun</code></li>
+            <li><code>mergeLiveTail()</code>：合并流式正文 + 终端实时回显 + 排队消息</li>
+          </ul>
+        </div>
+        <div class="pipe-step">
+          <span class="step-kicker">Layer 3 · Primitives</span>
+          <strong>统一渲染原语</strong>
+          <ul>
+            <li><code>&lt;ConversationItemView&gt;</code>：按 role + author + blocks[] 渲染</li>
+            <li>AI 正文统一无框；用户消息统一轻量气泡</li>
+            <li>Footer 统一「时间 + SVG 图标按钮」</li>
+          </ul>
+        </div>
+        <div class="pipe-step">
+          <span class="step-kicker">Layer 4 · Shell</span>
+          <strong>统一对话壳 + 输入卡</strong>
+          <ul>
+            <li><code>&lt;ConversationShell&gt;</code>：统一滚区、吸底锚点、加载更早</li>
+            <li><code>&lt;ConversationComposer&gt;</code>：统一高度/边距/状态条/单一 <code>+</code> 菜单</li>
+            <li>消息区与 Dock 严格共享同一水平边距</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h3 style="margin:0 0 8px;font-size:14px;">实时流式与“喷消息”如何不抖动？</h3>
+        <ul style="margin:0;padding-left:18px;color:var(--text-dim);font-size:13px;display:flex;flex-direction:column;gap:6px;">
+          <li><strong>三态无缝衔接</strong>：发送瞬间先落本地 <code>state: 'queued'</code>（或 optimistic user item）；运行中若已有流式 text 则原地增量渲染 <code>state: 'streaming'</code>，若外部 TUI 还没刷盘则显示 <code>LiveTail</code> 终端回显；回合落盘后按 <code>id</code> 替换为 <code>completed</code>，绝不出现两个重复气泡。</li>
+          <li><strong>增量更新不重算历史</strong>：单条消息 <code>&lt;ConversationItemView&gt;</code> 用 <code>React.memo</code>，配合稳定的回调引用（<code>ChatActionsContext</code>），流式刷新最后一条时历史 N 条消息零重绘。</li>
+          <li><strong>吸底与翻页</strong>：只有用户处于底部阈值（&lt;80px）内才自动跟随滚动；向上看历史时不抢滚动条，改在状态条露出「回到底部 + 未读数」。</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3 style="margin:0 0 8px;font-size:14px;">输入卡 `+` 菜单如何用能力声明驱动？</h3>
+        <pre><code>export interface ComposerCapabilities {
+  // 左端统一 "+" 菜单项（各入口只传配置，不重写组件）
+  plusItems: Array&lt;{
+    id: string
+    group: 'add' | 'turn' | 'action'
+    icon: ReactNode
+    label: string
+    value?: string       // 如 "自动" / "42%"
+    onSelect: () =&gt; void
+  }&gt;
+  modelPicker?: ReactNode
+  statusItems?: StatusChip[] // 顶部 28px 紧凑状态条
+  mentions?: MentionCandidate[] // 传了即开启 @ 补全
+  fileUpload?: FileUploadConfig
+}</code></pre>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══════════════════════════════════════════════════════════════════
+       3. MULTI-AGENT ADAPTATION MATRIX
+       ═══════════════════════════════════════════════════════════════════ -->
+  <section class="sec">
+    <h2><span class="sec-num">3</span>其他 Agent 与群聊如何适配？（全站 8 个入口一览）</h2>
+    <p>遵循 <code>AGENTS.md</code>「Agent Runtime Boundary」原则：Agent 保持纯执行运行时，所有差异收口在最外层薄适配器里，<strong>接入一个全新 Agent 不需要改一行 UI 或 CSS</strong>。</p>
+
+    <div class="card" style="padding:0;overflow:hidden;">
+      <table>
+        <thead>
+          <tr>
+            <th>入口 / Agent</th>
+            <th>消息数据来源</th>
+            <th>适配层职责（Thin Adapter）</th>
+            <th>左端 <code>+</code> 菜单内容</th>
+            <th>消息头 / 特色块</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>首页 Agent（Native）</strong></td>
+            <td><code>agent-runtime</code> HTTP/SSE</td>
+            <td><code>nativeTranscript()</code> 映射为标准 <code>ConversationItem[]</code>，删掉 <code>native_extra</code> 补丁</td>
+            <td>添加文件 · 切换任务模式 · 技能 · 斜杠指令 · 压缩</td>
+            <td>无头 1v1；含 <code>question</code> / <code>status</code> / <code>attachment</code></td>
+          </tr>
+          <tr>
+            <td><strong>Native 会话</strong></td>
+            <td><code>agent-runtime</code> 会话流</td>
+            <td>直接复用 <code>nativeTranscript()</code> + <code>&lt;ConversationShell&gt;</code></td>
+            <td>添加文件 · 压缩 · 上下文 · Git</td>
+            <td>无头 1v1；顶部 28px 状态条（耗时/上下文）</td>
+          </tr>
+          <tr>
+            <td><strong>Claude Code</strong></td>
+            <td>Go 后端解析 JSONL 转录</td>
+            <td><code>ClaudeChat.tsx</code>：合并本地命令为 <code>notice</code> 块，工具天然标准名</td>
+            <td>添加文件 · 权限模式 · 目标 · 压缩 · Review · Git</td>
+            <td>无头 1v1；<code>thinking</code> + <code>ToolRun</code> + 状态条</td>
+          </tr>
+          <tr>
+            <td><strong>Codex</strong></td>
+            <td>Go 后端解析 rollout 转录</td>
+            <td><code>CodexChat.tsx</code>：推理块映射 <code>thinking</code>，命令映射 <code>Bash</code></td>
+            <td>添加文件 · 审批模式 · 压缩 · Review · Git</td>
+            <td>无头 1v1；与 Claude 100% 同一套渲染与强调色</td>
+          </tr>
+          <tr>
+            <td><strong>OpenCode / Pi / MCode</strong></td>
+            <td>Go 后端统一转录接口</td>
+            <td>薄容器仅 20–30 行，传 <code>agent</code> + <code>useTranscript</code> 即可</td>
+            <td>添加文件 · 指令 · Git</td>
+            <td>无头 1v1；未知工具自动降级通用折叠卡</td>
+          </tr>
+          <tr>
+            <td><strong>Antigravity</strong></td>
+            <td>Go 后端解析会话记录</td>
+            <td><code>AntigravityChat.tsx</code>：直接输出标准 <code>Msg[]</code></td>
+            <td>添加文件 · 权限模式 · Git</td>
+            <td>无头 1v1；与所有外部 Agent 零视觉差异</td>
+          </tr>
+          <tr>
+            <td><strong>Swarm v2 群聊</strong></td>
+            <td>Swarm WS / HTTP 事件流</td>
+            <td>填充 <code>author</code>（头像/名/角色）+ <code>quote</code> + <code>attachment</code> + <code>mentions</code></td>
+            <td>添加文件/图片 · <code>@ 提及成员</code>（键入 <code>@</code> 仍自动弹）</td>
+            <td>手机单行头 + 通栏正文；底部与首页完全同高</td>
+          </tr>
+          <tr>
+            <td><strong>未来任意新 Agent</strong></td>
+            <td>任意 JSONL / SSE / RPC</td>
+            <td><strong>仅需写 1 个数据映射函数</strong>（输出 <code>role + blocks[]</code>），零 UI/CSS 改动</td>
+            <td>按需传 <code>plusItems</code>（默认至少含「添加文件」）</td>
+            <td>只出 <code>text</code> 即立刻可用；有 <code>tool_use</code> 自动聚合折叠</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ═══════════════════════════════════════════════════════════════════
+       4. DEEP AUDIT OF AGENT-SPECIFIC CUSTOM CAPABILITIES
+       ═══════════════════════════════════════════════════════════════════ -->
+  <section class="sec">
+    <h2><span class="sec-num">4</span>深度调研：各 Agent 真实存在的“自定义需求”盘点</h2>
+    <p>通读仓库全部 8 个对话入口的前后端代码后，发现除了通用的 8 类内容块，不同 Agent 确实存在大量<strong>业务强相关的自定义能力</strong>——不能靠硬塞进公共组件里写 <code>if (agent === 'xxx')</code>，必须抽象成受控的扩展口子。</p>
+
+    <div class="card" style="padding:0;overflow:hidden;">
+      <table>
+        <thead>
+          <tr>
+            <th>Agent / 场景</th>
+            <th>真实自定义能力（源码盘点）</th>
+            <th>归属扩展口子</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Claude Code</strong></td>
+            <td>① 本地命令记录分组（<code>claude_local_command/output/notice</code>）<br>② 4 档权限模式轮换（从终端画面反读 <code>⏸/⏵⏵</code>）<br>③ TUI 权限确认面板（<code>PromptPanel</code>）<br>④ 专属工具：<code>TodoWrite / TaskCreate / AskUserQuestion / MCP</code></td>
+            <td><code>preprocessMessages</code><br><code>plusItems</code><br><code>aboveComposer</code><br><code>ToolRegistry</code></td>
+          </tr>
+          <tr>
+            <td><strong>Codex</strong></td>
+            <td>① 长跑目标状态 <code>Goal</code>（<code>achieved / paused / stalled / budget</code>）<br>② 2 档模式（<code>plan ↔ default</code>）+ 独立 <code>/approvals</code><br>③ 模型旁的 <code>effort</code> 推理档位切换<br>④ 专属工具：<code>apply_patch</code>（非 JSON 补丁 <code>PatchPane</code>）、<code>update_plan</code></td>
+            <td><code>plusItems</code><br><code>settingsSlot</code><br><code>ToolRegistry</code></td>
+          </tr>
+          <tr>
+            <td><strong>Antigravity</strong></td>
+            <td>① 权限受限专属空态引导（<code>ANTIGRAVITY_TRANSCRIPT_PERMISSIONS</code>）<br>② 禁用行内 <code>@图片</code> 渲染（<code>allowImages: false</code>）<br>③ Artifact 计划文档与审批卡片</td>
+            <td><code>emptyState</code><br><code>renderPolicy</code><br><code>BlockRegistry</code></td>
+          </tr>
+          <tr>
+            <td><strong>Native Agent（首页 &amp; 会话）</strong></td>
+            <td>① <strong>发件箱排队（<code>AgentOutbox</code>）</strong>：运行中排队编辑、置顶优先级<br>② <strong>上下文压缩横幅</strong> + 截断长消息「加载全文」<br>③ <strong>跨会话未验证回执（<code>sessionReply</code>）</strong><br>④ <code>+</code> 菜单扩展：首页聊天/任务模式切换；会话页执行过程/产物/重命名/关闭<br>⑤ 消息 Footer 扩展：「记入记忆」「删除」</td>
+            <td><code>aboveComposer</code><br><code>BlockRegistry</code><br><code>plusItems</code><br><code>messageActions</code></td>
+          </tr>
+          <tr>
+            <td><strong>Swarm v2 群聊</strong></td>
+            <td>① 顶部筛选条（全部/私信/产物）+ 团队暂停横幅<br>② 路由/节拍徽标（<code>DM / tick / cron</code>）<br>③ <strong>内联产物验收卡</strong>（已验收/待验收 + 点击预览）<br>④ 底部多成员「处理中」脉冲条 + 成员私信只读审计态<br>⑤ 消息「回复」动作 + 输入卡顶部引用条</td>
+            <td><code>beforeStream</code><br><code>author.badges</code><br><code>BlockRegistry</code><br><code>afterStream / readOnlyBanner</code><br><code>messageActions</code></td>
+          </tr>
+          <tr>
+            <td><strong>OpenCode / Pi / MCode / 未来 Agent</strong></td>
+            <td>① 各自 MCP 工具与结构化输出（如 Diff 评审、SQL 表格、浏览器录屏、审批按钮）<br>② 自定义斜杠指令、只读/阻塞提示、自定义文件上传地址</td>
+            <td><code>BlockRegistry</code><br><code>ToolRegistry</code><br><code>ComposerCapabilities</code></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ═══════════════════════════════════════════════════════════════════
+       5. SIX EXTENSION POINTS (THE ESCAPE HATCHES)
+       ═══════════════════════════════════════════════════════════════════ -->
+  <section class="sec">
+    <h2><span class="sec-num">5</span>6 个标准自定义口子（锁死骨架，放开扩展）</h2>
+    <p>设计原则：<strong>锁死视觉骨架</strong>（输入卡高度、边距、单一 <code>+</code>、无框 AI 正文、44px 触控区），<strong>放开 6 处声明式口子</strong>，让任何 Agent 都能在不改核心 UI 和 CSS 的前提下接入自定义能力。</p>
+
+    <div class="grid-2">
+      <div class="block-item">
+        <div class="block-item-head"><strong>口子 ① · 自定义内容块注册表</strong><span class="tag blue">BlockRegistry</span></div>
+        <p>在 <code>Block</code> 联合类型中提供 <code>{ kind: 'custom', customType: string, payload: unknown, fallbackText?: string }</code>。各 Agent 注册渲染器（如 <code>swarm.artifact_card</code>、<code>native.session_reply</code>）；<strong>未注册类型自动用 fallbackText 降级为标准文本/折叠卡</strong>，永不白屏。</p>
+      </div>
+      <div class="block-item">
+        <div class="block-item-head"><strong>口子 ② · 工具渲染注册表</strong><span class="tag green">ToolRegistry</span></div>
+        <p>沿用并开放现有 <code>tool-render.tsx</code> 注册表：新 Agent 可为专属工具（如 <code>apply_patch</code>、浏览器操作、数据库查询）注册 1 行渲染器；未注册的 MCP/自定义工具自动降级为通用折叠 <code>ToolCard</code>。</p>
+      </div>
+      <div class="block-item">
+        <div class="block-item-head"><strong>口子 ③ · 消息头徽标 &amp; 尾部动作</strong><span class="tag purple">Badges &amp; Actions</span></div>
+        <p><code>author.badges</code> 声明式注入角色/路由/定时标签；<code>messageActions</code> 在默认「复制」之外按需注入「记入记忆 / 回复 / 删除 / 加载全文」，自动继承统一图标尺寸、hover 显隐与 44px 触控区。</p>
+      </div>
+      <div class="block-item">
+        <div class="block-item-head"><strong>口子 ④ · 流前后 &amp; 输入卡上方插槽</strong><span class="tag warn">Shell Slots</span></div>
+        <p><code>beforeStream</code>（筛选/暂停横幅）、<code>afterStream</code>（多成员处理中脉冲）、<code>aboveComposer</code>（<code>AgentOutbox</code> 排队箱、<code>PromptPanel</code> 权限确认、压缩状态）。<strong>把重交互挡在输入卡外</strong>，避免撑高输入框。</p>
+      </div>
+      <div class="block-item">
+        <div class="block-item-head"><strong>口子 ⑤ · 输入卡能力声明</strong><span class="tag blue">ComposerCapabilities</span></div>
+        <p>左端永远是同一枚 <code>+</code>，菜单内容由 <code>plusItems</code> 声明（支持右侧实时值、分组与模式切换子块）；中段 <code>settingsSlot</code> 放模型/effort；顶部 <code>headerSlot</code> 放 28px 状态条/引用；只读态 <code>readOnlyBanner</code> 原位替换。</p>
+      </div>
+      <div class="block-item">
+        <div class="block-item-head"><strong>口子 ⑥ · 预处理与交互策略钩子</strong><span class="tag green">Lifecycle Hooks</span></div>
+        <p><code>preprocessMessages</code>（如 Claude 本地命令聚合）、<code>resolveResourceUrl</code>（节点代理）、<code>allowImages</code>、<code>onDrop / onPaste</code>（拖入会话配对或文件路径）、<code>slashCommands</code>（自定义 <code>/</code> 指令补全）。</p>
+      </div>
+    </div>
+
+    <div class="card">
+      <pre><code>// 标准自定义口子接口示意（核心组件零 agent === 'xxx' 判断）
+export type CustomBlock = {
+  kind: 'custom'
+  customType: string      // 命名空间防冲突：'swarm.artifact_card' | 'native.session_reply' | 'myagent.sql_table'
+  payload: unknown
+  fallbackText?: string   // 降级文案：旧版前端或未注册渲染器时依然可读
+}
+
+export interface ConversationExtension {
+  blockRenderers?: Record&lt;string, (block: CustomBlock, ctx: RenderCtx) =&gt; ReactNode&gt;
+  toolRenderers?: Record&lt;string, ToolRenderer&gt;
+  preprocessMessages?: (items: ConversationItem[]) =&gt; ConversationItem[]
+  messageActions?: (item: ConversationItem) =&gt; MessageAction[]
+  slots?: {
+    beforeStream?: ReactNode
+    afterStream?: ReactNode
+    aboveComposer?: ReactNode   // Outbox / PromptPanel / CompactionBanner
+    readOnlyBanner?: ReactNode  // Swarm 成员私信只读提示 / 已关闭会话提示
+  }
+  composer: ComposerCapabilities
+}</code></pre>
+    </div>
+  </section>
+
+  <!-- ═══════════════════════════════════════════════════════════════════
+       6. DUAL-SIDE BASE_AGENT ABSTRACTION (GO + TYPESCRIPT)
+       ═══════════════════════════════════════════════════════════════════ -->
+  <section class="sec">
+    <h2><span class="sec-num">6</span>双端 <code>BaseAgent</code> 统一抽象（Go + TypeScript）</h2>
+    <p>现状里每加一个 Agent 要改 <strong>9+ 处分散文件</strong>（Go 启动契约、Go Resident TUI 表、Go 独立 transcript HTTP 路由、Go 安装/配额发现、TS <code>agent-kind.ts</code> 硬编码数组、TS <code>&lt;Kind&gt;Chat.tsx</code> 样板组件、<code>TerminalPane</code> switch、<code>composer-plus.ts</code>、<code>Message.tsx</code>）。统一引入 <strong>Go <code>BaseAgent</code>（结构体嵌入）+ TS <code>BaseAgent</code>（抽象基类）</strong>，由后端 Descriptor 单一驱动两端。</p>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="block-item-head" style="margin-bottom:10px;">
+          <strong>Go 后端：<code>internal/agent/base_agent.go</code></strong>
+          <span class="tag blue">结构体嵌入 + 单一注册表</span>
+        </div>
+        <pre><code>// internal/agent/base_agent.go
+type Capabilities struct {
+  DriverMode       string `json:"driverMode"`       // "term" | "api"
+  Interactive      bool   `json:"interactive"`
+  Managed          bool   `json:"managed"`
+  PinsConvID       bool   `json:"pinsConvId"`
+  Transcript       bool   `json:"transcript"`       // 驱动前端是否启用渲染对话
+  Models           bool   `json:"models"`
+  ReasoningEffort  bool   `json:"reasoningEffort"`
+  PromptPanel      bool   `json:"promptPanel"`
+  AllowImages      bool   `json:"allowImages"`
+  CanInstall       bool   `json:"canInstall"`
+}
+
+// BaseAgent 提供全套安全默认实现，各 Agent 只需嵌入并覆写差异点
+type BaseAgent struct {
+  kind        string
+  displayName string
+  bin         string
+  caps        Capabilities
+}
+
+func (b BaseAgent) Kind() string               { return b.kind }
+func (b BaseAgent) DisplayName() string        { return b.displayName }
+func (b BaseAgent) Bin() string                { return b.bin }
+func (b BaseAgent) Descriptor() Descriptor     { return Descriptor{...} }
+func (b BaseAgent) PinsConversationID() bool   { return b.caps.PinsConvID }
+func (b BaseAgent) ResumeCommand(string) string          { return "" }
+func (b BaseAgent) DetectConversationID(string) string   { return "" }
+func (b BaseAgent) ConversationDir(string) string        { return "" }
+// 统一转录入口：后端 /api/sessions/:name/transcript 按 kind 自动分发
+func (b BaseAgent) ReadTranscript(context.Context, TranscriptReq) (TranscriptResp, error) {
+  return TranscriptResp{}, ErrUnsupported
+}
+// 统一执行/TUI/探活/配额默认实现
+func (b BaseAgent) HomeProfile() (envKey, defaultDir string) { return "", "" }
+func (b BaseAgent) Probe(context.Context) ProbeResult        { return defaultBinaryProbe(b.bin) }
+func (b BaseAgent) ReadQuota(context.Context) QuotaSnapshot  { return QuotaUnknown }
+
+// 示例：新增一个 Agent 只需 1 个文件 internal/agent/foo.go
+type fooAgent struct { BaseAgent }
+func init() { Register(fooAgent{BaseAgent: NewBase("foo", "Foo CLI", "foo", Capabilities{...})}) }
+func (f fooAgent) InteractiveArgs(opt StartOpts) []string { ... }
+func (f fooAgent) ReadTranscript(ctx context.Context, req TranscriptReq) (TranscriptResp, error) { ... }</code></pre>
+      </div>
+
+      <div class="card">
+        <div class="block-item-head" style="margin-bottom:10px;">
+          <strong>TS 前端：<code>frontend/src/agents/base-agent.ts</code></strong>
+          <span class="tag green">抽象基类 + 零样板默认实现</span>
+        </div>
+        <pre><code>// frontend/src/agents/base-agent.ts
+export class BaseAgent {
+  readonly kind: string
+  constructor(kind: string) { this.kind = kind }
+
+  // 元信息优先读取后端 /api/agent/registry 下发的 Descriptor
+  descriptor(): AgentDescriptor | undefined { return agentDefinition(this.kind) }
+  displayName(): string { return this.descriptor()?.displayName || this.kind }
+  hasRenderedChat(): boolean { return Boolean(this.descriptor()?.capabilities?.transcript) }
+
+  // 1. 统一转录接口（告别 /codex-transcript /pi-transcript 等各写一条）
+  transcriptEndpoint(session: string): string {
+    return `/sessions/${encodeURIComponent(session)}/transcript`
+  }
+
+  // 2. 默认消息预处理（子类如 ClaudeAgent 可覆写合并本地命令）
+  preprocessMessages(items: ConversationItem[]): ConversationItem[] { return items }
+
+  // 3. 6 大扩展口子（全部有安全默认实现，子类只覆写有差异的口子）
+  blockRenderers(): Record&lt;string, BlockRenderer&gt; { return {} }
+  toolRenderers(): Record&lt;string, ToolRenderer&gt;   { return {} }
+  messageActions(_item: ConversationItem): MessageAction[] { return [] }
+  shellSlots(_ctx: ChatContext): ShellSlots       { return {} }
+  composerCapabilities(ctx: ChatContext): ComposerCapabilities {
+    return defaultComposerCapabilities(ctx) // 默认带统一 "+"（添加文件/Git）+ 语音 + 发送
+  }
+  renderPolicy(): RenderPolicy {
+    return { allowImages: this.descriptor()?.capabilities?.allowImages ?? true }
+  }
+}
+
+// 注册表：认不出或未写 TS 子类的 Agent，自动回落为 new BaseAgent(kind)！
+export const agentUI = new AgentUIRegistry()
+// 仅当有定制需求时才写子类（如 CodexAgent 只覆写 effort / Goal / apply_patch）
+export class CodexAgent extends BaseAgent {
+  constructor() { super('codex') }
+  override toolRenderers() { return { apply_patch: renderPatchTool } }
+  override composerCapabilities(ctx: ChatContext) { return codexComposerCaps(ctx) }
+}</code></pre>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3 style="margin:0 0 10px;font-size:14px;">以后每加一个新智能体：从 9+ 处散落修改 → 1~2 个文件</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>步骤</th>
+            <th>文件位置</th>
+            <th>必选 / 可选</th>
+            <th>需要做什么</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>1. 后端接入</strong></td>
+            <td><code>internal/agent/&lt;kind&gt;.go</code></td>
+            <td><span class="tag blue">必选（1 个文件）</span></td>
+            <td>嵌入 <code>BaseAgent</code>，声明 <code>Kind / DisplayName / Bin / Capabilities</code>，覆写启动参数、恢复命令与 <code>ReadTranscript</code>（若有渲染对话），<code>init()</code> 调用 <code>Register()</code>。启动、恢复、统一转录路由、能力目录、Swarm 校验全自动生效。</td>
+          </tr>
+          <tr>
+            <td><strong>2. 前端定制</strong></td>
+            <td><code>frontend/src/agents/&lt;kind&gt;-agent.ts</code></td>
+            <td><span class="tag green">可选（0 或 1 个文件）</span></td>
+            <td><strong>无特殊 UI 时写 0 行前端代码</strong>（<code>agentUI.get(kind)</code> 自动走 <code>BaseAgent</code> 默认渲染 + 统一输入卡 + 通用工具卡）。有专属工具/菜单/卡片/品牌标时，继承 <code>BaseAgent</code> 只覆写对应口子并注册。</td>
+          </tr>
+          <tr>
+            <td><strong>不再需要改动</strong></td>
+            <td colspan="3"><code>agent-kind.ts</code> · <code>TerminalPane.tsx</code> · <code>ChatShell.tsx</code> · <code>Message.tsx</code> · <code>conversation.css</code> · <code>composer-plus.ts</code> · 独立 HTTP transcript 路由 · 独立 <code>&lt;Kind&gt;Chat.tsx</code> 样板文件</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ═══════════════════════════════════════════════════════════════════
+       7. PHASED IMPLEMENTATION PLAN
+       ═══════════════════════════════════════════════════════════════════ -->
+  <section class="sec">
+    <h2><span class="sec-num">7</span>分期落地顺序（小步可回滚，不炸现有测试）</h2>
+    <div class="grid-2">
+      <div class="card">
+        <strong style="display:block;margin-bottom:8px;">Phase 1 · 视觉、边距与 <code>+</code> 菜单全局统一</strong>
+        <ul style="margin:0;padding-left:18px;color:var(--text-dim);font-size:13px;display:flex;flex-direction:column;gap:5px;">
+          <li><code>conversation.css</code> + <code>ConversationComposer.tsx</code>：移除 <code>72px</code> min-height、默认 <code>minRows: 1</code>、统一卡片 <code>padding: 0</code> 与 dock 外边距（去 <code>border-top</code>）、AI 回复去外框 + 轻量用户气泡 + 图标 Footer。</li>
+          <li><code>chat-session.css</code>：粗指针 <code>.cc-statusbar</code> 视觉收紧至 <code>28px</code>（<code>::after</code> 保持 <code>44px</code>）。</li>
+          <li><code>SwarmV2GroupChat.tsx</code>：左端收敛为统一 <code>+</code> 菜单；手机端群聊改为单行头 + 通栏正文；清理重复 CSS 覆写。</li>
+        </ul>
+      </div>
+      <div class="card">
+        <strong style="display:block;margin-bottom:8px;">Phase 2 · 双端 <code>BaseAgent</code> + 6 大扩展口子收口</strong>
+        <ul style="margin:0;padding-left:18px;color:var(--text-dim);font-size:13px;display:flex;flex-direction:column;gap:5px;">
+          <li>Go 侧：新增 <code>internal/agent/base_agent.go</code>（嵌入默认实现 + <code>Capabilities</code> Descriptor + 统一 <code>ReadTranscript</code> 分发），把现有 7 个 Agent 迁移到嵌入 <code>BaseAgent</code>。</li>
+          <li>TS 侧：新增 <code>frontend/src/agents/base-agent.ts</code> + 统一 <code>&lt;AgentChatView&gt;</code>，收口 6 个 <code>&lt;Kind&gt;Chat.tsx</code> 样板组件与 <code>agent-kind.ts</code> 硬编码名单，删掉 <code>native_extra</code> 与 <code>data-side="native"</code> 特判。</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+</div>
+<script>
+  const btn = document.getElementById('theme-btn');
+  btn.addEventListener('click', () => {
+    const isDark = document.documentElement.getAttribute('data-theme') !== 'light';
+    document.documentElement.setAttribute('data-theme', isDark ? 'light' : 'dark');
+    btn.textContent = isDark ? '切换深色主题' : '切换浅色主题';
+  });
+</script>
+</body>
+</html>
