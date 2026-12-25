@@ -48,5 +48,7 @@
 
 - **反风控探针验证**：在本地反 CDP 探针页面（`Error.stack` getter + `console.debug` 序列化探针 + `navigator.webdriver` 检查）上，直连路径触发率为 0，对比旧 Playwright 路径可复现显著改善。
 - **OOPIF 与快照验证**：构造含同源 iframe、跨域 OOPIF 与重复 `backendNodeId` 的本地 fixture，验证 `@ref` 唯一且点击/输入准确落到目标 frame。
-- **单轮执行与安全验证**：验证 `roami chrome run` 在 1 次调用内完成多步表单流程；验证沙箱无法访问 `process`/`fs`/`child_process`，超时受 daemon 看门狗回收。
-- **回归测试**：`go test ./internal/remote/browser/...` 与 `node --test internal/remote/browser/automation/*.test.mjs` 全量通过。
+- **单轮执行与安全验证**：验证 `roami chrome batch` 在 1 次调用内完成多步表单流程；采用声明式 JSON 步骤（无 `node:vm` 代码执行），受步数上限、输出字节截断与总超时看门狗约束。
+- **回归测试**：`go test ./internal/remote/browser/... ./internal/browsertabs/...` 与 `node --test internal/remote/browser/automation/*.test.mjs` 全量通过。
+
+完整验收记录与 PR 索引见 [acceptance.md](acceptance.md)。

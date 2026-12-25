@@ -9,9 +9,23 @@
 <!-- BEGIN:DESIGN-INDEX -->
 | 主题 | 设计入口 | 内容 |
 | --- | --- | --- |
+| 全局输入框高度与边距统一设计 | [20261225-unified-composer-layout](20261225-unified-composer-layout/README.md) | 全局统一手机与桌面对话输入框高度、内边距、外边距与状态条尺寸，消除空白冗余 |
+| 浏览器自动化演进技术方案（借鉴 ego-lite） | [20261225-browser-automation-ego-borrow](20261225-browser-automation-ego-borrow/README.md) | 借鉴 ego-lite 的无 Runtime.enable 反风控、跨 iframe 统一 @ref 快照、单轮脚本批处理与人机接管协议，在不魔改 Chromium 的前提下演进 roami chrome 驱动 |
+| 智能体会话浏览器与手机实时屏设计（大道至简版） | [20261223-session-device-screen](20261223-session-device-screen/README.md) | 智能体会话零负担归属浏览器与手机，自动弹屏/空闲收起并支持多形态实时观察 |
+| 插件前后端分离架构设计（Plugin UI Decoupling） | [20261222-plugin-frontend-separation](20261222-plugin-frontend-separation/README.md) | 插件前后端分离架构设计：消除宿主前端硬编码面板，建立独立插件 UI 包 + Sandboxed Webview + Bridge SDK 机制 |
+| 主机监控插件（roam.host-monitor）CPU / 内存管理重构设计 | [20261222-host-monitor-resource-control](20261222-host-monitor-resource-control/README.md) | 主机监控插件（roam.host-monitor）从只读仪表盘升级为 CPU/内存归因与安全治理控制台 |
+| 后端会话内存占用排查与节省内存方案（Agent 零退出版） | [20261221-session-memory-optimization](20261221-session-memory-optimization/README.md) | 后端会话内存占用实测归因（roami-term vs Agent）与不退出 Agent 的分层省内存方案 |
+| 项目内新建 OKR 与团队入口设计 | [20261221-project-okr-swarm-entry](20261221-project-okr-swarm-entry/README.md) | 项目详情页与左侧项目树新建 OKR / 团队（Swarm v2）交互设计 |
+| 团队记忆、交付产物与目录 ID 治理方案（v4 · 终版） | [20261221-memory-artifact-governance](20261221-memory-artifact-governance/README.md) | 团队记忆、交付产物与目录/ID 命名规范治理方案（v4 终版：.roami/teams/<team-slug>/ 统一收口 + 每角色单文件 + 宿主受管守卫） |
+| Swarm Skill 与统一构建 / 聊天调整（方案 B） | [20261219-swarm-skill-and-builder](20261219-swarm-skill-and-builder/README.md) | 统一由 Swarm Main 承担普通 Swarm 与 OKR Swarm 的 0→1 搭建与 1→N 聊天调整，支持开局选主智能体与模型 |
+| Static website (GitHub Pages) | [20261218-static-website](20261218-static-website/README.md) | Static product website on GitHub Pages, bilingual, built from site/ and docs screenshots. |
+| Go 原生极简 Swarm 内核技术设计与任务拆分 | [20261217-go-native-swarm](20261217-go-native-swarm/README.md) | Go 原生极简 Swarm 内核技术设计与 6 阶段任务拆分（每 Swarm 独立 DB、任意换框架/模型、共享目录并发、Idle Tick/Cron 与 OKR 极简接入） |
+| 多形态发版打包方案（Release Packaging） | [20261216-release-packaging](20261216-release-packaging/README.md) | 四形态统一发版打包方案：完整运行包 + 启动脚本、Linux deb、macOS dmg（含菜单栏 Roami.app）与 Windows msi，统一只读载荷/可写环境边界、Windows 适配缺口审计、升级回滚契约、签名预留钩子与 CI 矩阵 |
+| Swarm 极简群聊中间件与界面设计 | [20261215-swarm-minimal-chat](20261215-swarm-minimal-chat/README.md) | Swarm 极简群聊架构与界面重设计：后端收敛为轻薄 IM 中间件与自主常驻会话（chatState/autoWakePaused/增量 swarm.message/多成员 @/零登录 inbox&say），前端重设计为极简桌面两栏+按需抽屉与移动端适配。 |
 | 三层会话驱动架构与单向边界门禁 | [20261210-session-driver-architecture](20261210-session-driver-architecture/README.md) | #1366 Phase 4 三层目录显性化（driver/{term,api} 分叉、session/recovery、terminal 底座、6 类独立 CLI agents）、catalog 暴露 driverMode 与单向静态边界门禁 |
+| MiniMax Code 自定义模型与网关绑定 | [20261210-mcode-custom-models](20261210-mcode-custom-models/README.md) | MiniMax Code 在「能力 → 智能体 → 模型」复用模型网关与高级预设。覆盖保存、编辑、获取模型、应用、恢复、原厂模式和删除。「启动命令」接受 `mcode` 或可执行文件的绝对路径，可附加 `--model`。 |
 | 工作区远端同步与本地基线恢复 | [20261209-worktree-remote](20261209-worktree-remote/README.md) | #1360 的超时预算、并发拉取、失败诊断与显式恢复 |
-| Agent UI SDK 第三方嵌入方案 | [20261208-agent-ui-sdk](20261208-agent-ui-sdk/README.md) | 多智能体切换（Claude/Codex/OpenCode/Pi/Antigravity/Roami）、React/Web Component/Iframe 三形态 SDK、EmbedToken 安全围栏与会话级 Skill/MCP/文件夹/工作目录注入（含可交互原型） |
+| Agent UI SDK 第三方嵌入方案 | [20261208-agent-ui-sdk](20261208-agent-ui-sdk/README.md) | 将 Roami 多智能体控制台产品化为可独立发布与远程接入的 Agent UI SDK（v2 升级：复用 Roami 原生对话+右侧文件内核、持久化会话列表与清空/新建、四层多用户隔离、上传 Skill 压缩包/目录与导入 MCP 配置）。 |
 | 团队定时节拍 | [20261207-native-team-cadence](20261207-native-team-cadence/README.md) | Schema v51、宿主日历调度、团队脉搏配置与验收 |
 | 全局定时任务 | [20261207-global-builtin-cron](20261207-global-builtin-cron/README.md) | 原生调度、兼容迁移、全局 CLI 与桌面和手机界面 |
 | 持久目标驱动团队持续运转 | [20261206-persistent-goal-runtime](20261206-persistent-goal-runtime/README.md) | L0/L1/L2 外围框架架构、控制循环、健康脉搏看板原型与 8 个原子 Issue 拆解（PR #1327 已合入 main 04ef7c36） |
