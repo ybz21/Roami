@@ -199,6 +199,16 @@ ROAMI_FILE_UPLOAD
 @@SCOPED_CDP@@
 ROAMI_SCOPED_CDP
     mv -f "$scoped_tmp" "${CHROME_DIR}/scoped-cdp.mjs"
+    local cdp_tmp="${CHROME_DIR}/cdp-session.mjs.$$.tmp"
+    cat > "$cdp_tmp" <<'ROAMI_CDP_SESSION'
+@@CDP_SESSION@@
+ROAMI_CDP_SESSION
+    mv -f "$cdp_tmp" "${CHROME_DIR}/cdp-session.mjs"
+    local snap_tmp="${CHROME_DIR}/page-snapshot.mjs.$$.tmp"
+    cat > "$snap_tmp" <<'ROAMI_PAGE_SNAPSHOT'
+@@PAGE_SNAPSHOT@@
+ROAMI_PAGE_SNAPSHOT
+    mv -f "$snap_tmp" "${CHROME_DIR}/page-snapshot.mjs"
     if [ -f "${CHROME_DIR}/driver.mjs" ] && cmp -s "$tmp" "${CHROME_DIR}/driver.mjs"; then
         rm -f "$tmp"
         return 0
@@ -352,6 +362,8 @@ roami chrome — 浏览器自动化（Playwright over CDP，驱动 ttmux Web 镜
   roami chrome new [url] --origin human   显式归人工组；默认 agent
   roami chrome capabilities              查询驱动能力与浏览器实例身份
   roami chrome observe --target <id> [--screenshot <文件.png>]
+  roami chrome snapshot --target <id> [--interactive] [--max-chars 12000]  跨 iframe 紧凑语义快照与 @ref
+  roami chrome dialog accept|dismiss [promptText] --target <id>  处理 JS 弹窗
   roami chrome tabs                      列出标签页（序号 / 标题 / url）
   roami chrome new   [url]               新开标签页
   roami chrome close                     关闭标签页

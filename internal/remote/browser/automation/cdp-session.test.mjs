@@ -443,11 +443,14 @@ window.__probeReady = true;
       chrome.kill('SIGTERM')
       await Promise.race([
         once(chrome, 'exit').catch(() => {}),
-        new Promise(resolve => setTimeout(resolve, 2000)),
+        new Promise(resolve => { const tmr = setTimeout(resolve, 1500); tmr.unref?.() }),
       ])
       if (chrome.exitCode === null) {
         chrome.kill('SIGKILL')
-        await once(chrome, 'exit').catch(() => {})
+        await Promise.race([
+          once(chrome, 'exit').catch(() => {}),
+          new Promise(resolve => { const tmr = setTimeout(resolve, 500); tmr.unref?.() }),
+        ])
       }
     }
     await rm(profileDir, { recursive: true, force: true }).catch(() => {})

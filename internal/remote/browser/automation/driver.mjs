@@ -21,7 +21,9 @@ import { tmpdir } from 'node:os'
 import net from 'node:net'
 import { OperationReceipts, operationFailureCode } from './operation-receipts.mjs'
 import { MAX_FILE_UPLOAD_BYTES, uploadArguments, withUploadFile } from './file-upload.mjs'
-import { discoverBrowser, observePage } from './browser-observation.mjs'
+import { discoverBrowser, observeDirectPage, observePage } from './browser-observation.mjs'
+import { DirectCdpSession } from './cdp-session.mjs'
+import { RefRegistry, captureSnapshot, resolveRefPoint } from './page-snapshot.mjs'
 import { ScopedCDP, connectTarget, selectTarget } from './scoped-cdp.mjs'
 
 const MAX_TIMER_MS = 2147483647
@@ -34,7 +36,7 @@ function parsePositiveMs(raw, fallbackMs, multiplier = 1) {
 }
 
 const SELF_PATH = fileURLToPath(import.meta.url)
-const SOCK_PATH = (process.env.TTMUX_CHROME_SOCK || '/tmp/ttmux-chrome-cli.sock') + '.scoped-v7'
+const SOCK_PATH = (process.env.TTMUX_CHROME_SOCK || '/tmp/ttmux-chrome-cli.sock') + '.scoped-v8'
 const DAEMON_LOG = process.env.TTMUX_CHROME_DAEMON_LOG || '/tmp/ttmux-chrome-cli.log'
 const DAEMON_IDLE_MS = parsePositiveMs(process.env.TTMUX_CHROME_DAEMON_IDLE, 300000, 1000)
 const DAEMON_START_GRACE_MS = parsePositiveMs(process.env.TTMUX_CHROME_DAEMON_START_GRACE_MS, 10000)
@@ -51,7 +53,7 @@ function resolveCallerSessionId(cwd) {
   return sessionFromWorktreeCwd(cwd) || String(process.env.ROAMI_SESSION || process.env.ROAMI_CONVERSATION_ID || '').trim()
 }
 
-const ACTIVE_UI_VERBS = new Set(['new', 'goto', 'click', 'fill', 'type', 'press', 'screenshot', 'shot', 'observe', 'upload', 'record'])
+const ACTIVE_UI_VERBS = new Set(['new', 'goto', 'click', 'fill', 'type', 'press', 'screenshot', 'shot', 'observe', 'snapshot', 'dialog', 'upload', 'record'])
 function buildActionSummary(verb, pos) {
   if (verb === 'fill' || verb === 'type') return pos[0] ? `${verb} ${String(pos[0]).slice(0, 60)}` : verb
   if (verb === 'goto' || verb === 'new') return pos[0] ? `${verb} ${String(pos[0]).slice(0, 80)}` : verb
@@ -73,7 +75,21 @@ function pickSessionTarget(targets, catalog, sessionId) {
 }
 
 class ChromeError extends Error {}
-const OPERATION_VERBS = new Set(['new', 'goto', 'url', 'title', 'click', 'fill', 'type', 'press', 'close', 'screenshot', 'shot', 'text', 'html', 'attr', 'wait', 'pdf', 'observe', 'sleep', 'wake', 'upload'])
+const OPERATION_VERBS = new Set(['new', 'goto', 'url', 'title', 'click', 'fill', 'type', 'press', 'close', 'screenshot', 'shot', 'text', 'html', 'attr', 'wait', 'pdf', 'observe', 'snapshot', 'dialog', 'sleep', 'wake', 'upload'])
+const DEFAULT_DIRECT_VERBS = new Set(['observe', 'snapshot', 'dialog', 'url', 'title', 'text', 'eval'])
+function configuredDirectVerbs() {
+  const raw = process.env.ROAMI_CHROME_DIRECT_VERBS
+  if (raw == null) return DEFAULT_DIRECT_VERBS
+  const trimmed = raw.trim().toLowerCase()
+  if (!trimmed || trimmed === '0' || trimmed === 'none' || trimmed === 'false') return new Set(['snapshot', 'dialog'])
+  const verbs = new Set(['snapshot', 'dialog'])
+  for (const part of trimmed.split(',')) {
+    const v = part.trim()
+    if (v) verbs.add(v)
+  }
+  return verbs
+}
+const isRefSelector = s => typeof s === 'string' && /^@\d+$/.test(s.trim())
 
 const runCatalog = promisify(execFile)
 async function catalogEvent(event) {
@@ -114,7 +130,7 @@ function parseArgs(argv) {
   const rest = argv.slice(1)
   const flags = {}
   const pos = []
-  const booleanFlags = new Set(['full', 'fast', 'fresh', 'mobile', 'no-retry', 'no-focus', 'no-start', 'only-if-background'])
+  const booleanFlags = new Set(['full', 'fast', 'fresh', 'mobile', 'no-retry', 'no-focus', 'no-start', 'only-if-background', 'viewport', 'interactive'])
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i]
     if (a.startsWith('--')) {
@@ -627,16 +643,97 @@ function runFFmpeg(args, fail, timeoutMs) {
 // ── Session：daemon 里跨请求复用的 CDP 连接（一次性冷启动路径也走它，只是活不过一条命令） ──
 
 class Session {
-  constructor({ discover = discoverBrowser, connect = connectTarget, control = ScopedCDP.connect } = {}) {
+  constructor({ discover = discoverBrowser, connect = connectTarget, control = ScopedCDP.connect, connectDirect = DirectCdpSession.connect } = {}) {
     this.browser = null; this.cdp = ''; this.browserId = ''; this.recorder = new Recorder()
     this.discover = discover
     this.connect = connect
     this.control = control
+    this.connectDirect = connectDirect
     this.controlSocket = null
     this.controlUrl = ''
     this.targetId = ''
     this.recordingBrowser = null
     this.connections = new Map()
+    this.directSessions = new Map()
+    this.refRegistry = new RefRegistry()
+  }
+  async directSessionFor(discovered, cdp, targetId, timeoutMs) {
+    const key = JSON.stringify([cdp, discovered.id, targetId])
+    let direct = this.directSessions.get(key)
+    if (direct && !direct._closed) return direct
+    direct = await this.connectDirect(discovered.websocketUrl, { targetId, timeoutMs: timeoutMs || 15000 })
+    this.directSessions.set(key, direct)
+    const cleanup = () => { if (this.directSessions.get(key) === direct) this.directSessions.delete(key) }
+    direct.socket?.once?.('close', cleanup)
+    return direct
+  }
+  shouldUseDirect(verb, pos) {
+    if (verb === 'snapshot' || verb === 'dialog') return true
+    if (verb === 'click' && isRefSelector(pos[0])) return true
+    // Preserve custom Playwright mocks injected by legacy unit tests unless connectDirect was also overridden.
+    if (this.connect !== connectTarget && this.connectDirect === DirectCdpSession.connect) return false
+    return configuredDirectVerbs().has(verb)
+  }
+  async runDirectVerb(direct, verb, flags, pos, timeoutMs, io, refKey, browserId) {
+    const to = effectiveTimeoutMs(verb, timeoutMs) || 15000
+    if (flags['expected-scene'] != null) {
+      const current = await observeDirectPage(direct, null, { timeoutMs: to })
+      const expected = String(flags['expected-scene'])
+      if (current.signature !== expected && !(verb === 'goto' && current.navigationSignature === expected)) {
+        throw new ChromeError('CHROME_SCENE_CHANGED')
+      }
+    }
+    switch (verb) {
+      case 'snapshot': {
+        const snap = await captureSnapshot(direct, {
+          viewport: !!flags.viewport,
+          interactive: !!flags.interactive,
+          maxChars: num(flags['max-chars'], 12000),
+          timeoutMs: to,
+        })
+        this.refRegistry.set(refKey, snap)
+        io.log({ content: snap.content, truncated: snap.truncated, epoch: snap.epoch, refCount: snap.refs.size, targetId: direct.targetId, browserId })
+        return
+      }
+      case 'dialog': {
+        const action = String(pos[0] || 'accept').toLowerCase()
+        if (!['accept', 'dismiss'].includes(action)) throw new ChromeError('dialog 需要 accept 或 dismiss')
+        await direct.handleDialog(action === 'accept', pos[1] ?? '')
+        io.log('ok')
+        return
+      }
+      case 'observe':
+        io.log(await observeDirectPage(direct, flags.screenshot, { timeoutMs: to }))
+        return
+      case 'url':
+        io.log(await direct.evaluate('location.href', { timeoutMs: to }))
+        return
+      case 'title':
+        io.log(await direct.evaluate('document.title', { timeoutMs: to }))
+        return
+      case 'text': {
+        const sel = pos[0] || 'body'
+        const expr = `(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) throw new Error('Element not found: ' + ${JSON.stringify(sel)}); return el.innerText; })()`
+        io.log(await direct.evaluate(expr, { timeoutMs: to }))
+        return
+      }
+      case 'eval': {
+        const res = await direct.evaluate(pos[0], { timeoutMs: to })
+        io.log(res === undefined ? 'undefined' : res)
+        return
+      }
+      case 'click': {
+        const ref = this.refRegistry.resolve(refKey, pos[0])
+        const point = await resolveRefPoint(direct, ref, { timeoutMs: to })
+        await direct.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: point.x, y: point.y, button: 'none', buttons: 0 }, { sessionId: point.sessionId, timeoutMs: to })
+        await direct.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: point.x, y: point.y, button: 'left', buttons: 1, clickCount: 1 }, { sessionId: point.sessionId, timeoutMs: to })
+        await direct.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: point.x, y: point.y, button: 'left', buttons: 0, clickCount: 1 }, { sessionId: point.sessionId, timeoutMs: to })
+        io.log('ok')
+        return
+      }
+      default:
+        throw new ChromeError(`unsupported direct verb: ${verb}`)
+    }
   }
   async browserFor(cdp, targetId = '') {
     const discovered = await this.discover(cdp)
@@ -690,7 +787,7 @@ class Session {
       await control.request('Browser.getVersion')
       const targets = (await control.request('Target.getTargets')).targetInfos.filter(t => t.type === 'page' && userPages([{ url: () => t.url }]).length)
       const catalog = await catalogEvent({ action: 'sync', browserId: discovered.id, targets: targets.map(t => t.targetId) })
-      io.log({ version: 'roami-browser-v1', browserId: discovered.id, tabPolicies: catalog.policies, fileUpload: { maxBytes: MAX_FILE_UPLOAD_BYTES, limitSource: 'playwright-cdp', confirmation: 'selected' }, features: ['target_id', 'operation_receipts', 'scene_observation', 'expected_scene', 'background_tab_close', 'tab_catalog', 'background_tab_sleep', 'file_upload'] })
+      io.log({ version: 'roami-browser-v1', browserId: discovered.id, tabPolicies: catalog.policies, fileUpload: { maxBytes: MAX_FILE_UPLOAD_BYTES, limitSource: 'playwright-cdp', confirmation: 'selected' }, features: ['target_id', 'operation_receipts', 'scene_observation', 'expected_scene', 'background_tab_close', 'tab_catalog', 'background_tab_sleep', 'file_upload', 'direct_cdp', 'ax_snapshot', 'dialog_control'] })
       return
     }
     const listTargets = async () => (await control.request('Target.getTargets')).targetInfos
@@ -701,6 +798,14 @@ class Session {
       if (cached.cdp === cdp && cached.browserId === discovered.id && !liveTargets.has(cached.targetId) && cached.browser !== this.recordingBrowser) {
         this.connections.delete(key)
         try { await cached.browser.close() } catch {}
+      }
+    }
+    for (const [key, direct] of this.directSessions) {
+      const [dc, db, dt] = JSON.parse(key)
+      if (dc === cdp && db === discovered.id && !liveTargets.has(dt)) {
+        this.directSessions.delete(key)
+        this.refRegistry.invalidate(`${db}:${dt}`)
+        try { direct.close() } catch {}
       }
     }
     const catalog = await catalogEvent({ action: 'sync', browserId: discovered.id, targets: targets.map(t => t.targetId) })
@@ -753,6 +858,23 @@ class Session {
     const activityMeta = (!maintenance && sessionId && ACTIVE_UI_VERBS.has(verb)) ? { sessionId, actionSummary, title: selectedTarget.title || '', url: selectedTarget.url || '' } : {}
     await catalogEvent({ action: maintenance ? 'maintain' : 'start', browserId: discovered.id, targetId, token, origin: flags['expected-origin'] || 'agent', ...(flags['expected-last-used'] ? { lastUsedAt: Number(flags['expected-last-used']) } : {}), ...activityMeta })
     let known = false, succeeded = false
+    const useDirect = !created && verb !== 'record' && !maintenance && this.shouldUseDirect(verb, pos)
+    if (useDirect) {
+      try {
+        const direct = await this.directSessionFor(discovered, cdp, targetId, timeoutMs)
+        if (catalog.entries[targetId]?.sleeping) {
+          await direct.send('Page.setWebLifecycleState', { state: 'active' }, { timeoutMs: timeoutMs || 15000 }).catch(() => {})
+        }
+        await this.runDirectVerb(direct, verb, scopedFlags, pos, timeoutMs, io, `${discovered.id}:${targetId}`, discovered.id)
+        known = true; succeeded = true
+      } catch (e) {
+        if (operationFailureCode(e.message) !== 'CHROME_OPERATION_OUTCOME_UNKNOWN' || ['observe', 'snapshot', 'title', 'text', 'html', 'attr', 'url', 'wait', 'screenshot', 'shot'].includes(verb)) known = true
+        throw e
+      } finally {
+        await catalogEvent({ action: 'finish', browserId: discovered.id, targetId, token, known, sleeping: false, ...activityMeta })
+      }
+      return
+    }
     const browser = await this.browserFor(cdp, targetId)
     try {
       if (!maintenance && catalog.entries[targetId]?.sleeping) await executeVerb(browser, 'wake', { target: targetId, 'no-focus': true }, [], timeoutMs, { log: () => {} }, this.browserId)
@@ -792,6 +914,10 @@ class Session {
     if (this.recordingBrowser) browsers.add(this.recordingBrowser)
     await Promise.allSettled([...browsers].map(browser => browser.close()))
     this.connections.clear()
+    for (const direct of this.directSessions.values()) {
+      try { direct.close() } catch {}
+    }
+    this.directSessions.clear()
     this.recordingBrowser = null
     this.browser = null
     this.controlSocket?.close()
@@ -808,7 +934,7 @@ const TRANSIENT_ERROR_MARKERS = ['Page crashed', 'has been closed', 'Connection 
 // click/press/fill/type/eval/close 有副作用，"命令发出去了但没等到回复"这种不确定状态下
 // 重试可能悄悄重复执行（比如表单重复提交）——不放进这个白名单，交给 agent 自己判断要不要
 // 手动重试。其余只读或"重复执行等效于一次"的动词才安全自动重试。
-const IDEMPOTENT_VERBS = new Set(['goto', 'url', 'title', 'text', 'attr', 'html', 'wait', 'screenshot', 'shot', 'pdf', 'tabs', 'new', 'fill'])
+const IDEMPOTENT_VERBS = new Set(['goto', 'url', 'title', 'text', 'attr', 'html', 'wait', 'screenshot', 'shot', 'pdf', 'tabs', 'new', 'fill', 'snapshot'])
 const isTransientError = (stderr) => TRANSIENT_ERROR_MARKERS.some((m) => stderr.includes(m))
 
 function operationPayload(verb, flags, pos) {
