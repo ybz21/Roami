@@ -67,7 +67,7 @@ roami_skills() {
         -o "${local_tmp}/roami.md" 2>/dev/null || all_ok=false
     mkdir -p "${local_tmp}/roami-refs"
     local ref
-    for ref in projects-sessions swarm agent-tasks capabilities node-operations; do
+    for ref in orchestration-review projects-sessions swarm agent-tasks capabilities node-operations; do
         $all_ok || break
         curl -fsSL "https://raw.githubusercontent.com/${REPO}/${BRANCH}/skills/roami/references/${ref}.md" \
             -o "${local_tmp}/roami-refs/${ref}.md" 2>/dev/null || { all_ok=false; break; }

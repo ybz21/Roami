@@ -1,0 +1,1132 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Roami 初始提示词、内置 Skill 与全能力 CLI 化整体技术方案</title>
+<style>
+  :root {
+    --bg: #f8fafc;
+    --surface: #ffffff;
+    --surface-subtle: #f1f5f9;
+    --text: #0f172a;
+    --text-secondary: #475569;
+    --text-muted: #64748b;
+    --border: #e2e8f0;
+    --border-strong: #cbd5e1;
+    --accent: #2563eb;
+    --accent-soft: #eff6ff;
+    --accent-border: #bfdbfe;
+    --ok: #059669;
+    --ok-soft: #ecfdf5;
+    --ok-border: #a7f3d0;
+    --warn: #d97706;
+    --warn-soft: #fffbeb;
+    --warn-border: #fde68a;
+    --purple: #7c3aed;
+    --purple-soft: #f5f3ff;
+    --purple-border: #ddd6fe;
+    --teal: #0d9488;
+    --teal-soft: #f0fdfa;
+    --teal-border: #99f6e4;
+    --danger: #dc2626;
+    --danger-soft: #fef2f2;
+    --danger-border: #fecaca;
+    --code-bg: #0f172a;
+    --code-text: #e2e8f0;
+    --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+    --shadow-md: 0 4px 16px rgba(15, 23, 42, 0.06);
+    --radius: 12px;
+    --radius-sm: 8px;
+    --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    font-family: var(--font-sans);
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.65;
+    font-size: 15px;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Layout */
+  .shell {
+    display: grid;
+    grid-template-columns: 260px minmax(0, 1fr);
+    max-width: 1380px;
+    margin: 0 auto;
+    min-height: 100vh;
+  }
+
+  /* Sidebar TOC */
+  .toc {
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    overflow-y: auto;
+    padding: 28px 20px;
+    border-right: 1px solid var(--border);
+    background: var(--surface);
+  }
+  .toc-brand {
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--accent);
+    margin-bottom: 6px;
+  }
+  .toc-title {
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--text);
+    margin: 0 0 18px;
+    line-height: 1.4;
+  }
+  .toc-group {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-muted);
+    margin: 14px 10px 6px;
+  }
+  .toc-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .toc-list a {
+    display: block;
+    padding: 6px 10px;
+    border-radius: 6px;
+    color: var(--text-secondary);
+    text-decoration: none;
+    font-size: 13.5px;
+    transition: background 0.15s, color 0.15s;
+  }
+  .toc-list a:hover {
+    background: var(--surface-subtle);
+    color: var(--text);
+  }
+  .toc-meta {
+    margin-top: 24px;
+    padding-top: 16px;
+    border-top: 1px solid var(--border);
+    font-size: 12px;
+    color: var(--text-muted);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  /* Main Content */
+  .main {
+    padding: 40px 48px 80px;
+    min-width: 0;
+  }
+  .container {
+    max-width: 980px;
+    margin: 0 auto;
+  }
+
+  /* Hero */
+  .hero {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 32px 36px;
+    box-shadow: var(--shadow-sm);
+    margin-bottom: 32px;
+  }
+  .badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 14px;
+  }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    border: 1px solid transparent;
+  }
+  .badge-blue { background: var(--accent-soft); color: var(--accent); border-color: var(--accent-border); }
+  .badge-green { background: var(--ok-soft); color: var(--ok); border-color: var(--ok-border); }
+  .badge-purple { background: var(--purple-soft); color: var(--purple); border-color: var(--purple-border); }
+  .badge-amber { background: var(--warn-soft); color: var(--warn); border-color: var(--warn-border); }
+  .badge-teal { background: var(--teal-soft); color: var(--teal); border-color: var(--teal-border); }
+  .badge-red { background: var(--danger-soft); color: var(--danger); border-color: var(--danger-border); }
+
+  .hero h1 {
+    margin: 0 0 12px;
+    font-size: 27px;
+    line-height: 1.32;
+    letter-spacing: -0.02em;
+  }
+  .hero p {
+    margin: 0;
+    color: var(--text-secondary);
+    font-size: 15.2px;
+    max-width: 820px;
+  }
+
+  /* Sections */
+  section {
+    margin-bottom: 40px;
+    scroll-margin-top: 24px;
+  }
+  .section-head {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    margin-bottom: 16px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--border);
+  }
+  .section-num {
+    font-family: var(--font-mono);
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--accent);
+    background: var(--accent-soft);
+    padding: 2px 8px;
+    border-radius: 6px;
+  }
+  h2 {
+    margin: 0;
+    font-size: 20px;
+    letter-spacing: -0.01em;
+  }
+  h3 {
+    margin: 22px 0 10px;
+    font-size: 16px;
+    color: var(--text);
+  }
+
+  /* Cards & Grids */
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 20px 22px;
+    box-shadow: var(--shadow-sm);
+  }
+  .grid-3 {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px;
+  }
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+  .pain-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 18px 20px;
+  }
+  .pain-card .label {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--danger);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    margin-bottom: 6px;
+  }
+  .pain-card h4 { margin: 0 0 8px; font-size: 15.2px; }
+  .pain-card p { margin: 0; font-size: 13.6px; color: var(--text-secondary); }
+
+  /* Architecture Diagram Box */
+  .arch-wrap {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 20px;
+    box-shadow: var(--shadow-md);
+    overflow-x: auto;
+  }
+  .arch-wrap svg {
+    display: block;
+    width: 100%;
+    min-width: 780px;
+    height: auto;
+  }
+
+  /* Prompt Showcase */
+  .prompt-box {
+    background: linear-gradient(135deg, #f8fbff 0%, #f5f3ff 100%);
+    border: 1px solid var(--accent-border);
+    border-left: 4px solid var(--accent);
+    border-radius: var(--radius);
+    padding: 22px 24px;
+    margin: 14px 0;
+  }
+  .prompt-box .prompt-tag {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--accent);
+    margin-bottom: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .prompt-box p { margin: 0 0 10px; font-size: 14.5px; }
+  .prompt-box ol { margin: 8px 0 12px; padding-left: 20px; }
+  .prompt-box li { margin-bottom: 8px; font-size: 14.5px; }
+  .prompt-box .foot { margin: 0; font-size: 13.5px; color: var(--text-secondary); }
+
+  /* Callout */
+  .callout {
+    border-radius: var(--radius-sm);
+    padding: 14px 16px;
+    font-size: 14px;
+    margin: 14px 0;
+    border: 1px solid var(--border);
+    background: var(--surface-subtle);
+  }
+  .callout-warn {
+    background: var(--warn-soft);
+    border-color: var(--warn-border);
+    color: #92400e;
+  }
+  .callout-ok {
+    background: var(--ok-soft);
+    border-color: var(--ok-border);
+    color: #065f46;
+  }
+  .callout-blue {
+    background: var(--accent-soft);
+    border-color: var(--accent-border);
+    color: #1e40af;
+  }
+
+  /* Tables */
+  .table-wrap {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow-x: auto;
+    box-shadow: var(--shadow-sm);
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13.8px;
+  }
+  th, td {
+    text-align: left;
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  th {
+    background: var(--surface-subtle);
+    font-weight: 600;
+    color: var(--text);
+    white-space: nowrap;
+  }
+  tr:last-child td { border-bottom: none; }
+
+  /* Code */
+  code {
+    font-family: var(--font-mono);
+    font-size: 12.6px;
+    background: var(--surface-subtle);
+    color: #1e293b;
+    padding: 2px 6px;
+    border-radius: 5px;
+    border: 1px solid var(--border);
+  }
+  pre {
+    margin: 12px 0;
+    padding: 16px 18px;
+    background: var(--code-bg);
+    color: var(--code-text);
+    border-radius: var(--radius-sm);
+    overflow-x: auto;
+    font-family: var(--font-mono);
+    font-size: 12.6px;
+    line-height: 1.6;
+  }
+  pre code {
+    background: none;
+    color: inherit;
+    padding: 0;
+    border: none;
+  }
+
+  /* Pill steps */
+  .pillar {
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    padding: 18px 20px;
+  }
+  .pillar-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 10px;
+  }
+  .pillar-icon {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 700;
+    font-size: 13px;
+    flex-shrink: 0;
+  }
+  .pillar h4 { margin: 0; font-size: 15px; }
+  .pillar ul {
+    margin: 0;
+    padding-left: 18px;
+    color: var(--text-secondary);
+    font-size: 13.8px;
+  }
+  .pillar li { margin-bottom: 6px; }
+
+  /* Value cards */
+  .value-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 18px 20px;
+    border-left: 3px solid var(--teal);
+  }
+  .value-card h4 { margin: 0 0 6px; font-size: 15px; color: var(--text); }
+  .value-card p { margin: 0; font-size: 13.6px; color: var(--text-secondary); }
+
+  /* Phase cards */
+  .phase {
+    border-radius: var(--radius);
+    padding: 20px 22px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+  }
+  .phase-v1 { border-top: 4px solid var(--ok); }
+  .phase-v2 { border-top: 4px solid var(--accent); }
+  .phase-v3 { border-top: 4px solid var(--purple); }
+  .phase h4 { margin: 0 0 10px; font-size: 15.5px; }
+  .phase ul { margin: 0; padding-left: 18px; font-size: 13.8px; color: var(--text-secondary); }
+  .phase li { margin-bottom: 6px; }
+
+  /* Responsive */
+  @media (max-width: 980px) {
+    .shell { grid-template-columns: 1fr; }
+    .toc {
+      position: static;
+      height: auto;
+      border-right: none;
+      border-bottom: 1px solid var(--border);
+      padding: 18px 20px;
+    }
+    .toc-group { display: none; }
+    .toc-list {
+      flex-direction: row;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .toc-meta { display: none; }
+    .main { padding: 24px 18px 56px; }
+    .hero { padding: 22px 20px; }
+    .grid-3, .grid-2 { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="shell">
+  <!-- Left TOC -->
+  <aside class="toc">
+    <div class="toc-brand">Roami Design Doc</div>
+    <div class="toc-title">初始提示词、内置 Skill<br/>与全能力 CLI 化整体方案</div>
+
+    <div class="toc-group">Part A · 编排与多模型路由</div>
+    <ul class="toc-list">
+      <li><a href="#diagnosis">01. 现状诊断</a></li>
+      <li><a href="#architecture">02. 五层编排架构图</a></li>
+      <li><a href="#keystone">03. 初始提示词“点睛之笔”</a></li>
+      <li><a href="#harness-model">04. Harness × Model 路由</a></li>
+      <li><a href="#skill-design">05. 内置 Skill 详讲结构</a></li>
+    </ul>
+
+    <div class="toc-group">Part B · 全能力 CLI 化蓝图</div>
+    <ul class="toc-list">
+      <li><a href="#cli-domains">06. 五大能力域与三层注入</a></li>
+      <li><a href="#cli-gaps">07. 缺口盘点与 P0/P1/P2 评估</a></li>
+      <li><a href="#self-integration">08. 自集成价值与演进路线</a></li>
+    </ul>
+
+    <div class="toc-meta">
+      <div><strong>日期：</strong>2026-12-25</div>
+      <div><strong>分支：</strong><code>feat/prompt-task-orchestration</code></div>
+      <div><strong>版本：</strong>v2（一体化方案）</div>
+    </div>
+  </aside>
+
+  <!-- Main Document -->
+  <main class="main">
+    <div class="container">
+      <!-- Hero -->
+      <header class="hero">
+        <div class="badges">
+          <span class="badge badge-blue">初始提示词点睛</span>
+          <span class="badge badge-purple">多 Harness × 多模型调度</span>
+          <span class="badge badge-green">拆分 · 实测验收 · 独立 Review</span>
+          <span class="badge badge-teal">全能力 CLI 化与自集成</span>
+        </div>
+        <h1>Roami 初始提示词、内置 Skill 与本机全能力 CLI 化整体技术方案</h1>
+        <p>
+          本方案解决两个紧密相连的核心问题：
+          <strong>第一（编排心智与实战手册）</strong>，通过初始提示词“点睛之笔”与内置 <code>roami</code> Skill，让新建会话和任务主动进行任务拆分、按能力给不同 Harness 分配模型、真环境验收与独立 Review；
+          <strong>第二（全能力 CLI 化蓝图）</strong>，系统梳理本机 Roami 所有能力的模块划分、缺失缺口、薄 CLI 封装模式、模型源/网关接口分级评估与自集成路线。
+        </p>
+      </header>
+
+      <!-- Section 1: Diagnosis -->
+      <section id="diagnosis">
+        <div class="section-head">
+          <span class="section-num">01</span>
+          <h2>现状诊断：为什么当前不擅长主动拆分、验收与 Review</h2>
+        </div>
+        <div class="grid-3">
+          <div class="pain-card">
+            <div class="label">痛点 A · 初始提示词</div>
+            <h4>只有命令清单，缺少工作流心智</h4>
+            <p>
+              <code>prompts/agent-capabilities.md</code> 只罗列了 6 个命令组的语法，没有告诉 Agent <strong>何时该动用它们</strong>。拿到复杂任务默认在一个上下文里单线程闷头干活。
+            </p>
+          </div>
+          <div class="pain-card">
+            <div class="label">痛点 B · 内置 Skill</div>
+            <h4>有语法红线，缺端到端实战手册</h4>
+            <p>
+              <code>skills/roami/</code> 讲清了 <code>fork</code> vs <code>new</code> 等纪律，但缺少“何时拆分、如何按能力配模、如何用 <code>chrome/adb</code> 实测、如何起异构 Review 子会话”的完整 Playbook。
+            </p>
+          </div>
+          <div class="pain-card">
+            <div class="label">痛点 C · CLI 割裂与缺口</div>
+            <h4>模型与高阶编排能力分散在 Web API</h4>
+            <p>
+              模型能力割裂在 <code>roami model list</code> 与 <code>roami agent gateway</code>，而模型源管理、上游发现、剩余额度、Harness 诊断、原子 <code>fork-worktree</code> 均缺 CLI。
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Section 2: Architecture Diagram -->
+      <section id="architecture">
+        <div class="section-head">
+          <span class="section-num">02</span>
+          <h2>五层任务编排与多模型路由架构图</h2>
+        </div>
+        <div class="arch-wrap">
+          <svg viewBox="0 0 920 820" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Roami 任务编排与多模型路由五层技术架构图">
+            <defs>
+              <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
+              </marker>
+              <filter id="shadow" x="-2%" y="-2%" width="104%" height="108%">
+                <feDropShadow dx="0" dy="1" stdDeviation="2" flood-color="#0f172a" flood-opacity="0.06"/>
+              </filter>
+            </defs>
+
+            <!-- L1 -->
+            <rect x="16" y="14" width="888" height="128" rx="12" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1.5"/>
+            <text x="32" y="38" font-size="13" font-weight="700" fill="#1d4ed8" font-family="sans-serif">L1 · 提示词与心智入口层（初始提示词轻量点睛 + 内置 Skill 按需详读）</text>
+
+            <rect x="32" y="50" width="268" height="76" rx="8" fill="#ffffff" stroke="#93c5fd" filter="url(#shadow)"/>
+            <text x="46" y="72" font-size="13" font-weight="700" fill="#0f172a" font-family="sans-serif">prompts/agent-capabilities.md</text>
+            <text x="46" y="92" font-size="11.5" fill="#475569" font-family="sans-serif">顶部点睛：拆与配 / 真实验收 / 独立审查</text>
+            <text x="46" y="110" font-size="11.5" fill="#2563eb" font-family="sans-serif">新建会话 + 受管专业任务全量注入</text>
+
+            <rect x="316" y="50" width="244" height="76" rx="8" fill="#ffffff" stroke="#93c5fd" filter="url(#shadow)"/>
+            <text x="330" y="72" font-size="13" font-weight="700" fill="#0f172a" font-family="sans-serif">prompts/task-execution.md</text>
+            <text x="330" y="92" font-size="11.5" fill="#475569" font-family="sans-serif">执行纪律轻量呼应，形成闭环</text>
+            <text x="330" y="110" font-size="11.5" fill="#64748b" font-family="sans-serif">（可选同步 MAIN_INSTRUCTIONS）</text>
+
+            <rect x="576" y="50" width="312" height="76" rx="8" fill="#ffffff" stroke="#60a5fa" stroke-width="1.5" filter="url(#shadow)"/>
+            <text x="590" y="72" font-size="13" font-weight="700" fill="#1d4ed8" font-family="sans-serif">内置 roami Skill + dev-roles</text>
+            <text x="590" y="92" font-size="11.5" fill="#475569" font-family="sans-serif">SKILL.md 场景决策表 + references/</text>
+            <text x="590" y="110" font-size="11.5" fill="#0f172a" font-family="monospace">orchestration-review.md（实战手册）</text>
+
+            <line x1="460" y1="142" x2="460" y2="168" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/>
+
+            <!-- L2 -->
+            <rect x="16" y="170" width="888" height="114" rx="12" fill="#f0fdfa" stroke="#99f6e4" stroke-width="1.5"/>
+            <text x="32" y="194" font-size="13" font-weight="700" fill="#0f766e" font-family="sans-serif">L2 · 本机能力与模型发现层（先探测、再分配，严禁硬编码模型 ID）</text>
+
+            <rect x="32" y="206" width="272" height="62" rx="8" fill="#ffffff" stroke="#5eead4" filter="url(#shadow)"/>
+            <text x="46" y="228" font-size="12" font-weight="700" fill="#0f172a" font-family="monospace">roami agent execution catalog</text>
+            <text x="46" y="250" font-size="11.5" fill="#475569" font-family="sans-serif">探测已安装 Harness、常驻 TUI 与网关状态</text>
+
+            <rect x="322" y="206" width="276" height="62" rx="8" fill="#ffffff" stroke="#5eead4" filter="url(#shadow)"/>
+            <text x="336" y="228" font-size="12" font-weight="700" fill="#0f172a" font-family="monospace">roami model list --enabled/--free</text>
+            <text x="336" y="250" font-size="11.5" fill="#475569" font-family="sans-serif">查询当前节点已启用模型路由与免费池</text>
+
+            <rect x="616" y="206" width="272" height="62" rx="8" fill="#ffffff" stroke="#5eead4" filter="url(#shadow)"/>
+            <text x="630" y="228" font-size="12" font-weight="700" fill="#0f172a" font-family="monospace">roami chrome / adb / doctor</text>
+            <text x="630" y="250" font-size="11.5" fill="#475569" font-family="sans-serif">探测浏览器标签、Android 真机与节点健康度</text>
+
+            <line x1="460" y1="284" x2="460" y2="310" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/>
+
+            <!-- L3 -->
+            <rect x="16" y="312" width="888" height="148" rx="12" fill="#f5f3ff" stroke="#ddd6fe" stroke-width="1.5"/>
+            <text x="32" y="336" font-size="13" font-weight="700" fill="#6d28d9" font-family="sans-serif">L3 · 任务拆分与异构路由决策层（规模门控 × 能力分层配模）</text>
+
+            <rect x="32" y="350" width="206" height="94" rx="8" fill="#ffffff" stroke="#c4b5fd" filter="url(#shadow)"/>
+            <text x="46" y="372" font-size="12.5" font-weight="700" fill="#0f172a" font-family="sans-serif">① 简单 / 单点任务</text>
+            <text x="46" y="394" font-size="11.5" fill="#475569" font-family="sans-serif">当前会话直接完成</text>
+            <text x="46" y="414" font-size="11.5" fill="#6d28d9" font-family="sans-serif">克制边界：绝不为拆而拆</text>
+
+            <rect x="254" y="350" width="406" height="94" rx="8" fill="#ffffff" stroke="#8b5cf6" stroke-width="1.5" filter="url(#shadow)"/>
+            <text x="268" y="372" font-size="12.5" font-weight="700" fill="#6d28d9" font-family="sans-serif">② 复杂 / 多模块 / 高风险任务（主力模式）</text>
+            <text x="268" y="393" font-size="11.5" fill="#0f172a" font-family="sans-serif">• 核心实现 / 架构设计  → 主力强推理模型 + 工程强 Harness</text>
+            <text x="268" y="411" font-size="11.5" fill="#0f172a" font-family="sans-serif">• 只读调研 / 排查 / 文档 → 高速 / 低成本 / --free 轻量模型</text>
+            <text x="268" y="429" font-size="11.5" fill="#0f172a" font-family="sans-serif">• 独立 Review / Challenge → 异构 Harness × 不同家族模型</text>
+
+            <rect x="676" y="350" width="212" height="94" rx="8" fill="#ffffff" stroke="#c4b5fd" filter="url(#shadow)"/>
+            <text x="690" y="372" font-size="12.5" font-weight="700" fill="#0f172a" font-family="sans-serif">③ 长期多角色协作</text>
+            <text x="690" y="394" font-size="11.5" fill="#475569" font-family="sans-serif">启用 roami swarm 蜂群</text>
+            <text x="690" y="414" font-size="11.5" fill="#475569" font-family="sans-serif">任务板 / 群聊 / 受管记忆</text>
+
+            <line x1="457" y1="444" x2="320" y2="486" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/>
+            <line x1="782" y1="444" x2="740" y2="486" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/>
+
+            <!-- L4 -->
+            <rect x="16" y="488" width="888" height="148" rx="12" fill="#fffbeb" stroke="#fde68a" stroke-width="1.5"/>
+            <text x="32" y="512" font-size="13" font-weight="700" fill="#b45309" font-family="sans-serif">L4 · 执行器（Harness）启动与模型透传层（按真实 CLI 契约精确注入模型）</text>
+
+            <rect x="32" y="526" width="548" height="96" rx="8" fill="#ffffff" stroke="#fcd34d" filter="url(#shadow)"/>
+            <text x="46" y="547" font-size="12.5" font-weight="700" fill="#92400e" font-family="sans-serif">临时子会话通道：git worktree(写) + roami session fork + capture 就绪确认</text>
+            <rect x="46" y="558" width="164" height="24" rx="5" fill="#fef3c7"/>
+            <text x="54" y="574" font-size="11.2" fill="#0f172a" font-family="monospace">claude --model M</text>
+            <rect x="218" y="558" width="144" height="24" rx="5" fill="#fef3c7"/>
+            <text x="226" y="574" font-size="11.2" fill="#0f172a" font-family="monospace">codex -m M</text>
+            <rect x="370" y="558" width="196" height="24" rx="5" fill="#fef3c7"/>
+            <text x="378" y="574" font-size="11.2" fill="#0f172a" font-family="monospace">agy / pi / mcode --model M</text>
+            <rect x="46" y="588" width="520" height="24" rx="5" fill="#fff7ed" stroke="#fed7aa"/>
+            <text x="54" y="604" font-size="11" fill="#9a3412" font-family="monospace">OPENCODE_CONFIG_CONTENT='{"model":"M"}' opencode  (根 TUI 不用 --model)</text>
+
+            <rect x="596" y="526" width="292" height="96" rx="8" fill="#ffffff" stroke="#fcd34d" filter="url(#shadow)"/>
+            <text x="610" y="547" font-size="12.5" font-weight="700" fill="#92400e" font-family="sans-serif">Swarm / Native 受管通道</text>
+            <text x="610" y="568" font-size="11.2" fill="#0f172a" font-family="monospace">swarm member add/switch</text>
+            <text x="610" y="586" font-size="11.2" fill="#0f172a" font-family="monospace">  --executor E --model M</text>
+            <text x="610" y="608" font-size="11.2" fill="#475569" font-family="sans-serif">Go 宿主自动解析网关模型 → 原生模型 ID</text>
+
+            <line x1="460" y1="636" x2="460" y2="662" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/>
+
+            <!-- L5 -->
+            <rect x="16" y="664" width="888" height="142" rx="12" fill="#ecfdf5" stroke="#a7f3d0" stroke-width="1.5"/>
+            <text x="32" y="688" font-size="13" font-weight="700" fill="#047857" font-family="sans-serif">L5 · 真环境验收、独立 Review 与收口交付层</text>
+
+            <rect x="32" y="702" width="272" height="90" rx="8" fill="#ffffff" stroke="#6ee7b7" filter="url(#shadow)"/>
+            <text x="46" y="723" font-size="12.5" font-weight="700" fill="#065f46" font-family="sans-serif">真环境端到端验收</text>
+            <text x="46" y="743" font-size="11.5" fill="#475569" font-family="sans-serif">• Web：roami chrome 多视口+截图</text>
+            <text x="46" y="761" font-size="11.5" fill="#475569" font-family="sans-serif">• 移动端：roami adb 真机点按/截屏</text>
+            <text x="46" y="779" font-size="11.5" fill="#475569" font-family="sans-serif">• 服务端：isolated-roami.sh 隔离测</text>
+
+            <rect x="322" y="702" width="276" height="90" rx="8" fill="#ffffff" stroke="#34d399" stroke-width="1.5" filter="url(#shadow)"/>
+            <text x="336" y="723" font-size="12.5" font-weight="700" fill="#065f46" font-family="sans-serif">独立异构 Review（去同源盲区）</text>
+            <text x="336" y="743" font-size="11.5" fill="#475569" font-family="sans-serif">• 只读 fork 异构 Harness + 模型</text>
+            <text x="336" y="761" font-size="11.5" fill="#475569" font-family="sans-serif">• 对照需求 + git diff 输出分级问题</text>
+            <text x="336" y="779" font-size="11.5" fill="#475569" font-family="sans-serif">• 主会话修复复核（与 autoReview 去重）</text>
+
+            <rect x="616" y="702" width="272" height="90" rx="8" fill="#ffffff" stroke="#6ee7b7" filter="url(#shadow)"/>
+            <text x="630" y="723" font-size="12.5" font-weight="700" fill="#065f46" font-family="sans-serif">收口清理与证据交付</text>
+            <text x="630" y="743" font-size="11.5" fill="#475569" font-family="sans-serif">• capture 核验产物 → 合并改动</text>
+            <text x="630" y="761" font-size="11.5" fill="#475569" font-family="sans-serif">• kill 自己创建的临时子会话</text>
+            <text x="630" y="779" font-size="11.5" fill="#475569" font-family="sans-serif">• 四项 Markdown 交付结果与凭证</text>
+          </svg>
+        </div>
+      </section>
+
+      <!-- Section 3: Keystone Prompt -->
+      <section id="keystone">
+        <div class="section-head">
+          <span class="section-num">03</span>
+          <h2>初始系统提示词的“点睛之笔”</h2>
+        </div>
+
+        <div class="prompt-box">
+          <div class="prompt-tag">
+            <span>落点 A · prompts/agent-capabilities.md（置于 # Roami 本机能力 最顶部）</span>
+            <span class="badge badge-blue">核心点睛</span>
+          </div>
+          <p><strong>你不是孤立的单线程执行器，而是拥有 Roami 本机编排、多模型调度与实测底座的任务负责人。</strong></p>
+          <p>小改动直接完成，不为拆而拆；面对多模块、高风险或端到端任务，主动用好三件事：</p>
+          <ol>
+            <li><strong>拆与配</strong>：先查本机已装执行器（<code>roami agent execution catalog --json</code>）与可用模型（<code>roami model list --enabled --json</code>），按子任务复杂度合理分配不同 Harness 并传入对应模型（<code>roami session fork</code> 派子会话，写代码配独立 worktree，调研/验证可只读）；长期多角色协同用 <code>roami swarm</code>。</li>
+            <li><strong>验</strong>：不止看编译与单测——页面/交互用 <code>roami chrome</code> 实开核验与截屏，移动端用 <code>roami adb</code> 真机验证，服务变更在隔离环境跑真实链路。</li>
+            <li><strong>审</strong>：重要改动提交前，用 <code>roami session fork</code> 起一个独立只读子会话（优先换用异构 Harness 与模型）对照需求与 <code>git diff</code> 做独立 Review，修复问题后再交付；已开启空闲自动互审时避免重复。</li>
+          </ol>
+          <p class="foot">完整打法、各 Harness 启动传模参数与避坑清单见 <code>roami</code> Skill（<code>references/orchestration-review.md</code>）；拆分研发角色查 <code>dev-roles</code>。</p>
+        </div>
+
+        <div class="grid-2" style="margin-top:16px;">
+          <div class="card">
+            <h3 style="margin-top:0;">落点 B · <code>prompts/task-execution.md</code></h3>
+            <p style="margin:0;font-size:14px;color:var(--text-secondary);">
+              在 <code># 执行约定</code> 补一条轻量呼应，打通“执行纪律”与“本机能力”：<br/><br/>
+              <code>- 复杂或高风险任务主动拆解验证：可并行部分按能力分配子会话与模型，交付前做好实环境验收与独立 Review（详见下方 Roami 本机能力与 roami Skill）。</code>
+            </p>
+          </div>
+          <div class="card">
+            <h3 style="margin-top:0;">落点 C（可选）· <code>MAIN_INSTRUCTIONS</code></h3>
+            <p style="margin:0;font-size:14px;color:var(--text-secondary);">
+              位于 <code>agent-runtime/src/roami_agent/server/configuration.py</code>。
+              如确认一并微调，则在 <code>Targets &amp; delegation</code> 补一句：复杂多模块目标可拆分并行 <code>delegate</code>，高风险交付前可派独立 Review/验证 Worker 复核（简单任务直接单次完成）。
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Section 4: Harness x Model Routing -->
+      <section id="harness-model">
+        <div class="section-head">
+          <span class="section-num">04</span>
+          <h2>Harness × Model 能力路由与 CLI 传参契约</h2>
+        </div>
+
+        <h3>4.1 各 Harness CLI 真实模型透传方式（基于仓库源码核对）</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Harness</th>
+                <th>交互式 CLI 传入模型写法</th>
+                <th>来源与关键避坑</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>claude</code></td>
+                <td><code>claude --model &lt;MODEL&gt;</code></td>
+                <td><code>internal/agent/claude.go</code>；支持网关路由模型与原生模型 ID</td>
+              </tr>
+              <tr>
+                <td><code>codex</code></td>
+                <td><code>codex -m &lt;MODEL&gt;</code></td>
+                <td><code>internal/agent/codex.go</code>；参数是 <code>-m</code>，不是 <code>--model</code></td>
+              </tr>
+              <tr>
+                <td><code>antigravity</code> (<code>agy</code>)</td>
+                <td><code>agy --model &lt;MODEL&gt;</code></td>
+                <td><code>internal/agent/antigravity.go</code>；使用前可核对当前版本 <code>--help</code></td>
+              </tr>
+              <tr>
+                <td><code>pi</code></td>
+                <td><code>pi --model &lt;MODEL&gt;</code></td>
+                <td><code>internal/agent/pi.go</code>；支持 <code>provider/model</code> 写法</td>
+              </tr>
+              <tr>
+                <td><code>mcode</code></td>
+                <td><code>mcode --model &lt;MODEL&gt;</code></td>
+                <td><code>internal/agent/mcode.go</code>；走原生 profile，不经托管网关预检</td>
+              </tr>
+              <tr>
+                <td><code>opencode</code></td>
+                <td><code>OPENCODE_CONFIG_CONTENT='{"model":"&lt;MODEL&gt;"}' opencode</code></td>
+                <td><strong>关键避坑</strong>：根交互 TUI 拒绝 <code>--model</code> flag，必须通过环境变量注入</td>
+              </tr>
+              <tr>
+                <td><code>native</code> (<code>roami</code>)</td>
+                <td><code>roami session new &lt;名&gt; --kind roami --model &lt;MODEL&gt; --task &lt;任务&gt;</code></td>
+                <td>由 Roami 原生运行时直接接管执行</td>
+              </tr>
+              <tr>
+                <td><code>roami swarm</code>（任意）</td>
+                <td><code>roami swarm member add/switch &lt;成员&gt; --executor &lt;E&gt; --model &lt;M&gt;</code></td>
+                <td>Go 宿主通过 <code>resolveProviderGatewayModel</code> 自动映射原生模型 ID</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>4.2 任务特征 → Harness × Model 分层选型原则（不硬编码模型名）</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>子任务类型</th>
+                <th>推荐模型能力档位</th>
+                <th>推荐 Harness / 通道</th>
+                <th>目的</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>架构设计 / 核心实现 / 疑难排错</strong></td>
+                <td>高推理 / 代码主力模型（从 <code>model list --enabled</code> 选取）</td>
+                <td>主会话或 <code>fork</code> + 独立 <code>git worktree</code></td>
+                <td>保证复杂逻辑正确性与代码质量</td>
+              </tr>
+              <tr>
+                <td><strong>独立 Code Review / 方案 Challenge</strong></td>
+                <td><strong>异构模型家族</strong>（与写代码模型不同）</td>
+                <td>只读 <code>fork</code> + <strong>异构 Harness</strong>（如 Claude ↔ Codex）</td>
+                <td>消除同一上下文与同一模型的同源盲区</td>
+              </tr>
+              <tr>
+                <td><strong>只读调研 / 日志排查 / 文档整理 / 批量校验</strong></td>
+                <td>高速、低成本或 <code>--free</code> 免费池模型</td>
+                <td>只读 <code>fork</code>（不建 worktree）</td>
+                <td>提速降本，不消耗高配模型额度</td>
+              </tr>
+              <tr>
+                <td><strong>Web / 真机端到端验收</strong></td>
+                <td>具备视觉能力模型（无视觉时用 DOM/脚本断言并声明限制）</td>
+                <td><code>roami chrome</code> / <code>roami adb</code> / <code>isolated-roami.sh</code></td>
+                <td>用真实运行画面与交互替代“仅编译通过”</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Section 5: Skill Design -->
+      <section id="skill-design">
+        <div class="section-head">
+          <span class="section-num">05</span>
+          <h2>内置 <code>roami</code> Skill 详细讲解结构</h2>
+        </div>
+        <p style="margin-top:0;color:var(--text-secondary);">
+          新增 <code>skills/roami/references/orchestration-review.md</code>，并在 <code>skills/roami/SKILL.md</code> 的场景决策表与参考文档索引中突出入口，三处副本（<code>skills/roami/</code>、<code>internal/cli/skill/builtin/roami/</code>、<code>agent-runtime/src/roami_agent/skills/roami/</code>）逐字节同步。
+        </p>
+
+        <div class="grid-2">
+          <div class="pillar">
+            <div class="pillar-head">
+              <span class="pillar-icon" style="background:var(--accent-soft);color:var(--accent);">1</span>
+              <h4>规模门控与选型决策</h4>
+            </div>
+            <ul>
+              <li><strong>单干红线</strong>：单文件小修、简单问答、低风险改动绝不拆子会话。</li>
+              <li><strong><code>fork</code> 触发信号</strong>：可并行独立模块、大范围只读调研、高风险改动独立 Review、端到端验收。</li>
+              <li><strong><code>swarm</code> 触发信号</strong>：持续多轮、多角色、需群聊看板与团队记忆沉淀的项目目标。</li>
+            </ul>
+          </div>
+
+          <div class="pillar">
+            <div class="pillar-head">
+              <span class="pillar-icon" style="background:var(--purple-soft);color:var(--purple);">2</span>
+              <h4>拆分、配模与派活闭环</h4>
+            </div>
+            <ul>
+              <li>先 <code>catalog</code> + <code>model list</code> 探测，再按 CLI 契约表精确拼接传模命令。</li>
+              <li>写代码必配独立 <code>git worktree</code> 并明确文件归属边界；只读任务复用当前目录。</li>
+              <li>标准 4 步：准备目录 → <code>fork</code> → <code>capture</code> 确认就绪 → 启执行器下发结构化任务包。</li>
+              <li>回收与收口：<code>capture</code> 核验 → 整合改动 → <code>roami session kill &lt;子ID&gt; --yes</code> 清理临时子会话。</li>
+            </ul>
+          </div>
+
+          <div class="pillar">
+            <div class="pillar-head">
+              <span class="pillar-icon" style="background:var(--teal-soft);color:var(--teal);">3</span>
+              <h4>真环境端到端验收</h4>
+            </div>
+            <ul>
+              <li><strong>Web 前端</strong>：<code>roami chrome</code> 实开页面、走关键交互、查控制台错误、多视口截屏留证。</li>
+              <li><strong>Android 真机</strong>：<code>roami adb devices -l</code> 选设备，真机点按/滑动并用 <code>screencap</code> 核对真实效果。</li>
+              <li><strong>Roami 自身/服务端</strong>：统一用 <code>scripts/dev/isolated-roami.sh DIR CMD</code> 隔离实测并用 <code>--stop</code> 清理。</li>
+            </ul>
+          </div>
+
+          <div class="pillar">
+            <div class="pillar-head">
+              <span class="pillar-icon" style="background:var(--ok-soft);color:var(--ok);">4</span>
+              <h4>独立异构 Review 与防重复</h4>
+            </div>
+            <ul>
+              <li>只读 <code>fork</code> 干净上下文，优先换用异构 Harness 与模型。</li>
+              <li>标准 Review 模板：原始需求 + <code>git diff &lt;base&gt;...HEAD</code> + 重点检查项，输出 <code>Blocker / Suggestion</code> 清单。</li>
+              <li>主会话独立判断并修复，重大改动二次复核后清理子会话。</li>
+              <li><strong>与 <code>autoReview</code> 衔接</strong>：已开启「空闲自动互审」时，常规改动不重复起审阅会话，仅按需定向深审。</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- Section 6: CLI Domains & 3-Layer Funnel -->
+      <section id="cli-domains">
+        <div class="section-head">
+          <span class="section-num">06</span>
+          <h2>本机全能力 CLI 化：五大能力域与三层漏斗注入</h2>
+        </div>
+        <p style="margin-top:0;color:var(--text-secondary);">
+          把本机 Roami 所有能力系统 CLI 化时，不能把十几个命令组平铺塞进提示词，而要按职责收口为<strong>5 大能力域</strong>，采用 <strong>Thin CLI over Local Control Plane（薄客户端直连本机控制面）</strong> 模式，并通过<strong>三层漏斗</strong>注入给 Agent。
+        </p>
+
+        <div class="arch-wrap">
+          <svg viewBox="0 0 920 510" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Roami 五大能力域与薄 CLI 控制面架构图">
+            <defs>
+              <marker id="arrow2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
+              </marker>
+              <filter id="shadow2" x="-2%" y="-2%" width="104%" height="108%">
+                <feDropShadow dx="0" dy="1" stdDeviation="2" flood-color="#0f172a" flood-opacity="0.06"/>
+              </filter>
+            </defs>
+
+            <!-- Top: 3-Layer Injection Funnel -->
+            <rect x="16" y="14" width="888" height="106" rx="12" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1.5"/>
+            <text x="32" y="38" font-size="13" font-weight="700" fill="#1d4ed8" font-family="sans-serif">三层漏斗注入机制（常驻极简 → 按需详读 → 运行时自省，零文档漂移）</text>
+
+            <rect x="32" y="50" width="268" height="56" rx="8" fill="#ffffff" stroke="#93c5fd" filter="url(#shadow2)"/>
+            <text x="46" y="72" font-size="12.5" font-weight="700" fill="#1d4ed8" font-family="sans-serif">L0 · System Prompt（常驻 ~200字）</text>
+            <text x="46" y="92" font-size="11.3" fill="#475569" font-family="sans-serif">点睛总纲 + 5 大能力域 1 行入口地图</text>
+
+            <line x1="300" y1="78" x2="322" y2="78" stroke="#64748b" stroke-width="2" marker-end="url(#arrow2)"/>
+
+            <rect x="326" y="50" width="268" height="56" rx="8" fill="#ffffff" stroke="#93c5fd" filter="url(#shadow2)"/>
+            <text x="340" y="72" font-size="12.5" font-weight="700" fill="#1d4ed8" font-family="sans-serif">L1 · 内置 roami Skill（按需加载）</text>
+            <text x="340" y="92" font-size="11.3" fill="#475569" font-family="sans-serif">场景决策表 + references/*.md 实战手册</text>
+
+            <line x1="594" y1="78" x2="616" y2="78" stroke="#64748b" stroke-width="2" marker-end="url(#arrow2)"/>
+
+            <rect x="620" y="50" width="268" height="56" rx="8" fill="#ffffff" stroke="#60a5fa" stroke-width="1.5" filter="url(#shadow2)"/>
+            <text x="634" y="72" font-size="12.5" font-weight="700" fill="#0f172a" font-family="sans-serif">L2 · 运行时实时自省（真源）</text>
+            <text x="634" y="92" font-size="11.3" fill="#475569" font-family="sans-serif">--help / doctor / catalog / model list</text>
+
+            <line x1="460" y1="120" x2="460" y2="146" stroke="#64748b" stroke-width="2" marker-end="url(#arrow2)"/>
+
+            <!-- Middle: 5 Capability Domains -->
+            <rect x="16" y="148" width="888" height="170" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+            <text x="32" y="172" font-size="13" font-weight="700" fill="#0f172a" font-family="sans-serif">Roami Agent-First CLI 表面（5 大能力域 · 全量 --json / --file / --dry-run / 凭据零明文）</text>
+
+            <rect x="30" y="186" width="164" height="122" rx="8" fill="#ffffff" stroke="#93c5fd" filter="url(#shadow2)"/>
+            <text x="42" y="206" font-size="12.2" font-weight="700" fill="#1d4ed8" font-family="sans-serif">① 执行与编排域</text>
+            <text x="42" y="228" font-size="11.2" fill="#0f172a" font-family="monospace">roami session</text>
+            <text x="42" y="248" font-size="11.2" fill="#0f172a" font-family="monospace">roami swarm / okr</text>
+            <text x="42" y="264" font-size="10.2" fill="#475569" font-family="sans-serif">（普通蜂群 / OKR 团队）</text>
+            <text x="42" y="282" font-size="11.2" fill="#0f172a" font-family="monospace">roami project</text>
+            <text x="42" y="298" font-size="11.2" fill="#0f172a" font-family="monospace">roami agent</text>
+
+            <rect x="204" y="186" width="168" height="122" rx="8" fill="#ffffff" stroke="#c4b5fd" stroke-width="1.5" filter="url(#shadow2)"/>
+            <text x="216" y="206" font-size="12.2" font-weight="700" fill="#6d28d9" font-family="sans-serif">② 模型与执行器域</text>
+            <text x="216" y="228" font-size="11.2" fill="#0f172a" font-family="monospace">roami model *</text>
+            <text x="216" y="246" font-size="11" fill="#475569" font-family="sans-serif">list/discover/source</text>
+            <text x="216" y="264" font-size="11" fill="#475569" font-family="sans-serif">allowance/usage/apply</text>
+            <text x="216" y="284" font-size="11.2" fill="#0f172a" font-family="monospace">roami harness *</text>
+
+            <rect x="382" y="186" width="160" height="122" rx="8" fill="#ffffff" stroke="#5eead4" filter="url(#shadow2)"/>
+            <text x="394" y="206" font-size="12.2" font-weight="700" fill="#0f766e" font-family="sans-serif">③ 环境与实测域</text>
+            <text x="394" y="228" font-size="11.2" fill="#0f172a" font-family="monospace">roami chrome</text>
+            <text x="394" y="248" font-size="11.2" fill="#0f172a" font-family="monospace">roami adb</text>
+            <text x="394" y="266" font-size="11" fill="#475569" font-family="sans-serif">(+ phone ui/health)</text>
+            <text x="394" y="286" font-size="11.2" fill="#0f172a" font-family="monospace">roami speech</text>
+
+            <rect x="552" y="186" width="160" height="122" rx="8" fill="#ffffff" stroke="#fcd34d" filter="url(#shadow2)"/>
+            <text x="564" y="206" font-size="12.2" font-weight="700" fill="#b45309" font-family="sans-serif">④ 自动化与扩展域</text>
+            <text x="564" y="230" font-size="11.2" fill="#0f172a" font-family="monospace">roami cron</text>
+            <text x="564" y="254" font-size="11.2" fill="#0f172a" font-family="monospace">roami plugin</text>
+            <text x="564" y="278" font-size="11.2" fill="#0f172a" font-family="monospace">roami skill</text>
+
+            <rect x="722" y="186" width="168" height="122" rx="8" fill="#ffffff" stroke="#6ee7b7" filter="url(#shadow2)"/>
+            <text x="734" y="206" font-size="12.2" font-weight="700" fill="#047857" font-family="sans-serif">⑤ 底座与自检域</text>
+            <text x="734" y="228" font-size="11.2" fill="#047857" font-family="monospace">roami doctor</text>
+            <text x="734" y="248" font-size="11.2" fill="#0f172a" font-family="monospace">roami auth / db</text>
+            <text x="734" y="268" font-size="11.2" fill="#0f172a" font-family="monospace">roami config</text>
+            <text x="734" y="288" font-size="11.2" fill="#0f172a" font-family="monospace">roami inbox</text>
+
+            <line x1="200" y1="318" x2="200" y2="352" stroke="#64748b" stroke-width="2" marker-end="url(#arrow2)"/>
+            <line x1="460" y1="318" x2="460" y2="352" stroke="#64748b" stroke-width="2" marker-end="url(#arrow2)"/>
+            <line x1="720" y1="318" x2="720" y2="352" stroke="#64748b" stroke-width="2" marker-end="url(#arrow2)"/>
+
+            <!-- Bottom: Local Control Plane (Thin CLI -> Single Source of Truth) -->
+            <rect x="16" y="354" width="888" height="140" rx="12" fill="#f0fdf4" stroke="#bbf7d0" stroke-width="1.5"/>
+            <text x="32" y="378" font-size="13" font-weight="700" fill="#047857" font-family="sans-serif">本机控制面三通道（Thin CLI 绝不重写业务逻辑，复用单一真源）</text>
+
+            <rect x="32" y="392" width="272" height="86" rx="8" fill="#ffffff" stroke="#86efac" filter="url(#shadow2)"/>
+            <text x="46" y="414" font-size="12.5" font-weight="700" fill="#0f172a" font-family="sans-serif">通道 A · roami-term IPC</text>
+            <text x="46" y="434" font-size="11.3" fill="#475569" font-family="sans-serif">会话生命周期、fork、capture、send</text>
+            <text x="46" y="454" font-size="11.3" fill="#475569" font-family="sans-serif">窗口/分屏、进程回收、环境变量</text>
+
+            <rect x="322" y="392" width="276" height="86" rx="8" fill="#ffffff" stroke="#86efac" filter="url(#shadow2)"/>
+            <text x="336" y="414" font-size="12.5" font-weight="700" fill="#0f172a" font-family="sans-serif">通道 B · 私有 Unix Socket</text>
+            <text x="336" y="434" font-size="11.3" fill="#475569" font-family="sans-serif">model-gateway / agent-runtime / swarm-v2</text>
+            <text x="336" y="454" font-size="11.3" fill="#047857" font-family="sans-serif">天然本机隔离、免 Web 登录态</text>
+
+            <rect x="616" y="392" width="272" height="86" rx="8" fill="#ffffff" stroke="#86efac" filter="url(#shadow2)"/>
+            <text x="630" y="414" font-size="12.5" font-weight="700" fill="#0f172a" font-family="sans-serif">通道 C · Local Web API (webapi)</text>
+            <text x="630" y="434" font-size="11.3" fill="#475569" font-family="sans-serif">项目/Worktree 事务、Review、Race</text>
+            <text x="630" y="454" font-size="11.3" fill="#475569" font-family="sans-serif">Harness 管理、Chrome/Phone、搜索</text>
+          </svg>
+        </div>
+
+        <div class="callout callout-blue" style="margin-top:16px;">
+          <strong>Agent-First CLI 四条统一规范：</strong>
+          ① 全量支持 <code>--json</code> 与稳定退出码；
+          ② 复杂写操作统一 <code>--file JSON|-</code> + <code>--dry-run</code>；
+          ③ API Key / Token / 密码一律走 <code>--stdin</code> 或环境变量读取，绝不进命令行参数或回显；
+          ④ 所有命令统一注册到 <code>internal/cli/help/command_catalog.go</code> 作为唯一帮助真源。
+        </div>
+      </section>
+
+      <!-- Section 7: Gaps & P0/P1/P2 Evaluation -->
+      <section id="cli-gaps">
+        <div class="section-head">
+          <span class="section-num">07</span>
+          <h2>能力缺口盘点与功能评估（模型源 / 网关拉模到底要不要做？）</h2>
+        </div>
+        <p style="margin-top:0;color:var(--text-secondary);">
+          对照 <code>internal/server/server.go</code> 与 <code>internal/modelgateway/</code> 实查结果，核心原则是<strong>分级推进</strong>：高频自主调度能力（P0）必做，运维配置能力（P1）受控做并加安全护栏，强交互 UI 专属能力（P2）不做 CLI 噪音。
+        </p>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>优先级</th>
+                <th>能力模块与建议命令</th>
+                <th>服务端现状</th>
+                <th>要不要做 &amp; 安全边界</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><span class="badge badge-green">P0 · 必做</span></td>
+                <td>
+                  <strong>从网关拉取模型与查额度用量</strong><br/>
+                  <code>roami model discover [--source S]</code><br/>
+                  <code>roami model allowance --json</code><br/>
+                  <code>roami model usage [--days N]</code>
+                </td>
+                <td><code>/v1/model-gateway/catalog/discover</code>、<code>/allowance</code>、<code>/usage</code> 已就绪（目前割裂在 <code>agent gateway</code> 或无 CLI）</td>
+                <td><strong>强烈建议做</strong>。只读或刷新类操作，零破坏风险，是 Agent 动态选模与额度不足时自动降级 <code>--free</code> 池的“眼睛”。</td>
+              </tr>
+              <tr>
+                <td><span class="badge badge-green">P0 · 必做</span></td>
+                <td>
+                  <strong>一键原子编排 &amp; 全链路自检</strong><br/>
+                  <code>roami session fork --worktree --executor E --model M</code><br/>
+                  <code>roami doctor --json</code>
+                </td>
+                <td><code>/api/sessions/:name/fork-worktree</code> 与 <code>resolveProviderGatewayModel</code> 已存在</td>
+                <td><strong>强烈建议做</strong>。把 4–5 步手工易错操作（如 <code>opencode</code> 环境变量 / <code>codex -m</code>）收口为 Go 宿主托管原子命令；<code>doctor</code> 1 秒摸清全机状态。</td>
+              </tr>
+              <tr>
+                <td><span class="badge badge-amber">P1 · 受控做</span></td>
+                <td>
+                  <strong>配置模型源与下发到各 Harness</strong><br/>
+                  <code>roami model source ls|add|rm</code><br/>
+                  <code>roami model apply --harness ...</code><br/>
+                  <code>roami harness check|install|upgrade</code>
+                </td>
+                <td><code>/v1/model-gateway/catalog</code>、<code>/catalog/apply</code>、<code>/api/agent/professional/:kind/*</code> 已存在</td>
+                <td><strong>建议做，加护栏</strong>。对无头部署、自动化装机、用户让 Agent 帮忙接模型源极有价值。护栏：<strong>Key 仅走 stdin/env、支持 <code>--dry-run</code>、提示词限定仅用户显式要求时写</strong>。</td>
+              </tr>
+              <tr>
+                <td><span class="badge badge-blue">P1 · 按需</span></td>
+                <td>
+                  <strong>高阶协作与辅助能力</strong><br/>
+                  <code>roami session review submit|history</code><br/>
+                  <code>roami phone ui|health</code> / <code>roami inbox</code>
+                </td>
+                <td><code>/api/sessions/:name/review/*</code>、<code>/api/phone/ui</code>、<code>/api/inbox</code> 已存在</td>
+                <td><strong>按需补齐</strong>。<code>review</code> 与 <code>phone ui</code> 直接服务独立审查和真机定位元素，收益明确。</td>
+              </tr>
+              <tr>
+                <td><span class="badge badge-red">P2 · 不做</span></td>
+                <td>
+                  <strong>强交互安全 / 视觉偏好</strong><br/>
+                  2FA 扫码绑定、改登录密码、前端主题/栏宽偏好
+                </td>
+                <td>Web UI 设置页已完善</td>
+                <td><strong>保留 Web UI</strong>。强可视化与敏感交互场景，避免为了“100% 覆盖”引入低频噪音与误操作面。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Section 8: Self-Integration & Roadmap -->
+      <section id="self-integration">
+        <div class="section-head">
+          <span class="section-num">08</span>
+          <h2>自集成价值与分期落地路线</h2>
+        </div>
+
+        <h3>8.1 为什么要把能力统一集成成 CLI？</h3>
+        <div class="grid-2" style="margin-bottom:22px;">
+          <div class="value-card">
+            <h4>① 一次封装，所有 Harness 零成本共享</h4>
+            <p>Roami 同时托管 Claude Code、Codex、Antigravity、OpenCode、Pi、mcode、Native Agent。<code>CLI + --json</code> 是所有编程 Agent 原生 100% 支持的最小公约数，无需给每家各写一套专有工具插件。</p>
+          </div>
+          <div class="value-card">
+            <h4>② 真正的“自我集成 / Dogfooding”闭环</h4>
+            <p>Roami 里的 Agent 开发或测试 Roami 自身时，可以全自动跑通：<code>doctor</code> 摸底 → <code>model list/allowance</code> 选模 → <code>fork</code> 并行开发 → <code>chrome/adb</code> 实测 → 异构 Review → 交付，消除“Web 能点但 Agent 够不着”的断层。</p>
+          </div>
+          <div class="value-card">
+            <h4>③ 收口历史割裂，反而降低心智负担</h4>
+            <p>把分散在 <code>roami model</code> 与 <code>roami agent gateway</code> 的模型能力、以及分散在手工 git 与 Web API 的 worktree 编排统一收口后，提示词和 Skill 反而更短、更清晰。</p>
+          </div>
+          <div class="value-card">
+            <h4>④ 天然可纳入隔离回归测试</h4>
+            <p>能力契约通过标准 CLI 暴露后，可直接配合 <code>isolated-roami.sh</code> 做端到端自动化验收，防止能力随前端改版静默退化。</p>
+          </div>
+        </div>
+
+        <h3>8.2 三期分步落地路线</h3>
+        <div class="grid-3">
+          <div class="phase phase-v1">
+            <span class="badge badge-green" style="margin-bottom:10px;">Phase 1 · 零侵入立即可落</span>
+            <h4>提示词点睛 + 内置 Skill 详讲</h4>
+            <ul>
+              <li>更新 <code>prompts/agent-capabilities.md</code>（点睛总纲）与 <code>prompts/task-execution.md</code>。</li>
+              <li>旧版快照归档 + <code>agent_capabilities.go</code> SHA256 白名单无感升级。</li>
+              <li>新增 <code>orchestration-review.md</code> 并更新 <code>SKILL.md</code>，同步三处副本及 <code>install-roami.sh</code>。</li>
+              <li>可选同步微调 <code>MAIN_INSTRUCTIONS</code>。</li>
+            </ul>
+          </div>
+          <div class="phase phase-v2">
+            <span class="badge badge-blue" style="margin-bottom:10px;">Phase 2 · 核心 P0 CLI 补齐</span>
+            <h4>自省、拉模与原子编排</h4>
+            <ul>
+              <li><code>roami model discover / allowance / usage</code>（收口网关只读与刷新能力）。</li>
+              <li><code>roami doctor --json</code>（全链路健康自检）。</li>
+              <li><code>roami session fork --worktree --executor --model</code>（Go 宿主托管一键拉起）。</li>
+            </ul>
+          </div>
+          <div class="phase phase-v3">
+            <span class="badge badge-purple" style="margin-bottom:10px;">Phase 3 · P1 受控运维 CLI</span>
+            <h4>模型源配置与 Harness 运维</h4>
+            <ul>
+              <li><code>roami model source ls/add/rm</code> &amp; <code>apply</code>（凭据 stdin/env + <code>--dry-run</code>）。</li>
+              <li><code>roami harness check/install/upgrade</code>。</li>
+              <li><code>roami session review</code> 与 <code>roami phone ui</code> 按需补齐。</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="callout callout-warn" style="margin-top:18px;">
+          <strong>下一步决策（进入 Step 2 实施）：</strong>
+          请确认本次分支的落地范围：
+          <strong>选项 A</strong>：先完成 <strong>Phase 1</strong>（初始提示词点睛 + 内置 <code>roami</code> Skill 详讲 + 无感升级 + 全套测试，快速合入）；
+          <strong>选项 B</strong>：在 Phase 1 基础上，顺带落地 Phase 2 的 1–2 个高价值 P0 CLI（如 <code>roami model discover/allowance</code> 或 <code>roami doctor</code>）。
+          同时确认是否一并微调 <code>MAIN_INSTRUCTIONS</code>。
+        </div>
+      </section>
+    </div>
+  </main>
+</div>
+</body>
+</html>

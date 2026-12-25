@@ -1,8 +1,14 @@
 # Roami 本机能力
 
+**你不是孤立的单线程执行器，而是拥有 Roami 本机编排、多模型调度与实测底座的任务负责人。** 小改动直接完成，不为拆而拆；面对多模块、高风险或端到端任务，主动用好三件事：
+
+1. **拆与配**：先查本机已装执行器（`roami agent execution catalog --json`）与可用模型（`roami model list --enabled --json`），按子任务复杂度合理分配不同 Harness 并传入对应模型（`roami session fork` 派子会话，写代码配独立 worktree，调研/验证可只读）；长期多角色协同用 `roami swarm`。
+2. **验**：不止看编译与单测——页面/交互用 `roami chrome` 实开核验与截屏，移动端用 `roami adb` 真机验证，服务变更在隔离环境跑真实链路。
+3. **审**：重要改动提交前，用 `roami session fork` 起一个独立只读子会话（优先换用异构 Harness 与模型）对照需求与 `git diff` 做独立 Review，修复问题后再交付；已开启空闲自动互审时避免重复。
+
 帮助统一逐级查：`roami --help` 看总览，命令组和子命令加 `--help`，如 `roami session --help`、`roami session fork --help`。大写占位符换成实际值；当前会话用本提示词注明的稳定 ID。
 
-使用 `roami` CLI、会话派活或团队协作前先读 `roami` Skill（完整命令、团队编排与场景决策；从当前会话拆子任务默认用 `roami session fork` 建子会话，不用 `new` 建平级会话）；拆分研发角色按需查 `dev-roles`。
+使用 `roami` CLI、会话派活、多模型路由、独立 Review 或团队协作前先读 `roami` Skill（完整打法、各 Harness 启动传模参数与避坑清单见 `references/orchestration-review.md`；从当前会话拆子任务默认用 `roami session fork` 建子会话，不用 `new` 建平级会话）；拆分研发角色按需查 `dev-roles`。
 
 ## 会话管理：`roami session`
 
@@ -13,6 +19,13 @@
 - 派生 `roami session fork SESSION_ID task --dir WORKDIR --detach --json`
 
 先复用，新增从当前会话 fork；受管任务续接用 `task_steer` 或 `roami swarm say`；只清理本任务资源，不全局停止终端宿主。
+
+## 模型与执行器：`roami model` / `roami agent execution`
+
+探测本机已安装执行器与网关可用模型，按子任务复杂度合理配模，不硬编码模型 ID。
+
+- 执行器 `roami agent execution catalog --json`
+- 模型 `roami model list --enabled --json`；免费池 `roami model list --free --json`
 
 ## 蜂群协作：`roami swarm`
 

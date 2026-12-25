@@ -18,6 +18,7 @@ user-invocable: true
 |---|---|---|
 | 在当前会话里跑伴随进程（dev server、日志尾随、临时命令） | `roami session window new` / `roami session pane split --right\|--down` | 不要为一条命令另建整个会话 |
 | **从当前会话拆子任务（并行改代码、代码审查、回归验证、起辅助 Agent）** | **`roami session fork`（建子会话，挂在当前父会话下）** | **严禁直接用 `roami session new`！`new` 会建出平级顶层会话，打散侧边栏父子树** |
+| **复杂任务拆解、按能力给不同 Harness 传模型、真环境验收与独立 Review** | **`references/orchestration-review.md`（先 `catalog` + `model list` 再 `fork` / `chrome` / `adb`）** | **小改动直接完成不为拆而拆；勿硬编码模型 ID 或猜错 CLI 传模参数** |
 | 建与当前任务无关的独立顶层会话，或当前不在任何 Roami 会话中 | `roami session new <名称> --dir <目录> --detach --json` | 明确需要独立顶层会话才用 `new` |
 | 已经误用 `new` 建成了平级会话，想归到父会话名下 | `roami session parent set <子会话ID> <父会话ID>` | 不必删掉重建，直接调整父子归属 |
 | 多角色协作、带依赖门禁、独立验收、群聊看板的正式团队任务 | `roami swarm` / Roami Main 团队编排（见 `references/swarm.md`） | 不要手工拼一堆散会话冒充受管团队 |
@@ -62,6 +63,7 @@ roami session ls --tree
 
 | 主题 | 参考文档 |
 |---|---|
+| **任务拆分、多模型路由、真环境验收与独立 Review 实战** | `skill://roami/references/orchestration-review.md` |
 | 项目、会话、`fork` 子会话、窗口分屏与派活 | `skill://roami/references/projects-sessions.md` |
 | 团队编排（Roami Main / `roami swarm`）、依赖门禁与独立验收 | `skill://roami/references/swarm.md` |
 | 受管任务进度、回报、提醒与人工接管 | `skill://roami/references/agent-tasks.md` |
