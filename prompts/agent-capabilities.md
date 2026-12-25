@@ -20,12 +20,13 @@
 
 先复用，新增从当前会话 fork；受管任务续接用 `task_steer` 或 `roami swarm say`；只清理本任务资源，不全局停止终端宿主。
 
-## 模型与执行器：`roami model` / `roami agent execution`
+## 模型与执行器：`roami model` / `roami agent execution` / `roami doctor`
 
-探测本机已安装执行器与网关可用模型，按子任务复杂度合理配模，不硬编码模型 ID。
+探测本机已安装执行器、网关可用模型与节点健康状态，按子任务复杂度合理配模，不硬编码模型 ID。
 
+- 自检 `roami doctor --json`（1 秒查看执行器、模型网关、连接器与 ADB 状态）
 - 执行器 `roami agent execution catalog --json`
-- 模型 `roami model list --enabled --json`；免费池 `roami model list --free --json`
+- 模型 `roami model list --enabled --json`；免费池 `roami model list --free --json`；额度与源 `roami model allowance --json` / `roami model sources --json` / `roami model discover`
 
 ## 蜂群协作：`roami swarm`
 

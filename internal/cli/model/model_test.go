@@ -37,7 +37,7 @@ func TestModelSourcesAndDiscover(t *testing.T) {
 	req := func(method, path string, body []byte) ([]byte, error) {
 		switch method + " " + path {
 		case "GET /v1/model-gateway/catalog":
-			return []byte(`{"data":{"revision":"rev-9","sources":[{"id":"openrouter","name":"OpenRouter","protocol":"openai-completions","baseUrl":"https://openrouter.ai/api/v1","enabled":true}]}}`), nil
+			return []byte(`{"data":{"revision":"rev-9","sources":[{"id":"openrouter","name":"OpenRouter","protocol":"openai-completions","authMode":"bearer","hasKey":true,"baseUrl":"https://openrouter.ai/api/v1"}]}}`), nil
 		case "POST /v1/model-gateway/catalog/source-models":
 			_ = json.Unmarshal(body, &gotDiscover)
 			return []byte(`{"data":{"models":[{"id":"openai/gpt-5"},{"id":"anthropic/claude-4"}]}}`), nil
