@@ -16,6 +16,7 @@ import (
 	croncli "github.com/ybz21/Roami/internal/cli/cron"
 	"github.com/ybz21/Roami/internal/cli/db"
 	"github.com/ybz21/Roami/internal/cli/device"
+	doctorcli "github.com/ybz21/Roami/internal/cli/doctor"
 	clihelp "github.com/ybz21/Roami/internal/cli/help"
 	"github.com/ybz21/Roami/internal/cli/instance"
 	"github.com/ybz21/Roami/internal/cli/model"
@@ -137,6 +138,8 @@ func (d Dispatcher) Run(args []string) (handled bool, code int) {
 				return true, okrcli.Run(append([]string{"help"}, rest[1:]...))
 			case "connector":
 				return true, connectorcli.Run(append([]string{"help"}, rest[1:]...))
+			case "doctor":
+				return true, doctorcli.Run([]string{"help"})
 			case "chrome":
 				return true, d.runChrome([]string{"help"})
 			case "adb":
@@ -169,6 +172,8 @@ func (d Dispatcher) Run(args []string) (handled bool, code int) {
 		return true, okrcli.Run(rest)
 	case "connector":
 		return true, connectorcli.Run(rest)
+	case "doctor":
+		return true, doctorcli.Run(rest)
 	case "ttmux":
 		fmt.Fprintln(os.Stderr, "ttmux entry retired; use roami session <command>")
 		return true, 2
