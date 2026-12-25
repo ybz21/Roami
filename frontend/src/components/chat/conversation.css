@@ -18,7 +18,7 @@ html:is([data-size="compact"],[data-size="medium"]) .conversation-composer.tt-co
 .conversation-composer .tt-send { flex:none; position:relative; width:calc(var(--sp-4) * 2); height:calc(var(--sp-4) * 2); }
 .conversation-composer-options { display:flex; align-items:center; flex-wrap:wrap; gap:var(--sp-2); padding:var(--sp-1) var(--sp-3); }
 .conversation-composer-dock { flex:none; padding:var(--sp-2) var(--sp-4) var(--sp-3); background:var(--bg-base); }
-html:is([data-size="compact"],[data-size="medium"]) .conversation-composer-dock { padding:var(--sp-2) max(var(--sp-3),var(--safe-r)) max(var(--sp-2),var(--safe-b)) max(var(--sp-3),var(--safe-l)); }
+html:is([data-size="compact"],[data-size="medium"]) .conversation-composer-dock { padding:var(--sp-2) max(var(--sp-3),var(--safe-r)) max(var(--sp-2),var(--safe-b),var(--kb,0px)) max(var(--sp-3),var(--safe-l)); }
 .conversation-composer-plus-wrap { position:relative; display:inline-flex; flex:none; }
 .conversation-composer-plus-menu { position:absolute; left:0; bottom:calc(100% + var(--sp-2)); z-index:var(--z-popup); min-width:200px; padding:var(--sp-1); border:1px solid var(--border); border-radius:var(--r-sm); background:var(--bg-elevated); box-shadow:var(--elevated-shadow); display:flex; flex-direction:column; gap:2px; }
 .conversation-composer-plus-item { display:flex; align-items:center; gap:var(--sp-2); width:100%; min-height:36px; padding:0 var(--sp-2); border:0; border-radius:var(--r-xs); background:transparent; color:var(--text-bright); font:inherit; font-size:var(--fs-sm); text-align:left; cursor:pointer; white-space:nowrap; }

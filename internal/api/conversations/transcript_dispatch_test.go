@@ -32,7 +32,11 @@ func (a customTranscriptAgent) ReadTranscript(_ context.Context, req agent.Trans
 		*a.gotReq = req
 	}
 	return agent.TranscriptResp{
-		Messages:   []map[string]string{{"role": "assistant", "text": "hello from custom"}},
+		Messages: []agent.TranscriptMessage{{
+			ID:     "m1",
+			Role:   "assistant",
+			Blocks: []agent.TranscriptBlock{{Kind: "text", Text: "hello from custom"}},
+		}},
 		NextOffset: 42,
 		File:       "custom.jsonl",
 	}, nil
@@ -44,6 +48,10 @@ func TestSessionTranscriptUnifiedDispatch(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	var captured agent.TranscriptReq
+	t.Cleanup(func() {
+		agent.Unregister("custom-dispatch-test")
+		agent.Unregister("unsupported-dispatch-test")
+	})
 	agent.Register(customTranscriptAgent{
 		BaseAgent: agent.NewBase("custom-dispatch-test", "Custom Test", "custom-test", agent.Capabilities{
 			Interactive: true,
@@ -80,9 +88,9 @@ func TestSessionTranscriptUnifiedDispatch(t *testing.T) {
 		}
 		var body struct {
 			Data struct {
-				Messages   []map[string]string `json:"messages"`
-				NextOffset int64               `json:"nextOffset"`
-				File       string              `json:"file"`
+				Messages   []agent.TranscriptMessage `json:"messages"`
+				NextOffset int64                     `json:"nextOffset"`
+				File       string                    `json:"file"`
 			} `json:"data"`
 		}
 		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {

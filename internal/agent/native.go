@@ -8,7 +8,7 @@ func init() {
 			DriverMode:  DriverModeAPI,
 			Interactive: true,
 			Managed:     true,
-			Transcript:  true,
+			Transcript:  false,
 			Models:      true,
 			AllowImages: true,
 			CanInstall:  false,

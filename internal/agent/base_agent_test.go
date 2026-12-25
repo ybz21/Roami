@@ -37,9 +37,6 @@ func TestBaseAgentSafeDefaults(t *testing.T) {
 	if got := a.ConversationDir("c1"); got != "" {
 		t.Fatalf("default ConversationDir = %q, want empty", got)
 	}
-	if envKey, dir := a.HomeProfile(); envKey != "" || dir != "" {
-		t.Fatalf("default HomeProfile = (%q, %q), want empty", envKey, dir)
-	}
 	if _, err := a.ReadTranscript(context.Background(), TranscriptReq{Session: "s1"}); !errors.Is(err, ErrUnsupported) {
 		t.Fatalf("default ReadTranscript err = %v, want ErrUnsupported", err)
 	}
@@ -69,7 +66,7 @@ func TestBuiltinAgentsExposeCapabilities(t *testing.T) {
 		"opencode":    {DriverModeTerm, false, true, true, false, false, true, true},
 		"pi":          {DriverModeTerm, true, true, true, false, false, true, true},
 		"mcode":       {DriverModeTerm, false, true, true, false, false, true, true},
-		"native":      {DriverModeAPI, false, true, true, false, false, true, false},
+		"native":      {DriverModeAPI, false, false, true, false, false, true, false},
 	}
 	for kind, want := range cases {
 		t.Run(kind, func(t *testing.T) {

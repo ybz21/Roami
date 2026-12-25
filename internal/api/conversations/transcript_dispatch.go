@@ -50,7 +50,7 @@ func (a *Handler) SessionTranscript(c *gin.Context) {
 				return
 			}
 			if !errors.Is(err, agent.ErrUnsupported) {
-				c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "TRANSCRIPT_READ_FAILED", "message": err.Error()}})
+				c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "TRANSCRIPT_READ_FAILED"}})
 				return
 			}
 		}
@@ -81,18 +81,30 @@ func (a *Handler) detectSessionTranscriptKind(c *gin.Context) string {
 	if !ok {
 		return ""
 	}
+	if kind := strings.ToLower(strings.TrimSpace(st.AgentKind)); kind != "" {
+		return kind
+	}
 	if st.Status == sessionbackend.StatusAlive && st.PID > 0 {
 		if running, _ := FindRunningAgent(st.PID); running != "" {
 			return running
 		}
 	}
-	return strings.ToLower(strings.TrimSpace(st.AgentKind))
+	return ""
 }
 
 func transcriptReqFromContext(c *gin.Context, session string) agent.TranscriptReq {
 	offset, _ := strconv.ParseInt(c.Query("offset"), 10, 64)
 	before, _ := strconv.ParseInt(c.Query("before"), 10, 64)
 	tail, _ := strconv.Atoi(c.Query("tail"))
+	if offset < 0 {
+		offset = 0
+	}
+	if before < 0 {
+		before = 0
+	}
+	if tail < 0 {
+		tail = 0
+	}
 	return agent.TranscriptReq{
 		Session: session,
 		File:    c.Query("file"),

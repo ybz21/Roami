@@ -33,14 +33,41 @@ type TranscriptReq struct {
 	Binding string
 }
 
-// TranscriptResp holds a normalized transcript page returned by an agent.
+// TranscriptBlock mirrors the canonical frontend chat block shape.
+type TranscriptBlock struct {
+	Kind      string `json:"kind"`
+	Text      string `json:"text,omitempty"`
+	Name      string `json:"name,omitempty"`
+	Input     string `json:"input,omitempty"`
+	ID        string `json:"id,omitempty"`
+	ToolUseID string `json:"toolUseId,omitempty"`
+	IsError   bool   `json:"isError,omitempty"`
+}
+
+// TranscriptMessage mirrors the canonical frontend chat message shape.
+type TranscriptMessage struct {
+	ID     string            `json:"id,omitempty"`
+	Role   string            `json:"role"`
+	Blocks []TranscriptBlock `json:"blocks"`
+	TS     string            `json:"ts,omitempty"`
+	Final  bool              `json:"final,omitempty"`
+}
+
+// TranscriptResp holds a normalized transcript page returned by an agent,
+// aligned with the existing /sessions/:name/transcript response contract.
 type TranscriptResp struct {
-	Messages   any    `json:"messages"`
-	NextOffset int64  `json:"nextOffset"`
-	File       string `json:"file"`
-	Status     string `json:"status,omitempty"`
-	Truncated  bool   `json:"truncated,omitempty"`
-	Before     int64  `json:"before,omitempty"`
+	Messages     []TranscriptMessage `json:"messages"`
+	NextOffset   int64               `json:"nextOffset"`
+	File         string              `json:"file"`
+	Status       any                 `json:"status,omitempty"`
+	Quota        any                 `json:"quota,omitempty"`
+	Conversation string              `json:"conversation,omitempty"`
+	Truncated    bool                `json:"truncated,omitempty"`
+	Before       int64               `json:"before,omitempty"`
+	Replace      bool                `json:"replace,omitempty"`
+	Pending      bool                `json:"pending,omitempty"`
+	Retry        bool                `json:"retry,omitempty"`
+	Append       bool                `json:"append,omitempty"`
 }
 
 // TranscriptReader is implemented by agents that can serve transcript pages directly.
@@ -112,5 +139,3 @@ func (b BaseAgent) ConversationDir(string) string      { return "" }
 func (b BaseAgent) ReadTranscript(context.Context, TranscriptReq) (TranscriptResp, error) {
 	return TranscriptResp{}, ErrUnsupported
 }
-
-func (b BaseAgent) HomeProfile() (envKey, defaultDir string) { return "", "" }

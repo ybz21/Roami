@@ -342,7 +342,7 @@ describe('Built-in thin agent adapters', () => {
   it('Native, OpenCode, Pi, and MCode adapters expose expected metadata', () => {
     const native = agentUI.get('native')
     expect(native.displayName()).toBe('Roami')
-    expect(native.hasRenderedChat()).toBe(true)
+    expect(native.hasRenderedChat()).toBe(false)
     expect(native.composerCapabilities({ onCompact: vi.fn() }).plusItems.map((i) => i.id)).toEqual(['compact'])
 
     expect(agentUI.get('opencode').legacyTranscriptRoute()).toBe('opencode-transcript')

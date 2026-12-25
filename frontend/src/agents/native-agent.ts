@@ -16,7 +16,7 @@ export class NativeAgent extends BaseAgent {
   }
 
   override hasRenderedChat(): boolean {
-    return this.descriptor()?.capabilities?.transcript ?? true
+    return this.descriptor()?.capabilities?.transcript ?? false
   }
 
   override composerCapabilities(ctx: ChatContext): ComposerCapabilities {
