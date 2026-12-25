@@ -6,7 +6,7 @@ import re
 import shlex
 from copy import deepcopy
 from dataclasses import replace
-from pathlib import PurePath
+from pathlib import Path, PurePath
 
 from roami_agent.protocol.errors import DomainError
 from roami_agent.protocol.serialization import encoded
@@ -68,9 +68,61 @@ def command_strings(entry):
 
 
 class ToolDirectory:
-    def __init__(self, registry, settings, *, command_paths=COMMANDS):
+    def __init__(self, registry, settings, *, command_paths=COMMANDS, data_root=None):
         self.registry, self.settings = registry, settings
         self.command_paths = dict(command_paths)
+        self.data_root = data_root
+        self._plugin_cache = (None, [])
+
+    def plugin_command_entries(self):
+        if not self.data_root:
+            return []
+        snap_path = Path(self.data_root) / "plugins" / "agent-capabilities.json"
+        try:
+            st = snap_path.stat()
+        except OSError:
+            self._plugin_cache = (None, [])
+            return []
+        if self._plugin_cache[0] == st.st_mtime_ns:
+            return deepcopy(self._plugin_cache[1])
+        try:
+            raw = json.loads(snap_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+        entries = []
+        for plugin in raw.get("plugins") or []:
+            pid = str(plugin.get("pluginId") or "").strip()
+            for cmd in plugin.get("commands") or []:
+                name = str(cmd.get("name") or "").strip()
+                cli = [
+                    str(part) for part in (cmd.get("cli") or []) if isinstance(part, str) and part
+                ]
+                if not pid or not name or not cli:
+                    continue
+                schema = (
+                    cmd.get("inputSchema")
+                    if isinstance(cmd.get("inputSchema"), dict)
+                    else {"type": "object", "properties": {}}
+                )
+                terms = [str(t) for t in (cmd.get("searchTerms") or []) if isinstance(t, str) and t]
+                terms.extend([name, " ".join(cli), pid])
+                entries.append(
+                    {
+                        "id": f"cli:plugin:{pid}:{name}",
+                        "kind": "cli",
+                        "name": name,
+                        "description": str(cmd.get("description") or ""),
+                        "source": f"plugin:{pid}",
+                        "mutable": False,
+                        "enabled": True,
+                        "argv": cli,
+                        "inputSchema": schema,
+                        "effect": str(cmd.get("effect") or "write"),
+                        "searchTerms": terms,
+                    }
+                )
+        self._plugin_cache = (st.st_mtime_ns, entries)
+        return deepcopy(entries)
 
     def operations(self, role, *, allowed=None):
         project = self.registry.scoped_operation if allowed is not None else None
@@ -105,6 +157,8 @@ class ToolDirectory:
         entries = self.skill_entries()
         if "bash" not in self.registry.disabled_tools:
             entries.extend(self.command_entries(role, allowed=allowed))
+            if allowed is None:
+                entries.extend(self.plugin_command_entries())
             for tool in self.operations(role, allowed=allowed):
                 if (
                     tool.name in self.registry.disabled_tools
@@ -701,8 +755,8 @@ class ToolDirectory:
         return original, args
 
 
-def register_foundations(registry, settings, *, command_paths=COMMANDS):
-    directory = ToolDirectory(registry, settings, command_paths=command_paths)
+def register_foundations(registry, settings, *, command_paths=COMMANDS, data_root=None):
+    directory = ToolDirectory(registry, settings, command_paths=command_paths, data_root=data_root)
     registry.directory = directory
 
     async def list_tools(args, binding):

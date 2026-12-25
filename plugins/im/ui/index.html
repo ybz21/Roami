@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>IM 连接器工作区</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <div class="im-app">
+    <header class="im-topbar">
+      <nav class="im-tabs" role="tablist" aria-label="IM 连接器分区">
+        <button type="button" role="tab" class="im-tab active" data-tab="messages" aria-selected="true">消息</button>
+        <button type="button" role="tab" class="im-tab" data-tab="accounts" aria-selected="false">连接器与账号</button>
+        <button type="button" role="tab" class="im-tab" data-tab="rules" aria-selected="false">个人智能体规则脚本</button>
+      </nav>
+      <div class="im-top-meta">
+        <span class="im-pill ok" id="cliStatusBadge">CLI 已自动绑定</span>
+      </div>
+    </header>
+
+    <!-- Tab 1: Messages Workspace -->
+    <section class="im-panel active" id="panel-messages">
+      <div class="im-account-strip" id="accountStrip" hidden></div>
+      <div class="im-split" id="msgSplit">
+        <aside class="im-conv-pane">
+          <div class="im-conv-search">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+            <input id="convSearch" type="search" placeholder="搜索会话或消息" aria-label="搜索会话或消息" />
+          </div>
+          <div class="im-conv-list" id="convList"></div>
+        </aside>
+        <div class="im-thread-pane">
+          <div class="im-thread-head" id="threadHead">
+            <button type="button" class="im-icon-btn im-mobile-back" id="mobileBackBtn" aria-label="返回会话列表">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m15 18-6-6 6-6"/></svg>
+            </button>
+            <div class="im-thread-title">
+              <strong id="threadTitle">选择会话</strong>
+              <span id="threadMeta"></span>
+            </div>
+          </div>
+          <div class="im-msg-list" id="msgList"></div>
+          <div class="im-composer">
+            <textarea id="composerInput" placeholder="输入消息，Enter 发送，Shift+Enter 换行…" aria-label="消息内容"></textarea>
+            <div class="im-composer-foot">
+              <span id="composerSource">选择会话后可发送</span>
+              <button type="button" class="im-btn primary" id="sendBtn">发送</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 2: Multi-Account Connectors -->
+    <section class="im-panel" id="panel-accounts">
+      <div class="im-scroll">
+        <div class="im-section-head">
+          <div>
+            <h2>已连接账号</h2>
+            <p class="im-muted">支持多飞书、多钉钉、多邮箱与 Slack 账号；每个平台可设置默认账号与 Agent 发信安全策略。</p>
+          </div>
+          <button type="button" class="im-btn primary" id="addAccountToggle">添加账号</button>
+        </div>
+
+        <form class="im-form-card" id="addAccountForm" hidden>
+          <div class="im-form-grid">
+            <label>平台
+              <select id="accPlatform">
+                <option value="feishu">飞书 (Feishu)</option>
+                <option value="dingtalk">钉钉 (DingTalk)</option>
+                <option value="email">邮箱 (IMAP/SMTP)</option>
+                <option value="slack">Slack</option>
+                <option value="github">GitHub (只读)</option>
+              </select>
+            </label>
+            <label>账号名称
+              <input id="accName" type="text" placeholder="例如：飞书 · 公司A" required />
+            </label>
+            <label>Agent 发信策略
+              <select id="accPolicy">
+                <option value="confirm">每次发信前确认（推荐）</option>
+                <option value="whitelist">白名单直发，其余确认</option>
+                <option value="draft">仅保存草稿</option>
+              </select>
+            </label>
+            <label>白名单会话/联系人（逗号分隔，选填）
+              <input id="accWhitelist" type="text" placeholder="oc_xxx, 林晓" />
+            </label>
+            <label>CLI 隔离目录（选填，留空自动分配）
+              <input id="accCliHome" type="text" placeholder="~/.roami/plugins/roam.im/accounts/..." />
+            </label>
+            <label class="im-check-row">
+              <input id="accDefault" type="checkbox" />
+              <span>设为该平台默认账号</span>
+            </label>
+          </div>
+          <div class="im-form-actions">
+            <button type="button" class="im-btn" id="cancelAddAccount">取消</button>
+            <button type="submit" class="im-btn primary">保存账号</button>
+          </div>
+        </form>
+
+        <div class="im-list" id="accountsList"></div>
+      </div>
+    </section>
+
+    <!-- Tab 3: Personal Agent Inbound & Dynamic Rule Script -->
+    <section class="im-panel" id="panel-rules">
+      <div class="im-scroll">
+        <div class="im-section-head">
+          <div>
+            <h2>首页个人智能体数据通路与动态规则脚本</h2>
+            <p class="im-muted">在首页直接与个人智能体对话即可生成或调整 <code>rules.py</code>，也可在此查看源码、回放历史消息或一键回滚。</p>
+          </div>
+          <div class="im-btn-group">
+            <span class="im-pill ok" id="ruleVerPill">v1</span>
+            <button type="button" class="im-btn" id="rollbackRuleBtn">回滚上版</button>
+          </div>
+        </div>
+
+        <div class="im-pipeline-bar" id="pipelineBar">
+          <label class="im-check-row">
+            <input type="checkbox" id="pipeEnabled" />
+            <span>接入首页个人智能体</span>
+          </label>
+          <label>最高执行上限
+            <select id="pipeMaxAction">
+              <option value="notify">仅摘要提醒 (notify)</option>
+              <option value="draft_reply">允许起草回复 (draft_reply)</option>
+              <option value="auto_reply">允许白名单自动回复 (auto_reply)</option>
+              <option value="spawn_task">允许派生任务 (spawn_task)</option>
+            </select>
+          </label>
+          <label>静默时段
+            <input type="text" id="pipeQuiet" placeholder="22:00-08:30" />
+          </label>
+          <button type="button" class="im-btn" id="savePipeBtn">保存通路设置</button>
+        </div>
+
+        <div class="im-rule-editor">
+          <div class="im-rule-editor-head">
+            <strong>rules.py（沙箱只读展示 / 可编辑草稿）</strong>
+            <div class="im-btn-group">
+              <button type="button" class="im-btn" id="previewRuleBtn">近 24h 回放预览</button>
+              <button type="button" class="im-btn primary" id="publishRuleBtn">校验并发布生效</button>
+            </div>
+          </div>
+          <textarea id="ruleCodeInput" class="im-code-area" spellcheck="false" aria-label="规则脚本源码"></textarea>
+          <div class="im-preview-box" id="rulePreviewOut" hidden></div>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script src="./app.js"></script>
+</body>
+</html>

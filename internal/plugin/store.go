@@ -100,6 +100,9 @@ func (s *Store) SyncBuiltin(m Manifest) error {
 		VALUES (?,?,?,1,0,?,?) ON CONFLICT(id) DO UPDATE SET version=excluded.version,
 		kind=excluded.kind, manifest=excluded.manifest, enabled=1, removed=0`,
 		m.ID, m.Version, m.Runtime.Kind, string(raw), s.now())
+	if err == nil {
+		_ = s.SyncAgentCapabilities()
+	}
 	return err
 }
 
@@ -175,13 +178,20 @@ func (s *Store) remove(id, registryQuery string, protectBuiltin bool) error {
 			return err
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	_ = s.SyncAgentCapabilities()
+	return nil
 }
 
 // Restore clears a built-in tombstone(removed=0)并重新启用。manifest 已由
 // 调用前的 SyncBuiltins 刷新,这里只翻状态。
 func (s *Store) Restore(id string) error {
 	_, err := s.db.Exec(`UPDATE plugins SET removed=0, enabled=1 WHERE id=?`, id)
+	if err == nil {
+		_ = s.SyncAgentCapabilities()
+	}
 	return err
 }
 
@@ -241,6 +251,9 @@ func (s *Store) SetEnabled(id string, enabled bool) error {
 		return fmt.Errorf("%w: cannot disable %s", ErrBuiltinPluginProtected, p.Manifest.ID)
 	}
 	_, err = s.db.Exec(`UPDATE plugins SET enabled=? WHERE id=? AND (kind!='builtin' OR ?)`, enabled, p.Manifest.ID, enabled)
+	if err == nil {
+		_ = s.SyncAgentCapabilities()
+	}
 	return err
 }
 

@@ -1,0 +1,513 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>技术架构与原型 · IM 连接器方案</title>
+  <style>
+    :root {
+      --bg-base: #0d1117;
+      --bg-container: #161b22;
+      --bg-elevated: #1b222b;
+      --border: #30363d;
+      --border-subtle: #21262d;
+      --text-bright: #e6edf3;
+      --text-dim: #8b949e;
+      --text-dimmer: #6e7681;
+      --sel-bg: rgba(255, 255, 255, 0.065);
+      --list-hover: rgba(255, 255, 255, 0.025);
+      --accent: #58a6ff;
+      --accent-solid: #1f6feb;
+      --accent-soft: rgba(88, 166, 255, 0.14);
+      --accent-border: rgba(88, 166, 255, 0.35);
+      --ok: #3fb950;
+      --ok-soft: rgba(63, 185, 80, 0.14);
+      --ok-border: rgba(63, 185, 80, 0.35);
+      --warn: #d29922;
+      --warn-soft: rgba(210, 153, 34, 0.14);
+      --warn-border: rgba(210, 153, 34, 0.35);
+      --danger: #f85149;
+      --fs-micro: 11px; --fs-meta: 12px; --fs-sm: 13px; --fs-body: 14px; --fs-lg: 16px; --fs-title: 22px;
+      --r-xs: 6px; --r-sm: 10px; --r-card: 14px; --r-pill: 999px;
+      --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px;
+    }
+    html[data-theme="light"] {
+      --bg-base: #f6f8fa; --bg-container: #ffffff; --bg-elevated: #ffffff;
+      --border: #d0d7de; --border-subtle: #e6e9ec;
+      --text-bright: #1f2328; --text-dim: #57606a; --text-dimmer: #8c959f;
+      --sel-bg: rgba(27, 31, 36, 0.055); --list-hover: rgba(27, 31, 36, 0.04);
+      --accent: #0969da; --accent-solid: #0969da; --accent-soft: rgba(9, 105, 218, 0.10); --accent-border: rgba(9, 105, 218, 0.30);
+      --ok: #1a7f37; --ok-soft: rgba(26, 127, 55, 0.10); --ok-border: rgba(26, 127, 55, 0.30);
+      --warn: #9a6700; --warn-soft: rgba(154, 103, 0, 0.10); --warn-border: rgba(154, 103, 0, 0.30);
+      --danger: #cf222e;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; background: var(--bg-base); color: var(--text-bright);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-size: var(--fs-body); line-height: 1.6;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    .topbar {
+      position: sticky; top: 0; z-index: 20;
+      display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3);
+      padding: var(--sp-3) var(--sp-5); background: var(--bg-base);
+      border-bottom: 1px solid var(--border-subtle);
+    }
+    .brand { display: flex; align-items: center; gap: var(--sp-2); font-weight: 600; }
+    .nav { display: flex; align-items: center; gap: var(--sp-1); flex-wrap: wrap; }
+    .nav a { padding: 6px 12px; border-radius: var(--r-xs); font-size: var(--fs-sm); color: var(--text-dim); }
+    .nav a.active { background: var(--sel-bg); color: var(--text-bright); font-weight: 600; }
+    .nav a:hover { background: var(--list-hover); color: var(--text-bright); }
+    .btn { padding: 6px 12px; border-radius: var(--r-xs); border: 1px solid var(--border); background: var(--bg-container); color: var(--text-bright); font-size: var(--fs-sm); cursor: pointer; }
+    .wrap { max-width: 1120px; margin: 0 auto; padding: var(--sp-5); }
+    .eyebrow { font-size: var(--fs-micro); letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); font-weight: 600; margin-bottom: var(--sp-1); }
+    h1 { margin: 0 0 var(--sp-2); font-size: var(--fs-title); }
+    h2 { margin: var(--sp-5) 0 var(--sp-3); font-size: var(--fs-lg); border-bottom: 1px solid var(--border-subtle); padding-bottom: var(--sp-2); }
+    h3 { margin: var(--sp-4) 0 var(--sp-2); font-size: var(--fs-body); font-weight: 600; }
+    p.lead { margin: 0 0 var(--sp-4); color: var(--text-dim); max-width: 80ch; }
+    p, li { color: var(--text-dim); font-size: var(--fs-sm); }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 12.5px; background: var(--sel-bg); padding: 1px 5px; border-radius: 4px; color: var(--text-bright); }
+    pre {
+      margin: var(--sp-2) 0 var(--sp-3); padding: 14px 16px; border-radius: var(--r-sm);
+      background: var(--bg-container); border: 1px solid var(--border-subtle);
+      overflow-x: auto; font-size: 12.5px; line-height: 1.55; color: var(--text-bright);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+    .diagram-box {
+      background: var(--bg-container); border: 1px solid var(--border-subtle);
+      border-radius: var(--r-card); padding: var(--sp-4); overflow-x: auto; margin: var(--sp-3) 0;
+    }
+    table { width: 100%; border-collapse: collapse; margin: var(--sp-3) 0; font-size: var(--fs-sm); }
+    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border-subtle); vertical-align: top; }
+    th { color: var(--text-dim); font-size: var(--fs-meta); background: var(--bg-container); }
+    .pill { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: var(--r-pill); font-size: var(--fs-micro); font-weight: 500; border: 1px solid var(--border-subtle); color: var(--text-dim); }
+    .pill.ok { color: var(--ok); background: var(--ok-soft); border-color: var(--ok-border); }
+    .pill.accent { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-border); }
+    .pill.warn { color: var(--warn); background: var(--warn-soft); border-color: var(--warn-border); }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-3); }
+    .card { background: var(--bg-container); border: 1px solid var(--border-subtle); border-radius: var(--r-card); padding: var(--sp-4); }
+    @media (max-width: 860px) { .grid-2 { grid-template-columns: 1fr; } .wrap { padding: var(--sp-4); } }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg>
+      <span>Roami · 技术架构与原型</span>
+    </div>
+    <nav class="nav">
+      <a href="./index.html">总览</a>
+      <a href="./product.html">产品与交互</a>
+      <a href="./prototype.html">交互原型</a>
+      <a href="./tech.html" class="active">技术架构</a>
+    </nav>
+    <button class="btn" type="button" id="themeBtn">切换浅色</button>
+  </header>
+
+  <main class="wrap">
+    <div class="eyebrow">Technical Architecture &amp; Protocol Prototype</div>
+    <h1>SuperWork 嵌入架构与 Plugin → Roami CLI / Agent 自动绑定方案</h1>
+    <p class="lead">
+      本文给出完整的工程落地方案：如何在不污染 Roami 核心的前提下，将本地 <code>super-work</code> 的 Go 连接器与消息核心嵌入 <code>plugins/im</code> 插件，并建立通用的 <strong>Plugin → Roami CLI &amp; Agent ToolDirectory 自动绑定机制</strong>，让任意 Agent（内置 Roami Agent、Claude Code、Codex）都能零配置发现并安全调用发信能力。
+    </p>
+
+    <h2>一、总体分层架构</h2>
+    <div class="diagram-box">
+      <svg viewBox="0 0 980 390" width="100%" style="min-width:720px;display:block;" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--accent)" />
+          </marker>
+        </defs>
+        <!-- Layer 1: Surfaces -->
+        <rect x="16" y="16" width="290" height="72" rx="10" fill="var(--bg-base)" stroke="var(--border)" />
+        <text x="32" y="42" fill="var(--text-bright)" font-size="13" font-weight="600">Roami Web UI (PluginWebview)</text>
+        <text x="32" y="64" fill="var(--text-dim)" font-size="11.5">Sandboxed iframe · Bridge SDK · 消息/连接器页</text>
+
+        <rect x="344" y="16" width="290" height="72" rx="10" fill="var(--bg-base)" stroke="var(--accent-border)" />
+        <text x="360" y="42" fill="var(--accent)" font-size="13" font-weight="600">Roami CLI (roami im &lt;subcmd&gt;)</text>
+        <text x="360" y="64" fill="var(--text-dim)" font-size="11.5">internal/cli/command/dispatch.go 动态快捷路由</text>
+
+        <rect x="672" y="16" width="292" height="72" rx="10" fill="var(--bg-base)" stroke="var(--ok-border)" />
+        <text x="688" y="42" fill="var(--ok)" font-size="13" font-weight="600">Agent Runtime / 外部 CLI Agent</text>
+        <text x="688" y="64" fill="var(--text-dim)" font-size="11.5">/v1/tool-directory · roami agent capability · Skill</text>
+
+        <!-- Arrows down to Host -->
+        <line x1="160" y1="88" x2="160" y2="128" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arrow)" />
+        <line x1="490" y1="88" x2="490" y2="128" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arrow)" />
+        <line x1="818" y1="88" x2="818" y2="128" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arrow)" />
+
+        <!-- Layer 2: Roami Host Platform -->
+        <rect x="16" y="132" width="948" height="82" rx="10" fill="var(--bg-base)" stroke="var(--accent)" stroke-dasharray="4 3" />
+        <text x="32" y="158" fill="var(--text-bright)" font-size="13" font-weight="600">Roami 宿主平台底座（internal/plugin · plugind）</text>
+        <text x="32" y="180" fill="var(--text-dim)" font-size="11.5">1. Manifest 校验 &amp; 权限白名单   2. Capability Snapshot 自动同步到 agent-runtime   3. 宿主审计日志 (audit.go)   4. /api/plugins/:id/ui/* 托管</text>
+        <text x="32" y="199" fill="var(--accent)" font-size="11.5">通用底座：一次建设，IM / Jira / 日历 / CRM 等所有未来插件均可自动绑定 CLI 与 Agent 能力</text>
+
+        <!-- Arrow down to Plugin -->
+        <line x1="490" y1="214" x2="490" y2="250" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arrow)" />
+
+        <!-- Layer 3: IM Connector Plugin -->
+        <rect x="16" y="254" width="948" height="120" rx="10" fill="var(--bg-base)" stroke="var(--border)" />
+        <text x="32" y="278" fill="var(--text-bright)" font-size="13" font-weight="600">IM 连接器插件（plugins/im · ID: roam.im，兼容 roam.im-bridge）</text>
+
+        <rect x="32" y="292" width="215" height="66" rx="8" fill="var(--bg-container)" stroke="var(--border-subtle)" />
+        <text x="44" y="314" fill="var(--text-bright)" font-size="12" font-weight="600">嵌入式 Core（复用 SuperWork）</text>
+        <text x="44" y="334" fill="var(--text-dim)" font-size="11">SQLite: messages / conversations</text>
+        <text x="44" y="349" fill="var(--text-dim)" font-size="11">cursors / sends(幂等) / read_state</text>
+
+        <rect x="262" y="292" width="225" height="66" rx="8" fill="var(--bg-container)" stroke="var(--border-subtle)" />
+        <text x="274" y="314" fill="var(--text-bright)" font-size="12" font-weight="600">本人连接器（Connectors）</text>
+        <text x="274" y="334" fill="var(--text-dim)" font-size="11">飞书 (lark-cli) · 钉钉 (dws)</text>
+        <text x="274" y="349" fill="var(--text-dim)" font-size="11">邮箱 (IMAP/SMTP) · Slack · GitHub</text>
+
+        <rect x="502" y="292" width="215" height="66" rx="8" fill="var(--bg-container)" stroke="var(--border-subtle)" />
+        <text x="514" y="314" fill="var(--text-bright)" font-size="12" font-weight="600">机器人管家（原 im-bridge）</text>
+        <text x="514" y="334" fill="var(--text-dim)" font-size="11">飞书/钉钉长连接 @机器人 派活</text>
+        <text x="514" y="349" fill="var(--text-dim)" font-size="11">NotificationSink 系统告警卡片</text>
+
+        <rect x="732" y="292" width="216" height="66" rx="8" fill="var(--bg-container)" stroke="var(--border-subtle)" />
+        <text x="744" y="314" fill="var(--text-bright)" font-size="12" font-weight="600">内嵌前端（ui/dist）</text>
+        <text x="744" y="334" fill="var(--text-dim)" font-size="11">go:embed 随插件打包</text>
+        <text x="744" y="349" fill="var(--text-dim)" font-size="11">消息工作区 + 扫码授权向导</text>
+      </svg>
+    </div>
+
+    <h2>二、核心问题：插件如何自动绑定到 Roami CLI 与 Agent？</h2>
+    <p>
+      现状核查：Roami 的 <code>internal/cli/command/dispatch.go:206</code> <strong>已经具备</strong> <code>plugincmd.DiscoverShortcuts()</code>，能把 <code>roami &lt;plugin-name&gt; &lt;cmd&gt;</code> 路由到 <code>roami plugin run &lt;id&gt;:&lt;cmd&gt;</code>；但目前有两个关键断层：① <code>manifest.CommandContrib</code> 没有参数 Schema、风险等级和帮助文案；② <code>agent-runtime</code> 的 <code>ToolDirectory</code>（<code>agent-runtime/src/roami_agent/tools/foundations.py</code>）不会读取已启用插件的命令。以下四步打通全链路：
+    </p>
+
+    <h3>Step 1：扩展插件 Manifest 的命令声明（<code>pkg/plugin/manifest/manifest.go</code>）</h3>
+    <p>为 <code>CommandContrib</code> 增加结构化元数据，一份声明同时驱动 CLI 帮助、参数校验和 Agent 能力目录：</p>
+<pre>type CommandContrib struct {
+    ID            string         `json:"id"`                      // e.g. "im.send"
+    Title         LocaleText     `json:"title"`
+    Description   LocaleText     `json:"description,omitempty"`   // Agent 语义检索与 --help 说明
+    ExposeToAgent bool           `json:"exposeToAgent,omitempty"` // true 时自动同步到 /v1/tool-directory
+    Effect        string         `json:"effect,omitempty"`        // "read" | "write" | "external_send"
+    ConfirmPolicy string         `json:"confirmPolicy,omitempty"` // "never" | "policy" | "always"
+    SearchTerms   []string       `json:"searchTerms,omitempty"`   // ["飞书", "钉钉", "发消息", "同事"]
+    InputSchema   map[string]any `json:"inputSchema,omitempty"`   // JSON Schema，驱动 CLI flags 与 Tool Schema
+}</pre>
+
+    <h3>Step 2：Go CLI 动态快捷命令增强（<code>internal/cli/plugin/shortcut.go</code>）</h3>
+    <ul>
+      <li><strong>自动路由</strong>：为兼容现有配置，内置插件保留 ID <code>roam.im-bridge</code>（<code>Name: "im-bridge"</code>），启用后可直接执行 <code>roami im-bridge contact-search --name 林晓</code> 或 <code>roami im-bridge send-as-user ...</code>，Agent 能力目录中的工具名为 <code>im_bridge_*</code>（如 <code>im_bridge_send_as_user</code>）。</li>
+      <li><strong>自动生成 <code>--help</code> 与参数解析</strong>：根据 <code>InputSchema.properties</code> 自动把 <code>--kebab-case</code> 参数映射为 JSON payload，同时兼容 <code>--input '{...}'</code> 传复杂结构。</li>
+      <li><strong>停用即失效</strong>：插件在 UI 或 CLI 被 disable 后，<code>DiscoverShortcuts()</code> 自动返回「插件已停用」并从可用能力中移除。</li>
+    </ul>
+
+    <h3>Step 3：<code>plugind</code> → <code>agent-runtime</code> 能力目录自动同步</h3>
+    <p>
+      在插件生命周期事件（<code>install</code> / <code>enable</code> / <code>disable</code> / <code>upgrade</code> / <code>uninstall</code>）触发时，<code>plugind</code> 生成一份原子落盘的只读能力快照：
+      <code>$ROAMI_DATA/plugins/agent-capabilities.json</code>，并向 <code>agent-runtime</code> 发出刷新信号（或由 <code>ToolDirectory</code> 按文件 <code>mtime</code> 轻量热加载）。
+    </p>
+<pre>// $ROAMI_DATA/plugins/agent-capabilities.json（由 internal/plugin/capability_snapshot.go 维护）
+{
+  "version": "sha256:8e4c...",
+  "plugins": [
+    {
+      "pluginId": "roam.im-bridge",
+      "name": "im-bridge",
+      "cliPrefix": ["roami", "im-bridge"],
+      "commands": [
+        {
+          "id": "im-bridge.contact-search",
+          "name": "im_bridge_contact_search",
+          "cli": ["roami", "im-bridge", "contact-search"],
+          "effect": "read",
+          "description": "按姓名、平台或账号搜索飞书/钉钉同事与群聊，支持跨多账号消歧",
+          "searchTerms": ["飞书", "钉钉", "找人", "同事", "联系人"],
+          "inputSchema": {
+            "type": "object",
+            "required": ["name"],
+            "properties": {
+              "name": { "type": "string", "description": "同事姓名或群名称关键词" },
+              "platform": { "type": "string", "enum": ["all", "feishu", "dingtalk", "email", "slack"] }
+            }
+          }
+        },
+        {
+          "id": "im-bridge.send-as-user",
+          "name": "im_bridge_send_as_user",
+          "cli": ["roami", "im-bridge", "send-as-user"],
+          "effect": "external_send",
+          "confirmPolicy": "policy",
+          "description": "以本人身份向指定飞书/钉钉会话发送文本消息（强制策略门禁，confirm-send 不暴露给 Agent）",
+          "searchTerms": ["发消息", "飞书发消息", "钉钉发消息", "通知同事"],
+          "inputSchema": {
+            "type": "object",
+            "required": ["chat_id", "text"],
+            "properties": {
+              "account_id": { "type": "string" },
+              "chat_id": { "type": "string" },
+              "text": { "type": "string" },
+              "idempotency_key": { "type": "string" }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}</pre>
+    <p>
+      在 <code>agent-runtime/src/roami_agent/tools/foundations.py</code> 的 <code>ToolDirectory.list()</code> 中增加 <code>self.plugin_command_entries()</code> 合并源：
+      内置 Roami Agent 调用 <code>roami agent capability list --query "给同事发飞书消息"</code> 时，会直接命中 <code>im_contact_search</code> 与 <code>im_send</code>，拿到精确的 <code>argv</code> 和 <code>inputSchema</code>。
+    </p>
+
+    <h3>Step 4：兼容外部 Agent（Claude Code / Codex / Antigravity）</h3>
+    <p>
+      外部 CLI Agent 不经过 Python <code>agent-runtime</code> 内部工具循环，而是通过 Bash + Skill 协同。插件启用时自动同步一份轻量 <code>SKILL.md</code> 到 Roami 托管的 Skill 目录，规范外部 Agent 的三步工作流：<strong>① 先查人消歧 → ② 核对发信策略 → ③ 携带幂等键调用 <code>roami im send --json</code> 并校验回执中的 <code>message_id</code></strong>。
+    </p>
+
+    <h2>三、SuperWork 复用与裁剪边界</h2>
+    <div class="grid-2">
+      <div class="card">
+        <h3 style="margin-top:0;">直接复用（搬入 <code>plugins/im/</code>）</h3>
+        <ul>
+          <li><code>super-work/pkg/core</code>：单用户 SQLite 核心（<code>messages</code>、<code>conversations</code>、<code>cursors</code>、<code>sends</code> 幂等表、<code>message_read_states</code>、<code>message_seen</code>、<code>hooks</code> / <code>hook_versions</code> 版本化规则表与 <code>hook_runner.py</code> 隔离沙箱）。</li>
+          <li><code>super-work/internal/connectors</code>：飞书（<code>lark-cli</code>）、钉钉（<code>dws</code>）、邮箱（IMAP/SMTP）、Slack、GitHub 传输实现，以及 OAuth 扫码与权限诊断任务机（<code>setup_jobs.go</code>）。</li>
+          <li><code>super-work/web/src/features/messages</code> 与 <code>connectors</code>：作为插件 <code>ui/</code> 前端起点，替换样式变量对接 Roami Bridge SDK。</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3 style="margin-top:0;">剥离不引入（保持插件轻量）</h3>
+        <ul>
+          <li><code>super-work/internal/server/auth.go</code>：多用户 Blade OAuth 与用户隔离层（Roami 节点已是单主人模式，权限归宿主）。</li>
+          <li><code>Kafka 推送与多用户隔离执行器</code>：多用户远程执行器与 Kafka 队列暂不带入首期；规则沙箱直接复用单机受限 <code>hook_runner.py</code>，投递目标内置 <code>roami.personal_agent</code> 本机通道。</li>
+          <li><code>deploy/langbot</code> &amp; <code>legacy/python</code>：历史归档代码。</li>
+        </ul>
+      </div>
+    </div>
+
+    <h2>四、CLI 命令与 JSON 契约原型</h2>
+    <table>
+      <thead>
+        <tr>
+          <th style="width:32%">命令</th>
+          <th style="width:12%">风险级别</th>
+          <th style="width:56%">用途与返回契约（<code>--json</code>）</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>roami im accounts</code></td>
+          <td><span class="pill">read</span></td>
+          <td>列出已连接的飞书/钉钉/邮箱/Slack 账号、连接态、<code>can_send</code> 权限与发信策略。</td>
+        </tr>
+        <tr>
+          <td><code>roami im contact search --name &lt;q&gt; [--platform feishu|dingtalk]</code></td>
+          <td><span class="pill">read</span></td>
+          <td>先查本地已同步会话与联系人缓存，未命中时按需调用 <code>lark-cli</code> / <code>dws contact</code>；返回候选人数组（<code>account_id</code>, <code>chat_id</code>, <code>name</code>, <code>dept</code>, <code>last_active_at</code>）。</td>
+        </tr>
+        <tr>
+          <td><code>roami im chat list [--account &lt;id&gt;] [--unread]</code></td>
+          <td><span class="pill">read</span></td>
+          <td>查询最近会话列表及未读统计，供 Agent 了解上下文或确认目标群。</td>
+        </tr>
+        <tr>
+          <td><code>roami im message list --account &lt;id&gt; --chat &lt;cid&gt; --limit 20</code></td>
+          <td><span class="pill">read</span></td>
+          <td>读取指定会话历史消息，支持「先看林晓刚才说了什么再回复」。</td>
+        </tr>
+        <tr>
+          <td><code>roami im send --account &lt;id&gt; --chat &lt;cid&gt; --text &lt;msg&gt; --idempotency-key &lt;k&gt;</code></td>
+          <td><span class="pill warn">external_send</span></td>
+          <td>校验发送策略：若需确认则返回 <code>{"status":"pending_confirmation","confirm_id":"..."}</code>（前端弹出确认卡）；若已确认或命中白名单，则执行平台发信并返回 <code>{"status":"delivered","message_id":"om_...","delivered_at":"..."}</code>。</td>
+        </tr>
+        <tr>
+          <td><code>roami im sync [--account &lt;id&gt;]</code></td>
+          <td><span class="pill">write</span></td>
+          <td>触发一次增量消息拉取并推进游标。</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2>五、安全护栏、凭据隔离与幂等状态机</h2>
+    <ul>
+      <li><strong>凭据与 CLI HOME 隔离</strong>：每个已连接账号拥有独立 <code>CLIHome</code>（<code>$ROAMI_DATA/plugins/roam.im/accounts/&lt;account_id&gt;/home</code>），沿用 SuperWork <code>connector.go</code> 的环境变量白名单清洗机制，杜绝跨账号串号或泄露到 Agent Bash 环境。</li>
+      <li><strong>宿主策略强校验（防提示词注入）</strong>：<code>send_policy</code>（<code>confirm</code> / <code>whitelist</code> / <code>draft</code>）保存在插件受保护配置中，由 Go 插件进程在执行 <code>im.send</code> 时强制检查；即使 Agent 被外部文本诱导，也无法跳过确认直接发给非白名单联系人。</li>
+      <li><strong>幂等与真实回执</strong>：复用 SuperWork <code>sends(account_id, idempotency_key)</code> 表。网络超时或进程中断后，使用相同 <code>idempotency_key</code> 查询/恢复，绝不重复发送；只有拿到平台返回的真实 <code>message_id</code>（钉钉需轮询 <code>+messages-query-send-status</code> 确认）才回报 <code>delivered</code>。</li>
+      <li><strong>全量宿主审计</strong>：每次 <code>im.send</code> 调用（包含调用方会话 ID、收件人、账号、幂等键、确认结果、平台 <code>message_id</code>）统一写入 <code>internal/plugin/audit.go</code>。</li>
+    </ul>
+
+    <h2>六、SuperWork 消息 ↔ 首页「个人智能体」入站通路与动态规则引擎 <span class="pill warn">Phase 4 规划中（规则脚本版本管理已落地）</span></h2>
+    <p>
+      要打通 SuperWork 消息与首页「个人智能体」（<code>agent-runtime</code> 中的 <code>POST /v1/main-conversation</code> 主会话），且实现「对话生成规则 + 可展示可动态调整的规则配置脚本」，核心思路是<strong>直接复用 SuperWork 已有的 <code>hooks / hook_versions / hook_runner.py</code> 沙箱与版本化引擎</strong>，并为其增加一个原生本机投递目标 <code>roami.personal_agent</code>。
+    </p>
+
+    <h3>6.1 入站数据链路架构</h3>
+    <div class="diagram-box">
+      <svg viewBox="0 0 980 150" width="100%" style="min-width:720px;display:block;" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <marker id="arrow2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--ok)" />
+          </marker>
+        </defs>
+        <rect x="12" y="28" width="165" height="92" rx="8" fill="var(--bg-base)" stroke="var(--border)" />
+        <text x="24" y="54" fill="var(--text-bright)" font-size="12" font-weight="600">1. SuperWork events</text>
+        <text x="24" y="74" fill="var(--text-dim)" font-size="11">飞书/钉钉增量同步</text>
+        <text x="24" y="92" fill="var(--text-dim)" font-size="11">落库 + event_uid 去重</text>
+        <line x1="177" y1="74" x2="205" y2="74" stroke="var(--ok)" stroke-width="1.5" marker-end="url(#arrow2)" />
+
+        <rect x="208" y="28" width="195" height="92" rx="8" fill="var(--bg-base)" stroke="var(--accent)" />
+        <text x="220" y="54" fill="var(--accent)" font-size="12" font-weight="600">2. 规则沙箱 (rules.py)</text>
+        <text x="220" y="74" fill="var(--text-dim)" font-size="11">hook_runner.py 子进程</text>
+        <text x="220" y="92" fill="var(--text-dim)" font-size="11">实时 / require_unread / digest</text>
+        <line x1="403" y1="74" x2="431" y2="74" stroke="var(--ok)" stroke-width="1.5" marker-end="url(#arrow2)" />
+
+        <rect x="434" y="28" width="185" height="92" rx="8" fill="var(--bg-base)" stroke="var(--warn-border)" />
+        <text x="446" y="54" fill="var(--warn)" font-size="12" font-weight="600">3. 宿主防风暴门禁</text>
+        <text x="446" y="74" fill="var(--text-dim)" font-size="11">15s 同会话合批 / 限流</text>
+        <text x="446" y="92" fill="var(--text-dim)" font-size="11">静默时段 / 动作上限裁剪</text>
+        <line x1="619" y1="74" x2="647" y2="74" stroke="var(--ok)" stroke-width="1.5" marker-end="url(#arrow2)" />
+
+        <rect x="650" y="28" width="155" height="92" rx="8" fill="var(--bg-base)" stroke="var(--border)" />
+        <text x="662" y="54" fill="var(--text-bright)" font-size="12" font-weight="600">4. 本机签名直连</text>
+        <text x="662" y="74" fill="var(--text-dim)" font-size="11">Unix Socket 内网通道</text>
+        <text x="662" y="92" fill="var(--text-dim)" font-size="11">roami.personal_agent</text>
+        <line x1="805" y1="74" x2="833" y2="74" stroke="var(--ok)" stroke-width="1.5" marker-end="url(#arrow2)" />
+
+        <rect x="836" y="28" width="132" height="92" rx="8" fill="var(--bg-base)" stroke="var(--ok-border)" />
+        <text x="848" y="54" fill="var(--ok)" font-size="12" font-weight="600">5. 首页个人智能体</text>
+        <text x="848" y="74" fill="var(--text-dim)" font-size="11">main-conversation</text>
+        <text x="848" y="92" fill="var(--text-dim)" font-size="11">摘要 / 起草 / 派任务</text>
+      </svg>
+    </div>
+
+    <h3>6.2 中间态规则配置脚本协议（<code>rules.py</code>）</h3>
+    <p>
+      规则脚本采用单一可读的 Python 文件（<code>rules.py</code>），运行在 SuperWork 现有的资源受限子进程沙箱（<code>RLIMIT_CPU=2s</code>、<code>RLIMIT_AS=256MB</code>、禁用网络与文件写入）。脚本<strong>不直接执行发信或调用系统命令</strong>，只通过 <code>ctx.trigger(...)</code> 或 <code>ctx.digest(...)</code> 声明触发计划；同时前端可直接解析其元信息渲染「可视化规则卡片」，也可一键切到源码视图透明审查：
+    </p>
+<pre># 运行于 SuperWork hook_runner.py 隔离沙箱，可由个人智能体通过 CLI 动态更新与回滚
+def on_message(event, ctx):
+    if event.type != "message.received" or event.direction != "inbound":
+        return
+
+    # 1) 未读延迟触发：复用 SuperWork 平台已读证据，避免重复打扰
+    if event.platform == "feishu" and event.sender_name == "林晓":
+        ctx.trigger(
+            rule_id="r_linxiao",
+            action="draft_reply",  # notify | draft_reply | auto_reply | spawn_task
+            delay_seconds=300,
+            condition=ctx.require_unread(source="platform_self", max_wait_seconds=300),
+            hint="结合项目进展总结重点并起草回复，推送确认卡"
+        )
+
+    # 2) 定时批次汇总：高频群聊不逐条唤醒，到点一次上下文打包简报
+    if event.chat_name == "Roami 核心研发群":
+        ctx.digest(rule_id="r_dev_digest", bucket="daily_1800", schedule="18:00")</pre>
+
+    <h3>6.3 个人智能体动态调整规则的 CLI 契约</h3>
+    <p>
+      通过第一阶段的 Plugin → Agent 自动绑定机制，IM 插件额外向 <code>/v1/tool-directory</code> 注册 5 个规则管理命令，使首页个人智能体可以通过对话完成「读取 → 增量修改 → 历史回放 → 发布 → 回滚」全流程：
+    </p>
+    <table>
+      <thead>
+        <tr>
+          <th style="width:36%">命令</th>
+          <th style="width:12%">级别</th>
+          <th style="width:52%">说明</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>roami im rule get --json</code></td>
+          <td><span class="pill">read</span></td>
+          <td>返回当前生效版本号、<code>rules.py</code> 源码、历史版本栈与宿主权限天花板（智能体修改前必调，确保增量合并）。</td>
+        </tr>
+        <tr>
+          <td><code>roami im rule draft --code-file &lt;path&gt; --summary "..." --json</code></td>
+          <td><span class="pill">write</span></td>
+          <td>执行 AST 语法检查与禁用模块校验（禁 <code>os/subprocess/socket/urllib</code>），保存为草稿但不影响线上。</td>
+        </tr>
+        <tr>
+          <td><code>roami im rule preview --hours 24 --json</code></td>
+          <td><span class="pill">read</span></td>
+          <td>使用最近 24 小时本地真实历史消息对草稿执行 Dry-run 回放，返回命中条数、触发动作与样本列表供用户核对。</td>
+        </tr>
+        <tr>
+          <td><code>roami im rule publish --draft-id &lt;id&gt; --json</code></td>
+          <td><span class="pill warn">write</span></td>
+          <td>写入 <code>hook_versions</code> 新版本并原子热切换，需用户在对话变更预览卡确认后执行。</td>
+        </tr>
+        <tr>
+          <td><code>roami im rule rollback --to &lt;ver&gt; --json</code></td>
+          <td><span class="pill">write</span></td>
+          <td>秒级回滚到指定历史版本并记录审计日志。</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3>6.4 个人智能体入站接收契约（<code>agent-runtime</code>）</h3>
+    <p>
+      在 <code>agent-runtime/src/roami_agent/server/conversation_routes.py</code> 新增仅限本机宿主调用的入站路由 <code>POST /v1/main-conversation/inbound-events</code>，接收经门禁裁剪后的事件信封：
+    </p>
+<pre>POST /v1/main-conversation/inbound-events
+{
+  "event_uid": "im:acc-feishu:om_81a2c3:r_linxiao",
+  "source_plugin": "roam.im",
+  "rule_id": "r_linxiao",
+  "rule_version": "v4",
+  "trigger_mode": "unread_delayed",
+  "requested_action": "draft_reply",
+  "effective_action": "draft_reply",   // 经宿主 max_action 天花板裁剪后的真实可执行上限
+  "messages": [                        // 经 15s Debounce 合批后的消息数组
+    {
+      "platform": "feishu",
+      "account_id": "acc-feishu",
+      "chat_id": "oc_linxiao",
+      "sender_name": "林晓",
+      "text": "刚才评审提前到下午 2 点了，你的 IM 连接器原型链接能先发我吗？",
+      "created_at_ms": 1766634000000
+    }
+  ],
+  "hint": "结合项目进展总结重点并起草回复，推送确认卡"
+}</pre>
+
+    <h2>七、分阶段实施路线图</h2>
+    <table>
+      <thead>
+        <tr>
+          <th style="width:16%">阶段</th>
+          <th style="width:44%">交付内容</th>
+          <th style="width:40%">验收标准</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Phase 1</strong><br/><span class="pill accent">平台底座</span></td>
+          <td>扩展 <code>manifest.CommandContrib</code> Schema；增强 <code>roami &lt;plugin&gt;</code> 参数解析与 <code>--help</code>；实现 <code>plugind → agent-runtime</code> <code>agent-capabilities.json</code> 自动同步。</td>
+          <td>任意声明 <code>exposeToAgent: true</code> 的插件启用后，1 秒内可在 <code>roami agent capability list</code> 中查到并调用，停用即消失。</td>
+        </tr>
+        <tr>
+          <td><strong>Phase 2</strong><br/><span class="pill ok">核心接入</span></td>
+          <td>将 SuperWork <code>pkg/core</code> 与飞书/钉钉连接器迁入 <code>plugins/im/</code>；实现 <code>accounts</code> / <code>contact search</code> / <code>chat list</code> / <code>send</code> 命令与三档发信策略；保留原机器人管家模式。</td>
+          <td>通过 <code>roami im send</code> 可向真实飞书/钉钉同事发送消息并拿到真实 <code>message_id</code>；同幂等键重试不双发。</td>
+        </tr>
+        <tr>
+          <td><strong>Phase 3</strong><br/><span class="pill">可视化工作区</span></td>
+          <td>基于 <code>PluginWebview</code> 交付 <code>plugins/im/ui/</code>（消息工作区 + 连接器目录 + 飞书/钉钉扫码向导），适配 Roami 深浅色 Token 与手机端二级页。</td>
+          <td>桌面 1280–3440px 与 Android 手机真机通过布局与触控验收，宿主管家代码零硬编码。</td>
+        </tr>
+        <tr>
+          <td><strong>Phase 4</strong><br/><span class="pill">确认卡与入站闭环</span></td>
+          <td>Roami 对话流支持渲染 <code>pending_confirmation</code> 确认卡；打通 <code>POST /v1/main-conversation/inbound-events</code> 入站通路，上线 <code>rules.py</code> 动态规则脚本（<code>roami im rule</code> CLI + 双视图展示 + 24h 回放预览）。</td>
+          <td>出站「一句话给林晓发消息」与入站「对话生成规则脚本 → 历史回放 → 发布生效 → 消息触发个人智能体起草回复」双向闭环全通。</td>
+        </tr>
+      </tbody>
+    </table>
+  </main>
+
+  <script>
+    const btn = document.getElementById('themeBtn');
+    const html = document.documentElement;
+    btn.addEventListener('click', () => {
+      const next = html.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      html.setAttribute('data-theme', next);
+      btn.textContent = next === 'dark' ? '切换浅色' : '切换深色';
+    });
+  </script>
+</body>
+</html>

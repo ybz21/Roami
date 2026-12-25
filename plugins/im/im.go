@@ -24,11 +24,30 @@ import (
 func Activate(ctx *sdk.Ctx) sdk.Plugin {
 	return sdk.Plugin{
 		Commands: map[string]sdk.CommandHandler{
+			// Bot bridge (legacy & notification sink)
 			"test":       test,
 			"listen":     listen,
 			"send":       send,
 			"bind-token": bindToken,
 			"delegate":   delegate,
+			// Multi-account personal connector
+			"accounts-list":   accountsList,
+			"accounts-save":   accountsSave,
+			"accounts-remove": accountsRemove,
+			"contact-search":  contactSearch,
+			"chat-list":       chatList,
+			"message-list":    messageList,
+			"message-ingest":  messageIngest,
+			"send-as-user":    sendAsUser,
+			"ui-send":         uiSend,
+			"confirm-send":    confirmSend,
+			// Dynamic rule script & personal agent inbound pipeline
+			"rule-get":       ruleGet,
+			"rule-draft":     ruleDraft,
+			"rule-preview":   rulePreview,
+			"rule-publish":   rulePublish,
+			"rule-rollback":  ruleRollback,
+			"inbound-config": inboundConfig,
 		},
 		Events: map[string]sdk.EventHandler{
 			"notification": onNotification,

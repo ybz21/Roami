@@ -1,0 +1,1509 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>交互原型 · IM 连接器与一键代发消息</title>
+  <style>
+    :root {
+      --bg-base: #0d1117;
+      --bg-container: #161b22;
+      --bg-elevated: #1b222b;
+      --border: #30363d;
+      --border-subtle: #21262d;
+      --text-bright: #e6edf3;
+      --text-dim: #8b949e;
+      --text-dimmer: #6e7681;
+      --sel-bg: rgba(255, 255, 255, 0.065);
+      --list-hover: rgba(255, 255, 255, 0.03);
+      --accent: #58a6ff;
+      --accent-solid: #1f6feb;
+      --accent-soft: rgba(88, 166, 255, 0.14);
+      --accent-border: rgba(88, 166, 255, 0.35);
+      --ok: #3fb950;
+      --ok-soft: rgba(63, 185, 80, 0.14);
+      --ok-border: rgba(63, 185, 80, 0.35);
+      --warn: #d29922;
+      --warn-soft: rgba(210, 153, 34, 0.14);
+      --warn-border: rgba(210, 153, 34, 0.35);
+      --danger: #f85149;
+      --danger-soft: rgba(248, 81, 73, 0.14);
+      --on-accent: #ffffff;
+      --fs-micro: 11px; --fs-meta: 12px; --fs-sm: 13px; --fs-body: 14px; --fs-lg: 16px; --fs-title: 20px;
+      --r-xs: 6px; --r-sm: 10px; --r-card: 14px; --r-pill: 999px;
+      --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px;
+    }
+    html[data-theme="light"] {
+      --bg-base: #f6f8fa; --bg-container: #ffffff; --bg-elevated: #ffffff;
+      --border: #d0d7de; --border-subtle: #e6e9ec;
+      --text-bright: #1f2328; --text-dim: #57606a; --text-dimmer: #8c959f;
+      --sel-bg: rgba(27, 31, 36, 0.055); --list-hover: rgba(27, 31, 36, 0.04);
+      --accent: #0969da; --accent-solid: #0969da; --accent-soft: rgba(9, 105, 218, 0.10); --accent-border: rgba(9, 105, 218, 0.30);
+      --ok: #1a7f37; --ok-soft: rgba(26, 127, 55, 0.10); --ok-border: rgba(26, 127, 55, 0.30);
+      --warn: #9a6700; --warn-soft: rgba(154, 103, 0, 0.10); --warn-border: rgba(154, 103, 0, 0.30);
+      --danger: #cf222e; --danger-soft: rgba(207, 34, 46, 0.10);
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; overflow: hidden; background: var(--bg-base); color: var(--text-bright); font-family: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; font-size: var(--fs-body); }
+    button, input, textarea, select { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    a { color: var(--accent); text-decoration: none; }
+
+    /* Prototype frame bar */
+    .proto-shell { display: flex; flex-direction: column; height: 100vh; }
+    .proto-bar {
+      display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3);
+      padding: 8px 16px; background: var(--bg-container); border-bottom: 1px solid var(--border-subtle);
+      flex-shrink: 0; flex-wrap: wrap;
+    }
+    .proto-bar-left { display: flex; align-items: center; gap: var(--sp-3); }
+    .proto-title { font-weight: 600; font-size: var(--fs-sm); display: flex; align-items: center; gap: 6px; }
+    .scene-tabs { display: flex; gap: 4px; flex-wrap: wrap; }
+    .scene-tab {
+      padding: 5px 10px; border-radius: var(--r-xs); border: 1px solid transparent;
+      background: transparent; color: var(--text-dim); font-size: var(--fs-meta); font-weight: 500;
+    }
+    .scene-tab:hover { background: var(--list-hover); color: var(--text-bright); }
+    .scene-tab.active { background: var(--sel-bg); border-color: var(--border); color: var(--text-bright); }
+    .proto-controls { display: flex; align-items: center; gap: 8px; }
+    .ctl-btn {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 4px 10px; border-radius: var(--r-xs); border: 1px solid var(--border);
+      background: var(--bg-base); color: var(--text-dim); font-size: var(--fs-meta);
+    }
+    .ctl-btn:hover { color: var(--text-bright); border-color: var(--text-dimmer); }
+    .ctl-btn.active { color: var(--accent); border-color: var(--accent-border); background: var(--accent-soft); }
+
+    /* Viewport stage */
+    .stage { flex: 1; min-height: 0; display: flex; justify-content: center; background: var(--bg-base); overflow: hidden; }
+    .app-frame {
+      width: 100%; height: 100%; display: flex; flex-direction: column; min-height: 0;
+      background: var(--bg-base); transition: width 0.2s ease;
+    }
+    .stage.mobile .app-frame {
+      width: 390px; height: calc(100% - 24px); margin: 12px 0;
+      border: 1px solid var(--border); border-radius: 20px; overflow: hidden;
+    }
+
+    /* Roami App Shell */
+    .roami-layout { flex: 1; min-height: 0; display: flex; }
+    .roami-sidebar {
+      width: 220px; flex-shrink: 0; background: var(--bg-base);
+      border-right: 1px solid var(--border-subtle); display: flex; flex-direction: column; padding: 12px 8px; gap: 2px;
+    }
+    .stage.mobile .roami-sidebar { display: none; }
+    .side-brand { padding: 4px 10px 12px; font-weight: 700; font-size: var(--fs-body); display: flex; align-items: center; gap: 8px; }
+    .side-item {
+      display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: var(--r-sm);
+      border: 0; background: transparent; color: var(--text-dim); font-size: var(--fs-sm); text-align: left; width: 100%;
+    }
+    .side-item:hover { background: var(--list-hover); color: var(--text-bright); }
+    .side-item.active { background: var(--sel-bg); color: var(--text-bright); font-weight: 600; }
+    .side-section { margin: 12px 10px 4px; font-size: var(--fs-micro); color: var(--text-dimmer); text-transform: uppercase; letter-spacing: 0.04em; }
+
+    .roami-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; position: relative; }
+    .scene { display: none; flex: 1; min-height: 0; flex-direction: column; }
+    .scene.active { display: flex; }
+
+    /* Shared UI primitives */
+    .subpage-head {
+      display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3);
+      padding: 10px 16px; border-bottom: 1px solid var(--border-subtle); flex-shrink: 0; background: var(--bg-base);
+    }
+    .head-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .back-btn {
+      width: 32px; height: 32px; border-radius: var(--r-xs); border: 0; background: transparent;
+      display: inline-flex; align-items: center; justify-content: center; color: var(--text-dim);
+    }
+    .back-btn:hover { background: var(--list-hover); color: var(--text-bright); }
+    .subpage-title { margin: 0; font-size: var(--fs-lg); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .sub-tabs { display: flex; align-items: center; gap: 4px; margin-left: 12px; }
+    .sub-tab {
+      padding: 5px 10px; border-radius: var(--r-xs); border: 0; background: transparent;
+      color: var(--text-dim); font-size: var(--fs-sm); font-weight: 500;
+    }
+    .sub-tab.active { background: var(--sel-bg); color: var(--text-bright); }
+    .sub-tab:hover { background: var(--list-hover); }
+    .stage.mobile .sub-tabs { display: none; }
+
+    .pill {
+      display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: var(--r-pill);
+      font-size: var(--fs-micro); font-weight: 500; border: 1px solid var(--border-subtle); color: var(--text-dim);
+    }
+    .pill.ok { color: var(--ok); background: var(--ok-soft); border-color: var(--ok-border); }
+    .pill.accent { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-border); }
+    .pill.warn { color: var(--warn); background: var(--warn-soft); border-color: var(--warn-border); }
+
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      height: 32px; padding: 0 12px; border-radius: var(--r-xs);
+      border: 1px solid var(--border); background: var(--bg-container); color: var(--text-bright); font-size: var(--fs-sm);
+    }
+    .btn:hover { border-color: var(--text-dimmer); }
+    .btn.primary { background: var(--accent-solid); border-color: var(--accent-solid); color: var(--on-accent); font-weight: 500; }
+    .btn.ghost { background: transparent; border-color: transparent; color: var(--text-dim); }
+    .btn.ghost:hover { background: var(--list-hover); color: var(--text-bright); }
+    .btn.sm { height: 28px; padding: 0 10px; font-size: var(--fs-meta); }
+    .icon-btn {
+      width: 32px; height: 32px; border-radius: var(--r-xs); border: 1px solid transparent; background: transparent;
+      display: inline-flex; align-items: center; justify-content: center; color: var(--text-dim);
+    }
+    .icon-btn:hover { background: var(--list-hover); color: var(--text-bright); }
+    .icon-btn.active { background: var(--sel-bg); color: var(--accent); }
+
+    /* Scene 1: Capabilities -> Plugins */
+    .cap-body { flex: 1; overflow-y: auto; padding: 20px 24px; }
+    .cap-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; gap: 12px; flex-wrap: wrap; }
+    .cap-head h2 { margin: 0; font-size: var(--fs-title); }
+    .plugin-list { display: flex; flex-direction: column; border-top: 1px solid var(--border-subtle); }
+    .plugin-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 16px;
+      padding: 14px 8px; border-bottom: 1px solid var(--border-subtle);
+    }
+    .plugin-row:hover { background: var(--list-hover); }
+    .plugin-info { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
+    .plugin-icon {
+      width: 36px; height: 36px; border-radius: var(--r-sm); background: var(--bg-container);
+      border: 1px solid var(--border-subtle); display: flex; align-items: center; justify-content: center; flex-shrink: 0; color: var(--accent);
+    }
+    .plugin-meta h3 { margin: 0; font-size: var(--fs-body); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .plugin-meta p { margin: 4px 0 0; font-size: var(--fs-meta); color: var(--text-dim); }
+    .plugin-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+    .switch {
+      width: 36px; height: 20px; border-radius: var(--r-pill); background: var(--border); position: relative; border: 0; padding: 0;
+    }
+    .switch.on { background: var(--ok); }
+    .switch::after {
+      content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px;
+      border-radius: 50%; background: #fff; transition: transform 0.15s;
+    }
+    .switch.on::after { transform: translateX(16px); }
+
+    /* Scene 2: Message Workspace (SuperWork inspired, Roami flat tokens) */
+    .mode-switch {
+      display: inline-flex; border: 1px solid var(--border); border-radius: var(--r-xs); overflow: hidden; background: var(--bg-container);
+    }
+    .mode-switch button {
+      padding: 4px 10px; border: 0; background: transparent; color: var(--text-dim); font-size: var(--fs-meta);
+      display: inline-flex; align-items: center; gap: 4px;
+    }
+    .mode-switch button.active { background: var(--sel-bg); color: var(--text-bright); font-weight: 500; }
+
+    .account-strip {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 8px 16px; border-bottom: 1px solid var(--border-subtle); flex-shrink: 0; overflow-x: auto;
+    }
+    .account-tabs { display: flex; align-items: center; gap: 6px; }
+    .acc-chip {
+      display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px;
+      border-radius: var(--r-sm); border: 1px solid var(--border-subtle); background: var(--bg-base);
+      color: var(--text-dim); font-size: var(--fs-meta); white-space: nowrap;
+    }
+    .acc-chip:hover { background: var(--list-hover); color: var(--text-bright); }
+    .acc-chip.active { background: var(--sel-bg); border-color: var(--border); color: var(--text-bright); font-weight: 500; }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--text-dimmer); display: inline-block; }
+    .dot.ok { background: var(--ok); }
+    .unread-badge {
+      padding: 0 6px; height: 18px; border-radius: var(--r-pill); background: var(--accent-solid); color: var(--on-accent);
+      font-size: var(--fs-micro); font-weight: 600; display: inline-flex; align-items: center;
+    }
+    .strip-note { font-size: var(--fs-meta); color: var(--text-dimmer); white-space: nowrap; }
+    .stage.mobile .strip-note { display: none; }
+
+    .inbox-body { flex: 1; min-height: 0; display: flex; }
+    .conv-pane {
+      width: 310px; flex-shrink: 0; border-right: 1px solid var(--border-subtle);
+      display: flex; flex-direction: column; min-height: 0;
+    }
+    .stage.mobile .conv-pane { width: 100%; border-right: 0; }
+    .stage.mobile .inbox-body.show-thread .conv-pane { display: none; }
+    .stage.mobile .inbox-body:not(.show-thread) .thread-pane { display: none; }
+
+    .conv-controls { padding: 10px 12px; border-bottom: 1px solid var(--border-subtle); display: flex; flex-direction: column; gap: 8px; }
+    .search-box {
+      display: flex; align-items: center; gap: 6px; padding: 0 10px; height: 32px;
+      border: 1px solid var(--border); border-radius: var(--r-xs); background: var(--bg-container);
+    }
+    .search-box input { border: 0; background: transparent; outline: none; width: 100%; font-size: var(--fs-sm); }
+    .filter-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+    .seg { display: inline-flex; gap: 2px; }
+    .seg button {
+      padding: 3px 8px; border-radius: var(--r-xs); border: 0; background: transparent;
+      color: var(--text-dim); font-size: var(--fs-meta);
+    }
+    .seg button.active { background: var(--sel-bg); color: var(--text-bright); font-weight: 500; }
+
+    .conv-list { flex: 1; overflow-y: auto; }
+    .conv-row {
+      width: 100%; display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px;
+      border: 0; border-bottom: 1px solid var(--border-subtle); background: transparent; text-align: left;
+    }
+    .conv-row:hover { background: var(--list-hover); }
+    .conv-row.active { background: var(--sel-bg); box-shadow: inset 2px 0 0 var(--accent); }
+    .avatar {
+      width: 34px; height: 34px; border-radius: var(--r-sm); flex-shrink: 0;
+      display: inline-flex; align-items: center; justify-content: center;
+      font-weight: 600; font-size: var(--fs-sm); color: #fff;
+    }
+    .avatar.sm { width: 28px; height: 28px; font-size: var(--fs-meta); }
+    .conv-summary { flex: 1; min-width: 0; }
+    .conv-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+    .conv-name { font-weight: 600; font-size: var(--fs-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 5px; }
+    .group-tag { font-size: var(--fs-micro); padding: 0 4px; border-radius: 4px; background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+    .conv-time { font-size: var(--fs-micro); color: var(--text-dimmer); flex-shrink: 0; }
+    .conv-preview { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 3px; font-size: var(--fs-meta); color: var(--text-dim); }
+    .conv-preview span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .conv-acc { margin-top: 3px; font-size: var(--fs-micro); color: var(--text-dimmer); display: flex; align-items: center; gap: 6px; }
+
+    .conv-foot {
+      padding: 8px 12px; border-top: 1px solid var(--border-subtle);
+      display: flex; align-items: center; justify-content: space-between; font-size: var(--fs-micro); color: var(--text-dim);
+    }
+
+    /* Thread pane */
+    .thread-pane { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
+    .thread-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 10px 16px; border-bottom: 1px solid var(--border-subtle); flex-shrink: 0;
+    }
+    .thread-head-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .mobile-back { display: none; }
+    .stage.mobile .mobile-back { display: inline-flex; }
+    .thread-title h3 { margin: 0; font-size: var(--fs-body); font-weight: 600; }
+    .thread-title span { font-size: var(--fs-meta); color: var(--text-dim); }
+
+    .thread-content { flex: 1; min-height: 0; display: flex; }
+    .msg-history { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+    .msg-day { text-align: center; font-size: var(--fs-micro); color: var(--text-dimmer); margin: 4px 0; }
+    .msg-item { display: flex; align-items: flex-start; gap: 10px; max-width: 78%; }
+    .msg-item.outbound { align-self: flex-end; flex-direction: row-reverse; }
+    .msg-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+    .msg-item.outbound .msg-main { align-items: flex-end; }
+    .msg-meta { display: flex; align-items: center; gap: 6px; font-size: var(--fs-micro); color: var(--text-dim); flex-wrap: wrap; }
+    .read-ev { padding: 1px 6px; border-radius: var(--r-pill); background: var(--sel-bg); color: var(--text-dim); font-size: var(--fs-micro); }
+    .agent-tag { padding: 1px 6px; border-radius: var(--r-pill); background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border); font-size: var(--fs-micro); }
+    .bubble {
+      padding: 9px 12px; border-radius: var(--r-sm); background: var(--bg-container);
+      border: 1px solid var(--border-subtle); font-size: var(--fs-sm); line-height: 1.55; white-space: pre-wrap;
+    }
+    .msg-item.outbound .bubble { background: var(--accent-soft); border-color: var(--accent-border); }
+
+    .info-drawer {
+      width: 260px; flex-shrink: 0; border-left: 1px solid var(--border-subtle);
+      padding: 16px; overflow-y: auto; display: none; flex-direction: column; gap: 12px;
+    }
+    .info-drawer.open { display: flex; }
+    .stage.mobile .info-drawer.open { position: absolute; right: 0; top: 0; bottom: 0; background: var(--bg-base); z-index: 10; }
+    .info-drawer dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 8px 12px; font-size: var(--fs-meta); }
+    .info-drawer dt { color: var(--text-dim); }
+    .info-drawer dd { margin: 0; word-break: break-all; }
+
+    .composer {
+      border-top: 1px solid var(--border-subtle); padding: 10px 16px 12px; display: flex; flex-direction: column; gap: 8px; flex-shrink: 0;
+    }
+    .composer-src { font-size: var(--fs-meta); color: var(--text-dim); display: flex; align-items: center; gap: 6px; }
+    .composer textarea {
+      width: 100%; min-height: 60px; max-height: 120px; resize: none; padding: 8px 10px;
+      border-radius: var(--r-sm); border: 1px solid var(--border); background: var(--bg-container); outline: none; font-size: var(--fs-sm);
+    }
+    .composer textarea:focus { border-color: var(--accent); }
+    .composer-foot { display: flex; align-items: center; justify-content: space-between; font-size: var(--fs-micro); color: var(--text-dimmer); }
+
+    /* Scene 3: Connectors catalog & drawer */
+    .conn-wrap { flex: 1; min-height: 0; overflow-y: auto; padding: 20px 24px; }
+    .conn-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 12px; margin-top: 10px; }
+    .conn-card {
+      background: var(--bg-container); border: 1px solid var(--border-subtle); border-radius: var(--r-card);
+      padding: 14px; display: flex; align-items: flex-start; gap: 12px;
+    }
+    .conn-card-body { flex: 1; min-width: 0; }
+    .conn-card-body h4 { margin: 0; font-size: var(--fs-body); display: flex; align-items: center; gap: 6px; }
+    .conn-card-body p { margin: 4px 0 8px; font-size: var(--fs-meta); color: var(--text-dim); }
+    .drawer-backdrop {
+      position: absolute; inset: 0; background: rgba(0,0,0,0.45); display: none; justify-content: flex-end; z-index: 30;
+    }
+    .drawer-backdrop.open { display: flex; }
+    .drawer {
+      width: 420px; max-width: 100%; height: 100%; background: var(--bg-base);
+      border-left: 1px solid var(--border); display: flex; flex-direction: column;
+    }
+    .drawer-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; border-bottom: 1px solid var(--border-subtle); }
+    .drawer-body { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+    .step-card {
+      background: var(--bg-container); border: 1px solid var(--border-subtle); border-radius: var(--r-sm); padding: 12px;
+    }
+    .step-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+    .qr-sim {
+      width: 132px; height: 132px; background: #fff; border-radius: var(--r-xs); padding: 8px;
+      display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+    }
+
+    /* Scene 4: Roami Agent Chat auto-send */
+    .chat-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+    .chat-stream { flex: 1; overflow-y: auto; padding: 20px 24px; display: flex; flex-direction: column; gap: 16px; }
+    .chat-turn { display: flex; flex-direction: column; gap: 6px; max-width: 780px; }
+    .turn-role { font-size: var(--fs-meta); color: var(--text-dim); font-weight: 600; display: flex; align-items: center; gap: 6px; }
+    .turn-text { font-size: var(--fs-body); line-height: 1.6; }
+    .confirm-card {
+      background: var(--bg-container); border: 1px solid var(--accent-border); border-radius: var(--r-card);
+      padding: 14px 16px; display: flex; flex-direction: column; gap: 10px;
+    }
+    .confirm-card.done { border-color: var(--ok-border); }
+    .confirm-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .candidate-list { display: flex; flex-direction: column; gap: 6px; }
+    .candidate-btn {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 9px 12px; border-radius: var(--r-sm); border: 1px solid var(--border);
+      background: var(--bg-base); text-align: left;
+    }
+    .candidate-btn:hover { border-color: var(--accent); background: var(--accent-soft); }
+    .cli-details { border-top: 1px solid var(--border-subtle); padding-top: 8px; font-size: var(--fs-meta); color: var(--text-dim); }
+    .cli-details pre {
+      margin: 6px 0 0; padding: 8px 10px; border-radius: var(--r-xs); background: var(--bg-base);
+      border: 1px solid var(--border-subtle); overflow-x: auto; font-size: 12px; color: var(--text-bright);
+    }
+    .preset-bar { display: flex; gap: 8px; flex-wrap: wrap; padding: 10px 24px; border-top: 1px solid var(--border-subtle); background: var(--bg-base); }
+
+    /* Scene 5: Personal Agent Inbound + Dynamic Rule Script */
+    .rules-layout { flex: 1; min-height: 0; display: flex; }
+    .rules-chat-pane { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
+    .rules-script-pane {
+      width: 460px; flex-shrink: 0; border-left: 1px solid var(--border-subtle);
+      display: flex; flex-direction: column; min-height: 0; background: var(--bg-base);
+    }
+    .stage.mobile .rules-layout { flex-direction: column; overflow-y: auto; }
+    .stage.mobile .rules-script-pane { width: 100%; border-left: 0; border-top: 1px solid var(--border-subtle); flex-shrink: 0; }
+    .script-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 10px 14px; border-bottom: 1px solid var(--border-subtle); flex-shrink: 0;
+    }
+    .script-body { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+    .rule-item-card {
+      background: var(--bg-container); border: 1px solid var(--border-subtle);
+      border-radius: var(--r-sm); padding: 11px 12px; display: flex; flex-direction: column; gap: 6px;
+    }
+    .rule-item-card.highlight { border-color: var(--ok-border); }
+    .code-view {
+      margin: 0; padding: 12px; border-radius: var(--r-sm); background: var(--bg-container);
+      border: 1px solid var(--border-subtle); font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px; line-height: 1.55; overflow-x: auto; white-space: pre; color: var(--text-bright);
+    }
+    .replay-box {
+      background: var(--bg-base); border: 1px solid var(--border-subtle); border-radius: var(--r-xs);
+      padding: 8px 10px; font-size: var(--fs-meta); display: flex; flex-direction: column; gap: 4px;
+    }
+    .cfg-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 10px 12px; background: var(--bg-container); border: 1px solid var(--border-subtle);
+      border-radius: var(--r-sm); font-size: var(--fs-sm);
+    }
+
+    /* Brand badges (bare, official tints) */
+    .p-dot { width: 18px; height: 18px; border-radius: 5px; display: inline-flex; align-items: center; justify-content: center; font-size: 10px; font-weight: 700; color: #fff; flex-shrink: 0; }
+    .p-feishu { background: #3370ff; }
+    .p-dingtalk { background: #007fff; }
+    .p-email { background: #6e7681; }
+    .p-slack { background: #4a154b; }
+    .p-github { background: #24292f; }
+
+    .toast {
+      position: fixed; bottom: 20px; right: 20px; padding: 10px 14px; border-radius: var(--r-sm);
+      background: var(--bg-elevated); border: 1px solid var(--ok-border); color: var(--text-bright);
+      font-size: var(--fs-sm); display: none; z-index: 60; box-shadow: 0 8px 24px rgba(0,0,0,0.3);
+    }
+  </style>
+</head>
+<body>
+<div class="proto-shell">
+  <!-- Prototype navigation bar -->
+  <div class="proto-bar">
+    <div class="proto-bar-left">
+      <div class="proto-title">
+        <a href="./index.html" style="color:var(--text-dim);font-weight:500;">← 返回方案</a>
+        <span style="color:var(--border);">|</span>
+        <span>IM 连接器交互原型</span>
+      </div>
+      <div class="scene-tabs" role="tablist">
+        <button class="scene-tab" data-scene="plugins" role="tab">1. 能力 → 插件入口</button>
+        <button class="scene-tab active" data-scene="messages" role="tab">2. 消息工作区 (SuperWork 风格)</button>
+        <button class="scene-tab" data-scene="connectors" role="tab">3. 连接器目录与扫码向导</button>
+        <button class="scene-tab" data-scene="agent" role="tab">4. 对话一句话自动发消息</button>
+        <button class="scene-tab" data-scene="rules" role="tab">5. 个人智能体通路 &amp; 动态规则脚本</button>
+      </div>
+    </div>
+    <div class="proto-controls">
+      <button class="ctl-btn" id="viewportBtn" type="button">手机视口 (390px)</button>
+      <button class="ctl-btn" id="themeBtn" type="button">切换浅色</button>
+    </div>
+  </div>
+
+  <!-- App stage -->
+  <div class="stage" id="stage">
+    <div class="app-frame">
+      <div class="roami-layout">
+        <!-- Roami left navigation -->
+        <aside class="roami-sidebar" aria-label="Roami 主导航">
+          <div class="side-brand">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 12h8"/><path d="M12 8v8"/></svg>
+            <span>Roami</span>
+          </div>
+          <button class="side-item" data-nav="agent">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+            <span>对话工作台</span>
+          </button>
+          <button class="side-item" data-nav="plugins">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg>
+            <span>能力 · 插件</span>
+          </button>
+          <div class="side-section">已启用插件入口</div>
+          <button class="side-item active" data-nav="messages">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>
+            <span>IM 连接器 · 消息</span>
+          </button>
+          <button class="side-item" data-nav="connectors">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+            <span>IM 连接器 · 账号</span>
+          </button>
+          <button class="side-item" data-nav="rules">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m18 16 4-4-4-4"/><path d="m6 8-4 4 4 4"/><path d="m14.5 4-5 16"/></svg>
+            <span>个人智能体 · 规则脚本</span>
+          </button>
+        </aside>
+
+        <main class="roami-main">
+          <!-- SCENE 1: Capabilities -> Plugins -->
+          <section class="scene" id="scene-plugins">
+            <div class="cap-body">
+              <div class="cap-head">
+                <div>
+                  <h2>能力 · 插件</h2>
+                  <div style="font-size:var(--fs-meta);color:var(--text-dim);margin-top:2px;">插件启用后自动向 Roami CLI 与 Agent 能力目录注册命令</div>
+                </div>
+                <span class="pill ok">plugind 运行中 · 自动绑定已开启</span>
+              </div>
+              <div class="plugin-list">
+                <div class="plugin-row">
+                  <div class="plugin-info">
+                    <div class="plugin-icon">
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                    </div>
+                    <div class="plugin-meta">
+                      <h3>
+                        IM 连接器
+                        <span class="pill">roam.im · v1.0</span>
+                        <span class="pill ok">已绑定 CLI: roami im</span>
+                        <span class="pill accent">Agent 能力: 6 项</span>
+                      </h3>
+                      <p>本人身份连接飞书、钉钉、邮箱与 Slack（复用 SuperWork 核心），支持统一收发与 Agent 一句话代发；兼容原机器人管家入站。</p>
+                      <p style="margin-top:4px;color:var(--text-dimmer);">已连接 3 个账号（飞书工作号、钉钉研发组织、企业邮箱） · 默认策略：每次发信前确认</p>
+                    </div>
+                  </div>
+                  <div class="plugin-actions">
+                    <button class="btn primary" type="button" onclick="switchScene('messages')">打开消息工作区</button>
+                    <button class="btn" type="button" onclick="switchScene('connectors')">管理账号</button>
+                    <button class="switch on" type="button" aria-label="启用 IM 连接器" onclick="togglePluginSwitch(this)"></button>
+                  </div>
+                </div>
+
+                <div class="plugin-row">
+                  <div class="plugin-info">
+                    <div class="plugin-icon" style="color:var(--text-dim);">
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>
+                    </div>
+                    <div class="plugin-meta">
+                      <h3>定时任务 <span class="pill">roam.cron</span></h3>
+                      <p>按 Cron 节拍触发 Agent 巡检与汇报，可结合 IM 连接器把定时简报发送到白名单群。</p>
+                    </div>
+                  </div>
+                  <div class="plugin-actions">
+                    <button class="switch on" type="button" aria-label="启用定时任务" onclick="togglePluginSwitch(this)"></button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- SCENE 2: Message Workspace -->
+          <section class="scene active" id="scene-messages">
+            <div class="subpage-head">
+              <div class="head-left">
+                <button class="back-btn" type="button" aria-label="返回插件列表" onclick="switchScene('plugins')">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+                </button>
+                <h2 class="subpage-title">IM 连接器</h2>
+                <div class="sub-tabs" role="tablist">
+                  <button class="sub-tab active" type="button">消息</button>
+                  <button class="sub-tab" type="button" onclick="switchScene('connectors')">连接器 (3)</button>
+                  <button class="sub-tab" type="button" onclick="switchScene('agent')">Agent 代发演示</button>
+                </div>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px;">
+                <div class="mode-switch" role="group" aria-label="消息显示模式">
+                  <button type="button" id="modeAgg" class="active" onclick="setInboxMode('aggregate')">聚合模式</button>
+                  <button type="button" id="modeSplit" onclick="setInboxMode('split')">分裂模式</button>
+                </div>
+                <button class="btn sm" type="button" onclick="switchScene('connectors')">添加账号</button>
+              </div>
+            </div>
+
+            <!-- Account strip (SuperWork style) -->
+            <div class="account-strip">
+              <div class="account-tabs" id="accountTabs"></div>
+              <span class="strip-note" id="stripNote">按时间聚合，各账号独立发送</span>
+            </div>
+
+            <!-- Two-column message workspace -->
+            <div class="inbox-body" id="inboxBody">
+              <div class="conv-pane">
+                <div class="conv-controls">
+                  <div class="search-box">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--text-dim)" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+                    <input id="convSearch" type="search" placeholder="搜索会话或最近消息" oninput="renderConversations()" />
+                  </div>
+                  <div class="filter-row">
+                    <div class="seg" id="readFilterSeg">
+                      <button type="button" class="active" data-val="all" onclick="setReadFilter('all')">全部</button>
+                      <button type="button" data-val="unread" onclick="setReadFilter('unread')">平台未读</button>
+                      <button type="button" data-val="unseen" onclick="setReadFilter('unseen')">这里未看</button>
+                    </div>
+                    <div class="seg" id="typeFilterSeg">
+                      <button type="button" class="active" data-val="all" onclick="setTypeFilter('all')">全部</button>
+                      <button type="button" data-val="p2p" onclick="setTypeFilter('p2p')">私聊</button>
+                      <button type="button" data-val="group" onclick="setTypeFilter('group')">群聊</button>
+                    </div>
+                  </div>
+                </div>
+                <div class="conv-list" id="convList"></div>
+                <div class="conv-foot">
+                  <span><span class="dot ok"></span> 增量同步已连接</span>
+                  <span id="convCount">0 个会话</span>
+                </div>
+              </div>
+
+              <div class="thread-pane">
+                <div class="thread-head">
+                  <div class="thread-head-left">
+                    <button class="icon-btn mobile-back" type="button" aria-label="返回会话列表" onclick="closeMobileThread()">
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m15 18-6-6 6-6"/></svg>
+                    </button>
+                    <div id="threadAvatar"></div>
+                    <div class="thread-title">
+                      <h3 id="threadName">选择会话</h3>
+                      <span id="threadSub"></span>
+                    </div>
+                  </div>
+                  <div style="display:flex;align-items:center;gap:4px;">
+                    <button class="icon-btn" id="infoToggleBtn" type="button" aria-label="会话信息" onclick="toggleInfoDrawer()">
+                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="thread-content">
+                  <div class="msg-history" id="msgHistory"></div>
+                  <aside class="info-drawer" id="infoDrawer"></aside>
+                </div>
+
+                <div class="composer">
+                  <div class="composer-src" id="composerSrc"></div>
+                  <textarea id="composerInput" placeholder="输入消息，Enter 发送，Shift + Enter 换行…" onkeydown="handleComposerKey(event)"></textarea>
+                  <div class="composer-foot">
+                    <span>Enter 发送 · 幂等键自动防重</span>
+                    <button class="btn primary sm" type="button" onclick="sendManualMessage()">发送</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- SCENE 3: Connectors Catalog & Wizard -->
+          <section class="scene" id="scene-connectors">
+            <div class="subpage-head">
+              <div class="head-left">
+                <button class="back-btn" type="button" aria-label="返回插件列表" onclick="switchScene('plugins')">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m15 18-6-6 6-6"/></svg>
+                </button>
+                <h2 class="subpage-title">IM 连接器 · 账号与授权</h2>
+                <div class="sub-tabs">
+                  <button class="sub-tab" type="button" onclick="switchScene('messages')">消息</button>
+                  <button class="sub-tab active" type="button">连接器 (3)</button>
+                  <button class="sub-tab" type="button" onclick="switchScene('agent')">Agent 代发演示</button>
+                </div>
+              </div>
+              <button class="btn primary sm" type="button" onclick="openDrawer('feishu')">配置飞书 / 钉钉</button>
+            </div>
+
+            <div class="conn-wrap">
+              <h3 style="margin:0 0 6px;">已连接账号</h3>
+              <div class="conn-grid">
+                <article class="conn-card">
+                  <span class="p-dot p-feishu">飞</span>
+                  <div class="conn-card-body">
+                    <h4>飞书 · 工作账号 <span class="pill ok">已连接</span></h4>
+                    <p>ou_7a8f2c · 可本人发信 (im:message.send_as_user) · 策略：每次确认</p>
+                    <button class="btn sm" type="button" onclick="openDrawer('feishu')">授权与发信策略</button>
+                  </div>
+                </article>
+                <article class="conn-card">
+                  <span class="p-dot p-dingtalk">钉</span>
+                  <div class="conn-card-body">
+                    <h4>钉钉 · 研发组织 <span class="pill ok">已连接</span></h4>
+                    <p>ding_corp01:u_1092 · dws CLI 已授权 · 策略：白名单直发</p>
+                    <button class="btn sm" type="button" onclick="openDrawer('dingtalk')">授权与发信策略</button>
+                  </div>
+                </article>
+                <article class="conn-card">
+                  <span class="p-dot p-email">邮</span>
+                  <div class="conn-card-body">
+                    <h4>企业邮箱 (IMAP/SMTP) <span class="pill ok">已连接</span></h4>
+                    <p>dev@company.com · 每 60s 增量同步</p>
+                    <button class="btn sm" type="button" onclick="openDrawer('email')">查看设置</button>
+                  </div>
+                </article>
+              </div>
+
+              <h3 style="margin:22px 0 6px;">连接器目录（复用 SuperWork）</h3>
+              <div class="conn-grid">
+                <article class="conn-card">
+                  <span class="p-dot p-feishu">飞</span>
+                  <div class="conn-card-body">
+                    <h4>飞书 (Feishu)</h4>
+                    <p>基于官方 lark-cli 本人 OAuth，支持私聊/群聊同步、搜人与本人发信。</p>
+                    <button class="btn sm" type="button" onclick="openDrawer('feishu')">添加账号</button>
+                  </div>
+                </article>
+                <article class="conn-card">
+                  <span class="p-dot p-dingtalk">钉</span>
+                  <div class="conn-card-body">
+                    <h4>钉钉 (DingTalk)</h4>
+                    <p>基于官方 dws CLI 组织授权，支持多组织 Profile 切换与本人发信。</p>
+                    <button class="btn sm" type="button" onclick="openDrawer('dingtalk')">添加账号</button>
+                  </div>
+                </article>
+                <article class="conn-card">
+                  <span class="p-dot p-slack">S</span>
+                  <div class="conn-card-body">
+                    <h4>Slack</h4>
+                    <p>User / Bot Token 接入与分页同步，支持频道消息回复。</p>
+                    <button class="btn sm" type="button" onclick="showToast('Slack Token 配置入口已就绪')">添加账号</button>
+                  </div>
+                </article>
+                <article class="conn-card">
+                  <span class="p-dot p-github">G</span>
+                  <div class="conn-card-body">
+                    <h4>GitHub <span class="pill">只读</span></h4>
+                    <p>聚合个人 Inbox 与仓库 Issues / 评论动态。</p>
+                    <button class="btn sm" type="button" onclick="showToast('GitHub Token 配置入口已就绪')">添加账号</button>
+                  </div>
+                </article>
+              </div>
+            </div>
+
+            <!-- Right-side setup drawer -->
+            <div class="drawer-backdrop" id="drawerBackdrop" onclick="if(event.target===this)closeDrawer()">
+              <div class="drawer">
+                <div class="drawer-head">
+                  <strong id="drawerTitle">飞书 · 授权与发信策略</strong>
+                  <button class="icon-btn" type="button" aria-label="关闭抽屉" onclick="closeDrawer()">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+                  </button>
+                </div>
+                <div class="drawer-body" id="drawerBody"></div>
+              </div>
+            </div>
+          </section>
+
+          <!-- SCENE 4: Roami Agent Chat Auto-send -->
+          <section class="scene" id="scene-agent">
+            <div class="subpage-head">
+              <div class="head-left">
+                <h2 class="subpage-title">Roami 对话 · 一句话自动发消息演示</h2>
+                <span class="pill accent">已自动挂载: roami im (6 项能力)</span>
+              </div>
+              <button class="btn sm" type="button" onclick="resetAgentDemo()">重置演示</button>
+            </div>
+            <div class="chat-wrap">
+              <div class="chat-stream" id="agentStream"></div>
+              <div class="preset-bar">
+                <span style="font-size:var(--fs-meta);color:var(--text-dim);align-self:center;">点击体验一句话指令：</span>
+                <button class="btn sm primary" type="button" onclick="runAgentScenario('unique')">场景 A：给飞书上的林晓发周报总结（唯一匹配）</button>
+                <button class="btn sm" type="button" onclick="runAgentScenario('ambiguous')">场景 B：给王磊发联调通知（跨平台重名消歧）</button>
+              </div>
+            </div>
+          </section>
+
+          <!-- SCENE 5: Personal Agent Inbound + Dynamic Rule Script -->
+          <section class="scene" id="scene-rules">
+            <div class="subpage-head">
+              <div class="head-left">
+                <h2 class="subpage-title">首页个人智能体 · IM 数据通路与动态规则脚本</h2>
+                <span class="pill ok" id="ruleVerBadge">生效版本: v3</span>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px;">
+                <button class="btn sm" type="button" id="rollbackBtn" style="display:none;" onclick="rollbackRuleVersion()">一键回滚上版</button>
+                <button class="btn sm" type="button" onclick="resetRulesDemo()">重置演示</button>
+              </div>
+            </div>
+            <div class="rules-layout">
+              <!-- Left: Home Personal Agent Chat -->
+              <div class="rules-chat-pane">
+                <div class="chat-stream" id="rulesChatStream"></div>
+                <div class="preset-bar">
+                  <span style="font-size:var(--fs-meta);color:var(--text-dim);align-self:center;">对话调整规则或模拟入站：</span>
+                  <button class="btn sm primary" type="button" onclick="runRuleChat('gen_v4')">1. 对话生成规则（林晓5分未看+研发群汇总）</button>
+                  <button class="btn sm" type="button" onclick="runRuleChat('tune_v5')">2. 对话微调规则（改2分钟+钉钉告警派生任务）</button>
+                  <button class="btn sm" type="button" onclick="simulateInboundTrigger()">3. 模拟新消息流入触发个人智能体</button>
+                </div>
+              </div>
+              <!-- Right: Inspectable Rule Script & Pipeline Config -->
+              <aside class="rules-script-pane">
+                <div class="script-head">
+                  <div class="seg" id="scriptViewSeg">
+                    <button type="button" class="active" data-tab="visual" onclick="setScriptTab('visual')">可视化规则</button>
+                    <button type="button" data-tab="code" onclick="setScriptTab('code')">rules.py 脚本</button>
+                    <button type="button" data-tab="config" onclick="setScriptTab('config')">通路与限流</button>
+                  </div>
+                  <span style="font-size:var(--fs-micro);color:var(--text-dimmer);">沙箱只读展示 · 智能体可动态调整</span>
+                </div>
+                <div class="script-body" id="scriptBody"></div>
+              </aside>
+            </div>
+          </section>
+        </main>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const ACCOUNTS = [
+  { id: 'acc-feishu', platform: 'feishu', name: '飞书 · 工作账号', connected: true, unread: 2 },
+  { id: 'acc-ding', platform: 'dingtalk', name: '钉钉 · 研发组织', connected: true, unread: 1 },
+  { id: 'acc-mail', platform: 'email', name: '企业邮箱', connected: true, unread: 0 },
+];
+
+const CHATS = [
+  {
+    key: 'acc-feishu:oc_linxiao', accountId: 'acc-feishu', chatId: 'oc_linxiao', name: '林晓', dept: '产品部',
+    type: 'p2p', unread: 1, unseen: 1, unknown: 0, color: '#6284da',
+    messages: [
+      { id: 'm1', dir: 'inbound', sender: '林晓', time: '10:12', read: 'read', text: 'Q4 的 IM 连接器技术方案今天能出初稿吗？下午评审要用。' },
+      { id: 'm2', dir: 'outbound', sender: '我', time: '10:15', read: 'read', text: '正在整理 SuperWork 的复用细节和 CLI 绑定方案，午饭前发你摘要。' },
+      { id: 'm3', dir: 'inbound', sender: '林晓', time: '10:48', read: 'unread', text: '好的，写完直接在飞书发我一下就行。' },
+    ]
+  },
+  {
+    key: 'acc-feishu:oc_dev_group', accountId: 'acc-feishu', chatId: 'oc_dev_group', name: 'Roami 核心研发群', dept: '群聊 · 14人',
+    type: 'group', unread: 1, unseen: 1, unknown: 1, color: '#57a99c',
+    messages: [
+      { id: 'm4', dir: 'inbound', sender: '陈默', time: '09:30', read: 'read', text: '插件前后端分离的 PluginWebview 底座已经合入 main。' },
+      { id: 'm5', dir: 'outbound', sender: '我', time: '09:42', read: 'read', viaAgent: '晨间巡检任务', text: '【自动播报】昨夜 CI 与回归测试全部通过，构建产物已就绪。' },
+      { id: 'm6', dir: 'inbound', sender: '周舟', time: '11:05', read: 'unknown', text: '太好了，那 IM 连接器的前端可以直接用 Webview 沙箱挂载。' },
+    ]
+  },
+  {
+    key: 'acc-ding:cid_wanglei', accountId: 'acc-ding', chatId: 'cid_wanglei', name: '王磊', dept: '基础架构部',
+    type: 'p2p', unread: 1, unseen: 1, unknown: 0, color: '#db9b61',
+    messages: [
+      { id: 'm7', dir: 'inbound', sender: '王磊', time: '11:18', read: 'unread', text: '钉钉 dws CLI 的组织权限刚刚审批通过了，随时可以联调。' },
+    ]
+  },
+  {
+    key: 'acc-feishu:oc_wanglei_pm', accountId: 'acc-feishu', chatId: 'oc_wanglei_pm', name: '王磊', dept: '产品部',
+    type: 'p2p', unread: 0, unseen: 0, unknown: 0, color: '#b384c3',
+    messages: [
+      { id: 'm8', dir: 'inbound', sender: '王磊', time: '昨天', read: 'read', text: '下周客户演示需要展示飞书和钉钉双通道。' },
+    ]
+  },
+  {
+    key: 'acc-mail:mail_release', accountId: 'acc-mail', chatId: 'mail_release', name: 'Release Bot', dept: '邮件',
+    type: 'p2p', unread: 0, unseen: 0, unknown: 0, color: '#788ba5',
+    messages: [
+      { id: 'm9', dir: 'inbound', sender: 'Release Bot', time: '昨天', read: 'read', text: 'Roami v0.18.0-rc2 打包完成，SHA256 校验通过。' },
+    ]
+  }
+];
+
+let state = {
+  scene: 'messages',
+  mode: 'aggregate',
+  accountFilter: 'all',
+  readFilter: 'all',
+  typeFilter: 'all',
+  selectedChat: CHATS[0].key,
+  infoOpen: false,
+  sendPolicy: 'confirm',
+};
+
+function pLabel(p) { return { feishu: '飞书', dingtalk: '钉钉', email: '邮箱', slack: 'Slack' }[p] || p; }
+function pDot(p) {
+  const map = { feishu: ['p-feishu','飞'], dingtalk: ['p-dingtalk','钉'], email: ['p-email','邮'] }[p] || ['p-email','M'];
+  return `<span class="p-dot ${map[0]}">${map[1]}</span>`;
+}
+function showToast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.style.display = 'block';
+  clearTimeout(window._toastTimer);
+  window._toastTimer = setTimeout(() => { t.style.display = 'none'; }, 2800);
+}
+
+function switchScene(name) {
+  state.scene = name;
+  document.querySelectorAll('.scene').forEach(el => el.classList.toggle('active', el.id === 'scene-' + name));
+  document.querySelectorAll('.scene-tab').forEach(el => el.classList.toggle('active', el.dataset.scene === name));
+  document.querySelectorAll('.side-item').forEach(el => el.classList.toggle('active', el.dataset.nav === name));
+  if (name === 'messages') { renderAccountStrip(); renderConversations(); renderThread(); }
+}
+
+document.querySelectorAll('.scene-tab').forEach(b => b.addEventListener('click', () => switchScene(b.dataset.scene)));
+document.querySelectorAll('.side-item').forEach(b => b.addEventListener('click', () => switchScene(b.dataset.nav)));
+
+document.getElementById('themeBtn').addEventListener('click', e => {
+  const html = document.documentElement;
+  const next = html.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+  html.setAttribute('data-theme', next);
+  e.target.textContent = next === 'dark' ? '切换浅色' : '切换深色';
+});
+document.getElementById('viewportBtn').addEventListener('click', e => {
+  const st = document.getElementById('stage');
+  st.classList.toggle('mobile');
+  e.target.classList.toggle('active', st.classList.contains('mobile'));
+  e.target.textContent = st.classList.contains('mobile') ? '桌面视口 (100%)' : '手机视口 (390px)';
+});
+
+function togglePluginSwitch(btn) {
+  btn.classList.toggle('on');
+  showToast(btn.classList.contains('on') ? '已启用插件，CLI 能力已同步' : '已停用插件，CLI 能力已卸载');
+}
+
+function setInboxMode(m) {
+  state.mode = m;
+  document.getElementById('modeAgg').classList.toggle('active', m === 'aggregate');
+  document.getElementById('modeSplit').classList.toggle('active', m === 'split');
+  document.getElementById('stripNote').textContent = m === 'aggregate' ? '按时间聚合，各账号独立发送' : '按账号分开查看消息';
+  if (m === 'split' && state.accountFilter === 'all') state.accountFilter = ACCOUNTS[0].id;
+  if (m === 'aggregate') state.accountFilter = 'all';
+  renderAccountStrip(); renderConversations();
+}
+function setAccountFilter(id) { state.accountFilter = id; renderAccountStrip(); renderConversations(); }
+function setReadFilter(val) {
+  state.readFilter = val;
+  document.querySelectorAll('#readFilterSeg button').forEach(b => b.classList.toggle('active', b.dataset.val === val));
+  renderConversations();
+}
+function setTypeFilter(val) {
+  state.typeFilter = val;
+  document.querySelectorAll('#typeFilterSeg button').forEach(b => b.classList.toggle('active', b.dataset.val === val));
+  renderConversations();
+}
+
+function renderAccountStrip() {
+  const total = CHATS.reduce((s, c) => s + c.unread, 0);
+  let html = '';
+  if (state.mode === 'aggregate') {
+    html += `<button class="acc-chip ${state.accountFilter==='all'?'active':''}" onclick="setAccountFilter('all')">全部账号 ${total?`<span class="unread-badge">${total}</span>`:''}</button>`;
+  }
+  ACCOUNTS.forEach(a => {
+    const u = CHATS.filter(c => c.accountId === a.id).reduce((s, c) => s + c.unread, 0);
+    html += `<button class="acc-chip ${state.accountFilter===a.id?'active':''}" onclick="setAccountFilter('${a.id}')">${pDot(a.platform)} ${a.name} <span class="dot ok"></span> ${u?`<span class="unread-badge">${u}</span>`:''}</button>`;
+  });
+  document.getElementById('accountTabs').innerHTML = html;
+}
+
+function renderConversations() {
+  const q = (document.getElementById('convSearch').value || '').trim().toLowerCase();
+  const list = CHATS.filter(c => {
+    if (state.accountFilter !== 'all' && c.accountId !== state.accountFilter) return false;
+    if (state.readFilter === 'unread' && c.unread === 0) return false;
+    if (state.readFilter === 'unseen' && c.unseen === 0) return false;
+    if (state.typeFilter !== 'all' && c.type !== state.typeFilter) return false;
+    const last = c.messages[c.messages.length - 1];
+    if (q && !(c.name + ' ' + last.text).toLowerCase().includes(q)) return false;
+    return true;
+  });
+  document.getElementById('convCount').textContent = list.length + ' 个会话';
+  const el = document.getElementById('convList');
+  if (!list.length) {
+    el.innerHTML = `<div style="padding:32px 16px;text-align:center;color:var(--text-dim);font-size:var(--fs-sm);">没有符合条件的会话</div>`;
+    return;
+  }
+  el.innerHTML = list.map(c => {
+    const last = c.messages[c.messages.length - 1];
+    const acc = ACCOUNTS.find(a => a.id === c.accountId);
+    const prefix = last.dir === 'outbound' ? '我：' : (c.type === 'group' ? last.sender + '：' : '');
+    return `<button class="conv-row ${state.selectedChat===c.key?'active':''}" onclick="selectChat('${c.key}')">
+      <span class="avatar" style="background:${c.color}">${c.name.slice(0,1)}</span>
+      <div class="conv-summary">
+        <div class="conv-top">
+          <div class="conv-name">${c.type==='group'?'<span class="group-tag">群</span>':''}${c.name}</div>
+          <span class="conv-time">${last.time}</span>
+        </div>
+        <div class="conv-preview">
+          <span>${prefix}${last.text}</span>
+          ${c.unread?`<span class="unread-badge">${c.unread}</span>`:''}
+        </div>
+        <div class="conv-acc">${acc.name}${c.unseen?` · 这里未看 ${c.unseen}`:''}</div>
+      </div>
+    </button>`;
+  }).join('');
+}
+
+function selectChat(key) {
+  state.selectedChat = key;
+  const c = CHATS.find(x => x.key === key);
+  if (c) c.unseen = 0;
+  document.getElementById('inboxBody').classList.add('show-thread');
+  renderConversations();
+  renderThread();
+}
+function closeMobileThread() {
+  document.getElementById('inboxBody').classList.remove('show-thread');
+}
+function toggleInfoDrawer() {
+  state.infoOpen = !state.infoOpen;
+  document.getElementById('infoDrawer').classList.toggle('open', state.infoOpen);
+  document.getElementById('infoToggleBtn').classList.toggle('active', state.infoOpen);
+}
+
+function renderThread() {
+  const c = CHATS.find(x => x.key === state.selectedChat) || CHATS[0];
+  const acc = ACCOUNTS.find(a => a.id === c.accountId);
+  document.getElementById('threadAvatar').innerHTML = `<span class="avatar sm" style="background:${c.color}">${c.name.slice(0,1)}</span>`;
+  document.getElementById('threadName').textContent = c.name + (c.dept ? ' · ' + c.dept : '');
+  document.getElementById('threadSub').textContent = `${pLabel(acc.platform)} · ${acc.name} · ${c.type==='group'?'群聊':'私聊'}`;
+  document.getElementById('composerSrc').innerHTML = `${pDot(acc.platform)} 通过 <strong>${acc.name}</strong> 以本人身份发送`;
+
+  const readText = { read: '平台已读', unread: '平台未读', unknown: '平台状态未知' };
+  document.getElementById('msgHistory').innerHTML = `<div class="msg-day">今天</div>` + c.messages.map(m => `
+    <div class="msg-item ${m.dir}">
+      <span class="avatar sm" style="background:${m.dir==='outbound'?'var(--accent-solid)':c.color}">${m.dir==='outbound'?'我':m.sender.slice(0,1)}</span>
+      <div class="msg-main">
+        <div class="msg-meta">
+          <span>${m.sender}</span>
+          <span>${m.time}</span>
+          ${m.dir==='inbound'?`<span class="read-ev">${readText[m.read]||'平台状态未知'}</span>`:''}
+          ${m.viaAgent?`<span class="agent-tag">由 Roami Agent 代发 · ${m.viaAgent}</span>`:''}
+        </div>
+        <div class="bubble">${m.text}</div>
+      </div>
+    </div>
+  `).join('');
+  const hist = document.getElementById('msgHistory');
+  hist.scrollTop = hist.scrollHeight;
+
+  document.getElementById('infoDrawer').innerHTML = `
+    <div style="display:flex;align-items:center;gap:10px;">
+      <span class="avatar" style="background:${c.color}">${c.name.slice(0,1)}</span>
+      <div><div style="font-weight:600;">${c.name}</div><div style="font-size:var(--fs-meta);color:var(--text-dim);">${c.dept}</div></div>
+    </div>
+    <dl>
+      <dt>会话类型</dt><dd>${c.type==='group'?'群聊':'私聊'}</dd>
+      <dt>会话 ID</dt><dd><code>${c.chatId}</code></dd>
+      <dt>来源账号</dt><dd>${acc.name}</dd>
+      <dt>已同步消息</dt><dd>${c.messages.length} 条</dd>
+      <dt>平台状态</dt><dd>未读 ${c.unread} · 未知 ${c.unknown}</dd>
+      <dt>这里未看</dt><dd>${c.unseen} 条</dd>
+    </dl>
+    <div style="font-size:var(--fs-meta);color:var(--text-dim);border-top:1px solid var(--border-subtle);padding-top:10px;">
+      打开消息仅记录“这里看过”，不自动改写平台已读状态。
+    </div>
+  `;
+}
+
+function handleComposerKey(e) {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendManualMessage(); }
+}
+function sendManualMessage() {
+  const input = document.getElementById('composerInput');
+  const txt = input.value.trim();
+  if (!txt) return;
+  const c = CHATS.find(x => x.key === state.selectedChat);
+  c.messages.push({ id: 'm_' + Date.now(), dir: 'outbound', sender: '我', time: '刚刚', read: 'read', text: txt });
+  input.value = '';
+  renderConversations();
+  renderThread();
+  showToast('已通过本人身份发送（回执已落库）');
+}
+
+/* Scene 3 Drawer */
+function openDrawer(platform) {
+  const isFeishu = platform === 'feishu';
+  document.getElementById('drawerTitle').textContent = isFeishu ? '飞书 · 授权与 Agent 发信策略' : '钉钉 · 组织授权与发信策略';
+  document.getElementById('drawerBody').innerHTML = `
+    <div class="step-card">
+      <div class="step-head"><strong>1. 官方 CLI 与应用配置</strong><span class="pill ok">已就绪</span></div>
+      <div style="font-size:var(--fs-meta);color:var(--text-dim);">复用 SuperWork 封装的官方 <code>${isFeishu?'lark-cli':'dws'}</code> 传输层，凭据隔离保存在插件私有目录。</div>
+    </div>
+    <div class="step-card">
+      <div class="step-head"><strong>2. 本人 OAuth 扫码授权</strong><span class="pill ok">已授权</span></div>
+      <div style="display:flex;gap:12px;align-items:center;">
+        <div class="qr-sim" aria-label="授权二维码示意">
+          <svg width="112" height="112" viewBox="0 0 28 28" fill="#111"><rect x="1" y="1" width="7" height="7" fill="none" stroke="#111" stroke-width="2"/><rect x="3" y="3" width="3" height="3"/><rect x="20" y="1" width="7" height="7" fill="none" stroke="#111" stroke-width="2"/><rect x="22" y="3" width="3" height="3"/><rect x="1" y="20" width="7" height="7" fill="none" stroke="#111" stroke-width="2"/><rect x="3" y="22" width="3" height="3"/><rect x="11" y="2" width="2" height="4"/><rect x="15" y="4" width="2" height="6"/><rect x="10" y="10" width="4" height="4"/><rect x="16" y="12" width="3" height="3"/><rect x="21" y="11" width="4" height="2"/><rect x="11" y="17" width="3" height="5"/><rect x="16" y="19" width="5" height="2"/><rect x="23" y="17" width="3" height="6"/></svg>
+        </div>
+        <div style="font-size:var(--fs-meta);color:var(--text-dim);display:flex;flex-direction:column;gap:6px;">
+          <div>当前身份：<strong>${isFeishu?'ou_7a8f2c (研发中心)':'u_1092 (研发组织)'}</strong></div>
+          <div>发信权限：<code>${isFeishu?'im:message.send_as_user':'chat:+messages-send'}</code> <span class="pill ok">已开通</span></div>
+          <button class="btn sm" type="button" onclick="showToast('已生成新的 OAuth 授权二维码')">重新扫码授权</button>
+        </div>
+      </div>
+    </div>
+    <div class="step-card">
+      <div class="step-head"><strong>3. Agent 一句话代发安全策略</strong><span class="pill accent">CLI 自动生效</span></div>
+      <div style="display:flex;flex-direction:column;gap:8px;font-size:var(--fs-meta);">
+        <label style="display:flex;gap:8px;align-items:flex-start;">
+          <input type="radio" name="policy" value="confirm" ${state.sendPolicy==='confirm'?'checked':''} onchange="state.sendPolicy='confirm';showToast('已切换为：每次发信前确认')" />
+          <span><strong>每次发信前确认（推荐）</strong><br/><span style="color:var(--text-dim);">Agent 生成确认卡片，点击确认后再调用发信 API。</span></span>
+        </label>
+        <label style="display:flex;gap:8px;align-items:flex-start;">
+          <input type="radio" name="policy" value="whitelist" ${state.sendPolicy==='whitelist'?'checked':''} onchange="state.sendPolicy='whitelist';showToast('已切换为：白名单直发')" />
+          <span><strong>白名单直发，其余确认</strong><br/><span style="color:var(--text-dim);">白名单：Roami 核心研发群、林晓</span></span>
+        </label>
+        <label style="display:flex;gap:8px;align-items:flex-start;">
+          <input type="radio" name="policy" value="draft" ${state.sendPolicy==='draft'?'checked':''} onchange="state.sendPolicy='draft';showToast('已切换为：仅保存草稿')" />
+          <span><strong>仅保存草稿</strong><br/><span style="color:var(--text-dim);">仅写入会话草稿框，由人工在消息工作区发送。</span></span>
+        </label>
+      </div>
+    </div>
+  `;
+  document.getElementById('drawerBackdrop').classList.add('open');
+}
+function closeDrawer() { document.getElementById('drawerBackdrop').classList.remove('open'); }
+
+/* Scene 4: Agent Auto-Send Demo */
+function resetAgentDemo() {
+  document.getElementById('agentStream').innerHTML = `
+    <div class="chat-turn">
+      <div class="turn-role">Roami Agent · 就绪</div>
+      <div class="turn-text" style="color:var(--text-dim);">
+        已从 <code>/v1/tool-directory</code> 自动发现插件能力 <code>roami im</code>（包含 <code>contact search</code>、<code>chat list</code>、<code>send</code> 等 6 个命令）。点击下方任一预设指令，体验端到端查人、消歧、确认与真实投递闭环。
+      </div>
+    </div>
+  `;
+}
+
+function runAgentScenario(kind) {
+  const stream = document.getElementById('agentStream');
+  const id = 'card_' + Date.now();
+  if (kind === 'unique') {
+    stream.innerHTML += `
+      <div class="chat-turn">
+        <div class="turn-role">你</div>
+        <div class="turn-text">把刚才的 Q4 IM 连接器方案进度总结发给飞书上的林晓。</div>
+      </div>
+      <div class="chat-turn">
+        <div class="turn-role">Roami Agent <span class="pill accent">调用 roami im</span></div>
+        <div class="turn-text">已定位到唯一联系人 <strong>林晓（产品部 · 飞书工作账号）</strong>，请确认发送以下内容：</div>
+        <div class="confirm-card" id="${id}">
+          <div class="confirm-row">
+            <div style="display:flex;align-items:center;gap:8px;">${pDot('feishu')} <strong>发给：林晓（产品部）</strong> <span class="pill">私聊 · oc_linxiao</span></div>
+            <span class="pill warn">待确认 · 策略: 每次确认</span>
+          </div>
+          <textarea id="${id}_txt" style="width:100%;min-height:74px;padding:8px 10px;border-radius:var(--r-xs);border:1px solid var(--border);background:var(--bg-base);font-size:var(--fs-sm);">林晓你好，IM 连接器方案初稿已完成：推荐以插件承载 SuperWork 多平台连接器，并在平台层补齐 Plugin→CLI/Agent 自动绑定，支持飞书和钉钉一句话代发。交互原型与技术文档已放进仓库，下午评审可直接看。</textarea>
+          <div class="confirm-row">
+            <span style="font-size:var(--fs-meta);color:var(--text-dim);">幂等键：<code>idem_9a3f7c01</code></span>
+            <div style="display:flex;gap:8px;">
+              <button class="btn sm" type="button" onclick="cancelSend('${id}')">取消</button>
+              <button class="btn sm primary" type="button" onclick="confirmSend('${id}','acc-feishu:oc_linxiao','Q4方案总结')">确认发送</button>
+            </div>
+          </div>
+          <details class="cli-details">
+            <summary style="cursor:pointer;">查看 CLI 执行记录</summary>
+            <pre>$ roami im contact search --name "林晓" --platform feishu --json
+{"items":[{"chat_id":"oc_linxiao","name":"林晓","dept":"产品部","account_id":"acc-feishu","confidence":0.99}]}</pre>
+          </details>
+        </div>
+      </div>
+    `;
+  } else {
+    stream.innerHTML += `
+      <div class="chat-turn">
+        <div class="turn-role">你</div>
+        <div class="turn-text">给王磊发个消息：明天上午 10 点一起联调连接器接口。</div>
+      </div>
+      <div class="chat-turn">
+        <div class="turn-role">Roami Agent <span class="pill warn">需要消歧</span></div>
+        <div class="turn-text">检索到 <strong>2 位同名同事「王磊」</strong>，为避免发错人，请选择目标联系人：</div>
+        <div class="confirm-card" id="${id}">
+          <div class="candidate-list">
+            <button class="candidate-btn" type="button" onclick="pickCandidate('${id}','acc-ding:cid_wanglei','钉钉 · 研发组织','王磊（基础架构部）','dingtalk')">
+              <span style="display:flex;align-items:center;gap:8px;">${pDot('dingtalk')} <strong>王磊 · 基础架构部</strong> <span class="pill ok">10分钟前沟通过</span></span>
+              <span style="font-size:var(--fs-meta);color:var(--accent);">选择此人 →</span>
+            </button>
+            <button class="candidate-btn" type="button" onclick="pickCandidate('${id}','acc-feishu:oc_wanglei_pm','飞书 · 工作账号','王磊（产品部）','feishu')">
+              <span style="display:flex;align-items:center;gap:8px;">${pDot('feishu')} <strong>王磊 · 产品部</strong> <span class="pill">昨天沟通过</span></span>
+              <span style="font-size:var(--fs-meta);color:var(--accent);">选择此人 →</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+  stream.scrollTop = stream.scrollHeight;
+}
+
+function pickCandidate(id, chatKey, accName, displayName, platform) {
+  const card = document.getElementById(id);
+  card.innerHTML = `
+    <div class="confirm-row">
+      <div style="display:flex;align-items:center;gap:8px;">${pDot(platform)} <strong>发给：${displayName}</strong> <span class="pill">${accName}</span></div>
+      <span class="pill warn">待确认</span>
+    </div>
+    <textarea id="${id}_txt" style="width:100%;min-height:60px;padding:8px 10px;border-radius:var(--r-xs);border:1px solid var(--border);background:var(--bg-base);font-size:var(--fs-sm);">明天上午 10 点一起联调连接器接口，方便吗？</textarea>
+    <div class="confirm-row">
+      <span style="font-size:var(--fs-meta);color:var(--text-dim);">幂等键：<code>idem_b41d8e22</code></span>
+      <div style="display:flex;gap:8px;">
+        <button class="btn sm" type="button" onclick="cancelSend('${id}')">取消</button>
+        <button class="btn sm primary" type="button" onclick="confirmSend('${id}','${chatKey}','联调通知')">确认发送</button>
+      </div>
+    </div>
+  `;
+}
+
+function cancelSend(id) {
+  const card = document.getElementById(id);
+  card.innerHTML = `<div style="font-size:var(--fs-sm);color:var(--text-dim);">已取消发送，未调用外部平台接口。</div>`;
+}
+
+function confirmSend(id, chatKey, taskLabel) {
+  const txt = document.getElementById(id + '_txt').value.trim();
+  const c = CHATS.find(x => x.key === chatKey);
+  const msgId = 'om_' + Math.random().toString(16).slice(2, 12);
+  if (c) {
+    c.messages.push({ id: msgId, dir: 'outbound', sender: '我', time: '刚刚', read: 'read', viaAgent: taskLabel, text: txt });
+  }
+  const card = document.getElementById(id);
+  card.classList.add('done');
+  card.innerHTML = `
+    <div class="confirm-row">
+      <strong>已发送给 ${c ? c.name : '目标联系人'}</strong>
+      <span class="pill ok">平台回执已确认 · ${msgId}</span>
+    </div>
+    <div style="font-size:var(--fs-sm);color:var(--text-dim);background:var(--bg-base);padding:8px 10px;border-radius:var(--r-xs);border:1px solid var(--border-subtle);">${txt}</div>
+    <div class="confirm-row">
+      <span style="font-size:var(--fs-meta);color:var(--text-dim);">已同步写入消息工作区与宿主审计日志</span>
+      <button class="btn sm" type="button" onclick="state.selectedChat='${chatKey}';switchScene('messages')">在消息工作区查看 →</button>
+    </div>
+    <details class="cli-details">
+      <summary style="cursor:pointer;">查看真实回执 JSON</summary>
+      <pre>$ roami im send --account ${c?c.accountId:'acc-feishu'} --chat ${c?c.chatId:'oc_xxx'} --idempotency-key idem_9a3f7c01 --text "..." --json
+{"status":"delivered","message_id":"${msgId}","chat_id":"${c?c.chatId:'oc_xxx'}","delivered_at":"2026-12-25T11:35:02+08:00"}</pre>
+    </details>
+  `;
+  showToast('消息已投递，回执 ' + msgId);
+}
+
+/* Scene 5: Personal Agent Inbound + Dynamic Rule Script */
+const RULE_VERSIONS = {
+  v3: {
+    version: 'v3',
+    summary: '初始版本：仅监听老板私聊实时提醒',
+    rules: [
+      { id: 'r_boss', title: '紧急私聊实时提醒', trigger: '实时触发', triggerKind: 'warn', condition: '飞书/钉钉 · 联系人=张总', action: 'notify（首页提炼摘要）' }
+    ],
+    code: `# Roami IM -> 个人智能体规则脚本 (version: v3)
+# 运行于受限 Python 沙箱 (2s CPU / 256MB RAM / 无网络)，仅产出触发计划
+
+def on_message(event, ctx):
+    if event.type != "message.received" or event.direction != "inbound":
+        return
+
+    # 规则 1：紧急联系人私聊实时摘要提醒
+    if event.sender_name == "张总" and event.chat_type == "p2p":
+        ctx.trigger(
+            rule_id="r_boss",
+            action="notify",
+            priority="high",
+            hint="提炼核心诉求并在首页置顶提醒"
+        )`
+  },
+  v4: {
+    version: 'v4',
+    summary: '新增：林晓5分钟未读起草回复 + 核心研发群18:00汇总',
+    rules: [
+      { id: 'r_boss', title: '紧急私聊实时提醒', trigger: '实时触发', triggerKind: 'warn', condition: '飞书/钉钉 · 联系人=张总', action: 'notify（首页提炼摘要）' },
+      { id: 'r_linxiao', title: '林晓未读延迟起草回复', trigger: '未读延迟 5m', triggerKind: 'accent', condition: '飞书 · 联系人=林晓 · 平台未读 ≥ 5 分钟', action: 'draft_reply（结合记忆起草回复待确认）', isNew: true },
+      { id: 'r_dev_digest', title: '核心研发群每日定时汇总', trigger: '定时汇总 18:00', triggerKind: 'default', condition: '飞书 · 群聊=Roami 核心研发群', action: 'digest（18:00 打包一次上下文生成简报）', isNew: true }
+    ],
+    code: `# Roami IM -> 个人智能体规则脚本 (version: v4)
+# 由首页个人智能体根据用户对话增量生成并回放校验
+
+def on_message(event, ctx):
+    if event.type != "message.received" or event.direction != "inbound":
+        return
+
+    # 规则 1：紧急联系人私聊实时摘要提醒
+    if event.sender_name == "张总" and event.chat_type == "p2p":
+        ctx.trigger(rule_id="r_boss", action="notify", priority="high")
+
+    # 规则 2（新增）：林晓飞书消息 5 分钟仍未读 -> 总结并起草回复
+    if event.platform == "feishu" and event.sender_name == "林晓":
+        ctx.trigger(
+            rule_id="r_linxiao",
+            action="draft_reply",
+            delay_seconds=300,
+            condition=ctx.require_unread(source="platform_self", max_wait_seconds=300),
+            hint="结合项目进展总结重点并起草回复，推送确认卡"
+        )
+
+    # 规则 3（新增）：研发群消息不实时打扰，18:00 汇总简报
+    if event.chat_name == "Roami 核心研发群":
+        ctx.digest(rule_id="r_dev_digest", bucket="daily_1800", schedule="18:00")`
+  },
+  v5: {
+    version: 'v5',
+    summary: '微调：林晓等待改 2 分钟 + 钉钉“线上告警”实时派生排障任务',
+    rules: [
+      { id: 'r_boss', title: '紧急私聊实时提醒', trigger: '实时触发', triggerKind: 'warn', condition: '飞书/钉钉 · 联系人=张总', action: 'notify（首页提炼摘要）' },
+      { id: 'r_linxiao', title: '林晓未读延迟起草回复', trigger: '未读延迟 2m', triggerKind: 'accent', condition: '飞书 · 联系人=林晓 · 平台未读 ≥ 2 分钟', action: 'draft_reply（结合记忆起草回复待确认）', isNew: true },
+      { id: 'r_dev_digest', title: '核心研发群每日定时汇总', trigger: '定时汇总 18:00', triggerKind: 'default', condition: '飞书 · 群聊=Roami 核心研发群', action: 'digest（18:00 打包一次上下文生成简报）' },
+      { id: 'r_alert', title: '钉钉线上告警自动派生排障', trigger: '实时触发', triggerKind: 'warn', condition: '钉钉 · 正文包含“线上告警”或“P0”', action: 'spawn_task（立即唤醒个人智能体并派生日志排障任务）', isNew: true }
+    ],
+    code: `# Roami IM -> 个人智能体规则脚本 (version: v5)
+# 由首页个人智能体根据用户对话动态微调
+
+def on_message(event, ctx):
+    if event.type != "message.received" or event.direction != "inbound":
+        return
+
+    if event.sender_name == "张总" and event.chat_type == "p2p":
+        ctx.trigger(rule_id="r_boss", action="notify", priority="high")
+
+    # 规则 2（已调优）：等待时间 300s -> 120s
+    if event.platform == "feishu" and event.sender_name == "林晓":
+        ctx.trigger(
+            rule_id="r_linxiao",
+            action="draft_reply",
+            delay_seconds=120,
+            condition=ctx.require_unread(source="platform_self", max_wait_seconds=120),
+            hint="结合项目进展总结重点并起草回复，推送确认卡"
+        )
+
+    if event.chat_name == "Roami 核心研发群":
+        ctx.digest(rule_id="r_dev_digest", bucket="daily_1800", schedule="18:00")
+
+    # 规则 4（新增）：钉钉线上告警实时唤醒并派生后台排障任务
+    if event.platform == "dingtalk" and ("线上告警" in event.text or "P0" in event.text):
+        ctx.trigger(
+            rule_id="r_alert",
+            action="spawn_task",
+            priority="urgent",
+            hint="立即拉起日志排障任务并将初步结论回报首页"
+        )`
+  }
+};
+
+let ruleState = {
+  active: 'v3',
+  history: ['v3'],
+  tab: 'visual',
+  enabled: true,
+  maxAction: 'spawn_task',
+  quietHours: '22:00 - 08:30',
+  rateLimit: '10 次/小时 · 15s 合批'
+};
+
+function setScriptTab(tab) {
+  ruleState.tab = tab;
+  document.querySelectorAll('#scriptViewSeg button').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  renderRuleWorkbench();
+}
+
+function renderRuleWorkbench() {
+  const cur = RULE_VERSIONS[ruleState.active];
+  document.getElementById('ruleVerBadge').textContent = '生效版本: ' + cur.version;
+  document.getElementById('rollbackBtn').style.display = ruleState.history.length > 1 ? 'inline-flex' : 'none';
+  const body = document.getElementById('scriptBody');
+
+  if (ruleState.tab === 'visual') {
+    body.innerHTML = `
+      <div style="font-size:var(--fs-meta);color:var(--text-dim);">当前规则由 <code>rules.py (${cur.version})</code> 解析展示，共 ${cur.rules.length} 条生效规则：</div>
+      ${cur.rules.map(r => `
+        <div class="rule-item-card ${r.isNew?'highlight':''}">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+            <strong style="font-size:var(--fs-sm);">${r.title}</strong>
+            <span class="pill ${r.triggerKind==='default'?'':r.triggerKind}">${r.trigger}</span>
+          </div>
+          <div style="font-size:var(--fs-meta);color:var(--text-dim);">条件：${r.condition}</div>
+          <div style="font-size:var(--fs-meta);color:var(--text-bright);">执行：<code>${r.action}</code></div>
+        </div>
+      `).join('')}
+      <div style="font-size:var(--fs-micro);color:var(--text-dimmer);margin-top:4px;">版本栈：${ruleState.history.join(' → ')}</div>
+    `;
+  } else if (ruleState.tab === 'code') {
+    body.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;font-size:var(--fs-meta);color:var(--text-dim);">
+        <span>当前生效脚本：<code>rules.py</code></span>
+        <span class="pill ok">AST 校验通过 · 无网络权限</span>
+      </div>
+      <pre class="code-view">${cur.code.replace(/</g,'&lt;')}</pre>
+    `;
+  } else {
+    body.innerHTML = `
+      <div class="cfg-row">
+        <div><strong>接入首页个人智能体</strong><div style="font-size:var(--fs-meta);color:var(--text-dim);">本机直连 main-conversation，无需 Webhook</div></div>
+        <button class="switch ${ruleState.enabled?'on':''}" type="button" onclick="ruleState.enabled=!ruleState.enabled;renderRuleWorkbench();showToast(ruleState.enabled?'已开启消息入站通路':'已暂停消息入站通路')"></button>
+      </div>
+      <div class="cfg-row">
+        <div><strong>参与流入的账号</strong><div style="font-size:var(--fs-meta);color:var(--text-dim);">飞书 · 工作账号、钉钉 · 研发组织</div></div>
+        <span class="pill ok">2 / 3 已选</span>
+      </div>
+      <div class="cfg-row">
+        <div><strong>防风暴与免打扰</strong><div style="font-size:var(--fs-meta);color:var(--text-dim);">静默 ${ruleState.quietHours} · ${ruleState.rateLimit}</div></div>
+        <span class="pill">宿主强约束</span>
+      </div>
+      <div class="cfg-row">
+        <div><strong>最高执行权限天花板</strong><div style="font-size:var(--fs-meta);color:var(--text-dim);">规则脚本不得超过此上限</div></div>
+        <select style="background:var(--bg-base);border:1px solid var(--border);border-radius:var(--r-xs);padding:4px 8px;font-size:var(--fs-meta);" onchange="ruleState.maxAction=this.value;showToast('已更新最高执行上限')">
+          <option value="notify" ${ruleState.maxAction==='notify'?'selected':''}>仅摘要提醒</option>
+          <option value="draft_reply" ${ruleState.maxAction==='draft_reply'?'selected':''}>允许起草回复</option>
+          <option value="spawn_task" ${ruleState.maxAction==='spawn_task'?'selected':''}>允许派生任务</option>
+        </select>
+      </div>
+    `;
+  }
+}
+
+function resetRulesDemo() {
+  ruleState.active = 'v3';
+  ruleState.history = ['v3'];
+  renderRuleWorkbench();
+  document.getElementById('rulesChatStream').innerHTML = `
+    <div class="chat-turn">
+      <div class="turn-role">首页个人智能体 · 数据通路已连接</div>
+      <div class="turn-text" style="color:var(--text-dim);">
+        IM 连接器已通过本机受控通路接入首页个人智能体（当前生效规则 <code>v3</code>）。你可以直接用自然语言告诉我希望怎么处理飞书/钉钉消息，我会自动调整右侧的 <code>rules.py</code> 规则脚本并先用历史消息回放验证。
+      </div>
+    </div>
+  `;
+}
+
+function runRuleChat(step) {
+  const stream = document.getElementById('rulesChatStream');
+  const cardId = 'rcard_' + Date.now();
+  if (step === 'gen_v4') {
+    stream.innerHTML += `
+      <div class="chat-turn">
+        <div class="turn-role">你</div>
+        <div class="turn-text">以后飞书上林晓发来的消息，如果我 5 分钟没看，你就帮我总结重点并起草一个回复；核心研发群里的消息不用实时打扰我，每天下午 6 点汇总一次就行。</div>
+      </div>
+      <div class="chat-turn">
+        <div class="turn-role">首页个人智能体 <span class="pill accent">调用 roami im rule draft &amp; preview</span></div>
+        <div class="turn-text">已基于当前 <code>${ruleState.active}</code> 增量生成规则脚本草稿 <strong>v4</strong>，并拿近 24 小时真实消息做了 Dry-run 回放：</div>
+        <div class="confirm-card" id="${cardId}">
+          <div class="confirm-row">
+            <strong>规则变更预览（${ruleState.active} → v4）</strong>
+            <span class="pill ok">AST 校验通过 · 沙箱安全</span>
+          </div>
+          <div class="replay-box">
+            <strong>近 24h 样本回放结果（共命中 3 条，0 条误报）：</strong>
+            <div>· [飞书·林晓 10:48] 平台未读超 5m → 触发 <code>draft_reply</code>（起草回复待确认）</div>
+            <div>· [飞书·Roami 核心研发群 ×2] → 投入 <code>daily_1800</code> 汇总桶（不实时打扰）</div>
+          </div>
+          <div class="confirm-row">
+            <button class="btn sm ghost" type="button" onclick="setScriptTab('code')">查看完整脚本</button>
+            <div style="display:flex;gap:8px;">
+              <button class="btn sm" type="button" onclick="document.getElementById('${cardId}').innerHTML='已放弃草稿 v4。'">放弃</button>
+              <button class="btn sm primary" type="button" onclick="publishRuleVersion('${cardId}','v4')">发布生效 (v4)</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  } else {
+    stream.innerHTML += `
+      <div class="chat-turn">
+        <div class="turn-role">你</div>
+        <div class="turn-text">把林晓的未读等待改成 2 分钟，再加一条：钉钉里包含“线上告警”的消息立刻唤醒我并派生日志排障任务。</div>
+      </div>
+      <div class="chat-turn">
+        <div class="turn-role">首页个人智能体 <span class="pill accent">调用 roami im rule draft &amp; preview</span></div>
+        <div class="turn-text">已在规则脚本中把林晓等待时间从 <code>300s</code> 调整为 <code>120s</code>，并新增钉钉告警实时规则 <strong>v5</strong>：</div>
+        <div class="confirm-card" id="${cardId}">
+          <div class="confirm-row">
+            <strong>规则变更预览（${ruleState.active} → v5）</strong>
+            <span class="pill warn">含 spawn_task · 符合宿主权限上限</span>
+          </div>
+          <div class="replay-box">
+            <strong>脚本 Diff 摘要：</strong>
+            <div>~ r_linxiao: <code>delay_seconds: 300 → 120</code></div>
+            <div>+ r_alert: <code>platform == "dingtalk" and ("线上告警" in text) → spawn_task</code></div>
+          </div>
+          <div class="confirm-row">
+            <button class="btn sm ghost" type="button" onclick="setScriptTab('code')">切换右侧源码视图</button>
+            <button class="btn sm primary" type="button" onclick="publishRuleVersion('${cardId}','v5')">发布生效 (v5)</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+  stream.scrollTop = stream.scrollHeight;
+}
+
+function publishRuleVersion(cardId, ver) {
+  ruleState.active = ver;
+  if (ruleState.history[ruleState.history.length - 1] !== ver) ruleState.history.push(ver);
+  renderRuleWorkbench();
+  const card = document.getElementById(cardId);
+  card.classList.add('done');
+  card.innerHTML = `<div class="confirm-row"><strong>规则脚本 ${ver} 已热生效</strong><span class="pill ok">已写入 hook_versions</span></div><div style="font-size:var(--fs-meta);color:var(--text-dim);">右侧可视化规则与 <code>rules.py</code> 源码已同步更新，随时可一键回滚。</div>`;
+  showToast('规则脚本 ' + ver + ' 已发布生效');
+}
+
+function rollbackRuleVersion() {
+  if (ruleState.history.length <= 1) return;
+  ruleState.history.pop();
+  ruleState.active = ruleState.history[ruleState.history.length - 1];
+  renderRuleWorkbench();
+  showToast('已回滚至 ' + ruleState.active);
+}
+
+function simulateInboundTrigger() {
+  const stream = document.getElementById('rulesChatStream');
+  const id = 'inb_' + Date.now();
+  const isV5 = ruleState.active === 'v5';
+  const title = isV5 ? '钉钉 · 研发组织 · 王磊（命中 r_alert 实时触发）' : '飞书 · 工作账号 · 林晓（命中 r_linxiao 未读延迟触发）';
+  const incoming = isV5 ? '【线上告警】网关延迟 P99 飙升至 1.8s，请帮忙看下最近一次发版日志！' : '刚才评审提前到下午 2 点了，你的 IM 连接器原型链接能先发我吗？';
+  const draft = isV5 ? '已自动派生后台排障任务 #t-log-904，正在拉取最近 15 分钟网关错误日志与变更记录，预计 30 秒内给出根因。' : '收到，原型链接已经整理好了，我这就发你，下午 2 点准时过。';
+
+  stream.innerHTML += `
+    <div class="chat-turn">
+      <div class="turn-role">首页个人智能体 <span class="pill ok">入站事件触发 · ${ruleState.active}</span></div>
+      <div class="confirm-card" id="${id}">
+        <div class="confirm-row">
+          <div style="display:flex;align-items:center;gap:6px;">${pDot(isV5?'dingtalk':'feishu')} <strong>${title}</strong></div>
+          <span class="pill accent">${isV5?'spawn_task':'draft_reply'}</span>
+        </div>
+        <div style="font-size:var(--fs-meta);color:var(--text-dim);border-left:2px solid var(--border);padding-left:8px;">原消息：${incoming}</div>
+        <div style="font-size:var(--fs-sm);"><strong>个人智能体处理结果：</strong>${draft}</div>
+        <div class="confirm-row">
+          <span style="font-size:var(--fs-micro);color:var(--text-dimmer);">event_uid: ev_${id.slice(-6)} · 已去重</span>
+          <button class="btn sm primary" type="button" onclick="confirmSendFromInbound('${id}','${isV5?'acc-ding:cid_wanglei':'acc-feishu:oc_linxiao'}','${draft.replace(/'/g,"")}')">${isV5?'同步进度回钉钉':'一键发送此草稿到飞书'}</button>
+        </div>
+      </div>
+    </div>
+  `;
+  stream.scrollTop = stream.scrollHeight;
+}
+
+function confirmSendFromInbound(id, chatKey, text) {
+  const c = CHATS.find(x => x.key === chatKey);
+  const msgId = 'om_' + Math.random().toString(16).slice(2, 10);
+  if (c) c.messages.push({ id: msgId, dir: 'outbound', sender: '我', time: '刚刚', read: 'read', viaAgent: '个人智能体入站闭环', text });
+  const card = document.getElementById(id);
+  card.classList.add('done');
+  card.innerHTML = `<div class="confirm-row"><strong>已闭环回发给 ${c?c.name:'同事'}</strong><span class="pill ok">delivered · ${msgId}</span></div><div style="font-size:var(--fs-meta);color:var(--text-dim);">消息已投递并同步到消息工作区。</div><button class="btn sm" type="button" onclick="state.selectedChat='${chatKey}';switchScene('messages')">在消息工作区查看 →</button>`;
+  showToast('入站触发已完成闭环回发 (' + msgId + ')');
+}
+
+// Init
+renderAccountStrip();
+renderConversations();
+renderThread();
+resetAgentDemo();
+resetRulesDemo();
+</script>
+</body>
+</html>
