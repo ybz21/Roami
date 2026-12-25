@@ -2,7 +2,7 @@
 // 会话名、切回终端、文件面板都在上方的会话工具条里，这里不再重复一行头部。
 // Claude、Codex 共用，差异只在 accent、占位文案与消息渲染(renderMessage)。
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { appendPaths, atPath } from '../../agent-paths'
+import { atPaths } from '../../agent-paths'
 import { Button, App as AntApp } from 'antd'
 import { api, upload, makeClipboardImageFile } from '../../api'
 import { PromptPanel } from '../prompt'
@@ -13,18 +13,19 @@ import { groupRuns } from './runs'
 import { ToolRun } from './ToolRun'
 import { LiveTail } from './LiveTail'
 import { useLayout } from '../../layout'
-import { ArrowToBottom, ArrowUp, ChevronDown, FileTextIcon, PaperclipIcon, TerminalIcon } from '../../icons'
+import { ArrowToBottom, ArrowUp, ChevronDown, CloseIcon, FileTextIcon, PaperclipIcon, TerminalIcon } from '../../icons'
 import { SESSION_MIME, buildIntro, canDrop, readDrag, type SessionDrag } from '../shell/session-drop'
 import { sessionDraftKey } from './session-draft'
 import { reachEarlierTop } from './earlier-autoload'
 import { useAgentDraft } from '../agent/chat/useAgentDraft'
 import { useGatewaySessionModelTitle } from '../capabilities/gateway/gateway-model-catalog'
-import { currentNodeId } from '../cluster/node-url'
+import { currentNodeId, nodeApi } from '../cluster/node-url'
+import { IMG_EXT } from '../files/file-format'
 import { useWorkspaceStateStore } from '../../view-state'
 import { sessionDisplay } from '../sessions/session-label'
 import { ChatActionsProvider } from './actions'
 import type { TaskIndex } from './tasks'
-import ConversationComposer from './ConversationComposer'
+import ConversationComposer, { type ComposerAttachmentItem } from './ConversationComposer'
 import { ComposerPlus } from './ComposerPlus'
 import { StatusBar, type StatusActions } from './StatusBar'
 import type { AgentStatus } from './status'
@@ -165,10 +166,42 @@ export function ChatShell({ name, sessionIdentity, accent, placeholder, messages
   // 触屏上点按钮不夺走文本框焦点 → 软键盘不收起 → 布局不回弹，click 不会落空（同 App 的 noBlur）。
   const noBlur = (e: React.MouseEvent) => { if (isMobile) e.preventDefault() }
 
-  // 把文本追加进输入框末尾（语音识别结果 / 路径插入共用）
+  const [attachedFiles, setAttachedFiles] = useState<ComposerAttachmentItem[]>([])
+  useEffect(() => { setAttachedFiles([]) }, [draftKey])
+
+  const normalizeAttachedPath = (raw: string) => {
+    const trimmed = raw.trim()
+    const m = /^@file\[path=([^\]]+)\]$/.exec(trimmed)
+    if (m) return m[1].trim()
+    return trimmed.startsWith('@') ? trimmed.slice(1).trim() : trimmed
+  }
+
+  const addAttachedPaths = (paths: string[]) => {
+    const cleaned = paths.map(normalizeAttachedPath).filter(Boolean)
+    if (!cleaned.length) return
+    setAttachedFiles((prev) => {
+      const seen = new Set(prev.map((item) => item.path))
+      const added: ComposerAttachmentItem[] = []
+      for (const path of cleaned) {
+        if (seen.has(path)) continue
+        seen.add(path)
+        const name = path.split('/').filter(Boolean).pop() || path
+        const ext = (name.split('.').pop() || '').toLowerCase()
+        added.push({
+          id: `${path}:${Date.now()}:${Math.random().toString(36).slice(2, 6)}`,
+          name,
+          path,
+          isImage: IMG_EXT.includes(ext),
+        })
+      }
+      return added.length ? [...prev, ...added] : prev
+    })
+  }
+
+  // 把文本追加进输入框末尾（语音识别结果共用）
   const appendText = (s: string) => setInput((v) => (v ? v.replace(/\s*$/, ' ') : '') + s + ' ')
-  // 把路径以 @引用 插进输入框（文件侧栏「@」按钮 / 拖拽共用），与终端 toMention 一致
-  const insertPath = (p: string) => appendText(atPath(p))
+  // 拖拽/点击「@」插入的文件以芯片形式挂在输入区上方，发送时自动拼成 @file[path=...]
+  const insertPath = (p: string) => addAttachedPaths([p])
   // 对话视图里拖进来一个会话：和终端那边同一件事，同一段介绍词
   const introduce = async (drag: SessionDrag) => {
     if (blockedReason) { setSendErr(blockedReason); return }
@@ -185,23 +218,21 @@ export function ChatShell({ name, sessionIdentity, accent, placeholder, messages
     } catch (e: any) { message.error(e.message) }
   }
 
-  // 图片上传到 /tmp 并把完整路径插进输入框（等同桌面 Ctrl+V：不污染工作目录，模型按绝对路径读取）
+  // 图片上传到 /tmp 并以缩略图芯片挂到输入区（不把原始路径文字塞进文本框）
   const uploadImagesToTmp = async (images: File[]) => {
     if (!images.length) return
     const res = await upload('/tmp', images)
-    setInput((v) => appendPaths(v, res.saved))
+    addAttachedPaths(res.saved)
     message.success(t('chat.uploadedFiles', { count: images.length, dir: '/tmp' }))
   }
 
-  // 普通文件上传到会话工作目录并插入文件名，方便直接让模型处理
+  // 普通文件上传到会话工作目录并以文件芯片挂到输入区
   const uploadFilesToCwd = async (files: File[]) => {
     if (!files.length) return
     const dir = uploadDirectory || (await api('GET', `/sessions/${encodeURIComponent(name)}/cwd`))?.data?.dir
     if (!dir) { message.error(t('chat.cwdMissing')); return }
     const res = await upload(dir, files)
-    // 插完整路径而不是文件名：@ 后面跟绝对路径，模型不必猜「相对谁」——
-    // agent 的工作目录未必就是这个 dir（worktree、cd 过、子 agent 都可能不同）。
-    setInput((v) => appendPaths(v, res.saved))
+    addAttachedPaths(res.saved)
     message.success(t('chat.uploadedFiles', { count: res.saved.length, dir }))
   }
 
@@ -461,7 +492,9 @@ export function ChatShell({ name, sessionIdentity, accent, placeholder, messages
   }, [messages, readOnly])
 
   const send = async () => {
-    const original = input, text = original.trim()
+    const original = input
+    const filePrefix = atPaths(attachedFiles.map((item) => item.path || '').filter(Boolean)).trim()
+    const text = [filePrefix, original.trim()].filter(Boolean).join(' ')
     if (!text || sending || blockedReason) return
     setSending(true); setSendErr('')
     try {
@@ -473,6 +506,7 @@ export function ChatShell({ name, sessionIdentity, accent, placeholder, messages
         try { unchanged = (localStorage.getItem(draftKey) || '') === original } catch { /* Keep sending without storage. */ }
         if (unchanged) setInput('')
       }
+      setAttachedFiles([])
       atBottom.current = true
       if (showOutbox) setOutbox((q) => [...q, { id: q.length ? q[q.length - 1].id + 1 : 1, text }])
     }
@@ -624,8 +658,32 @@ export function ChatShell({ name, sessionIdentity, accent, placeholder, messages
         {!readOnly && <div className="conversation-composer-dock">
           <input ref={fileRef} type="file" multiple style={{ display: 'none' }} onChange={event => { const files = Array.from(event.target.files || []); event.target.value = ''; if (files.length) void doUpload(files) }} />
           <ConversationComposer value={input} onChange={setInput} label={placeholder} placeholder={placeholder} disabled={composerDisabled} onPaste={onPaste}
+            hasAttachments={attachedFiles.length > 0}
+            attachments={attachedFiles.length > 0 ? (
+              <div className="conversation-composer-attachments" role="list" aria-label={t('agent.composer.addFiles')}>
+                {attachedFiles.map((item) => (
+                  <span key={item.id} className="conversation-composer-chip" role="listitem">
+                    {item.isImage && item.path ? (
+                      <img className="conversation-composer-chip-thumb" src={nodeApi(`/file/raw?path=${encodeURIComponent(item.path)}`)} alt={item.name} />
+                    ) : (
+                      <FileTextIcon size={14} />
+                    )}
+                    <span className="conversation-composer-chip-name" title={item.path || item.name}>{item.name}</span>
+                    <button
+                      type="button"
+                      className="conversation-composer-chip-remove"
+                      aria-label={t('agent.composer.removeFile', { name: item.name })}
+                      onMouseDown={noBlur}
+                      onClick={() => setAttachedFiles((prev) => prev.filter((f) => f.id !== item.id))}
+                    >
+                      <CloseIcon size={12} />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            ) : undefined}
             header={(hasStatus || unread > 0) && <StatusBar hideModel status={status || {}} accent={accent} unread={unread} onJump={jump} actions={statusActions} />}
-            send={{ label: sendLabel || t('common.send'), disabled: composerDisabled || sending || !input.trim() || Boolean(blockedReason), pending: sending, onClick: send }}
+            send={{ label: sendLabel || t('common.send'), disabled: composerDisabled || sending || (!input.trim() && attachedFiles.length === 0) || Boolean(blockedReason), pending: sending, onClick: send }}
             stop={busy ? { label: t(onStop ? 'chat.stop' : forceStop ? 'chat.forceStop' : 'chat.stop'), disabled: onStop ? stopDisabled : stopCooling, force: onStop ? false : forceStop, onClick: onStop || stop } : undefined}
             leading={composerLeading ? composerLeading({ pickFiles: () => fileRef.current?.click() }) : <ComposerPlus name={name} agent={agent} status={status} uploading={uploading} onMouseDown={noBlur} onFiles={() => fileRef.current?.click()} onCycleMode={cycleMode} onCommand={sendCommand} onOpenGit={onOpenGit} />}
             settings={composerSettings !== undefined ? composerSettings : (agent && <><button type="button" className="tt-pill conversation-model" aria-label={t('chat.modelPick')} onClick={() => sendCommand('/model')}><span>{modelTitle || t('chat.model')}</span><ChevronDown size={14} /></button>{(agent === 'codex' || agent === 'claude' || status?.effort) && <button type="button" className="tt-pill conversation-thinking" aria-label={t('agent.reasoning.picker', { effort: effortText })} onClick={() => sendCommand(agent === 'claude' ? '/effort' : '/model')}><span>{effortText}</span></button>}</>)}
