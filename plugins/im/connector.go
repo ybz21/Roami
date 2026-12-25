@@ -452,9 +452,21 @@ func sendAsUser(ctx *sdk.Ctx, args map[string]string) (any, error) {
 	return executeSendAsUser(ctx, acc, chatID, chatName, chatType, text, idemKey, strings.TrimSpace(args["via_agent"]))
 }
 
+// requireWebActor blocks CLI/bash invocations from accessing user-only
+// confirmation tokens or bypassing policy via interactive UI commands.
+func requireWebActor(ctx *sdk.Ctx, cmd string) error {
+	if ctx != nil && ctx.Actor != "" && ctx.Actor != "web:ui" {
+		return fmt.Errorf("%s requires Web UI host bridge origin (got actor=%q)", cmd, ctx.Actor)
+	}
+	return nil
+}
+
 // uiSend is an interactive-only command (ExposeToAgent=false) invoked directly
 // by the user from the plugin Webview composer.
 func uiSend(ctx *sdk.Ctx, args map[string]string) (any, error) {
+	if err := requireWebActor(ctx, "ui-send"); err != nil {
+		return nil, err
+	}
 	chatID := strings.TrimSpace(args["chat_id"])
 	text := strings.TrimSpace(args["text"])
 	idemKey := strings.TrimSpace(args["idempotency_key"])
@@ -585,6 +597,9 @@ func stagePendingSend(ctx *sdk.Ctx, acc ConnectorAccount, chatID, chatName, text
 // pendingList is a UI-only command (ExposeToAgent=false) returning staged sends
 // with their one-time confirm_token for user confirmation cards.
 func pendingList(ctx *sdk.Ctx, _ map[string]string) (any, error) {
+	if err := requireWebActor(ctx, "pending-list"); err != nil {
+		return nil, err
+	}
 	pending, err := loadJSONMap[PendingSendRecord](ctx, storagePendingKey)
 	if err != nil {
 		return nil, err
@@ -598,6 +613,9 @@ func pendingList(ctx *sdk.Ctx, _ map[string]string) (any, error) {
 }
 
 func pendingCancel(ctx *sdk.Ctx, args map[string]string) (any, error) {
+	if err := requireWebActor(ctx, "pending-cancel"); err != nil {
+		return nil, err
+	}
 	confirmID := strings.TrimSpace(args["confirm_id"])
 	if confirmID == "" {
 		return nil, fmt.Errorf("confirm_id is required")
@@ -617,6 +635,9 @@ func pendingCancel(ctx *sdk.Ctx, args map[string]string) (any, error) {
 }
 
 func confirmSend(ctx *sdk.Ctx, args map[string]string) (any, error) {
+	if err := requireWebActor(ctx, "confirm-send"); err != nil {
+		return nil, err
+	}
 	confirmID := strings.TrimSpace(args["confirm_id"])
 	token := strings.TrimSpace(args["confirm_token"])
 	if confirmID == "" || token == "" {

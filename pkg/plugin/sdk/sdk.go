@@ -28,6 +28,7 @@ type Plugin struct {
 // Ctx is the plugin's view of the host (typed wrappers over roam/* calls).
 type Ctx struct {
 	PluginID   string
+	Actor      string
 	Workspace  string
 	StorageDir string
 	Locale     string
@@ -284,6 +285,7 @@ func Serve(activate func(ctx *Ctx) Plugin) {
 		case "initialize":
 			var init struct {
 				PluginID   string            `json:"pluginId"`
+				Actor      string            `json:"actor"`
 				Workspace  string            `json:"workspace"`
 				StorageDir string            `json:"storageDir"`
 				Locale     string            `json:"locale"`
@@ -292,7 +294,7 @@ func Serve(activate func(ctx *Ctx) Plugin) {
 			if err := json.Unmarshal(params, &init); err != nil {
 				return nil, err
 			}
-			ctx.PluginID, ctx.Workspace, ctx.StorageDir = init.PluginID, init.Workspace, init.StorageDir
+			ctx.PluginID, ctx.Actor, ctx.Workspace, ctx.StorageDir = init.PluginID, init.Actor, init.Workspace, init.StorageDir
 			ctx.Locale, ctx.Config = init.Locale, init.Config
 			impl = activate(ctx)
 			names := make([]string, 0, len(impl.Commands))

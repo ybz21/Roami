@@ -12,6 +12,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/ybz21/Roami/internal/plugin"
@@ -627,7 +628,17 @@ func help(out io.Writer) {
 
 // ── helpers ──
 
+var webServerProcess atomic.Bool
+
+// MarkWebServerProcess tags in-process plugin invocations inside the Roami Web
+// server as originating from the authenticated Web UI host bridge ("web:ui"),
+// preventing external CLI/bash subprocesses from spoofing interactive UI origin.
+func MarkWebServerProcess() { webServerProcess.Store(true) }
+
 func actor() string {
+	if webServerProcess.Load() {
+		return "web:ui"
+	}
 	if u, err := user.Current(); err == nil {
 		return "cli:" + u.Username
 	}

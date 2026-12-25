@@ -235,7 +235,7 @@ func TestPythonRuleSandboxAndHostGuardrails(t *testing.T) {
 		t.Fatalf("expected rate-limited 0 envelopes, got %d", len(envsLimited))
 	}
 
-	// Quiet hours (23:30): yields 0.
+	// Nighttime (23:30): yields 0.
 	night := mustParseTime(t, "2026-12-25T23:30:00+08:00")
 	envsNight, err := evaluateInboundMessages(ctx, msgs, night)
 	if err != nil {
@@ -243,6 +243,71 @@ func TestPythonRuleSandboxAndHostGuardrails(t *testing.T) {
 	}
 	if len(envsNight) != 0 {
 		t.Fatalf("expected 0 envelopes during quiet hours, got %d", len(envsNight))
+	}
+}
+
+func TestWebActorOriginGuardAndIncrementalSyncCursor(t *testing.T) {
+	ctx := newTestCtx(t)
+
+	// 1. CLI/bash actor must be rejected from user-only confirmation & UI send commands.
+	cliCtx := &sdk.Ctx{Actor: "cli:ai", Config: map[string]string{}}
+	if _, err := pendingList(cliCtx, nil); err == nil {
+		t.Fatalf("expected pendingList to reject cli:ai actor")
+	}
+	if _, err := confirmSend(cliCtx, map[string]string{"confirm_id": "cfm_1", "confirm_token": "tok_1"}); err == nil {
+		t.Fatalf("expected confirmSend to reject cli:ai actor")
+	}
+	if _, err := uiSend(cliCtx, map[string]string{"chat_id": "oc_1", "text": "hi"}); err == nil {
+		t.Fatalf("expected uiSend to reject cli:ai actor")
+	}
+
+	// Web UI actor is permitted.
+	webCtx := &sdk.Ctx{Actor: "web:ui", Config: map[string]string{}}
+	if _, err := pendingList(webCtx, nil); err != nil {
+		t.Fatalf("expected pendingList to accept web:ui actor, got %v", err)
+	}
+
+	// 2. Incremental sync cursor prevents re-evaluating old messages.
+	_, _ = inboundConfig(ctx, map[string]string{
+		"enabled":            "true",
+		"max_action":         "draft_reply",
+		"quiet_hours":        "",
+		"max_wakes_per_hour": "20",
+	})
+	_, _ = messageIngest(ctx, map[string]string{
+		"account_id": "acc_fs", "chat_id": "oc_1", "chat_name": "林晓",
+		"sender_name": "林晓", "chat_type": "p2p", "read_state": "unread", "text": "第一条消息",
+	})
+
+	s1, err := syncAccount(ctx, map[string]string{"pull": "false"})
+	if err != nil {
+		t.Fatalf("syncAccount #1: %v", err)
+	}
+	if s1.(map[string]any)["scanned"].(int) != 1 || s1.(map[string]any)["triggered"].(int) != 1 {
+		t.Fatalf("expected 1 scanned and 1 triggered on first sync, got %+v", s1)
+	}
+
+	// Second sync with no new messages must scan 0 and trigger 0.
+	s2, err := syncAccount(ctx, map[string]string{"pull": "false"})
+	if err != nil {
+		t.Fatalf("syncAccount #2: %v", err)
+	}
+	if s2.(map[string]any)["scanned"].(int) != 0 || s2.(map[string]any)["triggered"].(int) != 0 {
+		t.Fatalf("expected 0 scanned and 0 triggered on repeat sync, got %+v", s2)
+	}
+
+	// Ingest one newer message -> third sync scans ONLY that 1 new message.
+	time.Sleep(2 * time.Millisecond)
+	_, _ = messageIngest(ctx, map[string]string{
+		"account_id": "acc_fs", "chat_id": "oc_1", "chat_name": "林晓",
+		"sender_name": "林晓", "chat_type": "p2p", "read_state": "unread", "text": "第二条新消息",
+	})
+	s3, err := syncAccount(ctx, map[string]string{"pull": "false"})
+	if err != nil {
+		t.Fatalf("syncAccount #3: %v", err)
+	}
+	if s3.(map[string]any)["scanned"].(int) != 1 || s3.(map[string]any)["triggered"].(int) != 1 {
+		t.Fatalf("expected 1 scanned and 1 triggered on incremental sync, got %+v", s3)
 	}
 }
 
