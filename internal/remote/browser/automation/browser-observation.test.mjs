@@ -3,7 +3,14 @@ import { test } from 'node:test'
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { browserIdentity, observePage, pngDimensions } from './browser-observation.mjs'
+import {
+  SCENE_EVAL_EXPRESSION,
+  browserIdentity,
+  buildSceneObservation,
+  observeDirectPage,
+  observePage,
+  pngDimensions,
+} from './browser-observation.mjs'
 
 function image(width = 1600, height = 1200) {
   const body = Buffer.alloc(24)
@@ -133,4 +140,199 @@ test('zero observation timeout waits for a delayed valid scene', async () => {
   const observed = await observePage(page, undefined, { timeoutMs: 0 })
   assert.equal(observed.domText, 'Fixture')
   assert.equal(detached(), 1)
+})
+
+function directFixture({ changed = false, document } = {}) {
+  let captures = 0, detached = 0, closed = 0
+  const calls = []
+  const session = {
+    send: async (method, params, options) => {
+      calls.push({ kind: 'send', method, params, options })
+      if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'frame', loaderId: 'document' } } }
+      if (method === 'Page.captureScreenshot') return { data: image().toString('base64') }
+      throw new Error('Unexpected method: ' + method)
+    },
+    evaluate: async (expression, options) => {
+      calls.push({ kind: 'evaluate', expression, options })
+      if (typeof document === 'function') return document(expression, options)
+      if (document) return document
+      return {
+        html: changed && captures++ ? '<body>changed</body>' : '<body>fixture</body>',
+        values: [['private', false]],
+        focused: { html: '<input id="secret">', identity: ['INPUT', 'secret', 'pwd', 'password'], hasFocus: true, selection: '' },
+        controls: [],
+        url: 'about:blank',
+        domText: 'Fixture',
+        viewportSize: { width: 800, height: 600 },
+        deviceScale: 2,
+      }
+    },
+    detach: async () => { detached++ },
+    close: async () => { closed++ },
+  }
+  return { session, calls, detached: () => detached, closed: () => closed }
+}
+
+function richDomSandbox() {
+  const link = {
+    id: 'docs-link', tagName: 'A', innerText: 'Docs', type: '', disabled: false,
+    getAttribute: name => name === 'href' ? '../guide.html#intro' : (name === 'aria-label' ? 'Open Docs' : null),
+    getBoundingClientRect: () => ({ width: 80, height: 24, top: 10, left: 10, bottom: 34, right: 90 }),
+  }
+  const password = {
+    id: 'pw', tagName: 'INPUT', innerText: '', type: 'password', value: 's3cr3t', checked: false,
+    isContentEditable: false, disabled: false, name: 'password',
+    outerHTML: '<input id="pw" type="password">', selectionStart: 2, selectionEnd: 4,
+    getAttribute: name => name === 'placeholder' ? 'Password' : null,
+    getBoundingClientRect: () => ({ width: 120, height: 24, top: 50, left: 10, bottom: 74, right: 130 }),
+  }
+  const textInput = {
+    id: 'user', tagName: 'INPUT', innerText: '', type: 'text', value: 'alice', checked: false,
+    isContentEditable: false, disabled: false, name: 'username',
+    getAttribute: name => name === 'placeholder' ? 'Username' : null,
+    getBoundingClientRect: () => ({ width: 120, height: 24, top: 90, left: 10, bottom: 114, right: 130 }),
+  }
+  return {
+    URL, CSS: { escape: value => value }, innerWidth: 1280, innerHeight: 720,
+    devicePixelRatio: 2, scrollX: 12, scrollY: 34,
+    location: { href: 'https://example.com/app/login.html' },
+    window: { getSelection: () => 'cr' },
+    getComputedStyle: () => ({ visibility: 'visible', display: 'block' }),
+    document: {
+      baseURI: 'https://example.com/app/login.html',
+      title: 'Sign In',
+      documentElement: { outerHTML: '<html><body><a id="docs-link">Docs</a><input id="pw" type="password"></body></html>' },
+      body: { innerText: 'Docs\nSign In' },
+      activeElement: password,
+      querySelectorAll: selector => {
+        if (selector.startsWith('a,')) return [link, password, textInput]
+        if (selector.startsWith('input,')) return [password, textInput]
+        if (selector === 'iframe,frame') return [{}, {}]
+        return []
+      },
+      hasFocus: () => true,
+    },
+  }
+}
+
+test('observePage and observeDirectPage produce byte-for-byte identical observations and signatures', async () => {
+  const { runInNewContext } = await import('node:vm')
+  const evalInPage = expression => JSON.parse(JSON.stringify(runInNewContext(expression, richDomSandbox())))
+  const frameTree = { frame: { id: 'main-frame', loaderId: 'loader-42' } }
+  const playwrightSession = {
+    send: async method => {
+      if (method === 'Page.getFrameTree') return { frameTree }
+      throw new Error('Unexpected method')
+    },
+    detach: async () => {},
+  }
+  const page = {
+    context: () => ({ newCDPSession: async () => playwrightSession }),
+    evaluate: async fn => evalInPage('(' + fn.toString() + ')()'),
+  }
+  const directSession = {
+    send: async (method, params, options) => {
+      assert.equal(method, 'Page.getFrameTree')
+      assert.deepEqual(params, {})
+      assert.deepEqual(options, { timeoutMs: 3210 })
+      return { frameTree }
+    },
+    evaluate: async (expression, options) => {
+      assert.equal(expression, SCENE_EVAL_EXPRESSION)
+      assert.deepEqual(options, { timeoutMs: 3210 })
+      return evalInPage(expression)
+    },
+  }
+
+  const fromPlaywright = await observePage(page, undefined, { timeoutMs: 3210 })
+  const fromDirect = await observeDirectPage(directSession, undefined, { timeoutMs: 3210 })
+  const fromBuilder = buildSceneObservation(frameTree, evalInPage(SCENE_EVAL_EXPRESSION))
+
+  const stripTime = ({ capturedMs, ...rest }) => rest
+  assert.equal(fromDirect.signature, fromPlaywright.signature)
+  assert.equal(fromDirect.navigationSignature, fromPlaywright.navigationSignature)
+  assert.deepEqual(fromDirect.controls, fromPlaywright.controls)
+  assert.equal(JSON.stringify(stripTime(fromDirect)), JSON.stringify(stripTime(fromPlaywright)))
+  assert.equal(JSON.stringify(stripTime(fromDirect)), JSON.stringify(stripTime(fromBuilder)))
+  assert.equal(fromDirect.controls[1].value, '[redacted]')
+  assert(!JSON.stringify(fromDirect).includes('s3cr3t'))
+})
+
+test('observeDirectPage writes private screenshot, preserves scale, and never detaches caller session', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'roami-observe-direct-'))
+  try {
+    const { session, calls, detached, closed } = directFixture()
+    const path = join(root, 'direct.png')
+    const observed = await observeDirectPage(session, path, { timeoutMs: 4321 })
+    assert.equal(observed.screenshot.path, path)
+    assert.equal(observed.screenshot.width, 1600)
+    assert.equal(observed.screenshot.height, 1200)
+    assert.equal(observed.screenshot.scaleX, 2)
+    assert.equal(observed.screenshot.scaleY, 2)
+    assert.deepEqual(await readFile(path), image())
+    assert.equal((await stat(path)).mode & 0o077, 0)
+    assert.equal(detached(), 0)
+    assert.equal(closed(), 0)
+    assert.deepEqual(
+      calls.map(c => c.kind === 'send' ? [c.method, c.params, c.options] : ['evaluate', c.expression === SCENE_EVAL_EXPRESSION, c.options]),
+      [
+        ['Page.getFrameTree', {}, { timeoutMs: 4321 }],
+        ['evaluate', true, { timeoutMs: 4321 }],
+        ['Page.captureScreenshot', { format: 'png', fromSurface: true, captureBeyondViewport: false }, { timeoutMs: 4321 }],
+        ['Page.getFrameTree', {}, { timeoutMs: 4321 }],
+        ['evaluate', true, { timeoutMs: 4321 }],
+      ],
+    )
+    await assert.rejects(observeDirectPage(session, path), error => error.code === 'EEXIST')
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+test('observeDirectPage rejects CHROME_SCENE_CHANGED without writing screenshot or detaching session', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'roami-observe-direct-'))
+  try {
+    const { session, detached, closed } = directFixture({ changed: true })
+    const path = join(root, 'changed.png')
+    await assert.rejects(observeDirectPage(session, path), /CHROME_SCENE_CHANGED/)
+    await assert.rejects(stat(path), error => error.code === 'ENOENT')
+    assert.equal(detached(), 0)
+    assert.equal(closed(), 0)
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+test('observeDirectPage rejects CHROME_SCENE_LIMIT for oversized documents and oversized payloads', async () => {
+  const oversized = directFixture({ document: { oversized: true } })
+  await assert.rejects(observeDirectPage(oversized.session), /CHROME_SCENE_LIMIT/)
+
+  const hugePayload = directFixture({
+    document: {
+      html: '<body>big</body>',
+      values: [],
+      focused: {},
+      controls: [],
+      url: 'https://example.com',
+      domText: 'x'.repeat(50_000),
+      viewportSize: { width: 800, height: 600 },
+      deviceScale: 1,
+    },
+  })
+  await assert.rejects(observeDirectPage(hugePayload.session), /CHROME_SCENE_LIMIT/)
+})
+
+test('observeDirectPage rejects CHROME_OBSERVATION_TIMEOUT without writing late screenshot', async () => {
+  let release
+  const screenshot = new Promise(resolve => { release = resolve })
+  const { session, detached, closed } = directFixture()
+  const baseSend = session.send
+  session.send = (method, params, options) => method === 'Page.captureScreenshot' ? screenshot : baseSend(method, params, options)
+
+  const root = await mkdtemp(join(tmpdir(), 'roami-observe-direct-'))
+  try {
+    const path = join(root, 'late-direct.png')
+    await assert.rejects(observeDirectPage(session, path, { timeoutMs: 20 }), /CHROME_OBSERVATION_TIMEOUT/)
+    assert.equal(detached(), 0)
+    assert.equal(closed(), 0)
+    release({ data: image().toString('base64') })
+    await new Promise(resolve => setImmediate(resolve))
+    await assert.rejects(stat(path), error => error.code === 'ENOENT')
+  } finally { await rm(root, { recursive: true, force: true }) }
 })
