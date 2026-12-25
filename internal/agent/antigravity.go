@@ -71,20 +71,24 @@ func AntigravityManagedConfigured() bool {
 	return AntigravityHasAPIKey() || AntigravityHasOAuthToken()
 }
 
-func init() { Register(antigravity{}) }
-
-type antigravity struct{}
-
-func (antigravity) Kind() string             { return "antigravity" }
-func (antigravity) DisplayName() string      { return "Antigravity CLI" }
-func (antigravity) Bin() string              { return "agy" }
-func (antigravity) PinsConversationID() bool { return false }
-func (antigravity) PromptFlag() string       { return "--prompt-interactive" }
-func (antigravity) OneShotPromptArg() bool   { return true }
-
-func (a antigravity) Descriptor() Descriptor {
-	return Descriptor{Command: a.Bin(), Interactive: true, CanInstall: true}
+func init() {
+	Register(antigravity{
+		BaseAgent: NewBase("antigravity", "Antigravity CLI", "agy", Capabilities{
+			DriverMode:  DriverModeTerm,
+			Interactive: true,
+			Managed:     true,
+			PinsConvID:  false,
+			Transcript:  true,
+			AllowImages: false,
+			CanInstall:  true,
+		}),
+	})
 }
+
+type antigravity struct{ BaseAgent }
+
+func (antigravity) PromptFlag() string     { return "--prompt-interactive" }
+func (antigravity) OneShotPromptArg() bool { return true }
 
 func (a antigravity) InteractiveArgs(opt StartOpts) []string {
 	return append(AntigravityOptions(opt), a.PromptFlag())
@@ -116,9 +120,6 @@ func (antigravity) ResumeCommand(id string) string {
 	}
 	return "agy --conversation " + id
 }
-
-func (antigravity) DetectConversationID(string) string { return "" }
-func (antigravity) ConversationDir(string) string      { return "" }
 
 func ValidAntigravityConversationID(id string) bool {
 	parsed, err := uuid.Parse(id)

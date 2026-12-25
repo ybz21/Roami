@@ -13,17 +13,26 @@ import (
 
 const maxPiHeaderBytes = 64 << 10
 
-func init() { Register(pi{}) }
+func init() {
+	Register(pi{
+		BaseAgent: NewBase("pi", "Pi", "pi", Capabilities{
+			DriverMode:  DriverModeTerm,
+			Interactive: true,
+			Managed:     true,
+			PinsConvID:  true,
+			Transcript:  true,
+			Models:      true,
+			AllowImages: true,
+			CanInstall:  true,
+		}),
+	})
+}
 
-type pi struct{}
+type pi struct{ BaseAgent }
 
 var piConversationIDPattern = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,126}[A-Za-z0-9])?$`)
 
-func (pi) Kind() string             { return "pi" }
-func (pi) DisplayName() string      { return "Pi" }
-func (pi) Bin() string              { return "pi" }
-func (pi) PinsConversationID() bool { return true }
-func (pi) OneShotPromptArg() bool   { return true }
+func (pi) OneShotPromptArg() bool { return true }
 func (pi) InteractiveArgs(opt StartOpts) []string {
 	var args []string
 	if opt.Model != "" {
@@ -34,8 +43,8 @@ func (pi) InteractiveArgs(opt StartOpts) []string {
 	}
 	return args
 }
-func (pi) OneShotArgs(opt StartOpts) []string {
-	return append([]string{"--print"}, pi{}.InteractiveArgs(opt)...)
+func (p pi) OneShotArgs(opt StartOpts) []string {
+	return append([]string{"--print"}, p.InteractiveArgs(opt)...)
 }
 func (pi) ResumeCommand(id string) string {
 	if strings.TrimSpace(id) == "" {
@@ -43,7 +52,6 @@ func (pi) ResumeCommand(id string) string {
 	}
 	return "pi --session " + id
 }
-func (pi) DetectConversationID(string) string { return "" }
 
 func piSessionsRoot() string {
 	if dir := strings.TrimSpace(os.Getenv("PI_CODING_AGENT_DIR")); dir != "" {

@@ -191,19 +191,25 @@ func MCodeInvocation(command string) (binary, model string, err error) {
 	return binary, model, nil
 }
 
-type mcodeAgent struct{}
+type mcodeAgent struct{ BaseAgent }
 
-func init() { Register(mcodeAgent{}) }
-
-func (mcodeAgent) Kind() string                   { return "mcode" }
-func (mcodeAgent) DisplayName() string            { return "MiniMax Code" }
-func (mcodeAgent) Bin() string                    { return "mcode" }
-func (mcodeAgent) ModelConfiguration()            {}
-func (mcodeAgent) PinsConversationID() bool       { return false }
-func (mcodeAgent) InitialPromptDelimiter() string { return "--" }
-func (mcodeAgent) Descriptor() Descriptor {
-	return Descriptor{Command: "mcode", SetupCommand: "mcode login", Interactive: true, CanInstall: true}
+func init() {
+	Register(mcodeAgent{
+		BaseAgent: NewBase("mcode", "MiniMax Code", "mcode", Capabilities{
+			DriverMode:  DriverModeTerm,
+			Interactive: true,
+			Managed:     true,
+			PinsConvID:  false,
+			Transcript:  true,
+			Models:      true,
+			AllowImages: true,
+			CanInstall:  true,
+		}).WithSetupCommand("mcode login"),
+	})
 }
+
+func (mcodeAgent) ModelConfiguration()            {}
+func (mcodeAgent) InitialPromptDelimiter() string { return "--" }
 
 func (mcodeAgent) InteractiveArgs(opt StartOpts) []string {
 	if opt.Model != "" {
@@ -226,8 +232,6 @@ func (mcodeAgent) ResumeCommand(id string) string {
 	}
 	return "mcode --session " + id
 }
-
-func (mcodeAgent) DetectConversationID(string) string { return "" }
 
 func (mcodeAgent) ConversationDir(id string) string {
 	home := mcode.DefaultHome()

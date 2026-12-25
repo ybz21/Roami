@@ -11,18 +11,27 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-func init() { Register(opencode{}) }
+func init() {
+	Register(opencode{
+		BaseAgent: NewBase("opencode", "OpenCode", "opencode", Capabilities{
+			DriverMode:  DriverModeTerm,
+			Interactive: true,
+			Managed:     true,
+			PinsConvID:  false,
+			Transcript:  true,
+			Models:      true,
+			AllowImages: true,
+			CanInstall:  true,
+		}),
+	})
+}
 
 // OpenCode v2 generates prefixed alphanumeric session IDs (e.g. ses_e5a376a2cffeCG8oWNy2SX8DdI).
 var openCodeConversationIDPattern = regexp.MustCompile(`^ses_[A-Za-z0-9_-]{1,124}$`)
 
-type opencode struct{}
+type opencode struct{ BaseAgent }
 
-func (opencode) Kind() string             { return "opencode" }
-func (opencode) DisplayName() string      { return "OpenCode" }
-func (opencode) Bin() string              { return "opencode" }
-func (opencode) PinsConversationID() bool { return false }
-func (opencode) OneShotPromptArg() bool   { return true }
+func (opencode) OneShotPromptArg() bool { return true }
 
 // Root `opencode` rejects `--model` on CLI (passed via OPENCODE_CONFIG_CONTENT) and takes `--prompt` via PromptFlag.
 func (opencode) InteractiveArgs(opt StartOpts) []string {
