@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>浏览器自动化演进技术方案（借鉴 ego-lite）</title>
+  <style>
+    :root {
+      --bg: #0d1117;
+      --surface: #161b22;
+      --surface-2: #1c2128;
+      --border: #30363d;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --accent: #58a6ff;
+      --ok: #3fb950;
+      --warn: #d29922;
+      --danger: #f85149;
+      --code-bg: #12171e;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 32px 24px 64px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Noto Sans SC", sans-serif;
+      line-height: 1.65;
+    }
+    .container { max-width: 1080px; margin: 0 auto; }
+    h1, h2, h3, h4 { color: var(--text); margin-top: 2em; margin-bottom: 0.6em; line-height: 1.3; }
+    h1 { margin-top: 0; font-size: 28px; border-bottom: 1px solid var(--border); padding-bottom: 12px; }
+    h2 { font-size: 21px; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+    h3 { font-size: 16px; color: var(--accent); }
+    p, li { color: var(--text); font-size: 14.5px; }
+    .meta {
+      display: flex; flex-wrap: wrap; gap: 12px; margin: 12px 0 24px;
+      color: var(--muted); font-size: 13px;
+    }
+    .badge {
+      display: inline-block; padding: 2px 8px; border-radius: 999px;
+      font-size: 12px; font-weight: 600; border: 1px solid var(--border);
+      background: var(--surface);
+    }
+    .badge.p0 { color: var(--ok); border-color: rgba(63, 185, 80, 0.4); }
+    .badge.p1 { color: var(--accent); border-color: rgba(88, 166, 255, 0.4); }
+    .badge.p2 { color: var(--warn); border-color: rgba(210, 153, 34, 0.4); }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 16px 20px;
+      margin: 16px 0;
+    }
+    .callout {
+      border-left: 3px solid var(--accent);
+      background: var(--surface);
+      padding: 12px 16px;
+      margin: 16px 0;
+      border-radius: 0 6px 6px 0;
+    }
+    .callout.warn { border-left-color: var(--warn); }
+    pre {
+      background: var(--code-bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 14px 16px;
+      overflow-x: auto;
+      font-size: 13px;
+      line-height: 1.5;
+      color: #d2e0f0;
+    }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.92em;
+      background: rgba(110, 118, 129, 0.2);
+      padding: 1px 5px;
+      border-radius: 4px;
+    }
+    pre code { background: none; padding: 0; font-size: inherit; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 16px 0;
+      font-size: 13.5px;
+    }
+    th, td {
+      border: 1px solid var(--border);
+      padding: 10px 12px;
+      text-align: left;
+      vertical-align: top;
+    }
+    th { background: var(--surface-2); color: var(--text); font-weight: 600; }
+    td { background: var(--surface); }
+    .diagram-container {
+      width: 100%;
+      overflow-x: auto;
+      background: #2d3142;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+      margin: 16px 0;
+    }
+    .diagram-container svg {
+      width: 100%;
+      min-width: 1000px;
+      display: block;
+    }
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      .diagram-container svg { min-width: 0; }
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 16px;
+      margin: 16px 0;
+    }
+    ul { padding-left: 20px; }
+    li { margin: 4px 0; }
+  </style>
+</head>
+<body>
+<div class="container">
+  <h1>浏览器自动化演进技术方案（借鉴 ego-lite）</h1>
+  <div class="meta">
+    <span>日期：2026-12-25</span>
+    <span>范围：<code>internal/remote/browser/automation/</code>、<code>internal/cli/chrome/</code>、<code>internal/browsertabs/</code></span>
+    <span>目标：不魔改 Chromium 内核，降低 CDP 风控特征、提升 Agent 执行效率与跨 iframe 可靠性</span>
+  </div>
+
+  <div class="callout">
+    <strong>核心决策与评审修订（v2）：</strong>不替换 Roami 现有 Chrome 架构；经自查与 DeepSeek 独立评审修订后，采用<strong>大道至简、独立传输、分期收敛</strong>策略：
+    (1) <code>cdp-session.mjs</code> 直接基于 <code>ws</code> 建立独立直连会话（不耦合被 Playwright 绑死的 <code>scoped-cdp.mjs</code>）；
+    (2) 砍掉不安全的 <code>node:vm</code> 任意脚本沙箱（P1 改为声明式 JSON <code>batch</code>）与破坏反风控的主世界点击探针；
+    (3) <code>browser-observation.mjs</code> 抽离单一 <code>scene</code> 求值函数保证签名逐字节兼容；
+    (4) 通过 <code>ROAMI_CHROME_DIRECT_VERBS</code> 先落只读/观测/快照，再迁写动作。
+  </div>
+
+  <h2>1. 现状诊断与架构演进</h2>
+  <p>Roami 当前的浏览器自动化链路已经具备很强的宿主保障（<code>ScopedCDP</code> 单目标隔离、持久化 <code>operation-receipts.mjs</code>、<code>browser-observation.mjs</code> 场景签名、LAN Web/手机端镜像和标签池休眠回收），但对比 <code>ego-lite</code> 仍有四个明显短板：</p>
+  <ul>
+    <li><strong>CDP 风控暴露面</strong>：<code>connectTarget()</code>（<code>scoped-cdp.mjs</code>）经由 <code>playwright-core</code> 连接目标页，Playwright 初始化时默认发送 <code>Runtime.enable</code>，极易触发 Cloudflare / DataDome 等基于 V8 <code>console</code> 序列化与调用栈捕获的 CDP 检测。</li>
+    <li><strong>高频 CLI 往返开销</strong>：每次 <code>goto / observe / click / fill</code> 都是一轮独立 LLM 工具调用，复杂表单或检索任务往往需要 10~20 轮往返。</li>
+    <li><strong>跨 iframe / OOPIF 盲区</strong>：<code>browser-observation.mjs</code> 当前仅观察主框架（<code>scope: 'main_frame'</code>），且采用脆弱的 CSS <code>nth-child</code> 路径，遇到内嵌登录框、支付框、跨域 iframe 时难以直接定位。</li>
+    <li><strong>阻塞与接管体验</strong>：页面弹出 <code>alert/confirm</code> 时渲染器侧 CDP 命令会拖满超时；后台遮挡窗口点击超时后缺乏送达确认；遇到验证码或权限弹窗时缺少标准化的控制权暂停与原因透传。</li>
+  </ul>
+
+  <h3>目标总体架构（<a href="architecture.html" style="color: var(--accent);">独立查看架构图</a>）</h3>
+  <div class="diagram-container">
+    <svg viewBox="0 0 1000 544" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="roami-chrome-arch-title roami-chrome-arch-desc">
+      <title id="roami-chrome-arch-title">Roami Chrome Direct-CDP Architecture</title>
+      <desc id="roami-chrome-arch-desc">Layered architecture showing Agent CLI routing through driver.mjs daemon into direct CDP session, unified page actions, optional script runner, narrow Playwright fallback, and Chrome browser.</desc>
+      <defs>
+        <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bfc0c0"/></marker>
+        <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#f08a59"/></marker>
+        <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#739fdf"/></marker>
+      </defs>
+
+      <rect width="100%" height="100%" fill="#2d3142"/>
+
+      <rect x="40" y="136" width="920" height="224" rx="8"
+            fill="rgba(245,245,245,0.02)" stroke="rgba(245,245,245,0.14)" stroke-width="0.8"/>
+      <rect x="56" y="140" width="160" height="12" rx="2" fill="#2d3142"/>
+      <text x="136" y="149" fill="#949eb2" font-size="7" font-family="'Geist Mono', ui-monospace, monospace"
+            text-anchor="middle" letter-spacing="0.14em">DAEMON · .SCOPED-V8</text>
+
+      <line x1="500" y1="88" x2="500" y2="164" stroke="#bfc0c0" stroke-width="1.2" marker-end="url(#arrow)"/>
+      <rect x="456" y="108" width="88" height="16" rx="2" fill="#2d3142"/>
+      <text x="500" y="119" fill="#bfc0c0" font-size="8" font-family="'Geist Mono', ui-monospace, monospace"
+            text-anchor="middle" letter-spacing="0.06em">UNIX SOCKET</text>
+
+      <line x1="392" y1="228" x2="392" y2="272" stroke="#f08a59" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
+      <line x1="624" y1="228" x2="624" y2="272" stroke="#bfc0c0" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow)"/>
+      <path d="M 660,196 H 840 Q 848,196 848,204 V 272"
+            fill="none" stroke="#bfc0c0" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow)"/>
+      <rect x="708" y="188" width="96" height="16" rx="2" fill="#2d3142"/>
+      <text x="756" y="199" fill="#949eb2" font-size="8" font-family="'Geist Mono', ui-monospace, monospace"
+            text-anchor="middle" letter-spacing="0.06em">PDF / RECORD</text>
+
+      <line x1="292" y1="308" x2="264" y2="308" stroke="#f08a59" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
+      <line x1="524" y1="308" x2="496" y2="308" stroke="#bfc0c0" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow)"/>
+
+      <line x1="160" y1="340" x2="160" y2="412" stroke="#739fdf" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+      <rect x="108" y="368" width="104" height="16" rx="2" fill="#2d3142"/>
+      <text x="160" y="379" fill="#739fdf" font-size="8" font-family="'Geist Mono', ui-monospace, monospace"
+            text-anchor="middle" letter-spacing="0.06em">RAW CDP WS</text>
+
+      <line x1="848" y1="340" x2="848" y2="412" stroke="#739fdf" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow-link)"/>
+      <rect x="788" y="368" width="120" height="16" rx="2" fill="#2d3142"/>
+      <text x="848" y="379" fill="#949eb2" font-size="8" font-family="'Geist Mono', ui-monospace, monospace"
+            text-anchor="middle" letter-spacing="0.06em">PLAYWRIGHT CDP</text>
+
+      <rect x="340" y="28" width="320" height="60" rx="6" fill="#2d3142"/>
+      <rect x="340" y="28" width="320" height="60" rx="6" fill="rgba(245,245,245,0.03)" stroke="#bfc0c0" stroke-width="1"/>
+      <rect x="352" y="36" width="44" height="14" rx="2" fill="rgba(245,245,245,0.08)"/>
+      <text x="374" y="46" fill="#bfc0c0" font-size="7" font-family="'Geist Mono', ui-monospace, monospace"
+            text-anchor="middle" letter-spacing="0.12em">ENTRY</text>
+      <text x="408" y="48" fill="#f5f5f5" font-size="12" font-weight="600"
+            font-family="'Geist', 'Noto Sans SC', 'PingFang SC', sans-serif">Agent / roami chrome CLI</text>
+      <text x="352" y="72" fill="#949eb2" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">verb | snapshot | run | dialog · --operation-id</text>
+
+      <rect x="340" y="168" width="320" height="60" rx="6" fill="#2d3142"/>
+      <rect x="340" y="168" width="320" height="60" rx="6" fill="rgba(245,245,245,0.04)" stroke="#f5f5f5" stroke-width="1"/>
+      <rect x="352" y="176" width="84" height="14" rx="2" fill="rgba(245,245,245,0.08)"/>
+      <text x="394" y="186" fill="#bfc0c0" font-size="7" font-family="'Geist Mono', ui-monospace, monospace"
+            text-anchor="middle" letter-spacing="0.12em">ORCHESTRATOR</text>
+      <text x="448" y="188" fill="#f5f5f5" font-size="12" font-weight="600"
+            font-family="'Geist', 'Noto Sans SC', 'PingFang SC', sans-serif">driver.mjs</text>
+      <text x="352" y="212" fill="#949eb2" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">Router · Watchdog · Receipts · Control Gate</text>
+
+      <rect x="60" y="276" width="200" height="64" rx="6" fill="#2d3142"/>
+      <rect x="60" y="276" width="200" height="64" rx="6" fill="rgba(240,138,89,0.10)" stroke="#f08a59" stroke-width="1.2"/>
+      <rect x="72" y="284" width="64" height="14" rx="2" fill="rgba(240,138,89,0.20)"/>
+      <text x="104" y="294" fill="#f08a59" font-size="7" font-family="'Geist Mono', ui-monospace, monospace"
+            text-anchor="middle" letter-spacing="0.12em">P0 · CORE</text>
+      <text x="72" y="314" fill="#f5f5f5" font-size="12" font-weight="600"
+            font-family="'Geist', 'Noto Sans SC', 'PingFang SC', sans-serif">cdp-session.mjs</text>
+      <text x="72" y="330" fill="#bfc0c0" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">No Runtime.enable · OOPIF · Dialog</text>
+
+      <rect x="292" y="276" width="200" height="64" rx="6" fill="#2d3142"/>
+      <rect x="292" y="276" width="200" height="64" rx="6" fill="rgba(240,138,89,0.10)" stroke="#f08a59" stroke-width="1.2"/>
+      <rect x="304" y="284" width="64" height="14" rx="2" fill="rgba(240,138,89,0.20)"/>
+      <text x="336" y="294" fill="#f08a59" font-size="7" font-family="'Geist Mono', ui-monospace, monospace"
+            text-anchor="middle" letter-spacing="0.12em">P0 · CORE</text>
+      <text x="304" y="314" fill="#f5f5f5" font-size="12" font-weight="600"
+            font-family="'Geist', 'Noto Sans SC', 'PingFang SC', sans-serif">page-actions.mjs</text>
+      <text x="304" y="330" fill="#bfc0c0" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">AXTree @ref · Input · Click Probe</text>
+
+      <rect x="524" y="276" width="200" height="64" rx="6" fill="#2d3142"/>
+      <rect x="524" y="276" width="200" height="64" rx="6" fill="rgba(245,245,245,0.03)" stroke="#949eb2" stroke-width="1" stroke-dasharray="4,3"/>
+      <rect x="536" y="284" width="68" height="14" rx="2" fill="rgba(245,245,245,0.08)"/>
+      <text x="570" y="294" fill="#949eb2" font-size="7" font-family="'Geist Mono', ui-monospace, monospace"
+            text-anchor="middle" letter-spacing="0.12em">P1 · BATCH</text>
+      <text x="536" y="314" fill="#f5f5f5" font-size="12" font-weight="600"
+            font-family="'Geist', 'Noto Sans SC', 'PingFang SC', sans-serif">script-runner.mjs</text>
+      <text x="536" y="330" fill="#949eb2" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">node:vm · Reuses page-actions</text>
+
+      <rect x="756" y="276" width="184" height="64" rx="6" fill="#2d3142"/>
+      <rect x="756" y="276" width="184" height="64" rx="6" fill="rgba(245,245,245,0.03)" stroke="#949eb2" stroke-width="1" stroke-dasharray="4,3"/>
+      <rect x="768" y="284" width="68" height="14" rx="2" fill="rgba(245,245,245,0.08)"/>
+      <text x="802" y="294" fill="#949eb2" font-size="7" font-family="'Geist Mono', ui-monospace, monospace"
+            text-anchor="middle" letter-spacing="0.12em">FALLBACK</text>
+      <text x="768" y="314" fill="#f5f5f5" font-size="12" font-weight="600"
+            font-family="'Geist', 'Noto Sans SC', 'PingFang SC', sans-serif">scoped-cdp.mjs</text>
+      <text x="768" y="330" fill="#949eb2" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">Playwright · pdf / record only</text>
+
+      <rect x="60" y="416" width="880" height="60" rx="6" fill="#2d3142"/>
+      <rect x="60" y="416" width="880" height="60" rx="6" fill="rgba(115,159,223,0.08)" stroke="#739fdf" stroke-width="1"/>
+      <rect x="76" y="424" width="60" height="14" rx="2" fill="rgba(115,159,223,0.18)"/>
+      <text x="106" y="434" fill="#739fdf" font-size="7" font-family="'Geist Mono', ui-monospace, monospace"
+            text-anchor="middle" letter-spacing="0.12em">RUNTIME</text>
+      <text x="148" y="436" fill="#f5f5f5" font-size="12" font-weight="600"
+            font-family="'Geist', 'Noto Sans SC', 'PingFang SC', sans-serif">Chrome Browser Process (Unmodified Chromium)</text>
+      <text x="76" y="460" fill="#bfc0c0" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">127.0.0.1:&lt;cdpPort&gt; · Linux / macOS · --headless=new · LAN Web &amp; Mobile Mirror (screencast_cdp.go)</text>
+
+      <line x1="40" y1="504" x2="960" y2="504" stroke="rgba(245,245,245,0.12)" stroke-width="0.8"/>
+      <rect x="40" y="516" width="12" height="12" rx="2" fill="rgba(240,138,89,0.14)" stroke="#f08a59" stroke-width="1"/>
+      <text x="60" y="525" fill="#bfc0c0" font-size="8" font-family="'Geist Mono', ui-monospace, monospace">FOCAL NEW MODULE (P0)</text>
+      <line x1="224" y1="522" x2="252" y2="522" stroke="#f08a59" stroke-width="1.2"/>
+      <text x="260" y="525" fill="#bfc0c0" font-size="8" font-family="'Geist Mono', ui-monospace, monospace">DEFAULT DIRECT PATH</text>
+      <line x1="420" y1="522" x2="448" y2="522" stroke="#bfc0c0" stroke-width="1" stroke-dasharray="4,3"/>
+      <text x="456" y="525" fill="#bfc0c0" font-size="8" font-family="'Geist Mono', ui-monospace, monospace">OPTIONAL / FALLBACK</text>
+      <line x1="616" y1="522" x2="644" y2="522" stroke="#739fdf" stroke-width="1.2"/>
+      <text x="652" y="525" fill="#bfc0c0" font-size="8" font-family="'Geist Mono', ui-monospace, monospace">CDP WEBSOCKET</text>
+    </svg>
+  </div>
+
+  <h2>2. 分模块详细技术设计</h2>
+
+  <h3><span class="badge p0">P0</span> 模块一：无 <code>Runtime.enable</code> 的轻量直连 CDP（<code>cdp-session.mjs</code>）</h3>
+  <div class="card">
+    <p><strong>设计原则：</strong>在无法修改 Chromium C++ 源码（不像 <code>ego-lite</code> 可以加自定义 <code>egoAutomated.enable</code> 域）的情况下，客户端侧最有效的反 CDP 检测手段就是<strong>彻底避免发送 <code>Runtime.enable</code></strong>，并尽量减少对页面主世界 <code>window</code> 的污染。</p>
+    <h4>核心实现</h4>
+    <ul>
+      <li><strong>独立 WebSocket 传输（不耦合 <code>ScopedCDP</code>）</strong>：现有 <code>scoped-cdp.mjs</code> 专服务于 Playwright <code>connectOverCDP</code> 且会强制重写 <code>Target.setAutoAttach</code>、硬编码 10s 超时。新的 <code>DirectCdpSession</code> 直接基于 <code>ws</code> 建立独立单目标连接，支持每命令自定义超时与按 <code>sessionId</code> 路由事件。</li>
+      <li><strong>协议域策略</strong>：明确禁止发送 <code>Runtime.enable</code> 与 <code>Debugger.enable</code>；按需启用 <code>Page.enable</code>（弹窗与导航）、<code>Network.enable</code>（等待空闲）、<code>Accessibility.enable</code> / <code>DOM.enable</code>（快照与节点解析）以及 <code>Target.setAutoAttach({ autoAttach: true, waitForDebuggerOnStart: false, flatten: true, filter: [{ type: 'iframe' }] })</code>。</li>
+      <li><strong>无 <code>Runtime.enable</code> 的脚本执行</strong>：
+        <ul>
+          <li>常规表达式求值直接走 <code>Runtime.evaluate({ expression, returnByValue: true, awaitPromise: true })</code>（Chrome 允许在不开启 <code>Runtime.enable</code> 时执行 <code>Runtime.evaluate</code>）。</li>
+          <li>针对高敏感站点（可选 <code>--isolated-world</code>），先调用 <code>Page.createIsolatedWorld({ frameId, worldName: 'roami_isolated', grantUniveralAccess: false })</code> 获取独立 <code>executionContextId</code>，在隔离世界中读 DOM，避免污染页面主世界。</li>
+          <li>对已解析元素（<code>backendNodeId</code>）通过 <code>DOM.resolveNode</code> 拿到 <code>objectId</code> 后，直接用 <code>Runtime.callFunctionOn</code> 执行局部逻辑，完成后立即 <code>Runtime.releaseObject</code>。</li>
+        </ul>
+      </li>
+      <li><strong>命令路由表</strong>：
+        <table>
+          <thead>
+            <tr><th>命令类别</th><th>默认执行路径</th><th>说明</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>goto</code>, <code>url</code>, <code>title</code>, <code>observe</code>, <code>snapshot</code>, <code>click</code>, <code>fill</code>, <code>type</code>, <code>press</code>, <code>text</code>, <code>attr</code>, <code>html</code>, <code>eval</code>, <code>wait</code>, <code>screenshot</code>, <code>upload</code>, <code>dialog</code>, <code>run</code></td>
+              <td><code>DirectCdpSession</code>（无 <code>Runtime.enable</code>）</td>
+              <td>覆盖 95% 以上 Agent 日常操作，延迟更低且不触发 <code>Runtime.enable</code> 探针</td>
+            </tr>
+            <tr>
+              <td><code>pdf</code>, <code>record</code>, 或选择器含 Playwright 专有语法（<code>text=</code>, <code>role=</code>, <code>&gt;&gt;</code>, <code>:has-text()</code>）</td>
+              <td>回退到现有 <code>connectTarget()</code>（Playwright）</td>
+              <td>保持 100% 向后兼容，不破坏已有脚本与单测</td>
+            </tr>
+          </tbody>
+        </table>
+      </li>
+    </ul>
+  </div>
+
+  <h3><span class="badge p0">P0</span> 模块二：跨 iframe / OOPIF 统一 <code>@ref</code> 与紧凑语义快照（<code>page-actions.mjs</code>）</h3>
+  <div class="card">
+    <p><strong>解决的问题：</strong>现有 <code>observe</code> 仅限主框架且输出原始 JSON 控件列表；复杂网站（如 OAuth 登录、飞书/钉钉嵌入页、支付控件）大量交互在 iframe / OOPIF 中。</p>
+    <h4>1. Frame 会话树发现</h4>
+    <ol>
+      <li>调用浏览器级 <code>Target.getTargets</code> 获取全部 <code>type === 'iframe'</code> 的 OOPIF 目标。</li>
+      <li>在主框架 session 上调用 <code>Page.getFrameTree</code> 获取完整父子 frame 拓扑，递归关联同进程 iframe（复用父 sessionId）与跨进程 OOPIF（附着独立子 sessionId）。</li>
+      <li>建立 <code>Map&lt;frameId, { sessionId, parentFrameId, isOopif }&gt;</code>，当收到 <code>Target.detachedFromTarget</code> 或主框架 <code>Page.frameNavigated</code> 时自动失效对应子树。</li>
+    </ol>
+    <h4>2. 基于 AXTree 的紧凑快照裁剪</h4>
+    <p>对每个活跃 frame session 并行调用 <code>Accessibility.getFullAXTree</code>（不向页面注入大段 DOM 遍历 JS），在 daemon 内存中执行无损裁剪（借鉴 <code>ego-lite</code> 的 <code>native-snapshot-ref-requirement.md</code> 规则）：</p>
+    <ul>
+      <li>丢弃空文本、纯空白（含 NBSP）及零宽字符节点；</li>
+      <li>丢弃无名且无剩余子节点的 <code>generic / none / container</code>；</li>
+      <li>无名容器若仅剩 1 个子节点，直接折叠替换为该子节点；保留多子节点分组与所有语义节点（<code>iframe</code>、<code>img</code>、<code>canvas</code>、<code>svg</code>、<code>listitem</code>、<code>cell</code>）；</li>
+      <li>在 <code>iframe</code> 节点处内联挂载对应子 frame 的裁剪子树，保留明确的边界缩进。</li>
+    </ul>
+    <h4>3. 全局唯一 <code>@ref</code> 注册表与动作解析</h4>
+    <pre><code>// daemon 内存缓存（按 browserId + targetId 隔离，单页保留最近 2 个 epoch 防竞态）
+RefEntry = {
+  refId: 12,                      // 展示给 Agent 的 @12，单次快照内跨所有 frame 全局唯一
+  epoch: "snap_1735099200_1",     // 快照代次，防止页面跳转后误点旧 ref
+  backendNodeId: 842,             // 所属 renderer 内的本地节点 ID
+  frameId: "F9A2...",             // 所属 frameId（主框架可省略）
+  sessionId: "S3C1...",           // 实际发送 DOM.*/Input.* 的 CDP sessionId
+  role: "button",
+  name: "提交订单"
+}</code></pre>
+    <ul>
+      <li><strong>CLI 入口扩展</strong>：新增 <code>roami chrome snapshot [--target &lt;id&gt;] [--viewport] [--interactive] [--max-chars 12000]</code>，输出紧凑文本树（如 <code>button "提交订单" [ref=12]</code>）+ <code>signature</code> / <code>navigationSignature</code>（继续兼容 <code>--expected-scene</code>）。</li>
+      <li><strong>选择器解析</strong>：当 <code>click</code> / <code>fill</code> / <code>type</code> / <code>press</code> / <code>attr</code> / <code>text</code> 的目标参数匹配 <code>/^@\d+$/</code> 时，查表取出 <code>{ sessionId, backendNodeId }</code>，调用 <code>DOM.resolveNode</code> → 滚动可见（<code>DOM.scrollIntoViewIfNeeded</code>）→ <code>DOM.getBoxModel</code> 计算视口中心坐标（OOPIF 自动叠加祖先 iframe 偏移）→ <code>Input.dispatchMouseEvent</code>。若节点已失效或文档已切换，明确返回 <code>CHROME_REF_STALE</code>，引导 Agent 重新快照。</li>
+    </ul>
+  </div>
+
+  <h3><span class="badge p1">P1</span> 模块三：声明式单轮多步批处理（<code>roami chrome batch</code>，替代 <code>node:vm</code>）</h3>
+  <div class="card">
+    <p><strong>评审修订说明：</strong>Node.js <code>vm</code> 并非安全边界（注入宿主函数可经 <code>.constructor</code> 逃逸），且任意 JS 脚本难以与 <code>ManagedChrome</code> / <code>OperationReceipts</code> 对齐。改为<strong>声明式 JSON 步骤数组</strong>，零逃逸、可静态校验、同时扩展 daemon 协议支持透传 <code>stdin</code>（冷启动路径同步读取 <code>stdin</code>）。</p>
+    <pre><code>roami chrome batch --target &lt;targetId&gt; --max-steps 20 &lt;&lt;'JSON'
+[
+  { "op": "goto", "url": "https://example.com/search" },
+  { "op": "snapshot", "interactive": true, "as": "s1" },
+  { "op": "fill", "target": "@3", "value": "roami" },
+  { "op": "click", "target": "@4" },
+  { "op": "snapshot", "viewport": true }
+]
+JSON</code></pre>
+  </div>
+
+  <h3><span class="badge p1">P1</span> 模块四：弹窗快速失败（砍掉主世界点击超时探针）</h3>
+  <div class="card">
+    <ul>
+      <li><strong>Modal Dialog 快速失败</strong>：<code>DirectCdpSession</code> 监听 <code>Page.javascriptDialogOpening</code>，立即拒绝阻塞命令并返回 <code>CHROME_DIALOG_OPENED</code>（标记 <code>outcomeKnown: false</code> 防盲目重试），补齐 <code>roami chrome dialog accept|dismiss</code>；重连后若事件未重放，允许显式调用 <code>dialog</code> 命令直接发送 <code>Page.handleJavaScriptDialog</code>。</li>
+      <li><strong>不做主世界点击探针</strong>：评审确认向页面主世界注入 <code>window</code> 监听器既破坏反风控目标，又在渲染器真卡死时无法通过 <code>Runtime.evaluate</code> 回读；统一沿用 Roami 既有 <code>outcomeKnown: false</code> + <code>--no-retry</code> + <code>operationId</code> 幂等保障。</li>
+    </ul>
+  </div>
+
+  <h3><span class="badge p2">P2</span> 模块五：标准化人机控制权边界（Control Boundary）</h3>
+  <div class="card">
+    <p><strong>与现有能力整合：</strong>Roami 已经在 <code>internal/browsertabs/</code> 维护了标签目录（<code>origin: agent | human</code>、租约、忙碌态），并在 Web/手机端提供实时浏览器镜像（<code>screencast_cdp.go</code> + <code>BrowserView</code>）。只需补齐“控制权移交协议”即可形成比 <code>ego-lite</code> 更强的远程人机协同（手机也能随时接管验证码）：</p>
+    <ul>
+      <li><strong>新增状态字段</strong>：在标签元数据中增加 <code>controlState: 'agent' | 'user_in_control'</code> 与 <code>controlReason</code> 枚举：<code>manual_takeover</code>、<code>captcha_challenge</code>、<code>permission_prompt</code>、<code>login_required</code>。</li>
+      <li><strong>宿主层硬拦截</strong>：当标签为 <code>user_in_control</code> 时，<code>driver.mjs</code> 的 <code>catalogEvent</code> 预检直接拒绝所有变更型动作（<code>goto / click / fill / type / press / upload / run</code>），返回统一错误码 <code>CHROME_USER_IN_CONTROL</code> 与 <code>reason</code>；只读 <code>tabs / observe / screenshot</code> 仍可按策略放行。</li>
+      <li><strong>触发与交还闭环</strong>：
+        <ol>
+          <li><strong>Agent 主动交出</strong>：Agent 识别到验证码/2FA/登录墙时调用 <code>roami chrome handoff --target &lt;id&gt; --reason captcha_challenge</code>；</li>
+          <li><strong>用户主动接管</strong>：用户在 Web/手机镜像上点击该标签的“接管”或直接开始键鼠操作，后端自动将状态置为 <code>user_in_control (manual_takeover)</code>；</li>
+          <li><strong>交还继续</strong>：用户完成操作后点击“交还 Agent”（或 CLI 调用 <code>roami chrome takeover --target &lt;id&gt;</code>），Agent 收到事件/重新轮询后无缝继续执行。</li>
+        </ol>
+      </li>
+    </ul>
+  </div>
+
+  <h2>3. 文件改动清单与兼容策略</h2>
+  <table>
+    <thead>
+      <tr><th>文件</th><th>变更类型</th><th>职责说明</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>internal/remote/browser/automation/cdp-session.mjs</code></td><td>新增</td><td>独立 <code>ws</code> 单目标直连 CDP 会话（禁 <code>Runtime.enable</code>/<code>Debugger.enable</code>）、OOPIF 会话树、Dialog 快速失败</td></tr>
+      <tr><td><code>internal/remote/browser/automation/page-snapshot.mjs</code></td><td>新增</td><td>跨同源 iframe / OOPIF 的 AXTree 裁剪快照、全局 <code>@ref</code> 注册表与 <code>DOM.resolveNode</code> 节点解析</td></tr>
+      <tr><td><code>internal/remote/browser/automation/page-actions.mjs</code></td><td>新增（P0-B）</td><td>直连 CDP 的 <code>click/fill/type/press/goto</code>（含 actionability 等待与双引擎一致性契约）</td></tr>
+      <tr><td><code>internal/remote/browser/automation/batch-runner.mjs</code></td><td>新增（P1）</td><td><code>roami chrome batch</code> 声明式 JSON 批处理执行器（取代 <code>node:vm</code>）</td></tr>
+      <tr><td><code>internal/remote/browser/automation/driver.mjs</code></td><td>修改</td><td>瘦身为纯编排层；升级 socket 至 <code>.scoped-v8</code>、扩展 <code>stdin</code> 透传与 <code>ROAMI_CHROME_DIRECT_VERBS</code> 渐进放量</td></tr>
+      <tr><td><code>internal/remote/browser/automation/browser-observation.mjs</code></td><td>修改</td><td>抽离单一 <code>scene</code> 求值逻辑，支持 Playwright 与 <code>DirectCdpSession</code> 产出逐字节一致的 <code>signature</code></td></tr>
+      <tr><td><code>internal/remote/browser/automation/process.go</code> &amp; <code>launcher.sh</code></td><td>修改</td><td><code>//go:embed</code> 与 <code>@@...@@</code> 占位符同步嵌入新增 <code>.mjs</code> 模块并更新帮助文案</td></tr>
+      <tr><td><code>internal/cli/chrome/chrome.go</code></td><td>修改</td><td>补充 <code>snapshot</code>、<code>run</code>、<code>dialog</code>、<code>handoff</code>/<code>takeover</code> 帮助文案与参数透传</td></tr>
+      <tr><td><code>internal/browsertabs/</code> &amp; <code>internal/remote/browser/</code></td><td>修改（P2）</td><td>扩展标签 <code>controlState</code> / <code>controlReason</code> 持久化与 Web 镜像接管 API</td></tr>
+    </tbody>
+  </table>
+
+  <div class="callout warn">
+    <strong>升级与回滚保障：</strong>
+    <ul>
+      <li>daemon socket 升级为 <code>.scoped-v8</code>，不中断旧 daemon 中正在运行的动作；</li>
+      <li>提供环境变量开关 <code>ROAMI_CHROME_DIRECT_CDP=0</code> 一键回退到纯 Playwright 路径，线上若发现某类复杂页面在直连模式下存在兼容问题可即时止损。</li>
+    </ul>
+  </div>
+
+  <h2>4. 分阶段排期与验收标准</h2>
+  <table>
+    <thead>
+      <tr><th>阶段</th><th>交付范围</th><th>验收标准（均需在独立隔离实例中实测）</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Phase 1 (P0)</strong></td>
+        <td><code>cdp-session.mjs</code> + <code>page-actions.mjs</code> + <code>driver.mjs</code> 路由接入</td>
+        <td>
+          1. 本地反 CDP 探针页（<code>Error.stack</code> getter + <code>console.debug</code> 序列化检测）：<code>DirectCdpSession</code> 零触发；<br />
+          2. 含同源 iframe + 跨域 OOPIF + 重复 <code>backendNodeId</code> 的 fixture：<code>snapshot</code> 输出唯一 <code>@ref</code>，<code>click @N</code> / <code>fill @N</code> 100% 命中；<br />
+          3. 既有 <code>go test ./internal/remote/browser/...</code> 与全部 <code>automation/*.test.mjs</code> 零回归。
+        </td>
+      </tr>
+      <tr>
+        <td><strong>Phase 2 (P1)</strong></td>
+        <td><code>script-runner.mjs</code>（<code>roami chrome run</code>）+ 弹窗快速失败与点击探针</td>
+        <td>
+          1. 多步表单提交（打开→快照→填表→点击→校验）由 6 次 CLI 调用缩减为 1 次 <code>run</code> 调用，耗时降低 ≥50%；<br />
+          2. 沙箱安全单测：访问 <code>process/fs/require/constructor</code> 全部拒绝，死循环触发看门狗超时回收；<br />
+          3. 页面弹 <code>alert/confirm</code> 后 200ms 内返回 <code>CHROME_DIALOG_OPENED</code>，<code>dialog accept</code> 后恢复正常。
+        </td>
+      </tr>
+      <tr>
+        <td><strong>Phase 3 (P2)</strong></td>
+        <td><code>USER_IN_CONTROL</code> 协议 + Web/手机端镜像接管横幅</td>
+        <td>
+          1. 触发 <code>handoff</code> 或用户在镜像中操作后，Agent 写操作立即返回 <code>CHROME_USER_IN_CONTROL</code> + 精确原因码；<br />
+          2. 桌面（1280/1920/2560/3440）与 Android 真机端通过镜像完成接管→处理→交还闭环。
+        </td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+</body>
+</html>
