@@ -672,11 +672,11 @@ html[data-pointer="coarse"] .swarm-v2-msg-hover-acts {
   display: inline-block;
   width: fit-content;
   max-width: 100%;
-  padding: var(--sp-2) 14px;
+  padding: var(--sp-2) var(--sp-3);
   border-radius: var(--r-xs) var(--r-card) var(--r-card) var(--r-card);
-  background: var(--bg-container);
-  border: 1px solid var(--border-subtle);
-  color: var(--text-bright);
+  background: var(--accent-solid);
+  border: 0;
+  color: var(--on-accent);
   font-size: var(--fs-body);
   line-height: 1.55;
 }
@@ -689,10 +689,23 @@ html[data-pointer="coarse"] .swarm-v2-msg-hover-acts {
 
 .swarm-v2-prose {
   font-size: var(--fs-body);
-  line-height: 1.6;
+  line-height: 1.65;
   color: var(--text-bright);
   min-width: 0;
   word-break: break-word;
+}
+
+.swarm-v2-prose :is(ol, ul) {
+  padding-inline-start: 1.4em;
+  margin-block: var(--sp-2);
+}
+
+.swarm-v2-prose li + li {
+  margin-top: var(--sp-1);
+}
+
+.swarm-v2-prose li::marker {
+  color: var(--text-dim);
 }
 
 .swarm-v2-msg-body,
@@ -714,8 +727,9 @@ html[data-pointer="coarse"] .swarm-v2-msg-hover-acts {
 }
 
 .swarm-v2-human-bubble .swarm-v2-mention {
-  background: transparent;
-  padding: 0;
+  background: rgba(255, 255, 255, 0.16);
+  color: inherit;
+  padding: 0 var(--sp-1);
   font-size: inherit;
 }
 
