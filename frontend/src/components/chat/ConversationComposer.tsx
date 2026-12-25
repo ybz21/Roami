@@ -20,6 +20,7 @@ import {
   CloseIcon,
   FileTextIcon,
   PaperclipIcon,
+  PlusIcon,
   StopIcon,
 } from '../../icons'
 import { useLayout } from '../../layout'
@@ -133,7 +134,7 @@ export default function ConversationComposer({
   maxLength,
   id,
   className = '',
-  minRows = 2,
+  minRows = 1,
   send,
   stop,
   hasAttachments,
@@ -160,6 +161,7 @@ export default function ConversationComposer({
   const mentionRafRef = useRef<number | null>(null)
   const formRef = useRef<HTMLFormElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const plusWrapRef = useRef<HTMLDivElement>(null)
   const valueRef = useRef(value)
   valueRef.current = value
 
@@ -179,6 +181,27 @@ export default function ConversationComposer({
   const [dismissedMentionAt, setDismissedMentionAt] = useState<number | null>(null)
   const [mentionIndex, setMentionIndex] = useState(0)
   const [dragging, setDragging] = useState(false)
+  const [plusOpen, setPlusOpen] = useState(false)
+
+  useEffect(() => {
+    if (!plusOpen) return
+    const onPointerDown = (event: MouseEvent) => {
+      if (!plusWrapRef.current?.contains(event.target as Node | null)) {
+        setPlusOpen(false)
+      }
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setPlusOpen(false)
+    }
+    document.addEventListener('mousedown', onPointerDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [plusOpen])
+
+  const hasUnifiedPlus = Boolean(fileUpload && mentions && mentions.length > 0)
 
   const mentionMatch = useMemo(
     () => (mentions && mentions.length > 0 ? activeMentionAtCursor(value, cursorPos) : null),
@@ -491,7 +514,7 @@ export default function ConversationComposer({
         value={value}
         disabled={disabled}
         maxLength={maxLength}
-        autoSize={{ minRows: phone && landscape ? 1 : minRows, maxRows: phone ? (landscape ? 1 : 5) : 8 }}
+        autoSize={{ minRows: phone && landscape ? 1 : minRows, maxRows: phone ? (landscape ? 2 : 5) : 8 }}
         onChange={event => {
           const next = event.target.value
           onChange(next)
@@ -561,35 +584,92 @@ export default function ConversationComposer({
 
       <div className="tt-cbar conversation-composer-bar">
         <div className="tt-cgrp conversation-composer-leading">
-          {fileUpload && (
-            <button
-              type="button"
-              className="tt-pill ico"
-              aria-label={t('agent.composer.addFiles')}
-              title={t('agent.composer.addFiles')}
-              disabled={disabled || fileUpload.disabled}
-              onMouseDown={keepKeyboard}
-              onClick={() => fileInputRef.current?.click()}
-            >
-              <PaperclipIcon size={15} />
-            </button>
-          )}
-          {mentions && mentions.length > 0 && (
-            <button
-              type="button"
-              className={`tt-pill ico${mentionActive ? ' on' : ''}`}
-              aria-label={t('swarm.chat.mentionMember')}
-              title={t('swarm.chat.mentionMember')}
-              aria-expanded={mentionActive}
-              disabled={disabled}
-              onMouseDown={keepKeyboard}
-              onClick={() => {
-                setDismissedMentionAt(null)
-                setMentionPickerManual(open => !open)
-              }}
-            >
-              <AtSignIcon size={15} />
-            </button>
+          {hasUnifiedPlus && fileUpload && mentions ? (
+            <div ref={plusWrapRef} className="conversation-composer-plus-wrap">
+              <button
+                type="button"
+                className={`tt-pill ico${plusOpen ? ' on' : ''}`}
+                aria-label={t('agent.composer.more')}
+                title={t('agent.composer.more')}
+                aria-haspopup="menu"
+                aria-expanded={plusOpen}
+                disabled={disabled}
+                onMouseDown={keepKeyboard}
+                onClick={() => setPlusOpen(open => !open)}
+              >
+                <PlusIcon size={16} />
+              </button>
+              {plusOpen && (
+                <div
+                  className="conversation-composer-plus-menu"
+                  role="menu"
+                  aria-label={t('agent.composer.more')}
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="conversation-composer-plus-item"
+                    disabled={disabled || fileUpload.disabled}
+                    onMouseDown={keepKeyboard}
+                    onClick={() => {
+                      setPlusOpen(false)
+                      fileInputRef.current?.click()
+                    }}
+                  >
+                    <PaperclipIcon size={15} />
+                    <span>{t('agent.composer.addFiles')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="conversation-composer-plus-item"
+                    disabled={disabled}
+                    onMouseDown={keepKeyboard}
+                    onClick={() => {
+                      setPlusOpen(false)
+                      setDismissedMentionAt(null)
+                      setMentionPickerManual(true)
+                    }}
+                  >
+                    <AtSignIcon size={15} />
+                    <span>{t('swarm.chat.mentionMember')}</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <>
+              {fileUpload && (
+                <button
+                  type="button"
+                  className="tt-pill ico"
+                  aria-label={t('agent.composer.addFiles')}
+                  title={t('agent.composer.addFiles')}
+                  disabled={disabled || fileUpload.disabled}
+                  onMouseDown={keepKeyboard}
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  <PaperclipIcon size={15} />
+                </button>
+              )}
+              {mentions && mentions.length > 0 && (
+                <button
+                  type="button"
+                  className={`tt-pill ico${mentionActive ? ' on' : ''}`}
+                  aria-label={t('swarm.chat.mentionMember')}
+                  title={t('swarm.chat.mentionMember')}
+                  aria-expanded={mentionActive}
+                  disabled={disabled}
+                  onMouseDown={keepKeyboard}
+                  onClick={() => {
+                    setDismissedMentionAt(null)
+                    setMentionPickerManual(open => !open)
+                  }}
+                >
+                  <AtSignIcon size={15} />
+                </button>
+              )}
+            </>
           )}
           {modeSlot}
           {leading}

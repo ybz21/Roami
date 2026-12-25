@@ -211,14 +211,15 @@
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 @media (pointer: coarse) {
-  /* 命中区 ≥44：这条只有一行，撑到 44 只还一次 16px，
-     比工具行那种连排划算得多（那儿撑 44 的代价是每行都还）。 */
-  .cc-statusbar { min-height: 44px; }
-  .cc-st-pill, .cc-st-jump, .cc-st-item.is-btn { min-height: 36px; }
-  .cc-st-scroll { min-height: 36px; }
+  .cc-statusbar { min-height: calc(var(--tap) - var(--sp-4)); }
+  .cc-st-scroll { min-height: calc(var(--tap) - var(--sp-4)); }
+  .cc-st-pill, .cc-st-item, .cc-st-jump { box-sizing: border-box; position: relative; height: calc(var(--tap) - var(--sp-4)); min-height: 0; padding-block: 0; }
+  .cc-st-pill.is-btn::after,
+  .cc-st-item.is-btn::after,
+  .cc-st-jump::after { content: ''; position: absolute; inset: 50% calc(-1 * var(--sp-1)) auto; height: var(--tap); transform: translateY(-50%); }
 }
 html[data-size="compact"] .cc-statusbar { padding-block: 0; font-size: var(--fs-meta); }
-html[data-size="compact"] .cc-st-scroll { height: var(--tap); min-height: var(--tap); }
+html[data-size="compact"] .cc-st-scroll { height: calc(var(--tap) - var(--sp-4)); min-height: calc(var(--tap) - var(--sp-4)); }
 html[data-size="compact"] .cc-st-pill,
 html[data-size="compact"] .cc-st-item,
 html[data-size="compact"] .cc-st-jump { box-sizing: border-box; position: relative; height: calc(var(--tap) - var(--sp-4)); min-height: 0; padding-block: 0; }
