@@ -82,6 +82,9 @@ func toConnectorItem(m ConnectorMessage, accountName string) sdk.ConnectorItem {
 func connectorQuery(ctx *sdk.Ctx, args map[string]string) (any, error) {
 	platform := strings.ToLower(strings.TrimSpace(args["platform"]))
 	accountID := strings.TrimSpace(args["account_id"])
+	if accountID == "" {
+		accountID = strings.TrimSpace(args["account"])
+	}
 	threadID := strings.TrimSpace(args["thread_id"])
 	if threadID == "" {
 		threadID = strings.TrimSpace(args["chat_id"])
@@ -101,7 +104,9 @@ func connectorQuery(ctx *sdk.Ctx, args map[string]string) (any, error) {
 	}
 
 	var cutoffMs int64
-	if hours > 0 {
+	if rawSince := strings.TrimSpace(args["since"]); rawSince != "" {
+		cutoffMs = parseAnyTimestampMs(rawSince)
+	} else if hours > 0 {
 		cutoffMs = time.Now().Add(-time.Duration(hours) * time.Hour).UnixMilli()
 	}
 

@@ -114,8 +114,9 @@ func accountsList(ctx *sdk.Ctx, args map[string]string) (any, error) {
 		filtered = []ConnectorAccount{}
 	}
 	return map[string]any{
-		"items": filtered,
-		"count": len(filtered),
+		"accounts": filtered,
+		"items":    filtered,
+		"count":    len(filtered),
 	}, nil
 }
 

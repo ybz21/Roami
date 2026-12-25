@@ -207,13 +207,23 @@ func digestBuild(ctx *sdk.Ctx, args map[string]string) (any, error) {
 		return list[i].LatestAtMs > list[j].LatestAtMs
 	})
 
+	canonicalItems := make([]sdk.ConnectorItem, 0, totalMsgs)
+	for _, g := range list {
+		for _, m := range g.Messages {
+			canonicalItems = append(canonicalItems, toConnectorItem(m, g.AccountName))
+		}
+	}
+
 	return map[string]any{
+		"pluginId":       "roam.im-bridge",
 		"window_hours":   hours,
 		"generated_at":   time.Now().Format(time.RFC3339),
 		"total_messages": totalMsgs,
 		"total_unread":   totalUnread,
 		"chat_count":     len(list),
 		"chats":          list,
+		"groups":         list,
+		"items":          canonicalItems,
 		"prompt_hint":    "请按【需立即回复/待办】【重要进展】【群聊折叠】三段式输出今日消息总结；如有重要未回复私聊可附带起草回复建议。",
 	}, nil
 }

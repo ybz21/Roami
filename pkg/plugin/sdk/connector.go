@@ -59,6 +59,8 @@ type ConnectorItem struct {
 
 // ConnectorQueryResponse is the standard output envelope of the `query` command.
 type ConnectorQueryResponse struct {
-	Items []ConnectorItem `json:"items"`
-	Count int             `json:"count"`
+	Items         []ConnectorItem `json:"items"`
+	Count         int             `json:"count"`
+	NextCursor    string          `json:"nextCursor,omitempty"`
+	PartialErrors []string        `json:"partialErrors,omitempty"`
 }
