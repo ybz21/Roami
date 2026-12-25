@@ -311,6 +311,54 @@ func TestWebActorOriginGuardAndIncrementalSyncCursor(t *testing.T) {
 	}
 }
 
+func TestDailyDigestAggregationAndConfig(t *testing.T) {
+	ctx := newTestCtx(t)
+
+	// Configure daily digest at 18:00.
+	cfgAny, err := digestConfig(ctx, map[string]string{"enabled": "true", "daily_at": "18:00", "scope": "all"})
+	if err != nil {
+		t.Fatalf("digestConfig: %v", err)
+	}
+	cfg := cfgAny.(DailyDigestConfig)
+	if !cfg.Enabled || cfg.DailyAt != "18:00" {
+		t.Fatalf("unexpected digest config: %+v", cfg)
+	}
+	if _, err := digestConfig(ctx, map[string]string{"daily_at": "99:99"}); err == nil {
+		t.Fatalf("expected invalid daily_at to fail")
+	}
+
+	// Ingest messages across 2 chats: one with unread, one already read.
+	_, _ = messageIngest(ctx, map[string]string{
+		"account_id": "acc_fs", "chat_id": "oc_read", "chat_name": "研发群",
+		"sender_name": "陈默", "chat_type": "group", "read_state": "read", "text": "CI 全部通过",
+	})
+	_, _ = messageIngest(ctx, map[string]string{
+		"account_id": "acc_fs", "chat_id": "oc_unread", "chat_name": "林晓",
+		"sender_name": "林晓", "chat_type": "p2p", "read_state": "unread", "text": "明天评审时间确认一下",
+	})
+
+	allRes, err := digestBuild(ctx, map[string]string{"hours": "24"})
+	if err != nil {
+		t.Fatalf("digestBuild all: %v", err)
+	}
+	allMap := allRes.(map[string]any)
+	if allMap["total_messages"].(int) != 2 || allMap["total_unread"].(int) != 1 {
+		t.Fatalf("unexpected digest totals: %+v", allMap)
+	}
+	chats := allMap["chats"].([]DigestChatGroup)
+	if len(chats) != 2 || chats[0].ChatID != "oc_unread" {
+		t.Fatalf("expected unread chat prioritized first, got %+v", chats)
+	}
+
+	unreadRes, err := digestBuild(ctx, map[string]string{"hours": "24", "unread_only": "true"})
+	if err != nil {
+		t.Fatalf("digestBuild unread: %v", err)
+	}
+	if unreadRes.(map[string]any)["total_messages"].(int) != 1 {
+		t.Fatalf("expected 1 unread message, got %+v", unreadRes)
+	}
+}
+
 func mustParseTime(t *testing.T, s string) time.Time {
 	t.Helper()
 	parsed, err := time.Parse(time.RFC3339, s)

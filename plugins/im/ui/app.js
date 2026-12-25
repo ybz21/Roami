@@ -357,10 +357,46 @@
         document.getElementById('pipeMaxAction').value = res.pipeline.max_action || 'draft_reply'
         document.getElementById('pipeQuiet').value = res.pipeline.quiet_hours || ''
       }
+      const dcfg = await runCmd('im-bridge.digest-config', {})
+      if (dcfg) {
+        document.getElementById('digestEnabled').checked = !!dcfg.enabled
+        document.getElementById('digestTime').value = dcfg.daily_at || '18:00'
+        document.getElementById('digestScope').value = dcfg.scope || 'all'
+      }
     } catch (e) {
       await toast('error', String(e.message || e))
     }
   }
+
+  document.getElementById('saveDigestBtn').addEventListener('click', async () => {
+    try {
+      await runCmd('im-bridge.digest-config', {
+        enabled: document.getElementById('digestEnabled').checked ? 'true' : 'false',
+        daily_at: document.getElementById('digestTime').value.trim(),
+        scope: document.getElementById('digestScope').value,
+      })
+      await toast('success', '每日消息总结配置已保存')
+    } catch (e) {
+      await toast('error', String(e.message || e))
+    }
+  })
+
+  document.getElementById('runDigestNowBtn').addEventListener('click', async () => {
+    const out = document.getElementById('rulePreviewOut')
+    try {
+      const res = await runCmd('im-bridge.digest-push', {
+        hours: '24',
+        scope: document.getElementById('digestScope').value,
+      })
+      const d = res?.digest || {}
+      out.hidden = false
+      out.textContent = `今日消息摘要包已生成：共 ${d.total_messages || 0} 条消息（未读 ${d.total_unread || 0} 条，${d.chat_count || 0} 个活跃会话）` +
+        (res?.pushed ? '\n已推送至首页个人智能体生成三段式总结。' : '')
+      await toast('success', res?.pushed ? '已推送今日总结至首页个人智能体' : '已生成今日摘要包')
+    } catch (e) {
+      await toast('error', String(e.message || e))
+    }
+  })
 
   document.getElementById('savePipeBtn').addEventListener('click', async () => {
     try {

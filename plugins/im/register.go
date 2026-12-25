@@ -164,6 +164,38 @@ func Manifest() manifest.Manifest {
 					SearchTerms:   []string{"同步消息", "飞书同步", "钉钉同步", "触发规则"},
 				},
 				{
+					ID:            "im-bridge.digest",
+					Title:         manifest.LocaleText{"zh-CN": "聚合每日消息摘要包", "en-US": "Build daily IM digest"},
+					Description:   manifest.LocaleText{"zh-CN": "按平台/账号/会话分组聚合近 24 小时消息与未读数，供个人智能体一次生成每日总结", "en-US": "Aggregate recent messages grouped by conversation for daily summary"},
+					ExposeToAgent: true,
+					Effect:        "read",
+					SearchTerms:   []string{"每日总结", "消息汇总", "日报", "今日消息", "digest"},
+					InputSchema: map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"hours":       map[string]any{"type": "string", "description": "统计小时数，默认 24"},
+							"platform":    map[string]any{"type": "string", "enum": []string{"all", "feishu", "dingtalk", "email", "slack"}},
+							"unread_only": map[string]any{"type": "string", "enum": []string{"true", "false"}},
+						},
+					},
+				},
+				{
+					ID:            "im-bridge.digest-push",
+					Title:         manifest.LocaleText{"zh-CN": "立即推送今日消息总结给个人智能体", "en-US": "Push daily digest to Personal Agent"},
+					Description:   manifest.LocaleText{"zh-CN": "将当前窗口消息摘要包推送到首页个人智能体立即生成三段式总结", "en-US": "Push aggregated digest envelope to Home Personal Agent"},
+					ExposeToAgent: true,
+					Effect:        "write",
+					SearchTerms:   []string{"生成每日总结", "推送汇总", "今日总结"},
+				},
+				{
+					ID:            "im-bridge.digest-config",
+					Title:         manifest.LocaleText{"zh-CN": "配置每日消息总结", "en-US": "Configure daily IM digest"},
+					Description:   manifest.LocaleText{"zh-CN": "配置每日总结开关、触发时间（如 18:00）与汇总范围（all/unread/bucket）", "en-US": "Configure daily digest switch, time, and scope"},
+					ExposeToAgent: true,
+					Effect:        "write",
+					SearchTerms:   []string{"定时总结", "每日总结设置", "18点总结"},
+				},
+				{
 					ID:            "im-bridge.rule-get",
 					Title:         manifest.LocaleText{"zh-CN": "读取入站动态规则脚本", "en-US": "Get inbound rule script"},
 					Description:   manifest.LocaleText{"zh-CN": "读取当前生效的 rules.py 规则脚本、版本栈与首页个人智能体通路配置", "en-US": "Read active rules.py script, versions, and inbound pipeline settings"},

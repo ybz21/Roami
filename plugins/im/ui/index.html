@@ -139,6 +139,25 @@
           <button type="button" class="im-btn" id="savePipeBtn">保存通路设置</button>
         </div>
 
+        <div class="im-pipeline-bar" id="digestBar">
+          <label class="im-check-row">
+            <input type="checkbox" id="digestEnabled" />
+            <span>每日消息总结</span>
+          </label>
+          <label>每日时间
+            <input type="text" id="digestTime" placeholder="18:00" />
+          </label>
+          <label>汇总范围
+            <select id="digestScope">
+              <option value="all">近 24h 全部消息</option>
+              <option value="unread">仅未读消息</option>
+              <option value="bucket">仅规则 digest 桶</option>
+            </select>
+          </label>
+          <button type="button" class="im-btn" id="saveDigestBtn">保存总结设置</button>
+          <button type="button" class="im-btn primary" id="runDigestNowBtn">立即生成今日总结</button>
+        </div>
+
         <div class="im-rule-editor">
           <div class="im-rule-editor-head">
             <strong>rules.py（沙箱只读展示 / 可编辑草稿）</strong>

@@ -46,6 +46,9 @@ func Activate(ctx *sdk.Ctx) sdk.Plugin {
 			"oauth-start":     oauthStart,
 			"oauth-status":    oauthStatus,
 			"sync":            syncAccount,
+			"digest":          digestBuild,
+			"digest-push":     digestPush,
+			"digest-config":   digestConfig,
 			// Dynamic rule script & personal agent inbound pipeline
 			"rule-get":       ruleGet,
 			"rule-draft":     ruleDraft,
