@@ -173,11 +173,14 @@ test('Session direct routing handles snapshot -> click @1, bringToFront, dialog,
       connectDirect: async () => direct,
     })
 
-    // Allowlist prevents click "#css" or goto from routing to direct even if set in env.
-    assert.equal(session.shouldUseDirect('click', ['#css']), false)
-    assert.equal(session.shouldUseDirect('goto', ['https://example.com']), false)
+    // Allowlist allows CSS selectors when explicitly enabled, while keeping Playwright-only selectors on Playwright.
+    assert.equal(session.shouldUseDirect('click', ['#css']), true)
+    assert.equal(session.shouldUseDirect('click', ['text=Submit']), false)
+    assert.equal(session.shouldUseDirect('goto', ['https://example.com']), true)
     assert.equal(session.shouldUseDirect('click', ['@1']), true)
+    assert.equal(session.shouldUseDirect('fill', ['@1', 'hello']), true)
     assert.equal(session.shouldUseDirect('snapshot', []), true)
+    assert.equal(session.shouldUseDirect('batch', []), true)
 
     const snapLines = []
     await session.run('snapshot', { target: 'T1' }, [], 5000, { log: x => snapLines.push(x) }, '')
@@ -220,4 +223,76 @@ test('operationFailureCode recognizes direct CDP pre-execution failure codes', (
   assert.equal(operationFailureCode('CHROME_REF_STALE'), 'CHROME_REF_STALE')
   assert.equal(operationFailureCode('CHROME_REF_NOT_VISIBLE'), 'CHROME_REF_NOT_VISIBLE')
   assert.equal(operationFailureCode('CHROME_SCENE_INVALID'), 'CHROME_SCENE_INVALID')
+})
+
+test('Session batch verb executes declarative multi-step JSON via stdin without node:vm', async () => {
+  const { direct, sent } = makeFakeDirectSession({
+    handler(msg) {
+      if (msg.method === 'Page.getFrameTree') {
+        return { id: msg.id, result: { frameTree: { frame: { id: 'F_MAIN', url: 'https://example.com/form' }, childFrames: [] } } }
+      }
+      if (msg.method === 'Target.getTargets') {
+        return { id: msg.id, result: { targetInfos: [{ targetId: 'T1', type: 'page', url: 'https://example.com/form' }] } }
+      }
+      if (msg.method === 'Accessibility.getFullAXTree') {
+        return {
+          id: msg.id,
+          result: {
+            nodes: [
+              { nodeId: '1', role: { value: 'RootWebArea' }, childIds: ['2', '3'] },
+              { nodeId: '2', role: { value: 'textbox' }, name: { value: 'Query' }, backendDOMNodeId: 21, childIds: [] },
+              { nodeId: '3', role: { value: 'button' }, name: { value: 'Search' }, backendDOMNodeId: 22, childIds: [] },
+            ],
+          },
+        }
+      }
+      if (msg.method === 'DOM.resolveNode') return { id: msg.id, result: { object: { objectId: `obj-${msg.params.backendNodeId}` } } }
+      if (msg.method === 'DOM.getBoxModel') return { id: msg.id, result: { model: { content: [10, 10, 50, 10, 50, 30, 10, 30] } } }
+      if (msg.method === 'Runtime.callFunctionOn') return { id: msg.id, result: { result: { type: 'object', value: { ok: true } } } }
+      if (msg.method === 'Runtime.evaluate' && msg.params?.expression === 'location.href') {
+        return { id: msg.id, result: { result: { type: 'string', value: 'https://example.com/results' } } }
+      }
+      return { id: msg.id, result: {} }
+    },
+  })
+
+  const control = {
+    async request(method) {
+      if (method === 'Target.getTargets') return { targetInfos: [{ targetId: 'T1', type: 'page', url: 'https://example.com/form', title: 'Form' }] }
+      return {}
+    },
+    close() {},
+  }
+
+  const session = new Session({
+    discover: async () => ({ id: 'browser-1', websocketUrl: 'ws://127.0.0.1:9222/devtools/browser/browser-1' }),
+    control: async () => control,
+    connectDirect: async () => direct,
+  })
+
+  const stepsJson = JSON.stringify([
+    { op: 'snapshot', interactive: true, as: 'initial' },
+    { op: 'fill', target: '@1', value: 'roami' },
+    { op: 'click', target: '@2' },
+    { op: 'url', as: 'finalUrl' },
+  ])
+
+  const out = []
+  await session.run('batch', { target: 'T1' }, [], 15000, { log: x => out.push(x) }, '', stepsJson)
+  assert.equal(out.length, 1)
+  assert.equal(out[0].ok, true)
+  assert.equal(out[0].completedSteps, 4)
+  assert.equal(out[0].results[0].as, 'initial')
+  assert.equal(out[0].results[0].result.refCount, 2)
+  assert.equal(out[0].results[3].as, 'finalUrl')
+  assert.equal(out[0].results[3].result, 'https://example.com/results')
+  assert.ok(sent.some(m => m.method === 'Runtime.callFunctionOn'))
+  assert.ok(sent.some(m => m.method === 'Input.dispatchMouseEvent' && m.params.type === 'mousePressed'))
+
+  await assert.rejects(
+    () => session.run('batch', { target: 'T1' }, [], 5000, { log: () => {} }, '', '[{"op":"eval","code":"1+1"}]'),
+    /CHROME_BATCH_INVALID/,
+  )
+
+  await session.close()
 })

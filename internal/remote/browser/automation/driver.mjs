@@ -10,8 +10,8 @@
 // 地方。daemon 侧还挂了看门狗（单条命令处理超时就把整个 daemon 进程杀掉重来，见
 // handleConnection）——防的是 CDP 连接在 Chrome 被内存压力杀掉/重启期间可能陷入不带退避的
 // 忙等死循环（不依赖出问题的那段代码自己配合退出，直接从外面强杀更可靠）。
-import { readFile, writeFile, mkdir, mkdtemp, rm, copyFile, rename } from 'node:fs/promises'
-import { existsSync, unlinkSync, writeFileSync, readFileSync, openSync, closeSync, realpathSync, writeSync, statSync } from 'node:fs'
+import { readFile, writeFile, mkdir, mkdtemp, rm, copyFile, rename, open as openFile } from 'node:fs/promises'
+import { constants as fsConstants, existsSync, unlinkSync, writeFileSync, readFileSync, openSync, closeSync, realpathSync, writeSync, statSync } from 'node:fs'
 import { spawn, execFile, execFileSync } from 'node:child_process'
 import { promisify } from 'node:util'
 import { randomUUID } from 'node:crypto'
@@ -23,7 +23,9 @@ import { OperationReceipts, operationFailureCode } from './operation-receipts.mj
 import { MAX_FILE_UPLOAD_BYTES, uploadArguments, withUploadFile } from './file-upload.mjs'
 import { discoverBrowser, observeDirectPage, observePage } from './browser-observation.mjs'
 import { DirectCdpSession } from './cdp-session.mjs'
-import { RefRegistry, captureSnapshot, resolveRefPoint } from './page-snapshot.mjs'
+import { RefRegistry, captureSnapshot } from './page-snapshot.mjs'
+import { isRefSelector, isDirectCssSelector, directClick, directFill, directType, directPress, directWait, directGoto } from './page-actions.mjs'
+import { DEFAULT_MAX_BATCH_STEPS, executeBatch } from './batch-runner.mjs'
 import { ScopedCDP, connectTarget, selectTarget } from './scoped-cdp.mjs'
 
 const MAX_TIMER_MS = 2147483647
@@ -36,7 +38,7 @@ function parsePositiveMs(raw, fallbackMs, multiplier = 1) {
 }
 
 const SELF_PATH = fileURLToPath(import.meta.url)
-const SOCK_PATH = (process.env.TTMUX_CHROME_SOCK || '/tmp/ttmux-chrome-cli.sock') + '.scoped-v8'
+const SOCK_PATH = (process.env.TTMUX_CHROME_SOCK || '/tmp/ttmux-chrome-cli.sock') + '.scoped-v9'
 const DAEMON_LOG = process.env.TTMUX_CHROME_DAEMON_LOG || '/tmp/ttmux-chrome-cli.log'
 const DAEMON_IDLE_MS = parsePositiveMs(process.env.TTMUX_CHROME_DAEMON_IDLE, 300000, 1000)
 const DAEMON_START_GRACE_MS = parsePositiveMs(process.env.TTMUX_CHROME_DAEMON_START_GRACE_MS, 10000)
@@ -53,7 +55,7 @@ function resolveCallerSessionId(cwd) {
   return sessionFromWorktreeCwd(cwd) || String(process.env.ROAMI_SESSION || process.env.ROAMI_CONVERSATION_ID || '').trim()
 }
 
-const ACTIVE_UI_VERBS = new Set(['new', 'goto', 'click', 'fill', 'type', 'press', 'screenshot', 'shot', 'observe', 'snapshot', 'dialog', 'upload', 'record'])
+const ACTIVE_UI_VERBS = new Set(['new', 'goto', 'click', 'fill', 'type', 'press', 'screenshot', 'shot', 'observe', 'snapshot', 'batch', 'dialog', 'upload', 'record'])
 function buildActionSummary(verb, pos) {
   if (verb === 'fill' || verb === 'type') return pos[0] ? `${verb} ${String(pos[0]).slice(0, 60)}` : verb
   if (verb === 'goto' || verb === 'new') return pos[0] ? `${verb} ${String(pos[0]).slice(0, 80)}` : verb
@@ -76,21 +78,20 @@ function pickSessionTarget(targets, catalog, sessionId) {
 
 class ChromeError extends Error {}
 const OPERATION_VERBS = new Set(['new', 'goto', 'url', 'title', 'click', 'fill', 'type', 'press', 'close', 'screenshot', 'shot', 'text', 'html', 'attr', 'wait', 'pdf', 'observe', 'snapshot', 'dialog', 'sleep', 'wake', 'upload'])
-const SUPPORTED_DIRECT_VERBS = new Set(['observe', 'snapshot', 'dialog', 'url', 'title'])
-const DEFAULT_DIRECT_VERBS = new Set(['observe', 'snapshot', 'dialog', 'url', 'title'])
+const SUPPORTED_DIRECT_VERBS = new Set(['observe', 'snapshot', 'dialog', 'batch', 'url', 'title', 'click', 'fill', 'type', 'press', 'wait', 'goto'])
+const DEFAULT_DIRECT_VERBS = new Set(['observe', 'snapshot', 'dialog', 'batch', 'url', 'title'])
 function configuredDirectVerbs() {
   const raw = process.env.ROAMI_CHROME_DIRECT_VERBS
   if (raw == null) return DEFAULT_DIRECT_VERBS
   const trimmed = raw.trim().toLowerCase()
-  if (!trimmed || trimmed === '0' || trimmed === 'none' || trimmed === 'false') return new Set(['snapshot', 'dialog'])
-  const verbs = new Set(['snapshot', 'dialog'])
+  if (!trimmed || trimmed === '0' || trimmed === 'none' || trimmed === 'false') return new Set(['snapshot', 'dialog', 'batch'])
+  const verbs = new Set(['snapshot', 'dialog', 'batch'])
   for (const part of trimmed.split(',')) {
     const v = part.trim()
     if (SUPPORTED_DIRECT_VERBS.has(v)) verbs.add(v)
   }
   return verbs
 }
-const isRefSelector = s => typeof s === 'string' && /^@\d+$/.test(s.trim())
 
 const runCatalog = promisify(execFile)
 async function catalogEvent(event) {
@@ -676,13 +677,17 @@ class Session {
     return direct
   }
   shouldUseDirect(verb, pos) {
-    if (verb === 'snapshot' || verb === 'dialog') return true
-    if (verb === 'click' && isRefSelector(pos[0])) return true
+    if (verb === 'snapshot' || verb === 'dialog' || verb === 'batch') return true
+    if ((verb === 'click' || verb === 'fill' || verb === 'type') && isRefSelector(pos[0])) return true
+    if (verb === 'press' && pos.length > 1 && isRefSelector(pos[0])) return true
     // Preserve custom Playwright mocks injected by legacy unit tests unless connectDirect was also overridden.
     if (this.connect !== connectTarget && this.connectDirect === DirectCdpSession.connect) return false
-    return configuredDirectVerbs().has(verb)
+    if (!configuredDirectVerbs().has(verb)) return false
+    if (verb === 'click' || verb === 'fill' || verb === 'type' || verb === 'wait') return isDirectCssSelector(pos[0])
+    if (verb === 'press' && pos.length > 1) return isDirectCssSelector(pos[0])
+    return true
   }
-  async runDirectVerb(direct, verb, flags, pos, timeoutMs, io, refKey, browserId) {
+  async runDirectVerb(direct, verb, flags, pos, timeoutMs, io, refKey, browserId, stdinText = '') {
     const to = effectiveTimeoutMs(verb, timeoutMs)
     if (flags['expected-scene'] != null) {
       const expected = String(flags['expected-scene'])
@@ -722,14 +727,73 @@ class Session {
       case 'title':
         io.log(await direct.evaluate('document.title', { timeoutMs: to }))
         return
-      case 'click': {
-        const ref = this.refRegistry.resolve(refKey, pos[0])
-        const point = await resolveRefPoint(direct, ref, { timeoutMs: to })
-        const dispatchSessionId = point.dispatchSessionId || direct.sessionId
-        await direct.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: point.x, y: point.y, button: 'none', buttons: 0 }, { sessionId: dispatchSessionId, timeoutMs: to })
-        await direct.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: point.x, y: point.y, button: 'left', buttons: 1, clickCount: 1 }, { sessionId: dispatchSessionId, timeoutMs: to })
-        await direct.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: point.x, y: point.y, button: 'left', buttons: 0, clickCount: 1 }, { sessionId: dispatchSessionId, timeoutMs: to })
+      case 'click':
+        await directClick(direct, this.refRegistry, refKey, pos[0], { timeoutMs: to })
         io.log('ok')
+        return
+      case 'fill':
+        await directFill(direct, this.refRegistry, refKey, pos[0], pos[1] ?? '', { timeoutMs: to })
+        io.log('ok')
+        return
+      case 'type':
+        await directType(direct, this.refRegistry, refKey, pos[0], pos[1] ?? '', { timeoutMs: to })
+        io.log('ok')
+        return
+      case 'press':
+        await directPress(direct, this.refRegistry, refKey, pos[0], pos.length > 1 ? pos[1] : undefined, { timeoutMs: to })
+        io.log('ok')
+        return
+      case 'wait':
+        await directWait(direct, pos[0], { timeoutMs: to })
+        io.log('ok')
+        return
+      case 'goto': {
+        this.refRegistry.invalidate(refKey)
+        const result = await directGoto(direct, pos[0], { waitUntil: navigationWait(flags), timeoutMs: to })
+        io.log(result)
+        return
+      }
+      case 'batch': {
+        const rawSteps = pos[0] || stdinText
+        const maxSteps = num(flags['max-steps'], DEFAULT_MAX_BATCH_STEPS)
+        const handlers = {
+          goto: async (step, { remainingMs }) => {
+            this.refRegistry.invalidate(refKey)
+            return directGoto(direct, step.url, { waitUntil: step.waitUntil || 'load', timeoutMs: remainingMs })
+          },
+          snapshot: async (step, { remainingMs }) => {
+            const snap = await captureSnapshot(direct, {
+              interactive: !!step.interactive,
+              maxChars: step.maxChars ?? 12000,
+              timeoutMs: remainingMs,
+            })
+            this.refRegistry.set(refKey, snap)
+            return { content: snap.content, truncated: snap.truncated, epoch: snap.epoch, refCount: snap.refs.size }
+          },
+          observe: (step, { remainingMs }) => observeDirectPage(direct, step.screenshot || null, { timeoutMs: remainingMs }),
+          click: async (step, { remainingMs }) => { await directClick(direct, this.refRegistry, refKey, step.target, { timeoutMs: remainingMs }); return 'ok' },
+          fill: async (step, { remainingMs }) => { await directFill(direct, this.refRegistry, refKey, step.target, step.value, { timeoutMs: remainingMs }); return 'ok' },
+          type: async (step, { remainingMs }) => { await directType(direct, this.refRegistry, refKey, step.target, step.text, { timeoutMs: remainingMs }); return 'ok' },
+          press: async (step, { remainingMs }) => {
+            if (step.target) await directPress(direct, this.refRegistry, refKey, step.target, step.key, { timeoutMs: remainingMs })
+            else await directPress(direct, this.refRegistry, refKey, step.key, undefined, { timeoutMs: remainingMs })
+            return 'ok'
+          },
+          wait: async (step, { remainingMs }) => { await directWait(direct, step.selector, { timeoutMs: remainingMs }); return 'ok' },
+          url: (step, { remainingMs }) => direct.evaluate('location.href', { timeoutMs: remainingMs }),
+          title: (step, { remainingMs }) => direct.evaluate('document.title', { timeoutMs: remainingMs }),
+          dialog: async (step, { remainingMs }) => { await direct.handleDialog(step.action === 'accept', step.promptText ?? '', { timeoutMs: remainingMs }); return 'ok' },
+        }
+        try {
+          const batchOut = await executeBatch(rawSteps, handlers, { timeoutMs: to, maxSteps })
+          io.log(batchOut)
+        } catch (err) {
+          if (err?.failedStep) {
+            const label = err.failedStep.as ? ` (${err.failedStep.as})` : ''
+            throw new ChromeError(`batch step #${err.failedStep.index} [${err.failedStep.op}${label}] failed after ${err.completedSteps} completed: ${err.message}`)
+          }
+          throw err
+        }
         return
       }
       default:
@@ -762,7 +826,7 @@ class Session {
     this.targetId = targetId
     return this.browser
   }
-  async run(verb, flags, pos, timeoutMs, io, callerSessionId) {
+  async run(verb, flags, pos, timeoutMs, io, callerSessionId, stdinText = '') {
     const cdp = flags.cdp || process.env.TTMUX_CHROME_CDP || 'http://127.0.0.1:9222'
     const fail = message => { throw new ChromeError(message) }
     if (verb === 'record' && pos[0] !== 'start') {
@@ -788,7 +852,7 @@ class Session {
       await control.request('Browser.getVersion')
       const targets = (await control.request('Target.getTargets')).targetInfos.filter(t => t.type === 'page' && userPages([{ url: () => t.url }]).length)
       const catalog = await catalogEvent({ action: 'sync', browserId: discovered.id, targets: targets.map(t => t.targetId) })
-      io.log({ version: 'roami-browser-v1', browserId: discovered.id, tabPolicies: catalog.policies, fileUpload: { maxBytes: MAX_FILE_UPLOAD_BYTES, limitSource: 'playwright-cdp', confirmation: 'selected' }, features: ['target_id', 'operation_receipts', 'scene_observation', 'expected_scene', 'background_tab_close', 'tab_catalog', 'background_tab_sleep', 'file_upload', 'direct_cdp', 'ax_snapshot', 'dialog_control'] })
+      io.log({ version: 'roami-browser-v1', browserId: discovered.id, tabPolicies: catalog.policies, fileUpload: { maxBytes: MAX_FILE_UPLOAD_BYTES, limitSource: 'playwright-cdp', confirmation: 'selected' }, features: ['target_id', 'operation_receipts', 'scene_observation', 'expected_scene', 'background_tab_close', 'tab_catalog', 'background_tab_sleep', 'file_upload', 'direct_cdp', 'ax_snapshot', 'dialog_control', 'direct_actions', 'batch_steps'] })
       return
     }
     const listTargets = async () => (await control.request('Target.getTargets')).targetInfos
@@ -866,7 +930,7 @@ class Session {
         if (catalog.entries[targetId]?.sleeping) {
           await direct.send('Page.setWebLifecycleState', { state: 'active' }, { timeoutMs: timeoutMs || 15000 }).catch(() => {})
         }
-        await this.runDirectVerb(direct, verb, scopedFlags, pos, timeoutMs, io, `${discovered.id}:${targetId}`, discovered.id)
+        await this.runDirectVerb(direct, verb, scopedFlags, pos, timeoutMs, io, `${discovered.id}:${targetId}`, discovered.id, stdinText)
         known = true; succeeded = true
       } catch (e) {
         if (operationFailureCode(e.message) !== 'CHROME_OPERATION_OUTCOME_UNKNOWN' || ['observe', 'snapshot', 'title', 'text', 'html', 'attr', 'url', 'wait', 'screenshot', 'shot'].includes(verb)) known = true
@@ -975,16 +1039,34 @@ async function handleConnection(conn, session) {
   // 定时值 = timeoutS，比客户端 daemonRequestWithRetry 里首次尝试的 fullTimeoutS(=timeoutMs/
   // 1000+35) 正好少 5 秒——看门狗总先于客户端自己的超时触发：daemon 被强杀时客户端第一次
   // 尝试的连接会立刻收到断连（而不是干等到自己超时），第二次重试就能连上刚重建的新 daemon。
-  let buf = ''
+  const MAX_DAEMON_REQUEST_BYTES = 512 * 1024
   let req
   try {
     req = await new Promise((resolve, reject) => {
+      const chunks = []
+      let totalBytes = 0
       conn.setTimeout(10000)
-      conn.on('data', (chunk) => {
-        buf += chunk.toString('utf8')
-        const nl = buf.indexOf('\n')
-        if (nl !== -1) resolve(JSON.parse(buf.slice(0, nl)))
-      })
+      const onData = (chunk) => {
+        totalBytes += chunk.length
+        if (totalBytes > MAX_DAEMON_REQUEST_BYTES) {
+          conn.removeListener('data', onData)
+          reject(new Error('request too large'))
+          return
+        }
+        chunks.push(chunk)
+        const nl = chunk.indexOf(0x0a)
+        if (nl !== -1) {
+          conn.removeListener('data', onData)
+          try {
+            const full = Buffer.concat(chunks)
+            const end = full.indexOf(0x0a)
+            resolve(JSON.parse(full.subarray(0, end).toString('utf8')))
+          } catch (err) {
+            reject(err)
+          }
+        }
+      }
+      conn.on('data', onData)
       conn.on('timeout', () => reject(new Error('recv timeout')))
       conn.on('error', reject)
       conn.on('close', () => reject(new Error('connection closed before request complete')))
@@ -1019,7 +1101,8 @@ async function handleConnection(conn, session) {
       io.log(record)
     } else {
       const callerSid = typeof req.sessionId === 'string' ? req.sessionId : ''
-      await session.run(verb, flags, pos, timeoutMs, io, callerSid)
+      const stdinText = typeof req.stdin === 'string' ? req.stdin : ''
+      await session.run(verb, flags, pos, timeoutMs, io, callerSid, stdinText)
     }
   } catch (e) {
     code = 1
@@ -1433,7 +1516,7 @@ async function spawnDaemon() {
 // 真的执行到一半是不确定的，daemonRequestWithRetry 据此判断非幂等动词能不能安全重试（见
 // IDEMPOTENT_VERBS）。连不上 daemon（还没写过 socket）永远是 sentBeforeFailure=false，零副
 // 作用，随便重试。
-async function daemonRequest(argv, timeoutS) {
+async function daemonRequest(argv, timeoutS, stdinText = '') {
   for (let attempt = 0; attempt < 2; attempt++) {
     let client
     try {
@@ -1457,7 +1540,8 @@ async function daemonRequest(argv, timeoutS) {
         client.on('error', reject)
         const cwd = process.cwd()
         const sessionId = resolveCallerSessionId(cwd)
-        client.write(JSON.stringify({ argv, cwd, sessionId }) + '\n')
+        const payload = stdinText ? { argv, cwd, sessionId, stdin: stdinText } : { argv, cwd, sessionId }
+        client.write(JSON.stringify(payload) + '\n')
       })
       return { resp: JSON.parse(respText), sentBeforeFailure: false }
     } catch {
@@ -1479,17 +1563,17 @@ async function daemonRequest(argv, timeoutS) {
 // 的语义）；重试是在"上一次大概率是撞见了 daemon/Chrome 瞬时故障"的前提下再搏一次，不该再
 // 陪等一整个完整预算——重试如果每次都用完整预算，最坏情况会从单次调用的 ~50s 叠加到 3 次共
 // ~150s，对 agent 来说是明显的可感知卡顿。重试专用超时给一个较短的固定上限。
-async function daemonRequestWithRetry(argv, timeoutMs, verb, request = daemonRequest, pause = sleep) {
+async function daemonRequestWithRetry(argv, timeoutMs, verb, request = daemonRequest, pause = sleep, stdinText = '') {
   const fullTimeoutS = timeoutMs === 0 ? 0 : effectiveTimeoutMs(verb, timeoutMs) / 1000 + 35
   const retryTimeoutS = Math.min(fullTimeoutS, 20)
   const flags = parseArgs(argv).flags
-  const attempts = flags['no-retry'] || flags['operation-id'] || verb === 'upload' ? 1 : 3
+  const attempts = flags['no-retry'] || flags['operation-id'] || verb === 'upload' || verb === 'batch' ? 1 : 3
   const requestArgv = flags['expected-scene'] != null || flags['expected-browser'] != null || flags['no-focus'] ? ['_scene', ...argv]
     : flags['operation-id'] ? ['_operation', ...argv]
     : flags.target != null || flags['no-retry'] ? ['_managed', ...argv] : argv
   let resp = null
   for (let i = 0; i < attempts; i++) {
-    const r = await request(requestArgv, i === 0 ? fullTimeoutS : retryTimeoutS)
+    const r = await request(requestArgv, i === 0 ? fullTimeoutS : retryTimeoutS, stdinText)
     resp = r.resp
     const last = i === attempts - 1
     if (resp === null) {
@@ -1544,7 +1628,32 @@ async function main() {
     return
   }
 
-  const resp = await daemonRequestWithRetry(argv, timeoutMs, verb)
+  let stdinText = ''
+  if (verb === 'batch' && !pos[0]) {
+    if (flags['steps-file']) {
+      const filePath = resolve(flags['steps-file'])
+      const fh = await openFile(filePath, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK)
+      try {
+        const info = await fh.stat()
+        if (!info.isFile()) throw new ChromeError('CHROME_BATCH_INVALID: --steps-file must be a regular file')
+        if (info.size > 256 * 1024) throw new ChromeError('CHROME_BATCH_INVALID: --steps-file exceeds 256KB')
+        stdinText = await fh.readFile('utf8')
+      } finally {
+        await fh.close()
+      }
+    } else if (!process.stdin.isTTY) {
+      const chunks = []
+      let bytes = 0
+      for await (const chunk of process.stdin) {
+        bytes += chunk.length
+        if (bytes > 256 * 1024) throw new ChromeError('CHROME_BATCH_INVALID: stdin exceeds 256KB')
+        chunks.push(chunk)
+      }
+      stdinText = Buffer.concat(chunks).toString('utf8')
+    }
+  }
+
+  const resp = await daemonRequestWithRetry(argv, timeoutMs, verb, daemonRequest, sleep, stdinText)
   if (resp === null) {
     console.error(`chrome: daemon 不可用（拉起失败或通信异常，日志见 ${DAEMON_LOG}）`)
     process.exitCode = 1

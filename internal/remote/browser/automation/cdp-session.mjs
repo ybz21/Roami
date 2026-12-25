@@ -335,12 +335,12 @@ export class DirectCdpSession {
     return result
   }
 
-  async handleDialog(accept, promptText = '') {
+  async handleDialog(accept, promptText = '', { timeoutMs = this.timeoutMs } = {}) {
     try {
       await this.send('Page.handleJavaScriptDialog', {
         accept: Boolean(accept),
         promptText: String(promptText ?? ''),
-      })
+      }, { timeoutMs })
       this._pendingDialog = null
     } catch (err) {
       if (/No dialog is showing/i.test(err?.message || '')) this._pendingDialog = null
