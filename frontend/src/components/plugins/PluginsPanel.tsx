@@ -17,7 +17,7 @@ import { BackLink } from '../BackButton'
 import MobileSubPage from '../MobileSubPage'
 import { useLayout } from '../../layout'
 import { pollWhileVisible } from '../../visible-poll'
-import { GearIcon, PlugIcon, SearchIcon, UploadIcon } from '../../icons'
+import { GearIcon, GithubIcon, LinkIcon, MoreIcon, PlugIcon, PlusIcon, SearchIcon, UploadIcon } from '../../icons'
 import { cronPluginId, cronRoute, decodeRouteSegment } from '../../route-hash'
 import './plugins.css'
 
@@ -43,9 +43,18 @@ type ConfigGroup = {
   description?: LocaleText
 }
 
+type ConnectorCatalogEntry = {
+  id: string
+  connectorKind?: string
+  title?: LocaleText
+  description?: LocaleText
+  capabilities?: string[]
+}
+
 type Manifest = {
   id: string
   name: string
+  category?: string
   version: string
   displayName?: LocaleText
   description?: LocaleText
@@ -57,6 +66,7 @@ type Manifest = {
     configGroups?: ConfigGroup[]
     configFields?: ConfigField[]
     views?: PluginViewContrib[]
+    connectors?: ConnectorCatalogEntry[]
   }
 }
 
@@ -124,6 +134,7 @@ export default function PluginsPanel({ initialId, onSelect, subPath = [], onNav,
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(false)
   const [query, setQuery] = useState('')
+  const [categoryFilter, setCategoryFilter] = useState<'all' | 'connectors' | 'plugins'>('all')
   const [saving, setSaving] = useState('')
   const [selected, setSelected] = useState(initialId || '')
   const [detailTab, setDetailTab] = useState<string>()
@@ -152,7 +163,29 @@ export default function PluginsPanel({ initialId, onSelect, subPath = [], onNav,
 
   const current = useMemo(() => plugins.find(p => p.manifest.id === selected), [plugins, selected])
   const name = (p: RegisteredPlugin) => lt(p.manifest.displayName, locale) || p.manifest.name
-  const filtered = plugins.filter(p => `${name(p)} ${p.manifest.id} ${lt(p.manifest.description, locale)}`.toLowerCase().includes(query.trim().toLowerCase()))
+  const q = query.trim().toLowerCase()
+  const connectorEntries = useMemo(() => {
+    const out: { plugin: RegisteredPlugin; entry: ConnectorCatalogEntry; title: string; desc: string }[] = []
+    for (const p of plugins) {
+      if (p.manifest.category !== 'connector') continue
+      for (const entry of p.manifest.contributes?.connectors || []) {
+        const title = lt(entry.title, locale) || entry.id
+        const desc = lt(entry.description, locale)
+        if (!q || `${title} ${desc} ${entry.id} ${entry.connectorKind || ''} ${p.manifest.id} ${name(p)}`.toLowerCase().includes(q)) {
+          out.push({ plugin: p, entry, title, desc })
+        }
+      }
+    }
+    return out
+  }, [plugins, locale, q])
+  const hasConnectors = useMemo(() => plugins.some(p => p.manifest.category === 'connector' && (p.manifest.contributes?.connectors?.length || 0) > 0), [plugins])
+  const filtered = plugins.filter(p => {
+    if (p.manifest.category === 'connector' && (p.manifest.contributes?.connectors?.length || 0) > 0) return false
+    return `${name(p)} ${p.manifest.id} ${lt(p.manifest.description, locale)}`.toLowerCase().includes(q)
+  })
+  const showConnectors = hasConnectors && (categoryFilter === 'all' || categoryFilter === 'connectors') && connectorEntries.length > 0
+  const showPlugins = (categoryFilter === 'all' || categoryFilter === 'plugins') && filtered.length > 0
+  const hasAnyVisible = showConnectors || showPlugins
   const open = (id: string, tab?: string) => {
     setDetailTab(tab)
     setSelected(id)
@@ -244,6 +277,22 @@ export default function PluginsPanel({ initialId, onSelect, subPath = [], onNav,
         <Input prefix={<SearchIcon size={16} />} aria-label={t('plugins.search')} placeholder={t('plugins.search')}
           value={query} onChange={event => setQuery(event.target.value)} allowClear />
         <div className="tt-capability-toolbar-actions">
+          {hasConnectors && (
+            <div className="tt-plugin-cat-tabs" role="tablist" aria-label={t('plugins.title')}>
+              {(['all', 'connectors', 'plugins'] as const).map(key => (
+                <button
+                  key={key}
+                  type="button"
+                  role="tab"
+                  aria-selected={categoryFilter === key}
+                  className={categoryFilter === key ? 'tt-plugin-cat-tab active' : 'tt-plugin-cat-tab'}
+                  onClick={() => setCategoryFilter(key)}
+                >
+                  {t(`plugins.filter.${key}`)}
+                </button>
+              ))}
+            </div>
+          )}
           <Button type="primary" icon={<UploadIcon size={16} />} onClick={() => setInstallOpen(true)}>{t('plugins.install')}</Button>
         </div>
       </div>
@@ -251,22 +300,64 @@ export default function PluginsPanel({ initialId, onSelect, subPath = [], onNav,
       {error && <Alert className="tt-plugin-alert" type="error" showIcon message={t('plugins.loadFailed')}
         action={<Button onClick={() => { void reload() }}>{t('agent.retry')}</Button>} />}
       {loading ? <div className="tt-plugin-loading"><Spin /></div>
-        : !filtered.length ? !error && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t(query.trim() ? 'plugins.noResults' : 'plugins.empty')} />
-          : <div className="tt-capability-list">
-            {filtered.map(plugin => <article className="tt-capability-row" key={plugin.manifest.id} aria-label={name(plugin)}>
-              <div className="tt-capability-cardhead">
-                <span className="tt-capability-icon"><PlugIcon size={24} /></span>
-                <span className="tt-capability-source">{t(isBuiltin(plugin) ? 'capabilities.source.builtin' : 'capabilities.source.managed')}</span>
-                {!isBuiltin(plugin) && <div className="tt-capability-state"><Switch size="small" aria-label={t('agent.capabilities.enable', { name: name(plugin) })}
-                  checked={plugin.enabled} disabled={!!saving} loading={saving === plugin.manifest.id} onChange={enabled => { void toggle(plugin, enabled) }} /></div>}
-              </div>
-              <div className="tt-capability-cardname"><button type="button" className="tt-capability-open" onClick={() => open(plugin.manifest.id)}><strong>{name(plugin)}</strong></button><span>{plugin.manifest.version}</span></div>
-              <p className="tt-capability-description">{lt(plugin.manifest.description, locale)}</p>
-              <div className="tt-capability-cardfooter">
-                <button type="button" className="tt-act" onClick={() => open(plugin.manifest.id)}>{t('plugins.details')}</button>
-                {!!plugin.manifest.contributes?.configFields?.length && <button type="button" className="tt-act" onClick={() => open(plugin.manifest.id, 'config')}><GearIcon size={14} />{t('plugins.tabConfig')}</button>}
-              </div>
-            </article>)}
+        : !hasAnyVisible ? !error && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t(query.trim() ? 'plugins.noResults' : 'plugins.empty')} />
+          : <div className="tt-plugin-sections">
+            {showConnectors && (
+              <section className="tt-plugin-section" aria-label={t('plugins.category.connectors')}>
+                <div className="tt-plugin-section-head">
+                  <h3 className="tt-plugin-section-title">{t('plugins.category.connectors')}</h3>
+                  <p className="tt-plugin-section-desc">{t('plugins.category.connectorsDesc')}</p>
+                </div>
+                <div className="tt-plugin-connector-grid">
+                  {connectorEntries.map(({ plugin, entry, title, desc }) => (
+                    <article className="tt-plugin-connector-row" key={`${plugin.manifest.id}:${entry.id}`} aria-label={title}>
+                      <span className="tt-plugin-connector-icon" aria-hidden="true">
+                        {entry.id === 'github' ? <GithubIcon size={20} /> : <LinkIcon size={18} />}
+                      </span>
+                      <div className="tt-plugin-connector-text">
+                        <button type="button" className="tt-capability-open tt-plugin-connector-name" onClick={() => open(plugin.manifest.id)}>
+                          <strong>{title}</strong>
+                        </button>
+                        {desc && <p className="tt-plugin-connector-desc">{desc}</p>}
+                      </div>
+                      <button
+                        type="button"
+                        className="tt-act tt-plugin-connector-act"
+                        aria-label={`${t('plugins.connector.open')} ${title}`}
+                        onClick={() => open(plugin.manifest.id)}
+                      >
+                        {plugin.enabled ? <MoreIcon size={16} /> : <PlusIcon size={16} />}
+                      </button>
+                    </article>
+                  ))}
+                </div>
+              </section>
+            )}
+            {showPlugins && (
+              <section className="tt-plugin-section" aria-label={t('plugins.category.plugins')}>
+                {hasConnectors && (
+                  <div className="tt-plugin-section-head">
+                    <h3 className="tt-plugin-section-title">{t('plugins.category.plugins')}</h3>
+                  </div>
+                )}
+                <div className="tt-capability-list">
+                  {filtered.map(plugin => <article className="tt-capability-row" key={plugin.manifest.id} aria-label={name(plugin)}>
+                    <div className="tt-capability-cardhead">
+                      <span className="tt-capability-icon"><PlugIcon size={24} /></span>
+                      <span className="tt-capability-source">{t(isBuiltin(plugin) ? 'capabilities.source.builtin' : 'capabilities.source.managed')}</span>
+                      {!isBuiltin(plugin) && <div className="tt-capability-state"><Switch size="small" aria-label={t('agent.capabilities.enable', { name: name(plugin) })}
+                        checked={plugin.enabled} disabled={!!saving} loading={saving === plugin.manifest.id} onChange={enabled => { void toggle(plugin, enabled) }} /></div>}
+                    </div>
+                    <div className="tt-capability-cardname"><button type="button" className="tt-capability-open" onClick={() => open(plugin.manifest.id)}><strong>{name(plugin)}</strong></button><span>{plugin.manifest.version}</span></div>
+                    <p className="tt-capability-description">{lt(plugin.manifest.description, locale)}</p>
+                    <div className="tt-capability-cardfooter">
+                      <button type="button" className="tt-act" onClick={() => open(plugin.manifest.id)}>{t('plugins.details')}</button>
+                      {!!plugin.manifest.contributes?.configFields?.length && <button type="button" className="tt-act" onClick={() => open(plugin.manifest.id, 'config')}><GearIcon size={14} />{t('plugins.tabConfig')}</button>}
+                    </div>
+                  </article>)}
+                </div>
+              </section>
+            )}
           </div>}
       <InstallModal open={installOpen} locale={locale} t={t} onClose={() => setInstallOpen(false)}
         onDone={() => { setInstallOpen(false); void reload() }} />
