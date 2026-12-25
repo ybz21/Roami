@@ -187,6 +187,11 @@ func Manifest() manifest.Manifest {
 					ExposeToAgent: false,
 				},
 				{
+					ID:            "im-bridge.email-config",
+					Title:         manifest.LocaleText{"zh-CN": "配置邮箱 IMAP/SMTP 凭据", "en-US": "Configure email IMAP/SMTP credentials"},
+					ExposeToAgent: false,
+				},
+				{
 					ID:            "im-bridge.sync",
 					Title:         manifest.LocaleText{"zh-CN": "同步消息并执行入站规则", "en-US": "Sync messages and evaluate inbound rules"},
 					Description:   manifest.LocaleText{"zh-CN": "按当前生效 rules.py 沙箱求值入站消息并推送至首页个人智能体", "en-US": "Evaluate inbound messages via rules.py sandbox and deliver to Personal Agent"},

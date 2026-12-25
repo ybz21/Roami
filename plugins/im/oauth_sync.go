@@ -155,7 +155,7 @@ func syncAccount(ctx *sdk.Ctx, args map[string]string) (any, error) {
 				continue
 			}
 			cur := cursors[acc.ID]
-			pulled, nextPullS, pullErr := pullAccountMessages(acc, cur.LastPullS, now)
+			pulled, nextPullS, pullErr := pullAccountMessages(ctx, acc, cur.LastPullS, now)
 			if pullErr != nil {
 				cur.LastError = pullErr.Error()
 				cursors[acc.ID] = cur
@@ -263,7 +263,10 @@ func mergeMessagesDedup(ctx *sdk.Ctx, incoming []ConnectorMessage) (int, error) 
 	return added, nil
 }
 
-func pullAccountMessages(acc ConnectorAccount, lastPullS int64, now time.Time) ([]ConnectorMessage, int64, error) {
+func pullAccountMessages(ctx *sdk.Ctx, acc ConnectorAccount, lastPullS int64, now time.Time) ([]ConnectorMessage, int64, error) {
+	if acc.Platform == "email" {
+		return pullEmailMessages(ctx, acc, lastPullS, now)
+	}
 	endS := now.Unix() - 5
 	startS := lastPullS - 60
 	if lastPullS <= 0 || startS < 0 {
