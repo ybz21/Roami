@@ -12,11 +12,12 @@ import (
 
 // Shortcut describes a registered plugin command group.
 type Shortcut struct {
-	ID       string // roam.im-bridge
-	Name     string // im-bridge
-	Enabled  bool
-	Commands []string // im-bridge.send …
-	Summary  string
+	ID          string // roam.im-bridge
+	Name        string // im-bridge
+	Enabled     bool
+	Commands    []string          // im-bridge.send …
+	CommandDesc map[string]string // shortCmd -> description
+	Summary     string
 }
 
 // ResolveShortcut matches an exact ID or name, then a unique name prefix.
@@ -73,9 +74,21 @@ func DiscoverShortcuts() ([]Shortcut, error) {
 	}
 	list := make([]Shortcut, 0, len(entries))
 	for _, r := range entries {
-		p := Shortcut{ID: r.Manifest.ID, Name: r.Manifest.Name, Enabled: r.Enabled, Summary: r.Manifest.Description.Get("zh-CN")}
+		p := Shortcut{
+			ID:          r.Manifest.ID,
+			Name:        r.Manifest.Name,
+			Enabled:     r.Enabled,
+			CommandDesc: map[string]string{},
+			Summary:     r.Manifest.Description.Get("zh-CN"),
+		}
 		for _, c := range r.Manifest.Contributes.Commands {
-			p.Commands = append(p.Commands, shortCmd(c.ID))
+			sc := shortCmd(c.ID)
+			p.Commands = append(p.Commands, sc)
+			desc := c.Description.Get("zh-CN")
+			if desc == "" {
+				desc = c.Title.Get("zh-CN")
+			}
+			p.CommandDesc[sc] = desc
 		}
 		list = append(list, p)
 	}
@@ -85,7 +98,7 @@ func DiscoverShortcuts() ([]Shortcut, error) {
 func (p Shortcut) HelpPage() clihelp.Page {
 	var rows []clihelp.Entry
 	for _, command := range p.Commands {
-		rows = append(rows, clihelp.Entry{Name: command})
+		rows = append(rows, clihelp.Entry{Name: command, Description: p.CommandDesc[command]})
 	}
 	return clihelp.Page{Command: "roami " + p.Name, Summary: firstLine(p.Summary), Usage: []string{"roami " + p.Name + " <命令> [参数]"}, Sections: []clihelp.Section{{Title: "命令", Entries: rows}}, More: "roami plugin info " + p.ID}
 }

@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>IM 连接器与飞书/钉钉打通方案 · Roami 设计</title>
+  <style>
+    :root {
+      --bg-base: #0d1117;
+      --bg-container: #161b22;
+      --bg-elevated: #1b222b;
+      --border: #30363d;
+      --border-subtle: #21262d;
+      --text-bright: #e6edf3;
+      --text-dim: #8b949e;
+      --text-dimmer: #6e7681;
+      --sel-bg: rgba(255, 255, 255, 0.065);
+      --list-hover: rgba(255, 255, 255, 0.025);
+      --accent: #58a6ff;
+      --accent-solid: #1f6feb;
+      --accent-soft: rgba(88, 166, 255, 0.14);
+      --accent-border: rgba(88, 166, 255, 0.35);
+      --ok: #3fb950;
+      --ok-soft: rgba(63, 185, 80, 0.14);
+      --ok-border: rgba(63, 185, 80, 0.35);
+      --warn: #d29922;
+      --warn-soft: rgba(210, 153, 34, 0.14);
+      --warn-border: rgba(210, 153, 34, 0.35);
+      --danger: #f85149;
+      --danger-soft: rgba(248, 81, 73, 0.14);
+      --on-accent: #ffffff;
+      --fs-micro: 11px;
+      --fs-meta: 12px;
+      --fs-sm: 13px;
+      --fs-body: 14px;
+      --fs-lg: 16px;
+      --fs-title: 22px;
+      --r-xs: 6px;
+      --r-sm: 10px;
+      --r-card: 14px;
+      --r-pill: 999px;
+      --sp-1: 4px;
+      --sp-2: 8px;
+      --sp-3: 12px;
+      --sp-4: 16px;
+      --sp-5: 24px;
+    }
+    html[data-theme="light"] {
+      --bg-base: #f6f8fa;
+      --bg-container: #ffffff;
+      --bg-elevated: #ffffff;
+      --border: #d0d7de;
+      --border-subtle: #e6e9ec;
+      --text-bright: #1f2328;
+      --text-dim: #57606a;
+      --text-dimmer: #8c959f;
+      --sel-bg: rgba(27, 31, 36, 0.055);
+      --list-hover: rgba(27, 31, 36, 0.04);
+      --accent: #0969da;
+      --accent-solid: #0969da;
+      --accent-soft: rgba(9, 105, 218, 0.10);
+      --accent-border: rgba(9, 105, 218, 0.30);
+      --ok: #1a7f37;
+      --ok-soft: rgba(26, 127, 55, 0.10);
+      --ok-border: rgba(26, 127, 55, 0.30);
+      --warn: #9a6700;
+      --warn-soft: rgba(154, 103, 0, 0.10);
+      --warn-border: rgba(154, 103, 0, 0.30);
+      --danger: #cf222e;
+      --danger-soft: rgba(207, 34, 46, 0.10);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg-base);
+      color: var(--text-bright);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-size: var(--fs-body);
+      line-height: 1.6;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .topbar {
+      position: sticky; top: 0; z-index: 20;
+      display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3);
+      padding: var(--sp-3) var(--sp-5);
+      background: var(--bg-base);
+      border-bottom: 1px solid var(--border-subtle);
+    }
+    .brand { display: flex; align-items: center; gap: var(--sp-2); font-weight: 600; font-size: var(--fs-body); }
+    .nav { display: flex; align-items: center; gap: var(--sp-1); flex-wrap: wrap; }
+    .nav a {
+      padding: 6px 12px; border-radius: var(--r-xs);
+      font-size: var(--fs-sm); color: var(--text-dim); text-decoration: none;
+    }
+    .nav a.active { background: var(--sel-bg); color: var(--text-bright); font-weight: 600; }
+    .nav a:hover { background: var(--list-hover); color: var(--text-bright); }
+    .btn {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 6px 12px; border-radius: var(--r-xs);
+      border: 1px solid var(--border); background: var(--bg-container);
+      color: var(--text-bright); font-size: var(--fs-sm); cursor: pointer;
+    }
+    .btn.primary { background: var(--accent-solid); border-color: var(--accent-solid); color: var(--on-accent); font-weight: 500; }
+    .wrap { max-width: 1120px; margin: 0 auto; padding: var(--sp-5); }
+    .eyebrow {
+      font-size: var(--fs-micro); letter-spacing: 0.06em; text-transform: uppercase;
+      color: var(--accent); font-weight: 600; margin-bottom: var(--sp-1);
+    }
+    h1 { margin: 0 0 var(--sp-2); font-size: var(--fs-title); line-height: 1.3; }
+    h2 { margin: var(--sp-5) 0 var(--sp-3); font-size: var(--fs-lg); border-bottom: 1px solid var(--border-subtle); padding-bottom: var(--sp-2); }
+    h3 { margin: 0 0 var(--sp-2); font-size: var(--fs-body); font-weight: 600; }
+    p.lead { margin: 0 0 var(--sp-4); color: var(--text-dim); max-width: 78ch; }
+    .entry-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--sp-3); margin: var(--sp-4) 0; }
+    .card {
+      background: var(--bg-container); border: 1px solid var(--border-subtle);
+      border-radius: var(--r-card); padding: var(--sp-4);
+      display: flex; flex-direction: column; gap: var(--sp-2);
+    }
+    .card p { margin: 0; color: var(--text-dim); font-size: var(--fs-sm); }
+    .card-link { margin-top: auto; padding-top: var(--sp-2); font-size: var(--fs-sm); font-weight: 500; display: inline-flex; align-items: center; gap: 4px; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 4px;
+      padding: 2px 8px; border-radius: var(--r-pill);
+      font-size: var(--fs-micro); font-weight: 500;
+      border: 1px solid var(--border-subtle); background: var(--bg-base); color: var(--text-dim);
+    }
+    .pill.ok { color: var(--ok); background: var(--ok-soft); border-color: var(--ok-border); }
+    .pill.accent { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-border); }
+    .pill.warn { color: var(--warn); background: var(--warn-soft); border-color: var(--warn-border); }
+    table { width: 100%; border-collapse: collapse; margin: var(--sp-3) 0; font-size: var(--fs-sm); }
+    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border-subtle); vertical-align: top; }
+    th { color: var(--text-dim); font-weight: 600; font-size: var(--fs-meta); background: var(--bg-container); }
+    .decision-box {
+      background: var(--bg-container); border: 1px solid var(--accent-border);
+      border-left: 3px solid var(--accent); border-radius: var(--r-sm);
+      padding: var(--sp-4); margin: var(--sp-4) 0;
+    }
+    .flow-row {
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--sp-3); margin: var(--sp-3) 0;
+    }
+    .flow-step {
+      background: var(--bg-container); border: 1px solid var(--border-subtle);
+      border-radius: var(--r-sm); padding: var(--sp-3);
+    }
+    .flow-num {
+      display: inline-flex; align-items: center; justify-content: center;
+      width: 22px; height: 22px; border-radius: var(--r-pill);
+      background: var(--accent-soft); color: var(--accent);
+      font-size: var(--fs-meta); font-weight: 600; margin-bottom: var(--sp-2);
+    }
+    .flow-step p { margin: 4px 0 0; font-size: var(--fs-meta); color: var(--text-dim); }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12.5px; background: var(--sel-bg); padding: 1px 5px; border-radius: 4px;
+    }
+    .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-4); }
+    @media (max-width: 860px) {
+      .entry-grid, .flow-row, .two-col { grid-template-columns: 1fr; }
+      .topbar { padding: var(--sp-3) var(--sp-4); }
+      .wrap { padding: var(--sp-4); }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg>
+      <span>Roami · IM 连接器方案</span>
+    </div>
+    <nav class="nav">
+      <a href="./index.html" class="active">总览</a>
+      <a href="./product.html">产品与交互</a>
+      <a href="./prototype.html">交互原型</a>
+      <a href="./tech.html">技术架构</a>
+    </nav>
+    <button class="btn" type="button" id="themeBtn">切换浅色</button>
+  </header>
+
+  <main class="wrap">
+    <div class="eyebrow">Design Proposal · 2026-12-25</div>
+    <h1>IM 连接器插件化与飞书 / 钉钉打通方案</h1>
+    <p class="lead">
+      将本地 <code>super-work</code> 已验证的多账号个人 IM 连接器（飞书、钉钉、邮箱、Slack、GitHub）、统一消息工作区与 Hook 沙箱接入 Roami，形成<strong>双向闭环</strong>：① <strong>出站</strong>：通过「插件 → Roami CLI / Agent 能力目录」自动绑定，实现对话一句话安全查人并自动发消息；② <strong>入站</strong>：打通消息到首页「个人智能体」的数据通路，通过聊天对话生成并动态调整规则配置脚本，驱动实时/延迟/汇总触发。
+    </p>
+
+    <div class="entry-grid">
+      <article class="card">
+        <div><span class="pill accent">交互原型 · 5 场景可体验</span></div>
+        <h3>交互原型（prototype.html）</h3>
+        <p>参考 SuperWork 消息工作区与连接器向导，覆盖插件入口、聚合/分裂消息工作区、扫码向导、一句话自动发消息，以及<strong>对话动态改规则脚本 + 个人智能体入站触发演示</strong>。</p>
+        <a class="card-link" href="./prototype.html">打开交互原型 →</a>
+      </article>
+      <article class="card">
+        <div><span class="pill">产品设计</span></div>
+        <h3>产品与交互说明（product.html）</h3>
+        <p>明确机器人管家与本人连接器的融合方式、发信安全策略、以及 <strong>SuperWork 消息 ↔ 首页个人智能体</strong>的配置、触发/执行模式与双视图规则脚本交互。</p>
+        <a class="card-link" href="./product.html">阅读产品设计 →</a>
+      </article>
+      <article class="card">
+        <div><span class="pill ok">技术原型</span></div>
+        <h3>技术架构与绑定机制（tech.html）</h3>
+        <p>详细设计 SuperWork <code>pkg/core</code> 与 <code>hook_runner.py</code> 嵌入、Manifest 扩展、<code>plugind → agent-runtime</code> 自动注册、入站触发接口与 <code>rules.py</code> 动态规则引擎。</p>
+        <a class="card-link" href="./tech.html">阅读技术方案 →</a>
+      </article>
+    </div>
+
+    <h2>一、核心判断：放插件里面，还是做平台自有能力？</h2>
+    <div class="decision-box">
+      <strong>结论：采用「插件承载 IM 连接器业务 + 平台提供通用绑定底座」的混合架构。</strong>
+      <p style="margin:8px 0 0;color:var(--text-dim);font-size:var(--fs-sm);">
+        具体来说：<strong>飞书/钉钉/邮箱/Slack 的账号授权、消息同步、发信执行与消息工作区 UI 全部放在「能力 → 插件」的 IM 连接器插件中</strong>（复用 SuperWork 核心，升级现有 <code>roam.im-bridge</code> 或作为内置插件 <code>roam.im-connector</code>）；同时<strong>平台侧一次性补齐两项通用底座</strong>——① 插件命令自动绑定到 <code>roami</code> CLI 与 <code>agent-runtime</code> 能力目录；② 已落地的 <code>PluginWebview</code> 独立二级页托管。
+      </p>
+    </div>
+
+    <table>
+      <thead>
+        <tr>
+          <th style="width:18%">评估维度</th>
+          <th style="width:27%">方案 A：做成平台自有核心能力</th>
+          <th style="width:27%">方案 B：纯普通插件（现状）</th>
+          <th style="width:28%">方案 C（推荐）：插件承载 + 平台自动绑定底座</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>架构边界</strong></td>
+          <td>把飞书 <code>lark-cli</code>、钉钉 <code>dws</code>、IMAP/Slack 等强外部依赖耦合进 Roami 核心</td>
+          <td>与核心解耦，符合 Roami 插件边界</td>
+          <td><span class="pill ok">最优</span> 业务连接器隔离在插件，平台只做通用协议</td>
+        </tr>
+        <tr>
+          <td><strong>Agent 一句话调用</strong></td>
+          <td>天然可调，但每加一个连接器都要改主仓和 <code>agent-runtime</code></td>
+          <td><span class="pill warn">断层</span> 仅在 <code>roami plugin run</code> 下，Agent 无法自动发现参数与语义</td>
+          <td><span class="pill ok">自动绑定</span> 插件启用即自动进入 <code>roami im</code> CLI 与 <code>/v1/tool-directory</code></td>
+        </tr>
+        <tr>
+          <td><strong>权限与安全隔离</strong></td>
+          <td>与宿主共享进程与网络权限，难以按需开关与细粒度审计</td>
+          <td>权限声明、独立密钥存储、全量过宿主审计</td>
+          <td><span class="pill ok">强隔离</span> 继承插件权限白名单、Sandboxed iframe UI 与发信确认策略</td>
+        </tr>
+        <tr>
+          <td><strong>生态扩展性</strong></td>
+          <td>仅官方维护，社区无法贡献企业微信/Teams 等连接器</td>
+          <td>可扩展但无法提供一致的 Agent 调用体验</td>
+          <td><span class="pill ok">可复制</span> 同一套自动绑定底座可复用到 Jira、日历、CRM 等未来插件</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2>二、现状盘点：SuperWork vs Roami 现有 IM 插件</h2>
+    <div class="two-col">
+      <div class="card">
+        <h3>Roami 现有 <code>plugins/im</code>（<code>roam.im-bridge</code>）</h3>
+        <p><strong>身份模型</strong>：企业自建应用「机器人」身份（<code>app_id</code> + <code>app_secret</code>）。</p>
+        <p><strong>已做能力</strong>：飞书 WebSocket 长连接监听 <code>@机器人</code> → 派发给常驻管家会话；系统通知 Sink 推卡片到绑定群。</p>
+        <p><strong>关键缺口</strong>：钉钉为空实现（TODO）；<strong>不能以本人身份给同事发私聊/群消息</strong>；无通讯录与会话检索；无消息工作区前端 UI；未进入 Agent 能力目录。</p>
+      </div>
+      <div class="card">
+        <h3>本地 <code>super-work</code>（<code>/home/ai/codes/super-work</code>）</h3>
+        <p><strong>身份模型</strong>：用户本人 OAuth 授权（复用官方 <code>lark-cli</code>、<code>dws</code>），支持多账号并行。</p>
+        <p><strong>已做能力</strong>：飞书/钉钉/邮箱/Slack/GitHub 连接器；可嵌入的 Go 核心 <code>pkg/core</code>（SQLite 消息/游标/幂等发信/已读证据）；成熟的 React 消息工作区与扫码向导。</p>
+        <p><strong>引入改造点</strong>：剥离多用户 Blade OAuth 壳；增加联系人检索与发信策略控制；按 Roami Design System 适配为插件内嵌 UI。</p>
+      </div>
+    </div>
+
+    <h2>三、端到端闭环：从「启用插件」到「一句话发消息」</h2>
+    <div class="flow-row">
+      <div class="flow-step">
+        <div class="flow-num">1</div>
+        <h3>启用与授权</h3>
+        <p>在「能力 → 插件」打开 IM 连接器，通过向导扫码完成飞书/钉钉本人 OAuth 授权并同步最近会话。</p>
+      </div>
+      <div class="flow-step">
+        <div class="flow-num">2</div>
+        <h3>自动绑定 CLI & 能力</h3>
+        <p>插件启用后，Go CLI 自动激活 <code>roami im ...</code> 快捷组，<code>plugind</code> 自动同步能力快照到 <code>agent-runtime</code>。</p>
+      </div>
+      <div class="flow-step">
+        <div class="flow-num">3</div>
+        <h3>对话意图解析与消歧</h3>
+        <p>用户在 Roami 说「做完后给林晓发消息」，Agent 调用 <code>roami im contact search</code> 匹配唯一同事或弹窗消歧。</p>
+      </div>
+      <div class="flow-step">
+        <div class="flow-num">4</div>
+        <h3>幂等投递与真实回执</h3>
+        <p>按安全策略确认后调用 <code>roami im send</code>（带幂等键），返回真实 <code>message_id</code> 并同步到消息工作区与审计日志。</p>
+      </div>
+    </div>
+
+    <h2>四、入站闭环：SuperWork 消息打通首页「个人智能体」与动态规则脚本</h2>
+    <div class="flow-row">
+      <div class="flow-step">
+        <div class="flow-num">1</div>
+        <h3>零 Webhook 一键开启</h3>
+        <p>在连接器中打开「接入首页个人智能体」，勾选参与账号、静默时段与限流上限；通过本机受控通路直连 <code>main-conversation</code>。</p>
+      </div>
+      <div class="flow-step">
+        <div class="flow-num">2</div>
+        <h3>聊天对话生成规则</h3>
+        <p>无需手写硬编码，直接对个人智能体说「林晓发来 5 分钟未看就起草回复；研发群 18 点汇总」，智能体自动生成规则脚本草稿。</p>
+      </div>
+      <div class="flow-step">
+        <div class="flow-num">3</div>
+        <h3>双视图展示与回放</h3>
+        <p>中间态规则脚本 <code>rules.py</code> 支持「可视化规则卡 ↔ 脚本源码」双视图展示，并拿近 24h 真实消息 Dry-run 回放命中结果后再发布。</p>
+      </div>
+      <div class="flow-step">
+        <div class="flow-num">4</div>
+        <h3>三类触发 × 四档执行</h3>
+        <p>支持实时、未读延迟（<code>require_unread</code>）、定时汇总三种触发；执行分为仅摘要、起草回复、白名单自动回复与派生任务四档。</p>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    const btn = document.getElementById('themeBtn');
+    const html = document.documentElement;
+    btn.addEventListener('click', () => {
+      const next = html.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      html.setAttribute('data-theme', next);
+      btn.textContent = next === 'dark' ? '切换浅色' : '切换深色';
+    });
+  </script>
+</body>
+</html>

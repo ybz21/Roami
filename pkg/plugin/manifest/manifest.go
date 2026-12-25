@@ -174,10 +174,16 @@ type ConfigField struct {
 	Placeholder string     `json:"placeholder,omitempty"`
 }
 
-// CommandContrib declares a human-facing command (CLI / Web).
+// CommandContrib declares a human-facing or agent-callable command (CLI / Web / Agent).
 type CommandContrib struct {
-	ID    string     `json:"id"`
-	Title LocaleText `json:"title,omitempty"`
+	ID            string         `json:"id"`
+	Title         LocaleText     `json:"title,omitempty"`
+	Description   LocaleText     `json:"description,omitempty"`
+	ExposeToAgent bool           `json:"exposeToAgent,omitempty"`
+	Effect        string         `json:"effect,omitempty"`        // read | write | external_send
+	ConfirmPolicy string         `json:"confirmPolicy,omitempty"` // never | policy | always
+	SearchTerms   []string       `json:"searchTerms,omitempty"`
+	InputSchema   map[string]any `json:"inputSchema,omitempty"`
 }
 
 // SinkContrib subscribes the plugin to notification types as an outbound sink.

@@ -1,0 +1,337 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>产品与交互设计 · IM 连接器方案</title>
+  <style>
+    :root {
+      --bg-base: #0d1117;
+      --bg-container: #161b22;
+      --bg-elevated: #1b222b;
+      --border: #30363d;
+      --border-subtle: #21262d;
+      --text-bright: #e6edf3;
+      --text-dim: #8b949e;
+      --text-dimmer: #6e7681;
+      --sel-bg: rgba(255, 255, 255, 0.065);
+      --list-hover: rgba(255, 255, 255, 0.025);
+      --accent: #58a6ff;
+      --accent-solid: #1f6feb;
+      --accent-soft: rgba(88, 166, 255, 0.14);
+      --accent-border: rgba(88, 166, 255, 0.35);
+      --ok: #3fb950;
+      --ok-soft: rgba(63, 185, 80, 0.14);
+      --ok-border: rgba(63, 185, 80, 0.35);
+      --warn: #d29922;
+      --warn-soft: rgba(210, 153, 34, 0.14);
+      --warn-border: rgba(210, 153, 34, 0.35);
+      --danger: #f85149;
+      --danger-soft: rgba(248, 81, 73, 0.14);
+      --fs-micro: 11px; --fs-meta: 12px; --fs-sm: 13px; --fs-body: 14px; --fs-lg: 16px; --fs-title: 22px;
+      --r-xs: 6px; --r-sm: 10px; --r-card: 14px; --r-pill: 999px;
+      --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px;
+    }
+    html[data-theme="light"] {
+      --bg-base: #f6f8fa; --bg-container: #ffffff; --bg-elevated: #ffffff;
+      --border: #d0d7de; --border-subtle: #e6e9ec;
+      --text-bright: #1f2328; --text-dim: #57606a; --text-dimmer: #8c959f;
+      --sel-bg: rgba(27, 31, 36, 0.055); --list-hover: rgba(27, 31, 36, 0.04);
+      --accent: #0969da; --accent-solid: #0969da; --accent-soft: rgba(9, 105, 218, 0.10); --accent-border: rgba(9, 105, 218, 0.30);
+      --ok: #1a7f37; --ok-soft: rgba(26, 127, 55, 0.10); --ok-border: rgba(26, 127, 55, 0.30);
+      --warn: #9a6700; --warn-soft: rgba(154, 103, 0, 0.10); --warn-border: rgba(154, 103, 0, 0.30);
+      --danger: #cf222e; --danger-soft: rgba(207, 34, 46, 0.10);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; background: var(--bg-base); color: var(--text-bright);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-size: var(--fs-body); line-height: 1.6;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    .topbar {
+      position: sticky; top: 0; z-index: 20;
+      display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3);
+      padding: var(--sp-3) var(--sp-5); background: var(--bg-base);
+      border-bottom: 1px solid var(--border-subtle);
+    }
+    .brand { display: flex; align-items: center; gap: var(--sp-2); font-weight: 600; }
+    .nav { display: flex; align-items: center; gap: var(--sp-1); flex-wrap: wrap; }
+    .nav a { padding: 6px 12px; border-radius: var(--r-xs); font-size: var(--fs-sm); color: var(--text-dim); }
+    .nav a.active { background: var(--sel-bg); color: var(--text-bright); font-weight: 600; }
+    .nav a:hover { background: var(--list-hover); color: var(--text-bright); }
+    .btn { padding: 6px 12px; border-radius: var(--r-xs); border: 1px solid var(--border); background: var(--bg-container); color: var(--text-bright); font-size: var(--fs-sm); cursor: pointer; }
+    .wrap { max-width: 1120px; margin: 0 auto; padding: var(--sp-5); }
+    .eyebrow { font-size: var(--fs-micro); letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); font-weight: 600; margin-bottom: var(--sp-1); }
+    h1 { margin: 0 0 var(--sp-2); font-size: var(--fs-title); }
+    h2 { margin: var(--sp-5) 0 var(--sp-3); font-size: var(--fs-lg); border-bottom: 1px solid var(--border-subtle); padding-bottom: var(--sp-2); }
+    h3 { margin: 0 0 var(--sp-2); font-size: var(--fs-body); font-weight: 600; }
+    p.lead { margin: 0 0 var(--sp-4); color: var(--text-dim); max-width: 78ch; }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-3); margin: var(--sp-3) 0; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--sp-3); margin: var(--sp-3) 0; }
+    .card { background: var(--bg-container); border: 1px solid var(--border-subtle); border-radius: var(--r-card); padding: var(--sp-4); }
+    .card p, .card li { color: var(--text-dim); font-size: var(--fs-sm); }
+    .card ul { margin: var(--sp-2) 0 0; padding-left: 18px; }
+    .pill { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: var(--r-pill); font-size: var(--fs-micro); font-weight: 500; border: 1px solid var(--border-subtle); color: var(--text-dim); }
+    .pill.ok { color: var(--ok); background: var(--ok-soft); border-color: var(--ok-border); }
+    .pill.accent { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-border); }
+    .pill.warn { color: var(--warn); background: var(--warn-soft); border-color: var(--warn-border); }
+    table { width: 100%; border-collapse: collapse; margin: var(--sp-3) 0; font-size: var(--fs-sm); }
+    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border-subtle); vertical-align: top; }
+    th { color: var(--text-dim); font-size: var(--fs-meta); background: var(--bg-container); }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; background: var(--sel-bg); padding: 1px 5px; border-radius: 4px; }
+    .callout { background: var(--bg-container); border: 1px solid var(--border-subtle); border-left: 3px solid var(--accent); border-radius: var(--r-sm); padding: var(--sp-3) var(--sp-4); margin: var(--sp-3) 0; font-size: var(--fs-sm); color: var(--text-dim); }
+    .callout strong { color: var(--text-bright); }
+    @media (max-width: 860px) { .grid-2, .grid-3 { grid-template-columns: 1fr; } .wrap { padding: var(--sp-4); } }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg>
+      <span>Roami · 产品与交互设计</span>
+    </div>
+    <nav class="nav">
+      <a href="./index.html">总览</a>
+      <a href="./product.html" class="active">产品与交互</a>
+      <a href="./prototype.html">交互原型</a>
+      <a href="./tech.html">技术架构</a>
+    </nav>
+    <button class="btn" type="button" id="themeBtn">切换浅色</button>
+  </header>
+
+  <main class="wrap">
+    <div class="eyebrow">Product &amp; UX Specification</div>
+    <h1>产品形态、交互流程与 SuperWork 视觉适配</h1>
+    <p class="lead">
+      本页定义 IM 连接器插件在 Roami 内的信息架构、与现有机器人管家（<code>roam.im-bridge</code>）的融合方式、参考 SuperWork 设计的消息工作区交互，以及 Agent 在对话中自动代发消息的安全确认体验。
+      直接体验可点击界面请前往 <a href="./prototype.html">交互原型（prototype.html）→</a>。
+    </p>
+
+    <h2>一、双模式融合：本人连接器 + 机器人管家</h2>
+    <p style="color:var(--text-dim);font-size:var(--fs-sm);">
+      用户不需要理解「为什么有两个飞书插件」。在「能力 → 插件」中，统一呈现为 <strong>IM 连接器（<code>roam.im</code>，兼容原 <code>roam.im-bridge</code>）</strong>，内部按身份模型清晰分两块：
+    </p>
+    <div class="grid-2">
+      <div class="card">
+        <div style="margin-bottom:8px;"><span class="pill accent">新增核心 · 复用 SuperWork</span></div>
+        <h3>1. 本人账号连接器（飞书 / 钉钉 / 邮箱 / Slack）</h3>
+        <ul>
+          <li><strong>身份</strong>：用户本人 OAuth 授权，支持同时接入多个飞书/钉钉组织账号。</li>
+          <li><strong>出站</strong>：Agent 或用户在工作区以本人身份搜索同事/群聊并发送消息（<code>im:message.send_as_user</code> / <code>dws chat +messages-send</code>）。</li>
+          <li><strong>入站</strong>：聚合或分裂模式查看多平台消息、已读/未读证据与快速回复。</li>
+        </ul>
+      </div>
+      <div class="card">
+        <div style="margin-bottom:8px;"><span class="pill">保留兼容 · 现有能力</span></div>
+        <h3>2. 机器人管家（Bot Bridge）</h3>
+        <ul>
+          <li><strong>身份</strong>：企业自建应用机器人（App ID / Secret，WebSocket 长连接）。</li>
+          <li><strong>入站</strong>：在飞书/钉钉群里 <code>@机器人</code> 远程派活给 Roami 常驻管家会话。</li>
+          <li><strong>出站</strong>：作为系统 <code>NotificationSink</code>，自动推送互审结论、主机监控告警卡片到绑定群。</li>
+        </ul>
+      </div>
+    </div>
+
+    <h2>二、信息架构与导航入口</h2>
+    <div class="callout">
+      <strong>遵循 Roami 插件前后端分离架构：</strong>IM 连接器注册为 <code>slot: "subpage"</code> 独立二级全页面（路由 <code>#/capabilities/plugins/roam.im/messages</code>），在桌面端左上角放 <code>BackLink</code> + 标题，下方 100% 铺满可用工作区，不使用弹窗 Modal；手机端自动使用 <code>MobileSubPage</code> 单返回栏 + 单滚动容器。
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th style="width:20%">工作区视图 Tab</th>
+          <th style="width:24%">路由段</th>
+          <th style="width:56%">核心内容与交互</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>消息（默认）</strong></td>
+          <td><code>.../roam.im/messages</code></td>
+          <td>参考 SuperWork <code>MessageWorkspace</code>：顶部聚合/分裂模式切换 + 多账号筛选条；左栏会话搜索、平台未读/这里未看切换、私聊/群聊过滤与会话列表；右栏对话消息流（气泡、卡片、已读证据、Agent 自动代发标签）+ 输入发送框 + 按需展开的右侧会话信息抽屉。</td>
+        </tr>
+        <tr>
+          <td><strong>连接器</strong></td>
+          <td><code>.../roam.im/connectors</code></td>
+          <td>参考 SuperWork <code>AccountsConfig</code>：分类目录（即时通信 / 邮箱 / 开发协作）与「已连接」账号列表；点击添加或设置从右侧滑出配置抽屉，内嵌飞书/钉钉两步扫码 OAuth 向导、发信权限检查、以及 <strong>Agent 代发安全策略</strong>。</td>
+        </tr>
+        <tr>
+          <td><strong>机器人管家</strong></td>
+          <td><code>.../roam.im/bot</code></td>
+          <td>收纳原 <code>roam.im-bridge</code> 的 App ID/Secret、通知群绑定、Owner 口令绑定与长连接状态。</td>
+        </tr>
+        <tr>
+          <td><strong>发信记录与策略</strong></td>
+          <td><code>.../roam.im/audit</code></td>
+          <td>展示 Agent 通过 CLI 发起的查人、草稿、确认与真实投递回执（含幂等键、<code>message_id</code>、触发会话跳转链接）。</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2>三、核心用户故事：Roami 对话一句话自动发消息</h2>
+    <div class="grid-3">
+      <div class="card">
+        <div style="margin-bottom:8px;"><span class="pill accent">场景 A · 唯一匹配 + 确认发送</span></div>
+        <h3>「做完周报后发给飞书上的林晓」</h3>
+        <p>Agent 完成任务后，先调用 <code>roami im contact search --name 林晓 --platform feishu</code> 命中唯一联系人，在对话流内呈现精简的<strong>发送确认卡片</strong>（收件人、平台账号、消息正文可编辑），用户一键点「确认发送」后调用 <code>roami im send</code> 并展示平台真实回执。</p>
+      </div>
+      <div class="card">
+        <div style="margin-bottom:8px;"><span class="pill warn">场景 B · 重名 / 跨平台消歧</span></div>
+        <h3>「给王磊发个消息说明天联调」</h3>
+        <p>检索命中 2 个候选人（飞书·产品部王磊 / 钉钉·基础架构王磊）。Agent 绝不猜测盲发，直接在卡片里列出候选身份与最近一次沟通时间，用户点选后立即进入确认发送。</p>
+      </div>
+      <div class="card">
+        <div style="margin-bottom:8px;"><span class="pill ok">场景 C · 白名单静默直发</span></div>
+        <h3>「巡检完直接发到研发日报群」</h3>
+        <p>若用户在「Agent 发信策略」中将该群或同事加入<strong>可信白名单</strong>，Agent 执行 <code>roami im send</code> 跳过二次确认，携带幂等键自动发送，并在对话里回显可点击跳转的真实回执卡片。</p>
+      </div>
+    </div>
+
+    <h2>四、Agent 发信安全策略（三档可配）</h2>
+    <table>
+      <thead>
+        <tr>
+          <th style="width:22%">策略档位</th>
+          <th style="width:28%">触发行为</th>
+          <th style="width:50%">适用场景与防误发保障</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>每次发信前确认（默认）</strong></td>
+          <td>Agent 只能生成待发送意图，需用户在对话卡片点击「确认发送」</td>
+          <td>最安全。防止提示词注入或误判收件人；允许用户发出前微调措辞或切换账号。</td>
+        </tr>
+        <tr>
+          <td><strong>白名单直发，其余确认</strong></td>
+          <td>命中白名单（特定同事 / 群）直接投递；非白名单仍弹确认卡</td>
+          <td>平衡效率与安全，适合高频汇报对象、团队日报群、定时任务自动通知。</td>
+        </tr>
+        <tr>
+          <td><strong>仅保存草稿</strong></td>
+          <td>Agent 仅把正文写入对应会话草稿框，不调用发信 API</td>
+          <td>高敏客户群或外部商务沟通，确保 100% 人工复核后在消息工作区手动点发送。</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2>五、SuperWork UI 到 Roami Design System 的适配清单</h2>
+    <table>
+      <thead>
+        <tr>
+          <th style="width:24%">设计项</th>
+          <th style="width:36%">SuperWork 原实现</th>
+          <th style="width:40%">Roami 规范适配</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>页面外壳与分隔线</strong></td>
+          <td>浅色独立应用外壳，带轻微圆角与卡片阴影</td>
+          <td>严格使用 <code>--bg-base</code> 平面同底、直角外壳，并排三栏之间仅画单侧 <code>1px solid var(--border-subtle)</code>，由宿主 Bridge 同步深浅色 Token。</td>
+        </tr>
+        <tr>
+          <td><strong>图标系统</strong></td>
+          <td>自定义 <code>Icon.tsx</code> + 少量文本符号（如 <code>📎</code>、<code>⌄</code>、<code>＋</code>）</td>
+          <td>100% 使用 24×24 SVG 图标（<code>stroke-width="1.8"</code>, <code>currentColor</code>），严禁 emoji 和文本符号；品牌图标（飞书/钉钉/Slack）裸露呈现。</td>
+        </tr>
+        <tr>
+          <td><strong>刷新与状态同步</strong></td>
+          <td>顶部常驻刷新按钮 + SSE 事件订阅</td>
+          <td>主界面去除常驻刷新按钮，改由后端增量同步事件自动推送更新；仅在同步出错或拉取平台已读证据时提供明确恢复动作。</td>
+        </tr>
+        <tr>
+          <td><strong>移动端适配</strong></td>
+          <td><code>680px</code> 断点隐藏会话列表，切线程模式</td>
+          <td>复用 Roami <code>data-size</code> / <code>data-pointer</code>；触控热区 ≥44px；主列表与对话线程通过子路由（<code>plugin:setSubRoute</code>）单返回栏逐层回退。</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2>六、SuperWork 消息 ↔ 首页「个人智能体」数据通路与动态规则机制</h2>
+    <p style="color:var(--text-dim);font-size:var(--fs-sm);">
+      除了在对话中「主动叫 Agent 发消息」（出站），用户还希望飞书/钉钉/邮箱里收到的消息能够按自己的习惯自动流转给首页的「个人智能体」（入站），同时避免写成僵化的底层固定规则。
+    </p>
+
+    <h3>6.1 如何打通与配置（零 Webhook，开关即用）</h3>
+    <div class="callout">
+      <strong>设计原则：</strong>用户无需配置 HTTP Webhook URL、密钥或 Kafka。在 IM 连接器内新增「个人智能体通路」分区（或在首页个人智能体设置中一键直达），只需配置 4 项宿主级安全护栏，其余全部交给对话式规则脚本：
+    </div>
+    <div class="grid-2">
+      <div class="card">
+        <h3>接入开关与账号范围</h3>
+        <ul>
+          <li>开启「将 IM 消息接入首页个人智能体」总开关，勾选允许流入的账号（如飞书工作号、钉钉研发组织）。</li>
+          <li>内部通过 <code>plugind → agent-runtime</code> 本机签名通道直连首页主会话（<code>main-conversation</code>）。</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>防打扰与权限天花板</h3>
+        <ul>
+          <li><strong>静默时段</strong>（如 22:00–08:30）与<strong>防风暴限流</strong>（如每小时最多唤醒个人智能体 10 次，同会话 15s 连发合批）。</li>
+          <li><strong>动作上限</strong>：设定个人智能体最高可执行到哪一档（仅摘要 / 起草回复 / 白名单自动回复 / 派生后台任务），规则脚本不能越权突破。</li>
+        </ul>
+      </div>
+    </div>
+
+    <h3>6.2 触发方式与执行方式</h3>
+    <table>
+      <thead>
+        <tr>
+          <th style="width:20%">触发方式</th>
+          <th style="width:32%">适用消息类型</th>
+          <th style="width:48%">流转机制</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>1. 实时触发</strong><br/><span class="pill warn">Immediate</span></td>
+          <td>P0 线上告警、老板/紧急联系人私聊、明确 <code>@我</code> 请求</td>
+          <td>消息落库后经规则脚本命中，做 15 秒同会话 Debounce 合批，立即向首页个人智能体注入结构化入站事件卡片。</td>
+        </tr>
+        <tr>
+          <td><strong>2. 未读延迟触发</strong><br/><span class="pill accent">Unread-Delayed</span></td>
+          <td>重要同事私聊、需要回复但你平时可能自己已经看过的消息</td>
+          <td>复用 SuperWork <code>ctx.require_unread()</code>：收到消息先等待 N 分钟（如 5 分钟），若平台已读证据显示你已在飞书/钉钉查看则自动取消，仍未读才唤醒个人智能体。</td>
+        </tr>
+        <tr>
+          <td><strong>3. 定时批次汇总</strong><br/><span class="pill">Scheduled Digest</span></td>
+          <td>产品群、研发群、通知邮件等高频低紧急度信息</td>
+          <td>规则脚本将消息投入具名汇总桶（如 <code>daily_1800</code>），不逐条唤醒；到点打包一次上下文交给个人智能体生成结构化简报。</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="grid-2" style="margin-top:12px;">
+      <div class="card">
+        <h3>四档执行模式（由规则脚本指定，受宿主天花板约束）</h3>
+        <ul>
+          <li><strong>仅提炼摘要（<code>notify</code>）</strong>：在首页生成精简消息提醒卡，标明来源、发件人与重点。</li>
+          <li><strong>起草回复（<code>draft_reply</code>）</strong>：个人智能体结合上下文与个人记忆拟好回复，推到首页确认卡，用户点一下即可发出。</li>
+          <li><strong>白名单自动回复（<code>auto_reply</code>）</strong>：仅限显式白名单对象（如休假自动答复），携带幂等键自动发送并留审计。</li>
+          <li><strong>自动派生任务（<code>spawn_task</code>）</strong>：在首页直接发起后台任务（如「收到线上报错 → 查日志并给结论」），结果回报首页。</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>6.3 对话生成规则 + 动态可展示配置脚本</h3>
+        <ul>
+          <li><strong>对话即配置</strong>：用户直接对首页个人智能体说「林晓发来 5 分钟没看就帮我起草回复；研发群消息每天 18 点汇总」，智能体自动读取现行脚本并做增量修改。</li>
+          <li><strong>历史回放预览（Dry-run）</strong>：新脚本生效前，自动拿近 24 小时真实消息回放，明确展示「会命中哪几条、触发什么动作」，确认后发布新版本并支持一键回滚。</li>
+          <li><strong>双视图展示</strong>：在「规则脚本」页可随时切换<strong>可视化规则卡片</strong>（看人话）与<strong><code>rules.py</code> 源码视图</strong>（看透明逻辑），拒绝黑盒。</li>
+        </ul>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    const btn = document.getElementById('themeBtn');
+    const html = document.documentElement;
+    btn.addEventListener('click', () => {
+      const next = html.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      html.setAttribute('data-theme', next);
+      btn.textContent = next === 'dark' ? '切换浅色' : '切换深色';
+    });
+  </script>
+</body>
+</html>

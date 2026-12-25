@@ -344,7 +344,7 @@ class Runtime:
         register_swarm_goal_tools(self.tools, database, self.wakeup)
         register_research_tools(self.tools, self.tasks)
         register_schedule_wait(self.tools, goal_schedule)
-        register_foundations(self.tools, self.settings)
+        register_foundations(self.tools, self.settings, data_root=database.data_root)
         coordination = SwarmCoordinationPolicy(database, scopes, plugin.tools)
         self.tools.admission = FileScope(scopes, coordination).admit
         self.tools.turn_scope = coordination.tool_names

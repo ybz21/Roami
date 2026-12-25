@@ -6,7 +6,7 @@ import (
 	"github.com/ybz21/Roami/pkg/plugin/sdk"
 )
 
-func init() { sdk.RegisterBuiltin(Manifest(), Activate) }
+func init() { sdk.RegisterBuiltinWithUI(Manifest(), Activate, uiAssets()) }
 
 // Manifest declares the plugin (docs/design/plugin/05-manifest.md).
 func Manifest() manifest.Manifest {
@@ -15,11 +15,11 @@ func Manifest() manifest.Manifest {
 		ID:              "roam.im-bridge",
 		Publisher:       "roam",
 		Name:            "im-bridge",
-		DisplayName:     manifest.LocaleText{"zh-CN": "IM 机器人", "en-US": "IM Bridge"},
-		Version:         "0.4.0",
+		DisplayName:     manifest.LocaleText{"zh-CN": "IM 连接器", "en-US": "IM Connector"},
+		Version:         "0.5.0",
 		Description: manifest.LocaleText{
-			"zh-CN": "双向 IM 桥(飞书已支持,钉钉等可扩展):@机器人 的消息进常驻管家 Agent,简单问题直接答,复杂任务委派 worker 会话干活并回报;Roami 通知推送到绑定的群",
-			"en-US": "Two-way IM bridge (Feishu supported, DingTalk extensible): messages go to a resident concierge agent that answers directly or delegates worker sessions; Roami notifications go to the bound chat",
+			"zh-CN": "多账号 IM 连接器（飞书、钉钉、邮箱、Slack）与双向机器人桥：支持本人身份查人/发消息、首页个人智能体入站与对话式动态规则脚本",
+			"en-US": "Multi-account IM connector (Feishu, DingTalk, Email, Slack) & two-way bot bridge: personal-identity messaging, Home Personal Agent inbound pipeline, and dynamic rule scripts",
 		},
 		Runtime: manifest.Runtime{Kind: "builtin"},
 		Permissions: manifest.Perms{
@@ -45,6 +45,182 @@ func Manifest() manifest.Manifest {
 				{ID: "im-bridge.send", Title: manifest.LocaleText{"zh-CN": "发消息到飞书会话(派活 Agent 的汇报通道)", "en-US": "Send a message to a Feishu chat (agent reporting channel)"}},
 				{ID: "im-bridge.bind-token", Title: manifest.LocaleText{"zh-CN": "生成 owner 绑定口令(10 分钟有效)", "en-US": "Generate an owner bind token (valid 10 min)"}},
 				{ID: "im-bridge.delegate", Title: manifest.LocaleText{"zh-CN": "委派 worker 会话(管家的打包派活命令)", "en-US": "Delegate a worker session (concierge's packaged dispatch)"}},
+				{
+					ID:            "im-bridge.accounts-list",
+					Title:         manifest.LocaleText{"zh-CN": "列出已连接 IM 账号", "en-US": "List connected IM accounts"},
+					Description:   manifest.LocaleText{"zh-CN": "查看已绑定的飞书、钉钉、邮箱、Slack 等多账号及发信策略", "en-US": "List bound Feishu, DingTalk, Email, and Slack accounts with send policies"},
+					ExposeToAgent: true,
+					Effect:        "read",
+					SearchTerms:   []string{"飞书", "钉钉", "邮箱", "账号", "IM", "accounts"},
+					InputSchema: map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"platform": map[string]any{"type": "string", "enum": []string{"all", "feishu", "dingtalk", "email", "slack", "github"}},
+						},
+					},
+				},
+				{ID: "im-bridge.accounts-save", Title: manifest.LocaleText{"zh-CN": "添加或更新 IM 账号", "en-US": "Add or update an IM account"}},
+				{ID: "im-bridge.accounts-remove", Title: manifest.LocaleText{"zh-CN": "移除 IM 账号", "en-US": "Remove an IM account"}},
+				{
+					ID:            "im-bridge.contact-search",
+					Title:         manifest.LocaleText{"zh-CN": "搜索同事与群聊", "en-US": "Search contacts and chats"},
+					Description:   manifest.LocaleText{"zh-CN": "按姓名、平台或账号搜索飞书/钉钉同事与群聊，支持跨多账号消歧", "en-US": "Search colleagues and group chats across bound Feishu/DingTalk accounts"},
+					ExposeToAgent: true,
+					Effect:        "read",
+					SearchTerms:   []string{"找人", "同事", "联系人", "飞书", "钉钉", "发消息"},
+					InputSchema: map[string]any{
+						"type":     "object",
+						"required": []string{"name"},
+						"properties": map[string]any{
+							"name":       map[string]any{"type": "string", "description": "同事姓名或群名称关键词"},
+							"platform":   map[string]any{"type": "string", "enum": []string{"all", "feishu", "dingtalk", "email", "slack"}},
+							"account_id": map[string]any{"type": "string"},
+						},
+					},
+				},
+				{
+					ID:            "im-bridge.chat-list",
+					Title:         manifest.LocaleText{"zh-CN": "查看最近会话列表", "en-US": "List recent chats"},
+					Description:   manifest.LocaleText{"zh-CN": "查询已同步的飞书/钉钉/邮箱最近会话与未读数", "en-US": "List synced conversations and unread counts"},
+					ExposeToAgent: true,
+					Effect:        "read",
+					SearchTerms:   []string{"会话", "消息", "未读", "飞书", "钉钉"},
+				},
+				{
+					ID:            "im-bridge.message-list",
+					Title:         manifest.LocaleText{"zh-CN": "读取会话历史消息", "en-US": "List chat messages"},
+					Description:   manifest.LocaleText{"zh-CN": "读取指定账号和会话的历史消息上下文", "en-US": "Read message history for a specific account and chat"},
+					ExposeToAgent: true,
+					Effect:        "read",
+					SearchTerms:   []string{"聊天记录", "消息", "上下文", "飞书", "钉钉"},
+					InputSchema: map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"account_id": map[string]any{"type": "string"},
+							"chat_id":    map[string]any{"type": "string"},
+							"limit":      map[string]any{"type": "string"},
+						},
+					},
+				},
+				{ID: "im-bridge.message-ingest", Title: manifest.LocaleText{"zh-CN": "写入归一化消息", "en-US": "Ingest normalized message"}},
+				{
+					ID:            "im-bridge.send-as-user",
+					Title:         manifest.LocaleText{"zh-CN": "以本人身份发送消息", "en-US": "Send message as user"},
+					Description:   manifest.LocaleText{"zh-CN": "以本人身份向指定飞书/钉钉同事或群发消息，强制遵循发信确认策略与幂等防重", "en-US": "Send a message as the bound user with policy gating and idempotency key"},
+					ExposeToAgent: true,
+					Effect:        "external_send",
+					ConfirmPolicy: "policy",
+					SearchTerms:   []string{"发消息", "飞书发消息", "钉钉发消息", "通知同事", "自动发消息"},
+					InputSchema: map[string]any{
+						"type":     "object",
+						"required": []string{"chat_id", "text"},
+						"properties": map[string]any{
+							"account_id":      map[string]any{"type": "string"},
+							"platform":        map[string]any{"type": "string"},
+							"chat_id":         map[string]any{"type": "string"},
+							"chat_name":       map[string]any{"type": "string"},
+							"text":            map[string]any{"type": "string"},
+							"idempotency_key": map[string]any{"type": "string"},
+						},
+					},
+				},
+				{
+					ID:            "im-bridge.ui-send",
+					Title:         manifest.LocaleText{"zh-CN": "工作区人工发送消息", "en-US": "Send message from Webview UI"},
+					ExposeToAgent: false,
+				},
+				{
+					ID:            "im-bridge.confirm-send",
+					Title:         manifest.LocaleText{"zh-CN": "确认并执行待发消息", "en-US": "Confirm pending send"},
+					Description:   manifest.LocaleText{"zh-CN": "仅限用户在确认卡点击后持一次性 confirm_token 执行 pending_confirmation 发信单", "en-US": "User-only confirmation action requiring one-time confirm_token"},
+					ExposeToAgent: false,
+				},
+				{
+					ID:            "im-bridge.pending-list",
+					Title:         manifest.LocaleText{"zh-CN": "查看待确认发信列表", "en-US": "List pending outbound confirmations"},
+					ExposeToAgent: false,
+				},
+				{
+					ID:            "im-bridge.pending-cancel",
+					Title:         manifest.LocaleText{"zh-CN": "取消待确认发信", "en-US": "Cancel pending outbound confirmation"},
+					ExposeToAgent: false,
+				},
+				{
+					ID:            "im-bridge.oauth-start",
+					Title:         manifest.LocaleText{"zh-CN": "启动飞书/钉钉本人 OAuth 授权", "en-US": "Start Feishu/DingTalk personal OAuth"},
+					ExposeToAgent: false,
+				},
+				{
+					ID:            "im-bridge.oauth-status",
+					Title:         manifest.LocaleText{"zh-CN": "查询 OAuth 授权状态", "en-US": "Query OAuth status"},
+					ExposeToAgent: false,
+				},
+				{
+					ID:            "im-bridge.sync",
+					Title:         manifest.LocaleText{"zh-CN": "同步消息并执行入站规则", "en-US": "Sync messages and evaluate inbound rules"},
+					Description:   manifest.LocaleText{"zh-CN": "按当前生效 rules.py 沙箱求值入站消息并推送至首页个人智能体", "en-US": "Evaluate inbound messages via rules.py sandbox and deliver to Personal Agent"},
+					ExposeToAgent: true,
+					Effect:        "write",
+					SearchTerms:   []string{"同步消息", "飞书同步", "钉钉同步", "触发规则"},
+				},
+				{
+					ID:            "im-bridge.rule-get",
+					Title:         manifest.LocaleText{"zh-CN": "读取入站动态规则脚本", "en-US": "Get inbound rule script"},
+					Description:   manifest.LocaleText{"zh-CN": "读取当前生效的 rules.py 规则脚本、版本栈与首页个人智能体通路配置", "en-US": "Read active rules.py script, versions, and inbound pipeline settings"},
+					ExposeToAgent: true,
+					Effect:        "read",
+					SearchTerms:   []string{"规则", "规则脚本", "个人智能体", "触发", "消息规则"},
+				},
+				{
+					ID:            "im-bridge.rule-draft",
+					Title:         manifest.LocaleText{"zh-CN": "生成/修改规则脚本草稿", "en-US": "Draft rule script"},
+					Description:   manifest.LocaleText{"zh-CN": "根据用户对话需求动态修改 rules.py 草稿并做安全校验", "en-US": "Create and validate a new rules.py draft"},
+					ExposeToAgent: true,
+					Effect:        "write",
+					SearchTerms:   []string{"改规则", "规则脚本", "动态规则", "个人智能体"},
+				},
+				{
+					ID:            "im-bridge.rule-preview",
+					Title:         manifest.LocaleText{"zh-CN": "历史消息回放预览规则", "en-US": "Preview rule script against history"},
+					Description:   manifest.LocaleText{"zh-CN": "使用近 24h 本地历史消息对规则草稿做 Dry-run 回放预览命中结果", "en-US": "Dry-run the draft rule script against recent local messages"},
+					ExposeToAgent: true,
+					Effect:        "read",
+					SearchTerms:   []string{"回放", "预览规则", "规则测试"},
+				},
+				{
+					ID:            "im-bridge.rule-publish",
+					Title:         manifest.LocaleText{"zh-CN": "发布生效规则脚本", "en-US": "Publish rule script"},
+					Description:   manifest.LocaleText{"zh-CN": "将校验通过的规则草稿发布为新版本并热生效", "en-US": "Publish validated draft rule script"},
+					ExposeToAgent: true,
+					Effect:        "write",
+					SearchTerms:   []string{"发布规则", "生效规则"},
+				},
+				{
+					ID:            "im-bridge.rule-rollback",
+					Title:         manifest.LocaleText{"zh-CN": "回滚规则脚本版本", "en-US": "Rollback rule script"},
+					Description:   manifest.LocaleText{"zh-CN": "一键回滚 rules.py 到上一版本或指定版本", "en-US": "Rollback rules.py to a previous version"},
+					ExposeToAgent: true,
+					Effect:        "write",
+					SearchTerms:   []string{"回滚规则", "恢复规则"},
+				},
+				{
+					ID:            "im-bridge.inbound-config",
+					Title:         manifest.LocaleText{"zh-CN": "配置个人智能体入站通路", "en-US": "Configure Personal Agent inbound pipeline"},
+					Description:   manifest.LocaleText{"zh-CN": "配置 IM 消息流入首页个人智能体的开关、静默时段、限流与动作权限天花板", "en-US": "Configure Personal Agent inbound switch, quiet hours, rate limits, and max action"},
+					ExposeToAgent: true,
+					Effect:        "write",
+					SearchTerms:   []string{"个人智能体", "数据通路", "限流", "免打扰"},
+				},
+			},
+			Views: []manifest.ViewContrib{
+				{
+					ID:             "workspace",
+					Title:          manifest.LocaleText{"zh-CN": "IM 工作区", "en-US": "IM Workspace"},
+					Entry:          "index.html",
+					Slot:           "subpage",
+					Order:          10,
+					SupportsMobile: true,
+				},
 			},
 			NotificationSinks: []manifest.SinkContrib{
 				{ID: "feishu.send", Events: []string{"finding.blocking", "review.completed", "monitor.alert", "*"}},

@@ -1,0 +1,766 @@
+package im
+
+import (
+	"bytes"
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/ybz21/Roami/pkg/plugin/sdk"
+)
+
+const (
+	storageMessagesKey = "connector_messages_v1"
+	storageSendsKey    = "connector_sends_v1"
+	storagePendingKey  = "connector_pending_sends_v1"
+)
+
+// ConnectorMessage mirrors the normalized message model from super-work/pkg/core.
+type ConnectorMessage struct {
+	ID          string `json:"message_id"`
+	AccountID   string `json:"account_id"`
+	Platform    string `json:"platform"`
+	ChatID      string `json:"chat_id"`
+	ChatName    string `json:"chat_name"`
+	ChatType    string `json:"chat_type"` // p2p | group
+	SenderID    string `json:"sender_id"`
+	SenderName  string `json:"sender_name"`
+	Direction   string `json:"direction"` // inbound | outbound
+	Text        string `json:"text"`
+	ReadState   string `json:"read_state,omitempty"` // read | unread | unknown
+	ViaAgent    string `json:"via_agent,omitempty"`
+	CreatedAtMs int64  `json:"created_at_ms"`
+}
+
+// SendReceipt records an idempotent outbound send receipt.
+type SendReceipt struct {
+	Status         string `json:"status"` // delivered | pending_confirmation | draft_saved
+	IdempotencyKey string `json:"idempotency_key"`
+	AccountID      string `json:"account_id"`
+	AccountName    string `json:"account_name"`
+	Platform       string `json:"platform"`
+	ChatID         string `json:"chat_id"`
+	ChatName       string `json:"chat_name,omitempty"`
+	Text           string `json:"text"`
+	MessageID      string `json:"message_id,omitempty"`
+	ConfirmID      string `json:"confirm_id,omitempty"`
+	DeliveredAt    string `json:"delivered_at,omitempty"`
+	Transport      string `json:"transport,omitempty"`
+}
+
+func loadMessages(ctx *sdk.Ctx) ([]ConnectorMessage, error) {
+	raw, err := kvGet(ctx, storageMessagesKey)
+	if err != nil || strings.TrimSpace(raw) == "" {
+		return []ConnectorMessage{}, nil
+	}
+	var list []ConnectorMessage
+	if err := json.Unmarshal([]byte(raw), &list); err != nil {
+		return nil, err
+	}
+	return list, nil
+}
+
+func saveMessages(ctx *sdk.Ctx, list []ConnectorMessage) error {
+	// Keep storage bounded to latest 1000 messages in lightweight storage mode.
+	if len(list) > 1000 {
+		list = list[len(list)-1000:]
+	}
+	raw, err := json.Marshal(list)
+	if err != nil {
+		return err
+	}
+	return kvSet(ctx, storageMessagesKey, string(raw))
+}
+
+func loadJSONMap[T any](ctx *sdk.Ctx, key string) (map[string]T, error) {
+	raw, err := kvGet(ctx, key)
+	if err != nil || strings.TrimSpace(raw) == "" {
+		return map[string]T{}, nil
+	}
+	var m map[string]T
+	if err := json.Unmarshal([]byte(raw), &m); err != nil {
+		return nil, err
+	}
+	if m == nil {
+		m = map[string]T{}
+	}
+	return m, nil
+}
+
+func saveJSONMap[T any](ctx *sdk.Ctx, key string, m map[string]T) error {
+	raw, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	return kvSet(ctx, key, string(raw))
+}
+
+// contactSearch searches synced conversations/contacts across bound accounts.
+func contactSearch(ctx *sdk.Ctx, args map[string]string) (any, error) {
+	query := strings.ToLower(strings.TrimSpace(args["name"]))
+	if query == "" {
+		query = strings.ToLower(strings.TrimSpace(args["query"]))
+	}
+	platform := strings.ToLower(strings.TrimSpace(args["platform"]))
+	accountFilter := strings.TrimSpace(args["account_id"])
+
+	accounts, err := loadAccounts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	accByID := map[string]ConnectorAccount{}
+	for _, a := range accounts {
+		accByID[a.ID] = a
+	}
+	msgs, err := loadMessages(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	type candidate struct {
+		AccountID    string  `json:"account_id"`
+		AccountName  string  `json:"account_name"`
+		Platform     string  `json:"platform"`
+		ChatID       string  `json:"chat_id"`
+		Name         string  `json:"name"`
+		ChatType     string  `json:"chat_type"`
+		LastActiveMs int64   `json:"last_active_ms"`
+		Confidence   float64 `json:"confidence"`
+	}
+	seen := map[string]candidate{}
+	for _, m := range msgs {
+		if accountFilter != "" && m.AccountID != accountFilter {
+			continue
+		}
+		if platform != "" && platform != "all" && m.Platform != platform {
+			continue
+		}
+		name := m.ChatName
+		if name == "" && m.Direction == "inbound" {
+			name = m.SenderName
+		}
+		if name == "" {
+			name = m.ChatID
+		}
+		hay := strings.ToLower(name + " " + m.SenderName + " " + m.ChatID)
+		if query != "" && !strings.Contains(hay, query) {
+			continue
+		}
+		key := m.AccountID + ":" + m.ChatID
+		conf := 0.85
+		if strings.ToLower(name) == query {
+			conf = 0.99
+		}
+		if prev, ok := seen[key]; !ok || m.CreatedAtMs > prev.LastActiveMs {
+			accName := accByID[m.AccountID].Name
+			if accName == "" {
+				accName = platformDisplayName(m.Platform)
+			}
+			seen[key] = candidate{
+				AccountID:    m.AccountID,
+				AccountName:  accName,
+				Platform:     m.Platform,
+				ChatID:       m.ChatID,
+				Name:         name,
+				ChatType:     m.ChatType,
+				LastActiveMs: m.CreatedAtMs,
+				Confidence:   conf,
+			}
+		}
+	}
+	items := make([]candidate, 0, len(seen))
+	for _, c := range seen {
+		items = append(items, c)
+	}
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].Confidence != items[j].Confidence {
+			return items[i].Confidence > items[j].Confidence
+		}
+		return items[i].LastActiveMs > items[j].LastActiveMs
+	})
+	return map[string]any{
+		"items":     items,
+		"ambiguous": len(items) > 1,
+	}, nil
+}
+
+// chatList aggregates conversations sorted by latest message timestamp.
+func chatList(ctx *sdk.Ctx, args map[string]string) (any, error) {
+	accountFilter := strings.TrimSpace(args["account_id"])
+	platform := strings.ToLower(strings.TrimSpace(args["platform"]))
+	msgs, err := loadMessages(ctx)
+	if err != nil {
+		return nil, err
+	}
+	type chatSummary struct {
+		AccountID   string           `json:"account_id"`
+		Platform    string           `json:"platform"`
+		ChatID      string           `json:"chat_id"`
+		Name        string           `json:"name"`
+		ChatType    string           `json:"chat_type"`
+		UnreadCount int              `json:"unread_count"`
+		LastMessage ConnectorMessage `json:"last_message"`
+	}
+	byKey := map[string]*chatSummary{}
+	for _, m := range msgs {
+		if accountFilter != "" && m.AccountID != accountFilter {
+			continue
+		}
+		if platform != "" && platform != "all" && m.Platform != platform {
+			continue
+		}
+		key := m.AccountID + ":" + m.ChatID
+		cur, ok := byKey[key]
+		if !ok {
+			name := m.ChatName
+			if name == "" {
+				name = m.SenderName
+			}
+			if name == "" {
+				name = m.ChatID
+			}
+			cur = &chatSummary{
+				AccountID:   m.AccountID,
+				Platform:    m.Platform,
+				ChatID:      m.ChatID,
+				Name:        name,
+				ChatType:    m.ChatType,
+				LastMessage: m,
+			}
+			byKey[key] = cur
+		}
+		if m.Direction == "inbound" && m.ReadState == "unread" {
+			cur.UnreadCount++
+		}
+		if m.CreatedAtMs >= cur.LastMessage.CreatedAtMs {
+			cur.LastMessage = m
+		}
+	}
+	items := make([]chatSummary, 0, len(byKey))
+	for _, c := range byKey {
+		items = append(items, *c)
+	}
+	sort.Slice(items, func(i, j int) bool {
+		return items[i].LastMessage.CreatedAtMs > items[j].LastMessage.CreatedAtMs
+	})
+	return map[string]any{"items": items, "count": len(items)}, nil
+}
+
+// messageList returns messages for a specific account + chat.
+func messageList(ctx *sdk.Ctx, args map[string]string) (any, error) {
+	accountID := strings.TrimSpace(args["account_id"])
+	chatID := strings.TrimSpace(args["chat_id"])
+	limit := 50
+	if n, err := strconv.Atoi(strings.TrimSpace(args["limit"])); err == nil && n > 0 && n <= 200 {
+		limit = n
+	}
+	msgs, err := loadMessages(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []ConnectorMessage
+	for _, m := range msgs {
+		if accountID != "" && m.AccountID != accountID {
+			continue
+		}
+		if chatID != "" && m.ChatID != chatID {
+			continue
+		}
+		out = append(out, m)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAtMs < out[j].CreatedAtMs })
+	if len(out) > limit {
+		out = out[len(out)-limit:]
+	}
+	if out == nil {
+		out = []ConnectorMessage{}
+	}
+	return map[string]any{"items": out, "count": len(out)}, nil
+}
+
+// messageIngest appends a normalized message (used by sync or local testing/simulation).
+func messageIngest(ctx *sdk.Ctx, args map[string]string) (any, error) {
+	accountID := strings.TrimSpace(args["account_id"])
+	chatID := strings.TrimSpace(args["chat_id"])
+	text := strings.TrimSpace(args["text"])
+	if accountID == "" || chatID == "" || text == "" {
+		return nil, fmt.Errorf("account_id, chat_id, and text are required")
+	}
+	accounts, err := loadAccounts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	platform := strings.ToLower(strings.TrimSpace(args["platform"]))
+	for _, a := range accounts {
+		if a.ID == accountID {
+			platform = a.Platform
+			break
+		}
+	}
+	if platform == "" {
+		platform = "feishu"
+	}
+	dir := strings.TrimSpace(args["direction"])
+	if dir != "outbound" {
+		dir = "inbound"
+	}
+	chatType := strings.TrimSpace(args["chat_type"])
+	if chatType != "group" {
+		chatType = "p2p"
+	}
+	readState := strings.TrimSpace(args["read_state"])
+	if readState == "" {
+		readState = "unread"
+	}
+	msg := ConnectorMessage{
+		ID:          randomHexID("msg"),
+		AccountID:   accountID,
+		Platform:    platform,
+		ChatID:      chatID,
+		ChatName:    strings.TrimSpace(args["chat_name"]),
+		ChatType:    chatType,
+		SenderID:    strings.TrimSpace(args["sender_id"]),
+		SenderName:  strings.TrimSpace(args["sender_name"]),
+		Direction:   dir,
+		Text:        text,
+		ReadState:   readState,
+		ViaAgent:    strings.TrimSpace(args["via_agent"]),
+		CreatedAtMs: time.Now().UnixMilli(),
+	}
+	list, err := loadMessages(ctx)
+	if err != nil {
+		return nil, err
+	}
+	list = append(list, msg)
+	if err := saveMessages(ctx, list); err != nil {
+		return nil, err
+	}
+	return msg, nil
+}
+
+func resolveTargetAccount(accounts []ConnectorAccount, accountID, platform string) (ConnectorAccount, error) {
+	if accountID != "" {
+		for _, a := range accounts {
+			if a.ID == accountID {
+				return a, nil
+			}
+		}
+		return ConnectorAccount{}, fmt.Errorf("account not found: %s", accountID)
+	}
+	var matches []ConnectorAccount
+	for _, a := range accounts {
+		if platform == "" || a.Platform == platform {
+			matches = append(matches, a)
+		}
+	}
+	if len(matches) == 0 {
+		return ConnectorAccount{}, fmt.Errorf("no connected account found (platform=%q); configure in 能力 -> 插件 -> IM", platform)
+	}
+	if len(matches) == 1 {
+		return matches[0], nil
+	}
+	for _, a := range matches {
+		if a.IsDefault {
+			return a, nil
+		}
+	}
+	return ConnectorAccount{}, fmt.Errorf("multiple accounts matched platform=%q; specify account_id explicitly", platform)
+}
+
+func inWhitelist(whitelist []string, targets ...string) bool {
+	for _, w := range whitelist {
+		w = strings.TrimSpace(w)
+		if w == "" {
+			continue
+		}
+		for _, t := range targets {
+			if t != "" && strings.EqualFold(w, strings.TrimSpace(t)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// sendAsUser executes an Agent-callable outbound send with mandatory host-side
+// policy gating and idempotency-key deduplication. It never accepts a bypass flag.
+func sendAsUser(ctx *sdk.Ctx, args map[string]string) (any, error) {
+	chatID := strings.TrimSpace(args["chat_id"])
+	text := strings.TrimSpace(args["text"])
+	idemKey := strings.TrimSpace(args["idempotency_key"])
+	if chatID == "" || text == "" {
+		return nil, fmt.Errorf("chat_id and text are required")
+	}
+	if idemKey == "" {
+		idemKey = randomHexID("idem")
+	}
+
+	accounts, err := loadAccounts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	acc, err := resolveTargetAccount(accounts, strings.TrimSpace(args["account_id"]), strings.ToLower(strings.TrimSpace(args["platform"])))
+	if err != nil {
+		return nil, err
+	}
+	if !acc.CanSend {
+		return nil, fmt.Errorf("account %s (%s) does not have send permission enabled", acc.Name, acc.Platform)
+	}
+
+	// 1. Idempotency check: never double-send on retry.
+	sends, err := loadJSONMap[SendReceipt](ctx, storageSendsKey)
+	if err != nil {
+		return nil, err
+	}
+	dedupKey := acc.ID + ":" + idemKey
+	if existing, ok := sends[dedupKey]; ok {
+		return existing, nil
+	}
+
+	// 2. Always enforce host-side send_policy (Agent prompt/flags cannot bypass).
+	chatName := strings.TrimSpace(args["chat_name"])
+	chatType := inferChatType(ctx, acc.ID, chatID, strings.TrimSpace(args["chat_type"]))
+	policy := normalizePolicy(acc.SendPolicy)
+	switch policy {
+	case SendPolicyDraft:
+		return SendReceipt{
+			Status:         "draft_saved",
+			IdempotencyKey: idemKey,
+			AccountID:      acc.ID,
+			AccountName:    acc.Name,
+			Platform:       acc.Platform,
+			ChatID:         chatID,
+			ChatName:       chatName,
+			Text:           text,
+		}, nil
+	case SendPolicyConfirm:
+		return stagePendingSend(ctx, acc, chatID, chatName, text, idemKey)
+	case SendPolicyWhitelist:
+		if !inWhitelist(acc.Whitelist, chatID, chatName) {
+			return stagePendingSend(ctx, acc, chatID, chatName, text, idemKey)
+		}
+	}
+
+	return executeSendAsUser(ctx, acc, chatID, chatName, chatType, text, idemKey, strings.TrimSpace(args["via_agent"]))
+}
+
+// uiSend is an interactive-only command (ExposeToAgent=false) invoked directly
+// by the user from the plugin Webview composer.
+func uiSend(ctx *sdk.Ctx, args map[string]string) (any, error) {
+	chatID := strings.TrimSpace(args["chat_id"])
+	text := strings.TrimSpace(args["text"])
+	idemKey := strings.TrimSpace(args["idempotency_key"])
+	if chatID == "" || text == "" {
+		return nil, fmt.Errorf("chat_id and text are required")
+	}
+	if idemKey == "" {
+		idemKey = randomHexID("idem")
+	}
+	accounts, err := loadAccounts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	acc, err := resolveTargetAccount(accounts, strings.TrimSpace(args["account_id"]), strings.ToLower(strings.TrimSpace(args["platform"])))
+	if err != nil {
+		return nil, err
+	}
+	if !acc.CanSend {
+		return nil, fmt.Errorf("account %s (%s) does not have send permission enabled", acc.Name, acc.Platform)
+	}
+	chatName := strings.TrimSpace(args["chat_name"])
+	chatType := inferChatType(ctx, acc.ID, chatID, strings.TrimSpace(args["chat_type"]))
+	return executeSendAsUser(ctx, acc, chatID, chatName, chatType, text, idemKey, "")
+}
+
+func inferChatType(ctx *sdk.Ctx, accountID, chatID, explicit string) string {
+	if explicit == "group" || explicit == "p2p" {
+		return explicit
+	}
+	msgs, _ := loadMessages(ctx)
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].AccountID == accountID && msgs[i].ChatID == chatID && msgs[i].ChatType != "" {
+			return msgs[i].ChatType
+		}
+	}
+	return "p2p"
+}
+
+func executeSendAsUser(ctx *sdk.Ctx, acc ConnectorAccount, chatID, chatName, chatType, text, idemKey, viaAgent string) (SendReceipt, error) {
+	sends, err := loadJSONMap[SendReceipt](ctx, storageSendsKey)
+	if err != nil {
+		return SendReceipt{}, err
+	}
+	dedupKey := acc.ID + ":" + idemKey
+	if existing, ok := sends[dedupKey]; ok {
+		return existing, nil
+	}
+
+	msgID, transport, err := deliverViaPlatformCLI(acc, chatID, chatType, text, idemKey)
+	if err != nil {
+		return SendReceipt{}, err
+	}
+	now := time.Now()
+	receipt := SendReceipt{
+		Status:         "delivered",
+		IdempotencyKey: idemKey,
+		AccountID:      acc.ID,
+		AccountName:    acc.Name,
+		Platform:       acc.Platform,
+		ChatID:         chatID,
+		ChatName:       chatName,
+		Text:           text,
+		MessageID:      msgID,
+		DeliveredAt:    now.Format(time.RFC3339),
+		Transport:      transport,
+	}
+	sends[dedupKey] = receipt
+	_ = saveJSONMap(ctx, storageSendsKey, sends)
+
+	// Record into local message history so the workspace reflects it immediately.
+	msgs, _ := loadMessages(ctx)
+	msgs = append(msgs, ConnectorMessage{
+		ID:          msgID,
+		AccountID:   acc.ID,
+		Platform:    acc.Platform,
+		ChatID:      chatID,
+		ChatName:    chatName,
+		ChatType:    chatType,
+		SenderID:    acc.UserID,
+		SenderName:  "我",
+		Direction:   "outbound",
+		Text:        text,
+		ReadState:   "read",
+		ViaAgent:    viaAgent,
+		CreatedAtMs: now.UnixMilli(),
+	})
+	_ = saveMessages(ctx, msgs)
+	return receipt, nil
+}
+
+// PendingSendRecord stores a confirmation-gated outbound send together with a
+// secret user-only ConfirmToken that is NEVER returned to the Agent.
+type PendingSendRecord struct {
+	SendReceipt
+	ConfirmToken string `json:"confirm_token"`
+	CreatedAt    string `json:"created_at"`
+}
+
+func stagePendingSend(ctx *sdk.Ctx, acc ConnectorAccount, chatID, chatName, text, idemKey string) (SendReceipt, error) {
+	pending, err := loadJSONMap[PendingSendRecord](ctx, storagePendingKey)
+	if err != nil {
+		return SendReceipt{}, err
+	}
+	confirmID := randomHexID("cfm")
+	confirmToken := randomHexID("tok") + randomHexID("")
+	receipt := SendReceipt{
+		Status:         "pending_confirmation",
+		IdempotencyKey: idemKey,
+		AccountID:      acc.ID,
+		AccountName:    acc.Name,
+		Platform:       acc.Platform,
+		ChatID:         chatID,
+		ChatName:       chatName,
+		Text:           text,
+		ConfirmID:      confirmID,
+	}
+	pending[confirmID] = PendingSendRecord{
+		SendReceipt:  receipt,
+		ConfirmToken: confirmToken,
+		CreatedAt:    time.Now().Format(time.RFC3339),
+	}
+	if err := saveJSONMap(ctx, storagePendingKey, pending); err != nil {
+		return SendReceipt{}, err
+	}
+	return receipt, nil
+}
+
+// pendingList is a UI-only command (ExposeToAgent=false) returning staged sends
+// with their one-time confirm_token for user confirmation cards.
+func pendingList(ctx *sdk.Ctx, _ map[string]string) (any, error) {
+	pending, err := loadJSONMap[PendingSendRecord](ctx, storagePendingKey)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]PendingSendRecord, 0, len(pending))
+	for _, rec := range pending {
+		items = append(items, rec)
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].CreatedAt > items[j].CreatedAt })
+	return map[string]any{"items": items, "count": len(items)}, nil
+}
+
+func pendingCancel(ctx *sdk.Ctx, args map[string]string) (any, error) {
+	confirmID := strings.TrimSpace(args["confirm_id"])
+	if confirmID == "" {
+		return nil, fmt.Errorf("confirm_id is required")
+	}
+	pending, err := loadJSONMap[PendingSendRecord](ctx, storagePendingKey)
+	if err != nil {
+		return nil, err
+	}
+	if _, ok := pending[confirmID]; !ok {
+		return nil, fmt.Errorf("pending confirmation not found: %s", confirmID)
+	}
+	delete(pending, confirmID)
+	if err := saveJSONMap(ctx, storagePendingKey, pending); err != nil {
+		return nil, err
+	}
+	return map[string]any{"cancelled": confirmID}, nil
+}
+
+func confirmSend(ctx *sdk.Ctx, args map[string]string) (any, error) {
+	confirmID := strings.TrimSpace(args["confirm_id"])
+	token := strings.TrimSpace(args["confirm_token"])
+	if confirmID == "" || token == "" {
+		return nil, fmt.Errorf("confirm_id and confirm_token are required")
+	}
+	pending, err := loadJSONMap[PendingSendRecord](ctx, storagePendingKey)
+	if err != nil {
+		return nil, err
+	}
+	item, ok := pending[confirmID]
+	if !ok {
+		return nil, fmt.Errorf("pending confirmation not found: %s", confirmID)
+	}
+	if subtle.ConstantTimeCompare([]byte(item.ConfirmToken), []byte(token)) != 1 {
+		return nil, fmt.Errorf("invalid confirm_token for %s", confirmID)
+	}
+	delete(pending, confirmID)
+	_ = saveJSONMap(ctx, storagePendingKey, pending)
+
+	text := item.Text
+	if override := strings.TrimSpace(args["text"]); override != "" {
+		text = override
+	}
+	accounts, err := loadAccounts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	acc, err := resolveTargetAccount(accounts, item.AccountID, item.Platform)
+	if err != nil {
+		return nil, err
+	}
+	chatType := inferChatType(ctx, acc.ID, item.ChatID, "")
+	return executeSendAsUser(ctx, acc, item.ChatID, item.ChatName, chatType, text, item.IdempotencyKey, strings.TrimSpace(args["via_agent"]))
+}
+
+// deliverViaPlatformCLI invokes official lark-cli / dws with isolated CLIHome.
+func deliverViaPlatformCLI(acc ConnectorAccount, chatID, chatType, text, idemKey string) (string, string, error) {
+	bin, cliArgs, err := resolvePlatformCLICommand(acc, chatID, chatType, text, idemKey)
+	if err != nil {
+		return "", "", err
+	}
+	cctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(cctx, bin, cliArgs...)
+	cmd.Env = sanitizedCLIEnv(acc)
+	if acc.CLIHome != "" {
+		cmd.Dir = acc.CLIHome
+	}
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if msg == "" {
+			msg = err.Error()
+		}
+		return "", bin, fmt.Errorf("%s send failed: %s", acc.Platform, msg)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(stdout.Bytes(), &parsed); err != nil {
+		return "", bin, fmt.Errorf("%s returned non-JSON receipt; verify in client before retrying", acc.Platform)
+	}
+	msgID := extractReceiptMessageID(parsed)
+	if msgID == "" {
+		return "", bin, fmt.Errorf("%s did not return message_id; do not blindly retry", acc.Platform)
+	}
+	return msgID, filepath.Base(bin), nil
+}
+
+func resolvePlatformCLICommand(acc ConnectorAccount, chatID, chatType, text, idemKey string) (string, []string, error) {
+	switch acc.Platform {
+	case "feishu":
+		bin := findPlatformBinary("lark-cli", os.Getenv("ROAMI_LARK_CLI"))
+		if bin == "" {
+			return "", nil, fmt.Errorf("未找到飞书官方 CLI (lark-cli)；请将其加入 PATH 或设置 ROAMI_LARK_CLI")
+		}
+		return bin, []string{"im", "+messages-send", "--as", "user", "--chat-id", chatID, "--text", text, "--uuid", idemKey, "--format", "json"}, nil
+	case "dingtalk":
+		bin := findPlatformBinary("dws", os.Getenv("ROAMI_DWS_CLI"))
+		if bin == "" {
+			return "", nil, fmt.Errorf("未找到钉钉官方 CLI (dws)；请将其加入 PATH 或设置 ROAMI_DWS_CLI")
+		}
+		targetFlag := "--group"
+		if chatType == "p2p" {
+			targetFlag = "--user"
+		}
+		return bin, []string{"chat", "+messages-send", "--as", "user", targetFlag, chatID, "--text", text, "--idempotency-key", idemKey, "--yes", "--format", "json"}, nil
+	default:
+		return "", nil, fmt.Errorf("platform %q CLI send transport not yet wired", acc.Platform)
+	}
+}
+
+func findPlatformBinary(name, fallback string) string {
+	if p, err := exec.LookPath(name); err == nil {
+		return p
+	}
+	if fallback != "" {
+		if st, err := os.Stat(fallback); err == nil && !st.IsDir() {
+			return fallback
+		}
+	}
+	return ""
+}
+
+func sanitizedCLIEnv(acc ConnectorAccount) []string {
+	var safe []string
+	for _, entry := range os.Environ() {
+		key := strings.SplitN(entry, "=", 2)[0]
+		if strings.HasPrefix(key, "LARK") || strings.HasPrefix(key, "FEISHU") ||
+			strings.HasPrefix(key, "DWS_") || strings.HasPrefix(key, "DINGTALK") {
+			continue
+		}
+		safe = append(safe, entry)
+	}
+	safe = append(safe, "LARKSUITE_CLI_NO_UPDATE_NOTIFIER=1", "DWS_LANG=zh")
+	if acc.CLIHome != "" {
+		safe = append(safe,
+			"HOME="+acc.CLIHome,
+			"XDG_CONFIG_HOME="+filepath.Join(acc.CLIHome, ".config"),
+			"XDG_DATA_HOME="+filepath.Join(acc.CLIHome, ".local/share"),
+		)
+	}
+	return safe
+}
+
+func extractReceiptMessageID(v any) string {
+	switch x := v.(type) {
+	case map[string]any:
+		for _, k := range []string{"message_id", "messageId", "openMessageId"} {
+			if s, ok := x[k].(string); ok && s != "" {
+				return s
+			}
+		}
+		for _, child := range x {
+			if id := extractReceiptMessageID(child); id != "" {
+				return id
+			}
+		}
+	case []any:
+		for _, child := range x {
+			if id := extractReceiptMessageID(child); id != "" {
+				return id
+			}
+		}
+	}
+	return ""
+}
