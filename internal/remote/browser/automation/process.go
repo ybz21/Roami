@@ -39,6 +39,12 @@ var cdpSession string
 //go:embed page-snapshot.mjs
 var pageSnapshot string
 
+//go:embed page-actions.mjs
+var pageActions string
+
+//go:embed batch-runner.mjs
+var batchRunner string
+
 // Run keeps Playwright and its daemon behind the same public executable.
 func Run(args []string) error {
 	content := strings.ReplaceAll(launcher, "@@DRIVER@@", driver)
@@ -48,6 +54,8 @@ func Run(args []string) error {
 	content = strings.ReplaceAll(content, "@@FILE_UPLOAD@@", fileUpload)
 	content = strings.ReplaceAll(content, "@@CDP_SESSION@@", cdpSession)
 	content = strings.ReplaceAll(content, "@@PAGE_SNAPSHOT@@", pageSnapshot)
+	content = strings.ReplaceAll(content, "@@PAGE_ACTIONS@@", pageActions)
+	content = strings.ReplaceAll(content, "@@BATCH_RUNNER@@", batchRunner)
 	if len(args) == 0 || args[0] == "help" || args[0] == "--help" || args[0] == "-h" || args[0] == "--version" {
 		cmd := exec.Command("bash", append([]string{"-s", "--"}, args...)...)
 		cmd.Stdin = strings.NewReader(content)

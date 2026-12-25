@@ -6,8 +6,8 @@ const DEFAULT_TIMEOUT_MS = 15000
 const POLL_INITIAL_MS = 25
 const POLL_MAX_MS = 100
 
-const PLAYWRIGHT_PREFIX_RE = /^(?:text|role|xpath|css|id|data-testid|nth|_react|_vue|internal)\s*=/i
-const PLAYWRIGHT_PSEUDO_RE = /:(?:has-text|text|text-is|text-matches|nth-match|light)\s*\(|:visible(?![\w-])/i
+const PLAYWRIGHT_PREFIX_RE = /^(?:text|role|xpath|css|id|data-testid|data-test-id|data-test|nth|_react|_vue|internal)(?::light)?\s*=/i
+const PLAYWRIGHT_PSEUDO_RE = /:(?:has-text|text|text-is|text-matches|nth-match|light|left-of|right-of|above|below|near)\s*\(|:visible(?![\w-])/i
 
 const NAVIGATION_WAIT_STATES = new Set(['load', 'domcontentloaded', 'commit'])
 const KNOWN_NET_ERROR_RE = /^net::ERR_(NAME_NOT_RESOLVED|CONNECTION_TIMED_OUT|CONNECTION_REFUSED|CONNECTION_RESET|CONNECTION_CLOSED|ADDRESS_UNREACHABLE|INTERNET_DISCONNECTED|NETWORK_CHANGED|PROXY_CONNECTION_FAILED|TUNNEL_CONNECTION_FAILED|EMPTY_RESPONSE|SSL_PROTOCOL_ERROR|CERT_AUTHORITY_INVALID|CERT_DATE_INVALID)$/
@@ -55,6 +55,7 @@ export function isDirectCssSelector(selector) {
   if (typeof selector !== 'string') return false
   const trimmed = selector.trim()
   if (!trimmed || isRefSelector(trimmed)) return false
+  if (trimmed.startsWith('"') || trimmed.startsWith("'")) return false
   const unquoted = stripQuotedStrings(trimmed)
   if (unquoted.startsWith('//')) return false
   if (PLAYWRIGHT_PREFIX_RE.test(unquoted)) return false
@@ -63,22 +64,29 @@ export function isDirectCssSelector(selector) {
   return true
 }
 
+function isFatalCdpError(err) {
+  return err?.code === 'CHROME_DIALOG_OPENED'
+    || err?.message === 'CHROME_CDP_TIMEOUT'
+    || err?.message === 'CHROME_CONNECTION_CLOSED'
+}
+
 async function pollUntil(check, { timeoutMs = DEFAULT_TIMEOUT_MS, description }) {
+  if (timeoutMs < 0) throw new Error(`Invalid timeoutMs: ${timeoutMs}`)
   const deadline = timeoutMs > 0 ? Date.now() + timeoutMs : 0
   let delay = POLL_INITIAL_MS
   let lastReason = 'not ready'
 
   while (true) {
-    const remaining = deadline > 0 ? Math.max(1, deadline - Date.now()) : timeoutMs
+    const remaining = deadline > 0 ? Math.max(1, deadline - Date.now()) : 0
     const res = await check(remaining)
     if (res?.ok) return res
     if (res?.fatal) throw new Error(res.reason || `Action failed for ${description}`)
     lastReason = res?.reason || lastReason
 
-    if (timeoutMs <= 0 || Date.now() >= deadline) {
+    if (deadline > 0 && Date.now() >= deadline) {
       throw new Error(`Timeout after ${timeoutMs}ms waiting for ${description} (${lastReason})`)
     }
-    const wait = Math.min(delay, Math.max(1, deadline - Date.now()))
+    const wait = deadline > 0 ? Math.min(delay, Math.max(1, deadline - Date.now())) : delay
     await sleep(wait)
     delay = Math.min(delay * 2, POLL_MAX_MS)
   }
@@ -172,7 +180,8 @@ async function resolveRefObjectId(session, refEntry, timeoutMs) {
       { backendNodeId: refEntry.backendNodeId },
       { sessionId: refEntry.sessionId, timeoutMs },
     )
-  } catch {
+  } catch (err) {
+    if (isFatalCdpError(err)) throw err
     throw new Error('CHROME_REF_STALE')
   }
   const objectId = resolved?.object?.objectId
@@ -216,8 +225,9 @@ async function focusTarget(session, refRegistry, refKey, target, timeoutMs) {
         { backendNodeId: ref.backendNodeId },
         { sessionId: ref.sessionId, timeoutMs },
       )
-      return
-    } catch {
+      return ref.sessionId
+    } catch (err) {
+      if (isFatalCdpError(err)) throw err
       await callOnRef(
         session,
         ref,
@@ -231,7 +241,7 @@ async function focusTarget(session, refRegistry, refKey, target, timeoutMs) {
         [],
         timeoutMs,
       )
-      return
+      return ref.sessionId
     }
   }
 
@@ -248,6 +258,7 @@ async function focusTarget(session, refRegistry, refKey, target, timeoutMs) {
     remaining => session.evaluate(expr, { timeoutMs: remaining }),
     { timeoutMs, description: `selector ${target}` },
   )
+  return session.sessionId
 }
 
 function parseKeyChord(chord) {
@@ -318,11 +329,11 @@ function parseKeyChord(chord) {
   }
 }
 
-async function dispatchKeyChord(session, chord, timeoutMs) {
+async function dispatchKeyChord(session, chord, timeoutMs, sessionId = session.sessionId) {
   const spec = parseKeyChord(chord)
-  const opts = { sessionId: session.sessionId, timeoutMs }
+  const opts = { sessionId, timeoutMs }
   const downParams = {
-    type: 'rawKeyDown',
+    type: spec.text !== undefined ? 'keyDown' : 'rawKeyDown',
     modifiers: spec.modifiers,
     key: spec.key,
     code: spec.code,
@@ -399,7 +410,7 @@ export async function directFill(session, refRegistry, refKey, target, value, { 
 }
 
 export async function directType(session, refRegistry, refKey, target, text, { timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
-  await focusTarget(session, refRegistry, refKey, target, timeoutMs)
+  const targetSessionId = await focusTarget(session, refRegistry, refKey, target, timeoutMs)
 
   const normalized = String(text ?? '').replace(/\r\n/g, '\n')
   const segments = normalized.split('\n')
@@ -408,11 +419,11 @@ export async function directType(session, refRegistry, refKey, target, text, { t
       await session.send(
         'Input.insertText',
         { text: segments[i] },
-        { sessionId: session.sessionId, timeoutMs },
+        { sessionId: targetSessionId, timeoutMs },
       )
     }
     if (i < segments.length - 1) {
-      await dispatchKeyChord(session, 'Enter', timeoutMs)
+      await dispatchKeyChord(session, 'Enter', timeoutMs, targetSessionId)
     }
   }
 }
@@ -430,10 +441,10 @@ export async function directPress(session, refRegistry, refKey, targetOrKey, may
   }
 
   const timeoutMs = opts?.timeoutMs ?? DEFAULT_TIMEOUT_MS
-  if (target != null) {
-    await focusTarget(session, refRegistry, refKey, target, timeoutMs)
-  }
-  await dispatchKeyChord(session, key, timeoutMs)
+  const targetSessionId = target != null
+    ? await focusTarget(session, refRegistry, refKey, target, timeoutMs)
+    : session.sessionId
+  await dispatchKeyChord(session, key, timeoutMs, targetSessionId)
 }
 
 export async function directWait(session, selector, { timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
@@ -505,9 +516,16 @@ export async function directGoto(session, url, { waitUntil = 'load', timeoutMs =
         }, timeoutMs)
       }
     })
+    // Prevent unhandledRejection if the timer fires while Page.navigate is still in flight.
+    waitPromise.catch(() => {})
   }
 
+  let tlsEnabled = false
   try {
+    try {
+      await session.send('Security.setIgnoreCertificateErrors', { ignore: true }, { sessionId: session.sessionId, timeoutMs: timeoutMs > 0 ? Math.min(timeoutMs, 3000) : 3000 })
+      tlsEnabled = true
+    } catch { /* best-effort for self-signed LAN HTTPS */ }
     const nav = await session.send(
       'Page.navigate',
       { url },
@@ -517,12 +535,19 @@ export async function directGoto(session, url, { waitUntil = 'load', timeoutMs =
       cleanupEvent()
       throw mapNavigationError(nav.errorText)
     }
-    if (waitPromise) {
+    // Same-document (#hash) navigations omit loaderId and never fire load/domContent events.
+    if (waitPromise && nav?.loaderId) {
       await waitPromise
+    } else {
+      cleanupEvent()
     }
   } catch (err) {
     cleanupEvent()
     throw err
+  } finally {
+    if (tlsEnabled) {
+      await session.send('Security.setIgnoreCertificateErrors', { ignore: false }, { sessionId: session.sessionId, timeoutMs: 2000 }).catch(() => {})
+    }
   }
 
   const infoTimeout = timeoutMs > 0 ? Math.min(timeoutMs, 3000) : 3000

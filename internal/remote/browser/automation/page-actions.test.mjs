@@ -419,10 +419,10 @@ test('directType focuses @ref and splits newlines into Input.insertText + Enter 
     inputCalls.map(c => (c.method === 'Input.insertText' ? ['text', c.params.text] : ['key', c.params.type, c.params.key])),
     [
       ['text', 'line1'],
-      ['key', 'rawKeyDown', 'Enter'],
+      ['key', 'keyDown', 'Enter'],
       ['key', 'keyUp', 'Enter'],
       ['text', 'line2'],
-      ['key', 'rawKeyDown', 'Enter'],
+      ['key', 'keyDown', 'Enter'],
       ['key', 'keyUp', 'Enter'],
       ['text', 'line3'],
     ],
