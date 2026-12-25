@@ -24,4 +24,5 @@
 - [方案总览（index.html）](./index.html) — 背景、插件 vs 平台能力选型对比、双向数据通路全览
 - [产品与交互设计（product.html）](./product.html) — 出站一句话发消息、入站个人智能体配置、触发/执行模式与对话式动态规则体验
 - [可交互原型（prototype.html）](./prototype.html) — 高保真 5 场景交互原型（插件入口、SuperWork 风格消息工作区、连接器向导、一句话自动发消息、**个人智能体入站与对话动态改规则脚本**，支持深浅色与手机视口）
+- [插件与连接器统一页面原型（unified-plugins-prototype.html）](./unified-plugins-prototype.html) — 参照 Antigravity 插件页设计，将飞书、钉钉、邮箱（IMAP/POP3/SMTP）、Slack、GitHub 连接器与系统插件统一进「能力 → 插件」市场目录，并支持 SuperWork 一键迁入
 - [技术架构与原型（tech.html）](./tech.html) — SuperWork 嵌入方案、Plugin→CLI/Capability 自动绑定协议、入站通路与 `rules.py` 规则沙箱引擎、完整 CLI JSON 契约与安全路线图

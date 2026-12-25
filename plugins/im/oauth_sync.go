@@ -144,6 +144,7 @@ func syncAccount(ctx *sdk.Ctx, args map[string]string) (any, error) {
 	}
 	accounts, _ := loadAccounts(ctx)
 	pulledCount := 0
+	var partialErrors []string
 
 	if shouldPull {
 		for _, acc := range accounts {
@@ -158,6 +159,7 @@ func syncAccount(ctx *sdk.Ctx, args map[string]string) (any, error) {
 			if pullErr != nil {
 				cur.LastError = pullErr.Error()
 				cursors[acc.ID] = cur
+				partialErrors = append(partialErrors, acc.ID+": "+pullErr.Error())
 				continue
 			}
 			if len(pulled) > 0 {
@@ -218,14 +220,20 @@ func syncAccount(ctx *sdk.Ctx, args map[string]string) (any, error) {
 	}
 	_ = saveJSONMap(ctx, storageSyncCursorsKey, cursors)
 
-	return map[string]any{
+	resp := map[string]any{
+		"synced":    len(newInbound),
+		"newItems":  pulledCount,
 		"pulled":    pulledCount,
 		"scanned":   len(newInbound),
 		"triggered": len(envelopes),
 		"delivered": delivered,
 		"envelopes": envelopes,
 		"cursors":   cursors,
-	}, nil
+	}
+	if len(partialErrors) > 0 {
+		resp["partialErrors"] = partialErrors
+	}
+	return resp, nil
 }
 
 func mergeMessagesDedup(ctx *sdk.Ctx, incoming []ConnectorMessage) (int, error) {

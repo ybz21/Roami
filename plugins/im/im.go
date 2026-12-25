@@ -30,6 +30,11 @@ func Activate(ctx *sdk.Ctx) sdk.Plugin {
 			"send":       send,
 			"bind-token": bindToken,
 			"delegate":   delegate,
+			// Standard connector contract (accounts / sync / query / digest / act)
+			sdk.ConnectorCmdAccounts: accountsList,
+			sdk.ConnectorCmdQuery:    connectorQuery,
+			sdk.ConnectorCmdAct:      connectorAct,
+			"import-superwork":       importSuperWork,
 			// Multi-account personal connector
 			"accounts-list":   accountsList,
 			"accounts-save":   accountsSave,

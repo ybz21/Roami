@@ -36,6 +36,7 @@ type Manifest struct {
 	ID               string     `json:"id"`
 	Publisher        string     `json:"publisher"`
 	Name             string     `json:"name"`
+	Category         string     `json:"category,omitempty"` // connector | system | extension
 	DisplayName      LocaleText `json:"displayName,omitempty"`
 	Version          string     `json:"version"`
 	Description      LocaleText `json:"description,omitempty"`
@@ -77,12 +78,24 @@ type NetworkPerms struct {
 
 // Contribs are the static contribution points.
 type Contribs struct {
-	Commands          []CommandContrib `json:"commands,omitempty"`
-	NotificationSinks []SinkContrib    `json:"notificationSinks,omitempty"`
-	ConfigGroups      []ConfigGroup    `json:"configGroups,omitempty"`
-	ConfigFields      []ConfigField    `json:"configFields,omitempty"`
-	StatusItems       []StatusItem     `json:"statusItems,omitempty"`
-	Views             []ViewContrib    `json:"views,omitempty"`
+	Commands          []CommandContrib        `json:"commands,omitempty"`
+	NotificationSinks []SinkContrib           `json:"notificationSinks,omitempty"`
+	ConfigGroups      []ConfigGroup           `json:"configGroups,omitempty"`
+	ConfigFields      []ConfigField           `json:"configFields,omitempty"`
+	StatusItems       []StatusItem            `json:"statusItems,omitempty"`
+	Views             []ViewContrib           `json:"views,omitempty"`
+	Connectors        []ConnectorCatalogEntry `json:"connectors,omitempty"`
+}
+
+// ConnectorCatalogEntry declares one platform connector exposed by a category="connector"
+// plugin so the unified Plugins marketplace can flatten Feishu/DingTalk/Email/Slack/GitHub
+// into distinct entries backed by the same plugin runtime.
+type ConnectorCatalogEntry struct {
+	ID            string     `json:"id"`            // e.g. "feishu", "dingtalk", "email", "slack", "github"
+	ConnectorKind string     `json:"connectorKind"` // im | email | development | calendar
+	Title         LocaleText `json:"title"`
+	Description   LocaleText `json:"description,omitempty"`
+	Capabilities  []string   `json:"capabilities,omitempty"` // read | send | sync | digest | rules
 }
 
 // ViewContrib declares a custom UI view rendered inside a sandboxed iframe.
