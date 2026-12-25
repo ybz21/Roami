@@ -12,6 +12,7 @@ import (
 	"github.com/ybz21/Roami/internal/cli/agent"
 	"github.com/ybz21/Roami/internal/cli/chrome"
 	"github.com/ybz21/Roami/internal/cli/completion"
+	connectorcli "github.com/ybz21/Roami/internal/cli/connector"
 	croncli "github.com/ybz21/Roami/internal/cli/cron"
 	"github.com/ybz21/Roami/internal/cli/db"
 	"github.com/ybz21/Roami/internal/cli/device"
@@ -134,6 +135,8 @@ func (d Dispatcher) Run(args []string) (handled bool, code int) {
 				return true, swarm.RunCLI(append([]string{"help"}, rest[1:]...))
 			case "okr":
 				return true, okrcli.Run(append([]string{"help"}, rest[1:]...))
+			case "connector":
+				return true, connectorcli.Run(append([]string{"help"}, rest[1:]...))
 			case "chrome":
 				return true, d.runChrome([]string{"help"})
 			case "adb":
@@ -164,6 +167,8 @@ func (d Dispatcher) Run(args []string) (handled bool, code int) {
 		return true, swarm.RunCLI(rest)
 	case "okr":
 		return true, okrcli.Run(rest)
+	case "connector":
+		return true, connectorcli.Run(rest)
 	case "ttmux":
 		fmt.Fprintln(os.Stderr, "ttmux entry retired; use roami session <command>")
 		return true, 2

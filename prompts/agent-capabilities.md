@@ -61,3 +61,11 @@
 查找并调用已安装的 Skill、MCP 和 CLI。
 
 - 查找 `roami agent capability list --query KEYWORD`；接口 `roami agent capability show NAME`
+
+## 连接器数据：`roami connector`
+
+跨源发现、同步、检索与汇总飞书、钉钉、邮箱等数据连接器插件（统一 `ConnectorItem` 信封）。
+
+- 列表 `roami connector ls --enabled --json`；账号 `roami connector accounts --json`
+- 同步 `roami connector sync --json`；检索 `roami connector query --hours 24 --unread --json`
+- 汇总 `roami connector digest --hours 24 --json`；写/发信 `roami connector act --plugin PLUGIN_ID ...`（遵守连接器策略门禁）

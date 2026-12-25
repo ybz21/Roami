@@ -56,3 +56,24 @@ MCP 安装只登记，另行发现／连接；npm CLI 在首次调用时下载�
 HTTP 能力通过 tool_list(kind="tool") 发现，由节点配置注册，名称如 http_NAME；凭据由宿主注入，不写入 Skill、argv、报告或回显。浏览器页面读取不等于 HTTP 工具，配置端点不是可随意访问的任意 URL 代理。
 
 Computer Use 由工作节点提供专属桌面资源，使用 tool_list(kind="tool") 查实际 computer 操作。先观察，再基于当前截图操作，宿主绑定观测凭据；动作失败 / 接管 / 未知按实际状态回报。未配置时不能声称有手机或桌面控制，也不能把 Chrome 的设备视口模拟称为真机操作。
+
+## 跨源数据连接器（`roami connector`）
+
+所有 `category="connector"` 插件（飞书、钉钉、邮箱、Slack、GitHub 等）遵循统一的 5 命令契约（`accounts / sync / query / digest / act`）与标准数据信封 `ConnectorItem`（含 `itemUid`、`source{pluginId,connectorKind,platform,accountId,accountName}`、`threadId`、`kind`、`direction`、`author`、`title`、`bodyText`、`createdAtMs`、`readState`、`unread`、`rawExt`）。
+
+```bash
+# 发现已注册与已启用的连接器插件及平台
+roami connector ls --enabled --json
+
+# 跨源汇总账号、触发增量同步、检索与生成今日摘要包
+roami connector accounts --json
+roami connector sync [--plugin ID] [--platform P] --json
+roami connector query [--q 关键词] [--hours 24] [--unread] [--platform P] [--limit 50] --json
+roami connector digest [--hours 24] [--unread] [--platform P] --json
+
+# 写/发信动作透传目标插件的 act 处理器（完整保留策略门禁与 confirm_token）
+roami connector act --plugin im-bridge --target USER_ID --text "收到"
+```
+
+- 跨源查询/汇总并发扇出到所有已启用连接器插件，单个源出错会写入 `partialErrors` 而不会阻断其他健康源；`readState="unknown"` 不得推断为未读。
+- 发信或外部写操作受插件策略门禁与宿主来源鉴权保护，需要用户确认时原样呈交待确认状态，不绕过门禁。
