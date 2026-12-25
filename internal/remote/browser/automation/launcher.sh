@@ -391,6 +391,8 @@ roami chrome — 浏览器自动化（Playwright over CDP，驱动 ttmux Web 镜
   roami chrome snapshot --target <id> [--interactive] [--max-chars 12000]  跨 iframe 紧凑语义快照与 @ref
   roami chrome batch --target <id> [--steps-file <json> | --max-steps 20]  单轮多步声明式 JSON 批处理（支持 stdin）
   roami chrome dialog accept|dismiss [promptText] --target <id>  处理 JS 弹窗
+  roami chrome handoff --target <id> [--reason manual_takeover|captcha_challenge|permission_prompt|login_required]  移交人工接管
+  roami chrome takeover --target <id>    恢复 Agent 控制权
   roami chrome tabs                      列出标签页（序号 / 标题 / url）
   roami chrome new   [url]               新开标签页
   roami chrome close                     关闭标签页

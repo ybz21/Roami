@@ -42,6 +42,10 @@ func Tabs(c *gin.Context) {
 		if sessionFilter != "" && meta.LastSessionID != sessionFilter && meta.OwnerSessionID != sessionFilter {
 			continue
 		}
+		controlState := meta.ControlState
+		if controlState == "" {
+			controlState = "agent"
+		}
 		out = append(out, gin.H{
 			"id": t.ID, "title": t.Title, "url": t.URL,
 			"origin": meta.Origin, "createdBy": meta.CreatedBy,
@@ -50,6 +54,8 @@ func Tabs(c *gin.Context) {
 			"lastSessionId":  meta.LastSessionID,
 			"lastAction":     meta.LastAction,
 			"lastActiveAt":   meta.LastActiveAt,
+			"controlState":   controlState,
+			"controlReason":  meta.ControlReason,
 		})
 	}
 	c.JSON(http.StatusOK, gin.H{"data": out})
@@ -202,8 +208,10 @@ func tabCatalog(e browsertabs.Event) (browsertabs.Result, error) {
 
 func UpdateTab(c *gin.Context) {
 	var in struct {
-		Origin string `json:"origin"`
-		Pinned *bool  `json:"pinned"`
+		Origin        string `json:"origin"`
+		Pinned        *bool  `json:"pinned"`
+		ControlState  string `json:"controlState"`
+		ControlReason string `json:"controlReason"`
 	}
 	if c.ShouldBindJSON(&in) != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "BAD_REQUEST"}})
@@ -253,7 +261,7 @@ func UpdateTab(c *gin.Context) {
 	}
 	browser, err := currentBrowserIdentity()
 	if err == nil {
-		_, err = tabCatalog(browsertabs.Event{Action: "update", BrowserID: browser, TargetID: id, Origin: in.Origin, Pinned: in.Pinned})
+		_, err = tabCatalog(browsertabs.Event{Action: "update", BrowserID: browser, TargetID: id, Origin: in.Origin, Pinned: in.Pinned, ControlState: in.ControlState, ControlReason: in.ControlReason})
 	}
 	if err != nil {
 		code := "INVALID_BROWSER_TAB_METADATA"
