@@ -31,6 +31,7 @@ import (
 )
 
 func runServer() {
+	plugincmd.MarkWebServerProcess()
 	configFlag := flag.String("config", "", "配置文件路径（覆盖 ROAMI_CONFIG / ~/.roami/config.yaml）")
 	addrFlag := flag.String("addr", "", "监听地址，如 0.0.0.0:13579（覆盖配置里的 web.bind）")
 	webFlag := flag.String("web", "", "前端构建产物目录 frontend/dist（覆盖自动探测；留空用内嵌前端）")

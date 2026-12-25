@@ -15,6 +15,7 @@ import (
 // (docs/design/plugin/09 §5).
 type InitContext struct {
 	PluginID   string            `json:"pluginId"`
+	Actor      string            `json:"actor,omitempty"`
 	Workspace  string            `json:"workspace"`
 	StorageDir string            `json:"storageDir"`
 	Locale     string            `json:"locale"`
@@ -98,6 +99,7 @@ func StartPlugin(env Env, store *Store, p RegisteredPlugin, actor, workdir strin
 	cfg, _ := env.LoadConfig(p.Manifest.ID)
 	initCtx := InitContext{
 		PluginID:   p.Manifest.ID,
+		Actor:      actor,
 		Workspace:  workdir,
 		StorageDir: env.StorageDir(p.Manifest.ID),
 		Locale:     "zh-CN",
