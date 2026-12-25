@@ -278,3 +278,41 @@ it('opens the embedded jobs tab in a full-page subpage from the plugins category
   expect(onNav).toHaveBeenCalledWith('capabilities/plugins/roam.cron/new')
   expect(vi.mocked(api).mock.calls.some(([, route]) => route === '/plugins/roam.cron/run')).toBe(false)
 })
+
+it('renders category=connector plugins as flattened platform entries with category tabs and search', async () => {
+  const connectorPlugin = {
+    manifest: {
+      id: 'roam.im-bridge',
+      name: 'im-bridge',
+      category: 'connector',
+      version: '0.5.0',
+      displayName: { 'en-US': 'IM & Collaboration Connectors' },
+      description: { 'en-US': 'Unified IM and email connectors' },
+      runtime: { kind: 'builtin' },
+      contributes: {
+        connectors: [
+          { id: 'feishu', connectorKind: 'im', title: { 'en-US': 'Feishu' }, description: { 'en-US': 'Feishu messaging' } },
+          { id: 'email', connectorKind: 'email', title: { 'en-US': 'Email (IMAP/SMTP)' }, description: { 'en-US': 'Multi-account email' } },
+        ],
+      },
+    },
+    enabled: true,
+    installed: '2026-12-25',
+  }
+  vi.mocked(api).mockResolvedValueOnce([connectorPlugin, monitor])
+  const onSelect = vi.fn()
+  render(<PluginsPanel onSelect={onSelect} />)
+
+  await screen.findByRole('article', { name: 'Feishu' })
+  expect(screen.getByRole('article', { name: 'Email (IMAP/SMTP)' })).toBeTruthy()
+  expect(screen.getByRole('article', { name: 'Host monitor' })).toBeTruthy()
+
+  // Category filter switches cleanly to connectors-only
+  fireEvent.click(screen.getByRole('tab', { name: 'plugins.filter.connectors' }))
+  expect(screen.queryByRole('article', { name: 'Host monitor' })).toBeNull()
+  expect(screen.getByRole('article', { name: 'Email (IMAP/SMTP)' })).toBeTruthy()
+
+  // Clicking a flattened connector entry opens its backing plugin subpage
+  fireEvent.click(within(screen.getByRole('article', { name: 'Email (IMAP/SMTP)' })).getByRole('button', { name: 'Email (IMAP/SMTP)' }))
+  expect(onSelect).toHaveBeenCalledWith('roam.im-bridge', undefined)
+})
