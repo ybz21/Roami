@@ -2,6 +2,7 @@ package im
 
 import (
 	"testing"
+	"time"
 
 	"github.com/ybz21/Roami/pkg/plugin/sdk"
 )
@@ -91,10 +92,25 @@ func TestMultiAccountAndContactDisambiguation(t *testing.T) {
 		t.Fatalf("expected pending_confirmation even with confirmed=true flag, got %+v", r1)
 	}
 
+	// Verify confirmSend rejects missing or guessed confirm_token (prevents bash bypass).
+	if _, err := confirmSend(ctx, map[string]string{"confirm_id": r1.ConfirmID}); err == nil {
+		t.Fatalf("expected confirmSend without confirm_token to fail")
+	}
+	if _, err := confirmSend(ctx, map[string]string{"confirm_id": r1.ConfirmID, "confirm_token": "guessed"}); err == nil {
+		t.Fatalf("expected confirmSend with wrong confirm_token to fail")
+	}
+	plist, err := pendingList(ctx, nil)
+	if err != nil || plist.(map[string]any)["count"].(int) != 1 {
+		t.Fatalf("expected 1 pending item, got %+v err=%v", plist, err)
+	}
+	if _, err := pendingCancel(ctx, map[string]string{"confirm_id": r1.ConfirmID}); err != nil {
+		t.Fatalf("pendingCancel: %v", err)
+	}
+
 	// Verify confirm-send and ui-send are NOT exposed to Agent ToolDirectory.
 	m := Manifest()
 	for _, cmd := range m.Contributes.Commands {
-		if (cmd.ID == "im-bridge.confirm-send" || cmd.ID == "im-bridge.ui-send") && cmd.ExposeToAgent {
+		if (cmd.ID == "im-bridge.confirm-send" || cmd.ID == "im-bridge.ui-send" || cmd.ID == "im-bridge.pending-list") && cmd.ExposeToAgent {
 			t.Fatalf("security violation: %s must not set ExposeToAgent=true", cmd.ID)
 		}
 	}
@@ -160,4 +176,81 @@ func TestDynamicRuleScriptLifecycle(t *testing.T) {
 	if rb.(map[string]any)["active_version"].(int) != 1 {
 		t.Fatalf("expected rollback to v1, got %+v", rb)
 	}
+}
+
+func TestPythonRuleSandboxAndHostGuardrails(t *testing.T) {
+	ctx := newTestCtx(t)
+
+	// Host ceiling is draft_reply; script requests spawn_task -> must be clamped to draft_reply.
+	_, err := inboundConfig(ctx, map[string]string{
+		"enabled":            "true",
+		"max_action":         "draft_reply",
+		"quiet_hours":        "22:00-08:30",
+		"max_wakes_per_hour": "2",
+	})
+	if err != nil {
+		t.Fatalf("inboundConfig: %v", err)
+	}
+
+	code := `def on_message(event, ctx):
+    if event.platform == "dingtalk" and "线上告警" in event.text:
+        ctx.trigger(rule_id="r_alert", action="spawn_task", hint="查日志")
+    if event.chat_name == "研发群":
+        ctx.digest(rule_id="r_digest", bucket="daily_1800", schedule="18:00")
+`
+	if _, err := ruleDraft(ctx, map[string]string{"code": code, "summary": "告警与群汇总"}); err != nil {
+		t.Fatalf("ruleDraft: %v", err)
+	}
+	if _, err := rulePublish(ctx, nil); err != nil {
+		t.Fatalf("rulePublish: %v", err)
+	}
+
+	msgs := []ConnectorMessage{
+		{ID: "m1", AccountID: "acc_ding", Platform: "dingtalk", ChatID: "g1", ChatName: "运维群", ChatType: "group", SenderName: "王磊", Direction: "inbound", Text: "【线上告警】P99 飙升", CreatedAtMs: 1000},
+		{ID: "m2", AccountID: "acc_fs", Platform: "feishu", ChatID: "g2", ChatName: "研发群", ChatType: "group", SenderName: "林晓", Direction: "inbound", Text: "进度同步", CreatedAtMs: 2000},
+	}
+
+	// Daytime (14:00): should emit 2 envelopes with action clamped to draft_reply.
+	day := mustParseTime(t, "2026-12-25T14:00:00+08:00")
+	envs, err := evaluateInboundMessages(ctx, msgs, day)
+	if err != nil {
+		t.Fatalf("evaluateInboundMessages daytime: %v", err)
+	}
+	if len(envs) != 2 {
+		t.Fatalf("expected 2 envelopes, got %d (%+v)", len(envs), envs)
+	}
+	if envs[0].RequestedAction != "spawn_task" || envs[0].EffectiveAction != "draft_reply" {
+		t.Fatalf("expected spawn_task clamped to draft_reply, got %+v", envs[0])
+	}
+	if envs[1].TriggerMode != "digest" {
+		t.Fatalf("expected second envelope to be digest, got %+v", envs[1])
+	}
+
+	// Rate limit (max_wakes_per_hour=2 already reached): next call in same hour yields 0.
+	envsLimited, err := evaluateInboundMessages(ctx, msgs, day)
+	if err != nil {
+		t.Fatalf("evaluateInboundMessages rate-limited: %v", err)
+	}
+	if len(envsLimited) != 0 {
+		t.Fatalf("expected rate-limited 0 envelopes, got %d", len(envsLimited))
+	}
+
+	// Quiet hours (23:30): yields 0.
+	night := mustParseTime(t, "2026-12-25T23:30:00+08:00")
+	envsNight, err := evaluateInboundMessages(ctx, msgs, night)
+	if err != nil {
+		t.Fatalf("evaluateInboundMessages night: %v", err)
+	}
+	if len(envsNight) != 0 {
+		t.Fatalf("expected 0 envelopes during quiet hours, got %d", len(envsNight))
+	}
+}
+
+func mustParseTime(t *testing.T, s string) time.Time {
+	t.Helper()
+	parsed, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		t.Fatalf("parse time %q: %v", s, err)
+	}
+	return parsed
 }

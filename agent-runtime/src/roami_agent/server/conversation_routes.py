@@ -9,7 +9,14 @@ from fastapi import Header, Query, Request
 from fastapi.responses import StreamingResponse
 
 from roami_agent.protocol.errors import DomainError
-from roami_agent.protocol.http import Compact, CreateConversation, Fork, Owner, SendMessage
+from roami_agent.protocol.http import (
+    Compact,
+    CreateConversation,
+    Fork,
+    InboundEvent,
+    Owner,
+    SendMessage,
+)
 
 
 def mount_conversation_routes(
@@ -83,6 +90,31 @@ def mount_conversation_routes(
     @app.post("/v1/main-conversation")
     async def main_conversation(owner: Owner):
         return {"data": await runtime.conversations.main(owner)}
+
+    @app.post("/v1/main-conversation/inbound-events", status_code=202)
+    async def main_conversation_inbound_event(body: InboundEvent, owner: Owner):
+        main = await runtime.conversations.main(owner)
+        lines = [
+            f"[IM 入站触发 · {body.sourcePlugin} · 规则 {body.ruleId}({body.ruleVersion})]",
+            f"触发方式: {body.triggerMode} | 宿主授权动作上限: {body.effectiveAction}",
+        ]
+        if body.hint:
+            lines.append(f"处理提示: {body.hint}")
+        for msg in body.messages:
+            sender = msg.sender_name or msg.sender_id or "对方"
+            target = msg.chat_name or msg.chat_id
+            lines.append(f"- [{msg.platform}/{target}] {sender}: {msg.text}")
+        submitted = await runtime.chat.submit(
+            owner, main["id"], body.eventUid, "\n".join(lines), []
+        )
+        return {
+            "data": {
+                "conversationId": main["id"],
+                "eventUid": body.eventUid,
+                "effectiveAction": body.effectiveAction,
+                "submission": submitted,
+            }
+        }
 
     if mount_conversation_intake is not None:
         mount_conversation_intake(app, runtime)

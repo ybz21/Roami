@@ -184,3 +184,31 @@ class DeliveryReceipt(Payload):
 class CloseTaskSession(Payload):
     revision: int = Field(ge=1)
     runId: str = Field(min_length=1, max_length=200)
+
+
+class InboundMessageItem(Payload):
+    message_id: str = Field(min_length=1, max_length=200)
+    account_id: str = Field(min_length=1, max_length=200)
+    platform: str = Field(min_length=1, max_length=64)
+    chat_id: str = Field(min_length=1, max_length=200)
+    chat_name: str = Field(default="", max_length=200)
+    chat_type: str = Field(default="p2p", max_length=32)
+    sender_id: str = Field(default="", max_length=200)
+    sender_name: str = Field(default="", max_length=200)
+    direction: str = Field(default="inbound", max_length=32)
+    text: str = Field(default="", max_length=20_000)
+    read_state: str = Field(default="", max_length=32)
+    via_agent: str = Field(default="", max_length=200)
+    created_at_ms: int = Field(default=0, ge=0)
+
+
+class InboundEvent(Payload):
+    eventUid: str = Field(min_length=1, max_length=200)
+    sourcePlugin: str = Field(min_length=1, max_length=100)
+    ruleId: str = Field(min_length=1, max_length=100)
+    ruleVersion: str = Field(default="v1", max_length=32)
+    triggerMode: Literal["immediate", "unread_delayed", "digest"] = "immediate"
+    requestedAction: Literal["notify", "draft_reply", "auto_reply", "spawn_task"] = "notify"
+    effectiveAction: Literal["notify", "draft_reply", "auto_reply", "spawn_task"] = "notify"
+    messages: list[InboundMessageItem] = Field(min_length=1, max_length=50)
+    hint: str = Field(default="", max_length=2000)

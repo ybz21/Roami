@@ -3,6 +3,7 @@ package im
 import (
 	"bytes"
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -544,12 +545,21 @@ func executeSendAsUser(ctx *sdk.Ctx, acc ConnectorAccount, chatID, chatName, cha
 	return receipt, nil
 }
 
+// PendingSendRecord stores a confirmation-gated outbound send together with a
+// secret user-only ConfirmToken that is NEVER returned to the Agent.
+type PendingSendRecord struct {
+	SendReceipt
+	ConfirmToken string `json:"confirm_token"`
+	CreatedAt    string `json:"created_at"`
+}
+
 func stagePendingSend(ctx *sdk.Ctx, acc ConnectorAccount, chatID, chatName, text, idemKey string) (SendReceipt, error) {
-	pending, err := loadJSONMap[SendReceipt](ctx, storagePendingKey)
+	pending, err := loadJSONMap[PendingSendRecord](ctx, storagePendingKey)
 	if err != nil {
 		return SendReceipt{}, err
 	}
 	confirmID := randomHexID("cfm")
+	confirmToken := randomHexID("tok") + randomHexID("")
 	receipt := SendReceipt{
 		Status:         "pending_confirmation",
 		IdempotencyKey: idemKey,
@@ -561,25 +571,67 @@ func stagePendingSend(ctx *sdk.Ctx, acc ConnectorAccount, chatID, chatName, text
 		Text:           text,
 		ConfirmID:      confirmID,
 	}
-	pending[confirmID] = receipt
+	pending[confirmID] = PendingSendRecord{
+		SendReceipt:  receipt,
+		ConfirmToken: confirmToken,
+		CreatedAt:    time.Now().Format(time.RFC3339),
+	}
 	if err := saveJSONMap(ctx, storagePendingKey, pending); err != nil {
 		return SendReceipt{}, err
 	}
 	return receipt, nil
 }
 
-func confirmSend(ctx *sdk.Ctx, args map[string]string) (any, error) {
+// pendingList is a UI-only command (ExposeToAgent=false) returning staged sends
+// with their one-time confirm_token for user confirmation cards.
+func pendingList(ctx *sdk.Ctx, _ map[string]string) (any, error) {
+	pending, err := loadJSONMap[PendingSendRecord](ctx, storagePendingKey)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]PendingSendRecord, 0, len(pending))
+	for _, rec := range pending {
+		items = append(items, rec)
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].CreatedAt > items[j].CreatedAt })
+	return map[string]any{"items": items, "count": len(items)}, nil
+}
+
+func pendingCancel(ctx *sdk.Ctx, args map[string]string) (any, error) {
 	confirmID := strings.TrimSpace(args["confirm_id"])
 	if confirmID == "" {
 		return nil, fmt.Errorf("confirm_id is required")
 	}
-	pending, err := loadJSONMap[SendReceipt](ctx, storagePendingKey)
+	pending, err := loadJSONMap[PendingSendRecord](ctx, storagePendingKey)
+	if err != nil {
+		return nil, err
+	}
+	if _, ok := pending[confirmID]; !ok {
+		return nil, fmt.Errorf("pending confirmation not found: %s", confirmID)
+	}
+	delete(pending, confirmID)
+	if err := saveJSONMap(ctx, storagePendingKey, pending); err != nil {
+		return nil, err
+	}
+	return map[string]any{"cancelled": confirmID}, nil
+}
+
+func confirmSend(ctx *sdk.Ctx, args map[string]string) (any, error) {
+	confirmID := strings.TrimSpace(args["confirm_id"])
+	token := strings.TrimSpace(args["confirm_token"])
+	if confirmID == "" || token == "" {
+		return nil, fmt.Errorf("confirm_id and confirm_token are required")
+	}
+	pending, err := loadJSONMap[PendingSendRecord](ctx, storagePendingKey)
 	if err != nil {
 		return nil, err
 	}
 	item, ok := pending[confirmID]
 	if !ok {
 		return nil, fmt.Errorf("pending confirmation not found: %s", confirmID)
+	}
+	if subtle.ConstantTimeCompare([]byte(item.ConfirmToken), []byte(token)) != 1 {
+		return nil, fmt.Errorf("invalid confirm_token for %s", confirmID)
 	}
 	delete(pending, confirmID)
 	_ = saveJSONMap(ctx, storagePendingKey, pending)

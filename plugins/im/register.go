@@ -132,8 +132,36 @@ func Manifest() manifest.Manifest {
 				{
 					ID:            "im-bridge.confirm-send",
 					Title:         manifest.LocaleText{"zh-CN": "确认并执行待发消息", "en-US": "Confirm pending send"},
-					Description:   manifest.LocaleText{"zh-CN": "仅限用户在确认卡点击后触发执行 pending_confirmation 发信单", "en-US": "User-only confirmation action for pending outbound sends"},
+					Description:   manifest.LocaleText{"zh-CN": "仅限用户在确认卡点击后持一次性 confirm_token 执行 pending_confirmation 发信单", "en-US": "User-only confirmation action requiring one-time confirm_token"},
 					ExposeToAgent: false,
+				},
+				{
+					ID:            "im-bridge.pending-list",
+					Title:         manifest.LocaleText{"zh-CN": "查看待确认发信列表", "en-US": "List pending outbound confirmations"},
+					ExposeToAgent: false,
+				},
+				{
+					ID:            "im-bridge.pending-cancel",
+					Title:         manifest.LocaleText{"zh-CN": "取消待确认发信", "en-US": "Cancel pending outbound confirmation"},
+					ExposeToAgent: false,
+				},
+				{
+					ID:            "im-bridge.oauth-start",
+					Title:         manifest.LocaleText{"zh-CN": "启动飞书/钉钉本人 OAuth 授权", "en-US": "Start Feishu/DingTalk personal OAuth"},
+					ExposeToAgent: false,
+				},
+				{
+					ID:            "im-bridge.oauth-status",
+					Title:         manifest.LocaleText{"zh-CN": "查询 OAuth 授权状态", "en-US": "Query OAuth status"},
+					ExposeToAgent: false,
+				},
+				{
+					ID:            "im-bridge.sync",
+					Title:         manifest.LocaleText{"zh-CN": "同步消息并执行入站规则", "en-US": "Sync messages and evaluate inbound rules"},
+					Description:   manifest.LocaleText{"zh-CN": "按当前生效 rules.py 沙箱求值入站消息并推送至首页个人智能体", "en-US": "Evaluate inbound messages via rules.py sandbox and deliver to Personal Agent"},
+					ExposeToAgent: true,
+					Effect:        "write",
+					SearchTerms:   []string{"同步消息", "飞书同步", "钉钉同步", "触发规则"},
 				},
 				{
 					ID:            "im-bridge.rule-get",

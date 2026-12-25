@@ -71,9 +71,61 @@
       document.querySelectorAll('.im-panel').forEach((p) => p.classList.toggle('active', p.id === `panel-${tab}`))
       if (tab === 'rules') void loadRules()
       if (tab === 'accounts') void loadAccounts()
-      if (tab === 'messages') void loadChats()
+      if (tab === 'messages') { void loadChats(); void loadPending() }
     })
   })
+
+  async function loadPending() {
+    const banner = document.getElementById('pendingBanner')
+    try {
+      const res = await runCmd('im-bridge.pending-list', {})
+      const items = res?.items || []
+      if (!items.length) {
+        banner.hidden = true
+        banner.innerHTML = ''
+        return
+      }
+      banner.hidden = false
+      banner.innerHTML = ''
+      items.forEach((item) => {
+        const card = document.createElement('div')
+        card.style.cssText = 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;width:100%;font-size:12px;'
+        const info = document.createElement('span')
+        info.textContent = `待确认发信 [${platformName(item.platform)} · ${item.account_name} → ${item.chat_name || item.chat_id}]: ${item.text}`
+        const okBtn = document.createElement('button')
+        okBtn.type = 'button'
+        okBtn.className = 'im-btn primary'
+        okBtn.textContent = '确认发送'
+        okBtn.onclick = async () => {
+          try {
+            const rec = await runCmd('im-bridge.confirm-send', {
+              confirm_id: item.confirm_id,
+              confirm_token: item.confirm_token,
+            })
+            await toast('success', rec?.message_id ? `已发送 (${rec.message_id})` : '已发送')
+            await loadPending()
+            await loadChats()
+          } catch (err) {
+            await toast('error', String(err.message || err))
+          }
+        }
+        const cancelBtn = document.createElement('button')
+        cancelBtn.type = 'button'
+        cancelBtn.className = 'im-btn'
+        cancelBtn.textContent = '取消'
+        cancelBtn.onclick = async () => {
+          await runCmd('im-bridge.pending-cancel', { confirm_id: item.confirm_id })
+          await loadPending()
+        }
+        card.appendChild(info)
+        card.appendChild(okBtn)
+        card.appendChild(cancelBtn)
+        banner.appendChild(card)
+      })
+    } catch {
+      banner.hidden = true
+    }
+  }
 
   async function loadAccounts() {
     try {
@@ -134,9 +186,22 @@
           <div class="im-muted">ID: ${a.id}${a.whitelist?.length ? ' · 白名单: ' + a.whitelist.join(', ') : ''}</div>
         </div>
         <div class="im-btn-group">
+          ${(a.platform === 'feishu' || a.platform === 'dingtalk') ? `<button type="button" class="im-btn" data-oauth="${a.id}">验证授权</button>` : ''}
           <button type="button" class="im-btn danger" data-remove="${a.id}">移除</button>
         </div>
       `
+      const oauthBtn = row.querySelector('[data-oauth]')
+      if (oauthBtn) {
+        oauthBtn.addEventListener('click', async () => {
+          try {
+            const job = await runCmd('im-bridge.oauth-start', { account_id: a.id })
+            await toast(job?.state === 'completed' ? 'success' : 'info', job?.message || `授权状态：${job?.state}`)
+            await loadAccounts()
+          } catch (e) {
+            await toast('error', String(e.message || e))
+          }
+        })
+      }
       row.querySelector('[data-remove]').addEventListener('click', async () => {
         try {
           await runCmd('im-bridge.accounts-remove', { id: a.id })
@@ -346,5 +411,5 @@
   })
 
   window.parent.postMessage({ source: 'roami-plugin', type: 'plugin:ready' }, '*')
-  void loadAccounts().then(() => loadChats())
+  void loadAccounts().then(() => { void loadChats(); void loadPending() })
 })()

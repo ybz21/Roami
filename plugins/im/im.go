@@ -41,6 +41,11 @@ func Activate(ctx *sdk.Ctx) sdk.Plugin {
 			"send-as-user":    sendAsUser,
 			"ui-send":         uiSend,
 			"confirm-send":    confirmSend,
+			"pending-list":    pendingList,
+			"pending-cancel":  pendingCancel,
+			"oauth-start":     oauthStart,
+			"oauth-status":    oauthStatus,
+			"sync":            syncAccount,
 			// Dynamic rule script & personal agent inbound pipeline
 			"rule-get":       ruleGet,
 			"rule-draft":     ruleDraft,

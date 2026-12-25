@@ -12,8 +12,12 @@
 
 ## 当前实现状态
 
-- **已落地（Phase 1–3）**：Plugin→CLI/Agent 自动绑定底座（`manifest.CommandContrib` 扩展、`agent-capabilities.json` 快照、`ToolDirectory` 热加载）、`roam.im-bridge` 多账号连接器/搜人消歧/不可绕过的发信策略门禁、规则脚本版本管理与内嵌 Webview UI（`plugins/im/ui/`）。
-- **规划中（Phase 4）**：飞书/钉钉 OAuth 扫码授权向导与后台增量同步协程、`hook_runner.py` 真实 Python 沙箱求值、`POST /v1/main-conversation/inbound-events` 真实入站唤醒与静默/限流/合批消费者。
+- **已落地（Phase 1–4 核心闭环）**：
+  - Plugin→CLI/Agent 自动绑定底座（`manifest.CommandContrib` 扩展、`agent-capabilities.json` 快照、`ToolDirectory` 热加载）；
+  - `roam.im-bridge` 多账号连接器、跨租户搜人消歧、不可绕过的发信策略门禁 + 一次性 `confirm_token`（`pending-list` / `confirm-send` / `ui-send` 均 `ExposeToAgent=false`）；
+  - 飞书/钉钉 CLI OAuth 授权验证命令（`oauth-start` / `oauth-status`）与 `sync` 评估触发命令；
+  - 真实 Python 隔离沙箱（`rule_runner.py`：AST 检查 + CPU/内存/文件限制 + 受限内建白名单）驱动 `rule-draft`/`rule-preview` 与入站门禁（静默时段、每小时限流、`max_action` 天花板裁剪）；
+  - `agent-runtime` 入站路由 `POST /v1/main-conversation/inbound-events`（按 `eventUid` 幂等提交至首页主会话并唤醒个人智能体）与内嵌 Webview UI（含待确认发信卡片与 OAuth 授权入口）。
 
 ## 文档导航
 

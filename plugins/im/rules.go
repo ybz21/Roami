@@ -118,6 +118,10 @@ func validateRuleScript(code string) error {
 	if m := forbiddenScriptTokens.FindString(code); m != "" {
 		return fmt.Errorf("rule script contains forbidden operation %q (sandbox forbids I/O, network, and subprocess)", m)
 	}
+	// Run real AST + restricted-builtins check in the isolated Python sandbox.
+	if _, err := runRuleSandbox(code, nil); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -178,8 +182,9 @@ func ruleDraft(ctx *sdk.Ctx, args map[string]string) (any, error) {
 	return map[string]any{"draft": st.Draft, "validated": true}, nil
 }
 
-// rulePreview runs a deterministic dry-run check of the draft (or active) script
-// against recent local messages so the user can inspect matched hits before publishing.
+// rulePreview executes the draft (or active) script inside the isolated Python
+// rule_runner.py sandbox against recent local messages so the user can inspect
+// exact matched hits and emitted actions before publishing.
 func rulePreview(ctx *sdk.Ctx, args map[string]string) (any, error) {
 	st, err := loadRulesState(ctx)
 	if err != nil {
@@ -198,32 +203,43 @@ func rulePreview(ctx *sdk.Ctx, args map[string]string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	var windowMsgs []ConnectorMessage
+	msgByID := map[string]ConnectorMessage{}
+	for _, m := range msgs {
+		if m.Direction != "inbound" || m.CreatedAtMs < cutoff {
+			continue
+		}
+		windowMsgs = append(windowMsgs, m)
+		msgByID[m.ID] = m
+	}
+	results, err := runRuleSandbox(target.Code, windowMsgs)
+	if err != nil {
+		return nil, err
+	}
 	type previewHit struct {
 		MessageID string `json:"message_id"`
 		Platform  string `json:"platform"`
 		Sender    string `json:"sender"`
 		Text      string `json:"text"`
+		RuleID    string `json:"rule_id"`
 		Action    string `json:"action"`
+		Kind      string `json:"kind"`
 	}
 	var hits []previewHit
-	for _, m := range msgs {
-		if m.Direction != "inbound" || m.CreatedAtMs < cutoff {
+	for _, r := range results {
+		m, ok := msgByID[r.MessageID]
+		if !ok {
 			continue
 		}
-		if scriptMentionsContext(target.Code, m) {
-			action := "notify"
-			if strings.Contains(target.Code, `action="draft_reply"`) {
-				action = "draft_reply"
-			}
-			if strings.Contains(target.Code, `action="spawn_task"`) && strings.Contains(m.Text, "告警") {
-				action = "spawn_task"
-			}
+		for _, p := range r.Plans {
 			hits = append(hits, previewHit{
 				MessageID: m.ID,
 				Platform:  m.Platform,
 				Sender:    m.SenderName,
 				Text:      m.Text,
-				Action:    action,
+				RuleID:    p.RuleID,
+				Action:    p.Action,
+				Kind:      p.Kind,
 			})
 		}
 	}
@@ -233,23 +249,11 @@ func rulePreview(ctx *sdk.Ctx, args map[string]string) (any, error) {
 	return map[string]any{
 		"version":       target.Version,
 		"window_hours":  hours,
-		"scanned_count": len(msgs),
+		"scanned_count": len(windowMsgs),
 		"matched_count": len(hits),
 		"hits":          hits,
+		"sandbox":       "python-ast-rlimit",
 	}, nil
-}
-
-func scriptMentionsContext(code string, m ConnectorMessage) bool {
-	if m.SenderName != "" && strings.Contains(code, m.SenderName) {
-		return true
-	}
-	if m.ChatName != "" && strings.Contains(code, m.ChatName) {
-		return true
-	}
-	if strings.Contains(code, `event.chat_type == "p2p"`) && m.ChatType == "p2p" {
-		return true
-	}
-	return false
 }
 
 func rulePublish(ctx *sdk.Ctx, _ map[string]string) (any, error) {
