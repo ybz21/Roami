@@ -19,7 +19,7 @@ var helpGroups = map[string]string{
 	"agent execution": "查看与管理执行器任务", "agent gateway": "管理模型网关配置与用量",
 	"agent mcp": "管理独立 MCP 服务", "speech": "使用节点语音服务",
 	"chrome": "操作浏览器标签页与页面", "chrome record": "录制浏览器画面",
-	"plugin": "管理插件", "cron": "管理全局定时任务", "skill": "查看与安装内置 Skill 到各家 Agent",
+	"plugin": "管理插件", "connector": "跨源查询、同步与汇总连接器数据（飞书/钉钉/邮箱等）", "cron": "管理全局定时任务", "skill": "查看与安装内置 Skill 到各家 Agent",
 	"okr": "读写项目 OKR 目标与数据看板指标", "okr metric": "读取与记录 OKR 数据看板指标",
 }
 
