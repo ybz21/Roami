@@ -1,6 +1,8 @@
 package im
 
 import (
+	"database/sql"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -356,6 +358,64 @@ func TestDailyDigestAggregationAndConfig(t *testing.T) {
 	}
 	if unreadRes.(map[string]any)["total_messages"].(int) != 1 {
 		t.Fatalf("expected 1 unread message, got %+v", unreadRes)
+	}
+}
+
+func TestConnectorContractAndSuperWorkImport(t *testing.T) {
+	ctx := newTestCtx(t)
+
+	m := Manifest()
+	if m.Category != "connector" || len(m.Contributes.Connectors) < 5 {
+		t.Fatalf("expected category=connector with >=5 connectors, got %q (%d)", m.Category, len(m.Contributes.Connectors))
+	}
+
+	// Build a minimal SuperWork SQLite fixture and import it.
+	dbPath := filepath.Join(t.TempDir(), "im.sqlite3")
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("open fixture sqlite: %v", err)
+	}
+	defer db.Close()
+	_, err = db.Exec(`
+		CREATE TABLE accounts (id TEXT PRIMARY KEY, platform TEXT, profile TEXT, name TEXT, user_id TEXT);
+		CREATE TABLE conversations (account_id TEXT, chat_id TEXT, name TEXT);
+		CREATE TABLE messages (account_id TEXT, platform TEXT, chat_type TEXT, message_id TEXT, chat_id TEXT, sender_id TEXT, direction TEXT, content TEXT, created_at_ms INTEGER, raw_json TEXT);
+		INSERT INTO accounts VALUES ('acc_mail_1', 'email', 'work', '公司工作邮箱', 'dev@company.com');
+		INSERT INTO conversations VALUES ('acc_mail_1', 'thread_1', 'Q4 预算审批');
+		INSERT INTO messages VALUES ('acc_mail_1', 'email', 'p2p', 'em_1', 'thread_1', 'cfo@company.com', 'inbound', '请确认 Q4 预算表', 1766634000000, '{"sender":{"name":"财务部"},"subject":"Q4 预算审批"}');
+	`)
+	if err != nil {
+		t.Fatalf("seed fixture sqlite: %v", err)
+	}
+
+	impAny, err := importSuperWork(ctx, map[string]string{"db": dbPath})
+	if err != nil {
+		t.Fatalf("importSuperWork: %v", err)
+	}
+	imp := impAny.(map[string]any)
+	if imp["imported_accounts"].(int) != 1 || imp["imported_messages"].(int) != 1 {
+		t.Fatalf("unexpected import counts: %+v", imp)
+	}
+
+	// Query canonical ConnectorItems via standard `query` contract.
+	qAny, err := connectorQuery(ctx, map[string]string{"platform": "email", "q": "预算"})
+	if err != nil {
+		t.Fatalf("connectorQuery: %v", err)
+	}
+	qRes := qAny.(sdk.ConnectorQueryResponse)
+	if qRes.Count != 1 || qRes.Items[0].Kind != "email" || qRes.Items[0].Source.ConnectorKind != "email" || qRes.Items[0].Source.AccountName != "公司工作邮箱" {
+		t.Fatalf("unexpected ConnectorItem: %+v", qRes)
+	}
+
+	// Standard `act` must enforce policy gating (pending_confirmation).
+	actRes, err := connectorAct(ctx, map[string]string{
+		"account_id": "acc_mail_1", "thread_id": "thread_1", "text": "已确认",
+	})
+	if err != nil {
+		t.Fatalf("connectorAct: %v", err)
+	}
+	if actRes.(SendReceipt).Status != "pending_confirmation" {
+		t.Fatalf("expected act to enforce confirm policy, got %+v", actRes)
 	}
 }
 
