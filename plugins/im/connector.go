@@ -515,7 +515,7 @@ func executeSendAsUser(ctx *sdk.Ctx, acc ConnectorAccount, chatID, chatName, cha
 		return existing, nil
 	}
 
-	msgID, transport, err := deliverViaPlatformCLI(acc, chatID, chatType, text, idemKey)
+	msgID, transport, err := deliverViaPlatformCLI(ctx, acc, chatID, chatName, chatType, text, idemKey)
 	if err != nil {
 		return SendReceipt{}, err
 	}
@@ -673,8 +673,11 @@ func confirmSend(ctx *sdk.Ctx, args map[string]string) (any, error) {
 	return executeSendAsUser(ctx, acc, item.ChatID, item.ChatName, chatType, text, item.IdempotencyKey, strings.TrimSpace(args["via_agent"]))
 }
 
-// deliverViaPlatformCLI invokes official lark-cli / dws with isolated CLIHome.
-func deliverViaPlatformCLI(acc ConnectorAccount, chatID, chatType, text, idemKey string) (string, string, error) {
+// deliverViaPlatformCLI invokes official lark-cli / dws or native SMTP transport.
+func deliverViaPlatformCLI(ctx *sdk.Ctx, acc ConnectorAccount, chatID, chatName, chatType, text, idemKey string) (string, string, error) {
+	if acc.Platform == "email" {
+		return deliverEmailSMTP(ctx, acc, chatID, chatName, text, idemKey)
+	}
 	bin, cliArgs, err := resolvePlatformCLICommand(acc, chatID, chatType, text, idemKey)
 	if err != nil {
 		return "", "", err
