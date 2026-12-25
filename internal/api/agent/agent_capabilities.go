@@ -72,7 +72,8 @@ func isShippedAgentCapabilities(data []byte) bool {
 		"d72215d48670c826d6581b8ef7319804f6f4982125ccf0896a10cf080e42eb85", // Pre-native-only terminal wording
 		"e2a568a10484a0496c57740cc45da266857bc045c02cd24683d5f42986f8588a", // roami-session skill guide (native-only)
 		"6e8a251ba545f79c07ef018b3828a94bc35f1c3968c7b2b2f33bc516abf20f93", // roami skill guide (pre-orchestration keystone)
-		"9fdb21172747691b9095c16f1c171920b6e8f057db6b78959bbbab8757ec35da": // orchestration keystone (pre-connector)
+		"9fdb21172747691b9095c16f1c171920b6e8f057db6b78959bbbab8757ec35da", // orchestration keystone (pre-connector)
+		"89e46e5c3c16168757d568d3a666b3a17524a579f40ff73c3fbb96a2c6834754": // connector CLI (pre-doctor)
 		return true
 	}
 	return false

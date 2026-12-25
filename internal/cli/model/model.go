@@ -230,11 +230,14 @@ func runSources(req Requester, args []string, out, errOut io.Writer) int {
 		Data struct {
 			Revision string `json:"revision"`
 			Sources  []struct {
-				ID       string `json:"id"`
-				Name     string `json:"name"`
-				Protocol string `json:"protocol"`
-				BaseURL  string `json:"baseUrl"`
-				Enabled  bool   `json:"enabled"`
+				ID             string `json:"id"`
+				Name           string `json:"name"`
+				Protocol       string `json:"protocol"`
+				AuthMode       string `json:"authMode,omitempty"`
+				BaseURL        string `json:"baseUrl"`
+				HasKey         bool   `json:"hasKey,omitempty"`
+				Connector      string `json:"connector,omitempty"`
+				PluginSourceID string `json:"pluginSourceId,omitempty"`
 			} `json:"sources"`
 		} `json:"data"`
 	}
@@ -257,13 +260,18 @@ func runSources(req Requester, args []string, out, errOut io.Writer) int {
 		return 0
 	}
 	tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tNAME\tPROTOCOL\tSTATE\tBASE URL")
+	fmt.Fprintln(tw, "ID\tNAME\tPROTOCOL\tAUTH\tBASE URL")
 	for _, s := range reply.Data.Sources {
-		state := "disabled"
-		if s.Enabled {
-			state = "enabled"
+		auth := "no-key"
+		switch {
+		case s.Connector != "" || s.PluginSourceID != "":
+			auth = "plugin"
+		case s.HasKey:
+			auth = "key"
+		case s.AuthMode != "":
+			auth = s.AuthMode
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", s.ID, s.Name, s.Protocol, state, s.BaseURL)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", s.ID, s.Name, s.Protocol, auth, s.BaseURL)
 	}
 	_ = tw.Flush()
 	return 0
