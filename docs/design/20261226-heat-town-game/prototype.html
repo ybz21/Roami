@@ -1701,10 +1701,9 @@
       requestAnimationFrame(renderTownLoop);
     }
 
-    // Initial render
+    // Initial render: standalone Town prototype opens directly in Town mode
     renderRail();
-    const initParams = new URLSearchParams(window.location.search);
-    if (initParams.get('mode') === 'town') setMode('town');
+    setMode('town');
     requestAnimationFrame(renderTownLoop);
   </script>
 </body>
