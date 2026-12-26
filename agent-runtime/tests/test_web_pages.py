@@ -371,3 +371,43 @@ async def test_scoped_notifications_and_read_cursor_never_cross_conversations(st
                 ).status_code == 404
     finally:
         await runtime.close()
+
+
+async def test_paged_history_includes_turn_failure_activities(store):
+    c = await Conversations(store).create("alice", "Failed turn page")
+
+    def seed_failed_turn(db):
+        tid = "turn-failed-1"
+        db.execute(
+            "INSERT INTO turns(id,conversation_id,branch_id,trigger_kind,state,created_ms,finished_ms) "
+            "VALUES(?,?,?,'user','failed',1000,1005)",
+            (tid, c["id"], c["active_branch_id"]),
+        )
+        user_mid = message(
+            db, c["id"], c["active_branch_id"], "user", {"text": "check status"}, turn_id=tid
+        )
+        asst_mid = message(
+            db,
+            c["id"],
+            c["active_branch_id"],
+            "assistant",
+            {"text": ""},
+            turn_id=tid,
+            status="failed",
+        )
+        event(
+            db,
+            c["id"],
+            "turn.failed",
+            {"turnId": tid, "error": "MODEL_STREAM_INVALID"},
+            turn_id=tid,
+        )
+        return user_mid, asst_mid
+
+    _, asst_mid = await store.call(seed_failed_turn, write=True)
+    page = await store.call(lambda db: conversation_page(db, "alice", c["id"], limit=20))
+    failure = next(a for a in page["activities"] if a["id"] == "turn:turn-failed-1")
+    assert failure["kind"] == "turn"
+    assert failure["state"] == "failed"
+    assert failure["errorCode"] == "MODEL_STREAM_INVALID"
+    assert failure["anchorMessageId"] == asst_mid

@@ -2,6 +2,7 @@
 
 import json
 
+from roami_agent.conversation.activity import turn_failure_activities
 from roami_agent.conversation.message_content import message_content
 from roami_agent.protocol.errors import DomainError
 from roami_agent.storage.database import row, rows
@@ -119,6 +120,9 @@ def activity_summaries(db, cid, transcript):
         item = json.loads(fact["activity_json"])
         if item["id"] not in hidden:
             latest.setdefault(item["id"], item)
+    turn_ids = sorted({m["turn_id"] for m in transcript if m.get("turn_id")})
+    for item in turn_failure_activities(db, cid, transcript, turn_ids=turn_ids):
+        latest.setdefault(item["id"], item)
     return sorted(latest.values(), key=lambda item: (item["startedMs"], item["id"]))
 
 

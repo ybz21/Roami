@@ -277,6 +277,12 @@ async def test_explicit_cache_marks_only_the_system_prefix_without_mutating_cont
         {"choices": 1},
         {"choices": [False]},
         {"choices": [{"delta": {"tool_calls": [{"index": -1}]}}]},
+        {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": 123}]}}]},
+        {
+            "choices": [
+                {"delta": {"tool_calls": [{"index": 0, "function": {"arguments": ["bad"]}}]}}
+            ]
+        },
         {"choices": [{"delta": {"content": ["unsupported"]}}]},
     ],
 )
@@ -296,6 +302,73 @@ async def test_malformed_provider_events_fail_as_domain_errors_without_retry(pay
         with pytest.raises(DomainError, match="MODEL_STREAM_INVALID"):
             _ = [part async for part in model.stream([], [])]
         assert len(calls) == 1
+    finally:
+        await model.close()
+
+
+async def test_streaming_tool_call_deltas_accept_explicit_null_optional_fields():
+    chunks = [
+        {
+            "choices": [
+                {
+                    "index": 0,
+                    "delta": {
+                        "content": None,
+                        "tool_calls": [
+                            {
+                                "index": 0,
+                                "id": "call_01",
+                                "type": "function",
+                                "function": {"name": "get_weather", "arguments": None},
+                            }
+                        ],
+                    },
+                    "finish_reason": None,
+                }
+            ]
+        },
+        {
+            "choices": [
+                {
+                    "index": 0,
+                    "delta": {
+                        "content": None,
+                        "tool_calls": [
+                            {
+                                "index": 0,
+                                "id": None,
+                                "type": None,
+                                "function": {"name": None, "arguments": '{"city":"Beijing"}'},
+                            }
+                        ],
+                    },
+                    "finish_reason": None,
+                }
+            ]
+        },
+        {"choices": [{"index": 0, "delta": {"content": None}, "finish_reason": "tool_calls"}]},
+        {"choices": None, "usage": {"prompt_tokens": 10, "completion_tokens": 5}},
+    ]
+    body = "".join(f"data: {json.dumps(chunk)}\n\n" for chunk in chunks) + "data: [DONE]\n\n"
+
+    async def handle(request):
+        return httpx.Response(200, text=body)
+
+    model = ChatCompletions(
+        "https://provider.invalid/v1",
+        "fixture",
+        client=httpx.AsyncClient(transport=httpx.MockTransport(handle)),
+    )
+    try:
+        events = [part async for part in model.stream([], [])]
+        tools = [e.value for e in events if e.kind == "tool"]
+        assert tools == [
+            {
+                "id": "call_01",
+                "type": "function",
+                "function": {"name": "get_weather", "arguments": '{"city":"Beijing"}'},
+            }
+        ]
     finally:
         await model.close()
 

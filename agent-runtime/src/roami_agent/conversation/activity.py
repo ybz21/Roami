@@ -26,6 +26,52 @@ def task_activity_title(spec):
     return " ".join(re.split(r"[\n。；：]|\.\s", goal)[0].split())[:80] or None
 
 
+def turn_failure_activities(db, cid, transcript, *, turn_ids=None):
+    if turn_ids is not None:
+        if not turn_ids:
+            return []
+        placeholders = ",".join("?" for _ in turn_ids)
+        failures = rows(
+            db,
+            "SELECT e.*,t.created_ms AS started_ms FROM events e JOIN turns t ON t.id=e.turn_id "
+            "WHERE e.conversation_id=? AND e.turn_id IN ("
+            + placeholders
+            + ") AND e.kind IN ('turn.failed','turn.interrupted') "
+            "ORDER BY e.created_ms DESC, e.id DESC",
+            (cid, *turn_ids),
+        )
+    else:
+        failures = rows(
+            db,
+            "SELECT e.*,t.created_ms AS started_ms FROM events e JOIN turns t ON t.id=e.turn_id "
+            "WHERE e.conversation_id=? AND e.kind IN ('turn.failed','turn.interrupted') "
+            "ORDER BY e.created_ms DESC, e.id DESC LIMIT 100",
+            (cid,),
+        )
+    items = []
+    seen = set()
+    for failure in failures:
+        if failure["turn_id"] in seen:
+            continue
+        seen.add(failure["turn_id"])
+        messages = [m for m in transcript if m["turn_id"] == failure["turn_id"]]
+        if not messages or any(json.loads(m["content_json"]).get("taskStatus") for m in messages):
+            continue
+        items.append(
+            {
+                "id": "turn:" + failure["turn_id"],
+                "kind": "turn",
+                "name": "reply",
+                "anchorMessageId": messages[-1]["id"],
+                "state": failure["kind"].split(".")[1],
+                "startedMs": failure["started_ms"],
+                "updatedMs": failure["created_ms"],
+                "errorCode": public_error_code(json.loads(failure["payload_json"]).get("error")),
+            }
+        )
+    return items
+
+
 def conversation_activity(db, cid, transcript, *, task_id=None, main_only=False):
     visible = {m["id"] for m in transcript}
     tasks = rows(
@@ -223,37 +269,8 @@ def conversation_activity(db, cid, transcript, *, task_id=None, main_only=False)
             }
         )
     activities.extend(professional_activity(db, scope, anchor, include_private=task_id is not None))
-    failures = (
-        []
-        if task_id
-        else rows(
-            db,
-            "SELECT e.*,t.created_ms AS started_ms FROM events e JOIN turns t ON t.id=e.turn_id "
-            "WHERE e.conversation_id=? AND e.kind IN ('turn.failed','turn.interrupted') "
-            "ORDER BY e.created_ms DESC LIMIT 100",
-            (cid,),
-        )
-    )
-    seen_failures = set()
-    for failure in failures:
-        if failure["turn_id"] in seen_failures:
-            continue
-        seen_failures.add(failure["turn_id"])
-        messages = [m for m in transcript if m["turn_id"] == failure["turn_id"]]
-        if not messages or any(json.loads(m["content_json"]).get("taskStatus") for m in messages):
-            continue
-        activities.append(
-            {
-                "id": "turn:" + failure["turn_id"],
-                "kind": "turn",
-                "name": "reply",
-                "anchorMessageId": messages[-1]["id"],
-                "state": failure["kind"].split(".")[1],
-                "startedMs": failure["started_ms"],
-                "updatedMs": failure["created_ms"],
-                "errorCode": public_error_code(json.loads(failure["payload_json"]).get("error")),
-            }
-        )
+    if not task_id:
+        activities.extend(turn_failure_activities(db, cid, transcript))
     ordered = sorted(activities, key=lambda a: (a["startedMs"], a["id"]))
     if main_only:
         # Tool bursts must not evict the task that owns their progress.
