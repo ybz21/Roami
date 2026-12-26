@@ -8,7 +8,7 @@ var frontWatchInterval = 1 * time.Second
 // watchFrontTabsLoop 将当前活跃标签同步给前端：经后端激活的标签通过 frontNotify 即时唤醒，
 // 同时保留定时 /json 顺序检查兜底绕过后端直连 CDP（如 chrome-cli）的切页行为。
 func (s *screencastSession) watchFrontTabsLoop() {
-	lastGen := uint64(0)
+	lastGen := s.initialFrontGen
 	lastOrderFirst := ""
 	needsWakeID := ""
 	synced := false
@@ -16,7 +16,7 @@ func (s *screencastSession) watchFrontTabsLoop() {
 	defer tick.Stop()
 	for {
 		_, gen, frontChanged := frontSnapshot()
-		if !synced || gen == lastGen {
+		if gen == lastGen {
 			select {
 			case <-s.done:
 				return

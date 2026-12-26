@@ -113,12 +113,13 @@ type screencastSession struct {
 	cur     lvl
 	closed  bool
 
-	frameW       int
-	frameH       int
-	expW, expH   int    // 期望视口 CSS 宽高（0 表示无覆盖，不触发视口自愈）
-	reassert     func() // 重发当前会话的 device metrics 覆盖
-	lastReassert int64
-	lastStreamMs int64
+	frameW          int
+	frameH          int
+	expW, expH      int    // 期望视口 CSS 宽高（0 表示无覆盖，不触发视口自愈）
+	reassert        func() // 重发当前会话的 device metrics 覆盖
+	lastReassert    int64
+	lastStreamMs    int64
+	initialFrontGen uint64
 
 	copyReqID          int
 	probeID            int
@@ -142,21 +143,25 @@ type screencastSession struct {
 
 func newScreencastSession(sink frameSink, conn *cdp, mainFrameID, defaultUA string, opts scOptions) *screencastSession {
 	ctx, cancel := context.WithCancel(context.Background())
+	// Snapshot front generation before Page.startScreencast so markFront calls that land
+	// before watchFrontTabsLoop enters its select loop are never missed.
+	_, initialFrontGen, _ := frontSnapshot()
 	s := &screencastSession{
-		sink:        sink,
-		conn:        conn,
-		mainFrameID: mainFrameID,
-		defaultUA:   defaultUA,
-		control:     opts.control,
-		opts:        opts,
-		ctx:         ctx,
-		cancel:      cancel,
-		done:        make(chan struct{}),
-		refreshReq:  make(chan struct{}, 1),
-		auto:        opts.auto,
-		level:       autoStart,
-		frameW:      1280,
-		frameH:      800,
+		sink:            sink,
+		conn:            conn,
+		mainFrameID:     mainFrameID,
+		defaultUA:       defaultUA,
+		control:         opts.control,
+		opts:            opts,
+		ctx:             ctx,
+		cancel:          cancel,
+		done:            make(chan struct{}),
+		refreshReq:      make(chan struct{}, 1),
+		auto:            opts.auto,
+		level:           autoStart,
+		frameW:          1280,
+		frameH:          800,
+		initialFrontGen: initialFrontGen,
 	}
 	s.cond = sync.NewCond(&s.mu)
 	s.cur = s.initialLevel()
