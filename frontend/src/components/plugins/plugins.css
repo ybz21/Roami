@@ -43,10 +43,14 @@ html[data-pointer="coarse"] .tt-plugin-detail .ant-tabs-tab { min-height:var(--t
 
 .tt-plugin-sections { display:flex; flex-direction:column; gap:var(--sp-5); }
 .tt-plugin-section { display:flex; flex-direction:column; gap:var(--sp-3); }
-.tt-plugin-section-head-row { display:flex; align-items:flex-end; justify-content:space-between; gap:var(--sp-3); flex-wrap:wrap; }
 .tt-plugin-section-head { display:flex; flex-direction:column; gap:var(--sp-1); }
+.tt-plugin-section-title-row { display:flex; align-items:center; gap:var(--sp-3); flex-wrap:wrap; }
 .tt-plugin-section-title { margin:0; font-size:var(--fs-lg); font-weight:600; color:var(--text-bright); }
 .tt-plugin-section-desc { margin:0; font-size:var(--fs-sm); color:var(--text-dim); }
+.tt-plugin-workspace-pill { display:inline-flex; align-items:center; gap:6px; height:26px; padding:0 var(--sp-2); border-radius:var(--r-pill); border:1px solid var(--accent-border); background:var(--accent-soft); color:var(--accent); font-size:var(--fs-meta); font-weight:500; cursor:pointer; }
+:where(html[data-pointer="fine"]) .tt-plugin-workspace-pill:hover { background:var(--accent-solid); border-color:var(--accent-solid); color:var(--on-accent); }
+.tt-plugin-workspace-count { display:inline-flex; align-items:center; justify-content:center; min-width:16px; height:16px; padding:0 4px; border-radius:var(--r-pill); background:var(--accent-border); color:var(--text-bright); font-size:var(--fs-micro); font-weight:600; }
+:where(html[data-pointer="fine"]) .tt-plugin-workspace-pill:hover .tt-plugin-workspace-count { background:rgba(255, 255, 255, 0.22); color:var(--on-accent); }
 
 .tt-plugin-flat-grid { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:var(--sp-1) var(--sp-5); }
 .tt-plugin-flat-row { display:flex; align-items:center; gap:var(--sp-3); padding:var(--sp-3) var(--sp-2); border-radius:var(--r-sm); border-bottom:1px solid var(--border-subtle); min-width:0; }
@@ -92,4 +96,5 @@ html[data-pointer="coarse"] .tt-plugin-detail .ant-tabs-tab { min-height:var(--t
 
 html[data-size="compact"] .tt-plugin-flat-grid { grid-template-columns:1fr; }
 html[data-pointer="coarse"] .tt-plugin-cat-tab,
+html[data-pointer="coarse"] .tt-plugin-workspace-pill,
 html[data-pointer="coarse"] .tt-connector-preset { min-height:var(--tap); }

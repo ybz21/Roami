@@ -11,7 +11,7 @@ export default {
   'plugins.connector.open': '配置',
   'plugins.connector.connect': '连接',
   'plugins.connector.viewMessages': '查看消息',
-  'plugins.connector.openWorkspace': '打开消息工作区',
+  'plugins.connector.openWorkspace': '消息工作台',
   'plugins.connector.connectedCount': '{n} 个账号',
   'plugins.connector.notConnected': '未连接',
   'plugins.connector.boundAccounts': '已连接账号',

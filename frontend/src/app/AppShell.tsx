@@ -1,4 +1,4 @@
-import { ClockIcon } from '../icons'
+import { ChatIcon, ClockIcon } from '../icons'
 import { Layout } from 'antd'
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { useAgentKindInventory } from '../agent-kind'
@@ -140,6 +140,8 @@ function AppShellContent({ routing, logout }: AppShellProps) {
     })),
     { key: 'page:cron', group: t('workspace.groupPages'), title: t('capabilities.tab.cron'), keywords: 'cron roam.cron',
       icon: <ClockIcon size={18} />, run: () => go(cronRoute) },
+    { key: 'page:im', group: t('workspace.groupPages'), title: t('plugins.connector.openWorkspace'), keywords: 'im feishu dingtalk email slack roam.im-bridge',
+      icon: <ChatIcon size={18} />, run: () => go('capabilities/plugins/roam.im-bridge') },
     ...terms.map((name) => ({
       key: `term:${name}`, group: t('workspace.groupSessions'),
       title: sessionDisplay(name), desc: name === active ? t('workspace.current') : undefined,
