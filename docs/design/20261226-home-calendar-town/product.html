@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>产品设计方案 — 首页日历、待办与热力小镇</title>
+  <style>
+    :root {
+      --bg-base: #0d1117;
+      --bg-container: #161b22;
+      --border: #30363d;
+      --border-subtle: #21262d;
+      --text-bright: #e6edf3;
+      --text-dim: #8b949e;
+      --accent: #58a6ff;
+      --ok: #3fb950;
+      --warn: #d29922;
+      --r-sm: 10px;
+      --r-card: 14px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; background: var(--bg-base); color: var(--text-bright);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      line-height: 1.65;
+    }
+    .wrap { max-width: 1040px; margin: 0 auto; padding: 28px 24px 64px; }
+    .topbar { display: flex; gap: 16px; align-items: center; margin-bottom: 24px; font-size: 13px; }
+    .topbar a { color: var(--accent); text-decoration: none; }
+    .topbar a:hover { text-decoration: underline; }
+    h1 { font-size: 24px; margin: 0 0 8px; }
+    h2 { font-size: 18px; margin: 32px 0 12px; padding-top: 20px; border-top: 1px solid var(--border-subtle); }
+    h3 { font-size: 15px; margin: 18px 0 8px; }
+    p, li { font-size: 14px; color: var(--text-dim); }
+    strong { color: var(--text-bright); }
+    table { width: 100%; border-collapse: collapse; margin: 14px 0; font-size: 13px; }
+    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border-subtle); vertical-align: top; }
+    th { color: var(--text-bright); background: var(--bg-container); font-weight: 600; }
+    td { color: var(--text-dim); }
+    .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin: 16px 0; }
+    @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--bg-container); border: 1px solid var(--border-subtle);
+      border-radius: var(--r-card); padding: 16px;
+    }
+    .tag {
+      display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 999px;
+      margin-bottom: 8px; font-weight: 600;
+    }
+    .tag-pr { background: rgba(210, 153, 34, 0.16); color: var(--warn); }
+    .tag-commit { background: rgba(63, 185, 80, 0.16); color: var(--ok); }
+    .tag-session { background: rgba(88, 166, 255, 0.16); color: var(--accent); }
+    .callout {
+      background: var(--bg-container); border-left: 3px solid var(--accent);
+      padding: 12px 16px; border-radius: 0 var(--r-sm) var(--r-sm) 0; margin: 16px 0;
+      font-size: 13px; color: var(--text-dim);
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <nav class="topbar">
+      <a href="./index.html">← 返回总览</a>
+      <a href="./tech.html">技术架构</a>
+      <a href="./prototype.html">打开交互原型 →</a>
+    </nav>
+
+    <h1>产品设计方案</h1>
+    <p>本方案分为两部分：<strong>Part 1 首页热力日历与每日待办</strong>（解决“每天干了啥、今天还要干啥”的日常效率问题）与<strong>Part 2 热力小镇游戏模式</strong>（解决“长期干活的可视化反馈与正向养成乐趣”）。</p>
+
+    <h2>Part 1：首页热力日历 + 每日工作记录 + 每日待办（To Do）</h2>
+
+    <h3>1.1 入口与信息层级（遵循 Roami 极简设计规范）</h3>
+    <ul>
+      <li><strong>桌面端</strong>：保持首页「左对话、右工作台」结构不变，右侧工作台顶栏由 3 个标签扩展为 4 个：<code>任务</code> · <code>日历</code> · <code>消息</code> · <code>记忆</code>。右侧栏保持平面 `--bg-base`，仅靠 1px 细线分隔，不套多余外框。</li>
+      <li><strong>手机端</strong>：不塞进拥挤的底部主导航，通过首页顶栏图标入口打开全屏二级页（<code>MobileSubPage</code>），保留单一返回栏与单一滚动容器。</li>
+      <li><strong>视图切换</strong>：「日历」页内提供<strong>月历视图（默认）</strong>与<strong>年度热力图</strong>（复用现有 52 周热力矩阵）一键切换。</li>
+    </ul>
+
+    <h3>1.2 月历格子的信息设计</h3>
+    <p>每个日期格仅保留 3 个克制的视觉信号，避免密集杂乱：</p>
+    <ul>
+      <li><strong>底色热力（0–4 档）</strong>：沿用 GitHub 风格的 5 档绿色透明度，代表当天综合热力值。</li>
+      <li><strong>待办进度点</strong>：当日有未完成 To Do 时，右上角显示 1 枚琥珀色圆点；全部勾完时变为绿色圆点。</li>
+      <li><strong>选中态</strong>：用中性高亮框 + 1px `--accent` 描边标出当前查看日期，下方立刻刷新当天的详情流。</li>
+    </ul>
+
+    <h3>1.3 每日详情区（先待办，后足迹）</h3>
+    <table>
+      <thead>
+        <tr><th>区块</th><th>内容来源</th><th>核心交互</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>1. 当日热力摘要条</strong></td>
+          <td>自动统计当日 PR / Commit / 会话数 + 今日热力值</td>
+          <td>右侧带「进入热力小镇」轻量入口，显示当前可建造/可升级提示点。</td>
+        </tr>
+        <tr>
+          <td><strong>2. 每日待办（To Do）</strong></td>
+          <td>用户按天创建的轻量清单，支持标签与项目关联</td>
+          <td>行内输入框回车即建；勾选即时给小镇加少量热力；提供<strong>「派给智能体」</strong>按钮，一键把待办发给左侧 Main Agent；过期未完成支持「顺延到今天」。</td>
+        </tr>
+        <tr>
+          <td><strong>3. 今日干了啥（工作时间线）</strong></td>
+          <td>自动聚合：GitHub PR + Git Commits + Agent 会话 + 已完成任务</td>
+          <td>按时间倒序展示，可按类型筛选；点击会话/任务可直接跳回原上下文，无需人工补写日报。</td>
+        </tr>
+        <tr>
+          <td><strong>4. 每日手记（可选）</strong></td>
+          <td>用户手写的一两句复盘或想法</td>
+          <td>默认收起为单行输入提示，有内容时直接展示，自动保存。</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2>Part 2：「热力小镇（Roami Town）」游戏模式规划</h2>
+
+    <h3>2.1 核心定位：轻经营、强可视化、零焦虑</h3>
+    <p>借鉴《帝国时代》的<strong>时代演进感</strong>与《部落冲突》的<strong>基地自由布局升级感</strong>，但严格裁剪掉会打断开发专注力的“定时收菜、被掠夺、强肝任务”。你的真实开发行为就是全部生产引擎，小镇是你工作热力的活体沙盘。</p>
+
+    <h3>2.2 三大核心资源体系</h3>
+    <div class="grid">
+      <div class="card">
+        <span class="tag tag-pr">资源 1 · GitHub PR</span>
+        <h3>精炼钢锭（Ingots）</h3>
+        <p><strong>产出规则</strong>：发起 PR +4、完成 Review +3、合并 PR +10（按仓库去重）。</p>
+        <p><strong>核心用途</strong>：高价值稀缺资源，用于升级<strong>主城时代</strong>、建造<strong>奇观/地标建筑</strong>（凯旋港、跨海大桥）。</p>
+      </div>
+      <div class="card">
+        <span class="tag tag-commit">资源 2 · Git Commit</span>
+        <h3>工程石材（Stone）</h3>
+        <p><strong>产出规则</strong>：每笔有效 Commit +2（单日软上限 60，避免无意义拆提交刷分）。</p>
+        <p><strong>核心用途</strong>：高频基础建材，用于铺设道路、建造与升级<strong>代码铁匠铺、民居、城墙、仓库</strong>。</p>
+      </div>
+      <div class="card">
+        <span class="tag tag-session">资源 3 · 智能体会话</span>
+        <h3>灵感水晶（Crystals）</h3>
+        <p><strong>产出规则</strong>：每次有效智能体对话轮次/完成任务 +3（单日软上限 50）。</p>
+        <p><strong>核心用途</strong>：能量与科技资源，用于点亮<strong>算力灯塔、招募智能体居民（Claude/Codex/内置）</strong>、加速科研。</p>
+      </div>
+    </div>
+
+    <div class="callout">
+      <strong>综合热力值（Heat）公式：</strong>
+      <code>今日热力 = PR × 15 + Commit × 3 + 会话 × 2 + 待办全清奖励 10</code>。
+      连续活跃（Streak）3/7/14/30 天时，小镇进入「繁盛加成」状态（热力可视化亮度提升，触发节庆灯笼/烟花特效）。
+    </div>
+
+    <h3>2.3 五大时代演进（帝国时代式成长线）</h3>
+    <table>
+      <thead>
+        <tr><th>时代</th><th>解锁条件</th><th>小镇风貌变化</th><th>新增核心能力</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>Era 1 · 荒野营地</strong></td><td>初始默认</td><td>篝火、木屋、泥土小径</td><td>开放基础 5×5 地块，可建木屋与篝火台</td></tr>
+        <tr><td><strong>Era 2 · 拓荒村落</strong></td><td>累计热力 ≥ 150 且合并 ≥ 2 PR</td><td>石板路、风车、铁匠铺</td><td>解锁「代码铁匠铺」「待办驿站」</td></tr>
+        <tr><td><strong>Era 3 · 蒸汽工坊</strong></td><td>累计热力 ≥ 600 且合并 ≥ 8 PR</td><td>齿轮钟楼、港口货船、路灯</td><td>解锁「PR 港口」「智能体学院」，居民开始巡逻</td></tr>
+        <tr><td><strong>Era 4 · 赛博城邦</strong></td><td>累计热力 ≥ 1800 且合并 ≥ 25 PR</td><td>霓虹能量塔、全息广场、高架轨道</td><td>解锁「算力灯塔」「多智能体蜂群中心」</td></tr>
+        <tr><td><strong>Era 5 · 星际枢纽</strong></td><td>累计热力 ≥ 5000 且合并 ≥ 60 PR</td><td>轨道电梯、浮空船坞、星港</td><td>解锁自定义主题天气与年度回顾纪念碑</td></tr>
+      </tbody>
+    </table>
+
+    <h3>2.4 核心建筑清单（MVP 首批 6 类）</h3>
+    <table>
+      <thead>
+        <tr><th>建筑</th><th>建造消耗</th><th>功能与可视化映射</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>市政厅（Town Hall）</strong></td><td>初始自带，升级耗 PR + Commit + 会话</td><td>小镇核心地标，随时代换装；点击查看全镇总览与时代进度。</td></tr>
+        <tr><td><strong>代码铁匠铺</strong></td><td>Commit 石材 12</td><td>Commit 活跃时烟囱冒火星与白烟；可升至 Lv.5，视觉从茅草棚变钢构工坊。</td></tr>
+        <tr><td><strong>PR 凯旋港</strong></td><td>PR 钢锭 8 + 石材 10</td><td>每合并一个 PR，港口停靠一艘载货飞艇/轮船，展示最近合并的 PR 标题。</td></tr>
+        <tr><td><strong>算力灯塔</strong></td><td>会话水晶 15 + 石材 8</td><td>根据今日与智能体交互频次发光旋转，同时在镇上生成对应品牌的智能体小人。</td></tr>
+        <tr><td><strong>待办驿站</strong></td><td>石材 6 + 水晶 6</td><td>同步当日 To Do 完成率；当日待办全部勾完时升旗放烟花并掉热力宝箱。</td></tr>
+        <tr><td><strong>绿地公园 / 纪念碑</strong></td><td>石材 4 + 水晶 4</td><td>装饰与美化，记录你的最长连击天数（Longest Streak）里程碑。</td></tr>
+      </tbody>
+    </table>
+
+    <h3>2.5 热力程度如何可视化呈现</h3>
+    <ul>
+      <li><strong>高热力（近 3 天日均热力 ≥ 40）</strong>：晴朗璀璨态 — 建筑全亮、灯塔扫光、居民活跃走动、粒子飘浮、港口船只穿梭。</li>
+      <li><strong>中热力（近 3 天日均热力 10–39）</strong>：柔和日常态 — 暖色夕阳/暮光氛围，核心建筑亮灯，节奏平稳。</li>
+      <li><strong>低热力（连续 ≥ 3 天无产出）</strong>：静谧薄雾态 — 画面覆盖一层轻微薄雾，工坊停烟休眠，提示“提交一次代码或完成一次对话即可重新唤醒小镇”。<strong>不破坏建筑，不清空仓库</strong>。</li>
+    </ul>
+  </div>
+</body>
+</html>
