@@ -19,10 +19,6 @@ export type ConnectorAccountSummary = {
 type LocalDetectInfo = {
   feishu_cli_ready?: boolean
   dingtalk_cli_ready?: boolean
-  superwork_found?: boolean
-  superwork_db_path?: string
-  superwork_accounts?: number
-  superwork_messages?: number
 }
 
 type OAuthJobState = {
@@ -276,27 +272,6 @@ export default function ConnectorConfigDrawer({
     }
   }
 
-  const handleImportSuperWork = async () => {
-    if (!localInfo?.superwork_db_path) return
-    setBusy(true)
-    try {
-      const res: { imported_accounts?: number; imported_messages?: number } = await runPluginCmd('im-bridge.import-superwork', {
-        db: localInfo.superwork_db_path,
-        limit: '500',
-      })
-      message.success(t('plugins.connector.imported', {
-        accounts: res?.imported_accounts ?? 0,
-        messages: res?.imported_messages ?? 0,
-      }))
-      onChanged()
-      setMode('list')
-    } catch (e: any) {
-      message.error(e?.message || String(e))
-    } finally {
-      setBusy(false)
-    }
-  }
-
   const handleSync = async (accountId: string) => {
     setBusy(true)
     try {
@@ -409,19 +384,7 @@ export default function ConnectorConfigDrawer({
       <div className="tt-connector-drawer-body">
         {/* VIEW 1: Bound Accounts List (Clean, zero wizard clutter) */}
         {mode === 'list' && (
-          <>
-            {localInfo?.superwork_found && (localInfo.superwork_accounts || 0) > 0 && (
-              <div className="tt-connector-detect-bar">
-                <span>{t('plugins.connector.detectSuperWork', {
-                  accounts: localInfo.superwork_accounts || 0,
-                  messages: localInfo.superwork_messages || 0,
-                })}</span>
-                <Button size="small" type="primary" loading={busy} onClick={() => { void handleImportSuperWork() }}>
-                  {t('plugins.connector.importNow')}
-                </Button>
-              </div>
-            )}
-            <section className="tt-connector-drawer-section">
+          <section className="tt-connector-drawer-section">
               <div className="tt-connector-section-bar">
                 <h4>{t('plugins.connector.boundAccounts')}</h4>
                 <button
@@ -477,23 +440,11 @@ export default function ConnectorConfigDrawer({
                 ))}
               </div>
             </section>
-          </>
         )}
 
         {/* VIEW 2: Focused Setup Wizard (2-QR for Feishu, 1-QR for DingTalk, IMAP/SMTP for Email) */}
         {mode === 'wizard' && (
           <section className="tt-connector-drawer-section">
-            {localInfo?.superwork_found && (localInfo.superwork_accounts || 0) > 0 && step === 0 && (
-              <div className="tt-connector-detect-bar">
-                <span>{t('plugins.connector.detectSuperWork', {
-                  accounts: localInfo.superwork_accounts || 0,
-                  messages: localInfo.superwork_messages || 0,
-                })}</span>
-                <Button size="small" type="primary" loading={busy} onClick={() => { void handleImportSuperWork() }}>
-                  {t('plugins.connector.importNow')}
-                </Button>
-              </div>
-            )}
 
             {isOauth && localInfo && !cliReady && (
               <Alert

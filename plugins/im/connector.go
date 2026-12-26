@@ -23,7 +23,7 @@ const (
 	storagePendingKey  = "connector_pending_sends_v1"
 )
 
-// ConnectorMessage mirrors the normalized message model from super-work/pkg/core.
+// ConnectorMessage is the normalized multi-platform IM/Email message record.
 type ConnectorMessage struct {
 	ID          string `json:"message_id"`
 	AccountID   string `json:"account_id"`

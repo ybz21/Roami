@@ -33,10 +33,6 @@
             <p>绑定后可在 Roami 内统一收发消息，也可以直接在首页对个人智能体说「做完后给林晓发个飞书」或「每天 18:00 帮我总结今日消息」。</p>
           </div>
           <div class="im-onboard-grid" id="onboardCards"></div>
-          <div class="im-onboard-foot">
-            <span>本地已有 SuperWork 数据？可直接只读导入已有账号与最近 500 条历史消息。</span>
-            <button type="button" class="im-btn" id="onboardImportBtn">从 SuperWork 一键导入</button>
-          </div>
         </div>
       </section>
 
@@ -103,7 +99,7 @@
           </button>
         </div>
 
-        <!-- Drawer Panel 1: Accounts & SuperWork Import -->
+        <!-- Drawer Panel 1: Accounts -->
         <div class="im-drawer-body" id="ctx-accounts">
           <div class="im-block">
             <div class="im-block-head">
@@ -174,19 +170,6 @@
             </div>
             <div class="im-actions">
               <button type="submit" class="im-btn primary">保存账号</button>
-            </div>
-          </form>
-
-          <form class="im-block" id="importSwForm">
-            <div class="im-block-head">
-              <strong>从 SuperWork 导入</strong>
-              <span class="im-muted">只读导入</span>
-            </div>
-            <label class="im-field">SQLite 路径
-              <input id="swDbPath" type="text" value="/home/ai/codes/super-work/state/core/im.sqlite3" required />
-            </label>
-            <div class="im-actions">
-              <button type="submit" class="im-btn" id="submitImportSw">一键导入账号与消息</button>
             </div>
           </form>
         </div>

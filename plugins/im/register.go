@@ -73,11 +73,6 @@ func Manifest() manifest.Manifest {
 					SearchTerms:   []string{"connector", "act", "发消息", "回复邮件", "飞书", "钉钉"},
 				},
 				{
-					ID:            "im-bridge.import-superwork",
-					Title:         manifest.LocaleText{"zh-CN": "从本地 SuperWork SQLite 导入账号与消息", "en-US": "Import accounts and messages from SuperWork SQLite"},
-					ExposeToAgent: false,
-				},
-				{
 					ID:            "im-bridge.accounts-list",
 					Title:         manifest.LocaleText{"zh-CN": "列出已连接 IM 账号", "en-US": "List connected IM accounts"},
 					Description:   manifest.LocaleText{"zh-CN": "查看已绑定的飞书、钉钉、邮箱、Slack 等多账号及发信策略", "en-US": "List bound Feishu, DingTalk, Email, and Slack accounts with send policies"},
@@ -204,7 +199,7 @@ func Manifest() manifest.Manifest {
 				},
 				{
 					ID:            "im-bridge.detect-local",
-					Title:         manifest.LocaleText{"zh-CN": "检测本机 IM CLI 与 SuperWork 数据", "en-US": "Detect local IM CLI and SuperWork data"},
+					Title:         manifest.LocaleText{"zh-CN": "检测本机 IM 官方 CLI 状态", "en-US": "Detect local IM official CLI status"},
 					ExposeToAgent: false,
 				},
 				{
