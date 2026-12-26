@@ -64,7 +64,9 @@ html[data-pointer="coarse"] .tt-plugin-detail .ant-tabs-tab { min-height:var(--t
 
 .tt-connector-drawer-title { display:flex; align-items:center; gap:var(--sp-2); }
 .tt-connector-drawer-foot { display:flex; align-items:center; justify-content:space-between; gap:var(--sp-2); }
+.tt-connector-drawer-foot-right { display:flex; align-items:center; gap:var(--sp-2); }
 .tt-connector-drawer-body { display:flex; flex-direction:column; gap:var(--sp-4); }
+.tt-connector-detect-bar { display:flex; align-items:center; justify-content:space-between; gap:var(--sp-2); padding:var(--sp-2) var(--sp-3); border-radius:var(--r-sm); background:var(--accent-soft); border:1px solid var(--accent-border); font-size:var(--fs-meta); color:var(--text-bright); }
 .tt-connector-drawer-section { display:flex; flex-direction:column; gap:var(--sp-3); }
 .tt-connector-drawer-section h4 { margin:0; font-size:var(--fs-sm); font-weight:600; color:var(--text-bright); }
 .tt-connector-acc-list { display:flex; flex-direction:column; gap:var(--sp-2); }
@@ -72,7 +74,10 @@ html[data-pointer="coarse"] .tt-plugin-detail .ant-tabs-tab { min-height:var(--t
 .tt-connector-acc-meta { display:flex; flex-direction:column; gap:4px; min-width:0; }
 .tt-connector-acc-tags { display:flex; align-items:center; gap:4px; flex-wrap:wrap; }
 .tt-connector-acc-ops { display:flex; align-items:center; gap:var(--sp-1); }
-.tt-connector-oauth-box { padding:var(--sp-2) var(--sp-3); border-radius:var(--r-sm); background:var(--accent-soft); border:1px solid var(--accent-border); font-size:var(--fs-meta); word-break:break-all; }
+.tt-connector-qr-panel { display:flex; align-items:center; gap:var(--sp-3); padding:var(--sp-3); border-radius:var(--r-sm); background:var(--bg-container); border:1px solid var(--border-subtle); }
+.tt-connector-qr-box { padding:var(--sp-2); border-radius:var(--r-xs); background:var(--on-accent); flex-shrink:0; display:inline-flex; }
+.tt-connector-qr-info { display:flex; flex-direction:column; gap:var(--sp-2); min-width:0; }
+.tt-connector-qr-actions { display:flex; align-items:center; gap:var(--sp-2); flex-wrap:wrap; }
 .tt-connector-presets { display:flex; flex-direction:column; gap:var(--sp-1); }
 .tt-connector-presets-label { font-size:var(--fs-meta); color:var(--text-dim); }
 .tt-connector-presets-row { display:flex; flex-wrap:wrap; gap:var(--sp-1); }
