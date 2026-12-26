@@ -717,7 +717,18 @@ func resolvePlatformCLICommand(acc ConnectorAccount, chatID, chatType, text, ide
 		if bin == "" {
 			return "", nil, fmt.Errorf("未找到飞书官方 CLI (lark-cli)；请将其加入 PATH 或设置 ROAMI_LARK_CLI")
 		}
-		return bin, []string{"im", "+messages-send", "--as", "user", "--chat-id", chatID, "--text", text, "--uuid", idemKey, "--format", "json"}, nil
+		if len(idemKey) > 50 {
+			idemKey = idemKey[:50]
+		}
+		targetFlag := "--chat-id"
+		if strings.HasPrefix(chatID, "ou_") {
+			targetFlag = "--user-id"
+		}
+		args := []string{"im", "+messages-send", "--as", "user", targetFlag, chatID, "--text", text, "--idempotency-key", idemKey, "--format", "json"}
+		if acc.Profile != "" {
+			args = append([]string{"--profile", acc.Profile}, args...)
+		}
+		return bin, args, nil
 	case "dingtalk":
 		bin := findPlatformBinary("dws", os.Getenv("ROAMI_DWS_CLI"))
 		if bin == "" {

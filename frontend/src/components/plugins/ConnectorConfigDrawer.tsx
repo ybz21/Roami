@@ -70,6 +70,7 @@ export default function ConnectorConfigDrawer({
   const [preset, setPreset] = useState('gmail')
   const [activeAccount, setActiveAccount] = useState<ConnectorAccountSummary | null>(null)
   const [job, setJob] = useState<OAuthJobState | null>(null)
+  const [startingRpc, setStartingRpc] = useState(false)
   const [localInfo, setLocalInfo] = useState<LocalDetectInfo | null>(null)
 
   const isFeishu = connectorId === 'feishu'
@@ -126,6 +127,7 @@ export default function ConnectorConfigDrawer({
   }, [isFeishu, onChanged, runPluginCmd])
 
   const startOauthStep = useCallback(async (accountId: string, targetStep: 'config' | 'login') => {
+    setStartingRpc(true)
     setJob({ step: targetStep, state: 'starting', message: t('plugins.connector.fetchingQr') })
     try {
       const res: OAuthJobState = await runPluginCmd('im-bridge.oauth-start', { account_id: accountId, step: targetStep })
@@ -136,16 +138,18 @@ export default function ConnectorConfigDrawer({
       }
     } catch (e: any) {
       setJob({ step: targetStep, state: 'failed', message: e?.message || String(e) })
+    } finally {
+      setStartingRpc(false)
     }
   }, [runPluginCmd, t, handleOauthCompleted])
   startOauthStepRef.current = startOauthStep
 
-  // Poll live OAuth status every 1.5s while waiting for user QR scan
+  // Poll live OAuth status every 1.5s once oauth-start has returned and job is still starting/waiting
   const jobState = job?.state
   const jobStep = job?.step
   useEffect(() => {
-    if (!open || mode !== 'wizard' || !activeAccount?.id) return
-    if (jobState !== 'waiting') return
+    if (!open || mode !== 'wizard' || !activeAccount?.id || startingRpc) return
+    if (jobState !== 'starting' && jobState !== 'waiting') return
     let cancelled = false
     let inFlight = false
     const timer = window.setInterval(() => {
@@ -166,7 +170,7 @@ export default function ConnectorConfigDrawer({
       cancelled = true
       window.clearInterval(timer)
     }
-  }, [open, mode, activeAccount?.id, jobState, jobStep, runPluginCmd, handleOauthCompleted])
+  }, [open, mode, activeAccount?.id, startingRpc, jobState, jobStep, runPluginCmd, handleOauthCompleted])
 
   const handleInstallCli = async () => {
     setInstallingCli(true)
@@ -581,7 +585,7 @@ export default function ConnectorConfigDrawer({
                     showIcon
                     message={job.message || t('plugins.loadFailed')}
                     action={activeAccount && (
-                      <Button size="small" onClick={() => { void startOauthStep(activeAccount.id, (job.step === 'login' ? 'login' : 'config')) }}>
+                      <Button size="small" onClick={() => { void startOauthStep(activeAccount.id, isFeishu ? (job.step === 'login' ? 'login' : 'config') : 'login') }}>
                         {t('plugins.connector.retryQr')}
                       </Button>
                     )}
