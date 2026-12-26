@@ -249,12 +249,36 @@ func oauthStart(ctx *sdk.Ctx, args map[string]string) (any, error) {
 	safeID := safeFileRe.ReplaceAllString(acc.ID, "_")
 	logPath := filepath.Join(oauthRuntimeDir(), fmt.Sprintf("%s_%s.log", safeID, step))
 
+	// Fast-path: if this step is already satisfied, skip re-spawning the CLI.
+	if ok, msg, userID := verifyPlatformAuth(acc, profile, step); ok {
+		if acc.Platform == "dingtalk" || step == "login" {
+			markAccountConnected(ctx, acc.ID, profile, userID)
+		} else if acc.Profile == "" {
+			for i := range accounts {
+				if accounts[i].ID == acc.ID {
+					accounts[i].Profile = profile
+					accounts[i].UpdatedAt = time.Now().Format(time.RFC3339)
+				}
+			}
+			_ = saveAccounts(ctx, accounts)
+		}
+		job := OAuthJob{
+			AccountID: acc.ID,
+			Platform:  acc.Platform,
+			Step:      step,
+			State:     "completed",
+			Profile:   profile,
+			Message:   msg,
+		}
+		saveOAuthJob(ctx, job)
+		return job, nil
+	}
+
 	// Feishu Step 2 (login): call --no-wait --json for immediate verification_url,
 	// then spawn a detached `--device-code` waiter so the user can scan QR 2.
 	if acc.Platform == "feishu" && step == "login" {
-		const readScopes = "im:message:readonly im:chat:readonly contact:user.base:readonly offline_access"
 		startCtx, startCancel := context.WithTimeout(context.Background(), 20*time.Second)
-		cmd := exec.CommandContext(startCtx, bin, "auth", "login", "--scope", readScopes, "--no-wait", "--json", "--profile", profile)
+		cmd := exec.CommandContext(startCtx, bin, "auth", "login", "--domain", "im,contact", "--no-wait", "--json", "--profile", profile)
 		cmd.Env = sanitizedCLIEnv(acc)
 		if acc.CLIHome != "" {
 			_ = os.MkdirAll(acc.CLIHome, 0o700)
@@ -390,14 +414,14 @@ func oauthStart(ctx *sdk.Ctx, args map[string]string) (any, error) {
 	return job, nil
 }
 
-func verifyPlatformAuth(acc ConnectorAccount, profile, step string) (bool, string) {
+func verifyPlatformAuth(acc ConnectorAccount, profile, step string) (bool, string, string) {
 	cctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	switch acc.Platform {
 	case "feishu":
 		bin := findPlatformBinary("lark-cli", os.Getenv("ROAMI_LARK_CLI"))
 		if bin == "" {
-			return false, "未检测到飞书官方 CLI"
+			return false, "未检测到飞书官方 CLI", ""
 		}
 		cmd := exec.CommandContext(cctx, bin, "auth", "status", "--json", "--profile", profile)
 		cmd.Env = sanitizedCLIEnv(acc)
@@ -413,21 +437,22 @@ func verifyPlatformAuth(acc ConnectorAccount, profile, step string) (bool, strin
 			appID, _ := parsed["appId"].(string)
 			if step == "config" {
 				if appID != "" {
-					return true, "飞书应用配置已完成，请继续第 2 步本人扫码授权"
+					return true, "飞书应用配置已完成，请继续第 2 步本人扫码授权", ""
 				}
-				return false, ""
+				return false, "", ""
 			}
 			identities, _ := parsed["identities"].(map[string]any)
 			userObj, _ := identities["user"].(map[string]any)
 			if avail, _ := userObj["available"].(bool); avail {
-				return true, "飞书本人授权已完成，可以开始同步消息"
+				openID, _ := userObj["openId"].(string)
+				return true, "飞书本人授权已完成，可以开始同步消息", openID
 			}
 		}
-		return false, ""
+		return false, "", ""
 	case "dingtalk":
 		bin := findPlatformBinary("dws", os.Getenv("ROAMI_DWS_CLI"))
 		if bin == "" {
-			return false, "未检测到钉钉官方 CLI"
+			return false, "未检测到钉钉官方 CLI", ""
 		}
 		cmd := exec.CommandContext(cctx, bin, "auth", "status", "--readonly", "--format", "json")
 		cmd.Env = sanitizedCLIEnv(acc)
@@ -440,14 +465,14 @@ func verifyPlatformAuth(acc ConnectorAccount, profile, step string) (bool, strin
 		err := cmd.Run()
 		raw := out.String()
 		if err == nil && (strings.Contains(raw, `"authenticated":true`) || strings.Contains(raw, `"available":true`)) {
-			return true, "钉钉本人授权已完成，可以开始同步消息"
+			return true, "钉钉本人授权已完成，可以开始同步消息", ""
 		}
-		return false, ""
+		return false, "", ""
 	}
-	return false, ""
+	return false, "", ""
 }
 
-func markAccountConnected(ctx *sdk.Ctx, accountID, profile string) {
+func markAccountConnected(ctx *sdk.Ctx, accountID, profile, userID string) {
 	accounts, err := loadAccounts(ctx)
 	if err != nil {
 		return
@@ -458,6 +483,9 @@ func markAccountConnected(ctx *sdk.Ctx, accountID, profile string) {
 			accounts[i].Connected = true
 			if accounts[i].Profile == "" && profile != "" {
 				accounts[i].Profile = profile
+			}
+			if userID != "" {
+				accounts[i].UserID = userID
 			}
 			accounts[i].UpdatedAt = now
 		}
@@ -513,12 +541,12 @@ func oauthStatus(ctx *sdk.Ctx, args map[string]string) (any, error) {
 			if profile == "" {
 				profile = acc.ID
 			}
-			if ok, msg := verifyPlatformAuth(acc, profile, job.Step); ok {
+			if ok, msg, userID := verifyPlatformAuth(acc, profile, job.Step); ok {
 				job.State = "completed"
 				job.AuthorizationURL = ""
 				job.Message = msg
 				if job.Platform == "dingtalk" || job.Step == "login" {
-					markAccountConnected(ctx, acc.ID, profile)
+					markAccountConnected(ctx, acc.ID, profile, userID)
 				} else if acc.Profile == "" {
 					// Record profile name after Feishu step 1 config init
 					for i := range accounts {
@@ -695,7 +723,7 @@ func pullAccountMessages(ctx *sdk.Ctx, acc ConnectorAccount, lastPullS int64, no
 	endS := now.Unix() - 5
 	startS := lastPullS - 60
 	if lastPullS <= 0 || startS < 0 {
-		startS = endS - 3600 // Default first pull window: last 1 hour
+		startS = endS - 86400 // Default first pull window: last 24 hours
 	}
 	switch acc.Platform {
 	case "feishu":
@@ -705,9 +733,12 @@ func pullAccountMessages(ctx *sdk.Ctx, acc ConnectorAccount, lastPullS int64, no
 		}
 		cliArgs := []string{
 			"im", "+messages-search", "--as", "user", "--query", "",
-			"--start", time.Unix(startS, 0).UTC().Format(time.RFC3339),
-			"--end", time.Unix(endS, 0).UTC().Format(time.RFC3339),
+			"--start", time.Unix(startS, 0).Format(time.RFC3339),
+			"--end", time.Unix(endS, 0).Format(time.RFC3339),
 			"--page-size", "50", "--no-reactions", "--format", "json",
+		}
+		if acc.Profile != "" {
+			cliArgs = append([]string{"--profile", acc.Profile}, cliArgs...)
 		}
 		raw, err := runPlatformPullCLI(acc, bin, cliArgs)
 		if err != nil {

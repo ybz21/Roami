@@ -266,6 +266,19 @@ func accountsRemove(ctx *sdk.Ctx, args map[string]string) (any, error) {
 	if err := saveAccounts(ctx, out); err != nil {
 		return nil, err
 	}
+	if jobs, jerr := loadJSONMap[OAuthJob](ctx, storageOAuthJobsKey); jerr == nil {
+		if job, ok := jobs[id]; ok {
+			stopOAuthPID(job.PID)
+			delete(jobs, id)
+			_ = saveJSONMap(ctx, storageOAuthJobsKey, jobs)
+		}
+	}
+	if cursors, cerr := loadJSONMap[SyncCursor](ctx, storageSyncCursorsKey); cerr == nil {
+		if _, ok := cursors[id]; ok {
+			delete(cursors, id)
+			_ = saveJSONMap(ctx, storageSyncCursorsKey, cursors)
+		}
+	}
 	return map[string]any{"removed": id, "remaining": len(out)}, nil
 }
 
