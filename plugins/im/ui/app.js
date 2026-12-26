@@ -89,6 +89,57 @@
       : `${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
   }
 
+  function formatDateLabel(ms) {
+    if (!ms) return ''
+    const d = new Date(ms)
+    const now = new Date()
+    if (d.toDateString() === now.toDateString()) return '今天'
+    const yest = new Date(now)
+    yest.setDate(now.getDate() - 1)
+    if (d.toDateString() === yest.toDateString()) return '昨天'
+    return `${d.getMonth() + 1}月${d.getDate()}日`
+  }
+
+  function parseCardMarkup(text) {
+    const raw = String(text || '').trim()
+    const m = raw.match(/^<card\s+title="([^"]*)">([\s\S]*?)(?:<\/card>)?$/i)
+    if (!m) return null
+    return { title: m[1].trim(), body: m[2].replace(/<\/?[^>]+>/g, '').trim() }
+  }
+
+  function formatPreview(text) {
+    const raw = String(text || '').trim()
+    if (!raw) return '暂无消息'
+    const card = parseCardMarkup(raw)
+    if (card) return `[卡片] ${card.title || card.body || '通知卡片'}`
+    if (/^\[Image:\s*[^\]]+\]$/i.test(raw)) return '[图片]'
+    if (/^\[File:\s*[^\]]+\]$/i.test(raw)) return '[文件]'
+    return raw.replace(/\s+/g, ' ')
+  }
+
+  function renderRichBubble(bubble, text) {
+    const raw = String(text || '').trim()
+    const card = parseCardMarkup(raw)
+    if (card) {
+      bubble.innerHTML = `
+        <div class="im-card-msg">
+          <div class="im-card-title"><span class="im-card-badge">卡片</span><span>${esc(card.title || '通知卡片')}</span></div>
+          ${card.body ? `<div class="im-card-body">${esc(card.body)}</div>` : ''}
+        </div>
+      `
+      return
+    }
+    if (/^\[Image:\s*[^\]]+\]$/i.test(raw)) {
+      bubble.innerHTML = '<span class="im-media-chip">图片消息</span>'
+      return
+    }
+    if (/^\[File:\s*[^\]]+\]$/i.test(raw)) {
+      bubble.innerHTML = '<span class="im-media-chip">文件附件</span>'
+      return
+    }
+    bubble.textContent = text || ''
+  }
+
   function openDrawer(tab, preselectPlatform) {
     state.drawerTab = tab
     document.getElementById('contextDrawer').hidden = false
@@ -231,6 +282,8 @@
       state.chats = res?.items || []
       const unreadTotal = state.chats.reduce((sum, c) => sum + (c.unread_count || 0), 0)
       document.getElementById('unreadFilterBtn').textContent = unreadTotal > 0 ? `未读 (${unreadTotal})` : '未读'
+      const chatMeta = document.getElementById('chatCountMeta')
+      if (chatMeta) chatMeta.textContent = state.chats.length > 0 ? `${state.chats.length} 个会话` : ''
       renderConvList()
       if (!state.selectedChatKey && state.chats.length > 0 && document.documentElement.dataset.size !== 'compact') {
         void selectChat(state.chats[0])
@@ -272,7 +325,7 @@
             <time>${esc(formatTime(c.last_message?.created_at_ms))}</time>
           </div>
           <div class="im-conv-r2">
-            <span class="im-conv-sub">${esc(c.last_message?.text || '暂无消息')}</span>
+            <span class="im-conv-sub">${esc(formatPreview(c.last_message?.text))}</span>
             ${c.unread_count > 0 ? `<span class="im-unread-dot">${c.unread_count}</span>` : ''}
           </div>
         </div>
@@ -312,20 +365,37 @@
     const el = document.getElementById('msgList')
     if (!state.messages.length) { el.innerHTML = '<div class="im-empty">暂无消息记录</div>'; return }
     el.innerHTML = ''
+    let lastDateKey = ''
+    let lastSenderKey = ''
     state.messages.forEach((m) => {
+      const dateKey = m.created_at_ms ? new Date(m.created_at_ms).toDateString() : ''
+      if (dateKey && dateKey !== lastDateKey) {
+        lastDateKey = dateKey
+        lastSenderKey = ''
+        const sep = document.createElement('div')
+        sep.className = 'im-date-sep'
+        sep.textContent = formatDateLabel(m.created_at_ms)
+        el.appendChild(sep)
+      }
+      const senderKey = `${m.direction}:${m.sender_id || m.sender_name || ''}`
+      const grouped = senderKey === lastSenderKey
+      lastSenderKey = senderKey
+
       const row = document.createElement('div')
-      row.className = `im-bubble-row ${m.direction}`
-      const meta = document.createElement('div')
-      meta.className = 'im-bubble-meta'
-      meta.innerHTML = `
-        <span>${esc(m.sender_name || (m.direction === 'outbound' ? '我' : '对方'))}</span>
-        <span>${esc(formatTime(m.created_at_ms))}</span>
-        ${m.via_agent ? '<span class="im-pill accent">Agent 代发</span>' : ''}
-      `
+      row.className = `im-bubble-row ${m.direction}${grouped ? ' grouped' : ''}`
+      if (!grouped) {
+        const meta = document.createElement('div')
+        meta.className = 'im-bubble-meta'
+        meta.innerHTML = `
+          <span>${esc(m.sender_name || (m.direction === 'outbound' ? '我' : '对方'))}</span>
+          <time>${esc(formatTime(m.created_at_ms))}</time>
+          ${m.via_agent ? '<span class="im-pill accent">Agent 代发</span>' : ''}
+        `
+        row.appendChild(meta)
+      }
       const bubble = document.createElement('div')
       bubble.className = 'im-bubble'
-      bubble.textContent = m.text
-      row.appendChild(meta)
+      renderRichBubble(bubble, m.text)
       row.appendChild(bubble)
       el.appendChild(row)
     })
@@ -393,9 +463,43 @@
     } catch (e) { await toast('error', String(e.message || e)) }
   }
   document.getElementById('sendBtn').addEventListener('click', () => void handleSend())
-  document.getElementById('composerInput').addEventListener('keydown', (e) => {
+  const composerEl = document.getElementById('composerInput')
+  composerEl.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void handleSend() }
   })
+  composerEl.addEventListener('input', () => {
+    composerEl.style.height = 'auto'
+    composerEl.style.height = Math.min(composerEl.scrollHeight, 140) + 'px'
+  })
+
+  // Resizable conversation rail splitter (persisted in localStorage)
+  ;(() => {
+    const resizer = document.getElementById('railResizer')
+    if (!resizer) return
+    const savedW = Number(localStorage.getItem('roami.im.railWidth') || 0)
+    if (savedW >= 260 && savedW <= 440) {
+      document.documentElement.style.setProperty('--rail-w', `${savedW}px`)
+    }
+    resizer.addEventListener('pointerdown', (ev) => {
+      ev.preventDefault()
+      resizer.classList.add('dragging')
+      resizer.setPointerCapture(ev.pointerId)
+      const onMove = (e) => {
+        const w = Math.max(260, Math.min(440, Math.round(e.clientX)))
+        document.documentElement.style.setProperty('--rail-w', `${w}px`)
+      }
+      const onUp = (e) => {
+        resizer.classList.remove('dragging')
+        resizer.releasePointerCapture(e.pointerId)
+        window.removeEventListener('pointermove', onMove)
+        window.removeEventListener('pointerup', onUp)
+        const finalW = Math.max(260, Math.min(440, Math.round(e.clientX)))
+        localStorage.setItem('roami.im.railWidth', String(finalW))
+      }
+      window.addEventListener('pointermove', onMove)
+      window.addEventListener('pointerup', onUp)
+    })
+  })()
 
   // Account Form + Email Presets
   const accPlatform = document.getElementById('accPlatform')
