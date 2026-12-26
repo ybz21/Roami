@@ -733,13 +733,41 @@ func resolvePlatformCLICommand(acc ConnectorAccount, chatID, chatType, text, ide
 	}
 }
 
-func findPlatformBinary(name, fallback string) string {
-	if p, err := exec.LookPath(name); err == nil {
-		return p
+func pluginToolsDir(platform string) string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return filepath.Join("/tmp", "roami-im-tools", platform)
 	}
+	return filepath.Join(home, ".roami", "plugins", "roam.im-bridge", "tools", platform)
+}
+
+func findPlatformBinary(name, fallback string) string {
 	if fallback != "" {
 		if st, err := os.Stat(fallback); err == nil && !st.IsDir() {
 			return fallback
+		}
+	}
+	if p, err := exec.LookPath(name); err == nil {
+		return p
+	}
+	var candidates []string
+	switch name {
+	case "lark-cli":
+		feishuDir := pluginToolsDir("feishu")
+		candidates = append(candidates,
+			filepath.Join(feishuDir, "node_modules", "@larksuite", "cli", "bin", "lark-cli"),
+			filepath.Join(feishuDir, "node_modules", ".bin", "lark-cli"),
+		)
+	case "dws":
+		dtDir := pluginToolsDir("dingtalk")
+		candidates = append(candidates,
+			filepath.Join(dtDir, "node_modules", "dingtalk-workspace-cli", "vendor", "dws"),
+			filepath.Join(dtDir, "node_modules", ".bin", "dws"),
+		)
+	}
+	for _, c := range candidates {
+		if st, err := os.Stat(c); err == nil && !st.IsDir() {
+			return c
 		}
 	}
 	return ""

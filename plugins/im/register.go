@@ -188,6 +188,11 @@ func Manifest() manifest.Manifest {
 					ExposeToAgent: false,
 				},
 				{
+					ID:            "im-bridge.cli-install",
+					Title:         manifest.LocaleText{"zh-CN": "一键安装飞书/钉钉官方 CLI", "en-US": "Install Feishu/DingTalk official CLI"},
+					ExposeToAgent: false,
+				},
+				{
 					ID:            "im-bridge.email-config",
 					Title:         manifest.LocaleText{"zh-CN": "配置邮箱 IMAP/SMTP 凭据", "en-US": "Configure email IMAP/SMTP credentials"},
 					ExposeToAgent: false,

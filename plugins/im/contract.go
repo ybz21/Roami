@@ -191,7 +191,7 @@ func importSuperWork(ctx *sdk.Ctx, args map[string]string) (any, error) {
 	for _, a := range existingAcc {
 		accSeen[a.ID] = true
 	}
-	if rows, err := db.Query(`SELECT id, platform, profile, name, user_id FROM accounts`); err == nil {
+	if rows, err := db.Query(`SELECT id, platform, COALESCE(profile, ''), COALESCE(name, ''), COALESCE(user_id, '') FROM accounts`); err == nil {
 		defer rows.Close()
 		now := time.Now().Format(time.RFC3339)
 		for rows.Next() {
@@ -224,7 +224,7 @@ func importSuperWork(ctx *sdk.Ctx, args map[string]string) (any, error) {
 
 	// 2. Load conversation names map
 	convNames := map[string]string{}
-	if rows, err := db.Query(`SELECT account_id, chat_id, name FROM conversations`); err == nil {
+	if rows, err := db.Query(`SELECT account_id, chat_id, COALESCE(name, '') FROM conversations`); err == nil {
 		defer rows.Close()
 		for rows.Next() {
 			var accID, chatID, name string
@@ -236,7 +236,7 @@ func importSuperWork(ctx *sdk.Ctx, args map[string]string) (any, error) {
 
 	// 3. Import latest messages with deduplication
 	var incoming []ConnectorMessage
-	rows, err := db.Query(`SELECT account_id, platform, chat_type, message_id, chat_id, sender_id, direction, content, created_at_ms, raw_json FROM messages ORDER BY created_at_ms DESC LIMIT ?`, limit)
+	rows, err := db.Query(`SELECT account_id, platform, COALESCE(chat_type, ''), message_id, chat_id, COALESCE(sender_id, ''), COALESCE(direction, 'inbound'), COALESCE(content, ''), created_at_ms, COALESCE(raw_json, '') FROM messages ORDER BY created_at_ms DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, fmt.Errorf("query super-work messages: %w", err)
 	}
