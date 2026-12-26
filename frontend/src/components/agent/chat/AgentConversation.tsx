@@ -6,7 +6,7 @@ import { createPortal } from 'react-dom'
 import { App, Dropdown, Spin } from 'antd'
 import { api } from '../../../api'
 import type { AgentKind } from '../../../agent-kind'
-import { ArrowDown, BellIcon, ChecklistIcon, CodeIcon, FileTextIcon, MoreIcon, NotebookIcon, PanelRightIcon, RefreshIcon } from '../../../icons'
+import { ArrowDown, BellIcon, CalendarIcon, ChecklistIcon, CodeIcon, FileTextIcon, MoreIcon, NotebookIcon, PanelRightIcon, RefreshIcon } from '../../../icons'
 import { useI18n } from '../../../i18n'
 import { useLayout } from '../../../layout'
 import { openAgentPage } from '../workspace/agent-page-route'
@@ -345,8 +345,9 @@ export default function AgentConversation({ cid, branch = '', focusMessage = '',
     { key: 'debug', label: t('agent.debug'), icon: <CodeIcon size={16} /> },
     ...(!wide ? [
       { key: 'memory', label: t('agent.memory'), icon: <NotebookIcon size={16} /> },
+      { key: 'calendar', label: t('agent.calendar'), icon: <CalendarIcon size={16} /> },
     ] : []),
-  ], onClick: ({ key }: { key: string }) => { if (key === 'debug') openAgentPage(key); else showPanel(key as 'tasks' | 'memory') } }
+  ], onClick: ({ key }: { key: string }) => { if (key === 'debug' || key === 'calendar') openAgentPage(key); else showPanel(key as 'tasks' | 'memory') } }
   const railActions = <Dropdown trigger={['click']} menu={moreMenu}><button type="button" className="tt-act" aria-label={t('agent.composer.conversationMenu')}><MoreIcon size={18} /></button></Dropdown>
   const conversationActions = <>
     <button type="button" className="tt-act" onClick={() => showPanel('tasks')}><ChecklistIcon size={18} />{t('agent.workspace.tasks')}</button>
@@ -396,6 +397,6 @@ export default function AgentConversation({ cid, branch = '', focusMessage = '',
       onCancelCompaction={() => { if (compact) void action(`/agent/conversations/${encodeURIComponent(cid)}/compactions/${encodeURIComponent(compact.operationId)}/cancel`) }}
       onInsertCommand={changeDraft} memorySource={source} onCloseMemory={() => setSource(null)} />
   </section>
-  {inbox && !inactive && wide && workspace.open && <AgentWorkspaceRail key={`${node || 'local'}:${cid}:${thread.view?.branchId || ''}`} cid={cid} connected={thread.connected} actions={railActions} inbox={inbox} tab={workspace.tab} task={workspaceTask} change={tab => { workspace.change({ tab }); setWorkspaceTask('') }} close={() => workspace.change({ open: false })} onTask={openWorkspaceTask} onSession={onSession} onChanged={() => { thread.refresh(); inbox?.refresh() }} projects={projects} select={select} />}
+  {inbox && !inactive && wide && workspace.open && <AgentWorkspaceRail key={`${node || 'local'}:${cid}:${thread.view?.branchId || ''}`} cid={cid} connected={thread.connected} actions={railActions} inbox={inbox} tab={workspace.tab} task={workspaceTask} change={tab => { workspace.change({ tab }); setWorkspaceTask('') }} close={() => workspace.change({ open: false })} onTask={openWorkspaceTask} onSession={onSession} onChanged={() => { thread.refresh(); inbox?.refresh() }} onDispatchTodo={!readOnly ? (prompt => { void submit(prompt, false) }) : undefined} projects={projects} select={select} />}
   </div>
 }

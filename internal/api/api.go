@@ -31,6 +31,7 @@ type API struct {
 	AgentProviders    *agentproviders.Store
 	GitFootprints     *GitFootprintStore
 	Footprints        *AIFootprintStore
+	Journal           *DailyJournalStore
 	CLI               command.Runner
 	WT                *worktree.Service // Worktree 领域服务（独占 git worktree 操作）
 	BrowserHome       string            // 浏览器导航起始页地址（供前端设为默认主页）
@@ -67,7 +68,7 @@ func newAPI(cli command.Runner, meta *metadb.DB, browserHome, dataDir string) *A
 	if meta.OK() {
 		lifecycle = sessionlifecycle.New(meta, meta.Info().Path)
 	}
-	a := &API{GitFootprints: NewGitFootprintStore(dataDir), Footprints: NewAIFootprintStore(dataDir), CLI: cli, WT: worktree.New(dataDir, meta), BrowserHome: browserHome,
+	a := &API{GitFootprints: NewGitFootprintStore(dataDir), Footprints: NewAIFootprintStore(dataDir), Journal: NewDailyJournalStore(dataDir), CLI: cli, WT: worktree.New(dataDir, meta), BrowserHome: browserHome,
 		Speech: NewSpeechStore(dataDir), AgentProviders: agentproviders.NewStore(dataDir),
 		AgentVerification: NewAgentVerificationStore(dataDir), Prefs: NewPreferencesStore(dataDir), Workspace: NewWorkspaceStore(dataDir), Races: race.NewStore(dataDir, meta),
 		Push: NewPushStore(dataDir), Inbox: NewInboxStore(dataDir, func() *sql.DB {
