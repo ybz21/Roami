@@ -65,7 +65,7 @@ html[data-pointer="coarse"] .tt-plugin-detail .ant-tabs-tab { min-height:var(--t
 .tt-connector-drawer-title { display:flex; align-items:center; gap:var(--sp-2); }
 .tt-connector-drawer-foot { display:flex; align-items:center; justify-content:space-between; gap:var(--sp-2); }
 .tt-connector-drawer-foot-right { display:flex; align-items:center; gap:var(--sp-2); }
-.tt-connector-drawer-body { display:flex; flex-direction:column; gap:var(--sp-4); }
+.tt-connector-drawer-body { display:flex; flex-direction:column; gap:var(--sp-4); padding-top:var(--sp-2); max-height:68vh; overflow-y:auto; }
 .tt-connector-detect-bar { display:flex; align-items:center; justify-content:space-between; gap:var(--sp-2); padding:var(--sp-2) var(--sp-3); border-radius:var(--r-sm); background:var(--accent-soft); border:1px solid var(--accent-border); font-size:var(--fs-meta); color:var(--text-bright); }
 .tt-connector-drawer-section { display:flex; flex-direction:column; gap:var(--sp-3); }
 .tt-connector-section-bar { display:flex; align-items:center; justify-content:space-between; gap:var(--sp-2); }
