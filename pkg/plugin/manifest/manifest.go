@@ -37,6 +37,7 @@ type Manifest struct {
 	Publisher        string     `json:"publisher"`
 	Name             string     `json:"name"`
 	Category         string     `json:"category,omitempty"` // connector | system | extension
+	Icon             string     `json:"icon,omitempty"`     // built-in logo key or relative ui/ asset path (e.g. "logo.svg")
 	DisplayName      LocaleText `json:"displayName,omitempty"`
 	Version          string     `json:"version"`
 	Description      LocaleText `json:"description,omitempty"`
@@ -93,6 +94,7 @@ type Contribs struct {
 type ConnectorCatalogEntry struct {
 	ID            string     `json:"id"`            // e.g. "feishu", "dingtalk", "email", "slack", "github"
 	ConnectorKind string     `json:"connectorKind"` // im | email | development | calendar
+	Icon          string     `json:"icon,omitempty"`
 	Title         LocaleText `json:"title"`
 	Description   LocaleText `json:"description,omitempty"`
 	Capabilities  []string   `json:"capabilities,omitempty"` // read | send | sync | digest | rules

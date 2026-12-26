@@ -15,6 +15,7 @@ func Manifest() manifest.Manifest {
 		ID:              "roam.host-monitor",
 		Publisher:       "roam",
 		Name:            "host-monitor",
+		Icon:            "host-monitor",
 		DisplayName:     manifest.LocaleText{"zh-CN": "主机监控", "en-US": "Host Monitor"},
 		Version:         "0.1.0",
 		Description: manifest.LocaleText{

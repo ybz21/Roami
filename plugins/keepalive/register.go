@@ -24,6 +24,7 @@ func Manifest() manifest.Manifest {
 		ID:              "roam.keepalive",
 		Publisher:       "roam",
 		Name:            "keepalive",
+		Icon:            "keepalive",
 		DisplayName:     manifest.LocaleText{"zh-CN": "会话守护", "en-US": "Keepalive"},
 		Version:         "0.1.0",
 		Description: manifest.LocaleText{

@@ -15,6 +15,7 @@ func Manifest() manifest.Manifest {
 		ID:              "roam.review-mesh",
 		Publisher:       "roam",
 		Name:            "review-mesh",
+		Icon:            "review-mesh",
 		DisplayName:     manifest.LocaleText{"zh-CN": "智能互审", "en-US": "Review Mesh"},
 		Version:         "0.1.0",
 		Description: manifest.LocaleText{
