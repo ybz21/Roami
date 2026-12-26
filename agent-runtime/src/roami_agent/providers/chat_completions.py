@@ -337,7 +337,9 @@ class ChatCompletions:
                         else "MODEL_STREAM_INVALID",
                         502,
                     )
-                choices = data.get("choices", [])
+                choices = data.get("choices")
+                if choices is None:
+                    choices = []
                 if not isinstance(choices, list):
                     raise DomainError("MODEL_STREAM_INVALID", 502)
                 for choice in choices:
@@ -380,18 +382,23 @@ class ChatCompletions:
                             },
                         )
                         function = part.get("function") or {}
+                        part_id = part.get("id")
                         if (
                             not isinstance(function, dict)
-                            or not isinstance(part.get("id", ""), str)
+                            or (part_id is not None and not isinstance(part_id, str))
                             or any(
-                                not isinstance(function.get(field, ""), str)
-                                for field in ["name", "arguments"]
+                                function.get(field) is not None
+                                and not isinstance(function.get(field), str)
+                                for field in ("name", "arguments")
                             )
                         ):
                             raise DomainError("MODEL_STREAM_INVALID", 502)
-                        call["id"] += part.get("id", "")
-                        for field in ["name", "arguments"]:
-                            call["function"][field] += function.get(field, "")
+                        if part_id:
+                            call["id"] += part_id
+                        for field in ("name", "arguments"):
+                            chunk = function.get(field)
+                            if chunk:
+                                call["function"][field] += chunk
                         if len(call["id"]) > 256 or len(call["function"]["name"]) > 200:
                             raise DomainError("MODEL_TOOL_CALL_INVALID", 502)
                         yield ModelEvent(
