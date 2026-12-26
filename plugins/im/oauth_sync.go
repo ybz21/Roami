@@ -3,7 +3,6 @@ package im
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -760,8 +759,8 @@ func parseAnyTimestampMs(v any) int64 {
 	return time.Now().UnixMilli()
 }
 
-// detectLocalCredentials checks local CLI availability (lark-cli / dws) and
-// whether a SuperWork SQLite database exists for one-click import (user-only).
+// detectLocalCredentials checks local official CLI availability (lark-cli / dws)
+// for Feishu and DingTalk personal OAuth and message sync (user-only).
 func detectLocalCredentials(ctx *sdk.Ctx, _ map[string]string) (any, error) {
 	if err := requireWebActor(ctx, "detect-local"); err != nil {
 		return nil, err
@@ -769,28 +768,8 @@ func detectLocalCredentials(ctx *sdk.Ctx, _ map[string]string) (any, error) {
 	feishuBin := findPlatformBinary("lark-cli", os.Getenv("ROAMI_LARK_CLI"))
 	dingtalkBin := findPlatformBinary("dws", os.Getenv("ROAMI_DWS_CLI"))
 
-	swPath := strings.TrimSpace(os.Getenv("ROAMI_SUPERWORK_DB"))
-	if swPath == "" {
-		swPath = "/home/ai/codes/super-work/state/core/im.sqlite3"
-	}
-	swAccounts := 0
-	swMessages := 0
-	swFound := false
-	if st, err := os.Stat(swPath); err == nil && !st.IsDir() {
-		swFound = true
-		if db, err := sql.Open("sqlite", swPath+"?mode=ro"); err == nil {
-			_ = db.QueryRow(`SELECT COUNT(*) FROM accounts`).Scan(&swAccounts)
-			_ = db.QueryRow(`SELECT COUNT(*) FROM messages`).Scan(&swMessages)
-			_ = db.Close()
-		}
-	}
-
 	return map[string]any{
 		"feishu_cli_ready":   feishuBin != "",
 		"dingtalk_cli_ready": dingtalkBin != "",
-		"superwork_found":    swFound,
-		"superwork_db_path":  swPath,
-		"superwork_accounts": swAccounts,
-		"superwork_messages": swMessages,
 	}, nil
 }

@@ -1,8 +1,6 @@
 package im
 
 import (
-	"database/sql"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -361,7 +359,7 @@ func TestDailyDigestAggregationAndConfig(t *testing.T) {
 	}
 }
 
-func TestConnectorContractAndSuperWorkImport(t *testing.T) {
+func TestConnectorContract(t *testing.T) {
 	ctx := newTestCtx(t)
 
 	m := Manifest()
@@ -369,32 +367,18 @@ func TestConnectorContractAndSuperWorkImport(t *testing.T) {
 		t.Fatalf("expected category=connector with >=3 connectors, got %q (%d)", m.Category, len(m.Contributes.Connectors))
 	}
 
-	// Build a minimal SuperWork SQLite fixture and import it.
-	dbPath := filepath.Join(t.TempDir(), "im.sqlite3")
-	db, err := sql.Open("sqlite", dbPath)
+	accAny, err := accountsSave(ctx, map[string]string{
+		"id": "acc_mail_1", "platform": "email", "name": "公司工作邮箱", "send_policy": "confirm", "connected": "true",
+	})
 	if err != nil {
-		t.Fatalf("open fixture sqlite: %v", err)
+		t.Fatalf("accountsSave: %v", err)
 	}
-	defer db.Close()
-	_, err = db.Exec(`
-		CREATE TABLE accounts (id TEXT PRIMARY KEY, platform TEXT, profile TEXT, name TEXT, user_id TEXT);
-		CREATE TABLE conversations (account_id TEXT, chat_id TEXT, name TEXT);
-		CREATE TABLE messages (account_id TEXT, platform TEXT, chat_type TEXT, message_id TEXT, chat_id TEXT, sender_id TEXT, direction TEXT, content TEXT, created_at_ms INTEGER, raw_json TEXT);
-		INSERT INTO accounts VALUES ('acc_mail_1', 'email', 'work', '公司工作邮箱', 'dev@company.com');
-		INSERT INTO conversations VALUES ('acc_mail_1', 'thread_1', 'Q4 预算审批');
-		INSERT INTO messages VALUES ('acc_mail_1', 'email', 'p2p', 'em_1', 'thread_1', 'cfo@company.com', 'inbound', '请确认 Q4 预算表', 1766634000000, '{"sender":{"name":"财务部"},"subject":"Q4 预算审批"}');
-	`)
-	if err != nil {
-		t.Fatalf("seed fixture sqlite: %v", err)
-	}
-
-	impAny, err := importSuperWork(ctx, map[string]string{"db": dbPath})
-	if err != nil {
-		t.Fatalf("importSuperWork: %v", err)
-	}
-	imp := impAny.(map[string]any)
-	if imp["imported_accounts"].(int) != 1 || imp["imported_messages"].(int) != 1 {
-		t.Fatalf("unexpected import counts: %+v", imp)
+	acc := accAny.(ConnectorAccount)
+	if _, err := messageIngest(ctx, map[string]string{
+		"account_id": acc.ID, "chat_id": "thread_1", "chat_name": "Q4 预算审批",
+		"sender_name": "财务部", "text": "请确认 Q4 预算表", "direction": "inbound",
+	}); err != nil {
+		t.Fatalf("messageIngest: %v", err)
 	}
 
 	// Query canonical ConnectorItems via standard `query` contract.
@@ -409,7 +393,7 @@ func TestConnectorContractAndSuperWorkImport(t *testing.T) {
 
 	// Standard `act` must enforce policy gating (pending_confirmation).
 	actRes, err := connectorAct(ctx, map[string]string{
-		"account_id": "acc_mail_1", "thread_id": "thread_1", "text": "已确认",
+		"account_id": acc.ID, "thread_id": "thread_1", "text": "已确认",
 	})
 	if err != nil {
 		t.Fatalf("connectorAct: %v", err)

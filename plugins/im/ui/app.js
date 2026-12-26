@@ -128,10 +128,6 @@
       btn.addEventListener('click', () => openDrawer('accounts', btn.dataset.ob))
     })
   }
-  document.getElementById('onboardImportBtn').addEventListener('click', () => {
-    openDrawer('accounts')
-    document.getElementById('importSwForm').scrollIntoView({ behavior: 'smooth', block: 'nearest' })
-  })
 
   // Sync top button
   document.getElementById('syncBtn').addEventListener('click', async () => {
@@ -450,18 +446,6 @@
       await loadAccounts()
       await loadChats()
     } catch (err) { await toast('error', String(err.message || err)) }
-  })
-
-  document.getElementById('importSwForm').addEventListener('submit', async (e) => {
-    e.preventDefault()
-    const btn = document.getElementById('submitImportSw')
-    btn.disabled = true
-    try {
-      const res = await runCmd('im-bridge.import-superwork', { db: document.getElementById('swDbPath').value.trim(), limit: '500' })
-      await toast('success', `导入完成：${res?.imported_accounts || 0} 个账号，${res?.imported_messages || 0} 条消息`)
-      await loadAccounts(); await loadChats()
-    } catch (err) { await toast('error', String(err.message || err)) }
-    finally { btn.disabled = false }
   })
 
   // Rules & Digest

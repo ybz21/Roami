@@ -34,7 +34,6 @@ func Activate(ctx *sdk.Ctx) sdk.Plugin {
 			sdk.ConnectorCmdAccounts: accountsList,
 			sdk.ConnectorCmdQuery:    connectorQuery,
 			sdk.ConnectorCmdAct:      connectorAct,
-			"import-superwork":       importSuperWork,
 			// Multi-account personal connector
 			"accounts-list":   accountsList,
 			"accounts-save":   accountsSave,
