@@ -3,310 +3,226 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>IM 与协作连接器工作区</title>
+  <title>消息工作区</title>
   <link rel="stylesheet" href="./style.css" />
 </head>
 <body>
   <div class="im-app">
-    <header class="im-topbar">
-      <nav class="im-tabs" role="tablist" aria-label="IM 连接器分区">
-        <button type="button" role="tab" class="im-tab active" data-tab="messages" aria-selected="true">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-          <span>消息工作区</span>
-          <span class="im-tab-badge" id="tabUnreadBadge" hidden>0</span>
-        </button>
-        <button type="button" role="tab" class="im-tab" data-tab="accounts" aria-selected="false">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
-          <span>连接器与账号</span>
-          <span class="im-tab-badge neutral" id="tabAccBadge" hidden>0</span>
-        </button>
-        <button type="button" role="tab" class="im-tab" data-tab="rules" aria-selected="false">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
-          <span>智能体规则与总结</span>
-        </button>
-      </nav>
-      <div class="im-top-meta">
-        <button type="button" class="im-btn ghost" id="topSyncBtn" title="增量同步已连接账号的消息">
+    <!-- Slim Single Workspace Header (no duplicate tab bars!) -->
+    <header class="im-head">
+      <div class="im-head-left">
+        <strong>消息工作区</strong>
+        <span class="im-pill" id="accStatusPill">加载中</span>
+      </div>
+      <div class="im-head-right">
+        <button type="button" class="im-btn ghost" id="openAccountsBtn">管理账号</button>
+        <button type="button" class="im-btn ghost" id="openRulesBtn">规则与总结</button>
+        <button type="button" class="im-btn ghost" id="syncBtn" title="同步最新消息">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
-          <span>同步消息</span>
+          <span>同步</span>
         </button>
-        <span class="im-pill ok" id="cliStatusBadge">CLI 已自动绑定</span>
       </div>
     </header>
 
-    <!-- Tab 1: Messages Workspace -->
-    <section class="im-panel active" id="panel-messages">
-      <div class="im-pending-banner" id="pendingBanner" hidden></div>
-      <div class="im-account-strip" id="accountStrip" hidden></div>
-      <div class="im-split" id="msgSplit">
-        <aside class="im-conv-pane">
-          <div class="im-conv-controls">
-            <div class="im-conv-search">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
-              <input id="convSearch" type="search" placeholder="搜索会话、发件人或内容" aria-label="搜索会话或消息" />
+    <div class="im-body">
+      <!-- First-run Guided Onboarding Canvas (shown when 0 accounts connected) -->
+      <section class="im-onboarding" id="onboardingView" hidden>
+        <div class="im-onboard-box">
+          <div class="im-onboard-hero">
+            <h2>连接你的飞书、钉钉或邮箱</h2>
+            <p>绑定后可在 Roami 内统一收发消息，也可以直接在首页对个人智能体说「做完后给林晓发个飞书」或「每天 18:00 帮我总结今日消息」。</p>
+          </div>
+          <div class="im-onboard-grid" id="onboardCards"></div>
+          <div class="im-onboard-foot">
+            <span>本地已有 SuperWork 数据？可直接只读导入已有账号与最近 500 条历史消息。</span>
+            <button type="button" class="im-btn" id="onboardImportBtn">从 SuperWork 一键导入</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Connected Split Workspace (ZERO horizontal scrollbars!) -->
+      <div class="im-split" id="inboxSplit" hidden>
+        <aside class="im-rail">
+          <div class="im-rail-top">
+            <div class="im-search">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+              <input id="convSearch" type="search" placeholder="搜索会话或消息" aria-label="搜索会话或消息" />
             </div>
-            <div class="im-filter-row" role="group" aria-label="会话筛选">
-              <button type="button" class="im-filter-chip active" data-filter-unread="all">全部</button>
-              <button type="button" class="im-filter-chip" data-filter-unread="unread">未读</button>
-              <span class="im-filter-sep" aria-hidden="true"></span>
-              <button type="button" class="im-filter-chip active" data-filter-type="all">全部类型</button>
-              <button type="button" class="im-filter-chip" data-filter-type="p2p">私聊</button>
-              <button type="button" class="im-filter-chip" data-filter-type="group">群聊</button>
-              <button type="button" class="im-filter-chip" data-filter-type="email">邮件</button>
+            <div class="im-filter-bar">
+              <div class="im-mini-seg" role="group" aria-label="未读筛选">
+                <button type="button" class="active" data-unread="all">全部</button>
+                <button type="button" data-unread="unread" id="unreadFilterBtn">未读</button>
+              </div>
+              <select class="im-select" id="sourceFilter" aria-label="按来源筛选">
+                <option value="all">全部来源</option>
+              </select>
             </div>
           </div>
           <div class="im-conv-list" id="convList"></div>
         </aside>
 
-        <div class="im-thread-pane">
-          <div class="im-thread-head" id="threadHead">
+        <section class="im-thread">
+          <div class="im-thread-head">
             <button type="button" class="im-icon-btn im-mobile-back" id="mobileBackBtn" aria-label="返回会话列表">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
             </button>
             <div class="im-thread-title">
               <strong id="threadTitle">选择会话</strong>
-              <span id="threadMeta">支持多账号飞书、钉钉与邮箱统一收发</span>
+              <span id="threadMeta">从左侧列表选择会话即可查看与回复</span>
             </div>
-            <div class="im-thread-actions">
-              <button type="button" class="im-icon-btn" id="toggleInfoBtn" aria-label="会话详情" title="会话详情" hidden>
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
-              </button>
-            </div>
+            <button type="button" class="im-icon-btn" id="threadInfoBtn" aria-label="会话详情" title="会话详情" hidden>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+            </button>
           </div>
+
           <div class="im-msg-list" id="msgList"></div>
-          <div class="im-composer">
-            <textarea id="composerInput" placeholder="输入消息，Enter 发送，Shift+Enter 换行" aria-label="消息内容" disabled></textarea>
+
+          <!-- Inline Pending Agent Send Confirmation Strip (hidden when empty) -->
+          <div class="im-confirm-strip" id="pendingBanner" hidden></div>
+
+          <div class="im-composer" id="composerBox" hidden>
+            <textarea id="composerInput" placeholder="输入消息，Enter 发送，Shift+Enter 换行" aria-label="消息内容"></textarea>
             <div class="im-composer-foot">
-              <span id="composerSource">选择会话后可发送</span>
-              <button type="button" class="im-btn primary" id="sendBtn" disabled>
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
-                <span>发送</span>
-              </button>
+              <span id="composerSource"></span>
+              <button type="button" class="im-btn primary" id="sendBtn">发送</button>
             </div>
           </div>
-        </div>
-
-        <aside class="im-info-pane" id="infoPane" hidden>
-          <div class="im-info-head">
-            <strong>会话详情</strong>
-            <button type="button" class="im-icon-btn" id="closeInfoBtn" aria-label="关闭会话详情">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-            </button>
-          </div>
-          <div class="im-info-body" id="infoBody"></div>
-        </aside>
+        </section>
       </div>
-    </section>
 
-    <!-- Tab 2: Multi-Account Connectors -->
-    <section class="im-panel" id="panel-accounts">
-      <div class="im-scroll">
-        <div class="im-section-head">
-          <div>
-            <h2>连接器与多账号管理</h2>
-            <p class="im-muted">支持多飞书、多钉钉、多邮箱 (IMAP/SMTP) 与 Slack 账号；配置完成后自动绑定到 Roami CLI 与 Agent 工具目录。</p>
+      <!-- Right Collapsible Context Drawer (Accounts / Rules & Digest / Info) -->
+      <aside class="im-drawer" id="contextDrawer" hidden>
+        <div class="im-drawer-head">
+          <div class="im-drawer-tabs" role="tablist">
+            <button type="button" role="tab" class="active" data-ctx="accounts">账号管理</button>
+            <button type="button" role="tab" data-ctx="rules">规则与总结</button>
+            <button type="button" role="tab" data-ctx="info" id="ctxInfoTab" hidden>会话详情</button>
           </div>
-          <div class="im-btn-group">
-            <button type="button" class="im-btn" id="importSwToggle">从 SuperWork 导入</button>
-            <button type="button" class="im-btn primary" id="addAccountToggle">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-              <span>添加账号</span>
-            </button>
-          </div>
+          <button type="button" class="im-icon-btn" id="closeDrawerBtn" aria-label="关闭面板">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
         </div>
 
-        <!-- SuperWork Import Card -->
-        <form class="im-form-card" id="importSwForm" hidden>
-          <div class="im-card-head">
-            <strong>从本地 SuperWork SQLite 导入账号与历史消息</strong>
-            <span class="im-muted">只读导入，不影响原 SuperWork 数据库</span>
-          </div>
-          <div class="im-form-grid">
-            <label class="im-col-span-2">SQLite 数据库路径
-              <input id="swDbPath" type="text" value="/home/ai/codes/super-work/state/core/im.sqlite3" placeholder="/path/to/super-work/state/core/im.sqlite3" required />
-            </label>
-            <label>最大导入消息数
-              <input id="swLimit" type="text" value="500" placeholder="500" />
-            </label>
-          </div>
-          <div class="im-form-actions">
-            <button type="button" class="im-btn" id="cancelImportSw">取消</button>
-            <button type="submit" class="im-btn primary" id="submitImportSw">开始导入</button>
-          </div>
-        </form>
-
-        <!-- Platform Catalog Grid -->
-        <div class="im-platform-grid" id="platformCatalog"></div>
-
-        <!-- Add Account Form -->
-        <form class="im-form-card" id="addAccountForm" hidden>
-          <div class="im-card-head">
-            <strong id="addFormTitle">添加连接器账号</strong>
-            <span class="im-muted">凭据保存在插件独立存储目录中，发信受宿主策略保护</span>
-          </div>
-          <div class="im-form-grid">
-            <label>平台
-              <select id="accPlatform">
-                <option value="feishu">飞书 (Feishu)</option>
-                <option value="dingtalk">钉钉 (DingTalk)</option>
-                <option value="email">邮箱 (IMAP/SMTP)</option>
-                <option value="slack">Slack</option>
-                <option value="github">GitHub (只读)</option>
-              </select>
-            </label>
-            <label>账号名称
-              <input id="accName" type="text" placeholder="例如：飞书 · 公司A / 工作邮箱" required />
-            </label>
-            <label>Agent 发信策略
-              <select id="accPolicy">
-                <option value="confirm">每次发信前确认（推荐）</option>
-                <option value="whitelist">白名单直发，其余确认</option>
-                <option value="draft">仅保存草稿</option>
-              </select>
-            </label>
-            <label>白名单会话/联系人（逗号分隔，选填）
-              <input id="accWhitelist" type="text" placeholder="oc_xxx, 林晓" />
-            </label>
-            <label id="cliHomeField">CLI 隔离目录（选填，留空自动分配）
-              <input id="accCliHome" type="text" placeholder="~/.roami/plugins/roam.im-bridge/accounts/..." />
-            </label>
-            <label class="im-check-row">
-              <input id="accDefault" type="checkbox" />
-              <span>设为该平台默认账号</span>
-            </label>
+        <!-- Drawer Panel 1: Accounts & SuperWork Import -->
+        <div class="im-drawer-body" id="ctx-accounts">
+          <div class="im-block">
+            <div class="im-block-head">
+              <strong>已连接账号</strong>
+              <span class="im-muted" id="accCountText">0 个</span>
+            </div>
+            <div class="im-acc-list" id="accountsList"></div>
           </div>
 
-          <!-- Email IMAP/SMTP extra fields -->
-          <div class="im-subform" id="emailFields" hidden>
-            <div class="im-subform-title">邮箱 IMAP / SMTP 实时收发配置</div>
-            <div class="im-form-grid">
-              <label>邮箱地址 / 用户名
-                <input id="emailUsername" type="text" placeholder="you@company.com" />
-              </label>
-              <label>应用专用密码 / 授权码
-                <input id="emailPassword" type="password" placeholder="授权码（安全保存，不回显）" />
-              </label>
-              <label>同步文件夹
-                <input id="emailMailbox" type="text" value="INBOX" placeholder="INBOX" />
-              </label>
-              <label>IMAP 服务器
-                <input id="emailImapHost" type="text" placeholder="imap.gmail.com / imap.qiye.163.com" />
-              </label>
-              <label>IMAP 端口
-                <input id="emailImapPort" type="text" value="993" placeholder="993" />
-              </label>
-              <label>IMAP 加密
-                <select id="emailImapSec">
-                  <option value="tls">SSL / TLS (993)</option>
-                  <option value="starttls">STARTTLS (143)</option>
-                  <option value="plain">无加密</option>
+          <form class="im-block" id="addAccountForm">
+            <div class="im-block-head">
+              <strong>添加新账号</strong>
+            </div>
+            <div class="im-field-grid">
+              <label class="im-field im-span-2">平台
+                <select id="accPlatform">
+                  <option value="feishu">飞书 (Feishu)</option>
+                  <option value="dingtalk">钉钉 (DingTalk)</option>
+                  <option value="email">邮箱 (IMAP / SMTP)</option>
+                  <option value="slack">Slack</option>
                 </select>
               </label>
-              <label>SMTP 服务器
-                <input id="emailSmtpHost" type="text" placeholder="smtp.gmail.com / smtp.qiye.163.com" />
+              <label class="im-field im-span-2">账号名称
+                <input id="accName" type="text" placeholder="例如：飞书 · 核心研发 / 工作邮箱" required />
               </label>
-              <label>SMTP 端口
-                <input id="emailSmtpPort" type="text" value="465" placeholder="465" />
+            </div>
+
+            <div class="im-subform" id="emailFields" hidden>
+              <div class="im-preset-row" id="emailPresets">
+                <button type="button" class="im-preset active" data-preset="gmail">Gmail</button>
+                <button type="button" class="im-preset" data-preset="exmail">腾讯企业邮</button>
+                <button type="button" class="im-preset" data-preset="alimail">阿里企业邮</button>
+                <button type="button" class="im-preset" data-preset="163">网易邮箱</button>
+              </div>
+              <div class="im-field-grid">
+                <label class="im-field im-span-2">邮箱地址
+                  <input id="emailUsername" type="text" placeholder="you@company.com" />
+                </label>
+                <label class="im-field im-span-2">应用专用密码 / 授权码
+                  <input id="emailPassword" type="password" placeholder="安全保存在插件存储，不回显" />
+                </label>
+                <label class="im-field">IMAP 服务器
+                  <input id="emailImapHost" type="text" value="imap.gmail.com" />
+                </label>
+                <label class="im-field">IMAP 端口
+                  <input id="emailImapPort" type="text" value="993" />
+                </label>
+                <label class="im-field">SMTP 服务器
+                  <input id="emailSmtpHost" type="text" value="smtp.gmail.com" />
+                </label>
+                <label class="im-field">SMTP 端口
+                  <input id="emailSmtpPort" type="text" value="465" />
+                </label>
+              </div>
+            </div>
+
+            <div class="im-field-grid">
+              <label class="im-field im-span-2">Agent 发信策略
+                <select id="accPolicy">
+                  <option value="confirm">每次发信前确认（推荐）</option>
+                  <option value="whitelist">白名单直发，其余确认</option>
+                  <option value="draft">仅保存草稿</option>
+                </select>
               </label>
-              <label>SMTP 加密
-                <select id="emailSmtpSec">
-                  <option value="tls">SSL / TLS (465)</option>
-                  <option value="starttls">STARTTLS (587)</option>
-                  <option value="plain">无加密</option>
+              <label class="im-field im-span-2">白名单同事 / 群（逗号分隔，选填）
+                <input id="accWhitelist" type="text" placeholder="林晓, 产品研发群" />
+              </label>
+            </div>
+            <div class="im-actions">
+              <button type="submit" class="im-btn primary">保存账号</button>
+            </div>
+          </form>
+
+          <form class="im-block" id="importSwForm">
+            <div class="im-block-head">
+              <strong>从 SuperWork 导入</strong>
+              <span class="im-muted">只读导入</span>
+            </div>
+            <label class="im-field">SQLite 路径
+              <input id="swDbPath" type="text" value="/home/ai/codes/super-work/state/core/im.sqlite3" required />
+            </label>
+            <div class="im-actions">
+              <button type="submit" class="im-btn" id="submitImportSw">一键导入账号与消息</button>
+            </div>
+          </form>
+        </div>
+
+        <!-- Drawer Panel 2: Personal Agent Rules & Daily Digest -->
+        <div class="im-drawer-body" id="ctx-rules" hidden>
+          <div class="im-block">
+            <div class="im-block-head">
+              <strong>每日消息总结</strong>
+              <label class="im-check"><input type="checkbox" id="digestEnabled" /><span>开启</span></label>
+            </div>
+            <div class="im-field-grid">
+              <label class="im-field">每日时间
+                <input type="text" id="digestTime" placeholder="18:00" />
+              </label>
+              <label class="im-field">汇总范围
+                <select id="digestScope">
+                  <option value="all">近 24h 全部</option>
+                  <option value="unread">仅未读</option>
+                  <option value="bucket">仅 digest 桶</option>
                 </select>
               </label>
             </div>
-          </div>
-
-          <div class="im-form-actions">
-            <button type="button" class="im-btn" id="cancelAddAccount">取消</button>
-            <button type="submit" class="im-btn primary">保存账号</button>
-          </div>
-        </form>
-
-        <!-- Existing Email Config Edit Form -->
-        <form class="im-form-card" id="editEmailForm" hidden>
-          <div class="im-card-head">
-            <strong id="editEmailTitle">配置邮箱 IMAP / SMTP</strong>
-            <span class="im-muted">修改后立即生效，可用于拉取新邮件与代发回复</span>
-          </div>
-          <input type="hidden" id="editEmailAccId" />
-          <div class="im-form-grid">
-            <label>邮箱地址 / 用户名
-              <input id="editEmailUsername" type="text" placeholder="you@company.com" required />
-            </label>
-            <label>应用专用密码 / 授权码
-              <input id="editEmailPassword" type="password" placeholder="留空表示保持原密码不变" />
-            </label>
-            <label>同步文件夹
-              <input id="editEmailMailbox" type="text" value="INBOX" />
-            </label>
-            <label>IMAP 服务器
-              <input id="editEmailImapHost" type="text" placeholder="imap.gmail.com" required />
-            </label>
-            <label>IMAP 端口
-              <input id="editEmailImapPort" type="text" value="993" />
-            </label>
-            <label>IMAP 加密
-              <select id="editEmailImapSec">
-                <option value="tls">SSL / TLS</option>
-                <option value="starttls">STARTTLS</option>
-                <option value="plain">无加密</option>
-              </select>
-            </label>
-            <label>SMTP 服务器
-              <input id="editEmailSmtpHost" type="text" placeholder="smtp.gmail.com" required />
-            </label>
-            <label>SMTP 端口
-              <input id="editEmailSmtpPort" type="text" value="465" />
-            </label>
-            <label>SMTP 加密
-              <select id="editEmailSmtpSec">
-                <option value="tls">SSL / TLS</option>
-                <option value="starttls">STARTTLS</option>
-                <option value="plain">无加密</option>
-              </select>
-            </label>
-          </div>
-          <div class="im-form-actions">
-            <button type="button" class="im-btn" id="cancelEditEmail">取消</button>
-            <button type="submit" class="im-btn primary">保存邮箱配置</button>
-          </div>
-        </form>
-
-        <div class="im-subhead">
-          <h3>已连接账号</h3>
-          <span class="im-muted" id="accCountLabel">0 个账号</span>
-        </div>
-        <div class="im-list" id="accountsList"></div>
-      </div>
-    </section>
-
-    <!-- Tab 3: Personal Agent Inbound, Dynamic Rule Script & Daily Digest -->
-    <section class="im-panel" id="panel-rules">
-      <div class="im-scroll">
-        <div class="im-section-head">
-          <div>
-            <h2>首页个人智能体通路、动态规则与每日总结</h2>
-            <p class="im-muted">直接与首页个人智能体对话即可生成或调整 <code>rules.py</code>，也可在此查看规则摘要、沙箱回放历史消息或触发今日汇总。</p>
-          </div>
-          <div class="im-btn-group">
-            <span class="im-pill ok" id="ruleVerPill">v1</span>
-            <button type="button" class="im-btn" id="rollbackRuleBtn">回滚上版</button>
-          </div>
-        </div>
-
-        <div class="im-settings-grid">
-          <div class="im-setting-card">
-            <div class="im-card-head">
-              <strong>入站唤醒通路</strong>
-              <label class="im-check-row">
-                <input type="checkbox" id="pipeEnabled" />
-                <span>启用</span>
-              </label>
+            <div class="im-actions">
+              <button type="button" class="im-btn" id="saveDigestBtn">保存</button>
+              <button type="button" class="im-btn primary" id="runDigestNowBtn">立即生成今日总结</button>
             </div>
-            <div class="im-form-grid compact">
-              <label>最高执行上限
+          </div>
+
+          <div class="im-block">
+            <div class="im-block-head">
+              <strong>首页个人智能体通路</strong>
+              <label class="im-check"><input type="checkbox" id="pipeEnabled" /><span>开启</span></label>
+            </div>
+            <div class="im-field-grid">
+              <label class="im-field im-span-2">最高执行上限
                 <select id="pipeMaxAction">
                   <option value="notify">仅摘要提醒 (notify)</option>
                   <option value="draft_reply">允许起草回复 (draft_reply)</option>
@@ -314,65 +230,45 @@
                   <option value="spawn_task">允许派生任务 (spawn_task)</option>
                 </select>
               </label>
-              <label>静默时段
+              <label class="im-field">静默时段
                 <input type="text" id="pipeQuiet" placeholder="22:00-08:30" />
               </label>
-              <label>每小时唤醒上限
+              <label class="im-field">每小时上限
                 <input type="text" id="pipeMaxWakes" placeholder="12" />
               </label>
             </div>
-            <div class="im-form-actions">
+            <div class="im-actions">
               <button type="button" class="im-btn" id="savePipeBtn">保存通路设置</button>
             </div>
           </div>
 
-          <div class="im-setting-card">
-            <div class="im-card-head">
-              <strong>每日消息总结</strong>
-              <label class="im-check-row">
-                <input type="checkbox" id="digestEnabled" />
-                <span>启用</span>
-              </label>
+          <div class="im-block">
+            <div class="im-block-head">
+              <strong>动态规则脚本 <span class="im-pill ok" id="ruleVerPill">v1</span></strong>
+              <div class="im-mini-seg">
+                <button type="button" class="active" data-rview="visual">摘要</button>
+                <button type="button" data-rview="code">源码</button>
+              </div>
             </div>
-            <div class="im-form-grid compact">
-              <label>每日触发时间
-                <input type="text" id="digestTime" placeholder="18:00" />
-              </label>
-              <label>汇总范围
-                <select id="digestScope">
-                  <option value="all">近 24h 全部消息</option>
-                  <option value="unread">仅未读消息</option>
-                  <option value="bucket">仅规则 digest 桶</option>
-                </select>
-              </label>
+            <div id="ruleVisualView" class="im-rule-list"></div>
+            <div id="ruleCodeView" hidden>
+              <textarea id="ruleCodeInput" class="im-code-area" spellcheck="false" aria-label="规则脚本源码"></textarea>
             </div>
-            <div class="im-form-actions">
-              <button type="button" class="im-btn" id="saveDigestBtn">保存总结设置</button>
-              <button type="button" class="im-btn primary" id="runDigestNowBtn">立即生成今日总结</button>
+            <div class="im-actions">
+              <button type="button" class="im-btn ghost" id="rollbackRuleBtn">回滚</button>
+              <button type="button" class="im-btn" id="previewRuleBtn">24h 回放</button>
+              <button type="button" class="im-btn primary" id="publishRuleBtn">发布生效</button>
             </div>
+            <div class="im-preview-box" id="rulePreviewOut" hidden></div>
           </div>
         </div>
 
-        <div class="im-rule-editor">
-          <div class="im-rule-editor-head">
-            <div class="im-seg-control" role="tablist" aria-label="规则视图切换">
-              <button type="button" class="im-seg-btn active" data-rule-view="visual">可视化摘要</button>
-              <button type="button" class="im-seg-btn" data-rule-view="code">rules.py 源码</button>
-            </div>
-            <div class="im-btn-group">
-              <button type="button" class="im-btn" id="previewRuleBtn">近 24h 沙箱回放</button>
-              <button type="button" class="im-btn primary" id="publishRuleBtn">校验并发布生效</button>
-            </div>
-          </div>
-
-          <div id="ruleVisualView" class="im-rule-visual"></div>
-          <div id="ruleCodeView" hidden>
-            <textarea id="ruleCodeInput" class="im-code-area" spellcheck="false" aria-label="规则脚本源码"></textarea>
-          </div>
-          <div class="im-preview-box" id="rulePreviewOut" hidden></div>
+        <!-- Drawer Panel 3: Active Chat Info -->
+        <div class="im-drawer-body" id="ctx-info" hidden>
+          <div class="im-block" id="infoBody"></div>
         </div>
-      </div>
-    </section>
+      </aside>
+    </div>
   </div>
   <script src="./app.js"></script>
 </body>

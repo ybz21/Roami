@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>插件与连接器统一方案原型 · 参照 Antigravity 风格</title>
+  <title>Roami 插件、连接器与消息工作区 · V2 产品形态原型</title>
   <style>
     :root {
       --bg-base: #0d1117;
       --bg-container: #161b22;
-      --bg-elevated: #1b222b;
+      --bg-elevated: #1c222b;
       --border: #30363d;
       --border-subtle: #21262d;
       --text-bright: #e6edf3;
@@ -24,435 +24,849 @@
       --ok-soft: rgba(63, 185, 80, 0.14);
       --ok-border: rgba(63, 185, 80, 0.35);
       --warn: #d29922;
+      --warn-soft: rgba(210, 153, 34, 0.14);
+      --warn-border: rgba(210, 153, 34, 0.35);
+      --danger: #f85149;
       --on-accent: #ffffff;
-      --fs-micro: 11px; --fs-meta: 12px; --fs-sm: 13px; --fs-body: 14px; --fs-lg: 16px; --fs-title: 22px;
+      --fs-micro: 11px; --fs-meta: 12px; --fs-sm: 13px; --fs-body: 14px; --fs-lg: 16px; --fs-title: 20px;
       --r-xs: 6px; --r-sm: 10px; --r-card: 14px; --r-pill: 999px;
       --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px;
     }
     html[data-theme="light"] {
-      --bg-base: #f6f8fa; --bg-container: #ffffff; --bg-elevated: #ffffff;
-      --border: #d0d7de; --border-subtle: #e6e9ec;
-      --text-bright: #1f2328; --text-dim: #57606a; --text-dimmer: #8c959f;
-      --sel-bg: rgba(27, 31, 36, 0.055); --list-hover: rgba(27, 31, 36, 0.04);
+      --bg-base: #ffffff; --bg-container: #f6f8fa; --bg-elevated: #ffffff;
+      --border: #d0d7de; --border-subtle: #e5e9ef;
+      --text-bright: #1f2328; --text-dim: #57606a; --text-dimmer: #6e7781;
+      --sel-bg: rgba(31, 35, 40, 0.06); --list-hover: rgba(31, 35, 40, 0.03);
       --accent: #0969da; --accent-solid: #0969da; --accent-soft: rgba(9, 105, 218, 0.10); --accent-border: rgba(9, 105, 218, 0.30);
       --ok: #1a7f37; --ok-soft: rgba(26, 127, 55, 0.10); --ok-border: rgba(26, 127, 55, 0.30);
+      --warn: #9a6700; --warn-soft: rgba(154, 103, 0, 0.10); --warn-border: rgba(154, 103, 0, 0.30);
     }
     * { box-sizing: border-box; }
-    html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg-base); color: var(--text-bright); font-family: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; font-size: var(--fs-body); }
-    button, input, select { font: inherit; color: inherit; }
+    [hidden] { display: none !important; }
+    html, body {
+      margin: 0; height: 100%; overflow: hidden;
+      background: var(--bg-base); color: var(--text-bright);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-size: var(--fs-body); line-height: 1.5; -webkit-font-smoothing: antialiased;
+    }
+    button, input, select, textarea { font: inherit; color: inherit; }
     button { cursor: pointer; }
-    a { color: var(--accent); text-decoration: none; }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: var(--fs-meta); background: var(--sel-bg); padding: 1px 5px; border-radius: 4px; }
 
-    .shell { display: flex; height: 100vh; }
-    /* Left sidebar (Roami / Antigravity style) */
-    .sidebar {
-      width: 232px; flex-shrink: 0; background: var(--bg-base);
-      border-right: 1px solid var(--border-subtle);
-      display: flex; flex-direction: column; padding: 14px 10px; gap: 4px;
+    /* Prototype top switcher bar */
+    .proto-bar {
+      height: 44px; flex-shrink: 0; display: flex; align-items: center; justify-content: space-between;
+      padding: 0 16px; border-bottom: 1px solid var(--border-subtle); background: var(--bg-container);
+      font-size: var(--fs-meta);
     }
-    .side-btn {
-      display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: var(--r-sm);
-      border: 0; background: transparent; color: var(--text-dim); font-size: var(--fs-sm); text-align: left; width: 100%;
+    .proto-bar-left { display: flex; align-items: center; gap: 10px; }
+    .proto-badge {
+      padding: 2px 8px; border-radius: var(--r-pill); font-size: var(--fs-micro); font-weight: 600;
+      background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border);
     }
-    .side-btn:hover { background: var(--list-hover); color: var(--text-bright); }
-    .side-btn.active { background: var(--sel-bg); color: var(--text-bright); font-weight: 600; }
-    .side-sep { height: 1px; background: var(--border-subtle); margin: 10px 6px; }
-    .side-label { font-size: var(--fs-micro); color: var(--text-dimmer); padding: 4px 10px; }
+    .proto-switcher { display: inline-flex; gap: 4px; background: var(--bg-base); padding: 3px; border-radius: var(--r-xs); border: 1px solid var(--border-subtle); }
+    .proto-switcher button {
+      border: 0; background: transparent; color: var(--text-dim); padding: 4px 10px; border-radius: 4px; font-size: var(--fs-meta); font-weight: 500;
+    }
+    .proto-switcher button.active { background: var(--sel-bg); color: var(--text-bright); }
+    .proto-actions { display: flex; align-items: center; gap: 8px; }
 
-    /* Main area */
-    .main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; overflow: hidden; }
-    .scroll-area { flex: 1; overflow-y: auto; padding: 28px 40px 48px; }
-    .center-col { max-width: 960px; margin: 0 auto; }
+    /* App frame */
+    .app-root { display: flex; flex-direction: column; height: 100vh; }
+    .app-body { flex: 1; min-height: 0; display: flex; position: relative; overflow: hidden; }
 
-    /* Antigravity-inspired header */
-    .page-head {
-      display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 18px;
-    }
-    .page-head h1 { margin: 0; font-size: var(--fs-title); font-weight: 600; }
-    .head-right { display: flex; align-items: center; gap: 10px; }
-    .seg-tabs {
-      display: inline-flex; padding: 3px; border-radius: var(--r-sm);
-      background: var(--bg-container); border: 1px solid var(--border-subtle);
-    }
-    .seg-tabs button {
-      padding: 5px 14px; border-radius: var(--r-xs); border: 0; background: transparent;
-      color: var(--text-dim); font-size: var(--fs-sm); font-weight: 500;
-    }
-    .seg-tabs button.active { background: var(--sel-bg); color: var(--text-bright); }
-
-    /* Search row */
-    .search-row { display: flex; align-items: center; gap: 10px; margin-bottom: 28px; }
-    .search-input-wrap {
-      flex: 1; display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 14px;
-      border-radius: var(--r-pill); border: 1px solid var(--border); background: var(--bg-container);
-    }
-    .search-input-wrap input { border: 0; background: transparent; outline: none; width: 100%; font-size: var(--fs-body); }
-    .filter-btn {
-      width: 40px; height: 40px; border-radius: var(--r-pill); border: 1px solid var(--border);
-      background: var(--bg-container); display: inline-flex; align-items: center; justify-content: center; color: var(--text-dim);
-    }
-    .filter-btn:hover { color: var(--text-bright); border-color: var(--text-dimmer); }
-
-    /* Category sections & 2-column flat rows (Antigravity style) */
-    .cat-section { margin-bottom: 32px; }
-    .cat-title { margin: 0 0 4px; font-size: var(--fs-lg); font-weight: 600; }
-    .cat-desc { margin: 0 0 14px; font-size: var(--fs-sm); color: var(--text-dim); }
-    .plugin-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 28px; }
-    .plugin-item {
-      display: flex; align-items: center; gap: 14px; padding: 12px 10px; border-radius: var(--r-sm);
-      transition: background 0.12s;
-    }
-    .plugin-item:hover { background: var(--list-hover); }
-    .plugin-logo {
-      width: 42px; height: 42px; border-radius: var(--r-sm); flex-shrink: 0;
-      display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: 16px; color: #fff;
-    }
-    .plugin-text { flex: 1; min-width: 0; }
-    .plugin-name-row { display: flex; align-items: center; gap: 8px; }
-    .plugin-name { font-weight: 600; font-size: var(--fs-body); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .plugin-desc { font-size: var(--fs-meta); color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
-    .badge {
-      padding: 1px 7px; border-radius: var(--r-pill); font-size: var(--fs-micro); font-weight: 500;
-      border: 1px solid var(--border-subtle); color: var(--text-dim);
-    }
-    .badge.ok { color: var(--ok); background: var(--ok-soft); border-color: var(--ok-border); }
-    .badge.accent { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-border); }
-    .action-icon {
-      width: 32px; height: 32px; border-radius: var(--r-xs); border: 0; background: transparent;
-      display: inline-flex; align-items: center; justify-content: center; color: var(--text-dim); flex-shrink: 0;
-    }
-    .action-icon:hover { background: var(--sel-bg); color: var(--text-bright); }
-
-    /* SuperWork import banner */
-    .import-strip {
-      display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
-      padding: 12px 16px; border-radius: var(--r-sm); background: var(--bg-container);
-      border: 1px solid var(--border-subtle); margin-bottom: 24px; font-size: var(--fs-sm);
-    }
+    /* Buttons & Pills */
     .btn {
-      display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px;
-      border-radius: var(--r-xs); border: 1px solid var(--border); background: var(--bg-container);
-      color: var(--text-bright); font-size: var(--fs-sm);
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      height: 32px; padding: 0 12px; border-radius: var(--r-xs);
+      border: 1px solid var(--border); background: var(--bg-container); color: var(--text-bright);
+      font-size: var(--fs-sm); font-weight: 500; white-space: nowrap;
     }
-    .btn.primary { background: var(--accent-solid); border-color: var(--accent-solid); color: var(--on-accent); font-weight: 500; }
+    .btn:hover { border-color: var(--text-dim); }
+    .btn.ghost { background: transparent; border-color: var(--border-subtle); color: var(--text-dim); }
+    .btn.ghost:hover { color: var(--text-bright); background: var(--list-hover); border-color: var(--border); }
+    .btn.primary { background: var(--accent-solid); border-color: var(--accent-solid); color: var(--on-accent); }
+    .btn.primary:hover { filter: brightness(1.08); }
+    .icon-btn {
+      width: 32px; height: 32px; border-radius: var(--r-xs); border: 0; background: transparent;
+      color: var(--text-dim); display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+    }
+    .icon-btn:hover { background: var(--sel-bg); color: var(--text-bright); }
+    .pill {
+      display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: var(--r-pill);
+      font-size: var(--fs-micro); border: 1px solid var(--border-subtle); color: var(--text-dim); white-space: nowrap;
+    }
+    .pill.ok { color: var(--ok); background: var(--ok-soft); border-color: var(--ok-border); }
+    .pill.accent { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-border); }
+    .pill.warn { color: var(--warn); background: var(--warn-soft); border-color: var(--warn-border); }
 
-    /* Right config drawer */
-    .drawer-bg { position: absolute; inset: 0; background: rgba(0,0,0,0.45); display: none; justify-content: flex-end; z-index: 30; }
-    .drawer-bg.open { display: flex; }
-    .drawer {
-      width: 440px; max-width: 100%; height: 100%; background: var(--bg-base);
-      border-left: 1px solid var(--border); display: flex; flex-direction: column;
+    /* =====================================================================
+       VIEW 1: Unified Plugins & Connectors Catalog (Antigravity Flat Style)
+       ===================================================================== */
+    .catalog-page { flex: 1; overflow-y: auto; padding: 24px 36px 48px; }
+    .catalog-wrap { max-width: 1080px; margin: 0 auto; display: flex; flex-direction: column; gap: 28px; }
+    .cap-nav { display: flex; align-items: center; gap: 20px; border-bottom: 1px solid var(--border-subtle); padding-bottom: 10px; font-size: var(--fs-sm); color: var(--text-dim); }
+    .cap-nav span.active { color: var(--accent); font-weight: 600; position: relative; }
+    .cap-nav span.active::after { content: ''; position: absolute; left: 0; right: 0; bottom: -11px; height: 2px; background: var(--accent); }
+
+    .catalog-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    .search-box {
+      flex: 1; min-width: 240px; max-width: 440px; height: 36px; display: flex; align-items: center; gap: 8px;
+      padding: 0 12px; border-radius: var(--r-pill); border: 1px solid var(--border); background: var(--bg-container); color: var(--text-dim);
     }
-    .drawer-head { display: flex; align-items: center; justify-content: space-between; padding: 16px 20px; border-bottom: 1px solid var(--border-subtle); }
-    .drawer-body { flex: 1; overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 14px; }
-    .field { display: flex; flex-direction: column; gap: 5px; font-size: var(--fs-meta); color: var(--text-dim); }
-    .field input, .field select {
-      height: 36px; padding: 0 10px; border-radius: var(--r-xs); border: 1px solid var(--border);
-      background: var(--bg-container); color: var(--text-bright); font-size: var(--fs-sm);
+    .search-box input { border: 0; background: transparent; outline: none; width: 100%; color: var(--text-bright); font-size: var(--fs-sm); }
+    .seg-tabs { display: inline-flex; padding: 2px; border-radius: var(--r-sm); background: var(--bg-container); border: 1px solid var(--border-subtle); }
+    .seg-tabs button { height: 28px; padding: 0 12px; border: 0; border-radius: var(--r-xs); background: transparent; color: var(--text-dim); font-size: var(--fs-sm); }
+    .seg-tabs button.active { background: var(--sel-bg); color: var(--text-bright); font-weight: 600; }
+
+    .cat-block { display: flex; flex-direction: column; gap: 14px; }
+    .cat-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    .cat-head h2 { margin: 0; font-size: var(--fs-lg); font-weight: 600; }
+    .cat-head p { margin: 3px 0 0; font-size: var(--fs-meta); color: var(--text-dim); }
+
+    /* Unified 2-column Antigravity-style flat row grid (BOTH connectors and plugins!) */
+    .flat-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 32px; }
+    .flat-row {
+      display: flex; align-items: center; gap: 14px; padding: 12px 10px;
+      border-radius: var(--r-sm); border-bottom: 1px solid var(--border-subtle);
+      cursor: pointer; transition: background 0.12s; min-width: 0;
     }
-    .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-    .card-box {
+    .flat-row:hover { background: var(--list-hover); }
+    .logo-tile {
+      width: 40px; height: 40px; border-radius: var(--r-sm); flex-shrink: 0;
       background: var(--bg-container); border: 1px solid var(--border-subtle);
-      border-radius: var(--r-sm); padding: 12px 14px; font-size: var(--fs-meta); color: var(--text-dim);
+      display: inline-flex; align-items: center; justify-content: center;
     }
-    .toast {
-      position: fixed; bottom: 20px; right: 20px; padding: 10px 14px; border-radius: var(--r-sm);
-      background: var(--bg-elevated); border: 1px solid var(--ok-border); font-size: var(--fs-sm); display: none; z-index: 50;
+    .row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+    .row-title { display: flex; align-items: center; gap: 8px; }
+    .row-title strong { font-size: var(--fs-body); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .row-desc { font-size: var(--fs-meta); color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .row-end { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+
+    /* =====================================================================
+       SLIDE-OVER CONFIG DRAWER (SuperWork SetupWizard Style)
+       ===================================================================== */
+    .drawer-backdrop {
+      position: absolute; inset: 0; background: rgba(0, 0, 0, 0.45); z-index: 30;
+      display: flex; justify-content: flex-end;
     }
-    @media (max-width: 860px) {
-      .sidebar { display: none; }
-      .plugin-grid { grid-template-columns: 1fr; }
-      .scroll-area { padding: 18px 16px; }
+    .drawer {
+      width: min(500px, 100%); height: 100%; background: var(--bg-base);
+      border-left: 1px solid var(--border-subtle); display: flex; flex-direction: column;
+    }
+    .drawer-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 14px 20px; border-bottom: 1px solid var(--border-subtle); flex-shrink: 0;
+    }
+    .drawer-title { display: flex; align-items: center; gap: 10px; }
+    .drawer-title h3 { margin: 0; font-size: var(--fs-lg); font-weight: 600; }
+    .drawer-body { flex: 1; overflow-y: auto; padding: 18px 20px; display: flex; flex-direction: column; gap: 16px; }
+
+    /* SuperWork ConfigStep accordion */
+    .step-card {
+      border: 1px solid var(--border-subtle); border-radius: var(--r-card); background: var(--bg-container); overflow: hidden;
+    }
+    .step-head {
+      width: 100%; border: 0; background: transparent; padding: 14px 16px;
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; text-align: left;
+    }
+    .step-left { display: flex; align-items: center; gap: 10px; }
+    .step-num {
+      width: 24px; height: 24px; border-radius: 50%; font-size: var(--fs-meta); font-weight: 600;
+      display: inline-flex; align-items: center; justify-content: center;
+      background: var(--sel-bg); color: var(--text-bright);
+    }
+    .step-num.done { background: var(--ok-soft); color: var(--ok); border: 1px solid var(--ok-border); }
+    .step-content { padding: 0 16px 16px 50px; display: flex; flex-direction: column; gap: 12px; font-size: var(--fs-sm); color: var(--text-dim); }
+    .qr-panel {
+      display: flex; align-items: center; gap: 16px; padding: 14px;
+      border-radius: var(--r-sm); background: var(--bg-base); border: 1px solid var(--border-subtle);
+    }
+    .qr-mock {
+      width: 108px; height: 108px; border-radius: var(--r-xs); background: #ffffff; padding: 8px;
+      flex-shrink: 0; display: grid; grid-template-columns: repeat(5, 1fr); gap: 3px;
+    }
+    .qr-mock span { background: #111827; border-radius: 1px; }
+    .qr-mock span.w { background: transparent; }
+
+    .preset-row { display: flex; flex-wrap: wrap; gap: 6px; }
+    .preset-chip {
+      height: 28px; padding: 0 10px; border-radius: var(--r-pill); border: 1px solid var(--border);
+      background: var(--bg-base); color: var(--text-dim); font-size: var(--fs-meta);
+    }
+    .preset-chip.active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent-border); }
+
+    .field-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .field-full { grid-column: span 2; }
+    .field { display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-meta); color: var(--text-dim); }
+    .field input, .field select {
+      height: 32px; padding: 0 10px; border-radius: var(--r-xs);
+      border: 1px solid var(--border); background: var(--bg-base); color: var(--text-bright); font-size: var(--fs-sm); outline: none;
+    }
+    .field input:focus, .field select:focus { border-color: var(--accent); }
+
+    .bound-acc {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 10px 12px; border-radius: var(--r-sm); background: var(--bg-container); border: 1px solid var(--border-subtle);
+    }
+
+    /* =====================================================================
+       VIEW 2: SuperWork-Style Unified Message Workspace (Empty vs Connected)
+       ===================================================================== */
+    .inbox-shell { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+    .inbox-head {
+      height: 48px; flex-shrink: 0; padding: 0 16px; border-bottom: 1px solid var(--border-subtle);
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    }
+    .inbox-head-left { display: flex; align-items: center; gap: 10px; }
+    .inbox-head-left strong { font-size: var(--fs-body); }
+    .inbox-head-right { display: flex; align-items: center; gap: 8px; }
+
+    /* First-run Guided Onboarding Canvas (replaces the giant empty black void!) */
+    .onboarding {
+      flex: 1; overflow-y: auto; display: flex; align-items: center; justify-content: center; padding: 32px 24px;
+    }
+    .onboarding-box { max-width: 720px; width: 100%; display: flex; flex-direction: column; gap: 24px; }
+    .onboarding-hero { text-align: center; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+    .onboarding-hero h2 { margin: 0; font-size: 20px; font-weight: 600; }
+    .onboarding-hero p { margin: 0; color: var(--text-dim); font-size: var(--fs-sm); max-width: 500px; }
+    .onboard-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+    .onboard-card {
+      padding: 18px 16px; border-radius: var(--r-card); background: var(--bg-container);
+      border: 1px solid var(--border-subtle); display: flex; flex-direction: column; gap: 10px;
+    }
+    .onboard-card h3 { margin: 0; font-size: var(--fs-body); }
+    .onboard-card p { margin: 0; font-size: var(--fs-meta); color: var(--text-dim); flex: 1; }
+    .onboard-foot {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+      padding: 14px 16px; border-radius: var(--r-card); background: var(--bg-container); border: 1px solid var(--border-subtle);
+      font-size: var(--fs-meta); color: var(--text-dim);
+    }
+
+    /* Connected Split Workspace (ZERO horizontal scrollbars!) */
+    .inbox-split { flex: 1; min-height: 0; display: flex; }
+    .conv-rail {
+      width: 300px; flex-shrink: 0; border-right: 1px solid var(--border-subtle);
+      display: flex; flex-direction: column; min-height: 0;
+    }
+    .conv-top {
+      padding: 10px 12px; border-bottom: 1px solid var(--border-subtle);
+      display: flex; flex-direction: column; gap: 8px; flex-shrink: 0;
+    }
+    .rail-search {
+      height: 32px; display: flex; align-items: center; gap: 8px; padding: 0 10px;
+      border-radius: var(--r-xs); border: 1px solid var(--border); background: var(--bg-container); color: var(--text-dim);
+    }
+    .rail-search input { border: 0; background: transparent; outline: none; width: 100%; font-size: var(--fs-sm); color: var(--text-bright); }
+    /* Clean 2-control filter bar: Segmented All/Unread + Compact Source Select — NEVER overflows! */
+    .rail-filter-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .mini-seg { display: inline-flex; background: var(--bg-container); border: 1px solid var(--border-subtle); border-radius: var(--r-xs); padding: 2px; }
+    .mini-seg button { height: 24px; padding: 0 10px; border: 0; border-radius: 4px; background: transparent; color: var(--text-dim); font-size: var(--fs-meta); }
+    .mini-seg button.active { background: var(--sel-bg); color: var(--text-bright); font-weight: 500; }
+    .rail-select {
+      height: 28px; padding: 0 8px; border-radius: var(--r-xs); border: 1px solid var(--border-subtle);
+      background: var(--bg-container); color: var(--text-dim); font-size: var(--fs-meta); outline: none; max-width: 132px;
+    }
+
+    .conv-list { flex: 1; overflow-y: auto; }
+    .conv-item {
+      width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--border-subtle);
+      background: transparent; padding: 11px 12px; display: flex; align-items: flex-start; gap: 10px;
+    }
+    .conv-item:hover { background: var(--list-hover); }
+    .conv-item.active { background: var(--sel-bg); box-shadow: inset 2px 0 0 var(--accent); }
+    .avatar-wrap { position: relative; flex-shrink: 0; }
+    .avatar {
+      width: 36px; height: 36px; border-radius: var(--r-sm); font-size: var(--fs-sm); font-weight: 600;
+      color: #fff; display: inline-flex; align-items: center; justify-content: center;
+    }
+    .avatar-corner {
+      position: absolute; right: -3px; bottom: -3px; width: 16px; height: 16px; border-radius: 4px;
+      background: var(--bg-base); border: 1px solid var(--border-subtle);
+      display: inline-flex; align-items: center; justify-content: center;
+    }
+    .conv-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+    .conv-r1 { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+    .conv-r1 strong { font-size: var(--fs-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .conv-r1 time { font-size: var(--fs-micro); color: var(--text-dimmer); flex-shrink: 0; }
+    .conv-r2 { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+    .conv-preview { font-size: var(--fs-meta); color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .unread-dot {
+      min-width: 18px; height: 18px; padding: 0 5px; border-radius: var(--r-pill);
+      background: var(--accent-solid); color: var(--on-accent); font-size: var(--fs-micro); font-weight: 600;
+      display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+    }
+
+    /* Center Thread Pane */
+    .thread-pane { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
+    .thread-head {
+      height: 52px; flex-shrink: 0; padding: 0 18px; border-bottom: 1px solid var(--border-subtle);
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    }
+    .thread-head-info { display: flex; flex-direction: column; min-width: 0; }
+    .thread-head-info strong { font-size: var(--fs-body); }
+    .thread-head-info span { font-size: var(--fs-meta); color: var(--text-dim); }
+    .msg-stream { flex: 1; overflow-y: auto; padding: 18px 22px; display: flex; flex-direction: column; gap: 14px; }
+    .day-sep { text-align: center; font-size: var(--fs-micro); color: var(--text-dimmer); margin: 4px 0; }
+    .msg-row { display: flex; flex-direction: column; gap: 4px; max-width: min(74%, 640px); }
+    .msg-row.out { align-self: flex-end; align-items: flex-end; }
+    .msg-meta { display: flex; align-items: center; gap: 6px; font-size: var(--fs-micro); color: var(--text-dim); }
+    .bubble {
+      padding: 10px 13px; border-radius: var(--r-sm); background: var(--bg-container);
+      border: 1px solid var(--border-subtle); font-size: var(--fs-sm); line-height: 1.55;
+    }
+    .msg-row.out .bubble { background: var(--accent-soft); border-color: var(--accent-border); }
+    .email-card { display: flex; flex-direction: column; gap: 6px; }
+    .email-subj { font-weight: 600; font-size: var(--fs-body); color: var(--text-bright); }
+
+    .confirm-strip {
+      margin: 0 18px 10px; padding: 10px 14px; border-radius: var(--r-sm);
+      background: var(--warn-soft); border: 1px solid var(--warn-border);
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: var(--fs-meta);
+    }
+
+    .composer {
+      border-top: 1px solid var(--border-subtle); padding: 12px 18px 14px;
+      display: flex; flex-direction: column; gap: 8px; flex-shrink: 0;
+    }
+    .composer textarea {
+      width: 100%; height: 64px; resize: none; padding: 10px 12px; border-radius: var(--r-sm);
+      border: 1px solid var(--border); background: var(--bg-container); outline: none; font-size: var(--fs-sm);
+    }
+    .composer textarea:focus { border-color: var(--accent); }
+    .composer-foot { display: flex; align-items: center; justify-content: space-between; font-size: var(--fs-meta); color: var(--text-dim); }
+
+    /* Right Slide-over Context Pane (Info / Rules & Digest) */
+    .context-pane {
+      width: 320px; flex-shrink: 0; border-left: 1px solid var(--border-subtle);
+      display: flex; flex-direction: column; min-height: 0; background: var(--bg-base);
+    }
+    .context-tabs { display: flex; border-bottom: 1px solid var(--border-subtle); padding: 0 12px; gap: 4px; }
+    .context-tabs button {
+      height: 40px; padding: 0 10px; border: 0; background: transparent; color: var(--text-dim);
+      font-size: var(--fs-meta); font-weight: 500; border-bottom: 2px solid transparent;
+    }
+    .context-tabs button.active { color: var(--text-bright); border-bottom-color: var(--accent); }
+    .context-body { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 12px; font-size: var(--fs-meta); }
+    .rule-item {
+      padding: 10px 12px; border-radius: var(--r-sm); background: var(--bg-container);
+      border: 1px solid var(--border-subtle); display: flex; flex-direction: column; gap: 4px;
+    }
+
+    @media (max-width: 900px) {
+      .flat-grid { grid-template-columns: 1fr; }
+      .onboard-cards { grid-template-columns: 1fr; }
     }
   </style>
 </head>
 <body>
-<div class="shell">
-  <aside class="sidebar">
-    <button class="side-btn" type="button" onclick="location.href='./prototype.html'">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
-      <span>新建对话（个人智能体）</span>
-    </button>
-    <button class="side-btn" type="button" onclick="location.href='./prototype.html'">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>
-      <span>自动化与每日总结</span>
-    </button>
-    <button class="side-btn active" type="button">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
-      <span>插件与连接器</span>
-    </button>
-    <div class="side-sep"></div>
-    <div class="side-label">统一工作区快捷入口</div>
-    <button class="side-btn" type="button" onclick="location.href='./prototype.html'">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>
-      <span>统一消息收件箱</span>
-    </button>
-    <button class="side-btn" type="button" onclick="location.href='./index.html'">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m15 18-6-6 6-6"/></svg>
-      <span>返回方案总览</span>
-    </button>
-  </aside>
+  <div class="app-root">
+    <!-- Prototype Mode Bar -->
+    <div class="proto-bar">
+      <div class="proto-bar-left">
+        <span class="proto-badge">V2 重构原型</span>
+        <div class="proto-switcher" role="tablist">
+          <button type="button" class="active" data-view="catalog">1. 能力 → 插件（统一目录）</button>
+          <button type="button" data-view="inbox-empty">2. 消息工作区（首次引导）</button>
+          <button type="button" data-view="inbox-live">3. 消息工作区（已连接）</button>
+        </div>
+      </div>
+      <div class="proto-actions">
+        <button type="button" class="btn ghost" id="themeBtn">切换浅色</button>
+      </div>
+    </div>
 
-  <main class="main">
-    <div class="scroll-area">
-      <div class="center-col">
-        <header class="page-head">
-          <h1>插件</h1>
-          <div class="head-right">
-            <div class="seg-tabs" role="tablist">
-              <button type="button" class="active" id="tabMarket" onclick="setView('market')">插件市场</button>
-              <button type="button" id="tabInstalled" onclick="setView('installed')">已安装 (<span id="installedCount">5</span>)</button>
+    <div class="app-body">
+      <!-- ==================== VIEW 1: UNIFIED CATALOG ==================== -->
+      <main class="catalog-page" id="view-catalog">
+        <div class="catalog-wrap">
+          <div class="cap-nav">
+            <span>大模型</span><span>智能体</span><span class="active">插件</span><span>Skill</span><span>MCP</span><span>CLI</span><span>基础工具</span>
+          </div>
+
+          <div class="catalog-toolbar">
+            <div class="search-box">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+              <input id="catSearch" placeholder="搜索插件或连接器..." />
             </div>
-            <button type="button" class="btn" id="themeBtn" onclick="toggleTheme()">切换浅色</button>
+            <div style="display:flex;align-items:center;gap:10px;">
+              <div class="seg-tabs" id="catSeg">
+                <button type="button" class="active" data-cat="all">全部</button>
+                <button type="button" data-cat="connectors">连接器</button>
+                <button type="button" data-cat="plugins">系统插件</button>
+              </div>
+              <button type="button" class="btn primary">安装插件</button>
+            </div>
+          </div>
+
+          <!-- Section 1: Connectors (Focused: Feishu, DingTalk, Email only!) -->
+          <section class="cat-block" data-section="connectors">
+            <div class="cat-head">
+              <div>
+                <h2>消息与邮件连接器</h2>
+                <p>接入飞书、钉钉与邮箱，统一收发消息、支持首页对话一句话代发与每日总结。点击任意项即可侧滑配置。</p>
+              </div>
+              <button type="button" class="btn ghost" onclick="switchView('inbox-live')">打开消息工作区 →</button>
+            </div>
+            <div class="flat-grid" id="connectorGrid"></div>
+          </section>
+
+          <!-- Section 2: System & Extension Plugins (EXACT SAME Antigravity flat row language!) -->
+          <section class="cat-block" data-section="plugins">
+            <div class="cat-head">
+              <div>
+                <h2>系统与扩展插件</h2>
+                <p>Roami 内置的系统级自动化、监控与协作插件。</p>
+              </div>
+            </div>
+            <div class="flat-grid" id="pluginGrid"></div>
+          </section>
+        </div>
+      </main>
+
+      <!-- ==================== VIEW 2: INBOX EMPTY (ONBOARDING) ==================== -->
+      <main class="inbox-shell" id="view-inbox-empty" hidden>
+        <header class="inbox-head">
+          <div class="inbox-head-left">
+            <button type="button" class="icon-btn" onclick="switchView('catalog')" title="返回插件目录">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m15 18-6-6 6-6"/></svg>
+            </button>
+            <strong>消息工作区</strong>
+            <span class="pill">未连接账号</span>
+          </div>
+          <div class="inbox-head-right">
+            <button type="button" class="btn ghost" onclick="switchView('inbox-live')">预览已连接效果</button>
+          </div>
+        </header>
+        <div class="onboarding">
+          <div class="onboarding-box">
+            <div class="onboarding-hero">
+              <h2>连接你的飞书、钉钉或邮箱</h2>
+              <p>绑定后可在 Roami 内统一查看与回复消息，也可以直接在首页对个人智能体说「做完后给林晓发个飞书」或「每天 18:00 帮我总结今日消息」。</p>
+            </div>
+            <div class="onboard-cards">
+              <div class="onboard-card">
+                <div class="logo-tile" id="ob-feishu"></div>
+                <h3>飞书 (Feishu)</h3>
+                <p>两步向导：自动配置应用 + 飞书扫码本人授权，支持多公司账号隔离。</p>
+                <button type="button" class="btn primary" onclick="openDrawer('feishu')">配置飞书</button>
+              </div>
+              <div class="onboard-card">
+                <div class="logo-tile" id="ob-dingtalk"></div>
+                <h3>钉钉 (DingTalk)</h3>
+                <p>扫码 OAuth 接入多组织账号，支持私聊/群聊收发与线上告警联动。</p>
+                <button type="button" class="btn primary" onclick="openDrawer('dingtalk')">配置钉钉</button>
+              </div>
+              <div class="onboard-card">
+                <div class="logo-tile" id="ob-email"></div>
+                <h3>邮箱 (IMAP / SMTP)</h3>
+                <p>支持 Gmail、企业微信邮箱、阿里/网易企业邮与自定义 IMAP/SMTP。</p>
+                <button type="button" class="btn primary" onclick="openDrawer('email')">配置邮箱</button>
+              </div>
+            </div>
+            <div class="onboard-foot">
+              <span>本地已有 SuperWork 数据？可直接只读导入已有账号与最近 500 条历史消息。</span>
+              <button type="button" class="btn" onclick="switchView('inbox-live')">从 SuperWork 一键导入</button>
+            </div>
+          </div>
+        </div>
+      </main>
+
+      <!-- ==================== VIEW 3: INBOX LIVE (SUPERWORK STYLE) ==================== -->
+      <main class="inbox-shell" id="view-inbox-live" hidden>
+        <header class="inbox-head">
+          <div class="inbox-head-left">
+            <button type="button" class="icon-btn" onclick="switchView('catalog')" title="返回插件目录">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m15 18-6-6 6-6"/></svg>
+            </button>
+            <strong>消息工作区</strong>
+            <span class="pill ok">3 个账号已连接</span>
+          </div>
+          <div class="inbox-head-right">
+            <button type="button" class="btn ghost" onclick="openDrawer('feishu')">管理连接器</button>
+            <button type="button" class="btn ghost" id="toggleRulesBtn">规则与每日总结</button>
+            <button type="button" class="btn ghost" title="同步最新消息">同步</button>
           </div>
         </header>
 
-        <div class="search-row">
-          <div class="search-input-wrap">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-dim)" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
-            <input id="searchInput" type="search" placeholder="搜索插件或连接器（如 飞书、钉钉、邮箱、Slack、GitHub、监控）..." oninput="renderCatalog()" />
-          </div>
-          <button type="button" class="filter-btn" title="仅看连接器" onclick="toggleConnectorOnly(this)">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 6h18"/><path d="M7 12h10"/><path d="M10 18h4"/></svg>
-          </button>
-        </div>
-
-        <div class="import-strip">
-          <div>
-            <strong>发现本地 SuperWork 数据</strong>
-            <span style="color:var(--text-dim);margin-left:8px;">可一键迁入已同步的飞书、钉钉、邮箱（IMAP/SMTP）、Slack 与 GitHub 账号与历史消息。</span>
-          </div>
-          <button type="button" class="btn primary" onclick="importSuperWork()">一键导入 SuperWork 数据</button>
-        </div>
-
-        <div id="catalogRoot"></div>
-      </div>
-    </div>
-
-    <div class="drawer-bg" id="drawerBg" onclick="if(event.target===this)closeDrawer()">
-      <div class="drawer">
-        <div class="drawer-head">
-          <strong id="drawerTitle">配置连接器</strong>
-          <button type="button" class="action-icon" onclick="closeDrawer()" aria-label="关闭">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
-          </button>
-        </div>
-        <div class="drawer-body" id="drawerBody"></div>
-      </div>
-    </div>
-  </main>
-</div>
-
-<div class="toast" id="toast"></div>
-
-<script>
-const ITEMS = [
-  {
-    id: 'feishu', category: 'connectors', name: '飞书 (Feishu)', color: '#3370ff', glyph: '飞',
-    desc: '多账号收发消息、搜同事消歧、机器人管家与个人智能体每日总结',
-    installed: true, accounts: 2, cli: 'roami im-bridge (feishu)'
-  },
-  {
-    id: 'dingtalk', category: 'connectors', name: '钉钉 (DingTalk)', color: '#007fff', glyph: '钉',
-    desc: '多组织 OAuth 接入、私聊/群聊收发与线上告警自动派生排障任务',
-    installed: true, accounts: 1, cli: 'roami im-bridge (dingtalk)'
-  },
-  {
-    id: 'email', category: 'connectors', name: '邮箱 (IMAP / POP3 / SMTP)', color: '#2da44e', glyph: '邮',
-    desc: '复用 SuperWork 邮箱引擎，支持公司邮箱 + Gmail 多账号收信、回复与日报',
-    installed: true, accounts: 2, cli: 'roami im-bridge (email)'
-  },
-  {
-    id: 'slack', category: 'connectors', name: 'Slack', color: '#4a154b', glyph: 'S',
-    desc: '频道与私聊限流分页同步、User/Bot Token 接入与回复',
-    installed: false, accounts: 0, cli: 'roami im-bridge (slack)'
-  },
-  {
-    id: 'github', category: 'connectors', name: 'GitHub Inbox & Issues', color: '#24292f', glyph: 'G',
-    desc: '只读聚合个人通知 Inbox 与指定仓库 Issues / 评论，进入每日研发总结',
-    installed: false, accounts: 0, cli: 'roami im-bridge (github)'
-  },
-  {
-    id: 'cron', category: 'system', name: '定时任务 (Cron)', color: '#8957e5', glyph: '时',
-    desc: '按节拍触发 Agent 巡检、每日消息总结与自动汇报',
-    installed: true, accounts: 0, cli: 'roami cron'
-  },
-  {
-    id: 'hostmonitor', category: 'system', name: '主机监控 (Host Monitor)', color: '#d29922', glyph: '监',
-    desc: '实时监控本机 CPU / 内存 / Swap，支持阈值告警与自动治理',
-    installed: true, accounts: 0, cli: 'roami host-monitor'
-  },
-  {
-    id: 'keepalive', category: 'system', name: '会话守护 (Keepalive)', color: '#1f6feb', glyph: '守',
-    desc: '监控长耗时开发会话，屏幕停滞自动唤醒跟进',
-    installed: false, accounts: 0, cli: 'roami keepalive'
-  },
-  {
-    id: 'reviewmesh', category: 'system', name: '智能评审 (Review Mesh)', color: '#cf222e', glyph: '审',
-    desc: '多 Agent 交叉代码审查，自动汇总阻塞项与修复建议',
-    installed: false, accounts: 0, cli: 'roami review-mesh'
-  }
-];
-
-const CATEGORIES = [
-  { id: 'connectors', title: '消息与协作连接器 (Connectors)', desc: '接入飞书、钉钉、邮箱、Slack 与 GitHub，共享统一消息库、动态规则脚本与首页个人智能体通路。' },
-  { id: 'system', title: '系统与自动化插件 (Platform Plugins)', desc: '扩展 Roami 定时调度、主机监控、会话守护与多 Agent 协作能力。' }
-];
-
-let viewMode = 'market';
-let connectorOnly = false;
-
-function showToast(msg) {
-  const t = document.getElementById('toast');
-  t.textContent = msg;
-  t.style.display = 'block';
-  clearTimeout(window._t);
-  window._t = setTimeout(() => t.style.display = 'none', 2600);
-}
-
-function setView(v) {
-  viewMode = v;
-  document.getElementById('tabMarket').classList.toggle('active', v === 'market');
-  document.getElementById('tabInstalled').classList.toggle('active', v === 'installed');
-  renderCatalog();
-}
-
-function toggleConnectorOnly(btn) {
-  connectorOnly = !connectorOnly;
-  btn.style.borderColor = connectorOnly ? 'var(--accent)' : 'var(--border)';
-  btn.style.color = connectorOnly ? 'var(--accent)' : 'var(--text-dim)';
-  renderCatalog();
-}
-
-function toggleTheme() {
-  const h = document.documentElement;
-  const next = h.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
-  h.setAttribute('data-theme', next);
-  document.getElementById('themeBtn').textContent = next === 'dark' ? '切换浅色' : '切换深色';
-}
-
-function renderCatalog() {
-  const q = (document.getElementById('searchInput').value || '').trim().toLowerCase();
-  document.getElementById('installedCount').textContent = ITEMS.filter(i => i.installed).length;
-  const root = document.getElementById('catalogRoot');
-  let html = '';
-
-  CATEGORIES.forEach(cat => {
-    if (connectorOnly && cat.id !== 'connectors') return;
-    const rows = ITEMS.filter(item => {
-      if (item.category !== cat.id) return false;
-      if (viewMode === 'installed' && !item.installed) return false;
-      if (q && !(item.name + ' ' + item.desc + ' ' + item.id).toLowerCase().includes(q)) return false;
-      return true;
-    });
-    if (!rows.length) return;
-    html += `<section class="cat-section">
-      <h2 class="cat-title">${cat.title}</h2>
-      <p class="cat-desc">${cat.desc}</p>
-      <div class="plugin-grid">
-        ${rows.map(item => `
-          <div class="plugin-item">
-            <span class="plugin-logo" style="background:${item.color}">${item.glyph}</span>
-            <div class="plugin-text">
-              <div class="plugin-name-row">
-                <span class="plugin-name">${item.name}</span>
-                ${item.installed ? `<span class="badge ok">${item.accounts ? item.accounts + ' 个账号' : '已启用'}</span>` : ''}
+        <div class="inbox-split">
+          <!-- Left Rail: ZERO horizontal scrollbars! -->
+          <aside class="conv-rail">
+            <div class="conv-top">
+              <div class="rail-search">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+                <input id="railSearch" placeholder="搜索会话或消息" />
               </div>
-              <div class="plugin-desc">${item.desc}</div>
+              <div class="rail-filter-bar">
+                <div class="mini-seg" id="unreadSeg">
+                  <button type="button" class="active" data-u="all">全部</button>
+                  <button type="button" data-u="unread">未读 (4)</button>
+                </div>
+                <select class="rail-select" id="sourceSelect" aria-label="按来源筛选">
+                  <option value="all">全部来源</option>
+                  <option value="feishu">飞书 · 核心研发</option>
+                  <option value="dingtalk">钉钉 · 客户支持</option>
+                  <option value="email">工作邮箱</option>
+                </select>
+              </div>
             </div>
-            <button type="button" class="action-icon" aria-label="${item.installed ? '管理 ' : '添加 '}${item.name}" onclick="openItem('${item.id}')">
-              ${item.installed
-                ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg>'
-                : '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 5v14"/><path d="M5 12h14"/></svg>'}
+            <div class="conv-list" id="convList"></div>
+          </aside>
+
+          <!-- Center Message Thread -->
+          <section class="thread-pane">
+            <div class="thread-head">
+              <div class="thread-head-info">
+                <strong id="tTitle">林晓</strong>
+                <span id="tMeta">飞书 · 核心研发 · 私聊</span>
+              </div>
+              <div style="display:flex;gap:4px;">
+                <button type="button" class="icon-btn" id="infoToggleBtn" title="会话详情">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+                </button>
+              </div>
+            </div>
+
+            <div class="msg-stream" id="msgStream"></div>
+
+            <!-- Inline Pending Agent Send Confirmation (only shown when pending exists) -->
+            <div class="confirm-strip" id="confirmStrip">
+              <div>
+                <span class="pill warn">Agent 待确认发信</span>
+                <span style="margin-left:6px;">首页智能体请求以「钉钉 · 客户支持」发给 <strong>线上告警值班群</strong>：「已定位根因并合入修复。」</span>
+              </div>
+              <div style="display:flex;gap:6px;">
+                <button type="button" class="btn primary" onclick="document.getElementById('confirmStrip').hidden=true">确认发送</button>
+                <button type="button" class="btn ghost" onclick="document.getElementById('confirmStrip').hidden=true">取消</button>
+              </div>
+            </div>
+
+            <div class="composer">
+              <textarea placeholder="输入消息，Enter 发送，Shift+Enter 换行"></textarea>
+              <div class="composer-foot">
+                <span id="composerHint">以 飞书 · 核心研发 身份发送</span>
+                <button type="button" class="btn primary">发送</button>
+              </div>
+            </div>
+          </section>
+
+          <!-- Collapsible Right Context Pane (Info / Rules & Daily Digest) -->
+          <aside class="context-pane" id="contextPane">
+            <div class="context-tabs">
+              <button type="button" class="active" data-ctx="rules">规则与每日总结</button>
+              <button type="button" data-ctx="info">会话详情</button>
+            </div>
+            <div class="context-body" id="ctxRules">
+              <div style="display:flex;align-items:center;justify-content:space-between;">
+                <strong>首页个人智能体通路</strong>
+                <span class="pill ok">已开启 · v3</span>
+              </div>
+              <div class="rule-item">
+                <div style="display:flex;justify-content:space-between;"><strong>每日消息总结</strong><span class="pill accent">18:00</span></div>
+                <span style="color:var(--text-dim);">自动聚合飞书、钉钉与邮箱近 24h 消息，推送三段式总结至首页个人智能体。</span>
+                <button type="button" class="btn" style="margin-top:6px;width:100%;">立即生成今日总结</button>
+              </div>
+              <div class="rule-item">
+                <div style="display:flex;justify-content:space-between;"><strong>规则 1：发布协作消息</strong><span class="pill accent">draft_reply</span></div>
+                <span style="color:var(--text-dim);">飞书私聊包含「发布/审批」→ 唤醒首页智能体起草回复。</span>
+              </div>
+              <div class="rule-item">
+                <div style="display:flex;justify-content:space-between;"><strong>规则 2：未读重要邮件</strong><span class="pill">notify</span></div>
+                <span style="color:var(--text-dim);">邮箱未读含「预算/账单」→ 即时摘要提醒。</span>
+              </div>
+              <span style="color:var(--text-dimmer);">提示：在首页直接对个人智能体说「帮我改一下消息规则」即可动态调整 <code>rules.py</code>。</span>
+            </div>
+            <div class="context-body" id="ctxInfo" hidden>
+              <div><span style="color:var(--text-dim);">会话名称</span><br/><strong>林晓</strong></div>
+              <div><span style="color:var(--text-dim);">所属账号</span><br/><strong>飞书 · 核心研发</strong></div>
+              <div><span style="color:var(--text-dim);">Agent 发信策略</span><br/><span class="pill ok">白名单直发</span></div>
+              <div><span style="color:var(--text-dim);">Chat ID</span><br/><code>oc_linxiao_8921</code></div>
+            </div>
+          </aside>
+        </div>
+      </main>
+
+      <!-- ==================== SLIDE-OVER CONFIG DRAWER ==================== -->
+      <div class="drawer-backdrop" id="drawerBackdrop" hidden>
+        <div class="drawer" role="dialog" aria-label="连接器配置">
+          <div class="drawer-head">
+            <div class="drawer-title">
+              <span class="logo-tile" id="drawerLogo" style="width:32px;height:32px;"></span>
+              <h3 id="drawerTitle">配置飞书</h3>
+            </div>
+            <button type="button" class="icon-btn" onclick="closeDrawer()" aria-label="关闭">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
             </button>
           </div>
-        `).join('')}
+          <div class="drawer-body" id="drawerBody"></div>
+        </div>
       </div>
-    </section>`;
-  });
+    </div>
+  </div>
 
-  root.innerHTML = html || '<div style="padding:40px;text-align:center;color:var(--text-dim);">没有匹配的插件或连接器</div>';
-}
+  <script>
+    const LOGOS = {
+      feishu: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M4.2 5.2c2.9 1.6 6.2 4.1 8.4 7.3L8.7 15.1C6.6 12.2 4.8 9.2 4.2 5.2Z" fill="#00D6B9"/><path d="M12.6 12.5c2.2-1.8 4.9-3.1 7.4-3.7-.7 3.7-2.8 7-6 9.1-1.9 1.3-4.2 2-6.5 2.1l5.1-7.5Z" fill="#3370FF"/><path d="M7.5 20c1.4-2.1 2.7-4.4 5.1-7.5L8.7 15.1C7.8 16.6 7.4 18.2 7.5 20Z" fill="#133C9A"/></svg>',
+      dingtalk: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none"><rect x="2" y="2" width="20" height="20" rx="5.5" fill="#0089FF"/><path d="M16.9 7.4c-1.8.4-4.7-.1-6.9-1.1-.6-.3-1.2.2-1 1 .5 1.8 1.9 3.6 4.1 4.2-1.5.4-3.1.2-4.3-.2-.5-.2-.9.3-.7.8.6 1.5 2.1 2.6 4.1 2.8l-.8 3.2c-.1.4.4.7.7.4l4.8-5.1c.4-.4.1-1-.4-1h-1.8l2.5-4c.3-.5-.1-1.1-.7-1Z" fill="#fff"/></svg>',
+      email: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none"><rect x="2.5" y="4.5" width="19" height="15" rx="3" fill="#2563EB" fill-opacity="0.16" stroke="#3B82F6" stroke-width="1.6"/><path d="M3.5 6.5 12 13l8.5-6.5" stroke="#EF4444" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+      cron: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none"><rect x="2" y="2" width="20" height="20" rx="5.5" fill="#6366F1" fill-opacity="0.16"/><circle cx="12" cy="12" r="6.8" stroke="#6366F1" stroke-width="1.9"/><path d="M12 8.2V12l2.8 1.8" stroke="#818CF8" stroke-width="2" stroke-linecap="round"/><circle cx="17.5" cy="6.5" r="2" fill="#38BDF8"/></svg>',
+      monitor: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none"><rect x="2" y="2" width="20" height="20" rx="5.5" fill="#10B981" fill-opacity="0.15"/><path d="M4.5 13h3.2l2.1-5.2 3.1 8.4 2.2-4.7 1.6 1.5h2.8" stroke="#10B981" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="18.2" cy="7.2" r="1.6" fill="#34D399"/></svg>',
+      keepalive: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none"><rect x="2" y="2" width="20" height="20" rx="5.5" fill="#F59E0B" fill-opacity="0.15"/><path d="M12 4.6 18 7.2v4.6c0 3.7-2.5 6.8-6 7.9-3.5-1.1-6-4.2-6-7.9V7.2L12 4.6Z" fill="#F59E0B" fill-opacity="0.24" stroke="#F59E0B" stroke-width="1.7"/><path d="M9 12.2h1.8l1.1-2.4 1.4 4.2 1-1.8H16" stroke="#10B981" stroke-width="1.8" stroke-linecap="round"/></svg>',
+      review: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none"><rect x="2" y="2" width="20" height="20" rx="5.5" fill="#8B5CF6" fill-opacity="0.16"/><circle cx="8" cy="8.2" r="2.3" fill="#8B5CF6"/><circle cx="16.2" cy="8.2" r="2.3" fill="#38BDF8"/><circle cx="12.1" cy="16.2" r="2.3" fill="#A78BFA"/><path d="M10.2 8.2h3.7M9.1 10.3l2 3.9M15.1 10.3l-2 3.9" stroke="#8B5CF6" stroke-width="1.6" stroke-linecap="round"/></svg>',
+    };
 
-function openItem(id) {
-  const item = ITEMS.find(i => i.id === id);
-  document.getElementById('drawerTitle').textContent = item.name + ' · 配置与授权';
-  const body = document.getElementById('drawerBody');
-  if (id === 'email') {
-    body.innerHTML = `
-      <div class="card-box">复用 SuperWork <code>mail.go</code> 纯 Go 引擎：支持多邮箱（工作邮箱 + 个人 Gmail），回复自动带 <code>In-Reply-To</code> 不串号，直接汇入首页个人智能体与每日消息总结。</div>
-      <div class="field"><label>账号名称</label><input value="公司工作邮箱" /></div>
-      <div class="field-row">
-        <div class="field"><label>收信协议</label><select><option>IMAP (TLS 993)</option><option>POP3 (TLS 995)</option></select></div>
-        <div class="field"><label>IMAP 服务器</label><input value="imap.exmail.qq.com" /></div>
-      </div>
-      <div class="field-row">
-        <div class="field"><label>邮箱地址</label><input value="dev@company.com" /></div>
-        <div class="field"><label>授权码 / 密码</label><input type="password" value="••••••••••" /></div>
-      </div>
-      <div class="field-row">
-        <div class="field"><label>SMTP 发信服务器</label><input value="smtp.exmail.qq.com:465" /></div>
-        <div class="field"><label>Agent 发信策略</label><select><option>每次发信前确认</option><option>白名单直发</option><option>仅保存草稿</option></select></div>
-      </div>
-      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px;">
-        <button type="button" class="btn" onclick="closeDrawer()">取消</button>
-        <button type="button" class="btn primary" onclick="installAndSave('email')">测试连接并保存</button>
-      </div>
-    `;
-  } else if (id === 'feishu' || id === 'dingtalk') {
-    body.innerHTML = `
-      <div class="card-box">支持添加多个 ${item.name} 账号（独立隔离 CLIHome），自动绑定到 <code>roami im-bridge</code> 与 <code>/v1/tool-directory</code>，并接入统一消息收件箱与每日总结。</div>
-      <div class="field"><label>账号备注名</label><input placeholder="例如：${item.name} · 主公司账号" /></div>
-      <div class="field"><label>Agent 发信策略</label><select><option>每次发信前确认（推荐）</option><option>白名单直发，其余确认</option><option>仅保存草稿</option></select></div>
-      <div class="field"><label>个人智能体入站</label><select><option>开启（遵循 rules.py 动态规则脚本）</option><option>仅参与每日 18:00 总结</option><option>关闭</option></select></div>
-      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px;">
-        <button type="button" class="btn" onclick="closeDrawer()">取消</button>
-        <button type="button" class="btn primary" onclick="installAndSave('${id}')">发起 OAuth 扫码授权</button>
-      </div>
-    `;
-  } else if (id === 'slack' || id === 'github') {
-    body.innerHTML = `
-      <div class="card-box">复用 SuperWork <code>${id}.go</code> 纯 Go 传输层，无需额外运行环境。接入后消息/动态自动汇入统一收件箱与每日总结。</div>
-      <div class="field"><label>账号名称</label><input placeholder="${item.name} · 工作账号" /></div>
-      <div class="field"><label>Access Token</label><input type="password" placeholder="${id === 'slack' ? 'xoxp-... / xoxb-...' : 'ghp_...'}" /></div>
-      ${id === 'github' ? '<div class="field"><label>订阅仓库（逗号分隔）</label><input placeholder="ybz21/Roami, blade-hq/super-work" /></div>' : ''}
-      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px;">
-        <button type="button" class="btn" onclick="closeDrawer()">取消</button>
-        <button type="button" class="btn primary" onclick="installAndSave('${id}')">验证 Token 并启用</button>
-      </div>
-    `;
-  } else {
-    body.innerHTML = `
-      <div class="card-box">Roami 系统插件（<code>${item.cli}</code>）。启用后自动同步能力到 Agent 工具目录。</div>
-      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px;">
-        <button type="button" class="btn" onclick="closeDrawer()">关闭</button>
-        <button type="button" class="btn primary" onclick="installAndSave('${id}')">${item.installed ? '保存配置' : '安装并启用'}</button>
-      </div>
-    `;
-  }
-  document.getElementById('drawerBg').classList.add('open');
-}
+    const CONNECTORS = [
+      { id: 'feishu', name: '飞书 (Feishu)', desc: '多账号个人消息、同事搜索消歧、扫码授权与机器人管家', status: '1 个账号已连接', connected: true },
+      { id: 'dingtalk', name: '钉钉 (DingTalk)', desc: '多组织 OAuth 接入、私聊/群聊收发与线上告警联动', status: '1 个账号已连接', connected: true },
+      { id: 'email', name: '邮箱 (IMAP / SMTP)', desc: '支持 Gmail、企业微信邮箱与自定义 IMAP/SMTP 多账号收发', status: '未连接', connected: false },
+    ];
+    const PLUGINS = [
+      { id: 'cron', name: '定时任务', desc: '按 cron 排期自动执行命令或启动 Agent，内置常驻调度器', status: '内置 · 运行中' },
+      { id: 'monitor', name: '主机监控', desc: 'CPU / GPU / 内存 / 磁盘 / 网络实时快照与趋势仪表盘', status: '内置 · 运行中' },
+      { id: 'keepalive', name: '会话守护', desc: '安静过久自动按规则催醒受守会话，连续无响应则通知你', status: '内置 · 运行中' },
+      { id: 'review', name: '智能互审', desc: '对当前变更拉起 reviewer Agent，产出结构化 finding', status: '内置 · 就绪' },
+    ];
 
-function closeDrawer() { document.getElementById('drawerBg').classList.remove('open'); }
-function installAndSave(id) {
-  const item = ITEMS.find(i => i.id === id);
-  item.installed = true;
-  if (item.category === 'connectors') item.accounts = Math.max(1, item.accounts + (item.accounts === 0 ? 1 : 0));
-  closeDrawer();
-  renderCatalog();
-  showToast(item.name + ' 已启用并自动同步到 Agent 能力目录');
-}
-function importSuperWork() {
-  ['feishu', 'dingtalk', 'email', 'slack', 'github'].forEach(id => {
-    const it = ITEMS.find(x => x.id === id);
-    it.installed = true;
-    if (it.accounts === 0) it.accounts = 1;
-  });
-  renderCatalog();
-  showToast('已从 SuperWork 导入 5 类连接器账号与历史消息');
-}
+    function renderCatalog() {
+      document.getElementById('connectorGrid').innerHTML = CONNECTORS.map(c => `
+        <article class="flat-row" onclick="openDrawer('${c.id}')">
+          <span class="logo-tile">${LOGOS[c.id]}</span>
+          <div class="row-main">
+            <div class="row-title">
+              <strong>${c.name}</strong>
+              <span class="pill ${c.connected ? 'ok' : ''}">${c.status}</span>
+            </div>
+            <div class="row-desc">${c.desc}</div>
+          </div>
+          <div class="row-end">
+            <button type="button" class="btn ghost">${c.connected ? '配置' : '连接'}</button>
+          </div>
+        </article>
+      `).join('');
 
-renderCatalog();
-</script>
+      document.getElementById('pluginGrid').innerHTML = PLUGINS.map(p => `
+        <article class="flat-row">
+          <span class="logo-tile">${LOGOS[p.id]}</span>
+          <div class="row-main">
+            <div class="row-title">
+              <strong>${p.name}</strong>
+              <span class="pill">${p.status}</span>
+            </div>
+            <div class="row-desc">${p.desc}</div>
+          </div>
+          <div class="row-end">
+            <button type="button" class="icon-btn" title="更多操作">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg>
+            </button>
+          </div>
+        </article>
+      `).join('');
+
+      document.getElementById('ob-feishu').innerHTML = LOGOS.feishu;
+      document.getElementById('ob-dingtalk').innerHTML = LOGOS.dingtalk;
+      document.getElementById('ob-email').innerHTML = LOGOS.email;
+    }
+
+    function openDrawer(type) {
+      const titles = { feishu: '飞书 (Feishu) 连接配置', dingtalk: '钉钉 (DingTalk) 连接配置', email: '邮箱 (IMAP / SMTP) 连接配置' };
+      document.getElementById('drawerTitle').textContent = titles[type] || '配置';
+      document.getElementById('drawerLogo').innerHTML = LOGOS[type] || '';
+      const body = document.getElementById('drawerBody');
+
+      if (type === 'feishu' || type === 'dingtalk') {
+        const pname = type === 'feishu' ? '飞书' : '钉钉';
+        body.innerHTML = `
+          <div class="field">
+            <span>账号备注名称</span>
+            <input value="${pname} · 核心研发" />
+          </div>
+          <div class="step-card">
+            <div class="step-head">
+              <div class="step-left"><span class="step-num done">1</span><strong>配置${pname}应用</strong></div>
+              <span class="pill ok">已完成</span>
+            </div>
+            <div class="step-content">已自动检测本机 CLI 环境并完成应用初始化，无需手动填写 App Secret。</div>
+          </div>
+          <div class="step-card">
+            <div class="step-head">
+              <div class="step-left"><span class="step-num">2</span><strong>${pname}扫码本人授权</strong></div>
+              <span class="pill accent">等待扫码</span>
+            </div>
+            <div class="step-content">
+              <div class="qr-panel">
+                <div class="qr-mock" aria-hidden="true">
+                  <span></span><span></span><span></span><span class="w"></span><span></span>
+                  <span></span><span class="w"></span><span></span><span></span><span class="w"></span>
+                  <span></span><span></span><span class="w"></span><span></span><span></span>
+                  <span class="w"></span><span></span><span></span><span class="w"></span><span></span>
+                  <span></span><span class="w"></span><span></span><span></span><span></span>
+                </div>
+                <div style="display:flex;flex-direction:column;gap:8px;">
+                  <span>使用手机${pname}扫码，或直接打开授权链接完成登录。</span>
+                  <div style="display:flex;gap:8px;">
+                    <button type="button" class="btn primary">打开授权页</button>
+                    <button type="button" class="btn ghost">复制链接</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="step-card">
+            <div class="step-head">
+              <div class="step-left"><span class="step-num">3</span><strong>Agent 发信安全策略</strong></div>
+              <span class="pill">宿主强校验</span>
+            </div>
+            <div class="step-content">
+              <div class="field">
+                <span>发信确认模式</span>
+                <select><option>每次发信前确认（推荐）</option><option>白名单直发，其余确认</option><option>仅保存草稿</option></select>
+              </div>
+              <div class="field">
+                <span>白名单同事 / 群（逗号分隔）</span>
+                <input placeholder="例如：林晓, 产品研发群" />
+              </div>
+            </div>
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:center;padding-top:4px;">
+            <button type="button" class="btn ghost" onclick="closeDrawer();switchView('inbox-live')">打开消息工作区 →</button>
+            <button type="button" class="btn primary" onclick="closeDrawer()">保存配置</button>
+          </div>
+        `;
+      } else {
+        body.innerHTML = `
+          <div class="field">
+            <span>快捷预设（自动填充服务器地址）</span>
+            <div class="preset-row">
+              <button type="button" class="preset-chip active">Gmail</button>
+              <button type="button" class="preset-chip">企业微信邮箱</button>
+              <button type="button" class="preset-chip">阿里企业邮</button>
+              <button type="button" class="preset-chip">网易邮箱</button>
+              <button type="button" class="preset-chip">自定义</button>
+            </div>
+          </div>
+          <div class="field-grid">
+            <label class="field field-full"><span>账号名称</span><input value="工作邮箱 (Gmail)" /></label>
+            <label class="field field-full"><span>邮箱地址</span><input placeholder="you@company.com" /></label>
+            <label class="field field-full"><span>应用专用密码 / 授权码</span><input type="password" placeholder="保存于插件独立安全存储，不回显" /></label>
+            <label class="field"><span>IMAP 服务器</span><input value="imap.gmail.com" /></label>
+            <label class="field"><span>IMAP 端口 (SSL)</span><input value="993" /></label>
+            <label class="field"><span>SMTP 服务器</span><input value="smtp.gmail.com" /></label>
+            <label class="field"><span>SMTP 端口 (SSL)</span><input value="465" /></label>
+            <label class="field field-full"><span>Agent 发信策略</span>
+              <select><option>每次发信前确认（推荐）</option><option>白名单直发</option><option>仅保存草稿</option></select>
+            </label>
+          </div>
+          <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:8px;">
+            <button type="button" class="btn ghost" onclick="closeDrawer()">取消</button>
+            <button type="button" class="btn primary" onclick="closeDrawer();switchView('inbox-live')">测试连接并保存</button>
+          </div>
+        `;
+      }
+      document.getElementById('drawerBackdrop').hidden = false;
+    }
+
+    function closeDrawer() {
+      document.getElementById('drawerBackdrop').hidden = true;
+    }
+    document.getElementById('drawerBackdrop').addEventListener('click', (e) => {
+      if (e.target.id === 'drawerBackdrop') closeDrawer();
+    });
+
+    // Mock Conversations for Inbox Live
+    const CHATS = [
+      { id: 'c1', platform: 'feishu', account: '飞书 · 核心研发', name: '林晓', color: '#6284da', time: '09:42', unread: 2, type: '私聊', preview: '发布单我已经核对完了，跑完测试给我发个消息', msgs: [
+        { dir: 'in', sender: '林晓', time: '09:15', text: '上午好，IM 连接器这周能一起测一下飞书和邮箱吗？' },
+        { dir: 'out', sender: '我', time: '09:28', agent: true, text: '可以，我刚把统一连接器契约和纯 Go 邮箱 IMAP/SMTP 合进 main 了。' },
+        { dir: 'in', sender: '林晓', time: '09:42', text: '发布单我已经核对完了，你那边跑完测试给我发个消息。' },
+      ]},
+      { id: 'c2', platform: 'email', account: '工作邮箱', name: 'Q4 基础设施预算审批', color: '#db9b61', time: '昨天', unread: 1, type: '邮件', preview: '请在本周五前确认 GPU 节点扩容清单。', msgs: [
+        { dir: 'in', sender: 'finance@company.com', time: '昨天 17:30', email: true, subject: 'Re: Q4 基础设施预算审批', text: '请在本周五前确认 GPU 节点扩容清单，并在邮件中回复确认。' },
+      ]},
+      { id: 'c3', platform: 'dingtalk', account: '钉钉 · 客户支持', name: '线上告警值班群', color: '#57a99c', time: '昨天', unread: 1, type: '群聊', preview: '[已恢复] 华东节点 P99 延迟恢复正常', msgs: [
+        { dir: 'in', sender: '监控机器人', time: '昨天 21:05', text: '[已恢复] 华东节点 P99 延迟恢复正常，持续时间 3 分钟。' },
+      ]},
+    ];
+    let activeChat = 'c1';
+
+    function renderInbox() {
+      const u = document.querySelector('#unreadSeg .active')?.dataset.u || 'all';
+      const src = document.getElementById('sourceSelect').value;
+      const q = document.getElementById('railSearch').value.trim().toLowerCase();
+      const filtered = CHATS.filter(c => (u === 'all' || c.unread > 0) && (src === 'all' || c.platform === src) && (!q || (c.name + c.preview).toLowerCase().includes(q)));
+      document.getElementById('convList').innerHTML = filtered.map(c => `
+        <button type="button" class="conv-item ${c.id === activeChat ? 'active' : ''}" onclick="selectChat('${c.id}')">
+          <span class="avatar-wrap">
+            <span class="avatar" style="background:${c.color}">${c.name[0]}</span>
+            <span class="avatar-corner">${LOGOS[c.platform].replace(/width="22" height="22"/, 'width="11" height="11"')}</span>
+          </span>
+          <div class="conv-info">
+            <div class="conv-r1"><strong>${c.name}</strong><time>${c.time}</time></div>
+            <div class="conv-r2">
+              <span class="conv-preview">${c.preview}</span>
+              ${c.unread ? `<span class="unread-dot">${c.unread}</span>` : ''}
+            </div>
+          </div>
+        </button>
+      `).join('');
+
+      const cur = CHATS.find(c => c.id === activeChat) || CHATS[0];
+      document.getElementById('tTitle').textContent = cur.name;
+      document.getElementById('tMeta').textContent = `${cur.account} · ${cur.type}`;
+      document.getElementById('composerHint').textContent = `以 ${cur.account} 身份发送`;
+      document.getElementById('msgStream').innerHTML = '<div class="day-sep">今天</div>' + cur.msgs.map(m => `
+        <div class="msg-row ${m.dir}">
+          <div class="msg-meta">
+            <span>${m.sender}</span><span>${m.time}</span>
+            ${m.agent ? '<span class="pill accent">Agent 代发</span>' : ''}
+          </div>
+          <div class="bubble">${m.email ? `<div class="email-card"><div class="email-subj">${m.subject}</div><div>${m.text}</div></div>` : m.text}</div>
+        </div>
+      `).join('');
+    }
+    function selectChat(id) { activeChat = id; renderInbox(); }
+
+    function switchView(v) {
+      document.querySelectorAll('.proto-switcher button').forEach(b => b.classList.toggle('active', b.dataset.view === v));
+      document.getElementById('view-catalog').hidden = v !== 'catalog';
+      document.getElementById('view-inbox-empty').hidden = v !== 'inbox-empty';
+      document.getElementById('view-inbox-live').hidden = v !== 'inbox-live';
+    }
+    document.querySelectorAll('.proto-switcher button').forEach(b => b.addEventListener('click', () => switchView(b.dataset.view)));
+    document.querySelectorAll('#catSeg button').forEach(b => b.addEventListener('click', () => {
+      document.querySelectorAll('#catSeg button').forEach(x => x.classList.toggle('active', x === b));
+      const cat = b.dataset.cat;
+      document.querySelector('[data-section="connectors"]').hidden = cat === 'plugins';
+      document.querySelector('[data-section="plugins"]').hidden = cat === 'connectors';
+    }));
+    document.querySelectorAll('#unreadSeg button').forEach(b => b.addEventListener('click', () => {
+      document.querySelectorAll('#unreadSeg button').forEach(x => x.classList.toggle('active', x === b));
+      renderInbox();
+    }));
+    document.getElementById('sourceSelect').addEventListener('change', renderInbox);
+    document.getElementById('railSearch').addEventListener('input', renderInbox);
+    document.querySelectorAll('.context-tabs button').forEach(b => b.addEventListener('click', () => {
+      document.querySelectorAll('.context-tabs button').forEach(x => x.classList.toggle('active', x === b));
+      document.getElementById('ctxRules').hidden = b.dataset.ctx !== 'rules';
+      document.getElementById('ctxInfo').hidden = b.dataset.ctx !== 'info';
+    }));
+    document.getElementById('toggleRulesBtn').addEventListener('click', () => {
+      const p = document.getElementById('contextPane');
+      p.hidden = !p.hidden;
+    });
+    document.getElementById('infoToggleBtn').addEventListener('click', () => {
+      const p = document.getElementById('contextPane');
+      p.hidden = false;
+      document.querySelector('.context-tabs button[data-ctx="info"]').click();
+    });
+    document.getElementById('themeBtn').addEventListener('click', () => {
+      const root = document.documentElement;
+      const next = root.dataset.theme === 'dark' ? 'light' : 'dark';
+      root.dataset.theme = next;
+      document.getElementById('themeBtn').textContent = next === 'dark' ? '切换浅色' : '切换深色';
+    });
+
+    renderCatalog();
+    renderInbox();
+  </script>
 </body>
 </html>
