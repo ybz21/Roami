@@ -9,40 +9,26 @@
       window.parent.postMessage({ source: 'roami-plugin', type, reqId, payload }, '*')
     })
   }
-
-  function runCmd(command, args = {}) {
-    return callHost('plugin:runCommand', { command, args })
-  }
-
-  function toast(level, text) {
-    return callHost('plugin:toast', { level, text }).catch(() => {})
-  }
+  const runCmd = (command, args = {}) => callHost('plugin:runCommand', { command, args })
+  const toast = (level, text) => callHost('plugin:toast', { level, text }).catch(() => {})
 
   function applyContext(ctx) {
     if (!ctx) return
     const root = document.documentElement
     if (ctx.theme) root.dataset.theme = ctx.theme
     if (ctx.tokens) {
-      for (const [k, v] of Object.entries(ctx.tokens)) {
-        root.style.setProperty(k, v)
-      }
+      for (const [k, v] of Object.entries(ctx.tokens)) root.style.setProperty(k, v)
     }
     if (ctx.layout) {
       root.dataset.size = ctx.layout.size || 'large'
       root.dataset.pointer = ctx.layout.pointer || 'fine'
-    }
-    if (ctx.subRoute) {
-      handleSubRoute(ctx.subRoute)
     }
   }
 
   window.addEventListener('message', (event) => {
     const msg = event.data
     if (!msg || msg.source !== 'roami-host') return
-    if (msg.type === 'host:init' || msg.type === 'host:context') {
-      applyContext(msg.context)
-      return
-    }
+    if (msg.type === 'host:init' || msg.type === 'host:context') { applyContext(msg.context); return }
     if (msg.type === 'host:response' && pending.has(msg.reqId)) {
       const { resolve, reject } = pending.get(msg.reqId)
       pending.delete(msg.reqId)
@@ -51,38 +37,46 @@
     }
   })
 
-  const PLATFORMS = [
-    { id: 'feishu', name: '飞书', desc: '多账号个人消息、同事消歧、机器人管家与入站规则', svg: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M4.2 5.2c2.9 1.6 6.2 4.1 8.4 7.3L8.7 15.1C6.6 12.2 4.8 9.2 4.2 5.2Z" fill="#00D6B9"/><path d="M12.6 12.5c2.2-1.8 4.9-3.1 7.4-3.7-.7 3.7-2.8 7-6 9.1-1.9 1.3-4.2 2-6.5 2.1l5.1-7.5Z" fill="#3370FF"/><path d="M7.5 20c1.4-2.1 2.7-4.4 5.1-7.5L8.7 15.1C7.8 16.6 7.4 18.2 7.5 20Z" fill="#133C9A"/></svg>' },
-    { id: 'dingtalk', name: '钉钉', desc: '多组织 OAuth 接入、私聊/群聊收发与告警联动', svg: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none"><rect x="2" y="2" width="20" height="20" rx="5.5" fill="#0089FF"/><path d="M16.9 7.4c-1.8.4-4.7-.1-6.9-1.1-.6-.3-1.2.2-1 1 .5 1.8 1.9 3.6 4.1 4.2-1.5.4-3.1.2-4.3-.2-.5-.2-.9.3-.7.8.6 1.5 2.1 2.6 4.1 2.8l-.8 3.2c-.1.4.4.7.7.4l4.8-5.1c.4-.4.1-1-.4-1h-1.8l2.5-4c.3-.5-.1-1.1-.7-1Z" fill="#FFFFFF"/></svg>' },
-    { id: 'email', name: '邮箱', desc: '纯 Go IMAP/SMTP 实时收发，支持工作邮箱与 Gmail 多账号', svg: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none"><rect x="2.5" y="4.5" width="19" height="15" rx="3" fill="#2563EB" fill-opacity="0.16" stroke="#3B82F6" stroke-width="1.6"/><path d="M3.5 6.5 12 13l8.5-6.5" stroke="#EF4444" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>' },
-    { id: 'slack', name: 'Slack', desc: '频道与私聊同步、Token 接入与团队协作消息', svg: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M6.2 14.2a1.8 1.8 0 1 1-1.8-1.8h1.8v1.8Zm.9 0a1.8 1.8 0 1 1 3.6 0v4.6a1.8 1.8 0 1 1-3.6 0v-4.6Z" fill="#E01E5A"/><path d="M9.8 6.2a1.8 1.8 0 1 1 1.8-1.8v1.8H9.8Zm0 .9a1.8 1.8 0 1 1 0 3.6H5.2a1.8 1.8 0 1 1 0-3.6h4.6Z" fill="#36C5F0"/><path d="M17.8 9.8a1.8 1.8 0 1 1 1.8 1.8h-1.8V9.8Zm-.9 0a1.8 1.8 0 1 1-3.6 0V5.2a1.8 1.8 0 1 1 3.6 0v4.6Z" fill="#2EB67D"/><path d="M14.2 17.8a1.8 1.8 0 1 1-1.8 1.8v-1.8h1.8Zm0-.9a1.8 1.8 0 1 1 0-3.6h4.6a1.8 1.8 0 1 1 0 3.6h-4.6Z" fill="#ECB22E"/></svg>' },
-    { id: 'github', name: 'GitHub', desc: '只读聚合个人 Inbox 通知与 Issues/PR 评论动态', svg: '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z"/></svg>' },
+  const LOGOS = {
+    feishu: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M4.2 5.2c2.9 1.6 6.2 4.1 8.4 7.3L8.7 15.1C6.6 12.2 4.8 9.2 4.2 5.2Z" fill="#00D6B9"/><path d="M12.6 12.5c2.2-1.8 4.9-3.1 7.4-3.7-.7 3.7-2.8 7-6 9.1-1.9 1.3-4.2 2-6.5 2.1l5.1-7.5Z" fill="#3370FF"/><path d="M7.5 20c1.4-2.1 2.7-4.4 5.1-7.5L8.7 15.1C7.8 16.6 7.4 18.2 7.5 20Z" fill="#133C9A"/></svg>',
+    dingtalk: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none"><rect x="2" y="2" width="20" height="20" rx="5.5" fill="#0089FF"/><path d="M16.9 7.4c-1.8.4-4.7-.1-6.9-1.1-.6-.3-1.2.2-1 1 .5 1.8 1.9 3.6 4.1 4.2-1.5.4-3.1.2-4.3-.2-.5-.2-.9.3-.7.8.6 1.5 2.1 2.6 4.1 2.8l-.8 3.2c-.1.4.4.7.7.4l4.8-5.1c.4-.4.1-1-.4-1h-1.8l2.5-4c.3-.5-.1-1.1-.7-1Z" fill="#fff"/></svg>',
+    email: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none"><rect x="2.5" y="4.5" width="19" height="15" rx="3" fill="#2563EB" fill-opacity="0.16" stroke="#3B82F6" stroke-width="1.6"/><path d="M3.5 6.5 12 13l8.5-6.5" stroke="#EF4444" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    slack: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M6.2 14.2a1.8 1.8 0 1 1-1.8-1.8h1.8v1.8Zm.9 0a1.8 1.8 0 1 1 3.6 0v4.6a1.8 1.8 0 1 1-3.6 0v-4.6Z" fill="#E01E5A"/><path d="M9.8 6.2a1.8 1.8 0 1 1 1.8-1.8v1.8H9.8Zm0 .9a1.8 1.8 0 1 1 0 3.6H5.2a1.8 1.8 0 1 1 0-3.6h4.6Z" fill="#36C5F0"/><path d="M17.8 9.8a1.8 1.8 0 1 1 1.8 1.8h-1.8V9.8Zm-.9 0a1.8 1.8 0 1 1-3.6 0V5.2a1.8 1.8 0 1 1 3.6 0v4.6Z" fill="#2EB67D"/><path d="M14.2 17.8a1.8 1.8 0 1 1-1.8 1.8v-1.8h1.8Zm0-.9a1.8 1.8 0 1 1 0-3.6h4.6a1.8 1.8 0 1 1 0 3.6h-4.6Z" fill="#ECB22E"/></svg>',
+  }
+  const ONBOARD_ITEMS = [
+    { id: 'feishu', name: '飞书 (Feishu)', desc: '两步向导配置多公司飞书账号，支持同事消歧与机器人管家。', cta: '配置飞书' },
+    { id: 'dingtalk', name: '钉钉 (DingTalk)', desc: '多组织 OAuth 接入，支持私聊/群聊收发与告警联动。', cta: '配置钉钉' },
+    { id: 'email', name: '邮箱 (IMAP / SMTP)', desc: '内置 Gmail、腾讯/阿里/网易企业邮预设，多账号实时收发。', cta: '配置邮箱' },
+    { id: 'slack', name: 'Slack', desc: '多工作区频道与私聊同步，支持团队消息回复与每日汇总。', cta: '配置 Slack' },
   ]
+  const EMAIL_PRESETS = {
+    gmail: { imap: 'imap.gmail.com', imapPort: '993', smtp: 'smtp.gmail.com', smtpPort: '465' },
+    exmail: { imap: 'imap.exmail.qq.com', imapPort: '993', smtp: 'smtp.exmail.qq.com', smtpPort: '465' },
+    alimail: { imap: 'imap.qiye.aliyun.com', imapPort: '993', smtp: 'smtp.qiye.aliyun.com', smtpPort: '465' },
+    '163': { imap: 'imap.163.com', imapPort: '993', smtp: 'smtp.163.com', smtpPort: '465' },
+  }
+  const AVATAR_COLORS = ['#6284da', '#57a99c', '#b384c3', '#db9b61', '#788ba5']
 
   const state = {
-    activeTab: 'messages',
     accounts: [],
     chats: [],
-    selectedAccount: 'all',
     filterUnread: 'all',
-    filterType: 'all',
+    filterSource: 'all',
     selectedChatKey: '',
     messages: [],
-    rules: null,
+    drawerTab: 'accounts',
     ruleView: 'visual',
-    infoOpen: false,
   }
 
   const platformName = (p) => ({ feishu: '飞书', dingtalk: '钉钉', email: '邮箱', slack: 'Slack', github: 'GitHub' }[p] || p)
-  const policyLabel = (p) => ({ confirm: '每次确认', whitelist: '白名单直发', draft: '仅保存草稿' }[p] || p)
+  const policyLabel = (p) => ({ confirm: '每次确认', whitelist: '白名单直发', draft: '仅草稿' }[p] || p)
   const chatTypeLabel = (t, p) => p === 'email' ? '邮件' : ({ p2p: '私聊', group: '群聊' }[t] || '会话')
+  const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
-  function esc(str) {
-    return String(str ?? '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
+  function avatarColor(seed) {
+    let h = 0
+    for (const ch of String(seed || '')) h += ch.charCodeAt(0)
+    return AVATAR_COLORS[h % AVATAR_COLORS.length]
   }
 
   function formatTime(ms) {
@@ -90,52 +84,62 @@
     const d = new Date(ms)
     const now = new Date()
     const pad = (n) => String(n).padStart(2, '0')
-    if (d.toDateString() === now.toDateString()) {
-      return `${pad(d.getHours())}:${pad(d.getMinutes())}`
-    }
-    return `${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+    return d.toDateString() === now.toDateString()
+      ? `${pad(d.getHours())}:${pad(d.getMinutes())}`
+      : `${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
   }
 
-  function switchTab(tab) {
-    state.activeTab = tab
-    document.querySelectorAll('.im-tab').forEach((b) => {
-      const active = b.dataset.tab === tab
-      b.classList.toggle('active', active)
-      b.setAttribute('aria-selected', String(active))
-    })
-    document.querySelectorAll('.im-panel').forEach((p) => p.classList.toggle('active', p.id === `panel-${tab}`))
+  function openDrawer(tab, preselectPlatform) {
+    state.drawerTab = tab
+    document.getElementById('contextDrawer').hidden = false
+    document.querySelectorAll('.im-drawer-tabs button').forEach((b) => b.classList.toggle('active', b.dataset.ctx === tab))
+    document.getElementById('ctx-accounts').hidden = tab !== 'accounts'
+    document.getElementById('ctx-rules').hidden = tab !== 'rules'
+    document.getElementById('ctx-info').hidden = tab !== 'info'
     if (tab === 'rules') void loadRules()
-    if (tab === 'accounts') void loadAccounts()
-    if (tab === 'messages') { void loadChats(); void loadPending() }
-  }
-
-  function handleSubRoute(subRoute) {
-    const clean = String(subRoute || '').replace(/^\/+/, '').toLowerCase()
-    if (!clean) return
-    if (clean === 'accounts' || clean === 'rules' || clean === 'messages') {
-      switchTab(clean)
-      return
-    }
-    const plat = PLATFORMS.find((p) => p.id === clean)
-    if (plat) {
-      switchTab('accounts')
-      openAddAccountForm(plat.id)
+    if (tab === 'accounts' && preselectPlatform) {
+      document.getElementById('accPlatform').value = preselectPlatform
+      syncEmailFields()
+      document.getElementById('accName').focus()
     }
   }
+  function closeDrawer() { document.getElementById('contextDrawer').hidden = true }
 
-  // Tab clicks
-  document.querySelectorAll('.im-tab').forEach((btn) => {
-    btn.addEventListener('click', () => switchTab(btn.dataset.tab))
+  document.getElementById('openAccountsBtn').addEventListener('click', () => openDrawer('accounts'))
+  document.getElementById('openRulesBtn').addEventListener('click', () => openDrawer('rules'))
+  document.getElementById('closeDrawerBtn').addEventListener('click', closeDrawer)
+  document.getElementById('threadInfoBtn').addEventListener('click', () => openDrawer('info'))
+  document.querySelectorAll('.im-drawer-tabs button').forEach((b) => {
+    b.addEventListener('click', () => openDrawer(b.dataset.ctx))
   })
 
-  // Top Sync button
-  document.getElementById('topSyncBtn').addEventListener('click', async () => {
-    const btn = document.getElementById('topSyncBtn')
+  // Render Onboarding Cards
+  function renderOnboarding() {
+    const grid = document.getElementById('onboardCards')
+    grid.innerHTML = ONBOARD_ITEMS.map((item) => `
+      <div class="im-onboard-card">
+        <span class="im-logo-tile">${LOGOS[item.id]}</span>
+        <h3>${esc(item.name)}</h3>
+        <p>${esc(item.desc)}</p>
+        <button type="button" class="im-btn primary" data-ob="${item.id}">${esc(item.cta)}</button>
+      </div>
+    `).join('')
+    grid.querySelectorAll('[data-ob]').forEach((btn) => {
+      btn.addEventListener('click', () => openDrawer('accounts', btn.dataset.ob))
+    })
+  }
+  document.getElementById('onboardImportBtn').addEventListener('click', () => {
+    openDrawer('accounts')
+    document.getElementById('importSwForm').scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+  })
+
+  // Sync top button
+  document.getElementById('syncBtn').addEventListener('click', async () => {
+    const btn = document.getElementById('syncBtn')
     btn.disabled = true
     try {
       const res = await runCmd('im-bridge.sync', {})
-      const pulled = res?.pulled ?? res?.newItems ?? 0
-      await toast('success', `同步完成，拉取 ${pulled} 条新消息`)
+      await toast('success', `同步完成，拉取 ${res?.pulled ?? res?.newItems ?? 0} 条新消息`)
       await loadAccounts()
       await loadChats()
       await loadPending()
@@ -146,240 +150,91 @@
     }
   })
 
-  // Filters
-  document.querySelectorAll('[data-filter-unread]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.filterUnread = btn.dataset.filterUnread
-      document.querySelectorAll('[data-filter-unread]').forEach((b) => b.classList.toggle('active', b === btn))
-      renderConvList()
-    })
-  })
-  document.querySelectorAll('[data-filter-type]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.filterType = btn.dataset.filterType
-      document.querySelectorAll('[data-filter-type]').forEach((b) => b.classList.toggle('active', b === btn))
-      renderConvList()
-    })
-  })
-
-  async function loadPending() {
-    const banner = document.getElementById('pendingBanner')
-    try {
-      const res = await runCmd('im-bridge.pending-list', {})
-      const items = res?.items || []
-      if (!items.length) {
-        banner.hidden = true
-        banner.innerHTML = ''
-        return
-      }
-      banner.hidden = false
-      banner.innerHTML = ''
-      items.forEach((item) => {
-        const row = document.createElement('div')
-        row.className = 'im-pending-item'
-        const info = document.createElement('div')
-        info.className = 'im-pending-text'
-        info.innerHTML = `<span class="im-pill warn">待确认发信</span><strong>${esc(platformName(item.platform))} · ${esc(item.account_name)}</strong><span>发给 ${esc(item.chat_name || item.chat_id)}：${esc(item.text)}</span>`
-        const actions = document.createElement('div')
-        actions.className = 'im-btn-group'
-        const okBtn = document.createElement('button')
-        okBtn.type = 'button'
-        okBtn.className = 'im-btn primary'
-        okBtn.textContent = '确认发送'
-        okBtn.onclick = async () => {
-          try {
-            const rec = await runCmd('im-bridge.confirm-send', {
-              confirm_id: item.confirm_id,
-              confirm_token: item.confirm_token,
-            })
-            await toast('success', rec?.message_id ? `已发送 (${rec.message_id})` : '已发送')
-            await loadPending()
-            await loadChats()
-          } catch (err) {
-            await toast('error', String(err.message || err))
-          }
-        }
-        const cancelBtn = document.createElement('button')
-        cancelBtn.type = 'button'
-        cancelBtn.className = 'im-btn'
-        cancelBtn.textContent = '取消'
-        cancelBtn.onclick = async () => {
-          await runCmd('im-bridge.pending-cancel', { confirm_id: item.confirm_id })
-          await loadPending()
-        }
-        actions.appendChild(okBtn)
-        actions.appendChild(cancelBtn)
-        row.appendChild(info)
-        row.appendChild(actions)
-        banner.appendChild(row)
-      })
-    } catch {
-      banner.hidden = true
-    }
-  }
-
   async function loadAccounts() {
     try {
       const res = await runCmd('im-bridge.accounts-list', {})
       state.accounts = res?.items || []
-      const badge = document.getElementById('tabAccBadge')
-      badge.textContent = String(state.accounts.length)
-      badge.hidden = state.accounts.length === 0
-      document.getElementById('accCountLabel').textContent = `${state.accounts.length} 个账号`
-      renderAccountStrip()
-      renderPlatformCatalog()
+      const count = state.accounts.length
+      const pill = document.getElementById('accStatusPill')
+      pill.textContent = count > 0 ? `${count} 个账号已连接` : '未连接账号'
+      pill.className = count > 0 ? 'im-pill ok' : 'im-pill'
+      document.getElementById('accCountText').textContent = `${count} 个`
+
+      // Toggle Onboarding vs Connected Split Workspace
+      document.getElementById('onboardingView').hidden = count > 0
+      document.getElementById('inboxSplit').hidden = count === 0
+
+      // Populate source dropdown
+      const sel = document.getElementById('sourceFilter')
+      const prev = sel.value
+      sel.innerHTML = '<option value="all">全部来源</option>' + state.accounts.map((a) =>
+        `<option value="${esc(a.id)}">${esc(platformName(a.platform))} · ${esc(a.name)}</option>`
+      ).join('')
+      if ([...sel.options].some((o) => o.value === prev)) sel.value = prev
+      else state.filterSource = 'all'
+
       renderAccountsList()
     } catch (e) {
       await toast('error', String(e.message || e))
     }
   }
 
-  function renderAccountStrip() {
-    const strip = document.getElementById('accountStrip')
-    if (state.accounts.length <= 1) {
-      strip.hidden = true
-      state.selectedAccount = 'all'
-      return
-    }
-    strip.hidden = false
-    strip.innerHTML = ''
-    const allBtn = document.createElement('button')
-    allBtn.type = 'button'
-    allBtn.className = 'im-chip' + (state.selectedAccount === 'all' ? ' active' : '')
-    allBtn.textContent = `全部账号 (${state.accounts.length})`
-    allBtn.onclick = () => { state.selectedAccount = 'all'; renderAccountStrip(); void loadChats() }
-    strip.appendChild(allBtn)
-
-    state.accounts.forEach((a) => {
-      const b = document.createElement('button')
-      b.type = 'button'
-      b.className = 'im-chip' + (state.selectedAccount === a.id ? ' active' : '')
-      b.textContent = `${platformName(a.platform)} · ${a.name}`
-      b.onclick = () => { state.selectedAccount = a.id; renderAccountStrip(); void loadChats() }
-      strip.appendChild(b)
-    })
-  }
-
-  function renderPlatformCatalog() {
-    const grid = document.getElementById('platformCatalog')
-    grid.innerHTML = ''
-    PLATFORMS.forEach((p) => {
-      const count = state.accounts.filter((a) => a.platform === p.id).length
-      const card = document.createElement('div')
-      card.className = 'im-platform-card'
-      card.innerHTML = `
-        <div>
-          <div class="im-platform-top">
-            <div class="im-platform-id">
-              <span class="im-platform-icon">${p.svg}</span>
-              <span>${esc(p.name)}</span>
-            </div>
-            ${count > 0 ? `<span class="im-pill ok">${count} 已连接</span>` : '<span class="im-pill">未连接</span>'}
-          </div>
-          <p class="im-platform-desc">${esc(p.desc)}</p>
-        </div>
-        <div class="im-platform-foot">
-          <span class="im-muted">${p.id === 'github' ? '只读同步' : '支持多账号'}</span>
-          <button type="button" class="im-btn ghost" data-add-plat="${p.id}">添加</button>
-        </div>
-      `
-      card.querySelector('[data-add-plat]').addEventListener('click', () => openAddAccountForm(p.id))
-      grid.appendChild(card)
-    })
-  }
-
   function renderAccountsList() {
-    const container = document.getElementById('accountsList')
+    const el = document.getElementById('accountsList')
     if (!state.accounts.length) {
-      container.innerHTML = `
-        <div class="im-empty">
-          <p>尚未绑定任何连接器账号。点击上方平台卡片添加飞书、钉钉或邮箱，或一键导入本地 SuperWork 数据。</p>
-          <div class="im-btn-group">
-            <button type="button" class="im-btn primary" id="emptyAddBtn">添加第一个账号</button>
-            <button type="button" class="im-btn" id="emptyImportBtn">从 SuperWork 导入</button>
-          </div>
-        </div>
-      `
-      container.querySelector('#emptyAddBtn')?.addEventListener('click', () => openAddAccountForm('feishu'))
-      container.querySelector('#emptyImportBtn')?.addEventListener('click', () => {
-        document.getElementById('importSwForm').hidden = false
-      })
+      el.innerHTML = '<div class="im-muted">尚未绑定账号，请在下方添加飞书、钉钉或邮箱。</div>'
       return
     }
-    container.innerHTML = ''
+    el.innerHTML = ''
     state.accounts.forEach((a) => {
-      const row = document.createElement('div')
-      row.className = 'im-acc-row'
-      row.innerHTML = `
-        <div class="im-acc-info">
-          <div class="im-acc-title">
-            <span>${esc(a.name)}</span>
-            <span class="im-pill">${esc(platformName(a.platform))}</span>
-            ${a.connected ? '<span class="im-pill ok">已连接</span>' : '<span class="im-pill warn">待授权</span>'}
-            ${a.is_default ? '<span class="im-pill accent">默认</span>' : ''}
-            <span class="im-pill">${esc(policyLabel(a.send_policy))}</span>
-          </div>
-          <div class="im-muted">ID: ${esc(a.id)}${a.whitelist?.length ? ' · 白名单: ' + esc(a.whitelist.join(', ')) : ''}</div>
+      const item = document.createElement('div')
+      item.className = 'im-acc-item'
+      item.innerHTML = `
+        <div class="im-acc-top">
+          <strong>${esc(a.name)}</strong>
+          <span class="im-pill ${a.connected ? 'ok' : 'warn'}">${a.connected ? '已连接' : '待授权'}</span>
         </div>
-        <div class="im-btn-group">
-          ${(a.platform === 'feishu' || a.platform === 'dingtalk') ? `<button type="button" class="im-btn" data-oauth="${esc(a.id)}">验证授权</button>` : ''}
-          ${a.platform === 'email' ? `<button type="button" class="im-btn" data-email-cfg="${esc(a.id)}">配置 IMAP/SMTP</button>` : ''}
-          <button type="button" class="im-btn ghost" data-sync-acc="${esc(a.id)}">同步</button>
-          <button type="button" class="im-btn danger" data-remove="${esc(a.id)}">移除</button>
+        <div class="im-muted">${esc(platformName(a.platform))} · ${esc(policyLabel(a.send_policy))}</div>
+        <div class="im-acc-ops">
+          ${(a.platform === 'feishu' || a.platform === 'dingtalk') ? `<button type="button" class="im-btn ghost" data-oauth="${esc(a.id)}">验证授权</button>` : ''}
+          <button type="button" class="im-btn ghost" data-sync="${esc(a.id)}">同步</button>
+          <button type="button" class="im-btn danger" data-rm="${esc(a.id)}">移除</button>
         </div>
       `
-      const oauthBtn = row.querySelector('[data-oauth]')
-      if (oauthBtn) {
-        oauthBtn.addEventListener('click', async () => {
-          try {
-            const job = await runCmd('im-bridge.oauth-start', { account_id: a.id })
-            await toast(job?.state === 'completed' ? 'success' : 'info', job?.message || `授权状态：${job?.state}`)
-            await loadAccounts()
-          } catch (e) {
-            await toast('error', String(e.message || e))
-          }
-        })
-      }
-      const emailCfgBtn = row.querySelector('[data-email-cfg]')
-      if (emailCfgBtn) {
-        emailCfgBtn.addEventListener('click', () => {
-          document.getElementById('editEmailAccId').value = a.id
-          document.getElementById('editEmailTitle').textContent = `配置邮箱 IMAP / SMTP · ${a.name}`
-          document.getElementById('editEmailForm').hidden = false
-          document.getElementById('editEmailForm').scrollIntoView({ behavior: 'smooth', block: 'nearest' })
-        })
-      }
-      row.querySelector('[data-sync-acc]').addEventListener('click', async () => {
+      item.querySelector('[data-oauth]')?.addEventListener('click', async () => {
         try {
-          const res = await runCmd('im-bridge.sync', { account_id: a.id })
-          await toast('success', `已同步 ${a.name}（新消息 ${res?.pulled ?? res?.newItems ?? 0} 条）`)
-          await loadChats()
-        } catch (e) {
-          await toast('error', String(e.message || e))
-        }
+          const job = await runCmd('im-bridge.oauth-start', { account_id: a.id })
+          await toast(job?.state === 'completed' ? 'success' : 'info', job?.message || `授权状态：${job?.state}`)
+          await loadAccounts()
+        } catch (e) { await toast('error', String(e.message || e)) }
       })
-      row.querySelector('[data-remove]').addEventListener('click', async () => {
+      item.querySelector('[data-sync]').addEventListener('click', async () => {
+        try {
+          const r = await runCmd('im-bridge.sync', { account_id: a.id })
+          await toast('success', `已同步 ${a.name}（新消息 ${r?.pulled ?? r?.newItems ?? 0} 条）`)
+          await loadChats()
+        } catch (e) { await toast('error', String(e.message || e)) }
+      })
+      item.querySelector('[data-rm]').addEventListener('click', async () => {
         try {
           await runCmd('im-bridge.accounts-remove', { id: a.id })
           await toast('success', '已移除账号')
           await loadAccounts()
-        } catch (e) {
-          await toast('error', String(e.message || e))
-        }
+          await loadChats()
+        } catch (e) { await toast('error', String(e.message || e)) }
       })
-      container.appendChild(row)
+      el.appendChild(item)
     })
   }
 
   async function loadChats() {
+    if (!state.accounts.length) { state.chats = []; return }
     try {
-      const args = state.selectedAccount !== 'all' ? { account_id: state.selectedAccount } : {}
+      const args = state.filterSource !== 'all' ? { account_id: state.filterSource } : {}
       const res = await runCmd('im-bridge.chat-list', args)
       state.chats = res?.items || []
-      const totalUnread = state.chats.reduce((acc, c) => acc + (c.unread_count || 0), 0)
-      const badge = document.getElementById('tabUnreadBadge')
-      badge.textContent = String(totalUnread)
-      badge.hidden = totalUnread === 0
+      const unreadTotal = state.chats.reduce((sum, c) => sum + (c.unread_count || 0), 0)
+      document.getElementById('unreadFilterBtn').textContent = unreadTotal > 0 ? `未读 (${unreadTotal})` : '未读'
       renderConvList()
       if (!state.selectedChatKey && state.chats.length > 0 && document.documentElement.dataset.size !== 'compact') {
         void selectChat(state.chats[0])
@@ -393,30 +248,12 @@
     const q = (document.getElementById('convSearch').value || '').trim().toLowerCase()
     const list = state.chats.filter((c) => {
       if (state.filterUnread === 'unread' && !(c.unread_count > 0)) return false
-      if (state.filterType === 'email' && c.platform !== 'email') return false
-      if (state.filterType === 'p2p' && (c.platform === 'email' || c.chat_type === 'group')) return false
-      if (state.filterType === 'group' && c.chat_type !== 'group') return false
-      if (q && !`${c.name} ${c.last_message?.sender_name || ''} ${c.last_message?.text || ''}`.toLowerCase().includes(q)) return false
+      if (q && !`${c.name} ${c.last_message?.text || ''}`.toLowerCase().includes(q)) return false
       return true
     })
     const el = document.getElementById('convList')
     if (!list.length) {
-      el.innerHTML = `
-        <div class="im-empty">
-          <p>${state.chats.length ? '当前筛选条件下没有匹配的会话' : '暂无已同步会话。绑定飞书、钉钉或邮箱账号后，消息将自动汇总于此。'}</p>
-          ${!state.chats.length ? `
-            <div class="im-btn-group">
-              <button type="button" class="im-btn primary" id="convGoAccBtn">配置连接器账号</button>
-              <button type="button" class="im-btn" id="convImportBtn">从 SuperWork 导入</button>
-            </div>
-          ` : ''}
-        </div>
-      `
-      el.querySelector('#convGoAccBtn')?.addEventListener('click', () => switchTab('accounts'))
-      el.querySelector('#convImportBtn')?.addEventListener('click', () => {
-        switchTab('accounts')
-        document.getElementById('importSwForm').hidden = false
-      })
+      el.innerHTML = '<div class="im-empty">暂无匹配的会话，可点击右上角「同步」拉取最新消息。</div>'
       return
     }
     el.innerHTML = ''
@@ -424,27 +261,27 @@
       const key = `${c.account_id}:${c.chat_id}`
       const title = c.name || c.chat_id
       const initial = Array.from(title)[0] || 'M'
+      const cornerLogo = (LOGOS[c.platform] || LOGOS.feishu).replace(/width="20" height="20"/, 'width="11" height="11"')
       const btn = document.createElement('button')
       btn.type = 'button'
       btn.className = 'im-conv-row' + (state.selectedChatKey === key ? ' active' : '')
       btn.innerHTML = `
-        <span class="im-avatar ${esc(c.platform)}">${esc(initial)}</span>
+        <span class="im-avatar-wrap">
+          <span class="im-avatar" style="background:${avatarColor(title)}">${esc(initial)}</span>
+          <span class="im-avatar-corner">${cornerLogo}</span>
+        </span>
         <div class="im-conv-body">
-          <div class="im-conv-top">
-            <span class="im-conv-name">${esc(title)}</span>
-            <span class="im-conv-time">${esc(formatTime(c.last_message?.created_at_ms))}</span>
+          <div class="im-conv-r1">
+            <strong>${esc(title)}</strong>
+            <time>${esc(formatTime(c.last_message?.created_at_ms))}</time>
           </div>
-          <div class="im-conv-mid">
-            <span class="im-conv-sub">${esc(c.last_message?.text || '暂无消息内容')}</span>
-            ${c.unread_count > 0 ? `<span class="im-tab-badge">${c.unread_count}</span>` : ''}
-          </div>
-          <div class="im-conv-tags">
-            <span class="im-mini-tag">${esc(platformName(c.platform))}</span>
-            <span class="im-mini-tag">${esc(chatTypeLabel(c.chat_type, c.platform))}</span>
+          <div class="im-conv-r2">
+            <span class="im-conv-sub">${esc(c.last_message?.text || '暂无消息')}</span>
+            ${c.unread_count > 0 ? `<span class="im-unread-dot">${c.unread_count}</span>` : ''}
           </div>
         </div>
       `
-      btn.onclick = () => selectChat(c)
+      btn.onclick = () => void selectChat(c)
       el.appendChild(btn)
     })
   }
@@ -453,63 +290,41 @@
     state.selectedChatKey = `${chat.account_id}:${chat.chat_id}`
     const acc = state.accounts.find((a) => a.id === chat.account_id)
     const accName = acc?.name || chat.account_id
-    document.getElementById('msgSplit').classList.add('show-thread')
+    document.getElementById('inboxSplit').classList.add('show-thread')
     document.getElementById('threadTitle').textContent = chat.name || chat.chat_id
     document.getElementById('threadMeta').textContent = `${platformName(chat.platform)} · ${accName} · ${chatTypeLabel(chat.chat_type, chat.platform)}`
     document.getElementById('composerSource').textContent = `以 ${platformName(chat.platform)} · ${accName} 身份发送`
-    document.getElementById('composerInput').disabled = chat.platform === 'github'
-    document.getElementById('sendBtn').disabled = chat.platform === 'github'
-    document.getElementById('toggleInfoBtn').hidden = false
-    renderInfoDrawer(chat, acc)
+    document.getElementById('composerBox').hidden = false
+    document.getElementById('threadInfoBtn').hidden = false
+    document.getElementById('ctxInfoTab').hidden = false
+    document.getElementById('infoBody').innerHTML = `
+      <div class="im-kv"><span>会话名称</span><strong>${esc(chat.name || chat.chat_id)}</strong></div>
+      <div class="im-kv"><span>所属平台</span><strong>${esc(platformName(chat.platform))}</strong></div>
+      <div class="im-kv"><span>连接账号</span><strong>${esc(accName)}</strong></div>
+      <div class="im-kv"><span>发信策略</span><strong>${esc(policyLabel(acc?.send_policy || 'confirm'))}</strong></div>
+      <div class="im-kv"><span>Chat ID</span><code>${esc(chat.chat_id)}</code></div>
+    `
     renderConvList()
     try {
       const res = await runCmd('im-bridge.message-list', { account_id: chat.account_id, chat_id: chat.chat_id, limit: '50' })
       state.messages = res?.items || []
       renderMessages()
-    } catch (e) {
-      await toast('error', String(e.message || e))
-    }
+    } catch (e) { await toast('error', String(e.message || e)) }
   }
-
-  function renderInfoDrawer(chat, acc) {
-    const body = document.getElementById('infoBody')
-    body.innerHTML = `
-      <div class="im-kv"><span>会话名称</span><strong>${esc(chat.name || chat.chat_id)}</strong></div>
-      <div class="im-kv"><span>所属平台</span><strong>${esc(platformName(chat.platform))}</strong></div>
-      <div class="im-kv"><span>连接账号</span><strong>${esc(acc?.name || chat.account_id)}</strong></div>
-      <div class="im-kv"><span>会话类型</span><strong>${esc(chatTypeLabel(chat.chat_type, chat.platform))}</strong></div>
-      <div class="im-kv"><span>Chat ID</span><code>${esc(chat.chat_id)}</code></div>
-      <div class="im-kv"><span>Agent 发信策略</span><strong>${esc(policyLabel(acc?.send_policy || 'confirm'))}</strong></div>
-    `
-  }
-
-  document.getElementById('toggleInfoBtn').addEventListener('click', () => {
-    state.infoOpen = !state.infoOpen
-    document.getElementById('infoPane').hidden = !state.infoOpen
-  })
-  document.getElementById('closeInfoBtn').addEventListener('click', () => {
-    state.infoOpen = false
-    document.getElementById('infoPane').hidden = true
-  })
 
   function renderMessages() {
     const el = document.getElementById('msgList')
-    if (!state.messages.length) {
-      el.innerHTML = '<div class="im-empty"><p>暂无消息记录</p></div>'
-      return
-    }
+    if (!state.messages.length) { el.innerHTML = '<div class="im-empty">暂无消息记录</div>'; return }
     el.innerHTML = ''
     state.messages.forEach((m) => {
       const row = document.createElement('div')
       row.className = `im-bubble-row ${m.direction}`
       const meta = document.createElement('div')
       meta.className = 'im-bubble-meta'
-      const sender = m.sender_name || (m.direction === 'outbound' ? '我' : '对方')
       meta.innerHTML = `
-        <span>${esc(sender)}</span>
+        <span>${esc(m.sender_name || (m.direction === 'outbound' ? '我' : '对方'))}</span>
         <span>${esc(formatTime(m.created_at_ms))}</span>
         ${m.via_agent ? '<span class="im-pill accent">Agent 代发</span>' : ''}
-        ${m.direction === 'inbound' && m.read_state === 'unread' ? '<span class="im-pill warn">未读</span>' : ''}
       `
       const bubble = document.createElement('div')
       bubble.className = 'im-bubble'
@@ -521,10 +336,52 @@
     el.scrollTop = el.scrollHeight
   }
 
-  document.getElementById('mobileBackBtn').addEventListener('click', () => {
-    document.getElementById('msgSplit').classList.remove('show-thread')
+  async function loadPending() {
+    const banner = document.getElementById('pendingBanner')
+    try {
+      const res = await runCmd('im-bridge.pending-list', {})
+      const items = res?.items || []
+      if (!items.length) { banner.hidden = true; banner.innerHTML = ''; return }
+      banner.hidden = false
+      banner.innerHTML = ''
+      items.forEach((item) => {
+        const row = document.createElement('div')
+        row.className = 'im-confirm-item'
+        row.innerHTML = `<div><span class="im-pill warn">Agent 待确认发信</span> <strong>${esc(platformName(item.platform))} → ${esc(item.chat_name || item.chat_id)}</strong>：${esc(item.text)}</div>`
+        const ops = document.createElement('div')
+        ops.className = 'im-actions'
+        const okBtn = document.createElement('button')
+        okBtn.type = 'button'; okBtn.className = 'im-btn primary'; okBtn.textContent = '确认发送'
+        okBtn.onclick = async () => {
+          try {
+            const rec = await runCmd('im-bridge.confirm-send', { confirm_id: item.confirm_id, confirm_token: item.confirm_token })
+            await toast('success', rec?.message_id ? `已发送 (${rec.message_id})` : '已发送')
+            await loadPending(); await loadChats()
+          } catch (err) { await toast('error', String(err.message || err)) }
+        }
+        const cancelBtn = document.createElement('button')
+        cancelBtn.type = 'button'; cancelBtn.className = 'im-btn ghost'; cancelBtn.textContent = '取消'
+        cancelBtn.onclick = async () => { await runCmd('im-bridge.pending-cancel', { confirm_id: item.confirm_id }); await loadPending() }
+        ops.appendChild(okBtn); ops.appendChild(cancelBtn)
+        row.appendChild(ops); banner.appendChild(row)
+      })
+    } catch { banner.hidden = true }
+  }
+
+  // Filters & Composer
+  document.querySelectorAll('[data-unread]').forEach((b) => {
+    b.addEventListener('click', () => {
+      state.filterUnread = b.dataset.unread
+      document.querySelectorAll('[data-unread]').forEach((x) => x.classList.toggle('active', x === b))
+      renderConvList()
+    })
+  })
+  document.getElementById('sourceFilter').addEventListener('change', (e) => {
+    state.filterSource = e.target.value
+    void loadChats()
   })
   document.getElementById('convSearch').addEventListener('input', renderConvList)
+  document.getElementById('mobileBackBtn').addEventListener('click', () => document.getElementById('inboxSplit').classList.remove('show-thread'))
 
   async function handleSend() {
     const input = document.getElementById('composerInput')
@@ -532,192 +389,116 @@
     if (!text || !state.selectedChatKey) return
     const [accountId, chatId] = state.selectedChatKey.split(':')
     try {
-      const receipt = await runCmd('im-bridge.ui-send', {
-        account_id: accountId,
-        chat_id: chatId,
-        text,
-      })
+      const receipt = await runCmd('im-bridge.ui-send', { account_id: accountId, chat_id: chatId, text })
       input.value = ''
-      await toast('success', receipt?.message_id ? `已发送 (${receipt.message_id})` : '已提交发送')
+      await toast('success', receipt?.message_id ? `已发送 (${receipt.message_id})` : '已发送')
       const chat = state.chats.find((c) => `${c.account_id}:${c.chat_id}` === state.selectedChatKey)
       if (chat) await selectChat(chat)
-    } catch (e) {
-      await toast('error', String(e.message || e))
-    }
+    } catch (e) { await toast('error', String(e.message || e)) }
   }
   document.getElementById('sendBtn').addEventListener('click', () => void handleSend())
   document.getElementById('composerInput').addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void handleSend() }
   })
 
-  // Add Account Form & Dynamic Email Fields
-  const addForm = document.getElementById('addAccountForm')
-  const accPlatformEl = document.getElementById('accPlatform')
-  function syncAddFormFields() {
-    const p = accPlatformEl.value
-    document.getElementById('emailFields').hidden = p !== 'email'
-    document.getElementById('cliHomeField').hidden = p !== 'feishu' && p !== 'dingtalk'
-  }
-  function openAddAccountForm(platform) {
-    if (platform) accPlatformEl.value = platform
-    syncAddFormFields()
-    addForm.hidden = false
-    addForm.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
-  }
-  accPlatformEl.addEventListener('change', syncAddFormFields)
-  document.getElementById('addAccountToggle').addEventListener('click', () => {
-    if (addForm.hidden) openAddAccountForm()
-    else addForm.hidden = true
+  // Account Form + Email Presets
+  const accPlatform = document.getElementById('accPlatform')
+  function syncEmailFields() { document.getElementById('emailFields').hidden = accPlatform.value !== 'email' }
+  accPlatform.addEventListener('change', syncEmailFields)
+  document.querySelectorAll('#emailPresets .im-preset').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('#emailPresets .im-preset').forEach((x) => x.classList.toggle('active', x === btn))
+      const p = EMAIL_PRESETS[btn.dataset.preset]
+      if (p) {
+        document.getElementById('emailImapHost').value = p.imap
+        document.getElementById('emailImapPort').value = p.imapPort
+        document.getElementById('emailSmtpHost').value = p.smtp
+        document.getElementById('emailSmtpPort').value = p.smtpPort
+      }
+    })
   })
-  document.getElementById('cancelAddAccount').addEventListener('click', () => { addForm.hidden = true })
-  addForm.addEventListener('submit', async (e) => {
+
+  document.getElementById('addAccountForm').addEventListener('submit', async (e) => {
     e.preventDefault()
-    const platform = accPlatformEl.value
+    const platform = accPlatform.value
     try {
       const saved = await runCmd('im-bridge.accounts-save', {
         platform,
         name: document.getElementById('accName').value.trim(),
         send_policy: document.getElementById('accPolicy').value,
         whitelist: document.getElementById('accWhitelist').value.trim(),
-        cli_home: document.getElementById('accCliHome').value.trim(),
-        is_default: document.getElementById('accDefault').checked ? 'true' : 'false',
-        connected: platform === 'email' ? 'true' : 'true',
+        is_default: state.accounts.filter((a) => a.platform === platform).length === 0 ? 'true' : 'false',
+        connected: 'true',
       })
       if (platform === 'email' && saved?.id) {
-        const imapHost = document.getElementById('emailImapHost').value.trim()
-        const smtpHost = document.getElementById('emailSmtpHost').value.trim()
-        const username = document.getElementById('emailUsername').value.trim()
-        if (imapHost || smtpHost || username) {
-          await runCmd('im-bridge.email-config', {
-            account_id: saved.id,
-            username,
-            password: document.getElementById('emailPassword').value,
-            mailbox: document.getElementById('emailMailbox').value.trim() || 'INBOX',
-            imap_host: imapHost,
-            imap_port: document.getElementById('emailImapPort').value.trim() || '993',
-            imap_security: document.getElementById('emailImapSec').value,
-            smtp_host: smtpHost,
-            smtp_port: document.getElementById('emailSmtpPort').value.trim() || '465',
-            smtp_security: document.getElementById('emailSmtpSec').value,
-          })
-        }
+        await runCmd('im-bridge.email-config', {
+          account_id: saved.id,
+          username: document.getElementById('emailUsername').value.trim(),
+          password: document.getElementById('emailPassword').value,
+          mailbox: 'INBOX',
+          imap_host: document.getElementById('emailImapHost').value.trim(),
+          imap_port: document.getElementById('emailImapPort').value.trim() || '993',
+          imap_security: 'tls',
+          smtp_host: document.getElementById('emailSmtpHost').value.trim(),
+          smtp_port: document.getElementById('emailSmtpPort').value.trim() || '465',
+          smtp_security: 'tls',
+        })
       }
-      addForm.reset()
-      addForm.hidden = true
+      e.target.reset()
+      syncEmailFields()
       await toast('success', '账号已保存')
       await loadAccounts()
-    } catch (err) {
-      await toast('error', String(err.message || err))
-    }
+      await loadChats()
+    } catch (err) { await toast('error', String(err.message || err)) }
   })
 
-  // Edit Email IMAP/SMTP form
-  const editEmailForm = document.getElementById('editEmailForm')
-  document.getElementById('cancelEditEmail').addEventListener('click', () => { editEmailForm.hidden = true })
-  editEmailForm.addEventListener('submit', async (e) => {
-    e.preventDefault()
-    try {
-      await runCmd('im-bridge.email-config', {
-        account_id: document.getElementById('editEmailAccId').value,
-        username: document.getElementById('editEmailUsername').value.trim(),
-        password: document.getElementById('editEmailPassword').value,
-        mailbox: document.getElementById('editEmailMailbox').value.trim() || 'INBOX',
-        imap_host: document.getElementById('editEmailImapHost').value.trim(),
-        imap_port: document.getElementById('editEmailImapPort').value.trim() || '993',
-        imap_security: document.getElementById('editEmailImapSec').value,
-        smtp_host: document.getElementById('editEmailSmtpHost').value.trim(),
-        smtp_port: document.getElementById('editEmailSmtpPort').value.trim() || '465',
-        smtp_security: document.getElementById('editEmailSmtpSec').value,
-      })
-      editEmailForm.reset()
-      editEmailForm.hidden = true
-      await toast('success', '邮箱 IMAP/SMTP 配置已保存')
-    } catch (err) {
-      await toast('error', String(err.message || err))
-    }
-  })
-
-  // SuperWork SQLite Import
-  const importSwForm = document.getElementById('importSwForm')
-  document.getElementById('importSwToggle').addEventListener('click', () => { importSwForm.hidden = !importSwForm.hidden })
-  document.getElementById('cancelImportSw').addEventListener('click', () => { importSwForm.hidden = true })
-  importSwForm.addEventListener('submit', async (e) => {
+  document.getElementById('importSwForm').addEventListener('submit', async (e) => {
     e.preventDefault()
     const btn = document.getElementById('submitImportSw')
     btn.disabled = true
     try {
-      const res = await runCmd('im-bridge.import-superwork', {
-        db: document.getElementById('swDbPath').value.trim(),
-        limit: document.getElementById('swLimit').value.trim() || '500',
-      })
-      importSwForm.hidden = true
+      const res = await runCmd('im-bridge.import-superwork', { db: document.getElementById('swDbPath').value.trim(), limit: '500' })
       await toast('success', `导入完成：${res?.imported_accounts || 0} 个账号，${res?.imported_messages || 0} 条消息`)
-      await loadAccounts()
-      await loadChats()
-    } catch (err) {
-      await toast('error', String(err.message || err))
-    } finally {
-      btn.disabled = false
-    }
+      await loadAccounts(); await loadChats()
+    } catch (err) { await toast('error', String(err.message || err)) }
+    finally { btn.disabled = false }
   })
 
-  // Dynamic Rule Script & Daily Digest Tab
-  document.querySelectorAll('[data-rule-view]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.ruleView = btn.dataset.ruleView
-      document.querySelectorAll('[data-rule-view]').forEach((b) => b.classList.toggle('active', b === btn))
+  // Rules & Digest
+  document.querySelectorAll('[data-rview]').forEach((b) => {
+    b.addEventListener('click', () => {
+      state.ruleView = b.dataset.rview
+      document.querySelectorAll('[data-rview]').forEach((x) => x.classList.toggle('active', x === b))
       document.getElementById('ruleVisualView').hidden = state.ruleView !== 'visual'
       document.getElementById('ruleCodeView').hidden = state.ruleView !== 'code'
     })
   })
 
-  function renderRuleVisual(res, code) {
-    const container = document.getElementById('ruleVisualView')
+  function renderRuleVisual(code) {
     const lines = (code || '').split('\n')
     const blocks = []
-    let curComment = ''
+    let comment = ''
     for (const raw of lines) {
       const line = raw.trim()
-      if (line.startsWith('#') && !line.startsWith('#!')) {
-        curComment = line.replace(/^#+\s*/, '')
-      } else if (line.includes('action') && (line.includes('notify') || line.includes('draft_reply') || line.includes('digest') || line.includes('spawn_task') || line.includes('auto_reply'))) {
+      if (line.startsWith('#') && !line.startsWith('#!')) comment = line.replace(/^#+\s*/, '')
+      else if (line.includes('action') && /(notify|draft_reply|digest|spawn_task|auto_reply)/.test(line)) {
         const m = line.match(/(notify|draft_reply|digest|spawn_task|auto_reply)/)
-        blocks.push({
-          title: curComment || `动作规则：${m ? m[1] : 'custom'}`,
-          action: m ? m[1] : 'notify',
-          snippet: line,
-        })
-        curComment = ''
+        blocks.push({ title: comment || `动作：${m[1]}`, action: m[1], snippet: line })
+        comment = ''
       }
     }
-    const versions = (res?.versions || []).slice(-5).reverse()
-    container.innerHTML = `
-      <div class="im-rule-cards">
-        ${blocks.length ? blocks.map((b) => `
-          <div class="im-rule-card">
-            <div class="im-card-head">
-              <strong>${esc(b.title)}</strong>
-              <span class="im-pill accent">${esc(b.action)}</span>
-            </div>
-            <p><code>${esc(b.snippet)}</code></p>
-          </div>
-        `).join('') : '<div class="im-rule-card"><strong>默认规则脚本</strong><p>切换到「rules.py 源码」查看或直接与首页个人智能体对话生成新规则。</p></div>'}
-      </div>
-      <div class="im-ver-list">
-        <span>最近版本：</span>
-        ${versions.map((v) => `<span class="im-pill ${v.version === res.active_version ? 'ok' : ''}">v${v.version} · ${esc(v.summary || '更新')}</span>`).join('') || '<span class="im-pill ok">v1</span>'}
-      </div>
-    `
+    document.getElementById('ruleVisualView').innerHTML = blocks.length
+      ? blocks.map((b) => `<div class="im-rule-card"><div class="im-block-head"><strong>${esc(b.title)}</strong><span class="im-pill accent">${esc(b.action)}</span></div><code>${esc(b.snippet)}</code></div>`).join('')
+      : '<div class="im-muted">可切换「源码」查看 rules.py，或在首页直接对个人智能体说「帮我调整消息规则」。</div>'
   }
 
   async function loadRules() {
     try {
       const res = await runCmd('im-bridge.rule-get', {})
-      state.rules = res
       const code = res.draft?.code || res.active?.code || ''
       document.getElementById('ruleVerPill').textContent = `v${res.active_version}`
       document.getElementById('ruleCodeInput').value = code
-      renderRuleVisual(res, code)
+      renderRuleVisual(code)
       if (res.pipeline) {
         document.getElementById('pipeEnabled').checked = !!res.pipeline.enabled
         document.getElementById('pipeMaxAction').value = res.pipeline.max_action || 'draft_reply'
@@ -730,9 +511,7 @@
         document.getElementById('digestTime').value = dcfg.daily_at || '18:00'
         document.getElementById('digestScope').value = dcfg.scope || 'all'
       }
-    } catch (e) {
-      await toast('error', String(e.message || e))
-    }
+    } catch (e) { await toast('error', String(e.message || e)) }
   }
 
   document.getElementById('saveDigestBtn').addEventListener('click', async () => {
@@ -742,29 +521,19 @@
         daily_at: document.getElementById('digestTime').value.trim(),
         scope: document.getElementById('digestScope').value,
       })
-      await toast('success', '每日消息总结配置已保存')
-    } catch (e) {
-      await toast('error', String(e.message || e))
-    }
+      await toast('success', '每日总结配置已保存')
+    } catch (e) { await toast('error', String(e.message || e)) }
   })
-
   document.getElementById('runDigestNowBtn').addEventListener('click', async () => {
     const out = document.getElementById('rulePreviewOut')
     try {
-      const res = await runCmd('im-bridge.digest-push', {
-        hours: '24',
-        scope: document.getElementById('digestScope').value,
-      })
+      const res = await runCmd('im-bridge.digest-push', { hours: '24', scope: document.getElementById('digestScope').value })
       const d = res?.digest || {}
       out.hidden = false
-      out.textContent = `今日消息摘要包已生成：共 ${d.total_messages || 0} 条消息（未读 ${d.total_unread || 0} 条，${d.chat_count || 0} 个活跃会话）` +
-        (res?.pushed ? '\n已推送至首页个人智能体生成三段式总结。' : '')
-      await toast('success', res?.pushed ? '已推送今日总结至首页个人智能体' : '已生成今日摘要包')
-    } catch (e) {
-      await toast('error', String(e.message || e))
-    }
+      out.textContent = `已生成今日摘要：${d.total_messages || 0} 条消息（未读 ${d.total_unread || 0} 条，${d.chat_count || 0} 个会话）` + (res?.pushed ? '\n已推送至首页个人智能体。' : '')
+      await toast('success', '已生成今日消息总结')
+    } catch (e) { await toast('error', String(e.message || e)) }
   })
-
   document.getElementById('savePipeBtn').addEventListener('click', async () => {
     try {
       await runCmd('im-bridge.inbound-config', {
@@ -773,49 +542,36 @@
         quiet_hours: document.getElementById('pipeQuiet').value.trim(),
         max_wakes_per_hour: document.getElementById('pipeMaxWakes').value.trim() || '12',
       })
-      await toast('success', '首页个人智能体通路配置已保存')
-    } catch (e) {
-      await toast('error', String(e.message || e))
-    }
+      await toast('success', '通路配置已保存')
+    } catch (e) { await toast('error', String(e.message || e)) }
   })
-
   document.getElementById('previewRuleBtn').addEventListener('click', async () => {
     const out = document.getElementById('rulePreviewOut')
     try {
-      await runCmd('im-bridge.rule-draft', { code: document.getElementById('ruleCodeInput').value, summary: '工作区草稿预览' })
+      await runCmd('im-bridge.rule-draft', { code: document.getElementById('ruleCodeInput').value, summary: '工作区回放预览' })
       const preview = await runCmd('im-bridge.rule-preview', { hours: '24' })
       out.hidden = false
-      out.textContent = `回放窗口：近 ${preview.window_hours}h · 扫描 ${preview.scanned_count} 条 · 命中 ${preview.matched_count} 条\n` +
+      out.textContent = `近 ${preview.window_hours}h 扫描 ${preview.scanned_count} 条，命中 ${preview.matched_count} 条\n` +
         ((preview.hits || []).map((h) => `- [${platformName(h.platform)}] ${h.sender}: ${h.text} -> ${h.action}`).join('\n') || '（无命中记录）')
-    } catch (e) {
-      out.hidden = false
-      out.textContent = `校验失败：${e.message || e}`
-    }
+    } catch (e) { out.hidden = false; out.textContent = `校验失败：${e.message || e}` }
   })
-
   document.getElementById('publishRuleBtn').addEventListener('click', async () => {
     try {
       await runCmd('im-bridge.rule-draft', { code: document.getElementById('ruleCodeInput').value, summary: '工作区手动发布' })
       const pub = await runCmd('im-bridge.rule-publish', {})
       await toast('success', `规则脚本 v${pub.active_version} 已发布生效`)
       await loadRules()
-    } catch (e) {
-      await toast('error', String(e.message || e))
-    }
+    } catch (e) { await toast('error', String(e.message || e)) }
   })
-
   document.getElementById('rollbackRuleBtn').addEventListener('click', async () => {
     try {
       const res = await runCmd('im-bridge.rule-rollback', {})
       await toast('success', `已回滚至 v${res.active_version}`)
       await loadRules()
-    } catch (e) {
-      await toast('error', String(e.message || e))
-    }
+    } catch (e) { await toast('error', String(e.message || e)) }
   })
 
-  // Initial state
-  renderPlatformCatalog()
+  renderOnboarding()
   window.parent.postMessage({ source: 'roami-plugin', type: 'plugin:ready' }, '*')
   void loadAccounts().then(() => { void loadChats(); void loadPending() })
 })()

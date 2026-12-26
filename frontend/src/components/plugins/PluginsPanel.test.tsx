@@ -312,7 +312,10 @@ it('renders category=connector plugins as flattened platform entries with catego
   expect(screen.queryByRole('article', { name: 'Host monitor' })).toBeNull()
   expect(screen.getByRole('article', { name: 'Email (IMAP/SMTP)' })).toBeTruthy()
 
-  // Clicking a flattened connector entry opens its backing plugin subpage
+  // Clicking a flattened connector entry opens its slide-over config drawer, and opening workspace navigates to the backing plugin
   fireEvent.click(within(screen.getByRole('article', { name: 'Email (IMAP/SMTP)' })).getByRole('button', { name: 'Email (IMAP/SMTP)' }))
+  const drawer = await screen.findByRole('dialog')
+  expect(within(drawer).getByText('Email (IMAP/SMTP)')).toBeTruthy()
+  fireEvent.click(within(drawer).getByRole('button', { name: 'plugins.connector.openWorkspace' }))
   expect(onSelect).toHaveBeenCalledWith('roam.im-bridge', undefined)
 })

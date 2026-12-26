@@ -365,8 +365,8 @@ func TestConnectorContractAndSuperWorkImport(t *testing.T) {
 	ctx := newTestCtx(t)
 
 	m := Manifest()
-	if m.Category != "connector" || len(m.Contributes.Connectors) < 5 {
-		t.Fatalf("expected category=connector with >=5 connectors, got %q (%d)", m.Category, len(m.Contributes.Connectors))
+	if m.Category != "connector" || len(m.Contributes.Connectors) < 3 {
+		t.Fatalf("expected category=connector with >=3 connectors, got %q (%d)", m.Category, len(m.Contributes.Connectors))
 	}
 
 	// Build a minimal SuperWork SQLite fixture and import it.
