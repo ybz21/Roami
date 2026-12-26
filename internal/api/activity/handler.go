@@ -20,4 +20,5 @@ type Handler struct {
 	WT            repositories
 	GitFootprints *GitFootprintStore
 	Footprints    *AIFootprintStore
+	Journal       *DailyJournalStore
 }

@@ -18,7 +18,7 @@ func (a *API) gitRoutes() *git.Handler {
 }
 
 func (a *API) activityRoutes() *activity.Handler {
-	return &activity.Handler{Projects: a.Projects, WT: a.WT, Footprints: a.Footprints, GitFootprints: a.GitFootprints}
+	return &activity.Handler{Projects: a.Projects, WT: a.WT, Footprints: a.Footprints, GitFootprints: a.GitFootprints, Journal: a.Journal}
 }
 
 func (a *API) agentRoutes() *agent.Handler {

@@ -1,5 +1,6 @@
 import { useI18n } from '../../../i18n'
 import MobileSubPage from '../../MobileSubPage'
+import HomeCalendarPanel from '../../activity/HomeCalendarPanel'
 import AgentMemory from '../memory/AgentMemory'
 import AgentTasks from '../tasks/AgentTasks'
 import AgentInbox from './AgentInbox'
@@ -26,6 +27,7 @@ export default function AgentHomePage({ page, node, inbox, projects, select, onS
       {page.view === 'notifications' && <AgentInbox includeScheduled={!cid || cid === inbox.conversations[0]?.id} conversationId={cid} inbox={inbox} select={select} />}
       {page.view === 'session' && <NativeSession id={page.task} node={node} projects={projects} onSession={onSession} onChanged={onChanged} />}
       {page.view === 'debug' && <AgentDebug cid={cid} branch={parts[2] ? decodeURIComponent(parts[2]) : ''} node={node} selected={page.task} unavailable={inbox.unavailable} onSelect={value => openAgentPage('debug', value)} />}
+      {page.view === 'calendar' && <HomeCalendarPanel />}
     </section>
   </MobileSubPage>
 }
