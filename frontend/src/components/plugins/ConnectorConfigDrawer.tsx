@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Alert, Button, Drawer, Form, Input, Select, Steps, Tag, message } from 'antd'
+import { Alert, Button, Form, Input, Modal, Select, Steps, Tag, message } from 'antd'
 import { QRCodeSVG } from 'qrcode.react'
 import { api } from '../../api'
 import { useI18n } from '../../i18n'
@@ -327,10 +327,11 @@ export default function ConnectorConfigDrawer({
   const cliReady = connectorId === 'feishu' ? localInfo?.feishu_cli_ready : connectorId === 'dingtalk' ? localInfo?.dingtalk_cli_ready : undefined
 
   return (
-    <Drawer
+    <Modal
       open={open}
-      onClose={onClose}
-      width={480}
+      onCancel={onClose}
+      width={620}
+      centered
       destroyOnHidden
       title={
         <div className="tt-connector-drawer-title">
@@ -349,6 +350,11 @@ export default function ConnectorConfigDrawer({
             {t('plugins.connector.openWorkspace')}
           </Button>
           <div className="tt-connector-drawer-foot-right">
+            {wizardVisible && step > 0 && (
+              <Button onClick={() => setStep((step - 1) as 0 | 1 | 2)}>
+                {t('plugins.connector.prevStep')}
+              </Button>
+            )}
             {wizardVisible && step === 0 && isEmail && (
               <Button loading={testing} onClick={() => { void handleTestEmail() }}>
                 {t('plugins.connector.testConnection')}
@@ -566,6 +572,6 @@ export default function ConnectorConfigDrawer({
           </section>
         )}
       </div>
-    </Drawer>
+    </Modal>
   )
 }

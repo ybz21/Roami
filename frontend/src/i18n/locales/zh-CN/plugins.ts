@@ -60,6 +60,7 @@ export default {
   'plugins.connector.stepPolicy': '主动发信（选配）',
   'plugins.connector.nextOauth': '下一步：扫码授权',
   'plugins.connector.nextSync': '下一步：连接并同步',
+  'plugins.connector.prevStep': '上一步',
   'plugins.connector.addAnother': '添加另一个账号',
   'plugins.connector.editPolicy': '发信策略',
   'plugins.connector.passiveReadyTitle': '账号已接入（被动只读模式）',

@@ -60,6 +60,7 @@ export default {
   'plugins.connector.stepPolicy': 'Outbound (optional)',
   'plugins.connector.nextOauth': 'Next: Scan QR to sign in',
   'plugins.connector.nextSync': 'Next: Connect & sync',
+  'plugins.connector.prevStep': 'Back',
   'plugins.connector.addAnother': 'Add another account',
   'plugins.connector.editPolicy': 'Send policy',
   'plugins.connector.passiveReadyTitle': 'Account connected (passive read-only)',
