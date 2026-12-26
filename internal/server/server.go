@@ -124,6 +124,12 @@ func New(cfg Config) *gin.Engine {
 	// 公开端点（登录 / 首次设置 / 版本 / 证书 / 导航页）——与中心 共用
 	mountPublic(r, a, cfg)
 	modules.MountPublic(r, mountCtx)
+	// 插件静态 UI 资源（仅限 ui/ 下静态 HTML/CSS/JS，不含用户数据）：
+	// PluginWebview 使用 sandbox="allow-scripts allow-forms"（不给 allow-same-origin），
+	// iframe 文档处于 opaque origin (null)，浏览器拉取 ./style.css 与 ./app.js 等子资源时
+	// 不会携带 SameSite=Strict 登录 Cookie，因此静态 UI 路由不能挂在登录鉴权组下；
+	// 所有数据/命令接口（/plugins/:id/run、config、audit）仍严格受 a.Middleware() 保护。
+	r.GET("/api/plugins/:id/ui/*filepath", h.PluginUI)
 
 	// 多机设置（设置页 › 多机）。**单机也挂**：用户就是从这一页把自己接到中心上的，
 	// 没接之前它当然也得在。
@@ -382,7 +388,6 @@ func New(cfg Config) *gin.Engine {
 		g.PUT("/plugins/:id/config", h.PluginConfigSet)
 		g.GET("/plugins/:id/audit", h.PluginAudit)
 		g.POST("/plugins/:id/run", h.PluginRun)
-		g.GET("/plugins/:id/ui/*filepath", h.PluginUI)
 
 		g.GET("/env", h.Env)
 		g.PUT("/env", h.EnvSet)
