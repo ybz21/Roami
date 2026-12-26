@@ -312,3 +312,59 @@ test('Session batch verb executes declarative multi-step JSON via stdin without 
 
   await session.close()
 })
+
+test('Session reports activity for read verbs and updates navigated url/title on goto finish', async () => {
+  const events = []
+  const { direct } = makeFakeDirectSession({
+    handler(msg) {
+      if (msg.method === 'Runtime.evaluate' && msg.params?.expression === '({ url: location.href, title: document.title })') {
+        return { id: msg.id, result: { result: { type: 'object', value: { url: 'https://example.com/after', title: 'After Title' } } } }
+      }
+      if (msg.method === 'Runtime.evaluate' && msg.params?.expression === 'location.href') {
+        return { id: msg.id, result: { result: { type: 'string', value: 'https://example.com/after' } } }
+      }
+      if (msg.method === 'Runtime.evaluate' && msg.params?.expression === 'document.title') {
+        return { id: msg.id, result: { result: { type: 'string', value: 'After Title' } } }
+      }
+      if (msg.method === 'Runtime.evaluate' && msg.params?.expression === 'document.readyState') {
+        return { id: msg.id, result: { result: { type: 'string', value: 'complete' } } }
+      }
+      if (msg.method === 'Page.navigate') {
+        return { id: msg.id, result: { frameId: 'F1' } }
+      }
+      return { id: msg.id, result: {} }
+    },
+  })
+
+  const control = {
+    async request(method) {
+      if (method === 'Target.getTargets') return { targetInfos: [{ targetId: 'T1', type: 'page', url: 'https://example.com/before', title: 'Before Title' }] }
+      return {}
+    },
+    close() {},
+  }
+
+  const session = new Session({
+    discover: async () => ({ id: 'browser-1', websocketUrl: 'ws://127.0.0.1:9222/devtools/browser/browser-1' }),
+    control: async () => control,
+    connectDirect: async () => direct,
+    catalog: async (ev) => {
+      events.push(ev)
+      return { entries: {}, policies: { agent: { maxTabs: 20 }, human: { maxTabs: 0 } } }
+    },
+  })
+
+  await session.run('url', { target: 'T1' }, [], 5000, { log: () => {} }, '2026-1226-1005-w06u')
+  const urlStart = events.find(e => e.action === 'start')
+  assert.equal(urlStart.sessionId, '2026-1226-1005-w06u')
+  assert.equal(urlStart.actionSummary, 'url')
+
+  events.length = 0
+  await session.run('goto', { target: 'T1', waitUntil: 'none' }, ['https://example.com/after'], 5000, { log: () => {} }, '2026-1226-1005-w06u')
+  const gotoFinish = events.find(e => e.action === 'finish')
+  assert.equal(gotoFinish.sessionId, '2026-1226-1005-w06u')
+  assert.equal(gotoFinish.url, 'https://example.com/after')
+  assert.equal(gotoFinish.title, 'After Title')
+
+  await session.close()
+})
