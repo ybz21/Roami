@@ -238,6 +238,8 @@ export const CodeIcon = ({ size = 15 }: P) => line(<><path d="m8 8-4.5 4L8 16" /
 /** 启动应用：方框里一个向右的箭头 */
 export const AppLaunchIcon = ({ size = 13 }: P) => line(
   <><rect x="3.5" y="3.5" width="17" height="17" rx="3" /><path d="M9 12h6" /><path d="m12.5 9 3 3-3 3" /></>, size)
+export const ChatIcon = ({ size = 16 }: P) => line(
+  <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />, size)
 
 // ── Agent 品牌标 ──
 export const RoamiLogo = ({ size = 13 }: P) => <img src="/logo-mark.svg" width={size} height={size} alt="" aria-hidden style={{ flexShrink: 0 }} />
