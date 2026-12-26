@@ -209,6 +209,13 @@ func chatList(ctx *sdk.Ctx, args map[string]string) (any, error) {
 		UnreadCount int              `json:"unread_count"`
 		LastMessage ConnectorMessage `json:"last_message"`
 	}
+	accounts, _ := loadAccounts(ctx)
+	selfByAcc := map[string]string{}
+	for _, a := range accounts {
+		if a.UserID != "" {
+			selfByAcc[a.ID] = a.UserID
+		}
+	}
 	byKey := map[string]*chatSummary{}
 	for _, m := range msgs {
 		if accountFilter != "" && m.AccountID != accountFilter {
@@ -218,14 +225,13 @@ func chatList(ctx *sdk.Ctx, args map[string]string) (any, error) {
 			continue
 		}
 		key := m.AccountID + ":" + m.ChatID
+		selfID := selfByAcc[m.AccountID]
+		isSelf := m.Direction == "outbound" || (selfID != "" && m.SenderID == selfID)
 		cur, ok := byKey[key]
 		if !ok {
 			name := m.ChatName
-			if name == "" {
+			if name == "" && !isSelf {
 				name = m.SenderName
-			}
-			if name == "" {
-				name = m.ChatID
 			}
 			cur = &chatSummary{
 				AccountID:   m.AccountID,
@@ -236,6 +242,12 @@ func chatList(ctx *sdk.Ctx, args map[string]string) (any, error) {
 				LastMessage: m,
 			}
 			byKey[key] = cur
+		} else {
+			if cur.Name == "" && m.ChatName != "" {
+				cur.Name = m.ChatName
+			} else if cur.Name == "" && !isSelf && m.SenderName != "" {
+				cur.Name = m.SenderName
+			}
 		}
 		if m.Direction == "inbound" && m.ReadState == "unread" {
 			cur.UnreadCount++
@@ -246,6 +258,13 @@ func chatList(ctx *sdk.Ctx, args map[string]string) (any, error) {
 	}
 	items := make([]chatSummary, 0, len(byKey))
 	for _, c := range byKey {
+		if c.Name == "" {
+			if c.LastMessage.SenderName != "" {
+				c.Name = c.LastMessage.SenderName
+			} else {
+				c.Name = c.ChatID
+			}
+		}
 		items = append(items, *c)
 	}
 	sort.Slice(items, func(i, j int) bool {
