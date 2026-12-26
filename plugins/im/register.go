@@ -193,6 +193,16 @@ func Manifest() manifest.Manifest {
 					ExposeToAgent: false,
 				},
 				{
+					ID:            "im-bridge.email-test",
+					Title:         manifest.LocaleText{"zh-CN": "测试邮箱 IMAP 连接", "en-US": "Test email IMAP connection"},
+					ExposeToAgent: false,
+				},
+				{
+					ID:            "im-bridge.detect-local",
+					Title:         manifest.LocaleText{"zh-CN": "检测本机 IM CLI 与 SuperWork 数据", "en-US": "Detect local IM CLI and SuperWork data"},
+					ExposeToAgent: false,
+				},
+				{
 					ID:            "im-bridge.sync",
 					Title:         manifest.LocaleText{"zh-CN": "同步消息并执行入站规则", "en-US": "Sync messages and evaluate inbound rules"},
 					Description:   manifest.LocaleText{"zh-CN": "按当前生效 rules.py 沙箱求值入站消息并推送至首页个人智能体", "en-US": "Evaluate inbound messages via rules.py sandbox and deliver to Personal Agent"},

@@ -179,6 +179,21 @@ func TestEmailIMAPSyncAndSMTPSend(t *testing.T) {
 		t.Fatalf("expected masked password, got %q", cfgAny.(EmailConfig).Password)
 	}
 
+	// 3b. email-test verifies live IMAP handshake against mock server
+	testResAny, err := emailConfigTest(ctx, map[string]string{
+		"imap_host":     imapHost,
+		"imap_port":     fmt.Sprintf("%d", imapPort),
+		"imap_security": "plain",
+		"username":      "dev@company.com",
+		"password":      "super-secret-pass",
+	})
+	if err != nil {
+		t.Fatalf("emailConfigTest: %v", err)
+	}
+	if !testResAny.(map[string]any)["ok"].(bool) {
+		t.Fatalf("expected ok=true from emailConfigTest, got %+v", testResAny)
+	}
+
 	// 4. Sync pulls real message from mock IMAP server and makes it queryable as ConnectorItem
 	syncRes, err := syncAccount(ctx, map[string]string{"account_id": acc.ID})
 	if err != nil {

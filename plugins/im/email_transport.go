@@ -117,6 +117,86 @@ func emailConfigSet(ctx *sdk.Ctx, args map[string]string) (any, error) {
 	return masked, nil
 }
 
+// emailConfigTest verifies IMAP connectivity and credentials with a lightweight
+// LOGIN + NOOP + LOGOUT handshake (user-only).
+func emailConfigTest(ctx *sdk.Ctx, args map[string]string) (any, error) {
+	if err := requireWebActor(ctx, "email-test"); err != nil {
+		return nil, err
+	}
+	host := strings.TrimSpace(args["imap_host"])
+	port := 993
+	if p, err := strconv.Atoi(strings.TrimSpace(args["imap_port"])); err == nil && p > 0 && p <= 65535 {
+		port = p
+	}
+	security := strings.ToLower(strings.TrimSpace(args["imap_security"]))
+	if security == "" {
+		security = "tls"
+	}
+	username := strings.TrimSpace(args["username"])
+	password := args["password"]
+
+	if accID := strings.TrimSpace(args["account_id"]); accID != "" && (host == "" || password == "" || password == "********") {
+		cfgs, _ := loadEmailConfigs(ctx)
+		if saved, ok := cfgs[accID]; ok {
+			if host == "" {
+				host = saved.IMAPHost
+			}
+			if args["imap_port"] == "" && saved.IMAPPort > 0 {
+				port = saved.IMAPPort
+			}
+			if args["imap_security"] == "" && saved.IMAPSecurity != "" {
+				security = saved.IMAPSecurity
+			}
+			if username == "" {
+				username = saved.Username
+			}
+			if password == "" || password == "********" {
+				password = saved.Password
+			}
+		}
+	}
+	if host == "" || username == "" || password == "" {
+		return nil, fmt.Errorf("imap_host, username, and password are required")
+	}
+
+	start := time.Now()
+	cctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	conn, err := dialMailConn(cctx, host, port, security)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+
+	ic := newIMAPSession(conn)
+	if _, err := ic.readGreeting(); err != nil {
+		return nil, fmt.Errorf("IMAP greeting failed: %w", err)
+	}
+	if security == "starttls" {
+		if _, err := ic.cmd("STARTTLS"); err != nil {
+			return nil, fmt.Errorf("IMAP STARTTLS failed: %w", err)
+		}
+		tlsConn := tls.Client(conn, &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12})
+		if err := tlsConn.HandshakeContext(cctx); err != nil {
+			return nil, err
+		}
+		ic = newIMAPSession(tlsConn)
+	}
+	if _, err := ic.cmd(fmt.Sprintf("LOGIN %s %s", imapQuote(username), imapQuote(password))); err != nil {
+		return nil, fmt.Errorf("IMAP login failed: %w", err)
+	}
+	_, _ = ic.cmd("NOOP")
+	_, _ = ic.cmd("LOGOUT")
+
+	return map[string]any{
+		"ok":         true,
+		"imap_ok":    true,
+		"latency_ms": time.Since(start).Milliseconds(),
+		"host":       host,
+		"port":       port,
+	}, nil
+}
+
 func dialMailConn(ctx context.Context, host string, port int, security string) (net.Conn, error) {
 	addr := net.JoinHostPort(host, strconv.Itoa(port))
 	d := &net.Dialer{Timeout: 15 * time.Second}

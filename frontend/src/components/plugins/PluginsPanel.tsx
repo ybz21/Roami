@@ -19,7 +19,7 @@ import { BackLink } from '../BackButton'
 import MobileSubPage from '../MobileSubPage'
 import { useLayout } from '../../layout'
 import { pollWhileVisible } from '../../visible-poll'
-import { GearIcon, SearchIcon, UploadIcon } from '../../icons'
+import { ChatIcon, GearIcon, SearchIcon, UploadIcon } from '../../icons'
 import { cronPluginId, cronRoute, decodeRouteSegment } from '../../route-hash'
 import './plugins.css'
 
@@ -328,13 +328,14 @@ export default function PluginsPanel({ initialId, onSelect, subPath = [], onNav,
                     <p className="tt-plugin-section-desc">{t('plugins.category.connectorsDesc')}</p>
                   </div>
                   {connectorEntries[0] && (
-                    <button
-                      type="button"
-                      className="tt-act"
+                    <Button
+                      type="primary"
+                      icon={<ChatIcon size={15} />}
                       onClick={() => open(connectorEntries[0].plugin.manifest.id)}
                     >
                       {t('plugins.connector.openWorkspace')}
-                    </button>
+                      {connectorAccounts.length > 0 ? ` (${connectorAccounts.length})` : ''}
+                    </Button>
                   )}
                 </div>
                 <div className="tt-plugin-flat-grid">

@@ -51,6 +51,8 @@ func Activate(ctx *sdk.Ctx) sdk.Plugin {
 			"oauth-start":     oauthStart,
 			"oauth-status":    oauthStatus,
 			"email-config":    emailConfigSet,
+			"email-test":      emailConfigTest,
+			"detect-local":    detectLocalCredentials,
 			"sync":            syncAccount,
 			"digest":          digestBuild,
 			"digest-push":     digestPush,
