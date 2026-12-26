@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Alert, Button, Form, Input, Modal, Select, Spin, Steps, Tag, message } from 'antd'
 import { QRCodeSVG } from 'qrcode.react'
 import { api } from '../../api'
@@ -113,41 +113,60 @@ export default function ConnectorConfigDrawer({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, pluginId, connectorId])
 
+  const startOauthStepRef = useRef<null | ((accountId: string, targetStep: 'config' | 'login') => Promise<void>)>(null)
+
+  const handleOauthCompleted = useCallback((accountId: string, completedStep?: string) => {
+    if (isFeishu && completedStep === 'config') {
+      setStep(2)
+      void startOauthStepRef.current?.(accountId, 'login')
+    } else {
+      onChanged()
+      void runPluginCmd('im-bridge.sync', { account_id: accountId }).catch(() => {})
+    }
+  }, [isFeishu, onChanged, runPluginCmd])
+
   const startOauthStep = useCallback(async (accountId: string, targetStep: 'config' | 'login') => {
     setJob({ step: targetStep, state: 'starting', message: t('plugins.connector.fetchingQr') })
     try {
       const res: OAuthJobState = await runPluginCmd('im-bridge.oauth-start', { account_id: accountId, step: targetStep })
-      setJob(res || { step: targetStep, state: 'failed' })
+      const next = res || { step: targetStep, state: 'failed' }
+      setJob(next)
+      if (next.state === 'completed') {
+        handleOauthCompleted(accountId, next.step || targetStep)
+      }
     } catch (e: any) {
       setJob({ step: targetStep, state: 'failed', message: e?.message || String(e) })
     }
-  }, [runPluginCmd, t])
+  }, [runPluginCmd, t, handleOauthCompleted])
+  startOauthStepRef.current = startOauthStep
 
-  // Poll live OAuth status every 1.5s while QR step is starting or waiting
+  // Poll live OAuth status every 1.5s while waiting for user QR scan
+  const jobState = job?.state
+  const jobStep = job?.step
   useEffect(() => {
     if (!open || mode !== 'wizard' || !activeAccount?.id) return
-    if (!job || (job.state !== 'starting' && job.state !== 'waiting')) return
+    if (jobState !== 'waiting') return
+    let cancelled = false
+    let inFlight = false
     const timer = window.setInterval(() => {
+      if (inFlight) return
+      inFlight = true
       void runPluginCmd('im-bridge.oauth-status', { account_id: activeAccount.id })
         .then((next: OAuthJobState) => {
-          if (!next) return
+          if (cancelled || !next) return
           setJob(next)
           if (next.state === 'completed') {
-            if (isFeishu && next.step === 'config') {
-              // QR 1 (app config) done -> automatically advance to QR 2 (user login)!
-              setStep(2)
-              void startOauthStep(activeAccount.id, 'login')
-            } else {
-              // Final user login done -> refresh accounts and trigger initial sync
-              onChanged()
-              void runPluginCmd('im-bridge.sync', { account_id: activeAccount.id }).catch(() => {})
-            }
+            handleOauthCompleted(activeAccount.id, next.step || jobStep)
           }
         })
         .catch(() => {})
+        .finally(() => { inFlight = false })
     }, 1500)
-    return () => window.clearInterval(timer)
-  }, [open, mode, activeAccount?.id, job, isFeishu, runPluginCmd, startOauthStep, onChanged])
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [open, mode, activeAccount?.id, jobState, jobStep, runPluginCmd, handleOauthCompleted])
 
   const handleInstallCli = async () => {
     setInstallingCli(true)

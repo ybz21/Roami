@@ -8,10 +8,11 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
+	"syscall"
 	"time"
 
 	"github.com/ybz21/Roami/pkg/plugin/sdk"
@@ -32,6 +33,9 @@ type OAuthJob struct {
 	State            string `json:"state"`          // starting | waiting | completed | failed
 	AuthorizationURL string `json:"authorization_url,omitempty"`
 	Message          string `json:"message,omitempty"`
+	PID              int    `json:"pid,omitempty"`
+	LogFile          string `json:"log_file,omitempty"`
+	Profile          string `json:"profile,omitempty"`
 	UpdatedAt        string `json:"updated_at"`
 }
 
@@ -46,10 +50,7 @@ type SyncCursor struct {
 var (
 	urlRe       = regexp.MustCompile(`https://[^\s"'<>\\]+`)
 	ansiStripRe = regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]`)
-
-	liveOAuthMu      sync.Mutex
-	liveOAuthJobs    = map[string]OAuthJob{}
-	liveOAuthCancels = map[string]context.CancelFunc{}
+	safeFileRe  = regexp.MustCompile(`[^a-zA-Z0-9._-]+`)
 )
 
 func safeOAuthURL(raw string) bool {
@@ -66,47 +67,72 @@ func safeOAuthURL(raw string) bool {
 	return false
 }
 
-func setLiveOAuthJob(ctx *sdk.Ctx, job OAuthJob) {
+func oauthRuntimeDir() string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return filepath.Join("/tmp", "roami-im-oauth")
+	}
+	return filepath.Join(home, ".roami", "plugins", "roam.im-bridge", "oauth")
+}
+
+func saveOAuthJob(ctx *sdk.Ctx, job OAuthJob) {
 	job.UpdatedAt = time.Now().Format(time.RFC3339)
-	liveOAuthMu.Lock()
-	liveOAuthJobs[job.AccountID] = job
-	liveOAuthMu.Unlock()
 	jobs, _ := loadJSONMap[OAuthJob](ctx, storageOAuthJobsKey)
 	jobs[job.AccountID] = job
 	_ = saveJSONMap(ctx, storageOAuthJobsKey, jobs)
 }
 
-type lineScanWriter struct {
-	mu     sync.Mutex
-	buf    string
-	onLine func(string)
+func isPIDAlive(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	return syscall.Kill(pid, 0) == nil
 }
 
-func (w *lineScanWriter) Write(p []byte) (int, error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	w.buf += string(p)
-	for {
-		i := strings.IndexByte(w.buf, '\n')
-		if i < 0 {
-			break
+func stopOAuthPID(pid int) {
+	if pid > 0 {
+		_ = syscall.Kill(pid, syscall.SIGTERM)
+	}
+}
+
+func extractURLFromText(raw string) string {
+	clean := ansiStripRe.ReplaceAllString(raw, "")
+	clean = strings.NewReplacer(`\u0026`, "&", `\/`, "/").Replace(clean)
+	for _, candidate := range urlRe.FindAllString(clean, -1) {
+		candidate = strings.TrimRight(candidate, "),.;")
+		if safeOAuthURL(candidate) {
+			return candidate
 		}
-		w.onLine(w.buf[:i])
-		w.buf = w.buf[i+1:]
 	}
-	if len(w.buf) > 64<<10 {
-		w.buf = ""
-	}
-	return len(p), nil
+	return ""
 }
 
-func (w *lineScanWriter) flush() {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.buf != "" {
-		w.onLine(w.buf)
-		w.buf = ""
+func spawnDetachedCLI(acc ConnectorAccount, bin string, cliArgs []string, logPath string) (int, error) {
+	if err := os.MkdirAll(filepath.Dir(logPath), 0o700); err != nil {
+		return 0, err
 	}
+	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return 0, err
+	}
+	defer logFile.Close()
+
+	cmd := exec.Command(bin, cliArgs...)
+	cmd.Env = sanitizedCLIEnv(acc)
+	if acc.CLIHome != "" {
+		_ = os.MkdirAll(acc.CLIHome, 0o700)
+		cmd.Dir = acc.CLIHome
+	}
+	cmd.Stdin = nil
+	cmd.Stdout = logFile
+	cmd.Stderr = logFile
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		return 0, err
+	}
+	pid := cmd.Process.Pid
+	_ = cmd.Process.Release()
+	return pid, nil
 }
 
 // cliInstall installs the official Feishu (@larksuite/cli) or DingTalk
@@ -161,8 +187,11 @@ func cliInstall(ctx *sdk.Ctx, args map[string]string) (any, error) {
 	return map[string]any{"ok": true, "platform": platform, "binary": bin}, nil
 }
 
-// oauthStart initiates a real asynchronous QR OAuth flow for Feishu (2-step:
+// oauthStart initiates a detached asynchronous QR OAuth flow for Feishu (2-step:
 // config init -> auth login) or DingTalk (1-step: dws auth login --device).
+// Using a detached child process ensures the CLI survives after the short-lived
+// `roami plugin run` invocation exits, and waits briefly so the QR URL is
+// returned immediately on the first call.
 func oauthStart(ctx *sdk.Ctx, args map[string]string) (any, error) {
 	accountID := strings.TrimSpace(args["account_id"])
 	if accountID == "" {
@@ -201,31 +230,30 @@ func oauthStart(ctx *sdk.Ctx, args map[string]string) (any, error) {
 			Platform:  acc.Platform,
 			Step:      step,
 			State:     "failed",
-			Message:   fmt.Sprintf("未检测到 %s 官方 CLI，请点击上方「一键安装 CLI」后再扫码授权", platformDisplayName(acc.Platform)),
+			Message:   fmt.Sprintf("未检测到 %s 官方 CLI，请点击上方「一键安装官方 CLI」后再扫码授权", platformDisplayName(acc.Platform)),
 		}
-		setLiveOAuthJob(ctx, job)
+		saveOAuthJob(ctx, job)
 		return job, nil
 	}
 
-	// Cancel any previous in-flight OAuth process for this account.
-	liveOAuthMu.Lock()
-	if prevCancel, ok := liveOAuthCancels[acc.ID]; ok {
-		prevCancel()
-		delete(liveOAuthCancels, acc.ID)
+	// Stop any previous detached OAuth child for this account.
+	prevJobs, _ := loadJSONMap[OAuthJob](ctx, storageOAuthJobsKey)
+	if prev, ok := prevJobs[acc.ID]; ok && prev.PID > 0 {
+		stopOAuthPID(prev.PID)
 	}
-	runCtx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
-	liveOAuthCancels[acc.ID] = cancel
-	liveOAuthMu.Unlock()
 
 	profile := acc.Profile
 	if profile == "" {
 		profile = acc.ID
 	}
+	safeID := safeFileRe.ReplaceAllString(acc.ID, "_")
+	logPath := filepath.Join(oauthRuntimeDir(), fmt.Sprintf("%s_%s.log", safeID, step))
 
-	// Feishu Step 2 (login): use device flow JSON so verification_url is returned immediately!
+	// Feishu Step 2 (login): call --no-wait --json for immediate verification_url,
+	// then spawn a detached `--device-code` waiter so the user can scan QR 2.
 	if acc.Platform == "feishu" && step == "login" {
 		const readScopes = "im:message:readonly im:chat:readonly contact:user.base:readonly offline_access"
-		startCtx, startCancel := context.WithTimeout(runCtx, 25*time.Second)
+		startCtx, startCancel := context.WithTimeout(context.Background(), 20*time.Second)
 		cmd := exec.CommandContext(startCtx, bin, "auth", "login", "--scope", readScopes, "--no-wait", "--json", "--profile", profile)
 		cmd.Env = sanitizedCLIEnv(acc)
 		if acc.CLIHome != "" {
@@ -243,7 +271,6 @@ func oauthStart(ctx *sdk.Ctx, args map[string]string) (any, error) {
 		verifyURL, _ := dev["verification_url"].(string)
 		deviceCode, _ := dev["device_code"].(string)
 		if runErr != nil || deviceCode == "" || !safeOAuthURL(verifyURL) {
-			cancel()
 			errMsg := strings.TrimSpace(out.String())
 			if errMsg == "" && runErr != nil {
 				errMsg = runErr.Error()
@@ -256,9 +283,24 @@ func oauthStart(ctx *sdk.Ctx, args map[string]string) (any, error) {
 				Platform:  acc.Platform,
 				Step:      "login",
 				State:     "failed",
+				Profile:   profile,
 				Message:   fmt.Sprintf("获取飞书本人授权二维码失败（请确认已完成第 1 步配置应用）：%s", errMsg),
 			}
-			setLiveOAuthJob(ctx, job)
+			saveOAuthJob(ctx, job)
+			return job, nil
+		}
+
+		pid, err := spawnDetachedCLI(acc, bin, []string{"auth", "login", "--device-code", deviceCode, "--json", "--profile", profile}, logPath)
+		if err != nil {
+			job := OAuthJob{
+				AccountID: acc.ID,
+				Platform:  acc.Platform,
+				Step:      "login",
+				State:     "failed",
+				Profile:   profile,
+				Message:   fmt.Sprintf("启动飞书授权监听进程失败：%v", err),
+			}
+			saveOAuthJob(ctx, job)
 			return job, nil
 		}
 
@@ -268,132 +310,141 @@ func oauthStart(ctx *sdk.Ctx, args map[string]string) (any, error) {
 			Step:             "login",
 			State:            "waiting",
 			AuthorizationURL: verifyURL,
+			PID:              pid,
+			LogFile:          logPath,
+			Profile:          profile,
 			Message:          "请使用手机飞书扫码完成本人授权（二维码 2/2）",
 		}
-		setLiveOAuthJob(ctx, job)
-
-		go func() {
-			defer cancel()
-			pollCmd := exec.CommandContext(runCtx, bin, "auth", "login", "--device-code", deviceCode, "--json", "--profile", profile)
-			pollCmd.Env = sanitizedCLIEnv(acc)
-			if acc.CLIHome != "" {
-				pollCmd.Dir = acc.CLIHome
-			}
-			var pollOut bytes.Buffer
-			pollCmd.Stdout = &pollOut
-			pollCmd.Stderr = &pollOut
-			if err := pollCmd.Run(); err != nil {
-				if runCtx.Err() != nil {
-					return
-				}
-				setLiveOAuthJob(ctx, OAuthJob{
-					AccountID: acc.ID,
-					Platform:  acc.Platform,
-					Step:      "login",
-					State:     "failed",
-					Message:   "飞书本人授权未完成，请重试扫码",
-				})
-				return
-			}
-			markAccountConnected(ctx, acc.ID, profile)
-			setLiveOAuthJob(ctx, OAuthJob{
-				AccountID: acc.ID,
-				Platform:  acc.Platform,
-				Step:      "login",
-				State:     "completed",
-				Message:   "飞书本人授权已完成，可以开始同步消息",
-			})
-		}()
+		saveOAuthJob(ctx, job)
 		return job, nil
 	}
 
 	// Feishu Step 1 (config init --new) OR DingTalk Step 1 (dws auth login --device)
 	var cliArgs []string
-	var startMsg, waitMsg, doneMsg string
+	var startMsg, waitMsg string
 	if acc.Platform == "feishu" {
 		cliArgs = []string{"config", "init", "--new", "--name", profile}
 		startMsg = "正在获取飞书应用配置二维码（二维码 1/2）..."
 		waitMsg = "请使用手机飞书扫码创建/配置应用（二维码 1/2），完成后将自动进入第 2 步本人授权"
-		doneMsg = "飞书应用配置已完成，请继续第 2 步本人扫码授权"
 	} else {
 		cliArgs = []string{"auth", "login", "--device", "--no-browser", "--format", "json"}
 		startMsg = "正在获取钉钉扫码授权地址..."
 		waitMsg = "请使用手机钉钉扫码完成本人授权"
-		doneMsg = "钉钉本人授权已完成，可以开始同步消息"
 	}
 
-	initJob := OAuthJob{
-		AccountID: acc.ID,
-		Platform:  acc.Platform,
-		Step:      step,
-		State:     "starting",
-		Message:   startMsg,
-	}
-	setLiveOAuthJob(ctx, initJob)
-
-	go func() {
-		defer cancel()
-		cmd := exec.CommandContext(runCtx, bin, cliArgs...)
-		cmd.Env = sanitizedCLIEnv(acc)
-		if acc.CLIHome != "" {
-			_ = os.MkdirAll(acc.CLIHome, 0o700)
-			cmd.Dir = acc.CLIHome
-		}
-		var rawLog bytes.Buffer
-		w := &lineScanWriter{onLine: func(line string) {
-			rawLog.WriteString(line + "\n")
-			clean := ansiStripRe.ReplaceAllString(line, "")
-			clean = strings.NewReplacer(`\u0026`, "&", `\/`, "/").Replace(clean)
-			for _, candidate := range urlRe.FindAllString(clean, -1) {
-				candidate = strings.TrimRight(candidate, "),.;")
-				if !safeOAuthURL(candidate) {
-					continue
-				}
-				setLiveOAuthJob(ctx, OAuthJob{
-					AccountID:        acc.ID,
-					Platform:         acc.Platform,
-					Step:             step,
-					State:            "waiting",
-					AuthorizationURL: candidate,
-					Message:          waitMsg,
-				})
-				break
-			}
-		}}
-		cmd.Stdout = w
-		cmd.Stderr = w
-		err := cmd.Run()
-		w.flush()
-		if runCtx.Err() != nil {
-			return
-		}
-		if err != nil {
-			tail := strings.TrimSpace(rawLog.String())
-			if len(tail) > 220 {
-				tail = tail[len(tail)-220:]
-			}
-			setLiveOAuthJob(ctx, OAuthJob{
-				AccountID: acc.ID,
-				Platform:  acc.Platform,
-				Step:      step,
-				State:     "failed",
-				Message:   fmt.Sprintf("授权未完成，请重试（%s）", tail),
-			})
-			return
-		}
-		if acc.Platform == "dingtalk" {
-			markAccountConnected(ctx, acc.ID, profile)
-		}
-		setLiveOAuthJob(ctx, OAuthJob{
+	pid, err := spawnDetachedCLI(acc, bin, cliArgs, logPath)
+	if err != nil {
+		job := OAuthJob{
 			AccountID: acc.ID,
 			Platform:  acc.Platform,
 			Step:      step,
-			State:     "completed",
-			Message:   doneMsg,
-		})
-	}()
+			State:     "failed",
+			Profile:   profile,
+			Message:   fmt.Sprintf("启动 %s 授权进程失败：%v", platformDisplayName(acc.Platform), err),
+		}
+		saveOAuthJob(ctx, job)
+		return job, nil
+	}
 
-	return initJob, nil
+	// Wait up to 8s for the detached CLI to emit its QR URL so the modal renders
+	// the QR code immediately instead of spinning!
+	foundURL := ""
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		if data, rerr := os.ReadFile(logPath); rerr == nil && len(data) > 0 {
+			if u := extractURLFromText(string(data)); u != "" {
+				foundURL = u
+				break
+			}
+		}
+		if !isPIDAlive(pid) {
+			break
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+
+	job := OAuthJob{
+		AccountID:        acc.ID,
+		Platform:         acc.Platform,
+		Step:             step,
+		State:            "starting",
+		AuthorizationURL: foundURL,
+		PID:              pid,
+		LogFile:          logPath,
+		Profile:          profile,
+		Message:          startMsg,
+	}
+	if foundURL != "" {
+		job.State = "waiting"
+		job.Message = waitMsg
+	} else if !isPIDAlive(pid) {
+		data, _ := os.ReadFile(logPath)
+		tail := strings.TrimSpace(ansiStripRe.ReplaceAllString(string(data), ""))
+		if len(tail) > 220 {
+			tail = tail[len(tail)-220:]
+		}
+		job.State = "failed"
+		job.Message = fmt.Sprintf("获取授权二维码失败：%s", tail)
+	}
+	saveOAuthJob(ctx, job)
+	return job, nil
+}
+
+func verifyPlatformAuth(acc ConnectorAccount, profile, step string) (bool, string) {
+	cctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	switch acc.Platform {
+	case "feishu":
+		bin := findPlatformBinary("lark-cli", os.Getenv("ROAMI_LARK_CLI"))
+		if bin == "" {
+			return false, "未检测到飞书官方 CLI"
+		}
+		cmd := exec.CommandContext(cctx, bin, "auth", "status", "--json", "--profile", profile)
+		cmd.Env = sanitizedCLIEnv(acc)
+		if acc.CLIHome != "" {
+			cmd.Dir = acc.CLIHome
+		}
+		var out bytes.Buffer
+		cmd.Stdout = &out
+		cmd.Stderr = &out
+		_ = cmd.Run()
+		var parsed map[string]any
+		if json.Unmarshal(out.Bytes(), &parsed) == nil {
+			appID, _ := parsed["appId"].(string)
+			if step == "config" {
+				if appID != "" {
+					return true, "飞书应用配置已完成，请继续第 2 步本人扫码授权"
+				}
+				return false, ""
+			}
+			identities, _ := parsed["identities"].(map[string]any)
+			userObj, _ := identities["user"].(map[string]any)
+			if avail, _ := userObj["available"].(bool); avail {
+				return true, "飞书本人授权已完成，可以开始同步消息"
+			}
+		}
+		return false, ""
+	case "dingtalk":
+		bin := findPlatformBinary("dws", os.Getenv("ROAMI_DWS_CLI"))
+		if bin == "" {
+			return false, "未检测到钉钉官方 CLI"
+		}
+		cmd := exec.CommandContext(cctx, bin, "auth", "status", "--readonly", "--format", "json")
+		cmd.Env = sanitizedCLIEnv(acc)
+		if acc.CLIHome != "" {
+			cmd.Dir = acc.CLIHome
+		}
+		var out bytes.Buffer
+		cmd.Stdout = &out
+		cmd.Stderr = &out
+		err := cmd.Run()
+		raw := out.String()
+		if err == nil && (strings.Contains(raw, `"authenticated":true`) || strings.Contains(raw, `"available":true`)) {
+			return true, "钉钉本人授权已完成，可以开始同步消息"
+		}
+		return false, ""
+	}
+	return false, ""
 }
 
 func markAccountConnected(ctx *sdk.Ctx, accountID, profile string) {
@@ -416,25 +467,91 @@ func markAccountConnected(ctx *sdk.Ctx, accountID, profile string) {
 
 func oauthStatus(ctx *sdk.Ctx, args map[string]string) (any, error) {
 	accountID := strings.TrimSpace(args["account_id"])
-	if accountID != "" {
-		liveOAuthMu.Lock()
-		if j, ok := liveOAuthJobs[accountID]; ok {
-			liveOAuthMu.Unlock()
-			return j, nil
-		}
-		liveOAuthMu.Unlock()
-	}
 	jobs, err := loadJSONMap[OAuthJob](ctx, storageOAuthJobsKey)
 	if err != nil {
 		return nil, err
 	}
-	if accountID != "" {
-		if j, ok := jobs[accountID]; ok {
-			return j, nil
-		}
+	if accountID == "" {
+		return map[string]any{"items": jobs}, nil
+	}
+	job, ok := jobs[accountID]
+	if !ok {
 		return OAuthJob{AccountID: accountID, State: "idle"}, nil
 	}
-	return map[string]any{"items": jobs}, nil
+	if job.State != "starting" && job.State != "waiting" {
+		return job, nil
+	}
+
+	// Refresh URL from the detached child's log file if still starting.
+	if job.LogFile != "" {
+		if data, rerr := os.ReadFile(job.LogFile); rerr == nil && len(data) > 0 {
+			if job.AuthorizationURL == "" {
+				if u := extractURLFromText(string(data)); u != "" {
+					job.AuthorizationURL = u
+					job.State = "waiting"
+					if job.Platform == "feishu" && job.Step == "config" {
+						job.Message = "请使用手机飞书扫码创建/配置应用（二维码 1/2），完成后将自动进入第 2 步本人授权"
+					} else if job.Platform == "feishu" {
+						job.Message = "请使用手机飞书扫码完成本人授权（二维码 2/2）"
+					} else {
+						job.Message = "请使用手机钉钉扫码完成本人授权"
+					}
+					saveOAuthJob(ctx, job)
+				}
+			}
+		}
+	}
+
+	// When the detached CLI exits, verify whether auth succeeded or failed.
+	if !isPIDAlive(job.PID) {
+		accounts, _ := loadAccounts(ctx)
+		if acc, rerr := resolveTargetAccount(accounts, accountID, ""); rerr == nil {
+			profile := job.Profile
+			if profile == "" {
+				profile = acc.Profile
+			}
+			if profile == "" {
+				profile = acc.ID
+			}
+			if ok, msg := verifyPlatformAuth(acc, profile, job.Step); ok {
+				job.State = "completed"
+				job.AuthorizationURL = ""
+				job.Message = msg
+				if job.Platform == "dingtalk" || job.Step == "login" {
+					markAccountConnected(ctx, acc.ID, profile)
+				} else if acc.Profile == "" {
+					// Record profile name after Feishu step 1 config init
+					for i := range accounts {
+						if accounts[i].ID == acc.ID {
+							accounts[i].Profile = profile
+							accounts[i].UpdatedAt = time.Now().Format(time.RFC3339)
+						}
+					}
+					_ = saveAccounts(ctx, accounts)
+				}
+				saveOAuthJob(ctx, job)
+				return job, nil
+			}
+		}
+		tail := ""
+		if job.LogFile != "" {
+			if data, rerr := os.ReadFile(job.LogFile); rerr == nil {
+				tail = strings.TrimSpace(ansiStripRe.ReplaceAllString(string(data), ""))
+				if len(tail) > 220 {
+					tail = tail[len(tail)-220:]
+				}
+			}
+		}
+		job.State = "failed"
+		job.AuthorizationURL = ""
+		if tail != "" {
+			job.Message = fmt.Sprintf("授权未完成，请重试（%s）", tail)
+		} else {
+			job.Message = "授权进程已退出，请点击重新获取二维码"
+		}
+		saveOAuthJob(ctx, job)
+	}
+	return job, nil
 }
 
 // syncAccount pulls incremental messages from connected Feishu/DingTalk CLIs
