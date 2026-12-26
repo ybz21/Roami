@@ -9,6 +9,7 @@ import { api } from '../../api'
 import { useI18n } from '../../i18n'
 import HostMonitorPanel from './HostMonitorPanel'
 import KeepalivePanel from './KeepalivePanel'
+import PluginLogo from './plugin-logos'
 import PluginWebview from './PluginWebview'
 import type { PluginViewContrib } from './plugin-bridge'
 import CronPage from '../cron/CronPage'
@@ -17,7 +18,7 @@ import { BackLink } from '../BackButton'
 import MobileSubPage from '../MobileSubPage'
 import { useLayout } from '../../layout'
 import { pollWhileVisible } from '../../visible-poll'
-import { GearIcon, GithubIcon, LinkIcon, MoreIcon, PlugIcon, PlusIcon, SearchIcon, UploadIcon } from '../../icons'
+import { GearIcon, MoreIcon, PlusIcon, SearchIcon, UploadIcon } from '../../icons'
 import { cronPluginId, cronRoute, decodeRouteSegment } from '../../route-hash'
 import './plugins.css'
 
@@ -46,6 +47,7 @@ type ConfigGroup = {
 type ConnectorCatalogEntry = {
   id: string
   connectorKind?: string
+  icon?: string
   title?: LocaleText
   description?: LocaleText
   capabilities?: string[]
@@ -55,6 +57,7 @@ type Manifest = {
   id: string
   name: string
   category?: string
+  icon?: string
   version: string
   displayName?: LocaleText
   description?: LocaleText
@@ -312,7 +315,7 @@ export default function PluginsPanel({ initialId, onSelect, subPath = [], onNav,
                   {connectorEntries.map(({ plugin, entry, title, desc }) => (
                     <article className="tt-plugin-connector-row" key={`${plugin.manifest.id}:${entry.id}`} aria-label={title}>
                       <span className="tt-plugin-connector-icon" aria-hidden="true">
-                        {entry.id === 'github' ? <GithubIcon size={20} /> : <LinkIcon size={18} />}
+                        <PluginLogo pluginId={plugin.manifest.id} icon={entry.icon} connectorId={entry.id} size={22} />
                       </span>
                       <div className="tt-plugin-connector-text">
                         <button type="button" className="tt-capability-open tt-plugin-connector-name" onClick={() => open(plugin.manifest.id)}>
@@ -343,7 +346,9 @@ export default function PluginsPanel({ initialId, onSelect, subPath = [], onNav,
                 <div className="tt-capability-list">
                   {filtered.map(plugin => <article className="tt-capability-row" key={plugin.manifest.id} aria-label={name(plugin)}>
                     <div className="tt-capability-cardhead">
-                      <span className="tt-capability-icon"><PlugIcon size={24} /></span>
+                      <span className="tt-capability-icon tt-plugin-card-logo">
+                        <PluginLogo pluginId={plugin.manifest.id} icon={plugin.manifest.icon} size={28} />
+                      </span>
                       <span className="tt-capability-source">{t(isBuiltin(plugin) ? 'capabilities.source.builtin' : 'capabilities.source.managed')}</span>
                       {!isBuiltin(plugin) && <div className="tt-capability-state"><Switch size="small" aria-label={t('agent.capabilities.enable', { name: name(plugin) })}
                         checked={plugin.enabled} disabled={!!saving} loading={saving === plugin.manifest.id} onChange={enabled => { void toggle(plugin, enabled) }} /></div>}
@@ -568,6 +573,7 @@ function PluginSubPageContent({
       {!cronDetail && (
         <header className="tt-plugin-subpage-head">
           <BackLink href="#/capabilities/plugins" onClick={e => { e.preventDefault(); onBack() }} />
+          <PluginLogo pluginId={m.id} icon={m.icon} size={22} />
           <h2 className="tt-plugin-subpage-title">{title}</h2>
           <div className="tt-plugin-subpage-meta">
             {builtin && <Tag>{t('capabilities.source.builtin')}</Tag>}

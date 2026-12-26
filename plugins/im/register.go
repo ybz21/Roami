@@ -16,6 +16,7 @@ func Manifest() manifest.Manifest {
 		Publisher:       "roam",
 		Name:            "im-bridge",
 		Category:        "connector",
+		Icon:            "im-bridge",
 		DisplayName:     manifest.LocaleText{"zh-CN": "IM 与协作连接器", "en-US": "IM & Collaboration Connectors"},
 		Version:         "0.5.0",
 		Description: manifest.LocaleText{
@@ -294,6 +295,7 @@ func Manifest() manifest.Manifest {
 				{
 					ID:            "feishu",
 					ConnectorKind: "im",
+					Icon:          "feishu",
 					Title:         manifest.LocaleText{"zh-CN": "飞书 (Feishu)", "en-US": "Feishu"},
 					Description:   manifest.LocaleText{"zh-CN": "多账号收发消息、搜同事消歧、机器人管家与个人智能体每日总结", "en-US": "Multi-account messaging, contact search, bot concierge, and daily digest"},
 					Capabilities:  []string{"read", "send", "sync", "digest", "rules"},
@@ -301,6 +303,7 @@ func Manifest() manifest.Manifest {
 				{
 					ID:            "dingtalk",
 					ConnectorKind: "im",
+					Icon:          "dingtalk",
 					Title:         manifest.LocaleText{"zh-CN": "钉钉 (DingTalk)", "en-US": "DingTalk"},
 					Description:   manifest.LocaleText{"zh-CN": "多组织 OAuth 接入、私聊/群聊收发与线上告警派生任务", "en-US": "Multi-org OAuth messaging and alert-driven task dispatch"},
 					Capabilities:  []string{"read", "send", "sync", "digest", "rules"},
@@ -308,6 +311,7 @@ func Manifest() manifest.Manifest {
 				{
 					ID:            "email",
 					ConnectorKind: "email",
+					Icon:          "email",
 					Title:         manifest.LocaleText{"zh-CN": "邮箱 (IMAP / POP3 / SMTP)", "en-US": "Email (IMAP / POP3 / SMTP)"},
 					Description:   manifest.LocaleText{"zh-CN": "支持工作邮箱与个人 Gmail 多账号收信、线程回复与每日简报", "en-US": "Multi-account IMAP/POP3/SMTP inbox, threaded reply, and daily summary"},
 					Capabilities:  []string{"read", "send", "sync", "digest", "rules"},
@@ -315,6 +319,7 @@ func Manifest() manifest.Manifest {
 				{
 					ID:            "slack",
 					ConnectorKind: "im",
+					Icon:          "slack",
 					Title:         manifest.LocaleText{"zh-CN": "Slack", "en-US": "Slack"},
 					Description:   manifest.LocaleText{"zh-CN": "频道与私聊分页同步、Token 接入与回复", "en-US": "Channel and DM sync via Slack token"},
 					Capabilities:  []string{"read", "send", "sync", "digest"},
@@ -322,6 +327,7 @@ func Manifest() manifest.Manifest {
 				{
 					ID:            "github",
 					ConnectorKind: "development",
+					Icon:          "github",
 					Title:         manifest.LocaleText{"zh-CN": "GitHub Inbox & Issues", "en-US": "GitHub Inbox & Issues"},
 					Description:   manifest.LocaleText{"zh-CN": "只读聚合个人通知 Inbox 与指定仓库 Issues/评论", "en-US": "Read-only personal inbox and repository issues/comments"},
 					Capabilities:  []string{"read", "sync", "digest"},

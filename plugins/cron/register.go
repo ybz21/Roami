@@ -14,6 +14,7 @@ func Manifest() manifest.Manifest {
 		ID:              "roam.cron",
 		Publisher:       "roam",
 		Name:            "cron",
+		Icon:            "cron",
 		DisplayName:     manifest.LocaleText{"zh-CN": "定时任务", "en-US": "Cron"},
 		Version:         "0.2.0",
 		Description: manifest.LocaleText{
