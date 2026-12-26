@@ -11,7 +11,7 @@ export default {
   'plugins.connector.open': 'Configure',
   'plugins.connector.connect': 'Connect',
   'plugins.connector.viewMessages': 'Messages',
-  'plugins.connector.openWorkspace': 'Open Messages Workspace',
+  'plugins.connector.openWorkspace': 'Messages Workbench',
   'plugins.connector.connectedCount': '{n} connected',
   'plugins.connector.notConnected': 'Not connected',
   'plugins.connector.boundAccounts': 'Connected accounts',

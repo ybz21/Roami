@@ -322,21 +322,24 @@ export default function PluginsPanel({ initialId, onSelect, subPath = [], onNav,
           : <div className="tt-plugin-sections">
             {showConnectors && (
               <section className="tt-plugin-section" aria-label={t('plugins.category.connectors')}>
-                <div className="tt-plugin-section-head-row">
-                  <div className="tt-plugin-section-head">
+                <div className="tt-plugin-section-head">
+                  <div className="tt-plugin-section-title-row">
                     <h3 className="tt-plugin-section-title">{t('plugins.category.connectors')}</h3>
-                    <p className="tt-plugin-section-desc">{t('plugins.category.connectorsDesc')}</p>
+                    {connectorEntries[0] && (
+                      <button
+                        type="button"
+                        className="tt-plugin-workspace-pill"
+                        onClick={() => open(connectorEntries[0].plugin.manifest.id)}
+                      >
+                        <ChatIcon size={13} />
+                        <span>{t('plugins.connector.openWorkspace')}</span>
+                        {connectorAccounts.length > 0 && (
+                          <span className="tt-plugin-workspace-count">{connectorAccounts.length}</span>
+                        )}
+                      </button>
+                    )}
                   </div>
-                  {connectorEntries[0] && (
-                    <Button
-                      type="primary"
-                      icon={<ChatIcon size={15} />}
-                      onClick={() => open(connectorEntries[0].plugin.manifest.id)}
-                    >
-                      {t('plugins.connector.openWorkspace')}
-                      {connectorAccounts.length > 0 ? ` (${connectorAccounts.length})` : ''}
-                    </Button>
-                  )}
+                  <p className="tt-plugin-section-desc">{t('plugins.category.connectorsDesc')}</p>
                 </div>
                 <div className="tt-plugin-flat-grid">
                   {connectorEntries.map(({ plugin, entry, title, desc }) => {
