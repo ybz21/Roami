@@ -29,6 +29,7 @@ export function useTabInspector(workspace: TabInspectorWorkspace, sessIds: Sessi
   const autoOpenedRef = useRef(false)
   const dismissedRef = useRef(false)
   const lastSeenOpRef = useRef(0)
+  const seededOpRef = useRef(false)
 
   const rememberIns = (rec: { collapsed: boolean; panel: InspectorPanelKind }) => {
     if (taskView && space.large) rememberTabInspector(insTab, rec)
@@ -78,6 +79,7 @@ export function useTabInspector(workspace: TabInspectorWorkspace, sessIds: Sessi
     autoOpenedRef.current = false
     dismissedRef.current = false
     lastSeenOpRef.current = 0
+    seededOpRef.current = false
     if (prev) rememberTabInspector(prev, stateRef.current)
     if (!insTab) return
     const next = nextInspector(recallTabInspector(insTab), stateRef.current, insTab)
@@ -89,13 +91,17 @@ export function useTabInspector(workspace: TabInspectorWorkspace, sessIds: Sessi
   // Auto-open right device screen on live operation and auto-collapse after 2m idle.
   const dev = useSessionDeviceActivity(taskView && space.large ? active : null)
   useEffect(() => {
-    if (!taskView || !space.large || !active || !dev.summary) return
-    const latestAt = Math.max(dev.summary.browserActiveAt || 0, dev.summary.phoneActiveAt || 0)
+    if (!taskView || !space.large || !active || !dev.loaded) return
+    const latestAt = Math.max(dev.summary?.browserActiveAt || 0, dev.summary?.phoneActiveAt || 0)
+    if (!seededOpRef.current) {
+      seededOpRef.current = true
+      lastSeenOpRef.current = latestAt
+      return
+    }
     const live = dev.browserLive || dev.phoneLive
     if (latestAt > lastSeenOpRef.current) {
-      const firstObservation = lastSeenOpRef.current === 0
       lastSeenOpRef.current = latestAt
-      if (live && !firstObservation && stateRef.current.collapsed && !dismissedRef.current) {
+      if (live && stateRef.current.collapsed && !dismissedRef.current && dev.summary) {
         const targetPanel: InspectorPanelKind = dev.summary.lastActiveDevice === 'phone' ? 'phone' : 'browser'
         autoOpenedRef.current = true
         setPanel(targetPanel)
@@ -104,12 +110,12 @@ export function useTabInspector(workspace: TabInspectorWorkspace, sessIds: Sessi
     }
     if (autoOpenedRef.current && !stateRef.current.collapsed &&
       (stateRef.current.panel === 'browser' || stateRef.current.panel === 'phone') &&
-      latestAt > 0 && !isDeviceLive(latestAt, !!(dev.summary.browserInFlight || dev.summary.phoneInFlight), dev.now) &&
+      latestAt > 0 && !isDeviceLive(latestAt, !!(dev.summary?.browserInFlight || dev.summary?.phoneInFlight), dev.now) &&
       dev.now - latestAt >= DEVICE_AUTO_COLLAPSE_IDLE_MS) {
       autoOpenedRef.current = false
       space.setInspectorCollapsed(true, { persist: false })
     }
-  }, [taskView, space.large, active, dev.summary, dev.browserLive, dev.phoneLive, dev.now, space.setInspectorCollapsed])
+  }, [taskView, space.large, active, dev.loaded, dev.summary, dev.browserLive, dev.phoneLive, dev.now, space.setInspectorCollapsed])
 
   const search = () => { showInspector('files'); setSearchNonce(n => n + 1) }
   return { panel, pickPanel, toggleInspector, showInspector, searchNonce, search }

@@ -46,6 +46,7 @@ export interface DeviceActivitySnapshot {
   records: DeviceActivityRecord[]
   bySession: Record<string, SessionDeviceSummary>
   updatedAt: number
+  loaded?: boolean
 }
 
 export const DEVICE_LIVE_WINDOW_MS = 60_000
@@ -53,9 +54,10 @@ export const DEVICE_INFLIGHT_STALE_MS = 90_000
 export const DEVICE_CONFLICT_WINDOW_MS = 30_000
 export const DEVICE_AUTO_COLLAPSE_IDLE_MS = 120_000
 
-const EMPTY: DeviceActivitySnapshot = { records: [], bySession: {}, updatedAt: 0 }
+const EMPTY: DeviceActivitySnapshot = { records: [], bySession: {}, updatedAt: 0, loaded: false }
 
 let current: DeviceActivitySnapshot = EMPTY
+let lastPayloadKey = ''
 let source: EventSource | null = null
 let reconnectTimer: ReturnType<typeof setTimeout> | undefined
 let retryCount = 0
@@ -66,13 +68,15 @@ function emit() {
   listeners.forEach((fn) => fn())
 }
 
-function applySnapshot(next: DeviceActivitySnapshot | null | undefined) {
+function applySnapshot(next: DeviceActivitySnapshot | null | undefined, rawPayload?: string) {
   if (!next || typeof next !== 'object') return
   const records = Array.isArray(next.records) ? next.records : []
   const bySession = next.bySession && typeof next.bySession === 'object' ? next.bySession : {}
   const updatedAt = Number(next.updatedAt) || 0
-  if (updatedAt > 0 && updatedAt === current.updatedAt && records.length === current.records.length) return
-  current = { records, bySession, updatedAt }
+  const key = rawPayload ?? JSON.stringify({ records, bySession, updatedAt })
+  if (current.loaded && key === lastPayloadKey) return
+  lastPayloadKey = key
+  current = { records, bySession, updatedAt, loaded: true }
   emit()
 }
 
@@ -94,7 +98,8 @@ function openStream() {
     es.addEventListener('snapshot', (ev) => {
       retryCount = 0
       try {
-        applySnapshot(JSON.parse((ev as MessageEvent).data))
+        const raw = String((ev as MessageEvent).data ?? '')
+        applySnapshot(JSON.parse(raw), raw)
       } catch {
         // Ignore malformed frame.
       }
@@ -202,6 +207,7 @@ export function useSessionDeviceActivity(sessionId: string | null | undefined) {
 
   return {
     now: tick,
+    loaded: !!snap.loaded,
     summary,
     browserRecords,
     phoneRecords,
@@ -211,6 +217,12 @@ export function useSessionDeviceActivity(sessionId: string | null | undefined) {
 }
 
 export function setDeviceActivitySnapshotForTest(snap: DeviceActivitySnapshot) {
-  current = snap
+  applySnapshot(snap)
+}
+
+export function resetDeviceActivityForTest() {
+  closeStream()
+  lastPayloadKey = ''
+  current = EMPTY
   emit()
 }

@@ -2,6 +2,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { rememberTabInspector } from '../components/shell/tab-inspector-memory'
+import { resetDeviceActivityForTest, setDeviceActivitySnapshotForTest } from '../device-activity'
 import { useTabInspector } from './useTabInspector'
 
 function jsonResponse(body: unknown) {
@@ -28,6 +29,7 @@ describe('useTabInspector', () => {
   })
 
   afterEach(() => {
+    resetDeviceActivityForTest()
     vi.unstubAllGlobals()
   })
 
@@ -135,5 +137,116 @@ describe('useTabInspector', () => {
 
     rerender({ active: 'sess-open' })
     expect(collapsed).toBe(true)
+  })
+
+  it('auto-opens the browser inspector on the very first live operation of a fresh session', () => {
+    let collapsed = true
+    const setInspectorCollapsed = vi.fn((next: boolean) => { collapsed = next })
+    setDeviceActivitySnapshotForTest({ records: [], bySession: {}, updatedAt: 0 })
+
+    const { result, rerender } = renderHook(
+      ({ active }) => useTabInspector(
+        { active, activeFile: '', taskView: true, space: { large: true, inspectorCollapsed: collapsed, setInspectorCollapsed } },
+        null,
+      ),
+      { initialProps: { active: 'sess-fresh-browser' } },
+    )
+
+    expect(collapsed).toBe(true)
+
+    const now = Date.now()
+    act(() => {
+      setDeviceActivitySnapshotForTest({
+        records: [{
+          deviceKind: 'browser',
+          resourceId: 'tab-1',
+          resourceName: 'Example',
+          url: 'https://example.com',
+          ownerSessionId: 'sess-fresh-browser',
+          lastSessionId: 'sess-fresh-browser',
+          lastAction: 'new https://example.com',
+          lastActiveAt: now,
+          inFlight: false,
+        }],
+        bySession: {
+          'sess-fresh-browser': {
+            sessionId: 'sess-fresh-browser',
+            lastActiveDevice: 'browser',
+            activeBrowserTab: 'tab-1',
+            browserActiveAt: now,
+            browserInFlight: false,
+          },
+        },
+        updatedAt: now,
+      })
+    })
+    rerender({ active: 'sess-fresh-browser' })
+
+    expect(collapsed).toBe(false)
+    expect(result.current.panel).toBe('browser')
+  })
+
+  it('does not auto-open for pre-existing activity on session switch, but opens on a newer operation', () => {
+    let collapsed = true
+    const setInspectorCollapsed = vi.fn((next: boolean) => { collapsed = next })
+    const initialAt = Date.now() - 5_000
+    setDeviceActivitySnapshotForTest({
+      records: [{
+        deviceKind: 'browser',
+        resourceId: 'tab-existing',
+        ownerSessionId: 'sess-existing',
+        lastSessionId: 'sess-existing',
+        lastActiveAt: initialAt,
+        inFlight: false,
+      }],
+      bySession: {
+        'sess-existing': {
+          sessionId: 'sess-existing',
+          lastActiveDevice: 'browser',
+          activeBrowserTab: 'tab-existing',
+          browserActiveAt: initialAt,
+          browserInFlight: false,
+        },
+      },
+      updatedAt: initialAt,
+    })
+
+    const { result, rerender } = renderHook(
+      ({ active }) => useTabInspector(
+        { active, activeFile: '', taskView: true, space: { large: true, inspectorCollapsed: collapsed, setInspectorCollapsed } },
+        null,
+      ),
+      { initialProps: { active: 'sess-existing' } },
+    )
+
+    expect(collapsed).toBe(true)
+
+    const nextAt = Date.now()
+    act(() => {
+      setDeviceActivitySnapshotForTest({
+        records: [{
+          deviceKind: 'browser',
+          resourceId: 'tab-existing',
+          ownerSessionId: 'sess-existing',
+          lastSessionId: 'sess-existing',
+          lastActiveAt: nextAt,
+          inFlight: true,
+        }],
+        bySession: {
+          'sess-existing': {
+            sessionId: 'sess-existing',
+            lastActiveDevice: 'browser',
+            activeBrowserTab: 'tab-existing',
+            browserActiveAt: nextAt,
+            browserInFlight: true,
+          },
+        },
+        updatedAt: nextAt,
+      })
+    })
+    rerender({ active: 'sess-existing' })
+
+    expect(collapsed).toBe(false)
+    expect(result.current.panel).toBe('browser')
   })
 })

@@ -38,7 +38,7 @@ function parsePositiveMs(raw, fallbackMs, multiplier = 1) {
 }
 
 const SELF_PATH = fileURLToPath(import.meta.url)
-const SOCK_PATH = (process.env.TTMUX_CHROME_SOCK || '/tmp/ttmux-chrome-cli.sock') + '.scoped-v9'
+const SOCK_PATH = (process.env.TTMUX_CHROME_SOCK || '/tmp/ttmux-chrome-cli.sock') + '.scoped-v10'
 const DAEMON_LOG = process.env.TTMUX_CHROME_DAEMON_LOG || '/tmp/ttmux-chrome-cli.log'
 const DAEMON_IDLE_MS = parsePositiveMs(process.env.TTMUX_CHROME_DAEMON_IDLE, 300000, 1000)
 const DAEMON_START_GRACE_MS = parsePositiveMs(process.env.TTMUX_CHROME_DAEMON_START_GRACE_MS, 10000)
@@ -55,8 +55,10 @@ function resolveCallerSessionId(cwd) {
   return sessionFromWorktreeCwd(cwd) || String(process.env.ROAMI_SESSION || process.env.ROAMI_CONVERSATION_ID || '').trim()
 }
 
-const ACTIVE_UI_VERBS = new Set(['new', 'goto', 'click', 'fill', 'type', 'press', 'screenshot', 'shot', 'observe', 'snapshot', 'batch', 'dialog', 'upload', 'record'])
+const AUTO_CREATE_TAB_VERBS = new Set(['new', 'goto', 'click', 'fill', 'type', 'press', 'screenshot', 'shot', 'observe', 'snapshot', 'batch', 'dialog', 'upload', 'record'])
+const SESSION_ACTIVITY_VERBS = new Set([...AUTO_CREATE_TAB_VERBS, 'text', 'html', 'attr', 'url', 'title', 'eval', 'wait', 'pdf'])
 function buildActionSummary(verb, pos) {
+  if (verb === 'eval') return 'eval'
   if (verb === 'fill' || verb === 'type') return pos[0] ? `${verb} ${String(pos[0]).slice(0, 60)}` : verb
   if (verb === 'goto' || verb === 'new') return pos[0] ? `${verb} ${String(pos[0]).slice(0, 80)}` : verb
   if (pos[0]) return `${verb} ${String(pos[0]).slice(0, 60)}`
@@ -651,12 +653,13 @@ function runFFmpeg(args, fail, timeoutMs) {
 // ── Session：daemon 里跨请求复用的 CDP 连接（一次性冷启动路径也走它，只是活不过一条命令） ──
 
 class Session {
-  constructor({ discover = discoverBrowser, connect = connectTarget, control = ScopedCDP.connect, connectDirect = DirectCdpSession.connect } = {}) {
+  constructor({ discover = discoverBrowser, connect = connectTarget, control = ScopedCDP.connect, connectDirect = DirectCdpSession.connect, catalog = catalogEvent } = {}) {
     this.browser = null; this.cdp = ''; this.browserId = ''; this.recorder = new Recorder()
     this.discover = discover
     this.connect = connect
     this.control = control
     this.connectDirect = connectDirect
+    this.catalog = catalog
     this.controlSocket = null
     this.controlUrl = ''
     this.targetId = ''
@@ -757,7 +760,7 @@ class Session {
         this.refRegistry.invalidate(refKey)
         const result = await directGoto(direct, pos[0], { waitUntil: navigationWait(flags), timeoutMs: to })
         io.log(result)
-        return
+        return result
       }
       case 'batch': {
         const rawSteps = pos[0] || stdinText
@@ -839,7 +842,7 @@ class Session {
       await this.recorder.handle(this.recordingBrowser, flags, pos, fail, io)
       if (!this.recorder.isActive()) {
         this.recordingBrowser = null
-        if (this.recordingCatalog) await catalogEvent({ action: 'finish', ...this.recordingCatalog, known: true })
+        if (this.recordingCatalog) await this.catalog({ action: 'finish', ...this.recordingCatalog, known: true })
         this.recordingCatalog = null
       }
       return
@@ -857,7 +860,7 @@ class Session {
     if (verb === 'capabilities') {
       await control.request('Browser.getVersion')
       const targets = (await control.request('Target.getTargets')).targetInfos.filter(t => t.type === 'page' && userPages([{ url: () => t.url }]).length)
-      const catalog = await catalogEvent({ action: 'sync', browserId: discovered.id, targets: targets.map(t => t.targetId) })
+      const catalog = await this.catalog({ action: 'sync', browserId: discovered.id, targets: targets.map(t => t.targetId) })
       io.log({ version: 'roami-browser-v1', browserId: discovered.id, tabPolicies: catalog.policies, fileUpload: { maxBytes: MAX_FILE_UPLOAD_BYTES, limitSource: 'playwright-cdp', confirmation: 'selected' }, features: ['target_id', 'operation_receipts', 'scene_observation', 'expected_scene', 'background_tab_close', 'tab_catalog', 'background_tab_sleep', 'file_upload', 'direct_cdp', 'ax_snapshot', 'dialog_control', 'direct_actions', 'batch_steps', 'control_boundary'] })
       return
     }
@@ -879,7 +882,7 @@ class Session {
         try { direct.close() } catch {}
       }
     }
-    const catalog = await catalogEvent({ action: 'sync', browserId: discovered.id, targets: targets.map(t => t.targetId) })
+    const catalog = await this.catalog({ action: 'sync', browserId: discovered.id, targets: targets.map(t => t.targetId) })
     if (verb === 'tabs') {
       io.log(targets.map((t, i) => {
         const meta = catalog.entries[t.targetId] || { origin: 'agent', lastUsedAt: Date.now() }
@@ -890,13 +893,13 @@ class Session {
     const sessionId = callerSessionId !== undefined
       ? String(callerSessionId).trim()
       : resolveCallerSessionId(process.cwd())
-    const actionSummary = ACTIVE_UI_VERBS.has(verb) ? buildActionSummary(verb, pos) : ''
+    const actionSummary = SESSION_ACTIVITY_VERBS.has(verb) ? buildActionSummary(verb, pos) : ''
     let created
     const createSessionTab = async (origin, initialUrl) => {
       const limit = catalog.policies[origin].maxTabs
       if (limit > 0 && targets.filter(t => (catalog.entries[t.targetId]?.origin || 'agent') === origin).length >= limit) throw new ChromeError('BROWSER_TAB_BUDGET_EXCEEDED')
       const t = await control.request('Target.createTarget', { url: 'about:blank', background: !!flags['no-focus'] })
-      await catalogEvent({ action: 'create', browserId: discovered.id, targetId: t.targetId, origin, ...(sessionId ? { sessionId, actionSummary, url: initialUrl || 'about:blank' } : {}) })
+      await this.catalog({ action: 'create', browserId: discovered.id, targetId: t.targetId, origin, ...(sessionId ? { sessionId, actionSummary, url: initialUrl || 'about:blank' } : {}) })
       return t
     }
     if (verb === 'new') {
@@ -914,7 +917,7 @@ class Session {
     if (!selectedTarget) {
       if (!explicitTarget && sessionId) {
         selectedTarget = pickSessionTarget(targets, catalog, sessionId)
-        if (!selectedTarget && ACTIVE_UI_VERBS.has(verb)) {
+        if (!selectedTarget && AUTO_CREATE_TAB_VERBS.has(verb)) {
           const origin = flags.origin && ['human', 'agent'].includes(flags.origin) ? flags.origin : 'agent'
           selectedTarget = await createSessionTab(origin, verb === 'goto' ? (pos[0] || 'about:blank') : 'about:blank')
         }
@@ -925,12 +928,12 @@ class Session {
     if (verb === 'handoff') {
       const reason = String(flags.reason || pos[0] || 'manual_takeover').trim()
       if (!VALID_CONTROL_REASONS.has(reason)) throw new ChromeError('INVALID_BROWSER_TAB_METADATA')
-      await catalogEvent({ action: 'handoff', browserId: discovered.id, targetId, controlReason: reason })
+      await this.catalog({ action: 'handoff', browserId: discovered.id, targetId, controlReason: reason })
       io.log({ ok: true, targetId, controlState: 'user_in_control', controlReason: reason })
       return
     }
     if (verb === 'takeover') {
-      await catalogEvent({ action: 'takeover', browserId: discovered.id, targetId })
+      await this.catalog({ action: 'takeover', browserId: discovered.id, targetId })
       io.log({ ok: true, targetId, controlState: 'agent', controlReason: '' })
       return
     }
@@ -938,8 +941,9 @@ class Session {
     delete scopedFlags.tab; delete scopedFlags.url
     const token = flags['operation-id'] || randomUUID()
     const maintenance = verb === 'sleep' || (verb === 'close' && flags['only-if-background'])
-    const activityMeta = (!maintenance && sessionId && ACTIVE_UI_VERBS.has(verb)) ? { sessionId, actionSummary, title: selectedTarget.title || '', url: selectedTarget.url || '' } : {}
-    await catalogEvent({ action: maintenance ? 'maintain' : 'start', browserId: discovered.id, targetId, token, mutating: !maintenance && MUTATING_VERBS.has(verb), origin: flags['expected-origin'] || 'agent', ...(flags['expected-last-used'] ? { lastUsedAt: Number(flags['expected-last-used']) } : {}), ...activityMeta })
+    const activityMeta = (!maintenance && sessionId && SESSION_ACTIVITY_VERBS.has(verb)) ? { sessionId, actionSummary, title: selectedTarget.title || '', url: selectedTarget.url || '' } : {}
+    let finishActivityMeta = activityMeta
+    await this.catalog({ action: maintenance ? 'maintain' : 'start', browserId: discovered.id, targetId, token, mutating: !maintenance && MUTATING_VERBS.has(verb), origin: flags['expected-origin'] || 'agent', ...(flags['expected-last-used'] ? { lastUsedAt: Number(flags['expected-last-used']) } : {}), ...activityMeta })
     let known = false, succeeded = false
     const useDirect = !created && verb !== 'record' && !maintenance && this.shouldUseDirect(verb, pos)
     if (useDirect) {
@@ -948,13 +952,16 @@ class Session {
         if (catalog.entries[targetId]?.sleeping) {
           await direct.send('Page.setWebLifecycleState', { state: 'active' }, { timeoutMs: timeoutMs || 15000 }).catch(() => {})
         }
-        await this.runDirectVerb(direct, verb, scopedFlags, pos, timeoutMs, io, `${discovered.id}:${targetId}`, discovered.id, stdinText)
+        const directResult = await this.runDirectVerb(direct, verb, scopedFlags, pos, timeoutMs, io, `${discovered.id}:${targetId}`, discovered.id, stdinText)
+        if (verb === 'goto' && activityMeta.sessionId && directResult && typeof directResult === 'object') {
+          finishActivityMeta = { ...activityMeta, title: directResult.title || activityMeta.title, url: directResult.url || activityMeta.url }
+        }
         known = true; succeeded = true
       } catch (e) {
         if (operationFailureCode(e.message) !== 'CHROME_OPERATION_OUTCOME_UNKNOWN' || ['observe', 'snapshot', 'title', 'text', 'html', 'attr', 'url', 'wait', 'screenshot', 'shot'].includes(verb)) known = true
         throw e
       } finally {
-        await catalogEvent({ action: 'finish', browserId: discovered.id, targetId, token, known, sleeping: false, ...activityMeta })
+        await this.catalog({ action: 'finish', browserId: discovered.id, targetId, token, known, sleeping: false, ...finishActivityMeta })
       }
       return
     }
@@ -971,11 +978,24 @@ class Session {
         return
       }
       if (created) {
-        try { await executeVerb(browser, 'goto', scopedFlags, pos, timeoutMs, { log: () => {} }, this.browserId) }
+        let navResult = null
+        try { await executeVerb(browser, 'goto', scopedFlags, pos, timeoutMs, { log: (x) => { navResult = x } }, this.browserId) }
         catch (error) { await control.request('Target.closeTarget', { targetId }).catch(() => {}); throw error }
+        if (activityMeta.sessionId && navResult && typeof navResult === 'object') {
+          finishActivityMeta = { ...activityMeta, title: navResult.title || activityMeta.title, url: navResult.url || pos[0] || activityMeta.url }
+        }
         const i = (await listTargets()).findIndex(t => t.targetId === targetId)
         io.log({ ...(i >= 0 ? { i } : {}), targetId, url: pos[0] })
-      } else await executeVerb(browser, verb, scopedFlags, pos, timeoutMs, io, this.browserId)
+      } else {
+        let navResult = null
+        const verbIO = verb === 'goto' && activityMeta.sessionId
+          ? { log: (x) => { navResult = x; io.log(x) } }
+          : io
+        await executeVerb(browser, verb, scopedFlags, pos, timeoutMs, verbIO, this.browserId)
+        if (verb === 'goto' && activityMeta.sessionId && navResult && typeof navResult === 'object') {
+          finishActivityMeta = { ...activityMeta, title: navResult.title || activityMeta.title, url: navResult.url || activityMeta.url }
+        }
+      }
       known = true; succeeded = true
     } catch (e) {
       // Chrome 死在命令中途（被回收/重启）：丢弃缓存连接，下条命令干净重连；
@@ -984,7 +1004,7 @@ class Session {
       if (operationFailureCode(e.message) !== 'CHROME_OPERATION_OUTCOME_UNKNOWN' || ['observe', 'title', 'text', 'html', 'attr', 'url', 'wait', 'screenshot', 'shot'].includes(verb)) known = true
       throw e
     } finally {
-      await catalogEvent({ action: 'finish', browserId: discovered.id, targetId, token, known, sleeping: succeeded && verb === 'sleep', ...activityMeta })
+      await this.catalog({ action: 'finish', browserId: discovered.id, targetId, token, known, sleeping: succeeded && verb === 'sleep', ...finishActivityMeta })
     }
   }
   async close() {
