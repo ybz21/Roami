@@ -50,6 +50,7 @@ func Activate(ctx *sdk.Ctx) sdk.Plugin {
 			"pending-cancel":  pendingCancel,
 			"oauth-start":     oauthStart,
 			"oauth-status":    oauthStatus,
+			"cli-install":     cliInstall,
 			"email-config":    emailConfigSet,
 			"email-test":      emailConfigTest,
 			"detect-local":    detectLocalCredentials,

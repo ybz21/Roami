@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Alert, Button, Form, Input, Modal, Select, Steps, Tag, message } from 'antd'
+import { Alert, Button, Form, Input, Modal, Select, Spin, Steps, Tag, message } from 'antd'
 import { QRCodeSVG } from 'qrcode.react'
 import { api } from '../../api'
 import { useI18n } from '../../i18n'
@@ -23,6 +23,13 @@ type LocalDetectInfo = {
   superwork_db_path?: string
   superwork_accounts?: number
   superwork_messages?: number
+}
+
+type OAuthJobState = {
+  step?: string
+  state?: string // idle | starting | waiting | completed | failed
+  authorization_url?: string
+  message?: string
 }
 
 type Props = {
@@ -58,32 +65,41 @@ export default function ConnectorConfigDrawer({
   const { t } = useI18n()
   const [connectForm] = Form.useForm()
   const [policyForm] = Form.useForm()
+  const [mode, setMode] = useState<'list' | 'wizard' | 'policy'>('wizard')
+  const [step, setStep] = useState<0 | 1 | 2>(0)
   const [busy, setBusy] = useState(false)
+  const [installingCli, setInstallingCli] = useState(false)
   const [testing, setTesting] = useState(false)
   const [testNotice, setTestNotice] = useState<{ ok: boolean; text: string } | null>(null)
   const [preset, setPreset] = useState('gmail')
-  const [step, setStep] = useState<0 | 1 | 2>(0)
-  const [wizardVisible, setWizardVisible] = useState(true)
   const [activeAccount, setActiveAccount] = useState<ConnectorAccountSummary | null>(null)
-  const [authUrl, setAuthUrl] = useState('')
-  const [authDone, setAuthDone] = useState(false)
+  const [job, setJob] = useState<OAuthJobState | null>(null)
   const [localInfo, setLocalInfo] = useState<LocalDetectInfo | null>(null)
 
+  const isFeishu = connectorId === 'feishu'
+  const isDingTalk = connectorId === 'dingtalk'
   const isEmail = connectorId === 'email'
-  const isOauth = connectorId === 'feishu' || connectorId === 'dingtalk'
+  const isOauth = isFeishu || isDingTalk
   const platformAccounts = accounts.filter(a => a.platform === connectorId)
+  const cliReady = isFeishu ? localInfo?.feishu_cli_ready : isDingTalk ? localInfo?.dingtalk_cli_ready : true
 
   const runPluginCmd = useCallback((command: string, args: Record<string, string> = {}) =>
     api('POST', `/plugins/${encodeURIComponent(pluginId)}/run`, { command, args }), [pluginId])
 
+  const refreshLocal = useCallback(() => {
+    if (!pluginId) return
+    void runPluginCmd('im-bridge.detect-local', {})
+      .then((info: LocalDetectInfo) => setLocalInfo(info || null))
+      .catch(() => setLocalInfo(null))
+  }, [pluginId, runPluginCmd])
+
   useEffect(() => {
     if (!open || !pluginId) return
-    setAuthUrl('')
-    setAuthDone(false)
+    setJob(null)
     setTestNotice(null)
     setActiveAccount(null)
     setStep(0)
-    setWizardVisible(platformAccounts.length === 0)
+    setMode(platformAccounts.length > 0 ? 'list' : 'wizard')
     connectForm.resetFields()
     policyForm.resetFields()
     if (isEmail) {
@@ -97,29 +113,58 @@ export default function ConnectorConfigDrawer({
         smtp_port: p.smtpPort,
       })
     }
-    void runPluginCmd('im-bridge.detect-local', {})
-      .then((info: LocalDetectInfo) => setLocalInfo(info || null))
-      .catch(() => setLocalInfo(null))
+    refreshLocal()
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, pluginId, connectorId])
 
-  // Auto-poll OAuth status while QR code is displayed in Step 2
+  const startOauthStep = useCallback(async (accountId: string, targetStep: 'config' | 'login') => {
+    setJob({ step: targetStep, state: 'starting', message: t('plugins.connector.fetchingQr') })
+    try {
+      const res: OAuthJobState = await runPluginCmd('im-bridge.oauth-start', { account_id: accountId, step: targetStep })
+      setJob(res || { step: targetStep, state: 'failed' })
+    } catch (e: any) {
+      setJob({ step: targetStep, state: 'failed', message: e?.message || String(e) })
+    }
+  }, [runPluginCmd, t])
+
+  // Poll live OAuth status every 1.5s while QR step is starting or waiting
   useEffect(() => {
-    if (!open || !authUrl || !activeAccount?.id) return
+    if (!open || mode !== 'wizard' || !activeAccount?.id) return
+    if (!job || (job.state !== 'starting' && job.state !== 'waiting')) return
     const timer = window.setInterval(() => {
       void runPluginCmd('im-bridge.oauth-status', { account_id: activeAccount.id })
-        .then((job: { state?: string; message?: string }) => {
-          if (job?.state === 'completed') {
-            setAuthUrl('')
-            setAuthDone(true)
-            message.success(job.message || t('plugins.connector.saved'))
-            onChanged()
+        .then((next: OAuthJobState) => {
+          if (!next) return
+          setJob(next)
+          if (next.state === 'completed') {
+            if (isFeishu && next.step === 'config') {
+              // QR 1 (app config) done -> automatically advance to QR 2 (user login)!
+              setStep(2)
+              void startOauthStep(activeAccount.id, 'login')
+            } else {
+              // Final user login done -> refresh accounts and trigger initial sync
+              onChanged()
+              void runPluginCmd('im-bridge.sync', { account_id: activeAccount.id }).catch(() => {})
+            }
           }
         })
         .catch(() => {})
-    }, 2500)
+    }, 1500)
     return () => window.clearInterval(timer)
-  }, [open, authUrl, activeAccount?.id, runPluginCmd, onChanged, t])
+  }, [open, mode, activeAccount?.id, job, isFeishu, runPluginCmd, startOauthStep, onChanged])
+
+  const handleInstallCli = async () => {
+    setInstallingCli(true)
+    try {
+      await runPluginCmd('im-bridge.cli-install', { platform: connectorId })
+      message.success(t('plugins.connector.cliInstalled'))
+      refreshLocal()
+    } catch (e: any) {
+      message.error(e?.message || String(e))
+    } finally {
+      setInstallingCli(false)
+    }
+  }
 
   const applyPreset = (id: string) => {
     setPreset(id)
@@ -160,8 +205,7 @@ export default function ConnectorConfigDrawer({
     }
   }
 
-  // Step 1 -> Step 2: create account with safe passive defaults (confirm), then start OAuth or initial sync
-  const handleStep1Next = async () => {
+  const handleStep0Next = async () => {
     try {
       const vals = await connectForm.validateFields()
       setBusy(true)
@@ -172,7 +216,7 @@ export default function ConnectorConfigDrawer({
         name: accName,
         send_policy: 'confirm',
         is_default: platformAccounts.length === 0 ? 'true' : 'false',
-        connected: 'true',
+        connected: isOauth ? 'false' : 'true',
       })
       if (isEmail && saved?.id) {
         await runPluginCmd('im-bridge.email-config', {
@@ -189,22 +233,16 @@ export default function ConnectorConfigDrawer({
         })
       }
       setActiveAccount(saved)
-      policyForm.setFieldsValue({ send_policy: saved.send_policy || 'confirm', whitelist: (saved.whitelist || []).join(', ') })
       onChanged()
 
       if (isOauth && saved?.id) {
-        try {
-          const job: { state?: string; authorization_url?: string } = await runPluginCmd('im-bridge.oauth-start', { account_id: saved.id })
-          if (job?.authorization_url) setAuthUrl(job.authorization_url)
-          if (job?.state === 'completed') setAuthDone(true)
-        } catch {
-          // Allow user to retry OAuth inside Step 2
-        }
+        setStep(1)
+        await startOauthStep(saved.id, isFeishu ? 'config' : 'login')
       } else if (saved?.id) {
-        setAuthDone(true)
+        setStep(1)
+        setJob({ step: 'login', state: 'completed', message: t('plugins.connector.authCompleted') })
         void runPluginCmd('im-bridge.sync', { account_id: saved.id }).catch(() => {})
       }
-      setStep(1)
     } catch (e: any) {
       if (e?.errorFields) return
       message.error(e?.message || String(e))
@@ -213,7 +251,6 @@ export default function ConnectorConfigDrawer({
     }
   }
 
-  // Step 3: optional outbound send policy & whitelist update
   const handleSavePolicy = async () => {
     if (!activeAccount?.id) return
     try {
@@ -230,46 +267,12 @@ export default function ConnectorConfigDrawer({
       })
       message.success(t('plugins.saved'))
       onChanged()
+      setMode('list')
     } catch (e: any) {
       if (e?.errorFields) return
       message.error(e?.message || String(e))
     } finally {
       setBusy(false)
-    }
-  }
-
-  const handleOauth = async (acc: ConnectorAccountSummary) => {
-    setBusy(true)
-    try {
-      setActiveAccount(acc)
-      setWizardVisible(true)
-      setStep(1)
-      const job: { state?: string; message?: string; authorization_url?: string } = await runPluginCmd('im-bridge.oauth-start', { account_id: acc.id })
-      setAuthUrl(job?.authorization_url || '')
-      setAuthDone(job?.state === 'completed')
-      message.info(job?.message || job?.state || t('plugins.runDone'))
-      onChanged()
-    } catch (e: any) {
-      message.error(e?.message || String(e))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const openPolicyFor = (acc: ConnectorAccountSummary) => {
-    setActiveAccount(acc)
-    policyForm.setFieldsValue({ send_policy: acc.send_policy || 'confirm', whitelist: (acc.whitelist || []).join(', ') })
-    setWizardVisible(true)
-    setStep(2)
-  }
-
-  const handleCopyAuthUrl = async () => {
-    if (!authUrl) return
-    try {
-      await navigator.clipboard.writeText(authUrl)
-      message.success(t('plugins.connector.copied'))
-    } catch {
-      message.info(authUrl)
     }
   }
 
@@ -286,7 +289,7 @@ export default function ConnectorConfigDrawer({
         messages: res?.imported_messages ?? 0,
       }))
       onChanged()
-      setWizardVisible(false)
+      setMode('list')
     } catch (e: any) {
       message.error(e?.message || String(e))
     } finally {
@@ -312,11 +315,13 @@ export default function ConnectorConfigDrawer({
     try {
       await runPluginCmd('im-bridge.accounts-remove', { id: accountId })
       message.success(t('plugins.connector.removed'))
-      if (activeAccount?.id === accountId) {
-        setActiveAccount(null)
-        setStep(0)
-      }
       onChanged()
+      if (platformAccounts.length <= 1) {
+        setMode('wizard')
+        setStep(0)
+        setActiveAccount(null)
+        setJob(null)
+      }
     } catch (e: any) {
       message.error(e?.message || String(e))
     } finally {
@@ -324,21 +329,42 @@ export default function ConnectorConfigDrawer({
     }
   }
 
-  const cliReady = connectorId === 'feishu' ? localInfo?.feishu_cli_ready : connectorId === 'dingtalk' ? localInfo?.dingtalk_cli_ready : undefined
+  const handleCopyAuthUrl = async () => {
+    if (!job?.authorization_url) return
+    try {
+      await navigator.clipboard.writeText(job.authorization_url)
+      message.success(t('plugins.connector.copied'))
+    } catch {
+      message.info(job.authorization_url)
+    }
+  }
+
+  const wizardSteps = isFeishu
+    ? [
+        { title: t('plugins.connector.stepConnect') },
+        { title: t('plugins.connector.stepConfigApp') },
+        { title: t('plugins.connector.stepUserLogin') },
+      ]
+    : [
+        { title: t('plugins.connector.stepConnect') },
+        { title: t('plugins.connector.stepAuth') },
+      ]
+
+  const isFinalDone = (isFeishu ? step === 2 : step === 1) && job?.state === 'completed'
 
   return (
     <Modal
       open={open}
       onCancel={onClose}
-      width={620}
+      width={600}
       centered
       destroyOnHidden
       title={
         <div className="tt-connector-drawer-title">
           <PluginLogo pluginId={pluginId} icon={connectorIcon} connectorId={connectorId} size={22} />
           <span>{title}</span>
-          {isOauth && cliReady !== undefined && (
-            <Tag color={cliReady ? 'success' : 'default'}>
+          {isOauth && localInfo && (
+            <Tag color={cliReady ? 'success' : 'warning'}>
               {t(cliReady ? 'plugins.connector.cliReady' : 'plugins.connector.cliMissing')}
             </Tag>
           )}
@@ -346,31 +372,32 @@ export default function ConnectorConfigDrawer({
       }
       footer={
         <div className="tt-connector-drawer-foot">
-          <Button icon={<ChatIcon size={14} />} onClick={() => { onClose(); onOpenWorkspace() }}>
-            {t('plugins.connector.openWorkspace')}
-          </Button>
-          <div className="tt-connector-drawer-foot-right">
-            {wizardVisible && step > 0 && (
-              <Button onClick={() => setStep((step - 1) as 0 | 1 | 2)}>
-                {t('plugins.connector.prevStep')}
+          <div className="tt-connector-drawer-foot-left">
+            {mode !== 'list' && platformAccounts.length > 0 ? (
+              <Button onClick={() => { setMode('list'); setJob(null) }}>{t('plugins.connector.backToList')}</Button>
+            ) : !isFinalDone ? (
+              <Button icon={<ChatIcon size={14} />} onClick={() => { onClose(); onOpenWorkspace() }}>
+                {t('plugins.connector.openWorkspace')}
               </Button>
-            )}
-            {wizardVisible && step === 0 && isEmail && (
+            ) : <span />}
+          </div>
+          <div className="tt-connector-drawer-foot-right">
+            {mode === 'wizard' && step === 0 && isEmail && (
               <Button loading={testing} onClick={() => { void handleTestEmail() }}>
                 {t('plugins.connector.testConnection')}
               </Button>
             )}
-            {wizardVisible && step === 0 && (
-              <Button type="primary" loading={busy} onClick={() => { void handleStep1Next() }}>
-                {t(isOauth ? 'plugins.connector.nextOauth' : 'plugins.connector.nextSync')}
+            {mode === 'wizard' && step === 0 && (
+              <Button type="primary" loading={busy} disabled={isOauth && cliReady === false} onClick={() => { void handleStep0Next() }}>
+                {t(isFeishu ? 'plugins.connector.nextConfigApp' : isDingTalk ? 'plugins.connector.nextOauth' : 'plugins.connector.nextSync')}
               </Button>
             )}
-            {wizardVisible && step === 1 && (
+            {mode === 'wizard' && isFinalDone && (
               <Button type="primary" icon={<ChatIcon size={14} />} onClick={() => { onClose(); onOpenWorkspace() }}>
                 {t('plugins.connector.goWorkspace')}
               </Button>
             )}
-            {wizardVisible && step === 2 && (
+            {mode === 'policy' && (
               <Button type="primary" loading={busy} onClick={() => { void handleSavePolicy() }}>
                 {t('plugins.connector.savePolicy')}
               </Button>
@@ -380,68 +407,110 @@ export default function ConnectorConfigDrawer({
       }
     >
       <div className="tt-connector-drawer-body">
-        {localInfo?.superwork_found && (localInfo.superwork_accounts || 0) > 0 && (
-          <div className="tt-connector-detect-bar">
-            <span>{t('plugins.connector.detectSuperWork', {
-              accounts: localInfo.superwork_accounts || 0,
-              messages: localInfo.superwork_messages || 0,
-            })}</span>
-            <Button size="small" type="primary" loading={busy} onClick={() => { void handleImportSuperWork() }}>
-              {t('plugins.connector.importNow')}
-            </Button>
-          </div>
-        )}
-
-        {platformAccounts.length > 0 && (
-          <section className="tt-connector-drawer-section">
-            <div className="tt-connector-section-bar">
-              <h4>{t('plugins.connector.boundAccounts')}</h4>
-              {!wizardVisible && (
+        {/* VIEW 1: Bound Accounts List (Clean, zero wizard clutter) */}
+        {mode === 'list' && (
+          <>
+            {localInfo?.superwork_found && (localInfo.superwork_accounts || 0) > 0 && (
+              <div className="tt-connector-detect-bar">
+                <span>{t('plugins.connector.detectSuperWork', {
+                  accounts: localInfo.superwork_accounts || 0,
+                  messages: localInfo.superwork_messages || 0,
+                })}</span>
+                <Button size="small" type="primary" loading={busy} onClick={() => { void handleImportSuperWork() }}>
+                  {t('plugins.connector.importNow')}
+                </Button>
+              </div>
+            )}
+            <section className="tt-connector-drawer-section">
+              <div className="tt-connector-section-bar">
+                <h4>{t('plugins.connector.boundAccounts')}</h4>
                 <button
                   type="button"
                   className="tt-act"
-                  onClick={() => { setWizardVisible(true); setStep(0); setActiveAccount(null); setAuthUrl(''); setAuthDone(false) }}
+                  onClick={() => { setMode('wizard'); setStep(0); setActiveAccount(null); setJob(null) }}
                 >
                   <PlusIcon size={13} />{t('plugins.connector.addAnother')}
                 </button>
-              )}
-            </div>
-            <div className="tt-connector-acc-list">
-              {platformAccounts.map(acc => (
-                <div className="tt-connector-acc-item" key={acc.id}>
-                  <div className="tt-connector-acc-meta">
-                    <strong>{acc.name}</strong>
-                    <div className="tt-connector-acc-tags">
-                      <Tag color={acc.connected ? 'success' : 'warning'}>{acc.connected ? t('plugins.stateEnabled') : t('plugins.connector.notConnected')}</Tag>
-                      {acc.send_policy && <Tag>{acc.send_policy}</Tag>}
+              </div>
+              <div className="tt-connector-acc-list">
+                {platformAccounts.map(acc => (
+                  <div className="tt-connector-acc-item" key={acc.id}>
+                    <div className="tt-connector-acc-meta">
+                      <strong>{acc.name}</strong>
+                      <div className="tt-connector-acc-tags">
+                        <Tag color={acc.connected ? 'success' : 'warning'}>{acc.connected ? t('plugins.stateEnabled') : t('plugins.connector.notConnected')}</Tag>
+                        {acc.send_policy && <Tag>{acc.send_policy}</Tag>}
+                      </div>
+                    </div>
+                    <div className="tt-connector-acc-ops">
+                      {isOauth && (
+                        <button
+                          type="button"
+                          className="tt-act"
+                          disabled={busy}
+                          onClick={() => {
+                            setActiveAccount(acc)
+                            setMode('wizard')
+                            setStep(1)
+                            void startOauthStep(acc.id, isFeishu ? 'config' : 'login')
+                          }}
+                        >
+                          {t('plugins.connector.verifyOauth')}
+                        </button>
+                      )}
+                      <button type="button" className="tt-act" disabled={busy} onClick={() => { void handleSync(acc.id) }}>{t('plugins.connector.syncNow')}</button>
+                      <button
+                        type="button"
+                        className="tt-act"
+                        disabled={busy}
+                        onClick={() => {
+                          setActiveAccount(acc)
+                          policyForm.setFieldsValue({ send_policy: acc.send_policy || 'confirm', whitelist: (acc.whitelist || []).join(', ') })
+                          setMode('policy')
+                        }}
+                      >
+                        {t('plugins.connector.editPolicy')}
+                      </button>
+                      <button type="button" className="tt-act danger" disabled={busy} onClick={() => { void handleRemove(acc.id) }}>{t('plugins.connector.remove')}</button>
                     </div>
                   </div>
-                  <div className="tt-connector-acc-ops">
-                    {isOauth && <button type="button" className="tt-act" disabled={busy} onClick={() => { void handleOauth(acc) }}>{t('plugins.connector.verifyOauth')}</button>}
-                    <button type="button" className="tt-act" disabled={busy} onClick={() => { void handleSync(acc.id) }}>{t('plugins.connector.syncNow')}</button>
-                    <button type="button" className="tt-act" disabled={busy} onClick={() => openPolicyFor(acc)}>{t('plugins.connector.editPolicy')}</button>
-                    <button type="button" className="tt-act danger" disabled={busy} onClick={() => { void handleRemove(acc.id) }}>{t('plugins.connector.remove')}</button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </section>
+                ))}
+              </div>
+            </section>
+          </>
         )}
 
-        {wizardVisible && (
+        {/* VIEW 2: Focused Setup Wizard (2-QR for Feishu, 1-QR for DingTalk, IMAP/SMTP for Email) */}
+        {mode === 'wizard' && (
           <section className="tt-connector-drawer-section">
-            <Steps
-              size="small"
-              current={step}
-              onChange={(next) => { if (next === 0 || activeAccount) setStep(next as 0 | 1 | 2) }}
-              items={[
-                { title: t('plugins.connector.stepConnect') },
-                { title: t('plugins.connector.stepAuth') },
-                { title: t('plugins.connector.stepPolicy') },
-              ]}
-            />
+            {localInfo?.superwork_found && (localInfo.superwork_accounts || 0) > 0 && step === 0 && (
+              <div className="tt-connector-detect-bar">
+                <span>{t('plugins.connector.detectSuperWork', {
+                  accounts: localInfo.superwork_accounts || 0,
+                  messages: localInfo.superwork_messages || 0,
+                })}</span>
+                <Button size="small" type="primary" loading={busy} onClick={() => { void handleImportSuperWork() }}>
+                  {t('plugins.connector.importNow')}
+                </Button>
+              </div>
+            )}
 
-            {/* STEP 1: Minimal passive connection */}
+            {isOauth && localInfo && !cliReady && (
+              <Alert
+                type="warning"
+                showIcon
+                message={t('plugins.connector.cliMissing')}
+                description={t('plugins.connector.cliMissingDesc')}
+                action={
+                  <Button size="small" type="primary" loading={installingCli} onClick={() => { void handleInstallCli() }}>
+                    {installingCli ? t('plugins.connector.installingCli') : t('plugins.connector.installCli')}
+                  </Button>
+                }
+              />
+            )}
+
+            <Steps size="small" current={step} items={wizardSteps} />
+
             {step === 0 && (
               <div className="tt-connector-step-pane">
                 {isEmail && (
@@ -507,68 +576,77 @@ export default function ConnectorConfigDrawer({
                       </Form.Item>
                     </>
                   )}
-
-                  {isOauth && <p className="tt-connector-hint">{t('plugins.connector.oauthHint')}</p>}
-                  {connectorId === 'slack' && <p className="tt-connector-hint">{t('plugins.connector.slackHint')}</p>}
                 </Form>
               </div>
             )}
 
-            {/* STEP 2: Authorize & Passive Read Ready */}
-            {step === 1 && (
+            {step >= 1 && (
               <div className="tt-connector-step-pane">
-                {authUrl ? (
+                {job?.state === 'starting' && (
+                  <div className="tt-connector-qr-loading">
+                    <Spin />
+                    <span>{job.message || t('plugins.connector.fetchingQr')}</span>
+                  </div>
+                )}
+
+                {job?.state === 'waiting' && job.authorization_url && (
                   <div className="tt-connector-qr-panel">
                     <div className="tt-connector-qr-box">
-                      <QRCodeSVG value={authUrl} size={136} level="M" />
+                      <QRCodeSVG value={job.authorization_url} size={156} level="M" />
                     </div>
                     <div className="tt-connector-qr-info">
+                      <strong>{job.message || t('plugins.connector.qrHint')}</strong>
                       <p className="tt-connector-hint">{t('plugins.connector.qrHint')}</p>
                       <div className="tt-connector-qr-actions">
-                        <a className="tt-act" href={authUrl} target="_blank" rel="noreferrer">{t('plugins.connector.openAuthPage')}</a>
+                        <a className="tt-act" href={job.authorization_url} target="_blank" rel="noreferrer">{t('plugins.connector.openAuthPage')}</a>
                         <button type="button" className="tt-act" onClick={() => { void handleCopyAuthUrl() }}>{t('plugins.connector.copyAuthUrl')}</button>
                       </div>
                     </div>
                   </div>
-                ) : (
+                )}
+
+                {job?.state === 'failed' && (
                   <Alert
-                    type={authDone || !isOauth ? 'success' : 'info'}
+                    type="error"
                     showIcon
-                    message={t('plugins.connector.passiveReadyTitle')}
-                    description={t('plugins.connector.passiveReadyDesc')}
+                    message={job.message || t('plugins.loadFailed')}
+                    action={activeAccount && (
+                      <Button size="small" onClick={() => { void startOauthStep(activeAccount.id, (job.step === 'login' ? 'login' : 'config')) }}>
+                        {t('plugins.connector.retryQr')}
+                      </Button>
+                    )}
                   />
                 )}
-                <div className="tt-connector-step2-actions">
-                  {activeAccount && (
-                    <Button loading={busy} onClick={() => { void handleSync(activeAccount.id) }}>
-                      {t('plugins.connector.syncNow')}
-                    </Button>
-                  )}
-                  <Button onClick={() => setStep(2)}>
-                    {t('plugins.connector.configPolicyOptional')}
-                  </Button>
-                </div>
-              </div>
-            )}
 
-            {/* STEP 3: Optional Outbound Send Policy & Whitelist */}
-            {step === 2 && (
-              <div className="tt-connector-step-pane">
-                <p className="tt-connector-hint">{t('plugins.connector.policyOptionalHint')}</p>
-                <Form form={policyForm} layout="vertical" size="middle">
-                  <Form.Item name="send_policy" label={t('plugins.connector.sendPolicy')}>
-                    <Select options={[
-                      { value: 'confirm', label: t('plugins.connector.policyConfirm') },
-                      { value: 'whitelist', label: t('plugins.connector.policyWhitelist') },
-                      { value: 'draft', label: t('plugins.connector.policyDraft') },
-                    ]} />
-                  </Form.Item>
-                  <Form.Item name="whitelist" label={t('plugins.connector.whitelist')}>
-                    <Input placeholder={t('plugins.connector.whitelistPlaceholder')} />
-                  </Form.Item>
-                </Form>
+                {job?.state === 'completed' && (
+                  <Alert
+                    type="success"
+                    showIcon
+                    message={job.message || t('plugins.connector.authCompleted')}
+                  />
+                )}
               </div>
             )}
+          </section>
+        )}
+
+        {/* VIEW 3: Dedicated Send Policy Editor */}
+        {mode === 'policy' && activeAccount && (
+          <section className="tt-connector-drawer-section">
+            <h4>{activeAccount.name} · {t('plugins.connector.stepPolicy')}</h4>
+            <p className="tt-connector-hint">{t('plugins.connector.policyOptionalHint')}</p>
+            <Form form={policyForm} layout="vertical" size="middle">
+              <Form.Item name="send_policy" label={t('plugins.connector.sendPolicy')}>
+                <Select options={[
+                  { value: 'confirm', label: t('plugins.connector.policyConfirm') },
+                  { value: 'whitelist', label: t('plugins.connector.policyWhitelist') },
+                  { value: 'draft', label: t('plugins.connector.policyDraft') },
+                ]} />
+              </Form.Item>
+              <Form.Item name="whitelist" label={t('plugins.connector.whitelist')}>
+                <Input placeholder={t('plugins.connector.whitelistPlaceholder')} />
+              </Form.Item>
+            </Form>
           </section>
         )}
       </div>
