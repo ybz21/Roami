@@ -192,8 +192,9 @@ func contactSearch(ctx *sdk.Ctx, args map[string]string) (any, error) {
 	}, nil
 }
 
-// workbenchBootstrap returns accounts, chats, pending confirmations, and the
-// first chat's messages in one RPC so the Webview paints in a single round-trip.
+// workbenchBootstrap returns accounts, chats, pending confirmations, and recent
+// messages for every chat in one pure-local SQLite read so the Webview paints
+// in a single round-trip and chat switching is 0ms instant with zero CLI execs.
 func workbenchBootstrap(ctx *sdk.Ctx, args map[string]string) (any, error) {
 	if err := requireWebActor(ctx, "bootstrap"); err != nil {
 		return nil, err
@@ -202,41 +203,108 @@ func workbenchBootstrap(ctx *sdk.Ctx, args map[string]string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	accounts = hydrateAccountUserID(ctx, accounts)
-	chatRes, err := chatList(ctx, args)
+	msgs, err := loadMessages(ctx)
 	if err != nil {
 		return nil, err
 	}
-	chatMap, _ := chatRes.(map[string]any)
-	chats := chatMap["items"]
+	selfByAcc := map[string]string{}
+	for _, a := range accounts {
+		if a.UserID != "" {
+			selfByAcc[a.ID] = a.UserID
+		}
+	}
+
+	type chatSummary struct {
+		AccountID   string           `json:"account_id"`
+		Platform    string           `json:"platform"`
+		ChatID      string           `json:"chat_id"`
+		Name        string           `json:"name"`
+		ChatType    string           `json:"chat_type"`
+		UnreadCount int              `json:"unread_count"`
+		LastMessage ConnectorMessage `json:"last_message"`
+	}
+	byKey := map[string]*chatSummary{}
+	msgsByChat := map[string][]ConnectorMessage{}
+
+	for _, m := range msgs {
+		key := m.AccountID + ":" + m.ChatID
+		selfID := selfByAcc[m.AccountID]
+		isSelf := m.Direction == "outbound" || (selfID != "" && m.SenderID == selfID)
+		if isSelf {
+			m.Direction = "outbound"
+		}
+		msgsByChat[key] = append(msgsByChat[key], m)
+
+		cur, ok := byKey[key]
+		if !ok {
+			name := m.ChatName
+			if name == "" && !isSelf {
+				name = m.SenderName
+			}
+			cur = &chatSummary{
+				AccountID:   m.AccountID,
+				Platform:    m.Platform,
+				ChatID:      m.ChatID,
+				Name:        name,
+				ChatType:    m.ChatType,
+				LastMessage: m,
+			}
+			byKey[key] = cur
+		} else {
+			if cur.Name == "" && m.ChatName != "" {
+				cur.Name = m.ChatName
+			} else if cur.Name == "" && !isSelf && m.SenderName != "" {
+				cur.Name = m.SenderName
+			}
+		}
+		if !isSelf && m.Direction == "inbound" && m.ReadState == "unread" {
+			cur.UnreadCount++
+		}
+		if m.CreatedAtMs >= cur.LastMessage.CreatedAtMs {
+			cur.LastMessage = m
+		}
+	}
+
+	chats := make([]chatSummary, 0, len(byKey))
+	for _, c := range byKey {
+		if c.Name == "" {
+			if c.LastMessage.SenderName != "" && !((selfByAcc[c.AccountID] != "" && c.LastMessage.SenderID == selfByAcc[c.AccountID]) || c.LastMessage.Direction == "outbound") {
+				c.Name = c.LastMessage.SenderName
+			} else {
+				c.Name = c.ChatID
+			}
+		}
+		chats = append(chats, *c)
+	}
+	sort.Slice(chats, func(i, j int) bool {
+		return chats[i].LastMessage.CreatedAtMs > chats[j].LastMessage.CreatedAtMs
+	})
+
+	for key, list := range msgsByChat {
+		sort.Slice(list, func(i, j int) bool { return list[i].CreatedAtMs < list[j].CreatedAtMs })
+		if len(list) > 50 {
+			list = list[len(list)-50:]
+		}
+		msgsByChat[key] = list
+	}
 
 	pendingRes, _ := pendingList(ctx, nil)
 	pendingMap, _ := pendingRes.(map[string]any)
 	pendingItems := pendingMap["items"]
 
-	var firstMsgs any = []ConnectorMessage{}
-	if rawChats, err := json.Marshal(chats); err == nil {
-		var list []struct {
-			AccountID string `json:"account_id"`
-			ChatID    string `json:"chat_id"`
-		}
-		if json.Unmarshal(rawChats, &list) == nil && len(list) > 0 {
-			if msgRes, merr := messageList(ctx, map[string]string{
-				"account_id": list[0].AccountID,
-				"chat_id":    list[0].ChatID,
-				"limit":      "50",
-			}); merr == nil {
-				if mm, ok := msgRes.(map[string]any); ok {
-					firstMsgs = mm["items"]
-				}
-			}
-		}
+	var firstMsgs []ConnectorMessage
+	if len(chats) > 0 {
+		firstMsgs = msgsByChat[chats[0].AccountID+":"+chats[0].ChatID]
+	}
+	if firstMsgs == nil {
+		firstMsgs = []ConnectorMessage{}
 	}
 	return map[string]any{
-		"accounts":       accounts,
-		"chats":          chats,
-		"pending":        pendingItems,
-		"first_messages": firstMsgs,
+		"accounts":         accounts,
+		"chats":            chats,
+		"pending":          pendingItems,
+		"first_messages":   firstMsgs,
+		"messages_by_chat": msgsByChat,
 	}, nil
 }
 
