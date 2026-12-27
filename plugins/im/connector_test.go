@@ -1,6 +1,9 @@
 package im
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -414,6 +417,215 @@ func TestParseAnyTimestampMs(t *testing.T) {
 	}
 	if got := parseAnyTimestampMs("1798295689878"); got != 1798295689878 {
 		t.Fatalf("ms unix format: got %d", got)
+	}
+}
+
+func TestParseFeishuPullChatPartnerAndP2PIdentity(t *testing.T) {
+	acc := ConnectorAccount{
+		ID:       "acc_fs_legacy",
+		Platform: "feishu",
+		UserID:   "", // Legacy account without hydrated UserID
+	}
+	raw := map[string]any{
+		"data": map[string]any{
+			"messages": []any{
+				map[string]any{
+					"message_id":   "om_self_1",
+					"chat_id":      "oc_p2p_zyb",
+					"chat_type":    "p2p",
+					"chat_name":    "",
+					"chat_partner": map[string]any{"open_id": "ou_zyb"},
+					"sender":       map[string]any{"id": "ou_ybz", "name": "颜丙政"},
+					"content":      "你好永波",
+					"create_time":  "1798295690000",
+				},
+				map[string]any{
+					"message_id":   "om_partner_1",
+					"chat_id":      "oc_p2p_zyb",
+					"chat_type":    "p2p",
+					"chat_name":    "",
+					"chat_partner": map[string]any{"open_id": "ou_zyb"},
+					"sender":       map[string]any{"id": "ou_zyb", "name": "张永波"},
+					"content":      "收到，马上看",
+					"create_time":  "1798295689000",
+				},
+				map[string]any{
+					"message_id":  "om_group_1",
+					"chat_id":     "oc_grp_1",
+					"chat_type":   "group",
+					"chat_name":   "研发讨论群",
+					"sender":      map[string]any{"id": "ou_zyb", "name": "张永波"},
+					"content":     "群里同步下",
+					"create_time": "1798295688000",
+				},
+			},
+		},
+	}
+
+	got := parseFeishuPull(acc, raw)
+	if len(got) != 3 {
+		t.Fatalf("expected 3 messages, got %d", len(got))
+	}
+	if got[0].ID != "om_self_1" || got[0].Direction != "outbound" || got[0].ChatName != "" {
+		t.Fatalf("self p2p msg should be outbound with empty chat_name, got %+v", got[0])
+	}
+	if got[1].ID != "om_partner_1" || got[1].Direction != "inbound" || got[1].ChatName != "张永波" {
+		t.Fatalf("partner p2p msg should be inbound with chat_name filled from senderName, got %+v", got[1])
+	}
+	if got[2].ID != "om_group_1" || got[2].Direction != "inbound" || got[2].ChatName != "研发讨论群" {
+		t.Fatalf("group msg should remain inbound with group chat_name, got %+v", got[2])
+	}
+}
+
+func TestChatListAndMessageListDynamicSelfDirectionAndP2PTitle(t *testing.T) {
+	ctx := newTestCtx(t)
+
+	accAny, err := accountsSave(ctx, map[string]string{
+		"id":        "acc_fs_1",
+		"platform":  "feishu",
+		"name":      "飞书本人",
+		"user_id":   "ou_ybz",
+		"connected": "true",
+	})
+	if err != nil {
+		t.Fatalf("accountsSave: %v", err)
+	}
+	acc := accAny.(ConnectorAccount)
+
+	// Persist historical messages that were wrongly stored as direction="inbound"
+	// before acc.UserID was hydrated. Self's message is newer than partner's.
+	historical := []ConnectorMessage{
+		{
+			ID:          "m_partner",
+			AccountID:   acc.ID,
+			Platform:    "feishu",
+			ChatID:      "oc_p2p_zyb",
+			ChatName:    "",
+			ChatType:    "p2p",
+			SenderID:    "ou_zyb",
+			SenderName:  "张永波",
+			Direction:   "inbound",
+			Text:        "方案发你了",
+			ReadState:   "unread",
+			CreatedAtMs: 1000,
+		},
+		{
+			ID:          "m_self",
+			AccountID:   acc.ID,
+			Platform:    "feishu",
+			ChatID:      "oc_p2p_zyb",
+			ChatName:    "",
+			ChatType:    "p2p",
+			SenderID:    "ou_ybz",
+			SenderName:  "颜丙政",
+			Direction:   "inbound",
+			Text:        "好的我看下",
+			ReadState:   "unread",
+			CreatedAtMs: 2000,
+		},
+		{
+			ID:          "m_self_only",
+			AccountID:   acc.ID,
+			Platform:    "feishu",
+			ChatID:      "oc_p2p_selfonly",
+			ChatName:    "",
+			ChatType:    "p2p",
+			SenderID:    "ou_ybz",
+			SenderName:  "颜丙政",
+			Direction:   "inbound",
+			Text:        "在吗",
+			ReadState:   "unread",
+			CreatedAtMs: 1500,
+		},
+	}
+	if err := saveMessages(ctx, historical); err != nil {
+		t.Fatalf("saveMessages: %v", err)
+	}
+
+	// Verify chatList dynamically fixes direction, unread count, and p2p title.
+	chatRes, err := chatList(ctx, map[string]string{"account_id": acc.ID})
+	if err != nil {
+		t.Fatalf("chatList: %v", err)
+	}
+	rawChats, _ := json.Marshal(chatRes.(map[string]any)["items"])
+	var chats []struct {
+		ChatID      string           `json:"chat_id"`
+		Name        string           `json:"name"`
+		UnreadCount int              `json:"unread_count"`
+		LastMessage ConnectorMessage `json:"last_message"`
+	}
+	if err := json.Unmarshal(rawChats, &chats); err != nil {
+		t.Fatalf("unmarshal chats: %v", err)
+	}
+	if len(chats) != 2 {
+		t.Fatalf("expected 2 chats, got %d", len(chats))
+	}
+	if chats[0].ChatID != "oc_p2p_zyb" || chats[0].Name != "张永波" {
+		t.Fatalf("expected p2p chat title to be partner 张永波, got %+v", chats[0])
+	}
+	if chats[0].LastMessage.Direction != "outbound" {
+		t.Fatalf("expected self last_message direction corrected to outbound, got %+v", chats[0].LastMessage)
+	}
+	if chats[0].UnreadCount != 1 {
+		t.Fatalf("expected unread_count=1 (self msg excluded), got %d", chats[0].UnreadCount)
+	}
+	if chats[1].ChatID != "oc_p2p_selfonly" || chats[1].Name != "oc_p2p_selfonly" {
+		t.Fatalf("self-only p2p chat should fall back to chat_id instead of self name, got %+v", chats[1])
+	}
+
+	// Verify messageList dynamically corrects self messages to outbound.
+	msgRes, err := messageList(ctx, map[string]string{"account_id": acc.ID, "chat_id": "oc_p2p_zyb"})
+	if err != nil {
+		t.Fatalf("messageList: %v", err)
+	}
+	items := msgRes.(map[string]any)["items"].([]ConnectorMessage)
+	if len(items) != 2 {
+		t.Fatalf("expected 2 messages, got %d", len(items))
+	}
+	if items[0].ID != "m_partner" || items[0].Direction != "inbound" {
+		t.Fatalf("expected partner message inbound, got %+v", items[0])
+	}
+	if items[1].ID != "m_self" || items[1].Direction != "outbound" {
+		t.Fatalf("expected self message dynamically corrected to outbound, got %+v", items[1])
+	}
+}
+
+func TestHydrateAccountUserID(t *testing.T) {
+	ctx := newTestCtx(t)
+
+	fakeBin := filepath.Join(t.TempDir(), "lark-cli")
+	script := "#!/bin/sh\necho '{\"appId\":\"cli_xxx\",\"identities\":{\"user\":{\"available\":true,\"openId\":\"ou_hydrated_ybz\"}}}'\n"
+	if err := os.WriteFile(fakeBin, []byte(script), 0o755); err != nil {
+		t.Fatalf("write fake lark-cli: %v", err)
+	}
+	t.Setenv("ROAMI_LARK_CLI", fakeBin)
+
+	_, err := accountsSave(ctx, map[string]string{
+		"id":        "acc_fs_old",
+		"platform":  "feishu",
+		"name":      "飞书旧账号",
+		"profile":   "feishu_default",
+		"connected": "true",
+	})
+	if err != nil {
+		t.Fatalf("accountsSave: %v", err)
+	}
+
+	accounts, err := loadAccounts(ctx)
+	if err != nil {
+		t.Fatalf("loadAccounts: %v", err)
+	}
+	hydrated := hydrateAccountUserID(ctx, accounts)
+	if len(hydrated) != 1 || hydrated[0].UserID != "ou_hydrated_ybz" {
+		t.Fatalf("expected hydrated UserID=ou_hydrated_ybz, got %+v", hydrated)
+	}
+
+	persisted, err := loadAccounts(ctx)
+	if err != nil {
+		t.Fatalf("reload accounts: %v", err)
+	}
+	if len(persisted) != 1 || persisted[0].UserID != "ou_hydrated_ybz" {
+		t.Fatalf("expected hydrated UserID persisted in storage, got %+v", persisted)
 	}
 }
 

@@ -202,6 +202,7 @@ func workbenchBootstrap(ctx *sdk.Ctx, args map[string]string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	accounts = hydrateAccountUserID(ctx, accounts)
 	chatRes, err := chatList(ctx, args)
 	if err != nil {
 		return nil, err
@@ -264,6 +265,7 @@ func chatList(ctx *sdk.Ctx, args map[string]string) (any, error) {
 		}
 	}
 	byKey := map[string]*chatSummary{}
+	partnerName := map[string]string{}
 	for _, m := range msgs {
 		if accountFilter != "" && m.AccountID != accountFilter {
 			continue
@@ -273,7 +275,13 @@ func chatList(ctx *sdk.Ctx, args map[string]string) (any, error) {
 		}
 		key := m.AccountID + ":" + m.ChatID
 		selfID := selfByAcc[m.AccountID]
-		isSelf := m.Direction == "outbound" || (selfID != "" && m.SenderID == selfID)
+		if selfID != "" && m.SenderID == selfID {
+			m.Direction = "outbound"
+		}
+		isSelf := m.Direction == "outbound"
+		if m.ChatType == "p2p" && !isSelf && strings.TrimSpace(m.SenderName) != "" {
+			partnerName[key] = strings.TrimSpace(m.SenderName)
+		}
 		cur, ok := byKey[key]
 		if !ok {
 			name := m.ChatName
@@ -304,9 +312,12 @@ func chatList(ctx *sdk.Ctx, args map[string]string) (any, error) {
 		}
 	}
 	items := make([]chatSummary, 0, len(byKey))
-	for _, c := range byKey {
+	for key, c := range byKey {
+		if c.ChatType == "p2p" && partnerName[key] != "" {
+			c.Name = partnerName[key]
+		}
 		if c.Name == "" {
-			if c.LastMessage.SenderName != "" {
+			if c.LastMessage.Direction != "outbound" && c.LastMessage.SenderName != "" {
 				c.Name = c.LastMessage.SenderName
 			} else {
 				c.Name = c.ChatID
@@ -332,6 +343,13 @@ func messageList(ctx *sdk.Ctx, args map[string]string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	accounts, _ := loadAccounts(ctx)
+	selfByAcc := map[string]string{}
+	for _, a := range accounts {
+		if a.UserID != "" {
+			selfByAcc[a.ID] = a.UserID
+		}
+	}
 	var out []ConnectorMessage
 	for _, m := range msgs {
 		if accountID != "" && m.AccountID != accountID {
@@ -339,6 +357,9 @@ func messageList(ctx *sdk.Ctx, args map[string]string) (any, error) {
 		}
 		if chatID != "" && m.ChatID != chatID {
 			continue
+		}
+		if selfID := selfByAcc[m.AccountID]; selfID != "" && m.SenderID == selfID {
+			m.Direction = "outbound"
 		}
 		out = append(out, m)
 	}
