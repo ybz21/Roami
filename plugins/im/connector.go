@@ -673,8 +673,6 @@ func confirmSend(ctx *sdk.Ctx, args map[string]string) (any, error) {
 	if subtle.ConstantTimeCompare([]byte(item.ConfirmToken), []byte(token)) != 1 {
 		return nil, fmt.Errorf("invalid confirm_token for %s", confirmID)
 	}
-	delete(pending, confirmID)
-	_ = saveJSONMap(ctx, storagePendingKey, pending)
 
 	text := item.Text
 	if override := strings.TrimSpace(args["text"]); override != "" {
@@ -689,7 +687,13 @@ func confirmSend(ctx *sdk.Ctx, args map[string]string) (any, error) {
 		return nil, err
 	}
 	chatType := inferChatType(ctx, acc.ID, item.ChatID, "")
-	return executeSendAsUser(ctx, acc, item.ChatID, item.ChatName, chatType, text, item.IdempotencyKey, strings.TrimSpace(args["via_agent"]))
+	receipt, err := executeSendAsUser(ctx, acc, item.ChatID, item.ChatName, chatType, text, item.IdempotencyKey, strings.TrimSpace(args["via_agent"]))
+	if err != nil {
+		return nil, err
+	}
+	delete(pending, confirmID)
+	_ = saveJSONMap(ctx, storagePendingKey, pending)
+	return receipt, nil
 }
 
 // deliverViaPlatformCLI invokes official lark-cli / dws or native SMTP transport.
