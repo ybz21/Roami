@@ -82,6 +82,12 @@ export default function PluginWebview({
   const contextRef = useRef(context)
   contextRef.current = context
 
+  // Keep mutable callback props in a ref so parent re-renders (e.g. inline
+  // onSubRouteChange closures) never tear down the message bridge or drop
+  // in-flight plugin:runCommand responses.
+  const callbacksRef = useRef({ title, onNav, onOpenSession, onSubRouteChange })
+  callbacksRef.current = { title, onNav, onOpenSession, onSubRouteChange }
+
   const postToPlugin = useCallback((msg: HostBridgeMessage) => {
     const win = iframeRef.current?.contentWindow
     if (!win) return
@@ -148,7 +154,7 @@ export default function PluginWebview({
         }
 
         case 'plugin:confirm': {
-          const titleText = msg.payload?.title?.trim() || title
+          const titleText = msg.payload?.title?.trim() || callbacksRef.current.title
           Modal.confirm({
             title: titleText,
             content: msg.payload?.content,
@@ -163,8 +169,8 @@ export default function PluginWebview({
 
         case 'plugin:navigate': {
           const session = msg.payload?.session?.trim()
-          if (session && onOpenSession) {
-            onOpenSession(session)
+          if (session && callbacksRef.current.onOpenSession) {
+            callbacksRef.current.onOpenSession(session)
             reply(msg.reqId, true)
             return
           }
@@ -173,7 +179,7 @@ export default function PluginWebview({
             reply(msg.reqId, false, undefined, 'INVALID_TARGET')
             return
           }
-          if (onNav) onNav(safeRoute)
+          if (callbacksRef.current.onNav) callbacksRef.current.onNav(safeRoute)
           else location.hash = '#/' + safeRoute
           reply(msg.reqId, true)
           return
@@ -191,7 +197,8 @@ export default function PluginWebview({
         }
 
         case 'plugin:setSubRoute': {
-          if (!onSubRouteChange) {
+          const onSubRoute = callbacksRef.current.onSubRouteChange
+          if (!onSubRoute) {
             reply(msg.reqId, false, undefined, 'UNSUPPORTED')
             return
           }
@@ -200,7 +207,7 @@ export default function PluginWebview({
             reply(msg.reqId, false, undefined, 'INVALID_SUBROUTE')
             return
           }
-          onSubRouteChange(next)
+          onSubRoute(next)
           reply(msg.reqId, true)
           return
         }
@@ -212,7 +219,7 @@ export default function PluginWebview({
       alive = false
       window.removeEventListener('message', onMessage)
     }
-  }, [pluginId, title, onNav, onOpenSession, onSubRouteChange, postToPlugin])
+  }, [pluginId, postToPlugin])
 
   if (!src) {
     return <div className="tt-plugin-webview-error"><Alert type="error" showIcon message={t('plugins.loadFailed')} /></div>

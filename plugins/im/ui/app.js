@@ -18,7 +18,7 @@
       window.parent.postMessage({ source: 'roami-plugin', type, reqId, payload }, '*')
     })
   }
-  const runCmd = (command, args = {}) => callHost('plugin:runCommand', { command, args })
+  const runCmd = (command, args = {}, opts = {}) => callHost('plugin:runCommand', { command, args, cacheable: !!opts.cacheable })
   const toast = (level, text) => callHost('plugin:toast', { level, text }, 5000).catch(() => {})
 
   function applyContext(ctx) {
@@ -77,6 +77,7 @@
     filterSource: 'all',
     selectedChatKey: '',
     messages: [],
+    messagesByChat: {},
     drawerTab: 'accounts',
     ruleView: 'visual',
   }
@@ -213,9 +214,8 @@
     try {
       const res = await runCmd('im-bridge.sync', {})
       await toast('success', `同步完成，拉取 ${res?.pulled ?? res?.newItems ?? 0} 条新消息`)
-      await loadAccounts()
-      await loadChats()
-      await loadPending()
+      state.messagesByChat = {}
+      await bootstrap(false)
     } catch (e) {
       await toast('error', String(e.message || e))
     } finally {
@@ -391,9 +391,16 @@
       <div class="im-kv"><span>Chat ID</span><code>${esc(chat.chat_id)}</code></div>
     `
     renderConvList()
+    const key = `${chat.account_id}:${chat.chat_id}`
+    if (Array.isArray(state.messagesByChat[key])) {
+      state.messages = state.messagesByChat[key]
+      renderMessages()
+      return
+    }
     try {
       const res = await runCmd('im-bridge.message-list', { account_id: chat.account_id, chat_id: chat.chat_id, limit: '50' })
       state.messages = res?.items || []
+      state.messagesByChat[key] = state.messages
       renderMessages()
     } catch (e) { await toast('error', String(e.message || e)) }
   }
@@ -495,6 +502,7 @@
       const receipt = await runCmd('im-bridge.ui-send', { account_id: accountId, chat_id: chatId, text })
       input.value = ''
       await toast('success', receipt?.message_id ? `已发送 (${receipt.message_id})` : '已发送')
+      delete state.messagesByChat[state.selectedChatKey]
       const chat = state.chats.find((c) => `${c.account_id}:${c.chat_id}` === state.selectedChatKey)
       if (chat) await selectChat(chat)
     } catch (e) { await toast('error', String(e.message || e)) }
@@ -746,15 +754,16 @@
     })
   }
 
-  async function bootstrap() {
+  async function bootstrap(allowCache = true) {
     bootstrapped = true
     const pill = document.getElementById('accStatusPill')
     const errBox = document.getElementById('loadErrorView')
     if (errBox) errBox.hidden = true
     try {
-      const data = await runCmd('im-bridge.bootstrap', {})
+      const data = await runCmd('im-bridge.bootstrap', {}, { cacheable: allowCache })
       applyAccountsState(data?.accounts || [])
       state.chats = data?.chats || []
+      state.messagesByChat = data?.messages_by_chat || {}
       const unreadTotal = state.chats.reduce((sum, c) => sum + (c.unread_count || 0), 0)
       document.getElementById('unreadFilterBtn').textContent = unreadTotal > 0 ? `未读 (${unreadTotal})` : '未读'
       const chatMeta = document.getElementById('chatCountMeta')
