@@ -19,7 +19,7 @@ import { BackLink } from '../BackButton'
 import MobileSubPage from '../MobileSubPage'
 import { useLayout } from '../../layout'
 import { pollWhileVisible } from '../../visible-poll'
-import { ChatIcon, GearIcon, SearchIcon, UploadIcon } from '../../icons'
+import { ChatIcon, Disclosure, GearIcon, SearchIcon, UploadIcon } from '../../icons'
 import { cronPluginId, cronRoute, decodeRouteSegment } from '../../route-hash'
 import './plugins.css'
 
@@ -147,7 +147,7 @@ export default function PluginsPanel({ initialId, onSelect, subPath = [], onNav,
   const [drawerTarget, setDrawerTarget] = useState<{ pluginId: string; entry: ConnectorCatalogEntry; title: string } | null>(null)
 
   const loadConnectorAccounts = useCallback(async (rows: RegisteredPlugin[]) => {
-    const bridge = rows.find(p => p.manifest.category === 'connector' && p.enabled)
+    const bridge = rows.find(p => (p.manifest.contributes?.connectors?.length || 0) > 0 && p.enabled)
     if (!bridge) { setConnectorAccounts([]); return }
     try {
       const res: { items?: ConnectorAccountSummary[] } = await api('POST', `/plugins/${encodeURIComponent(bridge.manifest.id)}/run`, { command: 'im-bridge.accounts-list', args: {} })
@@ -270,6 +270,8 @@ export default function PluginsPanel({ initialId, onSelect, subPath = [], onNav,
       onNav={onNav}
       onOpenSession={onOpenSession}
       onChanged={() => { close(); void reload() }}
+      connectorAccounts={connectorAccounts}
+      onReloadConnectors={() => { void loadConnectorAccounts(plugins) }}
     />
 
     if (phone) {
@@ -515,11 +517,13 @@ function InstallModal({ open, onClose, onDone, locale, t }: {
 }
 
 function PluginSubPageContent({
-  plugin, initialTab, subPath, urlBacked, locale, phone, t, onChanged, onBack, onToggle, saving, cronDetail, onNav, onOpenSession,
+  plugin, initialTab, subPath, urlBacked, locale, phone, t, onChanged, onBack, onToggle, saving, cronDetail, onNav, onOpenSession, connectorAccounts, onReloadConnectors,
 }: PluginNavigation & {
   plugin: RegisteredPlugin; initialTab?: string; subPath: string[]; urlBacked: boolean; locale: string; phone: boolean; saving: boolean
   onChanged: () => void; onBack: () => void; onToggle: (enabled: boolean) => void
   cronDetail: boolean
+  connectorAccounts: ConnectorAccountSummary[]
+  onReloadConnectors: () => void
   t: (k: string, vars?: Record<string, string | number>) => string
 }) {
   const m = plugin.manifest
@@ -543,8 +547,11 @@ function PluginSubPageContent({
   }
 
   const fields = m.contributes?.configFields || []
+  const connectors = m.contributes?.connectors || []
   const commands = m.contributes?.commands || []
   const [purge, setPurge] = useState(false)
+  const [drawerTarget, setDrawerTarget] = useState<{ entry: ConnectorCatalogEntry; title: string } | null>(null)
+  const [legacyOpen, setLegacyOpen] = useState(false)
   const uninstall = async () => {
     try {
       await api('DELETE', `/plugins/${encodeURIComponent(m.id)}${purge ? '?purge=1' : ''}`)
@@ -605,9 +612,56 @@ function PluginSubPageContent({
     }] : []),
     {
       key: 'config', label: t('plugins.tabConfig'),
-      children: paneWrap(fields.length
-        ? <ConfigForm pluginId={m.id} fields={fields} groups={m.contributes?.configGroups || []} locale={locale} t={t} />
-        : <Empty description={t('plugins.noConfig')} image={Empty.PRESENTED_IMAGE_SIMPLE} />),
+      children: paneWrap(connectors.length > 0
+        ? (
+          <div className="tt-plugin-config-stack">
+            <ConnectorAccountsSection
+              pluginId={m.id}
+              connectors={connectors}
+              accounts={connectorAccounts}
+              locale={locale}
+              t={t}
+              onOpenConnector={(entry, entryTitle) => setDrawerTarget({ entry, title: entryTitle })}
+              onOpenWorkspace={views.length > 0 ? () => handleTabChange(`view:${views[0].id}`) : undefined}
+            />
+            {fields.length > 0 && (
+              <section className="tt-plugin-legacy-section" aria-label={t('plugins.connector.legacyConfigTitle')}>
+                <button
+                  type="button"
+                  className="tt-plugin-legacy-toggle"
+                  aria-expanded={legacyOpen}
+                  onClick={() => setLegacyOpen(open => !open)}
+                >
+                  <Disclosure open={legacyOpen} size={14} />
+                  <span className="tt-plugin-legacy-toggle-title">{t('plugins.connector.legacyConfigTitle')}</span>
+                </button>
+                {legacyOpen && (
+                  <div className="tt-plugin-legacy-body">
+                    <p className="tt-plugin-legacy-hint">{t('plugins.connector.legacyConfigDesc')}</p>
+                    <ConfigForm pluginId={m.id} fields={fields} groups={m.contributes?.configGroups || []} locale={locale} t={t} />
+                  </div>
+                )}
+              </section>
+            )}
+            <ConnectorConfigDrawer
+              open={!!drawerTarget}
+              pluginId={m.id}
+              connectorId={drawerTarget?.entry.id || ''}
+              connectorIcon={drawerTarget?.entry.icon}
+              title={drawerTarget?.title || ''}
+              accounts={connectorAccounts}
+              onClose={() => setDrawerTarget(null)}
+              onChanged={onReloadConnectors}
+              onOpenWorkspace={() => {
+                setDrawerTarget(null)
+                if (views.length > 0) handleTabChange(`view:${views[0].id}`)
+              }}
+            />
+          </div>
+        )
+        : fields.length
+          ? <ConfigForm pluginId={m.id} fields={fields} groups={m.contributes?.configGroups || []} locale={locale} t={t} />
+          : <Empty description={t('plugins.noConfig')} image={Empty.PRESENTED_IMAGE_SIMPLE} />),
     },
     {
       key: 'commands', label: t('plugins.tabCommands'),
@@ -680,6 +734,92 @@ function PluginSubPageContent({
           renderTabBar={cronDetail ? () => <></> : undefined}
           items={tabItems}
         />
+      </div>
+    </section>
+  )
+}
+
+function ConnectorAccountsSection({
+  pluginId, connectors, accounts, locale, t, onOpenConnector, onOpenWorkspace,
+}: {
+  pluginId: string
+  connectors: ConnectorCatalogEntry[]
+  accounts: ConnectorAccountSummary[]
+  locale: string
+  t: (k: string, vars?: Record<string, string | number>) => string
+  onOpenConnector: (entry: ConnectorCatalogEntry, title: string) => void
+  onOpenWorkspace?: () => void
+}) {
+  return (
+    <section className="tt-plugin-section" aria-label={t('plugins.connector.accountsTitle')}>
+      <div className="tt-plugin-section-head">
+        <div className="tt-plugin-section-title-row">
+          <h3 className="tt-plugin-section-title">{t('plugins.connector.accountsTitle')}</h3>
+          {onOpenWorkspace && (
+            <button type="button" className="tt-plugin-workspace-pill" onClick={onOpenWorkspace}>
+              <ChatIcon size={13} />
+              <span>{t('plugins.connector.openWorkspace')}</span>
+              {accounts.length > 0 && (
+                <span className="tt-plugin-workspace-count">{accounts.length}</span>
+              )}
+            </button>
+          )}
+        </div>
+        <p className="tt-plugin-section-desc">{t('plugins.connector.accountsDesc')}</p>
+      </div>
+      <div className="tt-plugin-flat-grid">
+        {connectors.map(entry => {
+          const title = lt(entry.title, locale) || entry.id
+          const desc = lt(entry.description, locale)
+          const platformAccounts = accounts.filter(a => a.platform === entry.id)
+          const count = platformAccounts.length
+          const connectedCount = platformAccounts.filter(a => a.connected).length
+          const pendingCount = count - connectedCount
+          return (
+            <article className="tt-plugin-flat-row" key={entry.id} aria-label={title}>
+              <span className="tt-plugin-row-logo" aria-hidden="true">
+                <PluginLogo pluginId={pluginId} icon={entry.icon} connectorId={entry.id} size={22} />
+              </span>
+              <div className="tt-plugin-row-main">
+                <div className="tt-plugin-row-title">
+                  <button
+                    type="button"
+                    className="tt-capability-open tt-plugin-row-name"
+                    onClick={() => onOpenConnector(entry, title)}
+                  >
+                    <strong>{title}</strong>
+                  </button>
+                  {count === 0 ? (
+                    <span className="tt-plugin-row-pill">{t('plugins.connector.notConnected')}</span>
+                  ) : (
+                    <>
+                      <span className={connectedCount > 0 ? 'tt-plugin-row-pill ok' : 'tt-plugin-row-pill'}>
+                        {t('plugins.connector.connectedCount', { n: count })}
+                      </span>
+                      {pendingCount > 0 && (
+                        <span className="tt-plugin-row-pill warn">
+                          {connectedCount > 0
+                            ? t('plugins.connector.pendingAuthCount', { n: pendingCount })
+                            : t('plugins.connector.pendingAuth')}
+                        </span>
+                      )}
+                    </>
+                  )}
+                </div>
+                {desc && <p className="tt-plugin-row-desc">{desc}</p>}
+              </div>
+              <div className="tt-plugin-row-end">
+                <button
+                  type="button"
+                  className="tt-act"
+                  onClick={() => onOpenConnector(entry, title)}
+                >
+                  {count > 0 ? t('plugins.connector.manage') : t('plugins.connector.connect')}
+                </button>
+              </div>
+            </article>
+          )
+        })}
       </div>
     </section>
   )

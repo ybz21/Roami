@@ -319,3 +319,79 @@ it('renders category=connector plugins as flattened platform entries with catego
   fireEvent.click(within(drawer).getByRole('button', { name: 'plugins.connector.openWorkspace' }))
   expect(onSelect).toHaveBeenCalledWith('roam.im-bridge', undefined)
 })
+
+it('renders connector accounts section above a collapsed legacy config panel on the plugin config tab', async () => {
+  const connectorPlugin = {
+    manifest: {
+      id: 'roam.im-bridge',
+      name: 'im-bridge',
+      category: 'connector',
+      version: '0.5.0',
+      displayName: { 'en-US': 'IM & Collaboration Connectors' },
+      description: { 'en-US': 'Unified IM and email connectors' },
+      runtime: { kind: 'builtin' },
+      contributes: {
+        views: [{ id: 'workspace', title: { 'en-US': 'IM Workspace' }, entry: 'index.html', slot: 'subpage', order: 10, supportsMobile: true }],
+        connectors: [
+          { id: 'feishu', connectorKind: 'im', icon: 'feishu', title: { 'en-US': 'Feishu' }, description: { 'en-US': 'Feishu messaging' } },
+          { id: 'dingtalk', connectorKind: 'im', icon: 'dingtalk', title: { 'en-US': 'DingTalk' }, description: { 'en-US': 'DingTalk messaging' } },
+          { id: 'email', connectorKind: 'email', icon: 'email', title: { 'en-US': 'Email (IMAP / SMTP)' }, description: { 'en-US': 'Multi-account email' } },
+          { id: 'slack', connectorKind: 'im', icon: 'slack', title: { 'en-US': 'Slack' }, description: { 'en-US': 'Slack workspaces' } },
+        ],
+        configGroups: [
+          { key: 'inbound', title: { 'en-US': 'Legacy app-bot bridge' } },
+        ],
+        configFields: [
+          { key: 'app_id', group: 'inbound', title: { 'en-US': 'App ID' } },
+        ],
+      },
+    },
+    enabled: true,
+    installed: '2026-12-25',
+  }
+  vi.mocked(api).mockImplementation(async (method, path, body?: any) => {
+    if (path === '/plugins') return [connectorPlugin]
+    if (method === 'POST' && path === '/plugins/roam.im-bridge/run' && body?.command === 'im-bridge.accounts-list') {
+      return {
+        items: [
+          { id: 'acc-1', platform: 'feishu', name: 'Work Feishu', connected: true },
+          { id: 'acc-2', platform: 'dingtalk', name: 'Corp DingTalk', connected: false },
+        ],
+      }
+    }
+    if (method === 'GET' && path.endsWith('/config')) return { app_id: 'cli_test' }
+    return {}
+  })
+
+  render(<PluginsPanel initialId="roam.im-bridge" subPath={['config']} onSelect={vi.fn()} />)
+
+  const subpage = await screen.findByRole('region', { name: 'IM & Collaboration Connectors' })
+  const accountsSection = within(subpage).getByRole('region', { name: 'plugins.connector.accountsTitle' })
+  const feishuRow = within(accountsSection).getByRole('article', { name: 'Feishu' })
+  const dingtalkRow = within(accountsSection).getByRole('article', { name: 'DingTalk' })
+  const emailRow = within(accountsSection).getByRole('article', { name: 'Email (IMAP / SMTP)' })
+  const slackRow = within(accountsSection).getByRole('article', { name: 'Slack' })
+
+  await waitFor(() => expect(within(feishuRow).getByText('plugins.connector.connectedCount')).toBeTruthy())
+  expect(within(feishuRow).getByRole('button', { name: 'plugins.connector.manage' })).toBeTruthy()
+  expect(within(dingtalkRow).getByText('plugins.connector.pendingAuth')).toBeTruthy()
+  expect(within(emailRow).getByText('plugins.connector.notConnected')).toBeTruthy()
+  expect(within(emailRow).getByRole('button', { name: 'plugins.connector.connect' })).toBeTruthy()
+  expect(within(slackRow).getByText('plugins.connector.notConnected')).toBeTruthy()
+
+  // Clicking a platform opens ConnectorConfigDrawer
+  fireEvent.click(within(feishuRow).getByRole('button', { name: 'plugins.connector.manage' }))
+  const drawer = await screen.findByRole('dialog')
+  expect(within(drawer).getByText('Work Feishu')).toBeTruthy()
+  fireEvent.click(within(drawer).getByRole('button', { name: 'Close' }))
+
+  // Legacy config form is collapsed by default and expands on click
+  const legacyToggle = within(subpage).getByRole('button', { name: 'plugins.connector.legacyConfigTitle' })
+  expect(legacyToggle.getAttribute('aria-expanded')).toBe('false')
+  expect(within(subpage).queryByRole('textbox', { name: 'App ID' })).toBeNull()
+
+  fireEvent.click(legacyToggle)
+  expect(legacyToggle.getAttribute('aria-expanded')).toBe('true')
+  const appIdInput = await within(subpage).findByRole('textbox', { name: 'App ID' }) as HTMLInputElement
+  await waitFor(() => expect(appIdInput.value).toBe('cli_test'))
+})
