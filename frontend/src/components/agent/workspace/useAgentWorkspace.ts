@@ -1,8 +1,8 @@
 import { useState } from 'react'
 
-export type WorkspaceTab = 'tasks' | 'messages' | 'memory'
+export type WorkspaceTab = 'tasks' | 'messages' | 'memory' | 'calendar'
 type Workspace = { open: boolean; tab: WorkspaceTab }
-const tabs = new Set(['tasks', 'messages', 'memory'])
+const tabs = new Set(['tasks', 'messages', 'memory', 'calendar'])
 function storedWorkspace(key: string): Workspace {
   try {
     const value = JSON.parse(localStorage.getItem(key) || 'null')

@@ -24,6 +24,7 @@ type (
 	AgentVerificationStore = agent.AgentVerificationStore
 	AIFootprintStore       = activity.AIFootprintStore
 	GitFootprintStore      = activity.GitFootprintStore
+	DailyJournalStore      = activity.DailyJournalStore
 	DayProjectCount        = activity.DayProjectCount
 	AgentNotice            = inbox.AgentNotice
 	AgentDeliveryOutcome   = inbox.AgentDeliveryOutcome
@@ -45,6 +46,10 @@ func NewAIFootprintStore(dataDir string) *AIFootprintStore {
 
 func NewGitFootprintStore(dataDir string) *GitFootprintStore {
 	return activity.NewGitFootprintStore(dataDir)
+}
+
+func NewDailyJournalStore(dataDir string) *DailyJournalStore {
+	return activity.NewDailyJournalStore(dataDir)
 }
 
 func NewPushStore(dataDir string) *PushStore { return inbox.NewPushStore(dataDir) }

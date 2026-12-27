@@ -280,3 +280,4 @@ export const BellIcon = ({ size = 18 }: P) => line(<><path d="M18 8a6 6 0 0 0-12
 export const UploadIcon = ({ size = 16 }: P) => line(<><path d="M12 16V4" /><path d="m7 9 5-5 5 5" /><path d="M4 16v4h16v-4" /></>, size)
 export const HashIcon = ({ size = 15 }: P) => line(<><path d="M4 9h16" /><path d="M4 15h16" /><path d="M10 3 8 21" /><path d="M16 3l-2 18" /></>, size)
 export const AtSignIcon = ({ size = 14 }: P) => line(<><circle cx="12" cy="12" r="4" /><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8" /></>, size)
+export const CalendarIcon = ({ size = 16 }: P) => line(<><rect x="3" y="4" width="18" height="18" rx="2" /><path d="M16 2v4M8 2v4M3 10h18" /></>, size)

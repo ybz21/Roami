@@ -1,0 +1,1710 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark" data-view="desktop">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Roami 首页日历、待办与热力小镇 — 交互原型</title>
+  <style>
+    :root {
+      --bg-base: #0d1117;
+      --bg-container: #161b22;
+      --bg-elevated: #1b222b;
+      --border: #30363d;
+      --border-subtle: #21262d;
+      --text-bright: #e6edf3;
+      --text-dim: #8b949e;
+      --text-dimmer: #6e7681;
+      --sel-bg: rgba(255, 255, 255, 0.065);
+      --list-hover: rgba(255, 255, 255, 0.03);
+      --accent: #58a6ff;
+      --accent-solid: #1f6feb;
+      --accent-soft: rgba(88, 166, 255, 0.14);
+      --accent-border: rgba(88, 166, 255, 0.42);
+      --ok: #3fb950;
+      --ok-solid: #238636;
+      --ok-soft: rgba(63, 185, 80, 0.14);
+      --ok-border: rgba(63, 185, 80, 0.4);
+      --warn: #d29922;
+      --warn-soft: rgba(210, 153, 34, 0.14);
+      --warn-border: rgba(210, 153, 34, 0.42);
+      --danger: #f85149;
+      --danger-soft: rgba(248, 81, 73, 0.14);
+      --heat-0: #161b22;
+      --heat-1: #0e4429;
+      --heat-2: #006d32;
+      --heat-3: #26a641;
+      --heat-4: #39d353;
+      --fs-micro: 11px;
+      --fs-meta: 12px;
+      --fs-sm: 13px;
+      --fs-body: 14px;
+      --fs-lg: 16px;
+      --r-xs: 6px;
+      --r-sm: 10px;
+      --r-card: 14px;
+      --r-pill: 999px;
+      --sp-1: 4px;
+      --sp-2: 8px;
+      --sp-3: 12px;
+      --sp-4: 16px;
+      --sp-5: 24px;
+    }
+
+    html[data-theme="light"] {
+      --bg-base: #f6f8fa;
+      --bg-container: #ffffff;
+      --bg-elevated: #ffffff;
+      --border: #d0d7de;
+      --border-subtle: #e6e9ec;
+      --text-bright: #1f2328;
+      --text-dim: #57606a;
+      --text-dimmer: #8c959f;
+      --sel-bg: rgba(27, 31, 36, 0.055);
+      --list-hover: rgba(27, 31, 36, 0.04);
+      --accent: #0969da;
+      --accent-solid: #0969da;
+      --accent-soft: rgba(9, 105, 218, 0.1);
+      --accent-border: rgba(9, 105, 218, 0.35);
+      --ok: #1a7f37;
+      --ok-solid: #1a7f37;
+      --ok-soft: rgba(26, 127, 55, 0.1);
+      --ok-border: rgba(26, 127, 55, 0.35);
+      --warn: #9a6700;
+      --warn-soft: rgba(154, 103, 0, 0.12);
+      --warn-border: rgba(154, 103, 0, 0.35);
+      --danger: #cf222e;
+      --danger-soft: rgba(207, 34, 46, 0.1);
+      --heat-0: #ebedf0;
+      --heat-1: #9be9a8;
+      --heat-2: #40c463;
+      --heat-3: #30a14e;
+      --heat-4: #216e39;
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; height: 100%; overflow: hidden;
+      background: var(--bg-base); color: var(--text-bright);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-size: var(--fs-body); line-height: 1.5;
+    }
+    button {
+      font: inherit; color: inherit; background: none; border: none; cursor: pointer;
+    }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    svg { display: block; flex-shrink: 0; }
+
+    /* Prototype top control bar */
+    .proto-bar {
+      height: 44px; display: flex; align-items: center; justify-content: space-between;
+      padding: 0 var(--sp-4); background: var(--bg-container);
+      border-bottom: 1px solid var(--border-subtle); gap: var(--sp-3);
+      font-size: var(--fs-meta);
+    }
+    .proto-left { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; }
+    .proto-title { font-weight: 600; color: var(--text-bright); white-space: nowrap; }
+    .proto-links { display: flex; gap: var(--sp-3); }
+    .proto-links a { color: var(--text-dim); text-decoration: none; }
+    .proto-links a:hover { color: var(--accent); }
+    .proto-controls { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: nowrap; }
+    .seg {
+      display: inline-flex; background: var(--bg-base); border: 1px solid var(--border-subtle);
+      border-radius: var(--r-xs); padding: 2px; gap: 2px;
+    }
+    .seg button {
+      height: 26px; padding: 0 10px; border-radius: 4px; font-size: var(--fs-meta);
+      color: var(--text-dim); display: inline-flex; align-items: center; gap: 6px;
+    }
+    .seg button.active {
+      background: var(--sel-bg); color: var(--text-bright); font-weight: 600;
+    }
+
+    /* Main app shell */
+    .app-shell {
+      height: calc(100% - 44px); display: flex; flex-direction: column; min-height: 0;
+    }
+    html[data-view="phone"] .app-shell {
+      align-items: center; justify-content: center; padding: var(--sp-4);
+      background: var(--bg-elevated);
+    }
+    .viewport-frame {
+      flex: 1; min-height: 0; width: 100%; display: flex; flex-direction: column;
+      background: var(--bg-base); overflow: hidden;
+    }
+    html[data-view="phone"] .viewport-frame {
+      width: 390px; max-width: 100%; height: 100%; max-height: 820px;
+      border-radius: 28px; border: 1px solid var(--border);
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.35);
+    }
+
+    /* Desktop Home split layout */
+    .home-split {
+      flex: 1; min-height: 0; display: flex; overflow: hidden;
+    }
+    .chat-pane {
+      flex: 1; min-width: 0; display: flex; flex-direction: column;
+      background: var(--bg-base);
+    }
+    html[data-view="phone"] .chat-pane { display: none; }
+    .chat-messages {
+      flex: 1; min-height: 0; overflow-y: auto; padding: var(--sp-4) var(--sp-5);
+      display: flex; flex-direction: column; gap: var(--sp-4);
+    }
+    .chat-msg { max-width: 680px; }
+    .chat-msg.user {
+      align-self: flex-start; background: var(--bg-container);
+      border: 1px solid var(--border-subtle); border-radius: var(--r-card);
+      padding: 10px 14px; font-size: var(--fs-body);
+    }
+    .chat-msg.agent {
+      font-size: var(--fs-body); color: var(--text-bright);
+    }
+    .chat-meta {
+      font-size: var(--fs-meta); color: var(--text-dim); margin-bottom: 4px;
+      display: flex; align-items: center; gap: 8px;
+    }
+    .status-chip {
+      display: inline-flex; align-items: center; gap: 6px;
+      font-size: var(--fs-meta); color: var(--text-dim);
+      padding: 4px 0;
+    }
+    .status-chip.ok { color: var(--ok); }
+    .status-chip.danger { color: var(--danger); }
+
+    .composer-dock {
+      padding: var(--sp-2) var(--sp-4) var(--sp-3);
+    }
+    .composer {
+      background: var(--bg-container); border: 1px solid var(--border-subtle);
+      border-radius: var(--r-card); padding: var(--sp-3) var(--sp-3) var(--sp-2);
+    }
+    .composer textarea {
+      width: 100%; border: none; outline: none; resize: none; background: transparent;
+      color: var(--text-bright); font: inherit; font-size: var(--fs-body);
+      min-height: 24px; max-height: 96px;
+    }
+    .composer-bar {
+      display: flex; align-items: center; justify-content: space-between; margin-top: var(--sp-2);
+    }
+    .icon-btn {
+      width: 30px; height: 30px; border-radius: var(--r-xs);
+      display: inline-flex; align-items: center; justify-content: center;
+      color: var(--text-dim);
+    }
+    .icon-btn:hover { background: var(--list-hover); color: var(--text-bright); }
+    .send-btn {
+      width: 30px; height: 30px; border-radius: var(--r-pill);
+      background: var(--accent-solid); color: #fff;
+      display: inline-flex; align-items: center; justify-content: center;
+    }
+
+    /* Right workspace rail (matches screenshot!) */
+    .workspace-rail {
+      width: clamp(460px, 42vw, 600px); flex-shrink: 0; min-height: 0;
+      border-left: 1px solid var(--border-subtle);
+      display: flex; flex-direction: column; background: var(--bg-base);
+    }
+    html[data-view="phone"] .workspace-rail {
+      width: 100%; border-left: none;
+    }
+    .rail-header {
+      height: 46px; display: flex; align-items: center; justify-content: space-between;
+      padding: 0 var(--sp-3); border-bottom: 1px solid var(--border-subtle);
+      flex-shrink: 0; gap: var(--sp-2);
+    }
+    .rail-tabs { display: flex; align-items: center; gap: 4px; height: 100%; }
+    .rail-tab {
+      height: 100%; padding: 0 10px; display: inline-flex; align-items: center; gap: 6px;
+      font-size: var(--fs-sm); color: var(--text-dim); position: relative;
+    }
+    .rail-tab:hover { color: var(--text-bright); }
+    .rail-tab.active { color: var(--accent); font-weight: 600; }
+    .rail-tab.active::after {
+      content: ""; position: absolute; left: 8px; right: 8px; bottom: 0;
+      height: 2px; background: var(--accent); border-radius: 2px 2px 0 0;
+    }
+    .rail-toolbar { display: flex; align-items: center; gap: 6px; }
+    .conn-dot {
+      width: 8px; height: 8px; border-radius: 50%; background: var(--ok);
+    }
+    .rail-body {
+      flex: 1; min-height: 0; overflow-y: auto; padding: var(--sp-3) var(--sp-4) var(--sp-5);
+    }
+
+    /* Town compact strip inside Calendar tab */
+    .town-strip {
+      display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3);
+      background: var(--bg-container); border: 1px solid var(--border-subtle);
+      border-radius: var(--r-card); padding: var(--sp-3) var(--sp-4);
+      margin-bottom: var(--sp-4);
+    }
+    .town-strip-left { min-width: 0; }
+    .town-strip-eyebrow {
+      font-size: var(--fs-micro); color: var(--accent); font-weight: 600;
+      display: flex; align-items: center; gap: 8px;
+    }
+    .town-strip-res {
+      display: flex; align-items: center; gap: var(--sp-3); margin-top: 6px;
+      font-size: var(--fs-meta); color: var(--text-dim); flex-wrap: wrap;
+    }
+    .res-pill {
+      display: inline-flex; align-items: center; gap: 5px;
+      color: var(--text-bright); font-weight: 500;
+    }
+    .dot-pr { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
+    .dot-commit { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+    .dot-session { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+    .btn-primary {
+      height: 32px; padding: 0 12px; border-radius: var(--r-xs);
+      background: var(--accent-solid); color: #fff; font-size: var(--fs-meta);
+      font-weight: 600; display: inline-flex; align-items: center; gap: 6px;
+      white-space: nowrap; flex-shrink: 0;
+    }
+    .btn-ghost {
+      height: 28px; padding: 0 10px; border-radius: var(--r-xs);
+      border: 1px solid var(--border-subtle); color: var(--text-dim);
+      font-size: var(--fs-meta); display: inline-flex; align-items: center; gap: 5px;
+      white-space: nowrap;
+    }
+    .btn-ghost:hover { border-color: var(--border); color: var(--text-bright); background: var(--list-hover); }
+    .btn-ghost.accent { border-color: var(--accent-border); color: var(--accent); background: var(--accent-soft); }
+
+    /* Calendar header & grid */
+    .cal-head {
+      display: flex; align-items: center; justify-content: space-between;
+      margin-bottom: var(--sp-2); gap: var(--sp-2);
+    }
+    .cal-month-nav { display: flex; align-items: center; gap: 6px; }
+    .cal-month-title { font-size: var(--fs-lg); font-weight: 600; }
+    .cal-weekdays {
+      display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px;
+      margin-bottom: 6px; text-align: center;
+      font-size: var(--fs-micro); color: var(--text-dimmer);
+    }
+    .cal-grid {
+      display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px;
+    }
+    .cal-cell {
+      height: 44px; border-radius: var(--r-xs);
+      border: 1px solid var(--border-subtle);
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      position: relative; font-size: var(--fs-meta); color: var(--text-bright);
+      transition: transform 0.1s, border-color 0.12s;
+    }
+    .cal-cell.empty { border-color: transparent; background: transparent; pointer-events: none; }
+    .cal-cell.lvl-0 { background: var(--heat-0); color: var(--text-dim); }
+    .cal-cell.lvl-1 { background: var(--heat-1); }
+    .cal-cell.lvl-2 { background: var(--heat-2); }
+    .cal-cell.lvl-3 { background: var(--heat-3); color: #fff; }
+    .cal-cell.lvl-4 { background: var(--heat-4); color: #0b0f14; font-weight: 600; }
+    html[data-theme="light"] .cal-cell.lvl-4 { color: #fff; }
+    .cal-cell:hover:not(.empty) { border-color: var(--text-bright); }
+    .cal-cell.selected {
+      outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent);
+    }
+    .cal-cell .todo-dot {
+      width: 5px; height: 5px; border-radius: 50%; position: absolute; top: 5px; right: 5px;
+    }
+    .cal-cell .todo-dot.pending { background: var(--warn); }
+    .cal-cell .todo-dot.done { background: var(--ok); }
+    .cal-cell .today-tag {
+      font-size: 9px; line-height: 1; opacity: 0.85; margin-top: 2px;
+    }
+
+    /* Year heatmap mini mode */
+    .year-heatmap {
+      display: grid; grid-auto-flow: column; grid-template-rows: repeat(7, 11px);
+      gap: 3px; overflow-x: auto; padding: 6px 0 8px;
+    }
+    .yh-cell {
+      width: 11px; height: 11px; border-radius: 2px; cursor: pointer;
+    }
+    .yh-cell.lvl-0 { background: var(--heat-0); border: 1px solid var(--border-subtle); }
+    .yh-cell.lvl-1 { background: var(--heat-1); }
+    .yh-cell.lvl-2 { background: var(--heat-2); }
+    .yh-cell.lvl-3 { background: var(--heat-3); }
+    .yh-cell.lvl-4 { background: var(--heat-4); }
+
+    .cal-legend {
+      display: flex; align-items: center; justify-content: space-between;
+      margin-top: var(--sp-2); font-size: var(--fs-micro); color: var(--text-dim);
+    }
+    .legend-swatches { display: inline-flex; align-items: center; gap: 4px; }
+    .legend-swatches i { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+
+    /* Day Detail Panel */
+    .day-section {
+      margin-top: var(--sp-4); padding-top: var(--sp-4);
+      border-top: 1px solid var(--border-subtle);
+    }
+    .day-header {
+      display: flex; align-items: center; justify-content: space-between;
+      margin-bottom: var(--sp-3); gap: var(--sp-2);
+    }
+    .day-title { font-size: var(--fs-body); font-weight: 600; }
+    .heat-badge {
+      font-size: var(--fs-micro); font-weight: 600; padding: 2px 9px;
+      border-radius: var(--r-pill); background: var(--ok-soft); color: var(--ok);
+      border: 1px solid var(--ok-border);
+    }
+    .day-metrics {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--sp-2);
+      margin-bottom: var(--sp-4);
+    }
+    .metric-box {
+      background: var(--bg-container); border: 1px solid var(--border-subtle);
+      border-radius: var(--r-sm); padding: 8px 10px;
+    }
+    .metric-box .k { font-size: var(--fs-micro); color: var(--text-dim); display: flex; align-items: center; gap: 6px; }
+    .metric-box .v { font-size: var(--fs-lg); font-weight: 600; margin-top: 2px; }
+
+    .subhead {
+      display: flex; align-items: center; justify-content: space-between;
+      margin: var(--sp-4) 0 var(--sp-2); font-size: var(--fs-sm); font-weight: 600;
+    }
+    .subhead span.muted { font-size: var(--fs-meta); color: var(--text-dim); font-weight: 400; }
+
+    /* Todo list */
+    .todo-add {
+      display: flex; gap: var(--sp-2); margin-bottom: var(--sp-2);
+    }
+    .todo-add input {
+      flex: 1; height: 34px; padding: 0 10px; border-radius: var(--r-xs);
+      background: var(--bg-container); border: 1px solid var(--border-subtle);
+      color: var(--text-bright); font: inherit; font-size: var(--fs-sm); outline: none;
+    }
+    .todo-add input:focus { border-color: var(--accent); }
+    .todo-list { display: flex; flex-direction: column; gap: 4px; }
+    .todo-item {
+      display: flex; align-items: center; gap: var(--sp-2);
+      padding: 8px 10px; border-radius: var(--r-sm);
+      border: 1px solid transparent;
+    }
+    .todo-item:hover { background: var(--list-hover); border-color: var(--border-subtle); }
+    .todo-check {
+      width: 18px; height: 18px; border-radius: 5px;
+      border: 1.5px solid var(--border); display: inline-flex;
+      align-items: center; justify-content: center; flex-shrink: 0;
+    }
+    .todo-check.checked { background: var(--ok-solid); border-color: var(--ok-solid); color: #fff; }
+    .todo-text { flex: 1; min-width: 0; font-size: var(--fs-sm); }
+    .todo-item.done .todo-text { text-decoration: line-through; color: var(--text-dim); }
+    .todo-actions { display: flex; align-items: center; gap: 4px; }
+    .all-done-banner {
+      margin-top: var(--sp-2); padding: 8px 12px; border-radius: var(--r-sm);
+      background: var(--ok-soft); border: 1px solid var(--ok-border);
+      color: var(--ok); font-size: var(--fs-meta); display: flex; align-items: center; gap: 8px;
+    }
+
+    /* Timeline */
+    .filter-pills { display: flex; gap: 6px; margin-bottom: var(--sp-2); flex-wrap: wrap; }
+    .fpill {
+      height: 24px; padding: 0 9px; border-radius: var(--r-pill);
+      font-size: var(--fs-micro); color: var(--text-dim);
+      border: 1px solid var(--border-subtle);
+    }
+    .fpill.active { background: var(--sel-bg); color: var(--text-bright); border-color: var(--border); }
+    .timeline { display: flex; flex-direction: column; }
+    .tl-row {
+      display: flex; align-items: flex-start; gap: 10px;
+      padding: 9px 4px; border-bottom: 1px solid var(--border-subtle);
+    }
+    .tl-row:last-child { border-bottom: none; }
+    .tl-icon {
+      width: 24px; height: 24px; border-radius: var(--r-xs);
+      display: inline-flex; align-items: center; justify-content: center;
+      margin-top: 1px; flex-shrink: 0;
+    }
+    .tl-icon.pr { background: var(--warn-soft); color: var(--warn); }
+    .tl-icon.commit { background: var(--ok-soft); color: var(--ok); }
+    .tl-icon.session { background: var(--accent-soft); color: var(--accent); }
+    .tl-main { flex: 1; min-width: 0; }
+    .tl-title { font-size: var(--fs-sm); color: var(--text-bright); }
+    .tl-meta { font-size: var(--fs-micro); color: var(--text-dim); margin-top: 2px; }
+
+    /* Daily note */
+    .note-box {
+      width: 100%; min-height: 64px; padding: 10px 12px; border-radius: var(--r-sm);
+      background: var(--bg-container); border: 1px solid var(--border-subtle);
+      color: var(--text-bright); font: inherit; font-size: var(--fs-sm); resize: vertical;
+      outline: none;
+    }
+    .note-box:focus { border-color: var(--accent); }
+
+    /* Tasks tab (from user's screenshot) */
+    .task-group-date { font-size: var(--fs-meta); color: var(--text-dim); margin: 14px 0 6px; }
+    .task-row {
+      display: flex; align-items: flex-start; justify-content: space-between; gap: 10px;
+      padding: 10px 4px; border-bottom: 1px solid var(--border-subtle);
+    }
+    .task-row-left { display: flex; gap: 10px; min-width: 0; }
+    .task-row-title { font-size: var(--fs-sm); font-weight: 500; }
+    .task-row-sub { font-size: var(--fs-micro); color: var(--text-dim); margin-top: 2px; }
+    .task-row-time { font-size: var(--fs-micro); color: var(--text-dimmer); white-space: nowrap; }
+
+    /* ============================================================
+       TOWN GAME MODE (Full-canvas Isometric City Builder)
+       ============================================================ */
+    .town-view {
+      flex: 1; min-height: 0; display: none; flex-direction: column;
+      background: var(--bg-base); overflow: hidden;
+    }
+    .town-view.open { display: flex; }
+    .home-split.hidden { display: none; }
+
+    .town-header {
+      min-height: 52px; padding: 8px var(--sp-4);
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex; align-items: center; justify-content: space-between;
+      gap: var(--sp-3); flex-wrap: wrap; flex-shrink: 0;
+    }
+    .town-title-group { display: flex; align-items: center; gap: 8px; }
+    .back-btn {
+      width: 32px; height: 32px; border-radius: var(--r-xs);
+      display: inline-flex; align-items: center; justify-content: center;
+      color: var(--text-bright);
+    }
+    .back-btn:hover { background: var(--list-hover); }
+    .town-name { font-size: var(--fs-lg); font-weight: 600; }
+    .era-pill {
+      font-size: var(--fs-micro); padding: 2px 10px; border-radius: var(--r-pill);
+      background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border);
+      font-weight: 600;
+    }
+    .town-hud { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
+    .hud-res {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 4px 10px; border-radius: var(--r-xs);
+      background: var(--bg-container); border: 1px solid var(--border-subtle);
+      font-size: var(--fs-meta);
+    }
+    .hud-res b { font-size: var(--fs-sm); }
+
+    .town-body {
+      flex: 1; min-height: 0; display: flex; overflow: hidden; position: relative;
+    }
+    html[data-view="phone"] .town-body { flex-direction: column; }
+
+    .town-canvas-wrap {
+      flex: 1; min-width: 0; min-height: 0; position: relative; overflow: hidden;
+      background: radial-gradient(circle at 50% 35%, #162133 0%, #0d1117 75%);
+    }
+    html[data-theme="light"] .town-canvas-wrap {
+      background: radial-gradient(circle at 50% 35%, #e6f0fb 0%, #dce7f3 75%);
+    }
+    #townCanvas { width: 100%; height: 100%; display: block; cursor: pointer; }
+
+    .canvas-overlay-top {
+      position: absolute; top: 12px; left: 12px; right: 12px;
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 8px; pointer-events: none; flex-wrap: wrap;
+    }
+    .overlay-chip {
+      pointer-events: auto; display: inline-flex; align-items: center; gap: 6px;
+      background: rgba(13, 17, 23, 0.78); backdrop-filter: blur(8px);
+      border: 1px solid var(--border); border-radius: var(--r-pill);
+      padding: 4px 10px; font-size: var(--fs-micro); color: #e6edf3;
+    }
+    .canvas-overlay-bottom {
+      position: absolute; bottom: 14px; left: 14px; right: 14px;
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 8px; pointer-events: none; flex-wrap: wrap;
+    }
+    .sim-bar {
+      pointer-events: auto; display: inline-flex; align-items: center; gap: 6px;
+      background: rgba(13, 17, 23, 0.84); backdrop-filter: blur(8px);
+      border: 1px solid var(--border); border-radius: var(--r-sm);
+      padding: 6px 8px; font-size: var(--fs-micro); color: #e6edf3;
+    }
+    .sim-btn {
+      height: 26px; padding: 0 9px; border-radius: var(--r-xs);
+      border: 1px solid rgba(255,255,255,0.16); color: #e6edf3;
+      font-size: var(--fs-micro); background: rgba(255,255,255,0.06);
+    }
+    .sim-btn:hover { background: rgba(255,255,255,0.14); }
+
+    .town-inspector {
+      width: 310px; flex-shrink: 0; border-left: 1px solid var(--border-subtle);
+      background: var(--bg-base); overflow-y: auto; padding: var(--sp-4);
+      display: flex; flex-direction: column; gap: var(--sp-3);
+    }
+    html[data-view="phone"] .town-inspector {
+      width: 100%; height: 250px; border-left: none; border-top: 1px solid var(--border-subtle);
+    }
+    .insp-card {
+      background: var(--bg-container); border: 1px solid var(--border-subtle);
+      border-radius: var(--r-card); padding: var(--sp-3);
+    }
+    .insp-card h3 { margin: 0 0 4px; font-size: var(--fs-body); }
+    .insp-card p { margin: 0; font-size: var(--fs-meta); color: var(--text-dim); }
+    .build-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+    .build-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 10px; border-radius: var(--r-sm);
+      background: var(--bg-container); border: 1px solid var(--border-subtle);
+      text-align: left; width: 100%;
+    }
+    .build-item:hover:not(:disabled) { border-color: var(--accent); }
+    .build-item-info strong { display: block; font-size: var(--fs-sm); }
+    .build-item-info span { font-size: var(--fs-micro); color: var(--text-dim); }
+    .cost-row { display: flex; gap: 8px; margin-top: 4px; font-size: var(--fs-micro); }
+    .cost-pr { color: var(--warn); }
+    .cost-commit { color: var(--ok); }
+    .cost-session { color: var(--accent); }
+
+    /* Bottom host status bar (matches screenshot) */
+    .host-bar {
+      height: 28px; padding: 0 var(--sp-4); border-top: 1px solid var(--border-subtle);
+      display: flex; align-items: center; justify-content: flex-end; gap: var(--sp-4);
+      font-size: var(--fs-micro); color: var(--text-dim); flex-shrink: 0;
+      background: var(--bg-base);
+    }
+    html[data-view="phone"] .host-bar { display: none; }
+
+    /* Toast */
+    .toast {
+      position: fixed; bottom: 44px; left: 50%; transform: translateX(-50%) translateY(16px);
+      background: var(--bg-elevated); border: 1px solid var(--border);
+      color: var(--text-bright); padding: 8px 16px; border-radius: var(--r-pill);
+      font-size: var(--fs-meta); opacity: 0; pointer-events: none;
+      transition: opacity 0.2s, transform 0.2s; z-index: 99;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.35);
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  </style>
+</head>
+<body>
+  <!-- Prototype Switcher Bar -->
+  <header class="proto-bar">
+    <div class="proto-left">
+      <span class="proto-title">Roami 首页日历 · 待办 · 热力小镇（交互原型）</span>
+      <nav class="proto-links">
+        <a href="./index.html">总览</a>
+        <a href="./product.html">产品方案</a>
+        <a href="./tech.html">技术架构</a>
+      </nav>
+    </div>
+    <div class="proto-controls">
+      <div class="seg" role="tablist" aria-label="原型模式">
+        <button type="button" id="modeHomeBtn" class="active">首页工作台（日历+待办）</button>
+        <button type="button" id="modeTownBtn">热力小镇（游戏模式）</button>
+      </div>
+      <div class="seg" role="tablist" aria-label="视口">
+        <button type="button" id="vpDesktopBtn" class="active">桌面端</button>
+        <button type="button" id="vpPhoneBtn">手机端</button>
+      </div>
+      <div class="seg" role="tablist" aria-label="主题">
+        <button type="button" id="themeDarkBtn" class="active">深色</button>
+        <button type="button" id="themeLightBtn">浅色</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="app-shell">
+    <div class="viewport-frame">
+      <!-- ==================== MODE 1: HOME WORKSPACE ==================== -->
+      <section class="home-split" id="homeSplit">
+        <!-- Left Main Agent Chat -->
+        <div class="chat-pane">
+          <div class="chat-messages" id="chatMessages">
+            <div class="chat-msg agent">
+              <div class="chat-meta">Main Agent · 11:40</div>
+              <div>上午好，今天已同步 2 个合并 PR、7 次 Commit 和 6 轮智能体会话，当前热力值 <strong>63</strong>。右侧「日历」里还有 2 项未完成待办，随时可以点「派给智能体」交给我处理。</div>
+              <div class="status-chip ok">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+                已完成：GitHub Trending 今日热门 HTML 报告
+              </div>
+              <div class="status-chip danger">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                失败：GitHub Trending HTML 报告（已定位重试）
+              </div>
+            </div>
+          </div>
+          <div class="composer-dock">
+            <div class="composer">
+              <textarea id="chatInput" rows="1" placeholder="给 Main Agent 发消息，或从右侧日历把待办一键派发过来..."></textarea>
+              <div class="composer-bar">
+                <button type="button" class="icon-btn" title="添加附件或指令">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                </button>
+                <div style="display:flex;align-items:center;gap:6px;">
+                  <button type="button" class="icon-btn" title="语音输入">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/></svg>
+                  </button>
+                  <button type="button" class="send-btn" id="chatSendBtn" title="发送">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right Workspace Rail -->
+        <aside class="workspace-rail">
+          <div class="rail-header">
+            <div class="rail-tabs" id="railTabs">
+              <button type="button" class="rail-tab" data-tab="tasks">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+                任务
+              </button>
+              <button type="button" class="rail-tab active" data-tab="calendar">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+                日历
+              </button>
+              <button type="button" class="rail-tab" data-tab="messages">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+                消息
+              </button>
+              <button type="button" class="rail-tab" data-tab="memory">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+                记忆
+              </button>
+            </div>
+            <div class="rail-toolbar">
+              <span class="conn-dot" title="已连接"></span>
+              <button type="button" class="icon-btn" title="更多">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="rail-body" id="railBody">
+            <!-- Rendered by JS -->
+          </div>
+        </aside>
+      </section>
+
+      <!-- ==================== MODE 2: HEAT TOWN GAME ==================== -->
+      <section class="town-view" id="townView">
+        <div class="town-header">
+          <div class="town-title-group">
+            <button type="button" class="back-btn" id="townBackBtn" aria-label="返回首页日历">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+            </button>
+            <span class="town-name">热力小镇 · Roami Town</span>
+            <span class="era-pill" id="eraPill">Era 3 · 蒸汽工坊</span>
+          </div>
+          <div class="town-hud">
+            <div class="hud-res" title="GitHub PR 钢锭">
+              <span class="dot-pr"></span><span>PR 钢锭</span><b id="hudPr">24</b>
+            </div>
+            <div class="hud-res" title="Git Commit 石材">
+              <span class="dot-commit"></span><span>Commit 石材</span><b id="hudCommit">46</b>
+            </div>
+            <div class="hud-res" title="智能体会话水晶">
+              <span class="dot-session"></span><span>会话水晶</span><b id="hudSession">38</b>
+            </div>
+            <div class="hud-res" title="近 3 日热力均分">
+              <span>当前热力</span><b id="hudHeat" style="color:var(--ok)">68</b>
+            </div>
+          </div>
+        </div>
+
+        <div class="town-body">
+          <div class="town-canvas-wrap">
+            <canvas id="townCanvas"></canvas>
+            <div class="canvas-overlay-top">
+              <div class="overlay-chip" id="weatherChip">氛围：高热力 · 璀璨运转（点击任意地块建造或升级）</div>
+              <div class="seg" style="pointer-events:auto;">
+                <button type="button" data-mood="low" class="mood-btn">低热力·薄雾</button>
+                <button type="button" data-mood="mid" class="mood-btn">中热力·暮光</button>
+                <button type="button" data-mood="high" class="mood-btn active">高热力·璀璨</button>
+              </div>
+            </div>
+            <div class="canvas-overlay-bottom">
+              <div class="sim-bar">
+                <span>模拟干活产出：</span>
+                <button type="button" class="sim-btn" id="simPr">+1 PR (+10 钢锭)</button>
+                <button type="button" class="sim-btn" id="simCommit">+3 Commit (+6 石材)</button>
+                <button type="button" class="sim-btn" id="simSession">+4 会话 (+12 水晶)</button>
+              </div>
+            </div>
+          </div>
+
+          <aside class="town-inspector" id="townInspector">
+            <!-- Rendered by JS -->
+          </aside>
+        </div>
+      </section>
+
+      <!-- Bottom Host Status Bar -->
+      <footer class="host-bar">
+        <span>CPU 23%</span>
+        <span>内存 20.6/31G</span>
+        <span>磁盘 60%</span>
+        <span>温度 53°C</span>
+        <span>GPU 0%</span>
+        <span>网络 18.5K/s</span>
+        <span>vlocal-362d05d1f</span>
+      </footer>
+    </div>
+  </main>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    // =========================================================================
+    // STATE & MOCK DATA (December 2026)
+    // =========================================================================
+    const state = {
+      mode: 'home', // 'home' | 'town'
+      railTab: 'calendar', // 'tasks' | 'calendar' | 'messages' | 'memory'
+      calView: 'month', // 'month' | 'year'
+      selectedDay: '2026-12-26',
+      timelineFilter: 'all',
+      resources: { pr: 24, commit: 46, session: 38 },
+      era: 3,
+      totalHeat: 740,
+      streak: 9,
+      mood: 'high', // 'low' | 'mid' | 'high'
+      selectedTile: { x: 2, y: 2 },
+      days: {
+        '2026-12-26': {
+          pr: 2, commit: 7, session: 6,
+          note: '今天敲定了首页日历与热力小镇的设计方案，准备明天拆成两个阶段落地。',
+          todos: [
+            { id: 't1', title: '完成首页热力日历与小镇交互原型评审', done: true, dispatched: false },
+            { id: 't2', title: '核对 GitHub PR 同步接口的幂等去重逻辑', done: false, dispatched: false },
+            { id: 't3', title: '给手机端日历二级页补充 44px 触控命中区检查', done: false, dispatched: false },
+          ],
+          events: [
+            { type: 'pr', time: '11:32', title: 'Merged PR #418: 统一全站对话输入框高度与边距', sub: 'ttmux/roami · +10 钢锭' },
+            { type: 'session', time: '11:05', title: '与内置智能体完成「首页日历与热力小镇」方案规划', sub: '内置智能体 · +6 水晶' },
+            { type: 'commit', time: '10:28', title: 'feat(activity): extend daily heatmap summary with PR counts', sub: 'main · 4 commits · +8 石材' },
+            { type: 'pr', time: '09:45', title: 'Reviewed PR #415: 隔离终端清理脚本稳定性修复', sub: 'ttmux/roami · +3 钢锭' },
+          ]
+        },
+        '2026-12-25': {
+          pr: 1, commit: 9, session: 5,
+          note: '收敛了四个对话入口的输入框留白，手机端体验清爽很多。',
+          todos: [
+            { id: 't4', title: '验证 Swarm 群聊手机端输入卡高度', done: true, dispatched: false },
+            { id: 't5', title: '输出 unified-composer-layout 验收截图', done: true, dispatched: false },
+          ],
+          events: [
+            { type: 'pr', time: '18:20', title: 'Merged PR #414: 全局统一手机与桌面对话输入框', sub: 'ttmux/roami · +10 钢锭' },
+            { type: 'commit', time: '16:12', title: 'style(composer): unify dock padding and remove extra border', sub: 'feat/composer · 9 commits · +18 石材' },
+            { type: 'session', time: '14:40', title: 'Codex 独立 Review 对话流重构改动', sub: 'Codex · +6 水晶' },
+          ]
+        },
+        '2026-12-22': {
+          pr: 1, commit: 5, session: 8,
+          note: '排查了 GitHub Trending 定时任务的超时问题，切到内置智能体后稳定跑通。',
+          todos: [
+            { id: 't6', title: '生成 GitHub Trending 今日热门 HTML 报告', done: true, dispatched: false },
+            { id: 't7', title: '查询北京今日天气并推送通知', done: true, dispatched: false },
+          ],
+          events: [
+            { type: 'session', time: '17:54', title: '已完成：GitHub Trending 今日热门 HTML 报告', sub: '内置智能体 · +6 水晶' },
+            { type: 'session', time: '16:47', title: '已完成：北京今日天气查询', sub: '内置智能体 · +3 水晶' },
+            { type: 'commit', time: '15:10', title: 'fix(monitor): tighten host resource polling budget', sub: 'main · 5 commits · +10 石材' },
+          ]
+        },
+        '2026-12-20': {
+          pr: 0, commit: 3, session: 2,
+          note: '周末轻量修了一个小样式问题。',
+          todos: [{ id: 't8', title: '整理下周 OKR 需求清单', done: false, dispatched: false }],
+          events: [
+            { type: 'commit', time: '14:02', title: 'fix(ui): align mobile topbar back chevron spacing', sub: 'main · 3 commits · +6 石材' },
+          ]
+        }
+      },
+      // 6x6 Isometric Town Grid
+      buildings: [
+        { x: 2, y: 2, type: 'hall', level: 3 },
+        { x: 1, y: 2, type: 'forge', level: 2 },
+        { x: 4, y: 1, type: 'harbor', level: 2 },
+        { x: 3, y: 3, type: 'beacon', level: 2 },
+        { x: 2, y: 4, type: 'plaza', level: 1 },
+        { x: 1, y: 3, type: 'park', level: 1 },
+      ]
+    };
+
+    // Seed deterministic heat levels for the rest of Dec 2026
+    for (let d = 1; d <= 24; d++) {
+      const key = `2026-12-${String(d).padStart(2, '0')}`;
+      if (!state.days[key]) {
+        const seed = (d * 17 + 7) % 10;
+        const pr = seed >= 8 ? 1 : 0;
+        const commit = seed === 0 ? 0 : (seed % 6) + 1;
+        const session = seed <= 1 ? 0 : (seed % 5) + 1;
+        state.days[key] = {
+          pr, commit, session, note: '',
+          todos: d % 4 === 0 ? [{ id: 'td-' + d, title: '例行代码审查与依赖巡检', done: true, dispatched: false }] : [],
+          events: commit > 0 ? [
+            { type: 'commit', time: '15:20', title: `提交 ${commit} 次代码变更并同步远程分支`, sub: `main · +${commit * 2} 石材` },
+            ...(session > 0 ? [{ type: 'session', time: '11:10', title: `与智能体协作完成 ${session} 轮技术调研`, sub: `内置智能体 · +${session * 2} 水晶` }] : []),
+            ...(pr > 0 ? [{ type: 'pr', time: '17:40', title: `Merged PR #${390 + d}: 功能迭代与单测补全`, sub: 'ttmux/roami · +10 钢锭' }] : []),
+          ] : []
+        };
+      }
+    }
+
+    const ERAS = [
+      { level: 1, name: 'Era 1 · 荒野营地', reqHeat: 0, reqPr: 0 },
+      { level: 2, name: 'Era 2 · 拓荒村落', reqHeat: 150, reqPr: 2 },
+      { level: 3, name: 'Era 3 · 蒸汽工坊', reqHeat: 600, reqPr: 8 },
+      { level: 4, name: 'Era 4 · 赛博城邦', reqHeat: 820, reqPr: 15 },
+      { level: 5, name: 'Era 5 · 星际枢纽', reqHeat: 1500, reqPr: 30 },
+    ];
+
+    const BUILDING_CATALOG = {
+      hall: { name: '市政厅', desc: '小镇核心指挥塔，随时代换装并决定建筑上限。', color: '#58a6ff', cost: { pr: 12, commit: 20, session: 15 }, buildable: false },
+      forge: { name: '代码铁匠铺', desc: '映射 Commit 活跃度，活跃时烟囱冒白烟与火星。', color: '#3fb950', cost: { pr: 0, commit: 12, session: 0 }, buildable: true },
+      harbor: { name: 'PR 凯旋港', desc: '每次合并 PR 迎来货运飞艇入港停靠。', color: '#d29922', cost: { pr: 8, commit: 10, session: 0 }, buildable: true },
+      beacon: { name: '算力灯塔', desc: '映射智能体会话频次，点亮光束并招募 NPC 居民。', color: '#58a6ff', cost: { pr: 0, commit: 8, session: 14 }, buildable: true },
+      plaza: { name: '待办驿站', desc: '同步每日 To Do 清零状态，全清时升旗并放烟花。', color: '#bc8cff', cost: { pr: 0, commit: 6, session: 6 }, buildable: true },
+      park: { name: '连击公园', desc: '绿化小镇街区，铭刻你的最长连续活跃天数。', color: '#2ea043', cost: { pr: 0, commit: 4, session: 4 }, buildable: true },
+    };
+
+    function calcDayHeat(day) {
+      if (!day) return 0;
+      const todoBonus = day.todos.length > 0 && day.todos.every(t => t.done) ? 10 : 0;
+      return day.pr * 15 + day.commit * 3 + day.session * 2 + todoBonus;
+    }
+
+    function heatLevel(h) {
+      if (h <= 0) return 0;
+      if (h < 18) return 1;
+      if (h < 35) return 2;
+      if (h < 55) return 3;
+      return 4;
+    }
+
+    let toastTimer = null;
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove('show'), 2400);
+    }
+
+    // =========================================================================
+    // MODE / VIEWPORT / THEME SWITCHERS
+    // =========================================================================
+    function setMode(mode) {
+      state.mode = mode;
+      document.getElementById('homeSplit').classList.toggle('hidden', mode === 'town');
+      document.getElementById('townView').classList.toggle('open', mode === 'town');
+      document.getElementById('modeHomeBtn').classList.toggle('active', mode === 'home');
+      document.getElementById('modeTownBtn').classList.toggle('active', mode === 'town');
+      if (mode === 'town') {
+        resizeCanvas();
+        renderTownHud();
+        renderTownInspector();
+      } else {
+        renderRail();
+      }
+    }
+
+    document.getElementById('modeHomeBtn').onclick = () => setMode('home');
+    document.getElementById('modeTownBtn').onclick = () => setMode('town');
+    document.getElementById('townBackBtn').onclick = () => setMode('home');
+
+    document.getElementById('vpDesktopBtn').onclick = () => {
+      document.documentElement.dataset.view = 'desktop';
+      document.getElementById('vpDesktopBtn').classList.add('active');
+      document.getElementById('vpPhoneBtn').classList.remove('active');
+      if (state.mode === 'town') setTimeout(resizeCanvas, 50);
+    };
+    document.getElementById('vpPhoneBtn').onclick = () => {
+      document.documentElement.dataset.view = 'phone';
+      document.getElementById('vpPhoneBtn').classList.add('active');
+      document.getElementById('vpDesktopBtn').classList.remove('active');
+      if (state.mode === 'town') setTimeout(resizeCanvas, 50);
+    };
+
+    document.getElementById('themeDarkBtn').onclick = () => {
+      document.documentElement.dataset.theme = 'dark';
+      document.getElementById('themeDarkBtn').classList.add('active');
+      document.getElementById('themeLightBtn').classList.remove('active');
+    };
+    document.getElementById('themeLightBtn').onclick = () => {
+      document.documentElement.dataset.theme = 'light';
+      document.getElementById('themeLightBtn').classList.add('active');
+      document.getElementById('themeDarkBtn').classList.remove('active');
+    };
+
+    // =========================================================================
+    // LEFT CHAT INTERACTION
+    // =========================================================================
+    function appendChat(role, text) {
+      const box = document.getElementById('chatMessages');
+      const div = document.createElement('div');
+      div.className = 'chat-msg ' + role;
+      const now = new Date();
+      const time = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
+      div.innerHTML = `<div class="chat-meta">${role === 'user' ? '你' : 'Main Agent'} · ${time}</div><div>${text}</div>`;
+      box.appendChild(div);
+      box.scrollTop = box.scrollHeight;
+    }
+
+    document.getElementById('chatSendBtn').onclick = () => {
+      const input = document.getElementById('chatInput');
+      const v = input.value.trim();
+      if (!v) return;
+      appendChat('user', v);
+      input.value = '';
+      state.days[state.selectedDay].session += 1;
+      state.resources.session += 3;
+      state.totalHeat += 2;
+      renderRail();
+      setTimeout(() => {
+        appendChat('agent', `收到，已为你记录并开始处理：「${v}」。本次会话已为热力小镇补充 <strong>+3 灵感水晶</strong>。`);
+      }, 360);
+    };
+
+    // =========================================================================
+    // RIGHT RAIL TABS & CALENDAR RENDERING
+    // =========================================================================
+    document.getElementById('railTabs').addEventListener('click', (e) => {
+      const btn = e.target.closest('.rail-tab');
+      if (!btn) return;
+      state.railTab = btn.dataset.tab;
+      document.querySelectorAll('.rail-tab').forEach(b => b.classList.toggle('active', b === btn));
+      renderRail();
+    });
+
+    function renderRail() {
+      const body = document.getElementById('railBody');
+      if (state.railTab === 'tasks') {
+        body.innerHTML = `
+          <div class="filter-pills">
+            <button type="button" class="fpill active">全部</button>
+            <button type="button" class="fpill">需关注</button>
+            <button type="button" class="fpill">进行中</button>
+            <button type="button" class="fpill">会话未关</button>
+            <button type="button" class="fpill">已结束</button>
+          </div>
+          <div class="task-group-date">2026年12月22日</div>
+          <div class="task-row">
+            <div class="task-row-left">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--ok)" stroke-width="2" style="margin-top:2px"><polyline points="20 6 9 17 4 12"/></svg>
+              <div><div class="task-row-title">GitHub Trending 今日热门 HTML 报告</div><div class="task-row-sub">已完成 · 内置智能体</div></div>
+            </div>
+            <span class="task-row-time">17:54:20</span>
+          </div>
+          <div class="task-row">
+            <div class="task-row-left">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--danger)" stroke-width="2" style="margin-top:2px"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/></svg>
+              <div><div class="task-row-title">GitHub Trending HTML 报告</div><div class="task-row-sub" style="color:var(--danger)">失败 · Claude Code</div></div>
+            </div>
+            <span class="task-row-time">17:47:34</span>
+          </div>
+          <div class="task-row">
+            <div class="task-row-left">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--ok)" stroke-width="2" style="margin-top:2px"><polyline points="20 6 9 17 4 12"/></svg>
+              <div><div class="task-row-title">北京今日天气查询</div><div class="task-row-sub">已完成 · 内置智能体</div></div>
+            </div>
+            <span class="task-row-time">16:47:51</span>
+          </div>
+          <div class="task-group-date">2026年12月3日</div>
+          <div class="task-row">
+            <div class="task-row-left">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--ok)" stroke-width="2" style="margin-top:2px"><polyline points="20 6 9 17 4 12"/></svg>
+              <div><div class="task-row-title">今日科技圈新闻汇总</div><div class="task-row-sub">已完成 · 内置智能体</div></div>
+            </div>
+            <span class="task-row-time">14:55:45</span>
+          </div>
+        `;
+        return;
+      }
+      if (state.railTab === 'messages') {
+        body.innerHTML = `<p style="color:var(--text-dim);font-size:var(--fs-sm)">暂无未读消息。热力小镇升级与每日待办清零通知也会在此汇集。</p>`;
+        return;
+      }
+      if (state.railTab === 'memory') {
+        body.innerHTML = `<p style="color:var(--text-dim);font-size:var(--fs-sm)">长期记忆列表（复用现有 AgentMemory，本原型聚焦「日历」与「热力小镇」）。</p>`;
+        return;
+      }
+
+      // CALENDAR TAB
+      const day = state.days[state.selectedDay] || { pr: 0, commit: 0, session: 0, todos: [], events: [], note: '' };
+      const todayHeat = calcDayHeat(state.days['2026-12-26']);
+      const selectedHeat = calcDayHeat(day);
+      const eraObj = ERAS.find(e => e.level === state.era) || ERAS[0];
+
+      // Build Dec 2026 grid (Dec 1, 2026 is Tuesday => 2 leading blanks)
+      let calHtml = '';
+      if (state.calView === 'month') {
+        const blanks = 2;
+        let cells = '';
+        for (let i = 0; i < blanks; i++) cells += `<div class="cal-cell empty"></div>`;
+        for (let d = 1; d <= 31; d++) {
+          const key = `2026-12-${String(d).padStart(2, '0')}`;
+          const info = state.days[key];
+          const h = calcDayHeat(info);
+          const lvl = d > 26 ? 0 : heatLevel(h);
+          const sel = key === state.selectedDay ? ' selected' : '';
+          let dot = '';
+          if (info && info.todos.length > 0) {
+            const allDone = info.todos.every(t => t.done);
+            dot = `<span class="todo-dot ${allDone ? 'done' : 'pending'}"></span>`;
+          }
+          const isToday = key === '2026-12-26';
+          cells += `<button type="button" class="cal-cell lvl-${lvl}${sel}" data-day="${key}" ${d > 26 ? 'disabled' : ''}>
+            ${dot}<span>${d}</span>${isToday ? '<span class="today-tag">今天</span>' : ''}
+          </button>`;
+        }
+        calHtml = `
+          <div class="cal-weekdays"><span>日</span><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span></div>
+          <div class="cal-grid" id="calGrid">${cells}</div>
+        `;
+      } else {
+        // Compact 26-week year heatmap preview
+        let ycells = '';
+        for (let i = 0; i < 182; i++) {
+          const lvl = i > 175 ? (i % 4) + 1 : ((i * 13 + 5) % 5);
+          ycells += `<span class="yh-cell lvl-${lvl}" title="历史热力格"></span>`;
+        }
+        calHtml = `<div class="year-heatmap">${ycells}</div>`;
+      }
+
+      const filteredEvents = day.events.filter(ev => state.timelineFilter === 'all' || ev.type === state.timelineFilter);
+      const allTodosDone = day.todos.length > 0 && day.todos.every(t => t.done);
+      const dateParts = state.selectedDay.split('-');
+
+      body.innerHTML = `
+        <!-- Compact Town Strip -->
+        <div class="town-strip">
+          <div class="town-strip-left">
+            <div class="town-strip-eyebrow">
+              <span>${eraObj.name}</span>
+              <span>· 连续活跃 ${state.streak} 天</span>
+              <span>· 今日热力 ${todayHeat}</span>
+            </div>
+            <div class="town-strip-res">
+              <span class="res-pill"><span class="dot-pr"></span>PR ${state.resources.pr}</span>
+              <span class="res-pill"><span class="dot-commit"></span>Commit ${state.resources.commit}</span>
+              <span class="res-pill"><span class="dot-session"></span>会话 ${state.resources.session}</span>
+            </div>
+          </div>
+          <button type="button" class="btn-primary" id="openTownFromStrip">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+            热力小镇
+          </button>
+        </div>
+
+        <!-- Calendar Header -->
+        <div class="cal-head">
+          <div class="cal-month-nav">
+            <span class="cal-month-title">2026年12月</span>
+          </div>
+          <div class="seg">
+            <button type="button" class="${state.calView === 'month' ? 'active' : ''}" id="calViewMonth">月历</button>
+            <button type="button" class="${state.calView === 'year' ? 'active' : ''}" id="calViewYear">热力年历</button>
+          </div>
+        </div>
+        ${calHtml}
+        <div class="cal-legend">
+          <span>点选日期查看当日记录与待办</span>
+          <span class="legend-swatches">少 <i style="background:var(--heat-0);border:1px solid var(--border-subtle)"></i><i style="background:var(--heat-1)"></i><i style="background:var(--heat-2)"></i><i style="background:var(--heat-3)"></i><i style="background:var(--heat-4)"></i> 多</span>
+        </div>
+
+        <!-- Selected Day Details -->
+        <div class="day-section">
+          <div class="day-header">
+            <span class="day-title">${dateParts[0]}年${Number(dateParts[1])}月${Number(dateParts[2])}日</span>
+            <span class="heat-badge">当日热力 ${selectedHeat}</span>
+          </div>
+          <div class="day-metrics">
+            <div class="metric-box"><div class="k"><span class="dot-pr"></span>GitHub PR</div><div class="v">${day.pr}</div></div>
+            <div class="metric-box"><div class="k"><span class="dot-commit"></span>Commit</div><div class="v">${day.commit}</div></div>
+            <div class="metric-box"><div class="k"><span class="dot-session"></span>智能体会话</div><div class="v">${day.session}</div></div>
+          </div>
+
+          <!-- Daily To Do -->
+          <div class="subhead">
+            <span>每日待办（To Do）</span>
+            <span class="muted">${day.todos.filter(t => t.done).length}/${day.todos.length} 已完成</span>
+          </div>
+          <div class="todo-add">
+            <input type="text" id="newTodoInput" placeholder="添加待办，回车确认..." />
+            <button type="button" class="btn-ghost" id="addTodoBtn">添加</button>
+          </div>
+          <div class="todo-list" id="todoList">
+            ${day.todos.length === 0 ? `<p style="font-size:var(--fs-meta);color:var(--text-dim);margin:4px 0;">当天暂无待办。</p>` : day.todos.map(t => `
+              <div class="todo-item ${t.done ? 'done' : ''}" data-id="${t.id}">
+                <button type="button" class="todo-check ${t.done ? 'checked' : ''}" data-action="toggle" aria-label="切换完成">
+                  ${t.done ? '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>' : ''}
+                </button>
+                <span class="todo-text">${t.title}</span>
+                <div class="todo-actions">
+                  ${!t.done ? `<button type="button" class="btn-ghost accent" data-action="dispatch">${t.dispatched ? '已派发' : '派给智能体'}</button>` : ''}
+                  <button type="button" class="icon-btn" data-action="delete" title="删除">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                  </button>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+          ${allTodosDone ? `<div class="all-done-banner"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="20 6 9 17 4 12"/></svg>当日待办已全部清零，待办驿站升旗并发放 +10 热力加成</div>` : ''}
+
+          <!-- Daily Work Log -->
+          <div class="subhead">
+            <span>今日干了啥（自动聚合）</span>
+            <span class="muted">${filteredEvents.length} 条记录</span>
+          </div>
+          <div class="filter-pills" id="tlFilters">
+            <button type="button" class="fpill ${state.timelineFilter === 'all' ? 'active' : ''}" data-filter="all">全部</button>
+            <button type="button" class="fpill ${state.timelineFilter === 'pr' ? 'active' : ''}" data-filter="pr">PR</button>
+            <button type="button" class="fpill ${state.timelineFilter === 'commit' ? 'active' : ''}" data-filter="commit">Commit</button>
+            <button type="button" class="fpill ${state.timelineFilter === 'session' ? 'active' : ''}" data-filter="session">会话与任务</button>
+          </div>
+          <div class="timeline">
+            ${filteredEvents.length === 0 ? `<p style="font-size:var(--fs-meta);color:var(--text-dim);margin:6px 0;">当天暂无匹配的工作记录。</p>` : filteredEvents.map(ev => `
+              <div class="tl-row">
+                <span class="tl-icon ${ev.type}">
+                  ${ev.type === 'pr'
+                    ? '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><line x1="6" y1="9" x2="6" y2="21"/></svg>'
+                    : ev.type === 'commit'
+                    ? '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><line x1="1.05" y1="12" x2="7" y2="12"/><line x1="17.01" y1="12" x2="22.96" y2="12"/></svg>'
+                    : '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>'
+                  }
+                </span>
+                <div class="tl-main">
+                  <div class="tl-title">${ev.title}</div>
+                  <div class="tl-meta">${ev.time} · ${ev.sub}</div>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+
+          <!-- Daily Reflection Note -->
+          <div class="subhead">
+            <span>每日手记</span>
+            <span class="muted">自动保存</span>
+          </div>
+          <textarea class="note-box" id="dailyNoteInput" placeholder="随手记一句今天的关键收获或明天要接续的事...">${day.note || ''}</textarea>
+        </div>
+      `;
+
+      // Bind Calendar events
+      document.getElementById('openTownFromStrip').onclick = () => setMode('town');
+      document.getElementById('calViewMonth').onclick = () => { state.calView = 'month'; renderRail(); };
+      document.getElementById('calViewYear').onclick = () => { state.calView = 'year'; renderRail(); };
+
+      const grid = document.getElementById('calGrid');
+      if (grid) {
+        grid.onclick = (e) => {
+          const cell = e.target.closest('.cal-cell[data-day]');
+          if (!cell || cell.disabled) return;
+          state.selectedDay = cell.dataset.day;
+          renderRail();
+        };
+      }
+
+      const addTodo = () => {
+        const inp = document.getElementById('newTodoInput');
+        const val = inp.value.trim();
+        if (!val) return;
+        day.todos.unshift({ id: 't-' + Date.now(), title: val, done: false, dispatched: false });
+        renderRail();
+        showToast('已添加到当日待办');
+      };
+      document.getElementById('addTodoBtn').onclick = addTodo;
+      document.getElementById('newTodoInput').onkeydown = (e) => { if (e.key === 'Enter') addTodo(); };
+
+      document.getElementById('todoList').onclick = (e) => {
+        const btn = e.target.closest('[data-action]');
+        if (!btn) return;
+        const itemEl = btn.closest('.todo-item');
+        const todo = day.todos.find(t => t.id === itemEl.dataset.id);
+        if (!todo) return;
+        const action = btn.dataset.action;
+        if (action === 'toggle') {
+          todo.done = !todo.done;
+          if (todo.done) {
+            state.resources.session += 2;
+            showToast('完成待办！灵感水晶 +2');
+          }
+          renderRail();
+        } else if (action === 'dispatch') {
+          todo.dispatched = true;
+          appendChat('user', `请帮我处理今日待办：${todo.title}`);
+          setTimeout(() => {
+            appendChat('agent', `已接管待办「${todo.title}」，正在创建后台任务并分配执行器...`);
+          }, 320);
+          renderRail();
+          showToast('已派发给左侧 Main Agent');
+        } else if (action === 'delete') {
+          day.todos = day.todos.filter(t => t.id !== todo.id);
+          renderRail();
+        }
+      };
+
+      document.getElementById('tlFilters').onclick = (e) => {
+        const p = e.target.closest('.fpill');
+        if (!p) return;
+        state.timelineFilter = p.dataset.filter;
+        renderRail();
+      };
+
+      document.getElementById('dailyNoteInput').oninput = (e) => {
+        day.note = e.target.value;
+      };
+    }
+
+    // =========================================================================
+    // TOWN GAME MODE: HUD, INSPECTOR & ISOMETRIC CANVAS ENGINE
+    // =========================================================================
+    function renderTownHud() {
+      const eraObj = ERAS.find(e => e.level === state.era) || ERAS[0];
+      document.getElementById('eraPill').textContent = eraObj.name;
+      document.getElementById('hudPr').textContent = state.resources.pr;
+      document.getElementById('hudCommit').textContent = state.resources.commit;
+      document.getElementById('hudSession').textContent = state.resources.session;
+      document.getElementById('hudHeat').textContent = calcDayHeat(state.days['2026-12-26']);
+      const moodLabel = state.mood === 'high' ? '高热力 · 璀璨运转' : state.mood === 'mid' ? '中热力 · 暖光暮色' : '低热力 · 薄雾休眠（建筑永久保留）';
+      document.getElementById('weatherChip').textContent = `氛围：${moodLabel}（点击地块建造或升级）`;
+    }
+
+    function canAfford(cost) {
+      return state.resources.pr >= cost.pr && state.resources.commit >= cost.commit && state.resources.session >= cost.session;
+    }
+    function spend(cost) {
+      state.resources.pr -= cost.pr;
+      state.resources.commit -= cost.commit;
+      state.resources.session -= cost.session;
+    }
+
+    function renderTownInspector() {
+      const insp = document.getElementById('townInspector');
+      const { x, y } = state.selectedTile;
+      const b = state.buildings.find(item => item.x === x && item.y === y);
+      const nextEra = ERAS.find(e => e.level === state.era + 1);
+
+      if (b) {
+        const meta = BUILDING_CATALOG[b.type];
+        const upCost = {
+          pr: Math.round(meta.cost.pr * (b.level * 0.7)) + (b.type === 'hall' ? 6 : 0),
+          commit: Math.round((meta.cost.commit || 8) * (b.level * 0.7)),
+          session: Math.round((meta.cost.session || 6) * (b.level * 0.7)),
+        };
+        const affordable = canAfford(upCost);
+        insp.innerHTML = `
+          <div class="insp-card">
+            <div style="font-size:var(--fs-micro);color:var(--accent);font-weight:600;">地块 (${x + 1}, ${y + 1}) · Lv.${b.level}</div>
+            <h3 style="margin-top:4px;">${meta.name}</h3>
+            <p>${meta.desc}</p>
+            <div class="cost-row" style="margin-top:10px;">
+              ${upCost.pr ? `<span class="cost-pr">PR 钢锭 ${upCost.pr}</span>` : ''}
+              ${upCost.commit ? `<span class="cost-commit">Commit 石材 ${upCost.commit}</span>` : ''}
+              ${upCost.session ? `<span class="cost-session">会话水晶 ${upCost.session}</span>` : ''}
+            </div>
+            <div style="display:flex;gap:8px;margin-top:12px;">
+              <button type="button" class="btn-primary" id="upgradeBldBtn" ${affordable ? '' : 'disabled'}>升级到 Lv.${b.level + 1}</button>
+              ${b.type !== 'hall' ? `<button type="button" class="btn-ghost" id="demolishBldBtn">拆除</button>` : ''}
+            </div>
+          </div>
+          ${nextEra ? `
+            <div class="insp-card">
+              <div style="font-size:var(--fs-micro);color:var(--warn);font-weight:600;">时代演进目标</div>
+              <h3 style="margin-top:4px;">${nextEra.name}</h3>
+              <p>累计热力 ${state.totalHeat} / ${nextEra.reqHeat}，PR 钢锭需 ≥ 10</p>
+              <button type="button" class="btn-primary" style="margin-top:10px;" id="advanceEraBtn" ${state.totalHeat >= nextEra.reqHeat && state.resources.pr >= 10 ? '' : 'disabled'}>
+                推进至 ${nextEra.name}
+              </button>
+            </div>
+          ` : ''}
+          <div class="insp-card">
+            <h3>小镇居民动态</h3>
+            <p style="margin-top:4px;">• 内置智能体正在算力灯塔巡检</p>
+            <p>• Codex 正在代码铁匠铺锻造新 Commit</p>
+            <p>• Claude Code 刚从 PR 凯旋港验收货船</p>
+          </div>
+        `;
+        document.getElementById('upgradeBldBtn').onclick = () => {
+          if (!canAfford(upCost)) return;
+          spend(upCost);
+          b.level += 1;
+          spawnParticles(x, y, meta.color);
+          renderTownHud();
+          renderTownInspector();
+          showToast(`${meta.name} 已升级至 Lv.${b.level}`);
+        };
+        const dem = document.getElementById('demolishBldBtn');
+        if (dem) {
+          dem.onclick = () => {
+            state.buildings = state.buildings.filter(item => !(item.x === x && item.y === y));
+            renderTownInspector();
+            showToast(`已移除 ${meta.name}`);
+          };
+        }
+        const adv = document.getElementById('advanceEraBtn');
+        if (adv) {
+          adv.onclick = () => {
+            state.resources.pr -= 10;
+            state.era += 1;
+            const hall = state.buildings.find(item => item.type === 'hall');
+            if (hall) hall.level = state.era;
+            spawnParticles(2, 2, '#58a6ff');
+            renderTownHud();
+            renderTownInspector();
+            showToast(`恭喜！小镇迈入 ${nextEra.name}`);
+          };
+        }
+      } else {
+        const buildableEntries = Object.entries(BUILDING_CATALOG).filter(([, m]) => m.buildable);
+        insp.innerHTML = `
+          <div class="insp-card">
+            <div style="font-size:var(--fs-micro);color:var(--ok);font-weight:600;">空闲地块 (${x + 1}, ${y + 1})</div>
+            <h3 style="margin-top:4px;">选择要建造的建筑</h3>
+            <p>消耗日常工作产出的 PR 钢锭、Commit 石材与会话水晶建设小镇。</p>
+          </div>
+          <div class="build-list">
+            ${buildableEntries.map(([key, m]) => {
+              const ok = canAfford(m.cost);
+              return `
+                <button type="button" class="build-item" data-build="${key}" ${ok ? '' : 'disabled'}>
+                  <div class="build-item-info">
+                    <strong>${m.name}</strong>
+                    <span>${m.desc}</span>
+                    <div class="cost-row">
+                      ${m.cost.pr ? `<span class="cost-pr">PR ${m.cost.pr}</span>` : ''}
+                      ${m.cost.commit ? `<span class="cost-commit">Commit ${m.cost.commit}</span>` : ''}
+                      ${m.cost.session ? `<span class="cost-session">会话 ${m.cost.session}</span>` : ''}
+                    </div>
+                  </div>
+                  <span style="font-size:var(--fs-meta);color:${ok ? 'var(--accent)' : 'var(--text-dimmer)'};font-weight:600;">建造</span>
+                </button>
+              `;
+            }).join('')}
+          </div>
+        `;
+        insp.querySelectorAll('[data-build]').forEach(btn => {
+          btn.onclick = () => {
+            const type = btn.dataset.build;
+            const meta = BUILDING_CATALOG[type];
+            if (!canAfford(meta.cost)) return;
+            spend(meta.cost);
+            state.buildings.push({ x, y, type, level: 1 });
+            spawnParticles(x, y, meta.color);
+            renderTownHud();
+            renderTownInspector();
+            showToast(`已在 (${x + 1}, ${y + 1}) 建成 ${meta.name}`);
+          };
+        });
+      }
+    }
+
+    // Mood switcher & Simulate work buttons
+    document.querySelectorAll('.mood-btn').forEach(btn => {
+      btn.onclick = () => {
+        state.mood = btn.dataset.mood;
+        document.querySelectorAll('.mood-btn').forEach(b => b.classList.toggle('active', b === btn));
+        renderTownHud();
+      };
+    });
+    document.getElementById('simPr').onclick = () => {
+      state.resources.pr += 10;
+      state.days['2026-12-26'].pr += 1;
+      state.totalHeat += 15;
+      state.mood = 'high';
+      spawnParticles(4, 1, '#d29922');
+      renderTownHud();
+      renderTownInspector();
+      showToast('合并 1 个 PR：钢锭 +10，热力 +15');
+    };
+    document.getElementById('simCommit').onclick = () => {
+      state.resources.commit += 6;
+      state.days['2026-12-26'].commit += 3;
+      state.totalHeat += 9;
+      spawnParticles(1, 2, '#3fb950');
+      renderTownHud();
+      renderTownInspector();
+      showToast('提交 3 次 Commit：石材 +6，热力 +9');
+    };
+    document.getElementById('simSession').onclick = () => {
+      state.resources.session += 12;
+      state.days['2026-12-26'].session += 4;
+      state.totalHeat += 8;
+      spawnParticles(3, 3, '#58a6ff');
+      renderTownHud();
+      renderTownInspector();
+      showToast('完成 4 轮智能体会话：水晶 +12，热力 +8');
+    };
+
+    // =========================================================================
+    // ISOMETRIC 2D CANVAS RENDERER
+    // =========================================================================
+    const canvas = document.getElementById('townCanvas');
+    const ctx = canvas.getContext('2d');
+    const GRID = 6;
+    let cw = 800, ch = 560, tileW = 92, tileH = 46, originX = 400, originY = 140;
+    let hoverTile = null;
+    const particles = [];
+    const agents = [
+      { gx: 2.2, gy: 3.1, tx: 1.2, ty: 2.8, color: '#d97757', label: 'Claude' },
+      { gx: 3.4, gy: 2.2, tx: 4.1, ty: 2.6, color: '#3fb950', label: 'Codex' },
+      { gx: 2.6, gy: 1.6, tx: 2.6, ty: 4.2, color: '#58a6ff', label: 'Roami' },
+    ];
+
+    function resizeCanvas() {
+      const rect = canvas.parentElement.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const dpr = window.devicePixelRatio || 1;
+      cw = rect.width; ch = rect.height;
+      canvas.width = Math.round(cw * dpr);
+      canvas.height = Math.round(ch * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      tileW = Math.max(58, Math.min(104, Math.floor(Math.min(cw / 7.2, ch / 4.2))));
+      tileH = tileW / 2;
+      originX = cw / 2;
+      originY = ch / 2 - (GRID * tileH) / 2 + 24;
+    }
+    window.addEventListener('resize', () => { if (state.mode === 'town') resizeCanvas(); });
+
+    function isoToScreen(gx, gy) {
+      return {
+        x: originX + (gx - gy) * (tileW / 2),
+        y: originY + (gx + gy) * (tileH / 2)
+      };
+    }
+
+    function screenToIso(sx, sy) {
+      const dx = sx - originX;
+      const dy = sy - originY;
+      const gx = Math.floor((dx / (tileW / 2) + dy / (tileH / 2)) / 2);
+      const gy = Math.floor((dy / (tileH / 2) - dx / (tileW / 2)) / 2);
+      if (gx >= 0 && gx < GRID && gy >= 0 && gy < GRID) return { x: gx, y: gy };
+      return null;
+    }
+
+    function spawnParticles(gx, gy, color) {
+      const p = isoToScreen(gx + 0.5, gy + 0.5);
+      for (let i = 0; i < 14; i++) {
+        particles.push({
+          x: p.x + (Math.random() - 0.5) * 24,
+          y: p.y - 16 + (Math.random() - 0.5) * 12,
+          vx: (Math.random() - 0.5) * 1.4,
+          vy: -0.9 - Math.random() * 1.6,
+          life: 1,
+          color
+        });
+      }
+    }
+
+    canvas.addEventListener('mousemove', (e) => {
+      const r = canvas.getBoundingClientRect();
+      hoverTile = screenToIso(e.clientX - r.left, e.clientY - r.top);
+    });
+    canvas.addEventListener('mouseleave', () => { hoverTile = null; });
+    canvas.addEventListener('click', (e) => {
+      const r = canvas.getBoundingClientRect();
+      const t = screenToIso(e.clientX - r.left, e.clientY - r.top);
+      if (!t) return;
+      state.selectedTile = t;
+      renderTownInspector();
+    });
+
+    function drawDiamond(cx, cy, w, h, fill, stroke) {
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + w / 2, cy + h / 2);
+      ctx.lineTo(cx, cy + h);
+      ctx.lineTo(cx - w / 2, cy + h / 2);
+      ctx.closePath();
+      if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+      if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1; ctx.stroke(); }
+    }
+
+    function drawIsoBox(cx, cy, w, h, height, topC, leftC, rightC) {
+      // Top face
+      drawDiamond(cx, cy - height, w, h, topC);
+      // Left face
+      ctx.beginPath();
+      ctx.moveTo(cx - w / 2, cy + h / 2 - height);
+      ctx.lineTo(cx, cy + h - height);
+      ctx.lineTo(cx, cy + h);
+      ctx.lineTo(cx - w / 2, cy + h / 2);
+      ctx.closePath();
+      ctx.fillStyle = leftC;
+      ctx.fill();
+      // Right face
+      ctx.beginPath();
+      ctx.moveTo(cx + w / 2, cy + h / 2 - height);
+      ctx.lineTo(cx, cy + h - height);
+      ctx.lineTo(cx, cy + h);
+      ctx.lineTo(cx + w / 2, cy + h / 2);
+      ctx.closePath();
+      ctx.fillStyle = rightC;
+      ctx.fill();
+    }
+
+    function drawBuilding(b, t) {
+      const pos = isoToScreen(b.x, b.y);
+      const cx = pos.x;
+      const cy = pos.y + tileH * 0.14;
+      const bw = tileW * 0.72;
+      const bh = tileH * 0.72;
+      const activeGlow = state.mood === 'high' ? 1 : state.mood === 'mid' ? 0.6 : 0.2;
+
+      if (b.type === 'hall') {
+        const h = 28 + b.level * 9;
+        drawIsoBox(cx, cy, bw * 1.06, bh * 1.06, h, '#3b82f6', '#1e3a5f', '#254d7a');
+        // Spire / roof crown
+        drawIsoBox(cx, cy - h, bw * 0.56, bh * 0.56, 12 + state.era * 3, '#93c5fd', '#2563eb', '#1d4ed8');
+        if (activeGlow > 0.3) {
+          ctx.beginPath();
+          ctx.arc(cx, cy - h - 16 - state.era * 3, 5 + Math.sin(t * 0.005) * 1.5, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(147, 197, 253, ${0.75 * activeGlow})`;
+          ctx.fill();
+        }
+      } else if (b.type === 'forge') {
+        const h = 18 + b.level * 6;
+        drawIsoBox(cx, cy, bw * 0.9, bh * 0.9, h, '#3fb950', '#1c4527', '#265c34');
+        // Chimney
+        drawIsoBox(cx + bw * 0.18, cy - h + 4, bw * 0.22, bh * 0.22, 14, '#8b949e', '#30363d', '#484f58');
+        if (state.mood !== 'low' && Math.random() < 0.08) {
+          particles.push({ x: cx + bw * 0.18, y: cy - h - 12, vx: 0.2, vy: -0.7, life: 0.9, color: '#9ca3af' });
+        }
+      } else if (b.type === 'harbor') {
+        const h = 14 + b.level * 5;
+        drawIsoBox(cx, cy, bw * 0.95, bh * 0.95, h, '#e3b341', '#6e4c13', '#8c6219');
+        // Floating PR airship
+        const bob = Math.sin(t * 0.003 + b.x) * 4;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy - h - 18 + bob, 16, 7, 0, 0, Math.PI * 2);
+        ctx.fillStyle = '#f2cc60';
+        ctx.fill();
+        ctx.fillStyle = '#9a6700';
+        ctx.fillRect(cx - 5, cy - h - 12 + bob, 10, 4);
+      } else if (b.type === 'beacon') {
+        const h = 22 + b.level * 8;
+        drawIsoBox(cx, cy, bw * 0.66, bh * 0.66, h, '#79c0ff', '#1b3b6f', '#234e91');
+        // Rotating crystal beam
+        const pulse = 8 + Math.sin(t * 0.006) * 3;
+        const grad = ctx.createRadialGradient(cx, cy - h - 4, 2, cx, cy - h - 4, pulse * 2.8);
+        grad.addColorStop(0, `rgba(88, 166, 255, ${0.85 * activeGlow})`);
+        grad.addColorStop(1, 'rgba(88, 166, 255, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(cx, cy - h - 4, pulse * 2.8, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (b.type === 'plaza') {
+        const h = 10 + b.level * 4;
+        drawIsoBox(cx, cy, bw * 0.88, bh * 0.88, h, '#bc8cff', '#4b3375', '#614294');
+        // Flagpole
+        ctx.strokeStyle = '#e6edf3'; ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.moveTo(cx, cy - h + 4); ctx.lineTo(cx, cy - h - 18); ctx.stroke();
+        ctx.fillStyle = '#3fb950';
+        ctx.beginPath(); ctx.moveTo(cx, cy - h - 18); ctx.lineTo(cx + 12, cy - h - 14); ctx.lineTo(cx, cy - h - 10); ctx.fill();
+      } else if (b.type === 'park') {
+        drawIsoBox(cx, cy, bw * 0.85, bh * 0.85, 5, '#2ea043', '#196127', '#238636');
+        // Two stylized trees
+        [-10, 9].forEach((ox, idx) => {
+          ctx.fillStyle = '#6e4c13';
+          ctx.fillRect(cx + ox - 1.5, cy - 6 + idx * 3, 3, 7);
+          ctx.beginPath();
+          ctx.arc(cx + ox, cy - 10 + idx * 3, 7, 0, Math.PI * 2);
+          ctx.fillStyle = '#3fb950';
+          ctx.fill();
+        });
+      }
+    }
+
+    function renderTownLoop(t) {
+      if (state.mode === 'town') {
+        ctx.clearRect(0, 0, cw, ch);
+        const isDark = document.documentElement.dataset.theme !== 'light';
+
+        // Draw floating island base slab
+        const topCorner = isoToScreen(0, 0);
+        const rightCorner = isoToScreen(GRID, 0);
+        const bottomCorner = isoToScreen(GRID, GRID);
+        const leftCorner = isoToScreen(0, GRID);
+        ctx.beginPath();
+        ctx.moveTo(leftCorner.x, leftCorner.y);
+        ctx.lineTo(bottomCorner.x, bottomCorner.y);
+        ctx.lineTo(bottomCorner.x, bottomCorner.y + 18);
+        ctx.lineTo(leftCorner.x, leftCorner.y + 18);
+        ctx.closePath();
+        ctx.fillStyle = isDark ? '#141b24' : '#b8c7d9';
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(rightCorner.x, rightCorner.y);
+        ctx.lineTo(bottomCorner.x, bottomCorner.y);
+        ctx.lineTo(bottomCorner.x, bottomCorner.y + 18);
+        ctx.lineTo(rightCorner.x, rightCorner.y + 18);
+        ctx.closePath();
+        ctx.fillStyle = isDark ? '#1c2532' : '#c9d6e4';
+        ctx.fill();
+
+        // Draw tiles back-to-front
+        for (let gx = 0; gx < GRID; gx++) {
+          for (let gy = 0; gy < GRID; gy++) {
+            const p = isoToScreen(gx, gy);
+            const isRoad = gx === 2 || gy === 2;
+            const isSel = state.selectedTile.x === gx && state.selectedTile.y === gy;
+            const isHover = hoverTile && hoverTile.x === gx && hoverTile.y === gy;
+            let fill = isDark
+              ? (isRoad ? '#232c38' : ((gx + gy) % 2 ? '#18222d' : '#1b2633'))
+              : (isRoad ? '#cbd5e1' : ((gx + gy) % 2 ? '#dbeafe' : '#e2edf8'));
+            if (isHover) fill = isDark ? '#2a394d' : '#bfdbfe';
+            const stroke = isSel ? '#58a6ff' : (isDark ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.08)');
+            drawDiamond(p.x, p.y, tileW, tileH, fill, stroke);
+            if (isSel) {
+              ctx.lineWidth = 2;
+              drawDiamond(p.x, p.y, tileW - 2, tileH - 1, null, '#58a6ff');
+            }
+          }
+        }
+
+        // Draw buildings sorted by depth (gx + gy)
+        const sorted = [...state.buildings].sort((a, b) => (a.x + a.y) - (b.x + b.y));
+        for (const b of sorted) drawBuilding(b, t);
+
+        // Animate Agent citizens patrolling
+        const speed = state.mood === 'high' ? 0.012 : state.mood === 'mid' ? 0.006 : 0.0015;
+        for (const a of agents) {
+          const dx = a.tx - a.gx, dy = a.ty - a.gy;
+          const dist = Math.hypot(dx, dy);
+          if (dist < 0.08) {
+            a.tx = 0.6 + Math.random() * 4.6;
+            a.ty = 0.6 + Math.random() * 4.6;
+          } else {
+            a.gx += (dx / dist) * speed;
+            a.gy += (dy / dist) * speed;
+          }
+          const p = isoToScreen(a.gx, a.gy);
+          ctx.beginPath();
+          ctx.arc(p.x, p.y - 4, 4.5, 0, Math.PI * 2);
+          ctx.fillStyle = a.color;
+          ctx.fill();
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+        }
+
+        // Particles
+        for (let i = particles.length - 1; i >= 0; i--) {
+          const pt = particles[i];
+          pt.x += pt.vx; pt.y += pt.vy; pt.life -= 0.018;
+          if (pt.life <= 0) { particles.splice(i, 1); continue; }
+          ctx.globalAlpha = pt.life;
+          ctx.fillStyle = pt.color;
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, 2.6, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.globalAlpha = 1;
+        }
+
+        // Low heat mist overlay
+        if (state.mood === 'low') {
+          ctx.fillStyle = isDark ? 'rgba(13, 17, 23, 0.36)' : 'rgba(246, 248, 250, 0.42)';
+          ctx.fillRect(0, 0, cw, ch);
+        }
+      }
+      requestAnimationFrame(renderTownLoop);
+    }
+
+    // Initial render: standalone Town prototype opens directly in Town mode
+    renderRail();
+    setMode('town');
+    requestAnimationFrame(renderTownLoop);
+  </script>
+</body>
+</html>

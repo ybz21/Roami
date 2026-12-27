@@ -3,6 +3,18 @@ export type ActivityDay = { key: string; date: Date; count: number; dialogues: n
 export function dayKey(date: Date): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 }
+export function parseDayKey(key: string): Date {
+  const [y, m, d] = key.split('-').map(Number)
+  return new Date(y, (m || 1) - 1, d || 1)
+}
+export function monthCalendarCells(year: number, month: number): (Date | null)[] {
+  const first = new Date(year, month, 1)
+  const daysInMonth = new Date(year, month + 1, 0).getDate()
+  const cells: (Date | null)[] = Array.from({ length: first.getDay() }, () => null)
+  for (let d = 1; d <= daysInMonth; d++) cells.push(new Date(year, month, d))
+  while (cells.length % 7) cells.push(null)
+  return cells
+}
 export function activityCalendar(events: ActivityEvent[], now = new Date()) {
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
   const start = new Date(today); start.setDate(start.getDate() - 364)

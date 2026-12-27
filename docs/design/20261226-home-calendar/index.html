@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>首页日历、待办与热力小镇 — 设计总览</title>
+  <style>
+    :root {
+      --bg-base: #0d1117;
+      --bg-container: #161b22;
+      --bg-elevated: #1b222b;
+      --border: #30363d;
+      --border-subtle: #21262d;
+      --text-bright: #e6edf3;
+      --text-dim: #8b949e;
+      --text-dimmer: #6e7681;
+      --accent: #58a6ff;
+      --accent-soft: rgba(88, 166, 255, 0.14);
+      --ok: #3fb950;
+      --ok-soft: rgba(63, 185, 80, 0.14);
+      --warn: #d29922;
+      --warn-soft: rgba(210, 153, 34, 0.14);
+      --r-sm: 10px;
+      --r-card: 14px;
+      --r-pill: 999px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg-base);
+      color: var(--text-bright);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      line-height: 1.65;
+    }
+    .wrap { max-width: 1080px; margin: 0 auto; padding: 32px 24px 64px; }
+    .eyebrow {
+      font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em;
+      color: var(--accent); font-weight: 600;
+    }
+    h1 { margin: 6px 0 10px; font-size: 26px; font-weight: 600; }
+    .lead { color: var(--text-dim); font-size: 14px; max-width: 760px; margin: 0 0 28px; }
+    .nav-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 16px; margin-bottom: 36px;
+    }
+    .nav-card {
+      display: block; text-decoration: none; color: inherit;
+      background: var(--bg-container); border: 1px solid var(--border-subtle);
+      border-radius: var(--r-card); padding: 20px;
+      transition: border-color 0.15s, transform 0.15s;
+    }
+    .nav-card:hover { border-color: var(--accent); transform: translateY(-2px); }
+    .nav-card.primary { border-color: rgba(88, 166, 255, 0.45); background: linear-gradient(180deg, rgba(88,166,255,0.08), var(--bg-container)); }
+    .badge {
+      display: inline-block; font-size: 11px; padding: 2px 10px; border-radius: var(--r-pill);
+      background: var(--accent-soft); color: var(--accent); margin-bottom: 10px; font-weight: 600;
+    }
+    .badge.ok { background: var(--ok-soft); color: var(--ok); }
+    .badge.warn { background: var(--warn-soft); color: var(--warn); }
+    .nav-card h2 { margin: 0 0 6px; font-size: 16px; }
+    .nav-card p { margin: 0; font-size: 13px; color: var(--text-dim); }
+    .section { border-top: 1px solid var(--border-subtle); padding-top: 28px; margin-top: 28px; }
+    .section h2 { font-size: 18px; margin: 0 0 14px; }
+    .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+    @media (max-width: 760px) { .two-col { grid-template-columns: 1fr; } }
+    .panel {
+      background: var(--bg-container); border: 1px solid var(--border-subtle);
+      border-radius: var(--r-card); padding: 18px 20px;
+    }
+    .panel h3 { margin: 0 0 8px; font-size: 15px; }
+    .panel ul { margin: 8px 0 0; padding-left: 18px; color: var(--text-dim); font-size: 13px; }
+    .panel li { margin-bottom: 6px; }
+    .flow {
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-top: 16px;
+    }
+    @media (max-width: 760px) { .flow { grid-template-columns: 1fr 1fr; } }
+    .step {
+      background: var(--bg-container); border: 1px solid var(--border-subtle);
+      border-radius: var(--r-sm); padding: 14px;
+    }
+    .step .num { font-size: 11px; color: var(--accent); font-weight: 600; }
+    .step strong { display: block; margin: 4px 0; font-size: 14px; }
+    .step span { font-size: 12px; color: var(--text-dim); }
+    .note {
+      margin-top: 20px; padding: 14px 16px; border-radius: var(--r-sm);
+      border: 1px solid rgba(210, 153, 34, 0.35); background: var(--warn-soft);
+      font-size: 13px; color: var(--text-bright);
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="eyebrow">Roami Design Proposal · 2026-12-26</div>
+    <h1>首页热力日历、每日待办与「热力小镇」游戏模式</h1>
+    <p class="lead">
+      在不破坏 Roami 首页极简平面的前提下，为右侧工作台补齐「时间维度」与「正向激励」两块拼图：
+      日常用<strong>日历 + 每日待办</strong>管清每天干了啥、还要干啥；同时把真实的 GitHub PR、Git Commit、智能体会话转化为<strong>热力小镇</strong>的三类资源，让持续投入看得见、有反馈。
+    </p>
+
+    <div class="nav-grid">
+      <a class="nav-card primary" href="./prototype.html">
+        <span class="badge ok">可直接点击体验</span>
+        <h2>交互原型（prototype.html）</h2>
+        <p>完整模拟首页工作台：热力月历点选、每日记录、To Do 增删改与一键派发、等轴测小镇建造/升级/模拟热力。</p>
+      </a>
+      <a class="nav-card" href="./product.html">
+        <span class="badge">产品与数值规划</span>
+        <h2>产品设计方案（product.html）</h2>
+        <p>首页入口规划、日历与待办联动机制、热力小镇三大资源公式、5 大时代演进、8 类建筑与防打扰原则。</p>
+      </a>
+      <a class="nav-card" href="./tech.html">
+        <span class="badge warn">工程实现蓝图</span>
+        <h2>技术架构设计（tech.html）</h2>
+        <p>复用既有 /activity/daily、新增 GitHub PR 同步与 Todo/Town 表结构、前端模块边界与 UI 规范检查点。</p>
+      </a>
+    </div>
+
+    <div class="section">
+      <h2>一、双模块如何无缝融入当前首页</h2>
+      <div class="two-col">
+        <div class="panel">
+          <h3>模块 A：首页「日历」标签（实用效率层）</h3>
+          <ul>
+            <li><strong>位置</strong>：桌面端直接并入右侧工作台标签栏：<code>任务</code> · <code>日历</code> · <code>消息</code> · <code>记忆</code>；手机端从首页顶栏/子页进入。</li>
+            <li><strong>月历热力图</strong>：每个日期格自带 0–4 档热力色与待办完成小圆点，一眼看出哪天产出高、哪天还有未完待办。</li>
+            <li><strong>每日工作记录（自动 + 手写）</strong>：选中任意一天，自动拉取当天的 PR、Commit、智能体会话与已完成任务，下方可补一句手写复盘。</li>
+            <li><strong>每日待办（To Do）</strong>：轻量清单，支持勾选、顺延明天、以及<strong>一键交给 Main Agent 执行</strong>（把待办直接送到左侧对话流）。</li>
+          </ul>
+        </div>
+        <div class="panel">
+          <h3>模块 B：「热力小镇」游戏模式（视觉反馈层）</h3>
+          <ul>
+            <li><strong>位置</strong>：在「日历」顶部放一张紧凑的<strong>小镇热力状态条</strong>（显示当前时代、今日热力与三类资源库存），点击展开全画布「热力小镇」视图；不占平时干活的空间。</li>
+            <li><strong>三大真实资源</strong>：PR → 钢锭（高阶建造与时代升级）、Commit → 石材（常规建筑与铺路）、会话 → 水晶（点亮灯塔与招募智能体居民）。</li>
+            <li><strong>动态热力呈现</strong>：小镇的昼夜光影、烟囱炊烟、街上巡逻的智能体居民数量、港口飞艇频率全部由近期真实热力值驱动。</li>
+            <li><strong>零焦虑机制</strong>：长期不活跃只进入「薄雾休眠」态，<strong>绝不扣资源、绝不拆建筑</strong>；回来提交一次代码立刻重新点亮。</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="note">
+        <strong>需求细节确认（关于第三种资源）：</strong>
+        原文提到「GitHub 的 PR 是一种资源，commit 是一种资源，绘画也是一种资源」，结合前文「基于我每天干活以及与智能体的交互」，本方案按同音识别为<strong>「会话（Session）」</strong>资源。若你同时希望把设计/画图产出（如图片生成、Figma/Excalidraw）也纳入，系统已在架构层预留扩展资源槽，后续可直接叠加。
+      </div>
+    </div>
+
+    <div class="section">
+      <h2>二、端到端闭环：工作行为如何驱动日历与小镇</h2>
+      <div class="flow">
+        <div class="step">
+          <div class="num">STEP 01</div>
+          <strong>日常干活与对话</strong>
+          <span>提 PR、写 Commit、与 Claude/Codex/内置智能体交互、勾选当日 To Do。</span>
+        </div>
+        <div class="step">
+          <div class="num">STEP 02</div>
+          <strong>日历自动归档</strong>
+          <span>系统按自然日聚合所有工作足迹，点亮热力格，形成可追溯的「每天干了啥」。</span>
+        </div>
+        <div class="step">
+          <div class="num">STEP 03</div>
+          <strong>结算热力与三资源</strong>
+          <span>PR 折算钢锭、Commit 折算石材、会话折算水晶，并计算当日热力值与连击天数。</span>
+        </div>
+        <div class="step">
+          <div class="num">STEP 04</div>
+          <strong>建设并点亮小镇</strong>
+          <span>用资源建造/升级地标、推进时代，小镇繁荣度实时可视化你当前的工作热力。</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
