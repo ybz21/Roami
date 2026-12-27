@@ -192,6 +192,53 @@ func contactSearch(ctx *sdk.Ctx, args map[string]string) (any, error) {
 	}, nil
 }
 
+// workbenchBootstrap returns accounts, chats, pending confirmations, and the
+// first chat's messages in one RPC so the Webview paints in a single round-trip.
+func workbenchBootstrap(ctx *sdk.Ctx, args map[string]string) (any, error) {
+	if err := requireWebActor(ctx, "bootstrap"); err != nil {
+		return nil, err
+	}
+	accounts, err := loadAccounts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	chatRes, err := chatList(ctx, args)
+	if err != nil {
+		return nil, err
+	}
+	chatMap, _ := chatRes.(map[string]any)
+	chats := chatMap["items"]
+
+	pendingRes, _ := pendingList(ctx, nil)
+	pendingMap, _ := pendingRes.(map[string]any)
+	pendingItems := pendingMap["items"]
+
+	var firstMsgs any = []ConnectorMessage{}
+	if rawChats, err := json.Marshal(chats); err == nil {
+		var list []struct {
+			AccountID string `json:"account_id"`
+			ChatID    string `json:"chat_id"`
+		}
+		if json.Unmarshal(rawChats, &list) == nil && len(list) > 0 {
+			if msgRes, merr := messageList(ctx, map[string]string{
+				"account_id": list[0].AccountID,
+				"chat_id":    list[0].ChatID,
+				"limit":      "50",
+			}); merr == nil {
+				if mm, ok := msgRes.(map[string]any); ok {
+					firstMsgs = mm["items"]
+				}
+			}
+		}
+	}
+	return map[string]any{
+		"accounts":       accounts,
+		"chats":          chats,
+		"pending":        pendingItems,
+		"first_messages": firstMsgs,
+	}, nil
+}
+
 // chatList aggregates conversations sorted by latest message timestamp.
 func chatList(ctx *sdk.Ctx, args map[string]string) (any, error) {
 	accountFilter := strings.TrimSpace(args["account_id"])
