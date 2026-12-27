@@ -444,3 +444,61 @@
   font-size: var(--fs-meta);
   color: var(--danger);
 }
+
+.home-calendar-overview {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  font-size: var(--fs-meta);
+  color: var(--text-dim);
+}
+
+.home-calendar-streak {
+  color: var(--ok);
+  font-weight: 500;
+}
+
+.home-calendar-counting {
+  font-size: var(--fs-meta);
+  color: var(--text-dim);
+  border-top: 1px solid var(--border-subtle);
+  padding-top: var(--sp-3);
+}
+
+.home-calendar-counting summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  cursor: pointer;
+  list-style: none;
+}
+
+.home-calendar-counting summary::-webkit-details-marker {
+  display: none;
+}
+
+.home-calendar-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--sp-3);
+  margin: var(--sp-3) 0;
+}
+
+.home-calendar-stats > div {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+
+.home-calendar-stats b {
+  font-size: var(--fs-lg);
+  color: var(--text-bright);
+  font-variant-numeric: tabular-nums;
+}
+
+.home-calendar-scope {
+  margin: 0;
+  line-height: 1.6;
+}
