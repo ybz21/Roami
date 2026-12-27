@@ -62,6 +62,7 @@ html[data-pointer="coarse"] .tt-plugin-detail .ant-tabs-tab { min-height:var(--t
 .tt-plugin-row-name { text-align:left; font-size:var(--fs-body); color:var(--text-bright); }
 .tt-plugin-row-pill { display:inline-flex; align-items:center; padding:1px 7px; border-radius:var(--r-pill); font-size:var(--fs-micro); border:1px solid var(--border-subtle); color:var(--text-dim); white-space:nowrap; }
 .tt-plugin-row-pill.ok { color:var(--ok); background:var(--ok-soft); border-color:var(--ok-border); }
+.tt-plugin-row-pill.warn { color:var(--warn); background:var(--warn-soft); border-color:var(--warn-border); }
 .tt-plugin-row-ver { font-size:var(--fs-micro); color:var(--text-dimmer); }
 .tt-plugin-row-desc { margin:0; font-size:var(--fs-meta); color:var(--text-dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .tt-plugin-row-end { display:flex; align-items:center; gap:var(--sp-2); flex-shrink:0; }
@@ -96,7 +97,16 @@ html[data-pointer="coarse"] .tt-plugin-detail .ant-tabs-tab { min-height:var(--t
 .tt-connector-grid-2 { display:grid; grid-template-columns:1fr 1fr; gap:0 var(--sp-3); }
 .tt-connector-hint { margin:0; font-size:var(--fs-meta); color:var(--text-dim); }
 
+.tt-plugin-config-stack { display:flex; flex-direction:column; gap:var(--sp-5); }
+.tt-plugin-legacy-section { border-top:1px solid var(--border-subtle); padding-top:var(--sp-4); display:flex; flex-direction:column; gap:var(--sp-3); }
+.tt-plugin-legacy-toggle { display:inline-flex; align-items:center; gap:var(--sp-2); align-self:flex-start; padding:var(--sp-1) var(--sp-2); margin-left:calc(var(--sp-2) * -1); border:0; border-radius:var(--r-xs); background:transparent; color:var(--text-dim); font:inherit; font-size:var(--fs-sm); font-weight:500; cursor:pointer; }
+:where(html[data-pointer="fine"]) .tt-plugin-legacy-toggle:hover { color:var(--text-bright); background:var(--list-hover); }
+.tt-plugin-legacy-toggle-title { text-align:left; }
+.tt-plugin-legacy-body { display:flex; flex-direction:column; gap:var(--sp-3); padding-top:var(--sp-1); }
+.tt-plugin-legacy-hint { margin:0; font-size:var(--fs-meta); color:var(--text-dim); max-width:560px; }
+
 html[data-size="compact"] .tt-plugin-flat-grid { grid-template-columns:1fr; }
 html[data-pointer="coarse"] .tt-plugin-cat-tab,
 html[data-pointer="coarse"] .tt-plugin-workspace-pill,
+html[data-pointer="coarse"] .tt-plugin-legacy-toggle,
 html[data-pointer="coarse"] .tt-connector-preset { min-height:var(--tap); }
