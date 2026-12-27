@@ -86,6 +86,11 @@ func Manifest() manifest.Manifest {
 						},
 					},
 				},
+				{
+					ID:            "im-bridge.bootstrap",
+					Title:         manifest.LocaleText{"zh-CN": "工作区首屏聚合加载", "en-US": "Bootstrap workbench state"},
+					ExposeToAgent: false,
+				},
 				{ID: "im-bridge.accounts-save", Title: manifest.LocaleText{"zh-CN": "添加或更新 IM 账号", "en-US": "Add or update an IM account"}},
 				{ID: "im-bridge.accounts-remove", Title: manifest.LocaleText{"zh-CN": "移除 IM 账号", "en-US": "Remove an IM account"}},
 				{

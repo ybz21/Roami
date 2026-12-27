@@ -509,11 +509,13 @@
     composerEl.style.height = Math.min(composerEl.scrollHeight, 140) + 'px'
   })
 
-  // Resizable conversation rail splitter (persisted in localStorage)
+  // Resizable conversation rail splitter (safe in sandboxed iframes without allow-same-origin)
   ;(() => {
     const resizer = document.getElementById('railResizer')
     if (!resizer) return
-    const savedW = Number(localStorage.getItem('roami.im.railWidth') || 0)
+    const safeGetW = () => { try { return Number(window.localStorage.getItem('roami.im.railWidth') || 0) } catch { return 0 } }
+    const safeSetW = (v) => { try { window.localStorage.setItem('roami.im.railWidth', String(v)) } catch {} }
+    const savedW = safeGetW()
     if (savedW >= 260 && savedW <= 440) {
       document.documentElement.style.setProperty('--rail-w', `${savedW}px`)
     }
@@ -531,7 +533,7 @@
         window.removeEventListener('pointermove', onMove)
         window.removeEventListener('pointerup', onUp)
         const finalW = Math.max(260, Math.min(440, Math.round(e.clientX)))
-        localStorage.setItem('roami.im.railWidth', String(finalW))
+        safeSetW(finalW)
       }
       window.addEventListener('pointermove', onMove)
       window.addEventListener('pointerup', onUp)
@@ -696,11 +698,94 @@
     } catch (e) { await toast('error', String(e.message || e)) }
   })
 
+  function applyAccountsState(accounts) {
+    state.accounts = accounts || []
+    const count = state.accounts.length
+    const pill = document.getElementById('accStatusPill')
+    pill.textContent = count > 0 ? `${count} 个账号已连接` : '未连接账号'
+    pill.className = count > 0 ? 'im-pill ok' : 'im-pill'
+    document.getElementById('accCountText').textContent = `${count} 个`
+    document.getElementById('onboardingView').hidden = count > 0
+    document.getElementById('inboxSplit').hidden = count === 0
+    const sel = document.getElementById('sourceFilter')
+    const prev = sel.value
+    sel.innerHTML = '<option value="all">全部来源</option>' + state.accounts.map((a) =>
+      `<option value="${esc(a.id)}">${esc(platformName(a.platform))} · ${esc(a.name)}</option>`
+    ).join('')
+    if ([...sel.options].some((o) => o.value === prev)) sel.value = prev
+    else state.filterSource = 'all'
+    renderAccountsList()
+  }
+
+  function applyPendingItems(items) {
+    const banner = document.getElementById('pendingBanner')
+    const list = items || []
+    if (!list.length) { banner.hidden = true; banner.innerHTML = ''; return }
+    banner.hidden = false
+    banner.innerHTML = ''
+    list.forEach((item) => {
+      const row = document.createElement('div')
+      row.className = 'im-confirm-item'
+      row.innerHTML = `<div><span class="im-pill warn">Agent 待确认发信</span> <strong>${esc(platformName(item.platform))} → ${esc(item.chat_name || item.chat_id)}</strong>：${esc(item.text)}</div>`
+      const ops = document.createElement('div')
+      ops.className = 'im-actions'
+      const okBtn = document.createElement('button')
+      okBtn.type = 'button'; okBtn.className = 'im-btn primary'; okBtn.textContent = '确认发送'
+      okBtn.onclick = async () => {
+        try {
+          const rec = await runCmd('im-bridge.confirm-send', { confirm_id: item.confirm_id, confirm_token: item.confirm_token })
+          await toast('success', rec?.message_id ? `已发送 (${rec.message_id})` : '已发送')
+          await loadPending(); await loadChats()
+        } catch (err) { await toast('error', String(err.message || err)) }
+      }
+      const cancelBtn = document.createElement('button')
+      cancelBtn.type = 'button'; cancelBtn.className = 'im-btn ghost'; cancelBtn.textContent = '取消'
+      cancelBtn.onclick = async () => { await runCmd('im-bridge.pending-cancel', { confirm_id: item.confirm_id }); await loadPending() }
+      ops.appendChild(okBtn); ops.appendChild(cancelBtn)
+      row.appendChild(ops); banner.appendChild(row)
+    })
+  }
+
   async function bootstrap() {
     bootstrapped = true
-    const ok = await loadAccounts()
-    if (ok) {
-      await Promise.all([loadChats(), loadPending()])
+    const pill = document.getElementById('accStatusPill')
+    const errBox = document.getElementById('loadErrorView')
+    if (errBox) errBox.hidden = true
+    try {
+      const data = await runCmd('im-bridge.bootstrap', {})
+      applyAccountsState(data?.accounts || [])
+      state.chats = data?.chats || []
+      const unreadTotal = state.chats.reduce((sum, c) => sum + (c.unread_count || 0), 0)
+      document.getElementById('unreadFilterBtn').textContent = unreadTotal > 0 ? `未读 (${unreadTotal})` : '未读'
+      const chatMeta = document.getElementById('chatCountMeta')
+      if (chatMeta) chatMeta.textContent = state.chats.length > 0 ? `${state.chats.length} 个会话` : ''
+      applyPendingItems(data?.pending || [])
+      if (state.chats.length > 0 && document.documentElement.dataset.size !== 'compact') {
+        const first = state.chats[0]
+        state.selectedChatKey = `${first.account_id}:${first.chat_id}`
+        const acc = state.accounts.find((a) => a.id === first.account_id)
+        const accName = acc?.name || first.account_id
+        document.getElementById('inboxSplit').classList.add('show-thread')
+        document.getElementById('threadTitle').textContent = first.name || first.chat_id
+        document.getElementById('threadMeta').textContent = `${platformName(first.platform)} · ${accName} · ${chatTypeLabel(first.chat_type, first.platform)}`
+        document.getElementById('composerSource').textContent = `以 ${platformName(first.platform)} · ${accName} 身份发送`
+        document.getElementById('composerBox').hidden = false
+        document.getElementById('threadInfoBtn').hidden = false
+        document.getElementById('ctxInfoTab').hidden = false
+        state.messages = data?.first_messages || []
+        renderConvList()
+        renderMessages()
+      } else {
+        renderConvList()
+      }
+    } catch (e) {
+      if (pill) { pill.textContent = '加载失败'; pill.className = 'im-pill warn' }
+      if (errBox) {
+        const msgEl = document.getElementById('loadErrorMsg')
+        if (msgEl) msgEl.textContent = String(e?.message || e || '加载工作区失败')
+        errBox.hidden = false
+      }
+      await toast('error', String(e?.message || e))
     }
   }
   document.getElementById('retryLoadBtn')?.addEventListener('click', () => {

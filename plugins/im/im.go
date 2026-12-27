@@ -35,6 +35,7 @@ func Activate(ctx *sdk.Ctx) sdk.Plugin {
 			sdk.ConnectorCmdQuery:    connectorQuery,
 			sdk.ConnectorCmdAct:      connectorAct,
 			// Multi-account personal connector
+			"bootstrap":       workbenchBootstrap,
 			"accounts-list":   accountsList,
 			"accounts-save":   accountsSave,
 			"accounts-remove": accountsRemove,
