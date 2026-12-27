@@ -606,6 +606,13 @@ func syncAccount(ctx *sdk.Ctx, args map[string]string) (any, error) {
 		return nil, err
 	}
 	accounts, _ := loadAccounts(ctx)
+	accounts = hydrateAccountUserID(ctx, accounts)
+	selfByAcc := map[string]string{}
+	for _, a := range accounts {
+		if a.UserID != "" {
+			selfByAcc[a.ID] = a.UserID
+		}
+	}
 	pulledCount := 0
 	var partialErrors []string
 
@@ -656,6 +663,9 @@ func syncAccount(ctx *sdk.Ctx, args map[string]string) (any, error) {
 			continue
 		}
 		if m.Direction != "inbound" {
+			continue
+		}
+		if selfID := selfByAcc[m.AccountID]; selfID != "" && m.SenderID == selfID {
 			continue
 		}
 		cur := cursors[m.AccountID]
@@ -809,6 +819,58 @@ func runPlatformPullCLI(acc ConnectorAccount, bin string, cliArgs []string) (map
 	return parsed, nil
 }
 
+// hydrateAccountUserID lazily populates missing UserID for connected Feishu
+// accounts via `lark-cli auth status --json` and persists the updated list.
+func hydrateAccountUserID(ctx *sdk.Ctx, accounts []ConnectorAccount) []ConnectorAccount {
+	var bin string
+	changed := false
+	for i := range accounts {
+		acc := accounts[i]
+		if acc.Platform != "feishu" || !acc.Connected || strings.TrimSpace(acc.UserID) != "" {
+			continue
+		}
+		if bin == "" {
+			bin = findPlatformBinary("lark-cli", os.Getenv("ROAMI_LARK_CLI"))
+			if bin == "" {
+				break
+			}
+		}
+		cliArgs := []string{"auth", "status", "--json"}
+		if profile := strings.TrimSpace(acc.Profile); profile != "" {
+			cliArgs = append(cliArgs, "--profile", profile)
+		}
+		cctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		cmd := exec.CommandContext(cctx, bin, cliArgs...)
+		cmd.Env = sanitizedCLIEnv(acc)
+		if acc.CLIHome != "" {
+			cmd.Dir = acc.CLIHome
+		}
+		var out bytes.Buffer
+		cmd.Stdout = &out
+		cmd.Stderr = &out
+		_ = cmd.Run()
+		cancel()
+
+		var parsed map[string]any
+		if json.Unmarshal(out.Bytes(), &parsed) != nil {
+			continue
+		}
+		identities, _ := parsed["identities"].(map[string]any)
+		userObj, _ := identities["user"].(map[string]any)
+		openID := strings.TrimSpace(anyString(userObj["openId"]))
+		if openID == "" {
+			continue
+		}
+		accounts[i].UserID = openID
+		accounts[i].UpdatedAt = time.Now().Format(time.RFC3339)
+		changed = true
+	}
+	if changed {
+		_ = saveAccounts(ctx, accounts)
+	}
+	return accounts
+}
+
 func parseFeishuPull(acc ConnectorAccount, root map[string]any) []ConnectorMessage {
 	data, _ := root["data"].(map[string]any)
 	rawList, _ := data["messages"].([]any)
@@ -824,20 +886,36 @@ func parseFeishuPull(acc ConnectorAccount, root map[string]any) []ConnectorMessa
 		senderMap, _ := r["sender"].(map[string]any)
 		senderID, _ := senderMap["id"].(string)
 		senderName, _ := senderMap["name"].(string)
+		chatType, _ := r["chat_type"].(string)
+		if chatType != "group" {
+			chatType = "p2p"
+		}
+		chatName := strings.TrimSpace(anyString(r["chat_name"]))
+		partnerMap, _ := r["chat_partner"].(map[string]any)
+		partnerOpenID := strings.TrimSpace(anyString(partnerMap["open_id"]))
+
 		dir := "inbound"
 		if acc.UserID != "" && senderID == acc.UserID {
 			dir = "outbound"
 		}
-		chatType, _ := r["chat_type"].(string)
-		if chatType != "group" {
-			chatType = "p2p"
+		if chatType == "p2p" && partnerOpenID != "" {
+			if senderID != "" && senderID != partnerOpenID {
+				dir = "outbound"
+			} else if senderID == partnerOpenID && chatName == "" && senderName != "" {
+				chatName = senderName
+			}
+			if chatName == "" {
+				if partnerName := strings.TrimSpace(anyString(partnerMap["name"])); partnerName != "" {
+					chatName = partnerName
+				}
+			}
 		}
 		out = append(out, ConnectorMessage{
 			ID:          anyString(r["message_id"]),
 			AccountID:   acc.ID,
 			Platform:    "feishu",
 			ChatID:      anyString(r["chat_id"]),
-			ChatName:    anyString(r["chat_name"]),
+			ChatName:    chatName,
 			ChatType:    chatType,
 			SenderID:    senderID,
 			SenderName:  senderName,
