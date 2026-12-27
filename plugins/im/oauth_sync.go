@@ -278,7 +278,7 @@ func oauthStart(ctx *sdk.Ctx, args map[string]string) (any, error) {
 	// then spawn a detached `--device-code` waiter so the user can scan QR 2.
 	if acc.Platform == "feishu" && step == "login" {
 		startCtx, startCancel := context.WithTimeout(context.Background(), 20*time.Second)
-		cmd := exec.CommandContext(startCtx, bin, "auth", "login", "--domain", "im,contact", "--scope", "im:message:send_as_user", "--no-wait", "--json", "--profile", profile)
+		cmd := exec.CommandContext(startCtx, bin, "auth", "login", "--domain", "im,contact", "--scope", "im:message.send_as_user", "--no-wait", "--json", "--profile", profile)
 		cmd.Env = sanitizedCLIEnv(acc)
 		if acc.CLIHome != "" {
 			_ = os.MkdirAll(acc.CLIHome, 0o700)
@@ -444,7 +444,7 @@ func verifyPlatformAuth(acc ConnectorAccount, profile, step string) (bool, strin
 			identities, _ := parsed["identities"].(map[string]any)
 			userObj, _ := identities["user"].(map[string]any)
 			scopeStr, _ := userObj["scope"].(string)
-			if avail, _ := userObj["available"].(bool); avail && strings.Contains(scopeStr, "im:message:send_as_user") {
+			if avail, _ := userObj["available"].(bool); avail && (strings.Contains(scopeStr, "im:message.send_as_user") || strings.Contains(scopeStr, "im:message:send_as_user")) {
 				openID, _ := userObj["openId"].(string)
 				return true, "飞书本人授权已完成（含收发消息权限），可以开始同步与发信", openID
 			}
