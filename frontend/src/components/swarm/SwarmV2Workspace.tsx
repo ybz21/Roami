@@ -167,13 +167,26 @@ export default function SwarmV2Workspace({
     () => memoryStatusItems.filter(item => item.overLimit || item.drifted),
     [memoryStatusItems],
   )
+  const hasOverLimitMemory = useMemo(
+    () => flaggedMemoryItems.some(item => item.overLimit),
+    [flaggedMemoryItems],
+  )
+  const hasDriftedOnlyMemory = useMemo(
+    () => flaggedMemoryItems.some(item => !item.overLimit && item.drifted),
+    [flaggedMemoryItems],
+  )
+  const memoryAlertSummaryKey = hasOverLimitMemory && hasDriftedOnlyMemory
+    ? 'swarm.v2.memory.driftSummary'
+    : hasOverLimitMemory
+      ? 'swarm.v2.memory.overLimitSummary'
+      : 'swarm.v2.memory.driftedOnlySummary'
 
   const handleCompactFlaggedMemory = useCallback(async () => {
     if (memoryCompacting || flaggedMemoryItems.length === 0) return
     setMemoryCompacting(true)
     try {
       await compactFlaggedMemoryScopes(swarmId, flaggedMemoryItems)
-      message.success(t('swarm.v2.memory.compactDone'))
+      message.success(t(hasOverLimitMemory ? 'swarm.v2.memory.compactDone' : 'swarm.v2.memory.syncDone'))
       await loadMemoryStatus()
     } catch (cause) {
       const reason = cause instanceof Error ? cause.message : String(cause)
@@ -181,7 +194,7 @@ export default function SwarmV2Workspace({
     } finally {
       setMemoryCompacting(false)
     }
-  }, [memoryCompacting, flaggedMemoryItems, swarmId, loadMemoryStatus, t])
+  }, [memoryCompacting, flaggedMemoryItems, hasOverLimitMemory, swarmId, loadMemoryStatus, t])
 
   // Preload audit stream when entering Stage tab so DM/tick handoffs appear on stage;
   // intentionally keyed on stageVisible/swarmId so transient failures do not trigger a retry loop.
@@ -839,7 +852,7 @@ export default function SwarmV2Workspace({
         <div className="swarm-v2-memory-alert" role="status">
           <WarnIcon size={14} />
           <span className="swarm-v2-memory-alert-text">
-            {t('swarm.v2.memory.driftSummary', { count: flaggedMemoryItems.length })}
+            {t(memoryAlertSummaryKey, { count: flaggedMemoryItems.length })}
           </span>
           <button
             type="button"
@@ -854,7 +867,7 @@ export default function SwarmV2Workspace({
             disabled={memoryCompacting}
             onClick={() => void handleCompactFlaggedMemory()}
           >
-            {t('swarm.v2.memory.compact')}
+            {t(hasOverLimitMemory ? 'swarm.v2.memory.compact' : 'swarm.v2.memory.sync')}
           </button>
         </div>
       )}

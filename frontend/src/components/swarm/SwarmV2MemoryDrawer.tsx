@@ -113,7 +113,17 @@ export default function SwarmV2MemoryDrawer({
   }, [open, onClose])
 
   const activeTarget = targets.find(item => item.key === selectedKey) || targets[0] || null
+  const overLimitItems = statusItems.filter(item => item.overLimit)
+  const driftedOnlyItems = statusItems.filter(item => !item.overLimit && item.drifted)
   const flaggedItems = statusItems.filter(item => item.overLimit || item.drifted)
+  const hasOverLimit = overLimitItems.length > 0
+  const hasDriftedOnly = driftedOnlyItems.length > 0
+  const alertSummaryKey = hasOverLimit && hasDriftedOnly
+    ? 'swarm.v2.memory.driftSummary'
+    : hasOverLimit
+      ? 'swarm.v2.memory.overLimitSummary'
+      : 'swarm.v2.memory.driftedOnlySummary'
+  const alertActionKey = hasOverLimit ? 'swarm.v2.memory.compact' : 'swarm.v2.memory.sync'
   const activeStatus = activeTarget
     ? statusItems.find(item =>
         activeTarget.scope === 'team'
@@ -121,6 +131,9 @@ export default function SwarmV2MemoryDrawer({
           : item.scope === 'member' && item.memberSlug && item.memberSlug === activeTarget.memberSlug,
       ) || null
     : null
+  const activeUsageLabel = activeStatus?.exists && activeStatus.limitBytes > 0
+    ? `${(activeStatus.bytes / 1024).toFixed(1)} / ${Math.round(activeStatus.limitBytes / 1024)} KB`
+    : ''
 
   const resolvedAbsPath = activeTarget && summary.projectDir
     ? joinProjectRelPath(summary.projectDir, activeTarget.relPath)
@@ -146,12 +159,12 @@ export default function SwarmV2MemoryDrawer({
 
   if (!open) return null
 
-  const handleCompact = async (scope: SwarmV2MemoryScope, memberSlug?: string, key = 'all') => {
+  const handleCompact = async (scope: SwarmV2MemoryScope, memberSlug?: string, key = 'all', isOverLimit = true) => {
     if (compactingKey) return
     setCompactingKey(key)
     try {
       await compactFlaggedMemoryScopes(swarmId, [{ scope, memberSlug }])
-      message.success(t('swarm.v2.memory.compactDone'))
+      message.success(t(isOverLimit ? 'swarm.v2.memory.compactDone' : 'swarm.v2.memory.syncDone'))
       await onRefreshStatus()
     } catch (cause) {
       const reason = cause instanceof Error ? cause.message : String(cause)
@@ -166,7 +179,7 @@ export default function SwarmV2MemoryDrawer({
     setCompactingKey('all')
     try {
       await compactFlaggedMemoryScopes(swarmId, flaggedItems)
-      message.success(t('swarm.v2.memory.compactDone'))
+      message.success(t(hasOverLimit ? 'swarm.v2.memory.compactDone' : 'swarm.v2.memory.syncDone'))
       await onRefreshStatus()
     } catch (cause) {
       const reason = cause instanceof Error ? cause.message : String(cause)
@@ -232,7 +245,7 @@ export default function SwarmV2MemoryDrawer({
           <div className="swarm-v2-memory-alert" role="status">
             <WarnIcon size={14} />
             <span className="swarm-v2-memory-alert-text">
-              {t('swarm.v2.memory.driftSummary', { count: flaggedItems.length })}
+              {t(alertSummaryKey, { count: flaggedItems.length })}
             </span>
             <button
               type="button"
@@ -240,7 +253,7 @@ export default function SwarmV2MemoryDrawer({
               disabled={compactingKey !== null}
               onClick={() => void handleCompactAll()}
             >
-              {t('swarm.v2.memory.compact')}
+              {t(alertActionKey)}
             </button>
           </div>
         )}
@@ -281,14 +294,24 @@ export default function SwarmV2MemoryDrawer({
               {activeTarget.relPath}
             </span>
             <div className="swarm-v2-memory-path-acts">
+              {activeUsageLabel && (
+                <span className="swarm-v2-memory-usage mono">{activeUsageLabel}</span>
+              )}
               {activeStatus && (activeStatus.overLimit || activeStatus.drifted) && (
                 <button
                   type="button"
                   className="tt-act"
                   disabled={compactingKey !== null}
-                  onClick={() => void handleCompact(activeTarget.scope, activeTarget.memberSlug, activeTarget.key)}
+                  onClick={() =>
+                    void handleCompact(
+                      activeTarget.scope,
+                      activeTarget.memberSlug,
+                      activeTarget.key,
+                      activeStatus.overLimit,
+                    )
+                  }
                 >
-                  {t('swarm.v2.memory.compact')}
+                  {t(activeStatus.overLimit ? 'swarm.v2.memory.compact' : 'swarm.v2.memory.sync')}
                 </button>
               )}
               {onOpenFile && resolvedAbsPath && (

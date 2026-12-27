@@ -147,4 +147,42 @@ describe('SwarmV2Workspace mobile memory entry', () => {
       expect(mocks.api).toHaveBeenCalledWith('GET', expect.stringContaining('scope=member'))
     })
   })
+
+  it('distinguishes drifted-only items from over-limit items and displays memory usage', async () => {
+    mocks.api.mockImplementation(async (_method: string, path: string) => {
+      if (path === '/v2/swarms/sw-promo') return { data: snapshot }
+      if (path === '/v2/swarms/sw-promo/memory/status') {
+        return {
+          data: {
+            items: [
+              {
+                scope: 'team',
+                path: '.roami/teams/promo/MEMORY.md',
+                exists: true,
+                bytes: 4096,
+                lines: 40,
+                limitBytes: 32768,
+                limitLines: 320,
+                drifted: true,
+                overLimit: false,
+              },
+            ],
+          },
+        }
+      }
+      return { data: [] }
+    })
+
+    render(<SwarmV2Workspace swarmId="sw-promo" />)
+
+    await waitFor(() => {
+      expect(screen.getByText(/swarm\.v2\.memory\.driftedOnlySummary/)).toBeTruthy()
+    })
+    expect(screen.getByRole('button', { name: 'swarm.v2.memory.sync' })).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'swarm.v2.memory.preview' }))
+    await waitFor(() => {
+      expect(screen.getByText('4.0 / 32 KB')).toBeTruthy()
+    })
+  })
 })
