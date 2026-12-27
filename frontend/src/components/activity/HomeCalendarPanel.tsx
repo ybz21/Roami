@@ -10,6 +10,10 @@ import './home-calendar.css'
 type ActivitySnapshot = {
   commits: { oid: string; at: number }[]
   usage?: ActivityEvent[]
+  commitHistoryFailed?: boolean
+  recordingFailed?: boolean
+  repositories?: number
+  failed?: number
 }
 
 type DailyTodo = {
@@ -81,12 +85,14 @@ export default function HomeCalendarPanel({ onDispatchTodo }: { onDispatchTodo?:
 
   usePageEffect(() => {
     const controller = new AbortController()
-    void loadActivity(controller.signal)
-    const onUpdated = () => void loadActivity(controller.signal)
-    window.addEventListener('roam:footprints-updated', onUpdated)
+    const update = () => void loadActivity(controller.signal)
+    update()
+    const timer = window.setInterval(update, 60000)
+    window.addEventListener('roam:footprints-updated', update)
     return () => {
       controller.abort()
-      window.removeEventListener('roam:footprints-updated', onUpdated)
+      window.clearInterval(timer)
+      window.removeEventListener('roam:footprints-updated', update)
     }
   }, [loadActivity])
 
@@ -119,9 +125,19 @@ export default function HomeCalendarPanel({ onDispatchTodo }: { onDispatchTodo?:
   const weekdays = useMemo(() => Array.from({ length: 7 }, (_, i) => new Intl.DateTimeFormat(locale, { weekday: 'narrow' }).format(new Date(2023, 0, 1 + i))), [locale])
   const monthLabel = useMemo(() => new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'long' }).format(new Date(monthCursor.year, monthCursor.month, 1)), [locale, monthCursor.year, monthCursor.month])
   const selectedDate = useMemo(() => parseDayKey(selected), [selected])
-  const selectedDateLabel = useMemo(() => new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'short', day: 'numeric', weekday: 'short' }).format(selectedDate), [locale, selectedDate])
+  const dateFormat = useMemo(() => new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'short', day: 'numeric', weekday: 'short' }), [locale])
+  const selectedDateLabel = useMemo(() => dateFormat.format(selectedDate), [dateFormat, selectedDate])
   const selectedActivity = dayMap.get(selected)
   const numberFormat = useMemo(() => new Intl.NumberFormat(locale), [locale])
+  const fmtNum = useCallback((n: number) => numberFormat.format(n), [numberFormat])
+  const dayLabel = useCallback((date: Date, info?: { dialogues: number; tasks: number; commits: number }) => (
+    t('activity.dayUsage', {
+      date: dateFormat.format(date),
+      dialogues: fmtNum(info?.dialogues || 0),
+      tasks: fmtNum(info?.tasks || 0),
+      commits: fmtNum(info?.commits || 0),
+    })
+  ), [dateFormat, fmtNum, t])
 
   const shiftMonth = (delta: number) => {
     setMonthCursor((cur) => {
@@ -226,6 +242,13 @@ export default function HomeCalendarPanel({ onDispatchTodo }: { onDispatchTodo?:
         </div>
       </div>
 
+      {activity && (
+        <div className="home-calendar-overview">
+          <span>{t('activity.usageSummary', { dialogues: fmtNum(calendar.totals.dialogues), tasks: fmtNum(calendar.totals.tasks), commits: fmtNum(calendar.totals.commits) })}</span>
+          <span className="home-calendar-streak">{t('activity.streakSummary', { count: fmtNum(calendar.current) })}</span>
+        </div>
+      )}
+
       {activityError && (
         <div role="alert" className="home-calendar-error">
           <span>{t('agent.calendar.loadFailed')}</span>
@@ -247,13 +270,15 @@ export default function HomeCalendarPanel({ onDispatchTodo }: { onDispatchTodo?:
               const js = summary[key]
               const isSelected = key === selected
               const isToday = key === todayKey
+              const label = dayLabel(date, info)
               return (
                 <button
                   type="button"
                   key={key}
                   className={`home-calendar-cell level-${level}${isSelected ? ' is-selected' : ''}${isToday ? ' is-today' : ''}`}
                   aria-pressed={isSelected}
-                  aria-label={key}
+                  aria-label={label}
+                  title={label}
                   onClick={() => setSelected(key)}
                 >
                   {js && js.total > 0 && <span className={`home-calendar-dot ${js.done === js.total ? 'is-done' : 'is-pending'}`} aria-hidden="true" />}
@@ -275,7 +300,8 @@ export default function HomeCalendarPanel({ onDispatchTodo }: { onDispatchTodo?:
                     type="button"
                     key={day.key}
                     className={`home-calendar-year-cell level-${activityLevel(day.count, calendar.thresholds)}${day.key === selected ? ' is-selected' : ''}`}
-                    aria-label={day.key}
+                    aria-label={dayLabel(day.date, day)}
+                    title={dayLabel(day.date, day)}
                     aria-pressed={day.key === selected}
                     onClick={() => selectDay(day.key)}
                   />
@@ -298,16 +324,16 @@ export default function HomeCalendarPanel({ onDispatchTodo }: { onDispatchTodo?:
       <div className="home-calendar-detail">
         <div className="home-calendar-metrics">
           <div className="home-calendar-metric">
-            <span>{t('activity.commits')}</span>
-            <b>{numberFormat.format(selectedActivity?.commits || 0)}</b>
-          </div>
-          <div className="home-calendar-metric">
             <span>{t('activity.dialogues')}</span>
-            <b>{numberFormat.format(selectedActivity?.dialogues || 0)}</b>
+            <b>{fmtNum(selectedActivity?.dialogues || 0)}</b>
           </div>
           <div className="home-calendar-metric">
             <span>{t('activity.tasks')}</span>
-            <b>{numberFormat.format(selectedActivity?.tasks || 0)}</b>
+            <b>{fmtNum(selectedActivity?.tasks || 0)}</b>
+          </div>
+          <div className="home-calendar-metric">
+            <span>{t('activity.commits')}</span>
+            <b>{fmtNum(selectedActivity?.commits || 0)}</b>
           </div>
         </div>
 
@@ -384,6 +410,28 @@ export default function HomeCalendarPanel({ onDispatchTodo }: { onDispatchTodo?:
             onChange={(e) => handleNoteChange(e.target.value)}
           />
         </div>
+
+        {activity && (
+          <details className="home-calendar-counting">
+            <summary>{t('activity.countingDetails')}<ChevronRight size={14} /></summary>
+            <div className="home-calendar-stats">
+              {([
+                [calendar.totals.dialogues, 'activity.dialogues'],
+                [calendar.totals.tasks, 'activity.tasks'],
+                [calendar.totals.commits, 'activity.commits'],
+                [calendar.active, 'activity.active'],
+                [calendar.current, 'activity.streak'],
+                [calendar.longest, 'activity.longest'],
+              ] as const).map(([value, key]) => (
+                <div key={key}><b>{fmtNum(value)}</b><span>{t(key)}</span></div>
+              ))}
+            </div>
+            <p className="home-calendar-scope">
+              {t('activity.usageScope')}{' '}{t('activity.colorScope')}{' '}{t('activity.scope', { count: fmtNum(activity.repositories || 0) })}
+              {!!activity.failed && <span role="status"> {t('activity.partial', { count: fmtNum(activity.failed) })}</span>}
+            </p>
+          </details>
+        )}
       </div>
     </section>
   )
