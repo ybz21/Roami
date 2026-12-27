@@ -813,7 +813,7 @@ func sanitizedCLIEnv(acc ConnectorAccount) []string {
 		}
 		safe = append(safe, entry)
 	}
-	safe = append(safe, "LARKSUITE_CLI_NO_UPDATE_NOTIFIER=1", "DWS_LANG=zh")
+	safe = append(safe, "LARKSUITE_CLI_NO_UPDATE_NOTIFIER=1", "LARK_CLI_NO_PROXY_WARN=1", "DWS_LANG=zh")
 	if acc.CLIHome != "" {
 		safe = append(safe,
 			"HOME="+acc.CLIHome,

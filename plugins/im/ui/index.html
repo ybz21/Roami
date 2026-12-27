@@ -25,6 +25,15 @@
     </header>
 
     <div class="im-body">
+      <!-- Load Error Fallback (never stuck on 加载中 forever) -->
+      <section class="im-onboarding" id="loadErrorView" hidden>
+        <div class="im-onboard-hero">
+          <h2>无法加载消息工作区</h2>
+          <p id="loadErrorMsg">请求超时或服务正在重启，请重试。</p>
+          <button type="button" class="im-btn primary" id="retryLoadBtn">重新加载</button>
+        </div>
+      </section>
+
       <!-- First-run Guided Onboarding Canvas (shown when 0 accounts connected) -->
       <section class="im-onboarding" id="onboardingView" hidden>
         <div class="im-onboard-box">

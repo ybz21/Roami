@@ -1,16 +1,25 @@
 (() => {
   const pending = new Map()
   let seq = 0
+  let bootstrapped = false
 
-  function callHost(type, payload) {
+  function callHost(type, payload, timeoutMs = 20000) {
     return new Promise((resolve, reject) => {
       const reqId = `im-${++seq}`
-      pending.set(reqId, { resolve, reject })
+      const timer = setTimeout(() => {
+        if (!pending.has(reqId)) return
+        pending.delete(reqId)
+        reject(new Error('请求超时，请检查服务状态后重试'))
+      }, timeoutMs)
+      pending.set(reqId, {
+        resolve: (v) => { clearTimeout(timer); resolve(v) },
+        reject: (e) => { clearTimeout(timer); reject(e) },
+      })
       window.parent.postMessage({ source: 'roami-plugin', type, reqId, payload }, '*')
     })
   }
   const runCmd = (command, args = {}) => callHost('plugin:runCommand', { command, args })
-  const toast = (level, text) => callHost('plugin:toast', { level, text }).catch(() => {})
+  const toast = (level, text) => callHost('plugin:toast', { level, text }, 5000).catch(() => {})
 
   function applyContext(ctx) {
     if (!ctx) return
@@ -28,7 +37,11 @@
   window.addEventListener('message', (event) => {
     const msg = event.data
     if (!msg || msg.source !== 'roami-host') return
-    if (msg.type === 'host:init' || msg.type === 'host:context') { applyContext(msg.context); return }
+    if (msg.type === 'host:init' || msg.type === 'host:context') {
+      applyContext(msg.context)
+      if (!bootstrapped) void bootstrap()
+      return
+    }
     if (msg.type === 'host:response' && pending.has(msg.reqId)) {
       const { resolve, reject } = pending.get(msg.reqId)
       pending.delete(msg.reqId)
@@ -107,11 +120,19 @@
     return { title: m[1].trim(), body: m[2].replace(/<\/?[^>]+>/g, '').trim() }
   }
 
+  function parseFileMarkup(text) {
+    const raw = String(text || '').trim()
+    const m = raw.match(/^<file\b[^>]*name="([^"]+)"[^>]*\/?>$/i)
+    return m ? m[1].trim() : null
+  }
+
   function formatPreview(text) {
     const raw = String(text || '').trim()
     if (!raw) return '暂无消息'
     const card = parseCardMarkup(raw)
     if (card) return `[卡片] ${card.title || card.body || '通知卡片'}`
+    const fileName = parseFileMarkup(raw)
+    if (fileName) return `[文件] ${fileName}`
     if (/^\[Image:\s*[^\]]+\]$/i.test(raw)) return '[图片]'
     if (/^\[File:\s*[^\]]+\]$/i.test(raw)) return '[文件]'
     return raw.replace(/\s+/g, ' ')
@@ -127,6 +148,11 @@
           ${card.body ? `<div class="im-card-body">${esc(card.body)}</div>` : ''}
         </div>
       `
+      return
+    }
+    const fileName = parseFileMarkup(raw)
+    if (fileName) {
+      bubble.innerHTML = `<span class="im-media-chip">文件 · ${esc(fileName)}</span>`
       return
     }
     if (/^\[Image:\s*[^\]]+\]$/i.test(raw)) {
@@ -198,11 +224,13 @@
   })
 
   async function loadAccounts() {
+    const pill = document.getElementById('accStatusPill')
+    const errBox = document.getElementById('loadErrorView')
+    if (errBox) errBox.hidden = true
     try {
       const res = await runCmd('im-bridge.accounts-list', {})
       state.accounts = res?.items || []
       const count = state.accounts.length
-      const pill = document.getElementById('accStatusPill')
       pill.textContent = count > 0 ? `${count} 个账号已连接` : '未连接账号'
       pill.className = count > 0 ? 'im-pill ok' : 'im-pill'
       document.getElementById('accCountText').textContent = `${count} 个`
@@ -221,8 +249,17 @@
       else state.filterSource = 'all'
 
       renderAccountsList()
+      return true
     } catch (e) {
-      await toast('error', String(e.message || e))
+      pill.textContent = '加载失败'
+      pill.className = 'im-pill warn'
+      if (errBox) {
+        const msgEl = document.getElementById('loadErrorMsg')
+        if (msgEl) msgEl.textContent = String(e?.message || e || '加载账号失败')
+        errBox.hidden = false
+      }
+      await toast('error', String(e?.message || e))
+      return false
     }
   }
 
@@ -659,7 +696,20 @@
     } catch (e) { await toast('error', String(e.message || e)) }
   })
 
+  async function bootstrap() {
+    bootstrapped = true
+    const ok = await loadAccounts()
+    if (ok) {
+      await Promise.all([loadChats(), loadPending()])
+    }
+  }
+  document.getElementById('retryLoadBtn')?.addEventListener('click', () => {
+    const pill = document.getElementById('accStatusPill')
+    if (pill) { pill.textContent = '加载中'; pill.className = 'im-pill' }
+    void bootstrap()
+  })
+
   renderOnboarding()
   window.parent.postMessage({ source: 'roami-plugin', type: 'plugin:ready' }, '*')
-  void loadAccounts().then(() => { void loadChats(); void loadPending() })
+  setTimeout(() => { if (!bootstrapped) void bootstrap() }, 250)
 })()
