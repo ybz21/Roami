@@ -403,6 +403,20 @@ func TestConnectorContract(t *testing.T) {
 	}
 }
 
+func TestParseAnyTimestampMs(t *testing.T) {
+	wantMin, _ := time.ParseInLocation("2006-01-02 15:04", "2026-12-26 18:12", time.Local)
+	if got := parseAnyTimestampMs("2026-12-26 18:12"); got != wantMin.UnixMilli() {
+		t.Fatalf("lark-cli minute format: got %d, want %d", got, wantMin.UnixMilli())
+	}
+	wantSec, _ := time.ParseInLocation("2006-01-02 15:04:05", "2026-12-26 18:12:05", time.Local)
+	if got := parseAnyTimestampMs("2026-12-26 18:12:05"); got != wantSec.UnixMilli() {
+		t.Fatalf("dws second format: got %d, want %d", got, wantSec.UnixMilli())
+	}
+	if got := parseAnyTimestampMs("1798295689878"); got != 1798295689878 {
+		t.Fatalf("ms unix format: got %d", got)
+	}
+}
+
 func mustParseTime(t *testing.T, s string) time.Time {
 	t.Helper()
 	parsed, err := time.Parse(time.RFC3339, s)

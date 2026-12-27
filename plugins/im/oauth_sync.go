@@ -590,6 +590,15 @@ func syncAccount(ctx *sdk.Ctx, args map[string]string) (any, error) {
 	accountID := strings.TrimSpace(args["account_id"])
 	rescan := args["rescan"] == "true" || args["rescan"] == "1"
 	shouldPull := args["pull"] != "false" && args["pull"] != "0"
+	backfillHours := 0
+	if h, err := strconv.Atoi(strings.TrimSpace(args["hours"])); err == nil && h > 0 {
+		if h > 168 {
+			h = 168
+		}
+		backfillHours = h
+	} else if rescan {
+		backfillHours = 24
+	}
 
 	cursors, err := loadJSONMap[SyncCursor](ctx, storageSyncCursorsKey)
 	if err != nil {
@@ -608,7 +617,14 @@ func syncAccount(ctx *sdk.Ctx, args map[string]string) (any, error) {
 				continue
 			}
 			cur := cursors[acc.ID]
-			pulled, nextPullS, pullErr := pullAccountMessages(ctx, acc, cur.LastPullS, now)
+			effectiveLastPullS := cur.LastPullS
+			if backfillHours > 0 {
+				wantStart := now.Unix() - int64(backfillHours)*3600 + 60
+				if effectiveLastPullS == 0 || wantStart < effectiveLastPullS {
+					effectiveLastPullS = wantStart
+				}
+			}
+			pulled, nextPullS, pullErr := pullAccountMessages(ctx, acc, effectiveLastPullS, now)
 			if pullErr != nil {
 				cur.LastError = pullErr.Error()
 				cursors[acc.ID] = cur
@@ -903,6 +919,11 @@ func parseAnyTimestampMs(v any) int64 {
 	}
 	if t, err := time.Parse(time.RFC3339, s); err == nil {
 		return t.UnixMilli()
+	}
+	for _, layout := range []string{"2006-01-02 15:04:05", "2006-01-02 15:04"} {
+		if t, err := time.ParseInLocation(layout, s, time.Local); err == nil {
+			return t.UnixMilli()
+		}
 	}
 	return time.Now().UnixMilli()
 }
