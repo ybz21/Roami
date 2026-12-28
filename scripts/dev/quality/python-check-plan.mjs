@@ -6,7 +6,7 @@ const [mode = 'full', format = 'json'] = process.argv.slice(2)
 if (!['quick', 'full', 'release'].includes(mode) || !['json', '--runtime', '--lines', '--github-output'].includes(format)) {
   throw new Error('Usage: python-check-plan.mjs quick|full|release [--runtime|--lines|--github-output]')
 }
-const suites = ['runtime', 'presentation', 'tabular', 'market', 'video']
+const suites = ['runtime']
 const plan = Object.fromEntries(suites.map(name => [name, false]))
 plan.go = false
 plan.rsi = false
@@ -36,14 +36,6 @@ function changedPaths() {
 }
 
 function select(path) {
-  const skill = [
-    ['skills/catalog/presentation-design/', 'presentation'],
-    ['skills/catalog/presentation-edit/', 'presentation'],
-    ['skills/catalog/tabular-analysis/', 'tabular'],
-    ['skills/catalog/market-series-report/', 'market'],
-    ['skills/catalog/video-assembly/', 'video'],
-  ].find(([prefix]) => path.startsWith(prefix))
-  if (skill) { plan[skill[1]] = true; return }
   if (/^scripts\/dev\/quality\/|^scripts\/dev\/selftest\/python-check-/.test(path)
     || /^\.github\/workflows\/(?:quality|release[^/]*)\.ya?ml$/.test(path)) {
     // Quick exercises dispatch fixtures; full reenacts the entire changed pipeline.
@@ -58,7 +50,7 @@ function select(path) {
     else { plan.runtime = true; plan.go = true }
     return
   }
-  // All four skill suites use the runtime environment and canonical case fixtures.
+  // Canonical case fixtures, unmapped skills, and build/Python config trigger full checks.
   if (/^cases\/|^skills\/|^scripts\/build\/|^scripts\/install\/|^\.githooks\/|^\.github\/actions\//.test(path)
     || /(^|\/)(?:pyproject\.toml|uv\.lock|uv\.toml|\.uv\.toml|pytest\.ini|tox\.ini|ruff\.toml|\.ruff\.toml|\.python-version|requirements[^/]*\.txt)$/.test(path)) {
     all(); return
