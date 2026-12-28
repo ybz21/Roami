@@ -28,19 +28,38 @@ def add_file(path: Path) -> None:
     h.update(path.read_bytes())
     h.update(b"\0")
 
-for name in ("pyproject.toml", "uv.lock"):
+for name in ("pyproject.toml", "uv.lock", "case_build.py"):
     p = root / name
     if p.is_file():
         add_file(p)
 
-src = root / "src"
-if src.is_dir():
-    for dirpath, dirnames, filenames in os.walk(src):
+def add_tree(base: Path, prefix: str) -> None:
+    if not base.is_dir():
+        return
+    for dirpath, dirnames, filenames in os.walk(base):
         dirnames[:] = sorted(d for d in dirnames if d != "__pycache__")
         for fn in sorted(filenames):
             if fn.endswith((".pyc", ".pyo")):
                 continue
-            add_file(Path(dirpath) / fn)
+            path = Path(dirpath) / fn
+            rel = f"{prefix}/{path.relative_to(base).as_posix()}"
+            h.update(rel.encode("utf-8"))
+            h.update(b"\0")
+            h.update(path.read_bytes())
+            h.update(b"\0")
+
+add_tree(root / "src", "src")
+add_tree(root / "migrations", "migrations")
+
+repo_root = root.parent
+prompts = root / "prompts" if (root / "prompts").is_dir() else repo_root / "prompts"
+add_tree(prompts, "prompts")
+okr_skill = (
+    root / "internal/okr/skills/okr-development"
+    if (root / "internal/okr/skills/okr-development").is_dir()
+    else repo_root / "internal/okr/skills/okr-development"
+)
+add_tree(okr_skill, "internal/okr/skills/okr-development")
 
 print(h.hexdigest())
 PY
@@ -105,10 +124,23 @@ if [ "${SKIP_BINARY:-0}" != "1" ]; then
   echo "==> Building binaries ($RELEASE_NAME)..."
   ROAMI_BUILD_VERSION="$RELEASE_NAME" ROAMI_BUILD_CHANNEL=development \
     bash "$ROOT/scripts/build/build-roami.sh"
-  cp "$ROOT/backend/dist/roami-$GOOS-$GOARCH" "$RELEASE_DIR/bin/roami"
-  cp "$ROOT/backend/dist/roami-term-$GOOS-$GOARCH" "$RELEASE_DIR/bin/roami-term"
-  chmod +x "$RELEASE_DIR/bin/roami" "$RELEASE_DIR/bin/roami-term"
+  install -m 0755 "$ROOT/backend/dist/roami-$GOOS-$GOARCH" "$RELEASE_DIR/bin/roami.tmp.$$"
+  mv -f "$RELEASE_DIR/bin/roami.tmp.$$" "$RELEASE_DIR/bin/roami"
+  install -m 0755 "$ROOT/backend/dist/roami-term-$GOOS-$GOARCH" "$RELEASE_DIR/bin/roami-term.tmp.$$"
+  mv -f "$RELEASE_DIR/bin/roami-term.tmp.$$" "$RELEASE_DIR/bin/roami-term"
 fi
+
+link_runtime() {
+  local target="$1"
+  local link_path="$2"
+  if [ "$target" = "$link_path" ]; then
+    return 0
+  fi
+  if [ -d "$link_path" ] && [ ! -L "$link_path" ]; then
+    mv "$link_path" "${link_path}.replaced.$$"
+  fi
+  ln -sfn "$target" "$link_path"
+}
 
 RUNTIME_FP="$(runtime_fingerprint "$ROOT/agent-runtime")"
 DEPS_FP="$(deps_fingerprint "$ROOT/agent-runtime")"
@@ -127,9 +159,7 @@ fi
 
 if [ "$REUSE_RUNTIME" = "1" ]; then
   echo "==> Reusing up-to-date agent-runtime ($PREV_RUNTIME, fp=${RUNTIME_FP:0:12})"
-  if [ "$PREV_RUNTIME" != "$RELEASE_DIR/runtime" ]; then
-    ln -sfn "$PREV_RUNTIME" "$RELEASE_DIR/runtime"
-  fi
+  link_runtime "$PREV_RUNTIME" "$RELEASE_DIR/runtime"
 else
   RUNTIME_DIR="$RELEASE_DIR/runtime-${RUNTIME_FP:0:12}"
   echo "==> Rebuilding agent-runtime ($RUNTIME_DIR, fp=${RUNTIME_FP:0:12})..."
@@ -187,7 +217,7 @@ else
     "$RELEASE_DIR/bin/roami" agent install-probe --runtime-dir "$RUNTIME_DIR"
   fi
 
-  ln -sfn "$RUNTIME_DIR" "$RELEASE_DIR/runtime"
+  link_runtime "$RUNTIME_DIR" "$RELEASE_DIR/runtime"
 fi
 
 PREV_CURRENT="$(readlink -f "$RELEASE_ROOT/current" 2>/dev/null || true)"
@@ -200,5 +230,14 @@ echo "==> Deployed $RELEASE_NAME -> $RELEASE_ROOT/current"
 if [ "${NO_RESTART:-0}" != "1" ]; then
   echo "==> Restarting roami.service..."
   systemctl --user restart roami.service
+  ready=0
+  for _ in $(seq 1 30); do
+    if "$RELEASE_ROOT/current/bin/roami" agent status >/dev/null 2>&1; then
+      ready=1
+      break
+    fi
+    sleep 0.5
+  done
   "$RELEASE_ROOT/current/bin/roami" agent status
+  [ "$ready" = "1" ]
 fi
