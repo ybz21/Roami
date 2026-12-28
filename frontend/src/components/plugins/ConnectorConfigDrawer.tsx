@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Alert, Button, Form, Input, Modal, Select, Spin, Steps, Tag, message } from 'antd'
+import { Alert, Button, Checkbox, Form, Input, Modal, Select, Spin, Steps, Tag, message } from 'antd'
 import { QRCodeSVG } from 'qrcode.react'
 import { api } from '../../api'
 import { useI18n } from '../../i18n'
-import { ChatIcon, PlusIcon } from '../../icons'
+import { ChatIcon, CheckIcon, Disclosure, PlusIcon } from '../../icons'
 import PluginLogo from './plugin-logos'
 
 export type ConnectorAccountSummary = {
@@ -27,6 +27,53 @@ type OAuthJobState = {
   authorization_url?: string
   message?: string
 }
+
+type PermissionScopeItem = {
+  scope: string
+  granted: boolean
+}
+
+type PermissionGroupState = {
+  id: string
+  ready: boolean
+  granted: number
+  total: number
+  scopes: PermissionScopeItem[]
+}
+
+type PermissionsResponse = {
+  account_id?: string
+  app_configured?: boolean
+  user_available?: boolean
+  groups?: PermissionGroupState[]
+}
+
+const FEISHU_DEFAULT_GROUPS: PermissionGroupState[] = [
+  {
+    id: 'messages_read',
+    ready: false,
+    granted: 0,
+    total: 6,
+    scopes: [
+      { scope: 'im:message:readonly', granted: false },
+      { scope: 'search:message', granted: false },
+      { scope: 'im:chat:read', granted: false },
+      { scope: 'im:message.p2p_msg:get_as_user', granted: false },
+      { scope: 'im:message.group_msg:get_as_user', granted: false },
+      { scope: 'contact:user:search', granted: false },
+    ],
+  },
+  {
+    id: 'messages_send',
+    ready: false,
+    granted: 0,
+    total: 2,
+    scopes: [
+      { scope: 'im:message.send_as_user', granted: false },
+      { scope: 'im:message', granted: false },
+    ],
+  },
+]
 
 type Props = {
   open: boolean
@@ -61,7 +108,7 @@ export default function ConnectorConfigDrawer({
   const { t } = useI18n()
   const [connectForm] = Form.useForm()
   const [policyForm] = Form.useForm()
-  const [mode, setMode] = useState<'list' | 'wizard' | 'policy'>('wizard')
+  const [mode, setMode] = useState<'list' | 'wizard' | 'policy' | 'permissions'>('wizard')
   const [step, setStep] = useState<0 | 1 | 2>(0)
   const [busy, setBusy] = useState(false)
   const [installingCli, setInstallingCli] = useState(false)
@@ -72,6 +119,14 @@ export default function ConnectorConfigDrawer({
   const [job, setJob] = useState<OAuthJobState | null>(null)
   const [startingRpc, setStartingRpc] = useState(false)
   const [localInfo, setLocalInfo] = useState<LocalDetectInfo | null>(null)
+  const [permGroups, setPermGroups] = useState<PermissionGroupState[]>(FEISHU_DEFAULT_GROUPS)
+  const [permLoading, setPermLoading] = useState(false)
+  const [permError, setPermError] = useState<string | null>(null)
+  const [selectedPermGroups, setSelectedPermGroups] = useState<Record<string, boolean>>({
+    messages_read: true,
+    messages_send: false,
+  })
+  const [expandedPermGroups, setExpandedPermGroups] = useState<Record<string, boolean>>({})
 
   const isFeishu = connectorId === 'feishu'
   const isDingTalk = connectorId === 'dingtalk'
@@ -96,6 +151,10 @@ export default function ConnectorConfigDrawer({
     setTestNotice(null)
     setActiveAccount(null)
     setStep(0)
+    setPermGroups(FEISHU_DEFAULT_GROUPS)
+    setPermError(null)
+    setSelectedPermGroups({ messages_read: true, messages_send: false })
+    setExpandedPermGroups({})
     setMode(platformAccounts.length > 0 ? 'list' : 'wizard')
     connectForm.resetFields()
     policyForm.resetFields()
@@ -114,23 +173,57 @@ export default function ConnectorConfigDrawer({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, pluginId, connectorId])
 
-  const startOauthStepRef = useRef<null | ((accountId: string, targetStep: 'config' | 'login') => Promise<void>)>(null)
+  const loadPermissions = useCallback(async (accountId: string, autoSelectMissing = false) => {
+    setPermLoading(true)
+    setPermError(null)
+    try {
+      const res: PermissionsResponse = await runPluginCmd('im-bridge.oauth-permissions', { account_id: accountId })
+      const groups = res?.groups && res.groups.length > 0 ? res.groups : FEISHU_DEFAULT_GROUPS
+      setPermGroups(groups)
+      if (autoSelectMissing) {
+        const readGrp = groups.find(g => g.id === 'messages_read')
+        const sendGrp = groups.find(g => g.id === 'messages_send')
+        if (readGrp && !readGrp.ready) {
+          setSelectedPermGroups({ messages_read: true, messages_send: false })
+        } else if (sendGrp && !sendGrp.ready) {
+          setSelectedPermGroups({ messages_read: false, messages_send: true })
+        } else {
+          setSelectedPermGroups({ messages_read: true, messages_send: true })
+        }
+      }
+    } catch {
+      setPermGroups(FEISHU_DEFAULT_GROUPS)
+      setPermError(t('plugins.connector.permLoadFailed'))
+    } finally {
+      setPermLoading(false)
+    }
+  }, [runPluginCmd, t])
+
+  const startOauthStepRef = useRef<null | ((accountId: string, targetStep: 'config' | 'login', scopes?: string) => Promise<void>)>(null)
 
   const handleOauthCompleted = useCallback((accountId: string, completedStep?: string) => {
     if (isFeishu && completedStep === 'config') {
       setStep(2)
-      void startOauthStepRef.current?.(accountId, 'login')
+      setJob(null)
+      setSelectedPermGroups({ messages_read: true, messages_send: false })
+      setExpandedPermGroups({})
+      void loadPermissions(accountId, false)
     } else {
       onChanged()
+      if (isFeishu) {
+        void loadPermissions(accountId, false)
+      }
       void runPluginCmd('im-bridge.sync', { account_id: accountId }).catch(() => {})
     }
-  }, [isFeishu, onChanged, runPluginCmd])
+  }, [isFeishu, loadPermissions, onChanged, runPluginCmd])
 
-  const startOauthStep = useCallback(async (accountId: string, targetStep: 'config' | 'login') => {
+  const startOauthStep = useCallback(async (accountId: string, targetStep: 'config' | 'login', scopes?: string) => {
     setStartingRpc(true)
     setJob({ step: targetStep, state: 'starting', message: t('plugins.connector.fetchingQr') })
     try {
-      const res: OAuthJobState = await runPluginCmd('im-bridge.oauth-start', { account_id: accountId, step: targetStep })
+      const payload: Record<string, string> = { account_id: accountId, step: targetStep }
+      if (scopes && scopes.trim()) payload.scopes = scopes.trim()
+      const res: OAuthJobState = await runPluginCmd('im-bridge.oauth-start', payload)
       const next = res || { step: targetStep, state: 'failed' }
       setJob(next)
       if (next.state === 'completed') {
@@ -144,11 +237,20 @@ export default function ConnectorConfigDrawer({
   }, [runPluginCmd, t, handleOauthCompleted])
   startOauthStepRef.current = startOauthStep
 
+  const selectedScopesList = permGroups
+    .filter(g => selectedPermGroups[g.id])
+    .flatMap(g => g.scopes.map(s => s.scope))
+
+  const handleRequestSelectedPermissions = () => {
+    if (!activeAccount?.id || selectedScopesList.length === 0) return
+    void startOauthStep(activeAccount.id, 'login', selectedScopesList.join(' '))
+  }
+
   // Poll live OAuth status every 1.5s once oauth-start has returned and job is still starting/waiting
   const jobState = job?.state
   const jobStep = job?.step
   useEffect(() => {
-    if (!open || mode !== 'wizard' || !activeAccount?.id || startingRpc) return
+    if (!open || (mode !== 'wizard' && mode !== 'permissions') || !activeAccount?.id || startingRpc) return
     if (jobState !== 'starting' && jobState !== 'waiting') return
     let cancelled = false
     let inFlight = false
@@ -348,7 +450,143 @@ export default function ConnectorConfigDrawer({
         { title: t('plugins.connector.stepAuth') },
       ]
 
-  const isFinalDone = (isFeishu ? step === 2 : step === 1) && job?.state === 'completed'
+  const isFinalDone = (mode === 'permissions' || (isFeishu ? step === 2 : step === 1)) && job?.state === 'completed'
+
+  const renderPermissionCards = () => (
+    <div className="tt-connector-perm-list">
+      {permError && <Alert type="warning" showIcon message={permError} />}
+      {permLoading ? (
+        <div className="tt-connector-qr-loading">
+          <Spin size="small" />
+          <span>{t('plugins.connector.permissionsTitle')}</span>
+        </div>
+      ) : (
+        permGroups.map(group => {
+          const isRead = group.id === 'messages_read'
+          const checked = !!selectedPermGroups[group.id]
+          const expanded = !!expandedPermGroups[group.id]
+          const statusColor = group.ready ? 'success' : checked ? 'processing' : 'default'
+          const statusLabel = group.ready
+            ? t('plugins.connector.permGranted')
+            : checked
+              ? t('plugins.connector.permPending')
+              : t('plugins.connector.permUnselected')
+          return (
+            <div key={group.id} className={checked ? 'tt-connector-perm-card selected' : 'tt-connector-perm-card'}>
+              <div className="tt-connector-perm-head">
+                <div className="tt-connector-perm-check">
+                  <Checkbox
+                    checked={checked}
+                    onChange={e => setSelectedPermGroups(prev => ({ ...prev, [group.id]: e.target.checked }))}
+                  />
+                  <div className="tt-connector-perm-title-wrap">
+                    <span className="tt-connector-perm-title">
+                      {t(isRead ? 'plugins.connector.permReadTitle' : 'plugins.connector.permSendTitle')}
+                    </span>
+                    <span className="tt-connector-perm-desc">
+                      {t(isRead ? 'plugins.connector.permReadDesc' : 'plugins.connector.permSendDesc')}
+                    </span>
+                  </div>
+                </div>
+                <Tag color={statusColor}>{statusLabel}</Tag>
+              </div>
+              <div className="tt-connector-perm-foot">
+                <button
+                  type="button"
+                  className="tt-connector-perm-toggle"
+                  aria-expanded={expanded}
+                  onClick={() => setExpandedPermGroups(prev => ({ ...prev, [group.id]: !prev[group.id] }))}
+                >
+                  <Disclosure open={expanded} size={12} />
+                  <span>{t('plugins.connector.permDetails')} ({group.granted}/{group.total})</span>
+                </button>
+              </div>
+              {expanded && (
+                <div className="tt-connector-perm-scopes">
+                  {group.scopes.map(item => (
+                    <div key={item.scope} className="tt-connector-perm-scope-row">
+                      <code className="tt-connector-perm-scope-code">{item.scope}</code>
+                      <span className={item.granted ? 'tt-connector-perm-scope-state ok' : 'tt-connector-perm-scope-state'}>
+                        {item.granted && <CheckIcon size={12} />}
+                        <span>{t(item.granted ? 'plugins.connector.permScopeGranted' : 'plugins.connector.permScopeMissing')}</span>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )
+        })
+      )}
+      <div className="tt-connector-perm-actions">
+        <Button
+          type="primary"
+          loading={startingRpc}
+          disabled={selectedScopesList.length === 0 || (isOauth && cliReady === false)}
+          onClick={handleRequestSelectedPermissions}
+        >
+          {t('plugins.connector.requestPermissions')}
+        </Button>
+      </div>
+    </div>
+  )
+
+  const renderOauthJobPane = () => (
+    <>
+      {job?.state === 'starting' && (
+        <div className="tt-connector-qr-loading">
+          <Spin />
+          <span>{job.message || t('plugins.connector.fetchingQr')}</span>
+        </div>
+      )}
+
+      {job?.state === 'waiting' && job.authorization_url && (
+        <div className="tt-connector-qr-panel">
+          <div className="tt-connector-qr-box">
+            <QRCodeSVG value={job.authorization_url} size={156} level="M" />
+          </div>
+          <div className="tt-connector-qr-info">
+            <strong>{job.message || t('plugins.connector.qrHint')}</strong>
+            <p className="tt-connector-hint">{t('plugins.connector.qrHint')}</p>
+            <div className="tt-connector-qr-actions">
+              <a className="tt-act" href={job.authorization_url} target="_blank" rel="noreferrer">{t('plugins.connector.openAuthPage')}</a>
+              <button type="button" className="tt-act" onClick={() => { void handleCopyAuthUrl() }}>{t('plugins.connector.copyAuthUrl')}</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {job?.state === 'failed' && (
+        <Alert
+          type="error"
+          showIcon
+          message={job.message || t('plugins.loadFailed')}
+          action={activeAccount && (
+            <Button
+              size="small"
+              onClick={() => {
+                if (isFeishu && (mode === 'permissions' || job.step === 'login') && selectedScopesList.length > 0) {
+                  handleRequestSelectedPermissions()
+                } else {
+                  void startOauthStep(activeAccount.id, isFeishu ? (job.step === 'login' ? 'login' : 'config') : 'login')
+                }
+              }}
+            >
+              {t('plugins.connector.retryQr')}
+            </Button>
+          )}
+        />
+      )}
+
+      {job?.state === 'completed' && (
+        <Alert
+          type="success"
+          showIcon
+          message={job.message || t('plugins.connector.authCompleted')}
+        />
+      )}
+    </>
+  )
 
   return (
     <Modal
@@ -390,7 +628,7 @@ export default function ConnectorConfigDrawer({
                 {t(isFeishu ? 'plugins.connector.nextConfigApp' : isDingTalk ? 'plugins.connector.nextOauth' : 'plugins.connector.nextSync')}
               </Button>
             )}
-            {mode === 'wizard' && isFinalDone && (
+            {(mode === 'wizard' || mode === 'permissions') && isFinalDone && (
               <Button type="primary" icon={<ChatIcon size={14} />} onClick={() => { onClose(); onOpenWorkspace() }}>
                 {t('plugins.connector.goWorkspace')}
               </Button>
@@ -429,6 +667,22 @@ export default function ConnectorConfigDrawer({
                       </div>
                     </div>
                     <div className="tt-connector-acc-ops">
+                      {isFeishu && (
+                        <button
+                          type="button"
+                          className="tt-act"
+                          disabled={busy}
+                          onClick={() => {
+                            setActiveAccount(acc)
+                            setJob(null)
+                            setExpandedPermGroups({})
+                            setMode('permissions')
+                            void loadPermissions(acc.id, true)
+                          }}
+                        >
+                          {t('plugins.connector.managePermissions')}
+                        </button>
+                      )}
                       {isOauth && (
                         <button
                           type="button"
@@ -556,55 +810,37 @@ export default function ConnectorConfigDrawer({
 
             {step >= 1 && (
               <div className="tt-connector-step-pane">
-                {job?.state === 'starting' && (
-                  <div className="tt-connector-qr-loading">
-                    <Spin />
-                    <span>{job.message || t('plugins.connector.fetchingQr')}</span>
-                  </div>
-                )}
-
-                {job?.state === 'waiting' && job.authorization_url && (
-                  <div className="tt-connector-qr-panel">
-                    <div className="tt-connector-qr-box">
-                      <QRCodeSVG value={job.authorization_url} size={156} level="M" />
-                    </div>
-                    <div className="tt-connector-qr-info">
-                      <strong>{job.message || t('plugins.connector.qrHint')}</strong>
-                      <p className="tt-connector-hint">{t('plugins.connector.qrHint')}</p>
-                      <div className="tt-connector-qr-actions">
-                        <a className="tt-act" href={job.authorization_url} target="_blank" rel="noreferrer">{t('plugins.connector.openAuthPage')}</a>
-                        <button type="button" className="tt-act" onClick={() => { void handleCopyAuthUrl() }}>{t('plugins.connector.copyAuthUrl')}</button>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {job?.state === 'failed' && (
-                  <Alert
-                    type="error"
-                    showIcon
-                    message={job.message || t('plugins.loadFailed')}
-                    action={activeAccount && (
-                      <Button size="small" onClick={() => { void startOauthStep(activeAccount.id, isFeishu ? (job.step === 'login' ? 'login' : 'config') : 'login') }}>
-                        {t('plugins.connector.retryQr')}
-                      </Button>
-                    )}
-                  />
-                )}
-
-                {job?.state === 'completed' && (
-                  <Alert
-                    type="success"
-                    showIcon
-                    message={job.message || t('plugins.connector.authCompleted')}
-                  />
-                )}
+                {isFeishu && step === 2 && renderPermissionCards()}
+                {renderOauthJobPane()}
               </div>
             )}
           </section>
         )}
 
-        {/* VIEW 3: Dedicated Send Policy Editor */}
+        {/* VIEW 3: Dedicated Feishu Permissions Manager */}
+        {mode === 'permissions' && activeAccount && isFeishu && (
+          <section className="tt-connector-drawer-section">
+            <h4>{activeAccount.name} · {t('plugins.connector.permissionsTitle')}</h4>
+            <p className="tt-connector-hint">{t('plugins.connector.permissionsHint')}</p>
+            {localInfo && !cliReady && (
+              <Alert
+                type="warning"
+                showIcon
+                message={t('plugins.connector.cliMissing')}
+                description={t('plugins.connector.cliMissingDesc')}
+                action={
+                  <Button size="small" type="primary" loading={installingCli} onClick={() => { void handleInstallCli() }}>
+                    {installingCli ? t('plugins.connector.installingCli') : t('plugins.connector.installCli')}
+                  </Button>
+                }
+              />
+            )}
+            {renderPermissionCards()}
+            {renderOauthJobPane()}
+          </section>
+        )}
+
+        {/* VIEW 4: Dedicated Send Policy Editor */}
         {mode === 'policy' && activeAccount && (
           <section className="tt-connector-drawer-section">
             <h4>{activeAccount.name} · {t('plugins.connector.stepPolicy')}</h4>
