@@ -183,7 +183,7 @@ from roami_agent import dispatch
     def test_blocks_okr_authoring_skill_and_go_under_repository_skills(self):
         self.write("skills/okr-development/SKILL.md")
         self.write("skills/okr_template.go", "package okrtemplate\n")
-        self.write("skills/catalog/example/source.go", "package example\n")
+        self.write("skills/example/source.go", "package example\n")
         self.write("internal/okr/skills/okr_template.go", "package okrtemplate\n")
         self.write("internal/okr/skills/okr-development/SKILL.md")
         result = self.audit()
@@ -191,7 +191,7 @@ from roami_agent import dispatch
         self.assertEqual(
             result.stderr.splitlines(),
             [
-                "skills/catalog/example/source.go: skills/ cannot contain Go source",
+                "skills/example/source.go: skills/ cannot contain Go source",
                 "skills/okr-development/SKILL.md: OKR authoring Skill belongs under internal/okr/skills/",
                 "skills/okr_template.go: skills/ cannot contain Go source",
             ],

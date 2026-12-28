@@ -24,10 +24,6 @@ jobs:
       runtime: ${{ steps.plan.outputs.runtime }}
       rsi: ${{ steps.plan.outputs.rsi }}
       frontend: ${{ steps.plan.outputs.frontend }}
-      presentation: ${{ steps.plan.outputs.presentation }}
-      tabular: ${{ steps.plan.outputs.tabular }}
-      market: ${{ steps.plan.outputs.market }}
-      video: ${{ steps.plan.outputs.video }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -82,7 +78,7 @@ jobs:
   python:
     name: Python Tests
     needs: plan
-    if: needs.plan.outputs.runtime == 'true' || needs.plan.outputs.presentation == 'true' || needs.plan.outputs.tabular == 'true' || needs.plan.outputs.market == 'true' || needs.plan.outputs.video == 'true'
+    if: needs.plan.outputs.runtime == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -94,22 +90,7 @@ jobs:
       - name: Install Python package runner
         run: python -m pip install uv==0.11.2
       - name: Verify installed Agent wheels
-        if: needs.plan.outputs.runtime == 'true'
         run: bash scripts/dev/quality/agent-wheel-check.sh
-      - name: Install report dependencies
-        if: needs.plan.outputs.market == 'true'
-        run: |
-          if ! command -v soffice >/dev/null || ! command -v pdftoppm >/dev/null || ! command -v pdffonts >/dev/null || ! command -v fc-match >/dev/null || ! dpkg -s fonts-liberation 2>/dev/null | grep -q '^Status: install ok installed$'; then
-            sudo apt-get update
-            sudo apt-get install -y libreoffice-impress poppler-utils fontconfig fonts-liberation
-          fi
-      - name: Install video dependencies
-        if: needs.plan.outputs.video == 'true'
-        run: |
-          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
-            sudo apt-get update
-            sudo apt-get install -y ffmpeg
-          fi
       - name: Run Python test suite
         env:
           QUALITY_SUITE: python

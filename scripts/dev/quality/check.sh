@@ -93,13 +93,6 @@ if (suite_enabled go || suite_enabled python) && python_enabled python && ! comm
   echo "uv is missing. Install uv, then run: cd agent-runtime && uv sync --frozen" >&2
   exit 1
 fi
-if suite_enabled python && { [ "$MODE" != quick ] || staged_matches '^skills/catalog/'; }; then
-  for profile in presentation tabular market video; do
-    if python_enabled "$profile"; then
-      bash scripts/dev/quality/python-skill-dependencies.sh "$profile"
-    fi
-  done
-fi
 if suite_enabled go; then
   if python_enabled go; then
     if [ "$MODE" = quick ]; then
@@ -162,15 +155,6 @@ if suite_enabled python; then
     fi
   else
     section "Python Agent runtime skipped (no related changes)"
-  fi
-
-  if [ "$MODE" != quick ] || staged_matches '^skills/catalog/'; then
-    for profile in presentation tabular market video; do
-      if python_enabled "$profile"; then
-        section "Python Skill: $profile"
-        bash scripts/dev/quality/python-skill-check.sh "$profile"
-      fi
-    done
   fi
 fi
 
