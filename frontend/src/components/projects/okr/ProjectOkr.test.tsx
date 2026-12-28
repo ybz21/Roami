@@ -119,7 +119,7 @@ it('keeps an edited objective across 409, reloads revision and saves only config
   fireEvent.click(screen.getByRole('button', { name: 'okr.loadLatest' }))
   await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
   expect((screen.getByLabelText('okr.objective') as HTMLTextAreaElement).value).toBe('My edited objective')
-  fireEvent.click(screen.getByRole('button', { name: 'okr.save' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'okr.save' }))
   await waitFor(() => expect(state.api.mock.calls.filter(c => c[0] === 'PUT')).toHaveLength(2))
   const body = state.api.mock.calls.filter(c => c[0] === 'PUT')[1][2]
   expect(body).toMatchObject({ revision: 8, objective: 'My edited objective' })
