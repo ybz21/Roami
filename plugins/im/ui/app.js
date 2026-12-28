@@ -81,6 +81,9 @@
     messages: [],
     messagesByChat: {},
     pendingItems: [],
+    approvalDrafts: {},
+    approvalsInFlight: new Set(),
+    mainView: 'inbox',
     missingSendScope: null,
     drawerTab: 'rules',
     ruleView: 'visual',
@@ -184,11 +187,10 @@
     }
   }
 
-  function renderPendingBanner() {
-    const banner = document.getElementById('pendingBanner')
-    const items = state.pendingItems || []
+  function renderScopeNotice(banner) {
+    if (!banner) return
     const scopeNotice = state.missingSendScope
-    if (!items.length && !scopeNotice) {
+    if (!scopeNotice) {
       banner.hidden = true
       banner.innerHTML = ''
       return
@@ -196,85 +198,310 @@
     banner.hidden = false
     banner.innerHTML = ''
 
-    if (scopeNotice) {
-      const row = document.createElement('div')
-      row.className = 'im-confirm-item'
-      const info = document.createElement('div')
-      const accLabel = scopeNotice.accountName ? `（${esc(scopeNotice.accountName)}）` : ''
-      info.innerHTML = `<span class="im-pill warn">缺少发信权限</span> <strong>当前账号缺少本人发信权限${accLabel}</strong>${scopeNotice.statusMsg ? ` · ${esc(scopeNotice.statusMsg)}` : ''}`
-      const ops = document.createElement('div')
-      ops.className = 'im-actions'
+    const row = document.createElement('div')
+    row.className = 'im-confirm-item'
+    const info = document.createElement('div')
+    const accLabel = scopeNotice.accountName ? `（${esc(scopeNotice.accountName)}）` : ''
+    info.innerHTML = `<span class="im-pill warn">缺少发信权限</span> <strong>当前账号缺少本人发信权限${accLabel}</strong>${scopeNotice.statusMsg ? ` · ${esc(scopeNotice.statusMsg)}` : ''}`
+    const ops = document.createElement('div')
+    ops.className = 'im-actions'
 
-      if (scopeNotice.authUrl) {
-        const safeUrl = sanitizeHref(scopeNotice.authUrl)
-        if (safeUrl) {
-          const link = document.createElement('a')
-          link.className = 'im-btn primary'
-          link.href = safeUrl
-          link.target = '_blank'
-          link.rel = 'noopener noreferrer'
-          link.textContent = '打开授权链接'
-          ops.appendChild(link)
+    if (scopeNotice.authUrl) {
+      const safeUrl = sanitizeHref(scopeNotice.authUrl)
+      if (safeUrl) {
+        const link = document.createElement('a')
+        link.className = 'im-btn primary'
+        link.href = safeUrl
+        link.target = '_blank'
+        link.rel = 'noopener noreferrer'
+        link.textContent = '打开授权链接'
+        ops.appendChild(link)
+      }
+    }
+
+    const grantBtn = document.createElement('button')
+    grantBtn.type = 'button'
+    grantBtn.className = scopeNotice.authUrl ? 'im-btn ghost' : 'im-btn primary'
+    grantBtn.disabled = !!scopeNotice.loading
+    grantBtn.textContent = scopeNotice.loading ? '获取中...' : (scopeNotice.authUrl ? '重新获取链接' : '一键补齐发信权限')
+    grantBtn.onclick = () => void requestSendScopeGrant(scopeNotice.accountId)
+
+    const closeBtn = document.createElement('button')
+    closeBtn.type = 'button'
+    closeBtn.className = 'im-btn ghost'
+    closeBtn.textContent = '关闭'
+    closeBtn.onclick = () => {
+      clearScopePoll()
+      state.missingSendScope = null
+      renderPendingBanner()
+    }
+
+    ops.appendChild(grantBtn)
+    ops.appendChild(closeBtn)
+    row.appendChild(info)
+    row.appendChild(ops)
+    banner.appendChild(row)
+  }
+
+  function renderPendingBanner() {
+    renderScopeNotice(document.getElementById('pendingBanner'))
+    renderScopeNotice(document.getElementById('approvalsScopeBanner'))
+  }
+
+  function formatApprovalTime(raw) {
+    if (!raw) return ''
+    const ms = typeof raw === 'number' ? raw : Date.parse(raw)
+    if (!Number.isFinite(ms)) return ''
+    const d = new Date(ms)
+    const now = new Date()
+    const pad = (n) => String(n).padStart(2, '0')
+    const hhmm = `${pad(d.getHours())}:${pad(d.getMinutes())}`
+    return d.toDateString() === now.toDateString()
+      ? hhmm
+      : `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${hhmm}`
+  }
+
+  function syncMainViewVisibility() {
+    const hasAccounts = state.accounts.length > 0
+    const viewSwitch = document.getElementById('viewSwitch')
+    if (viewSwitch) viewSwitch.hidden = !hasAccounts
+    document.getElementById('onboardingView').hidden = hasAccounts
+    document.getElementById('inboxSplit').hidden = !hasAccounts || state.mainView !== 'inbox'
+    document.getElementById('approvalsView').hidden = !hasAccounts || state.mainView !== 'approvals'
+  }
+
+  function setMainView(view) {
+    state.mainView = view === 'approvals' ? 'approvals' : 'inbox'
+    document.querySelectorAll('#viewSwitch button[data-view]').forEach((btn) => {
+      const active = btn.dataset.view === state.mainView
+      btn.classList.toggle('active', active)
+      btn.setAttribute('aria-selected', active ? 'true' : 'false')
+    })
+    syncMainViewVisibility()
+    if (state.mainView === 'approvals') renderApprovalsView()
+  }
+
+  function optimisticallyAppendSentMessage(item, textToSend, rec) {
+    const nowMs = Date.now()
+    const chatKey = `${item.account_id}:${item.chat_id}`
+    const optimisticMsg = {
+      id: rec?.message_id || `opt-${nowMs}`,
+      account_id: item.account_id,
+      platform: item.platform,
+      chat_id: item.chat_id,
+      chat_name: item.chat_name || item.chat_id,
+      direction: 'outbound',
+      sender_name: '我',
+      text: textToSend,
+      created_at_ms: nowMs,
+      via_agent: 'approved',
+    }
+    if (Array.isArray(state.messagesByChat[chatKey])) {
+      const exists = state.messagesByChat[chatKey].some((m) => m.id && m.id === optimisticMsg.id)
+      if (!exists) {
+        state.messagesByChat[chatKey] = [...state.messagesByChat[chatKey], optimisticMsg]
+      }
+      if (state.selectedChatKey === chatKey) {
+        state.messages = state.messagesByChat[chatKey]
+        renderMessages()
+      }
+    }
+    const updateChatLast = (list) => list.map((c) => (
+      c.account_id === item.account_id && c.chat_id === item.chat_id
+        ? { ...c, last_message: optimisticMsg }
+        : c
+    ))
+    state.allChats = updateChatLast(state.allChats)
+    state.chats = updateChatLast(state.chats)
+    renderConvList()
+  }
+
+  function openChatFromApproval(item) {
+    setMainView('inbox')
+    let chat = state.allChats.find((c) => c.account_id === item.account_id && c.chat_id === item.chat_id)
+    if (chat && !state.chats.some((c) => c.account_id === chat.account_id && c.chat_id === chat.chat_id)) {
+      state.filterSource = 'all'
+      const sel = document.getElementById('sourceFilter')
+      if (sel) sel.value = 'all'
+      state.chats = state.allChats
+      updateChatListMeta()
+      renderConvList()
+    }
+    if (!chat) {
+      chat = {
+        account_id: item.account_id,
+        chat_id: item.chat_id,
+        name: item.chat_name || item.chat_id,
+        platform: item.platform,
+        chat_type: 'p2p',
+      }
+      void selectChat(chat, true)
+      return
+    }
+    void selectChat(chat)
+  }
+
+  function renderApprovalsView() {
+    const items = state.pendingItems || []
+    const badge = document.getElementById('approvalsBadge')
+    if (badge) {
+      badge.hidden = items.length === 0
+      badge.textContent = String(items.length)
+    }
+    const countMeta = document.getElementById('approvalsCountMeta')
+    if (countMeta) {
+      countMeta.textContent = items.length > 0 ? `${items.length} 条待确认` : ''
+    }
+    const listEl = document.getElementById('approvalsList')
+    if (!listEl) return
+    if (!items.length) {
+      listEl.innerHTML = '<div class="im-empty">暂无待审批发信</div>'
+      return
+    }
+    listEl.innerHTML = ''
+    items.forEach((item) => {
+      const card = document.createElement('article')
+      card.className = 'im-approval-card'
+
+      const acc = state.accounts.find((a) => a.id === item.account_id)
+      const accName = item.account_name || acc?.name || item.account_id
+      const targetName = item.chat_name || item.chat_id
+      const logo = (LOGOS[item.platform] || LOGOS.feishu).replace(/width="20" height="20"/, 'width="16" height="16"')
+      const timeLabel = formatApprovalTime(item.created_at)
+
+      const head = document.createElement('div')
+      head.className = 'im-approval-card-head'
+      head.innerHTML = `
+        <div class="im-approval-route">
+          <span class="im-approval-logo">${logo}</span>
+          <span class="im-approval-sender">${esc(platformName(item.platform))} · ${esc(accName)}</span>
+          <svg class="im-approval-arrow" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m13 5 7 7-7 7"/></svg>
+          <span class="im-approval-target">${esc(targetName)}</span>
+        </div>
+        ${timeLabel ? `<time class="im-approval-time">${esc(timeLabel)}</time>` : ''}
+      `
+
+      const textarea = document.createElement('textarea')
+      textarea.className = 'im-approval-text'
+      textarea.rows = 3
+      textarea.setAttribute('aria-label', '待发送消息内容')
+      textarea.value = Object.prototype.hasOwnProperty.call(state.approvalDrafts, item.confirm_id)
+        ? state.approvalDrafts[item.confirm_id]
+        : (item.text || '')
+      textarea.addEventListener('input', () => {
+        state.approvalDrafts[item.confirm_id] = textarea.value
+      })
+
+      const actions = document.createElement('div')
+      actions.className = 'im-approval-actions'
+
+      const viewBtn = document.createElement('button')
+      viewBtn.type = 'button'
+      viewBtn.className = 'im-btn ghost'
+      viewBtn.textContent = '查看会话'
+      viewBtn.onclick = () => openChatFromApproval(item)
+
+      const rightOps = document.createElement('div')
+      rightOps.className = 'im-approval-actions-right'
+
+      const cancelBtn = document.createElement('button')
+      cancelBtn.type = 'button'
+      cancelBtn.className = 'im-btn ghost'
+      cancelBtn.textContent = '取消'
+
+      const okBtn = document.createElement('button')
+      okBtn.type = 'button'
+      okBtn.className = 'im-btn primary'
+      okBtn.textContent = '确认发送'
+
+      const busy = state.approvalsInFlight.has(item.confirm_id)
+      if (busy) {
+        okBtn.disabled = true
+        okBtn.textContent = '发送中…'
+        cancelBtn.disabled = true
+        textarea.disabled = true
+      }
+
+      cancelBtn.onclick = async () => {
+        if (state.approvalsInFlight.has(item.confirm_id)) return
+        state.approvalsInFlight.add(item.confirm_id)
+        cancelBtn.disabled = true
+        okBtn.disabled = true
+        textarea.disabled = true
+        try {
+          await runCmd('im-bridge.pending-cancel', { confirm_id: item.confirm_id }, { timeoutMs: 20000 })
+          delete state.approvalDrafts[item.confirm_id]
+          state.pendingItems = state.pendingItems.filter((p) => p.confirm_id !== item.confirm_id)
+          renderApprovalsView()
+          void toast('success', '已取消待审批发信')
+        } catch (err) {
+          void toast('error', String(err?.message || err))
+        } finally {
+          state.approvalsInFlight.delete(item.confirm_id)
+          if (cancelBtn.isConnected) {
+            cancelBtn.disabled = false
+            okBtn.disabled = false
+            textarea.disabled = false
+          }
         }
       }
 
-      const grantBtn = document.createElement('button')
-      grantBtn.type = 'button'
-      grantBtn.className = scopeNotice.authUrl ? 'im-btn ghost' : 'im-btn primary'
-      grantBtn.disabled = !!scopeNotice.loading
-      grantBtn.textContent = scopeNotice.loading ? '获取中...' : (scopeNotice.authUrl ? '重新获取链接' : '一键补齐发信权限')
-      grantBtn.onclick = () => void requestSendScopeGrant(scopeNotice.accountId)
-
-      const closeBtn = document.createElement('button')
-      closeBtn.type = 'button'
-      closeBtn.className = 'im-btn ghost'
-      closeBtn.textContent = '关闭'
-      closeBtn.onclick = () => {
-        clearScopePoll()
-        state.missingSendScope = null
-        renderPendingBanner()
-      }
-
-      ops.appendChild(grantBtn)
-      ops.appendChild(closeBtn)
-      row.appendChild(info)
-      row.appendChild(ops)
-      banner.appendChild(row)
-    }
-
-    items.forEach((item) => {
-      const row = document.createElement('div')
-      row.className = 'im-confirm-item'
-      row.innerHTML = `<div><span class="im-pill warn">Agent 待确认发信</span> <strong>${esc(platformName(item.platform))} 发送给 ${esc(item.chat_name || item.chat_id)}</strong>：${esc(item.text)}</div>`
-      const ops = document.createElement('div')
-      ops.className = 'im-actions'
-      const okBtn = document.createElement('button')
-      okBtn.type = 'button'; okBtn.className = 'im-btn primary'; okBtn.textContent = '确认发送'
       okBtn.onclick = async () => {
+        if (state.approvalsInFlight.has(item.confirm_id)) return
+        const textToSend = textarea.value.trim()
+        if (!textToSend) {
+          void toast('warning', '发送内容不能为空')
+          textarea.focus()
+          return
+        }
+        state.approvalsInFlight.add(item.confirm_id)
         okBtn.disabled = true
+        okBtn.textContent = '发送中…'
+        cancelBtn.disabled = true
+        textarea.disabled = true
         try {
-          const rec = await runCmd('im-bridge.confirm-send', { confirm_id: item.confirm_id, confirm_token: item.confirm_token })
+          const rec = await runCmd(
+            'im-bridge.confirm-send',
+            { confirm_id: item.confirm_id, confirm_token: item.confirm_token, text: textToSend },
+            { timeoutMs: 35000 },
+          )
           if (state.missingSendScope && state.missingSendScope.accountId === item.account_id) {
             clearScopePoll()
             state.missingSendScope = null
+            renderPendingBanner()
           }
-          await toast('success', rec?.message_id ? `已发送 (${rec.message_id})` : '已发送')
-          state.messagesByChat = {}
-          await bootstrap(false)
+          delete state.approvalDrafts[item.confirm_id]
+          state.pendingItems = state.pendingItems.filter((p) => p.confirm_id !== item.confirm_id)
+          optimisticallyAppendSentMessage(item, textToSend, rec)
+          renderApprovalsView()
+          void toast('success', rec?.message_id ? `已发送 (${rec.message_id})` : '已发送')
+          void bootstrap(false)
         } catch (err) {
-          okBtn.disabled = false
           if (isMissingScopeError(err)) {
-            await handleMissingSendScope(item.account_id)
+            void handleMissingSendScope(item.account_id)
           } else {
-            await toast('error', String(err.message || err))
+            void toast('error', String(err?.message || err))
+          }
+        } finally {
+          state.approvalsInFlight.delete(item.confirm_id)
+          if (okBtn.isConnected) {
+            okBtn.disabled = false
+            okBtn.textContent = '确认发送'
+            cancelBtn.disabled = false
+            textarea.disabled = false
           }
         }
       }
-      const cancelBtn = document.createElement('button')
-      cancelBtn.type = 'button'; cancelBtn.className = 'im-btn ghost'; cancelBtn.textContent = '取消'
-      cancelBtn.onclick = async () => { await runCmd('im-bridge.pending-cancel', { confirm_id: item.confirm_id }); await loadPending() }
-      ops.appendChild(okBtn); ops.appendChild(cancelBtn)
-      row.appendChild(ops); banner.appendChild(row)
+
+      rightOps.appendChild(cancelBtn)
+      rightOps.appendChild(okBtn)
+      actions.appendChild(viewBtn)
+      actions.appendChild(rightOps)
+
+      card.appendChild(head)
+      card.appendChild(textarea)
+      card.appendChild(actions)
+      listEl.appendChild(card)
     })
   }
 
@@ -1013,6 +1240,10 @@
 
   document.getElementById('openAccountsBtn').addEventListener('click', openHostConfig)
   document.getElementById('openRulesBtn').addEventListener('click', () => openDrawer('rules'))
+  document.getElementById('approvalsRulesBtn')?.addEventListener('click', () => openDrawer('rules'))
+  document.querySelectorAll('#viewSwitch button[data-view]').forEach((btn) => {
+    btn.addEventListener('click', () => setMainView(btn.dataset.view))
+  })
   document.getElementById('closeDrawerBtn').addEventListener('click', closeDrawer)
   document.getElementById('threadInfoBtn').addEventListener('click', () => openDrawer('info'))
   document.querySelectorAll('.im-drawer-tabs button').forEach((b) => {
@@ -1192,11 +1423,9 @@
   async function loadPending() {
     try {
       const res = await runCmd('im-bridge.pending-list', {})
-      state.pendingItems = res?.items || []
-      renderPendingBanner()
+      applyPendingItems(res?.items || [])
     } catch {
-      state.pendingItems = []
-      renderPendingBanner()
+      applyPendingItems([])
     }
   }
 
@@ -1394,8 +1623,7 @@
     const pill = document.getElementById('accStatusPill')
     pill.textContent = count > 0 ? `${count} 个账号已连接` : '未连接账号'
     pill.className = count > 0 ? 'im-pill ok' : 'im-pill'
-    document.getElementById('onboardingView').hidden = count > 0
-    document.getElementById('inboxSplit').hidden = count === 0
+    syncMainViewVisibility()
     const sel = document.getElementById('sourceFilter')
     const prev = sel.value
     sel.innerHTML = '<option value="all">全部来源</option>' + state.accounts.map((a) =>
@@ -1407,6 +1635,11 @@
 
   function applyPendingItems(items) {
     state.pendingItems = items || []
+    const validIds = new Set(state.pendingItems.map((p) => p.confirm_id))
+    for (const key of Object.keys(state.approvalDrafts)) {
+      if (!validIds.has(key)) delete state.approvalDrafts[key]
+    }
+    renderApprovalsView()
     renderPendingBanner()
   }
 
