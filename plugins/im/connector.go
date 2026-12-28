@@ -610,8 +610,15 @@ func sendAsUser(ctx *sdk.Ctx, args map[string]string) (any, error) {
 	}
 
 	// 2. Always enforce host-side send_policy (Agent prompt/flags cannot bypass).
+	// Priority: RequireConfirm (always pending_confirmation) > Whitelist (when policy==whitelist) > policy default.
 	chatName := strings.TrimSpace(args["chat_name"])
+	if chatName == "" {
+		chatName = inferChatName(ctx, acc.ID, chatID)
+	}
 	chatType := inferChatType(ctx, acc.ID, chatID, strings.TrimSpace(args["chat_type"]))
+	if inWhitelist(acc.RequireConfirm, chatID, chatName) {
+		return stagePendingSend(ctx, acc, chatID, chatName, text, idemKey)
+	}
 	policy := normalizePolicy(acc.SendPolicy)
 	switch policy {
 	case SendPolicyDraft:
@@ -687,6 +694,23 @@ func inferChatType(ctx *sdk.Ctx, accountID, chatID, explicit string) string {
 		}
 	}
 	return "p2p"
+}
+
+func inferChatName(ctx *sdk.Ctx, accountID, chatID string) string {
+	msgs, _ := loadMessages(ctx)
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].AccountID == accountID && msgs[i].ChatID == chatID {
+			if name := strings.TrimSpace(msgs[i].ChatName); name != "" {
+				return name
+			}
+			if msgs[i].Direction == "inbound" {
+				if name := strings.TrimSpace(msgs[i].SenderName); name != "" {
+					return name
+				}
+			}
+		}
+	}
+	return ""
 }
 
 func executeSendAsUser(ctx *sdk.Ctx, acc ConnectorAccount, chatID, chatName, chatType, text, idemKey, viaAgent string) (SendReceipt, error) {
