@@ -317,6 +317,10 @@ and clean up through the same entry with `--stop`. It verifies the instance dire
 only the native hosts registered there. Never use a live user session as a test fixture or cleanup
 target. The isolation regression proves a separate native instance survives cleanup.
 
+Deploy local development builds through `scripts/dev/deploy-local.sh` rather than hand-copying
+binaries or symlinking `runtime` from an older release; it fingerprints `agent-runtime/` and
+rebuilds the Python runtime wheel and `.venv` whenever `agent-runtime/` changes.
+
 RSI and Agent model quota admission belongs to the Go gateway. Python records usage and propagates
 gateway decisions; do not add Token, request-count, or spending caps in those frameworks.
 
