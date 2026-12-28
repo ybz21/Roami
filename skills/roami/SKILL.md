@@ -2,9 +2,10 @@
 name: roami
 description: >-
   Use Roami CLI, sessions (strictly preferring fork sub-sessions over flat new sessions),
-  swarms, projects, background tasks, executors, reminders, memory and node operations.
+  swarms, projects, background tasks, executors, reminders, memory, IM/connector messaging
+  (Feishu, DingTalk, Email read/send & cross-source digest), and node operations.
   使用 roami CLI 与团队协作的完整指南：会话派活（fork 建子会话 vs new 平级会话）、团队编排、
-  项目、浏览器、真机、模型、定时任务与节点运维。
+  飞书/钉钉/邮箱等 IM 连接器消息收发与跨源汇总、项目、浏览器、真机、模型、定时任务与节点运维。
 user-invocable: true
 ---
 
@@ -23,6 +24,7 @@ user-invocable: true
 | 已经误用 `new` 建成了平级会话，想归到父会话名下 | `roami session parent set <子会话ID> <父会话ID>` | 不必删掉重建，直接调整父子归属 |
 | 多角色协作、带依赖门禁、独立验收、群聊看板的正式团队任务 | `roami swarm` / Roami Main 团队编排（见 `references/swarm.md`） | 不要手工拼一堆散会话冒充受管团队 |
 | Roami Main 发起后台委派任务 / 续接已有受管任务 | `delegate` / `task_steer` / `roami agent steer` / `roami swarm say --to` | 不要对受管任务直接 `roami session send`（破坏提示绑定） |
+| 查飞书/钉钉/邮箱消息、找人发消息、每日消息总结与入站规则 | `roami connector accounts/sync/query/digest/act` 与 `roami im-bridge contact-search/chat-list/message-list`（详见 `references/capabilities.md`） | 发信前必须先 `contact-search` 确认唯一 `account_id`/`chat_id`，遇 `pending_confirmation` 提示用户在 IM 工作区点确认，严禁重试或绕过 |
 | 浏览器操作、多视口截图、录屏验收 | `roami chrome`（配合 `skill://browser_use`） | 不要绕开 Roami 浏览器写临时脚本 |
 | Android 真机调试、截图、点按/滑动 | `roami adb` | 多设备务必加 `-s SERIAL` |
 | 查看/登记项目、查项目会话与活动 | `roami project` | `project remove` 只删登记，不删磁盘仓库 |
@@ -67,7 +69,7 @@ roami session ls --tree
 | 项目、会话、`fork` 子会话、窗口分屏与派活 | `skill://roami/references/projects-sessions.md` |
 | 团队编排（Roami Main / `roami swarm`）、依赖门禁与独立验收 | `skill://roami/references/swarm.md` |
 | 受管任务进度、回报、提醒与人工接管 | `skill://roami/references/agent-tasks.md` |
-| 记忆、文件、能力市场与外部能力 | `skill://roami/references/capabilities.md` |
+| 飞书/钉钉/邮箱收发消息与连接器（`roami connector` / `im-bridge`）、记忆、文件、能力市场与外部能力 | `skill://roami/references/capabilities.md` |
 | 登录、模型、定时任务、插件、数据库、语音、真机与 Skill 安装 | `skill://roami/references/node-operations.md` |
 
 ## 四、Roami 原生运行时约束
