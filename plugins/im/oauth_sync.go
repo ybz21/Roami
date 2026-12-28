@@ -647,6 +647,7 @@ func syncAccount(ctx *sdk.Ctx, args map[string]string) (any, error) {
 			if nextPullS > cur.LastPullS {
 				cur.LastPullS = nextPullS
 			}
+			cur.LastSyncAt = now.Format(time.RFC3339)
 			cur.LastError = ""
 			cursors[acc.ID] = cur
 		}

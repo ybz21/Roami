@@ -637,3 +637,70 @@ func mustParseTime(t *testing.T, s string) time.Time {
 	}
 	return parsed
 }
+
+func TestWorkbenchBootstrapLastSyncAt(t *testing.T) {
+	ctx := newTestCtx(t)
+	ctx.Actor = "web:ui"
+
+	a1Any, err := accountsSave(ctx, map[string]string{
+		"id":        "acc_fs_1",
+		"platform":  "feishu",
+		"name":      "飞书账号1",
+		"connected": "true",
+	})
+	if err != nil {
+		t.Fatalf("save acc1: %v", err)
+	}
+	a1 := a1Any.(ConnectorAccount)
+
+	a2Any, err := accountsSave(ctx, map[string]string{
+		"id":        "acc_dt_2",
+		"platform":  "dingtalk",
+		"name":      "钉钉账号2",
+		"connected": "true",
+	})
+	if err != nil {
+		t.Fatalf("save acc2: %v", err)
+	}
+	a2 := a2Any.(ConnectorAccount)
+
+	a3Any, err := accountsSave(ctx, map[string]string{
+		"id":        "acc_em_3",
+		"platform":  "email",
+		"name":      "未连接邮箱",
+		"connected": "false",
+	})
+	if err != nil {
+		t.Fatalf("save acc3: %v", err)
+	}
+	a3 := a3Any.(ConnectorAccount)
+
+	// Before any sync cursors exist, last_sync_at should be empty.
+	res0, err := workbenchBootstrap(ctx, nil)
+	if err != nil {
+		t.Fatalf("workbenchBootstrap #0: %v", err)
+	}
+	if got := res0.(map[string]any)["last_sync_at"].(string); got != "" {
+		t.Fatalf("expected empty last_sync_at before sync, got %q", got)
+	}
+
+	// Disconnected account has the newest timestamp, but bootstrap must only consider connected accounts.
+	tOld := "2026-12-28T10:00:00Z"
+	tLatestConnected := "2026-12-28T11:30:00Z"
+	tDisconnectedNewer := "2026-12-28T12:00:00Z"
+	if err := saveJSONMap(ctx, storageSyncCursorsKey, map[string]SyncCursor{
+		a1.ID: {LastSyncAt: tOld},
+		a2.ID: {LastSyncAt: tLatestConnected},
+		a3.ID: {LastSyncAt: tDisconnectedNewer},
+	}); err != nil {
+		t.Fatalf("save sync cursors: %v", err)
+	}
+
+	res1, err := workbenchBootstrap(ctx, nil)
+	if err != nil {
+		t.Fatalf("workbenchBootstrap #1: %v", err)
+	}
+	if got := res1.(map[string]any)["last_sync_at"].(string); got != tLatestConnected {
+		t.Fatalf("expected last_sync_at=%q, got %q", tLatestConnected, got)
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
@@ -60,14 +61,145 @@ func RunDaemonForeground(env Env) error {
 	go acceptLoop(ln, env, store)
 
 	reconcileStale(env, store)
+	syncSched := newConnectorSyncScheduler(env, store, time.Now())
 	ticker := time.NewTicker(3 * time.Second)
 	defer ticker.Stop()
 	for range ticker.C {
 		watchOnce(env, store)
 		ensureIMListener(env, store)
 		ensureKeepaliveLoop(env, store)
+		syncSched.maybeTick(time.Now())
 	}
 	return nil
+}
+
+const (
+	connectorSyncInitialDelay = 10 * time.Second
+	connectorSyncInterval     = 2 * time.Minute
+	connectorSyncTimeout      = 90 * time.Second
+)
+
+type connectorSyncTarget struct {
+	plugin  RegisteredPlugin
+	handler string
+}
+
+type connectorSyncRunner func(p RegisteredPlugin, handler string, timeout time.Duration) error
+
+// connectorSyncScheduler periodically invokes standard "<short>.sync" commands
+// for enabled category="connector" plugins without blocking the main ticker.
+type connectorSyncScheduler struct {
+	listPlugins func() ([]RegisteredPlugin, error)
+	run         connectorSyncRunner
+	interval    time.Duration
+	timeout     time.Duration
+	nextRun     time.Time
+
+	mu       sync.Mutex
+	inFlight map[string]bool
+}
+
+func newConnectorSyncScheduler(env Env, store *Store, now time.Time) *connectorSyncScheduler {
+	return &connectorSyncScheduler{
+		listPlugins: store.List,
+		run: func(p RegisteredPlugin, handler string, timeout time.Duration) error {
+			return runConnectorSync(env, store, p, handler, timeout)
+		},
+		interval: connectorSyncInterval,
+		timeout:  connectorSyncTimeout,
+		nextRun:  now.Add(connectorSyncInitialDelay),
+		inFlight: map[string]bool{},
+	}
+}
+
+func connectorSyncTargets(plugins []RegisteredPlugin) []connectorSyncTarget {
+	var out []connectorSyncTarget
+	for _, p := range plugins {
+		if !p.Enabled || p.Manifest.Category != "connector" || p.Manifest.Name == "" {
+			continue
+		}
+		handler, ok := p.Manifest.CommandOwner(p.Manifest.Name + ".sync")
+		if !ok {
+			continue
+		}
+		out = append(out, connectorSyncTarget{plugin: p, handler: handler})
+	}
+	return out
+}
+
+func (s *connectorSyncScheduler) maybeTick(now time.Time) int {
+	if now.Before(s.nextRun) {
+		return 0
+	}
+	s.nextRun = now.Add(s.interval)
+	return s.trigger()
+}
+
+func (s *connectorSyncScheduler) trigger() int {
+	plugins, err := s.listPlugins()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "[plugind] connector sync list failed: %v\n", err)
+		return 0
+	}
+	started := 0
+	for _, target := range connectorSyncTargets(plugins) {
+		id := target.plugin.Manifest.ID
+		s.mu.Lock()
+		if s.inFlight[id] {
+			s.mu.Unlock()
+			continue
+		}
+		s.inFlight[id] = true
+		s.mu.Unlock()
+
+		started++
+		go func(t connectorSyncTarget) {
+			defer func() {
+				s.mu.Lock()
+				delete(s.inFlight, t.plugin.Manifest.ID)
+				s.mu.Unlock()
+			}()
+			if err := s.run(t.plugin, t.handler, s.timeout); err != nil {
+				fmt.Fprintf(os.Stderr, "[plugind] connector sync %s failed: %v\n", t.plugin.Manifest.ID, err)
+			}
+		}(target)
+	}
+	return started
+}
+
+func runConnectorSync(env Env, store *Store, p RegisteredPlugin, handler string, timeout time.Duration) error {
+	h, err := StartPlugin(env, store, p, "scheduler:plugind", ".", 0, false)
+	if err != nil {
+		return fmt.Errorf("activate: %w", err)
+	}
+	defer h.Close()
+	raw, err := h.Invoke(handler, map[string]string{}, timeout)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "[plugind] connector sync %s ok: %s\n", p.Manifest.ID, summarizeConnectorSync(raw))
+	return nil
+}
+
+func summarizeConnectorSync(raw json.RawMessage) string {
+	var res struct {
+		Pulled        *int     `json:"pulled"`
+		NewItems      *int     `json:"newItems"`
+		PartialErrors []string `json:"partialErrors"`
+	}
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return "done"
+	}
+	pulled := 0
+	if res.Pulled != nil {
+		pulled = *res.Pulled
+	} else if res.NewItems != nil {
+		pulled = *res.NewItems
+	}
+	if len(res.PartialErrors) > 0 {
+		return fmt.Sprintf("pulled=%d partialErrors=%d", pulled, len(res.PartialErrors))
+	}
+	return fmt.Sprintf("pulled=%d", pulled)
 }
 
 // lastIMStart throttles listener restarts(凭据错误时长连接秒退,不能 3s
