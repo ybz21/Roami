@@ -70,3 +70,5 @@
 - 列表 `roami connector ls --enabled --json`；账号 `roami connector accounts --json`
 - 同步 `roami connector sync --json`；检索 `roami connector query --hours 24 --unread --json`
 - 汇总 `roami connector digest --hours 24 --json`；写/发信 `roami connector act --plugin PLUGIN_ID ...`（遵守连接器策略门禁）
+- IM 搜人/群用 `roami im-bridge contact-search --name 关键词 --json`，读会话用 `chat-list` / `message-list`
+- 发信前须先 `contact-search` 消歧（`ambiguous=true` 先向用户确认）再调 `roami connector act --plugin roam.im-bridge ...`；遇 `pending_confirmation` 引导用户在「能力 -> 插件 -> IM 工作区」确认发送，不要重复发送
