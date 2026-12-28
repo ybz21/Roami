@@ -626,10 +626,10 @@ func TestManagedMemoryPermissionsCASRollbackCompactionAndDrift(t *testing.T) {
 		t.Fatalf("AppendMemory content missing section/entry:\n%s", appDoc.Content)
 	}
 
-	// 5. Auto rolling archive at 80% capacity (lines >= 160 for team).
+	// 5. Auto rolling archive at 85% capacity (lines >= 272 for team).
 	var bigBuf strings.Builder
 	bigBuf.WriteString("# Team Memory\n\n## 实操避坑与有效命令（跨会话复用，淘汰失效条目）\n")
-	for i := 1; i <= 175; i++ {
+	for i := 1; i <= 290; i++ {
 		fmt.Fprintf(&bigBuf, "- [2026-11-%02d] 历史记录条目 #%d\n", (i%28)+1, i)
 	}
 	compDoc, err := svc.WriteMemory(ctx, swarmID, WriteMemoryRequest{
@@ -643,12 +643,12 @@ func TestManagedMemoryPermissionsCASRollbackCompactionAndDrift(t *testing.T) {
 	if !compDoc.Compacted || !strings.Contains(compDoc.ArchivedTo, ".roami/teams/promo/archive/2026-11.md") {
 		t.Fatalf("expected auto compaction to archive/2026-11.md, got %+v", compDoc)
 	}
-	if compDoc.Lines > 160 {
-		t.Fatalf("expected compacted lines <= 160, got %d", compDoc.Lines)
+	if compDoc.Lines > 272 {
+		t.Fatalf("expected compacted lines <= 272, got %d", compDoc.Lines)
 	}
 
-	// 6. Unbreakable giant blob exceeding 16384 B returns ErrMemoryCapacity.
-	giant := "# Unbreakable\n" + strings.Repeat("x", 17000) + "\n"
+	// 6. Unbreakable giant blob exceeding 32768 B returns ErrMemoryCapacity.
+	giant := "# Unbreakable\n" + strings.Repeat("x", 33000) + "\n"
 	if _, err := svc.WriteMemory(ctx, swarmID, WriteMemoryRequest{
 		Scope:         MemoryScopeTeam,
 		Content:       giant,
@@ -657,18 +657,34 @@ func TestManagedMemoryPermissionsCASRollbackCompactionAndDrift(t *testing.T) {
 		t.Fatalf("oversized write = %v, want ErrMemoryCapacity", err)
 	}
 
-	// 7. Out-of-band edit detected by CheckMemoryStatus.
+	// 7. Out-of-band edit detected by CheckMemoryStatus, and CompactMemory syncs digest
+	// without destructively archiving entries when file is below soft limit.
 	statusBefore, err := svc.CheckMemoryStatus(ctx, swarmID)
 	if err != nil || statusBefore.HasDrift {
 		t.Fatalf("expected clean status before bypass edit, got %+v, err=%v", statusBefore, err)
 	}
 	teamPath := filepath.Join(projectDir, ".roami", "teams", "promo", "MEMORY.md")
-	if err := os.WriteFile(teamPath, []byte("# Bypassed externally\n"), 0644); err != nil {
+	bypassContent := "# Bypassed externally\n\n## 实操避坑与有效命令\n- [2026-12-22] keep me\n"
+	if err := os.WriteFile(teamPath, []byte(bypassContent), 0644); err != nil {
 		t.Fatalf("bypass write: %v", err)
 	}
 	statusAfter, err := svc.CheckMemoryStatus(ctx, swarmID)
 	if err != nil || !statusAfter.HasDrift {
 		t.Fatalf("expected HasDrift=true after bypass edit, got %+v, err=%v", statusAfter, err)
+	}
+	syncRes, err := svc.CompactMemory(ctx, swarmID, CompactMemoryRequest{
+		Scope:         MemoryScopeTeam,
+		ActorMemberID: mainID,
+	})
+	if err != nil {
+		t.Fatalf("CompactMemory drift sync: %v", err)
+	}
+	if syncRes.ArchivedEntries != 0 || !strings.Contains(syncRes.Content, "keep me") {
+		t.Fatalf("drift sync below soft limit must not archive entries, got %+v", syncRes)
+	}
+	statusSynced, err := svc.CheckMemoryStatus(ctx, swarmID)
+	if err != nil || statusSynced.HasDrift {
+		t.Fatalf("expected HasDrift=false after CompactMemory sync, got %+v, err=%v", statusSynced, err)
 	}
 	_ = opsID
 }
@@ -791,16 +807,21 @@ func TestMemoryCompactionProtectsCurrentRulesAndNoArchiveOnCapacityError(t *test
 	swarmID := snap.Swarm.ID
 	mainID := snap.Members[0].ID
 
-	// 1. P1-4: Three-section template > 80% protects "现行口径与约束", archives "当前交接上下文"
-	// and oldest dated entries in "实操避坑" chronologically.
+	// 1. P1-4: Three-section template > 85% protects "现行口径与约束" and static role-guide
+	// sections, archives "当前交接上下文" and oldest dated entries in "实操避坑" chronologically,
+	// and prunes empty ### subheadings.
 	var b strings.Builder
 	b.WriteString("# 宣传团队 记忆\n\n")
+	b.WriteString("## 职责\n- 长期核心职责不可归档\n\n")
 	b.WriteString("## 现行口径与约束（长期保留，规则变化时就地改写）\n")
 	b.WriteString("- [2026-10-01] 铁律1：绝不虚报数据\n")
 	b.WriteString("- [2026-10-02] 铁律2：发布前必须复核\n\n")
 	b.WriteString("## 实操避坑与有效命令（跨会话复用，淘汰失效条目）\n")
+	b.WriteString("### 旧专题（应随条目清空而被修剪）\n")
+	b.WriteString("- [2026-10-15] 很老的专题条目\n\n")
+	b.WriteString("### 最新专题\n")
 	b.WriteString("- [2026-12-20] 最新有效命令（应保留）\n")
-	for i := 1; i <= 155; i++ {
+	for i := 1; i <= 265; i++ {
 		fmt.Fprintf(&b, "- [2026-11-%02d] 旧避坑条目 #%d\n", (i%28)+1, i)
 	}
 	b.WriteString("\n## 当前交接上下文（滚动覆盖，结单即清）\n")
@@ -819,11 +840,17 @@ func TestMemoryCompactionProtectsCurrentRulesAndNoArchiveOnCapacityError(t *test
 	if !doc.Compacted {
 		t.Fatalf("expected auto compaction")
 	}
+	if !strings.Contains(doc.Content, "长期核心职责不可归档") {
+		t.Fatalf("static section '职责' must NOT be archived:\n%s", doc.Content)
+	}
 	if !strings.Contains(doc.Content, "铁律1：绝不虚报数据") || !strings.Contains(doc.Content, "铁律2：发布前必须复核") {
 		t.Fatalf("protected section '现行口径与约束' must NOT be archived:\n%s", doc.Content)
 	}
 	if !strings.Contains(doc.Content, "最新有效命令（应保留）") {
 		t.Fatalf("newest dated entry should be kept after oldest-first sort:\n%s", doc.Content)
+	}
+	if strings.Contains(doc.Content, "旧专题（应随条目清空而被修剪）") {
+		t.Fatalf("empty ### subheading should be pruned after compaction:\n%s", doc.Content)
 	}
 	if strings.Contains(doc.Content, "进行中交接 #1\n") {
 		t.Fatalf("handoff context should be archived with highest priority")
@@ -835,7 +862,7 @@ func TestMemoryCompactionProtectsCurrentRulesAndNoArchiveOnCapacityError(t *test
 	_ = os.RemoveAll(archDir)
 	var giant strings.Builder
 	giant.WriteString("# Team\n\n## 现行口径与约束（长期保留）\n")
-	giant.WriteString(strings.Repeat("R", 17000) + "\n\n")
+	giant.WriteString(strings.Repeat("R", 33000) + "\n\n")
 	giant.WriteString("## 实操避坑与有效命令\n- [2026-09-01] old bullet\n")
 
 	if _, err := svc.WriteMemory(ctx, swarmID, WriteMemoryRequest{

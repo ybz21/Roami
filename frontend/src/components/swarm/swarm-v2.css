@@ -2993,7 +2993,14 @@ html[data-pointer="coarse"] .swarm-v2-exec-opt {
 .swarm-v2-memory-path-acts {
   display: flex;
   align-items: center;
-  gap: var(--sp-1);
+  gap: var(--sp-2);
+  flex: 0 0 auto;
+}
+
+.swarm-v2-memory-usage {
+  font-size: var(--fs-micro);
+  color: var(--text-dim);
+  white-space: nowrap;
   flex: 0 0 auto;
 }
 

@@ -20,12 +20,12 @@ const (
 	MemoryScopeTeam   = "team"
 	MemoryScopeMember = "member"
 
-	teamMemoryMaxBytes   = 16384
-	teamMemoryMaxLines   = 200
-	memberMemoryMaxBytes = 16384
-	memberMemoryMaxLines = 240
+	teamMemoryMaxBytes   = 32768
+	teamMemoryMaxLines   = 320
+	memberMemoryMaxBytes = 32768
+	memberMemoryMaxLines = 400
 
-	memorySoftRatioPercent   = 80
+	memorySoftRatioPercent   = 85
 	memoryTargetRatioPercent = 70
 	memoryRollbackSlots      = 3
 
@@ -411,7 +411,7 @@ func (s *Service) CompactMemory(ctx context.Context, swarmID string, req Compact
 		return MemoryCompactResult{}, err
 	}
 
-	existing, currentSHA, origBytes, _, exists, err := readMemoryFile(target.absPath)
+	existing, currentSHA, origBytes, origLines, exists, err := readMemoryFile(target.absPath)
 	if err != nil {
 		return MemoryCompactResult{}, err
 	}
@@ -429,8 +429,62 @@ func (s *Service) CompactMemory(ctx context.Context, swarmID string, req Compact
 		}, nil
 	}
 
+	syncDigestIfNeeded := func() (int64, error) {
+		nowMS := s.nowTime().UnixMilli()
+		var recordedSHA string
+		var updatedMS int64
+		syncErr := s.store.WithInstance(entry.ID, func(db *InstanceDB) error {
+			if md, mdErr := db.GetMemoryDigest(target.scopeKey); mdErr == nil {
+				recordedSHA = md.SHA256
+				updatedMS = md.UpdatedMS
+			}
+			if recordedSHA == currentSHA {
+				return nil
+			}
+			updatedMS = nowMS
+			_, uErr := db.UpsertMemoryDigest(MemoryDigest{
+				ScopeKey:  target.scopeKey,
+				Path:      target.relPath,
+				SHA256:    currentSHA,
+				Bytes:     origBytes,
+				Lines:     origLines,
+				UpdatedMS: nowMS,
+			})
+			return uErr
+		})
+		return updatedMS, syncErr
+	}
+
+	// If the file is already comfortably below the soft limit, only sync out-of-band
+	// digest drift instead of destructively archiving active entries.
+	if origBytes < target.softBytes && origLines < target.softLines {
+		updatedMS, syncErr := syncDigestIfNeeded()
+		if syncErr != nil {
+			return MemoryCompactResult{}, syncErr
+		}
+		return MemoryCompactResult{
+			MemoryDocument: MemoryDocument{
+				Scope:      target.scope,
+				ScopeKey:   target.scopeKey,
+				MemberSlug: target.memberSlug,
+				Path:       target.relPath,
+				Content:    existing,
+				SHA256:     currentSHA,
+				Bytes:      origBytes,
+				Lines:      origLines,
+				Exists:     true,
+				MaxBytes:   target.maxBytes,
+				MaxLines:   target.maxLines,
+				Compacted:  false,
+				UpdatedMS:  updatedMS,
+			},
+		}, nil
+	}
+
 	// Pure-memory compaction planning + hard capacity check BEFORE touching archive files.
-	compacted, archivedByMonth, archivedCount := compactMemoryContent(existing, target.maxBytes*50/100, target.maxLines*50/100, s.nowTime().Format("2006-01"), true)
+	targetBytes := target.maxBytes * memoryTargetRatioPercent / 100
+	targetLines := target.maxLines * memoryTargetRatioPercent / 100
+	compacted, archivedByMonth, archivedCount := compactMemoryContent(existing, targetBytes, targetLines, s.nowTime().Format("2006-01"), false)
 	plannedBytes := int64(len(compacted))
 	plannedLines := countMemoryLines(compacted)
 	if plannedBytes > target.maxBytes || plannedLines > target.maxLines {
@@ -439,6 +493,10 @@ func (s *Service) CompactMemory(ctx context.Context, swarmID string, req Compact
 	}
 
 	if archivedCount == 0 {
+		updatedMS, syncErr := syncDigestIfNeeded()
+		if syncErr != nil {
+			return MemoryCompactResult{}, syncErr
+		}
 		doc := MemoryDocument{
 			Scope:      target.scope,
 			ScopeKey:   target.scopeKey,
@@ -447,11 +505,12 @@ func (s *Service) CompactMemory(ctx context.Context, swarmID string, req Compact
 			Content:    existing,
 			SHA256:     currentSHA,
 			Bytes:      origBytes,
-			Lines:      countMemoryLines(existing),
+			Lines:      origLines,
 			Exists:     true,
 			MaxBytes:   target.maxBytes,
 			MaxLines:   target.maxLines,
 			Compacted:  false,
+			UpdatedMS:  updatedMS,
 		}
 		return MemoryCompactResult{MemoryDocument: doc}, nil
 	}
@@ -533,7 +592,7 @@ func (s *Service) CheckMemoryStatus(ctx context.Context, swarmID string) (Memory
 		}
 		overSoft := exists && (size >= target.softBytes || lines >= target.softLines)
 		overHard := exists && (size > target.maxBytes || lines > target.maxLines)
-		overLimit := overSoft || overHard
+		overLimit := overHard
 
 		if drifted {
 			report.HasDrift = true
@@ -824,7 +883,15 @@ func classifyMemorySection(heading string) (protected bool, priority int) {
 	h := strings.TrimSpace(heading)
 	// Chinese headings remain compatible; common English headings receive the same policy.
 	lower := strings.ToLower(h)
-	if strings.Contains(h, "现行口径") || strings.Contains(h, "现行规则") || strings.Contains(h, "长期保留") || strings.Contains(lower, "current") || strings.Contains(lower, "rules") {
+	for _, kw := range []string{
+		"现行口径", "现行规则", "长期保留",
+		"职责", "关键产物", "产物铁律", "实测 CLI", "交付与放行", "经验自固化", "红线", "工作流程", "验收标准",
+	} {
+		if strings.Contains(h, kw) {
+			return true, 99
+		}
+	}
+	if strings.Contains(lower, "current") || strings.Contains(lower, "rules") {
 		return true, 99
 	}
 	if strings.Contains(h, "当前交接上下文") || strings.Contains(h, "交接上下文") || strings.Contains(lower, "handoff") {
@@ -836,20 +903,21 @@ func classifyMemorySection(heading string) (protected bool, priority int) {
 	return false, 2
 }
 
-// compactMemoryContent protects "现行口径与约束" by default and prioritizes archiving
-// "当前交接上下文" then "实操避坑/实操经验沉淀" entries, sorting dated items chronologically
-// oldest-first before undated bullets.
+// compactMemoryContent protects "现行口径与约束" and static role-guide sections by default,
+// prioritizes archiving "当前交接上下文" then "实操避坑/实操经验沉淀" entries chronologically,
+// keeps indented continuation lines attached to their bullet, and prunes empty ### subheadings.
 func compactMemoryContent(content string, targetBytes int64, targetLines int, fallbackMonth string, force bool) (string, map[string][]string, int) {
 	lines := strings.Split(strings.TrimRight(content, "\n"), "\n")
 	archivedByMonth := make(map[string][]string)
 
 	type archCandidate struct {
-		idx      int
+		startIdx int
+		endIdx   int // exclusive
 		priority int
 		isDated  bool
 		dateKey  string // YYYY-MM-DD or YYYY-MM for chronological sort
 		month    string // YYYY-MM
-		line     string
+		block    string
 	}
 
 	var candidates []archCandidate
@@ -857,7 +925,8 @@ func compactMemoryContent(content string, targetBytes int64, targetLines int, fa
 	currentProtected := false
 	currentPriority := 2
 
-	for i, line := range lines {
+	for i := 0; i < len(lines); i++ {
+		line := lines[i]
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "## ") {
 			currentProtected, currentPriority = classifyMemorySection(trimmed)
@@ -871,36 +940,47 @@ func compactMemoryContent(content string, targetBytes int64, targetLines int, fa
 		if currentProtected {
 			continue
 		}
-		if m := memoryDatedEntryRe.FindStringSubmatch(trimmed); len(m) == 2 {
-			dateKey := m[1]
-			month := dateKey
+
+		isTopBullet := (strings.HasPrefix(line, "- ") || strings.HasPrefix(line, "* "))
+		var isDated bool
+		var dateKey, month string
+		if m := memoryDatedEntryRe.FindStringSubmatch(trimmed); len(m) == 2 && isTopBullet {
+			isDated = true
+			dateKey = m[1]
+			month = dateKey
 			if len(month) > 7 {
 				month = month[:7]
 			}
-			candidates = append(candidates, archCandidate{
-				idx:      i,
-				priority: currentPriority,
-				isDated:  true,
-				dateKey:  dateKey,
-				month:    month,
-				line:     line,
-			})
-			continue
-		}
-		if strings.HasPrefix(trimmed, "- ") || strings.HasPrefix(trimmed, "* ") {
-			month := currentHeadingMonth
+		} else if isTopBullet {
+			month = currentHeadingMonth
 			if month == "" {
 				month = fallbackMonth
 			}
-			candidates = append(candidates, archCandidate{
-				idx:      i,
-				priority: currentPriority,
-				isDated:  false,
-				dateKey:  "9999-99-99",
-				month:    month,
-				line:     line,
-			})
+			dateKey = "9999-99-99"
+		} else {
+			continue
 		}
+
+		// Attach any indented continuation lines immediately following this bullet.
+		end := i + 1
+		for end < len(lines) {
+			next := lines[end]
+			if len(next) > 0 && (next[0] == ' ' || next[0] == '\t') {
+				end++
+				continue
+			}
+			break
+		}
+		candidates = append(candidates, archCandidate{
+			startIdx: i,
+			endIdx:   end,
+			priority: currentPriority,
+			isDated:  isDated,
+			dateKey:  dateKey,
+			month:    month,
+			block:    strings.Join(lines[i:end], "\n"),
+		})
+		i = end - 1
 	}
 
 	if len(candidates) == 0 {
@@ -919,7 +999,7 @@ func compactMemoryContent(content string, targetBytes int64, targetLines int, fa
 		if a.dateKey != b.dateKey {
 			return a.dateKey < b.dateKey
 		}
-		return a.idx < b.idx
+		return a.startIdx < b.startIdx
 	})
 
 	datedCount := 0
@@ -944,13 +1024,16 @@ func compactMemoryContent(content string, targetBytes int64, targetLines int, fa
 		if !needMore {
 			break
 		}
-		if curLines <= 3 {
+		span := c.endIdx - c.startIdx
+		if curLines-span < 3 {
 			break
 		}
-		removeIdx[c.idx] = true
-		archivedByMonth[c.month] = append(archivedByMonth[c.month], c.line)
-		curBytes -= int64(len(c.line) + 1)
-		curLines--
+		for idx := c.startIdx; idx < c.endIdx; idx++ {
+			removeIdx[idx] = true
+		}
+		archivedByMonth[c.month] = append(archivedByMonth[c.month], c.block)
+		curBytes -= int64(len(c.block) + 1)
+		curLines -= span
 		archivedCount++
 	}
 
@@ -964,7 +1047,42 @@ func compactMemoryContent(content string, targetBytes int64, targetLines int, fa
 			kept = append(kept, line)
 		}
 	}
+	kept = pruneEmptySubheadings(kept)
 	return strings.Join(kept, "\n") + "\n", archivedByMonth, archivedCount
+}
+
+// pruneEmptySubheadings removes level-3+ headings (### / ####) that have no remaining
+// body content before the next heading or EOF, and collapses runs of blank lines.
+func pruneEmptySubheadings(lines []string) []string {
+	out := make([]string, 0, len(lines))
+	for i := 0; i < len(lines); i++ {
+		trimmed := strings.TrimSpace(lines[i])
+		if strings.HasPrefix(trimmed, "### ") || strings.HasPrefix(trimmed, "#### ") {
+			hasBody := false
+			for j := i + 1; j < len(lines); j++ {
+				t := strings.TrimSpace(lines[j])
+				if t == "" {
+					continue
+				}
+				if strings.HasPrefix(t, "#") {
+					break
+				}
+				hasBody = true
+				break
+			}
+			if !hasBody {
+				continue
+			}
+		}
+		if trimmed == "" && len(out) > 0 && strings.TrimSpace(out[len(out)-1]) == "" {
+			continue
+		}
+		out = append(out, lines[i])
+	}
+	for len(out) > 0 && strings.TrimSpace(out[len(out)-1]) == "" {
+		out = out[:len(out)-1]
+	}
+	return out
 }
 
 func writeMemoryArchives(projectDir, archiveRel, archiveDir string, archivedByMonth map[string][]string) (string, error) {
