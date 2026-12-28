@@ -27,16 +27,204 @@ const (
 // Feishu uses two QR steps: step="config" (create/bind app via lark-cli config init)
 // followed by step="login" (user OAuth via lark-cli auth login).
 type OAuthJob struct {
-	AccountID        string `json:"account_id"`
-	Platform         string `json:"platform"`
-	Step             string `json:"step,omitempty"` // config | login
-	State            string `json:"state"`          // starting | waiting | completed | failed
-	AuthorizationURL string `json:"authorization_url,omitempty"`
-	Message          string `json:"message,omitempty"`
-	PID              int    `json:"pid,omitempty"`
-	LogFile          string `json:"log_file,omitempty"`
-	Profile          string `json:"profile,omitempty"`
-	UpdatedAt        string `json:"updated_at"`
+	AccountID        string   `json:"account_id"`
+	Platform         string   `json:"platform"`
+	Step             string   `json:"step,omitempty"` // config | login
+	State            string   `json:"state"`          // starting | waiting | completed | failed
+	AuthorizationURL string   `json:"authorization_url,omitempty"`
+	Message          string   `json:"message,omitempty"`
+	PID              int      `json:"pid,omitempty"`
+	LogFile          string   `json:"log_file,omitempty"`
+	Profile          string   `json:"profile,omitempty"`
+	RequestedScopes  []string `json:"requested_scopes,omitempty"`
+	UpdatedAt        string   `json:"updated_at"`
+}
+
+// OAuthPermissionScope reports whether a single OAuth scope is granted.
+type OAuthPermissionScope struct {
+	Scope   string `json:"scope"`
+	Granted bool   `json:"granted"`
+}
+
+// OAuthPermissionGroup groups related Feishu scopes for UI presentation.
+type OAuthPermissionGroup struct {
+	ID      string                 `json:"id"`
+	Ready   bool                   `json:"ready"`
+	Granted int                    `json:"granted"`
+	Total   int                    `json:"total"`
+	Scopes  []OAuthPermissionScope `json:"scopes"`
+}
+
+// OAuthPermissionsResult is the structured permission status returned to the Web UI.
+type OAuthPermissionsResult struct {
+	AccountID     string                 `json:"account_id"`
+	Platform      string                 `json:"platform"`
+	Profile       string                 `json:"profile"`
+	AppConfigured bool                   `json:"app_configured"`
+	UserAvailable bool                   `json:"user_available"`
+	GrantedScopes []string               `json:"granted_scopes"`
+	Groups        []OAuthPermissionGroup `json:"groups"`
+}
+
+var (
+	feishuReadScopes = []string{
+		"im:message:readonly",
+		"search:message",
+		"im:chat:read",
+		"im:message.p2p_msg:get_as_user",
+		"im:message.group_msg:get_as_user",
+		"contact:user:search",
+	}
+	feishuSendScopes = []string{
+		"im:message.send_as_user",
+		"im:message",
+	}
+	validScopeRe = regexp.MustCompile(`^[a-zA-Z0-9:._-]+$`)
+)
+
+func parseScopeList(raw string) []string {
+	parts := strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ',' || r == ' ' || r == '\t' || r == '\n' || r == '\r'
+	})
+	seen := make(map[string]bool, len(parts))
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p == "" || !validScopeRe.MatchString(p) || seen[p] {
+			continue
+		}
+		seen[p] = true
+		out = append(out, p)
+	}
+	return out
+}
+
+func hasFeishuScope(granted map[string]bool, scope string) bool {
+	if granted[scope] {
+		return true
+	}
+	if scope == "im:message.send_as_user" && granted["im:message:send_as_user"] {
+		return true
+	}
+	if scope == "im:message:send_as_user" && granted["im:message.send_as_user"] {
+		return true
+	}
+	return false
+}
+
+func includesFeishuSendScope(scopes []string) bool {
+	for _, s := range scopes {
+		if s == "im:message.send_as_user" || s == "im:message:send_as_user" {
+			return true
+		}
+	}
+	return false
+}
+
+func buildFeishuLoginArgs(profile string, requestedScopes []string) []string {
+	if len(requestedScopes) > 0 {
+		return []string{"auth", "login", "--scope", strings.Join(requestedScopes, " "), "--no-wait", "--json", "--profile", profile}
+	}
+	return []string{"auth", "login", "--domain", "im,contact", "--scope", "im:message.send_as_user", "--no-wait", "--json", "--profile", profile}
+}
+
+func parseFeishuOAuthPermissions(accountID, profile string, raw []byte) OAuthPermissionsResult {
+	var parsed map[string]any
+	_ = json.Unmarshal(raw, &parsed)
+
+	appID, _ := parsed["appId"].(string)
+	identities, _ := parsed["identities"].(map[string]any)
+	userObj, _ := identities["user"].(map[string]any)
+	userAvail, _ := userObj["available"].(bool)
+	scopeStr, _ := userObj["scope"].(string)
+
+	grantedList := parseScopeList(scopeStr)
+	grantedSet := make(map[string]bool, len(grantedList))
+	if userAvail {
+		for _, s := range grantedList {
+			grantedSet[s] = true
+		}
+	}
+
+	buildGroup := func(id string, scopes []string) OAuthPermissionGroup {
+		items := make([]OAuthPermissionScope, 0, len(scopes))
+		grantedCount := 0
+		for _, s := range scopes {
+			ok := userAvail && hasFeishuScope(grantedSet, s)
+			if ok {
+				grantedCount++
+			}
+			items = append(items, OAuthPermissionScope{Scope: s, Granted: ok})
+		}
+		ready := userAvail && grantedCount == len(scopes)
+		if id == "messages_send" && userAvail && hasFeishuScope(grantedSet, "im:message.send_as_user") {
+			ready = true
+		}
+		return OAuthPermissionGroup{
+			ID:      id,
+			Ready:   ready,
+			Granted: grantedCount,
+			Total:   len(scopes),
+			Scopes:  items,
+		}
+	}
+
+	return OAuthPermissionsResult{
+		AccountID:     accountID,
+		Platform:      "feishu",
+		Profile:       profile,
+		AppConfigured: strings.TrimSpace(appID) != "",
+		UserAvailable: userAvail,
+		GrantedScopes: grantedList,
+		Groups: []OAuthPermissionGroup{
+			buildGroup("messages_read", feishuReadScopes),
+			buildGroup("messages_send", feishuSendScopes),
+		},
+	}
+}
+
+// oauthPermissions returns structured Feishu permission group status for the Web UI.
+func oauthPermissions(ctx *sdk.Ctx, args map[string]string) (any, error) {
+	if err := requireWebActor(ctx, "oauth-permissions"); err != nil {
+		return nil, err
+	}
+	accountID := strings.TrimSpace(args["account_id"])
+	if accountID == "" {
+		return nil, fmt.Errorf("account_id is required")
+	}
+	accounts, err := loadAccounts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	acc, err := resolveTargetAccount(accounts, accountID, "")
+	if err != nil {
+		return nil, err
+	}
+	if acc.Platform != "feishu" {
+		return nil, fmt.Errorf("platform %q does not support oauth-permissions", acc.Platform)
+	}
+	bin := findPlatformBinary("lark-cli", os.Getenv("ROAMI_LARK_CLI"))
+	if bin == "" {
+		return nil, fmt.Errorf("未检测到飞书官方 CLI")
+	}
+	profile := acc.Profile
+	if profile == "" {
+		profile = acc.ID
+	}
+
+	cctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(cctx, bin, "auth", "status", "--json", "--profile", profile)
+	cmd.Env = sanitizedCLIEnv(acc)
+	if acc.CLIHome != "" {
+		cmd.Dir = acc.CLIHome
+	}
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	_ = cmd.Run()
+
+	return parseFeishuOAuthPermissions(acc.ID, profile, out.Bytes()), nil
 }
 
 // SyncCursor tracks per-account incremental pull and rule-evaluation watermarks.
@@ -246,11 +434,15 @@ func oauthStart(ctx *sdk.Ctx, args map[string]string) (any, error) {
 	if profile == "" {
 		profile = acc.ID
 	}
+	var requestedScopes []string
+	if acc.Platform == "feishu" && step == "login" {
+		requestedScopes = parseScopeList(args["scopes"])
+	}
 	safeID := safeFileRe.ReplaceAllString(acc.ID, "_")
 	logPath := filepath.Join(oauthRuntimeDir(), fmt.Sprintf("%s_%s.log", safeID, step))
 
 	// Fast-path: if this step is already satisfied, skip re-spawning the CLI.
-	if ok, msg, userID := verifyPlatformAuth(acc, profile, step); ok {
+	if ok, msg, userID := verifyPlatformAuth(acc, profile, step, requestedScopes); ok {
 		if acc.Platform == "dingtalk" || step == "login" {
 			markAccountConnected(ctx, acc.ID, profile, userID)
 		} else if acc.Profile == "" {
@@ -263,12 +455,13 @@ func oauthStart(ctx *sdk.Ctx, args map[string]string) (any, error) {
 			_ = saveAccounts(ctx, accounts)
 		}
 		job := OAuthJob{
-			AccountID: acc.ID,
-			Platform:  acc.Platform,
-			Step:      step,
-			State:     "completed",
-			Profile:   profile,
-			Message:   msg,
+			AccountID:       acc.ID,
+			Platform:        acc.Platform,
+			Step:            step,
+			State:           "completed",
+			Profile:         profile,
+			RequestedScopes: requestedScopes,
+			Message:         msg,
 		}
 		saveOAuthJob(ctx, job)
 		return job, nil
@@ -278,7 +471,7 @@ func oauthStart(ctx *sdk.Ctx, args map[string]string) (any, error) {
 	// then spawn a detached `--device-code` waiter so the user can scan QR 2.
 	if acc.Platform == "feishu" && step == "login" {
 		startCtx, startCancel := context.WithTimeout(context.Background(), 20*time.Second)
-		cmd := exec.CommandContext(startCtx, bin, "auth", "login", "--domain", "im,contact", "--scope", "im:message.send_as_user", "--no-wait", "--json", "--profile", profile)
+		cmd := exec.CommandContext(startCtx, bin, buildFeishuLoginArgs(profile, requestedScopes)...)
 		cmd.Env = sanitizedCLIEnv(acc)
 		if acc.CLIHome != "" {
 			_ = os.MkdirAll(acc.CLIHome, 0o700)
@@ -303,12 +496,13 @@ func oauthStart(ctx *sdk.Ctx, args map[string]string) (any, error) {
 				errMsg = errMsg[:220]
 			}
 			job := OAuthJob{
-				AccountID: acc.ID,
-				Platform:  acc.Platform,
-				Step:      "login",
-				State:     "failed",
-				Profile:   profile,
-				Message:   fmt.Sprintf("获取飞书本人授权二维码失败（请确认已完成第 1 步配置应用）：%s", errMsg),
+				AccountID:       acc.ID,
+				Platform:        acc.Platform,
+				Step:            "login",
+				State:           "failed",
+				Profile:         profile,
+				RequestedScopes: requestedScopes,
+				Message:         fmt.Sprintf("获取飞书本人授权二维码失败（请确认已完成第 1 步配置应用）：%s", errMsg),
 			}
 			saveOAuthJob(ctx, job)
 			return job, nil
@@ -317,17 +511,22 @@ func oauthStart(ctx *sdk.Ctx, args map[string]string) (any, error) {
 		pid, err := spawnDetachedCLI(acc, bin, []string{"auth", "login", "--device-code", deviceCode, "--json", "--profile", profile}, logPath)
 		if err != nil {
 			job := OAuthJob{
-				AccountID: acc.ID,
-				Platform:  acc.Platform,
-				Step:      "login",
-				State:     "failed",
-				Profile:   profile,
-				Message:   fmt.Sprintf("启动飞书授权监听进程失败：%v", err),
+				AccountID:       acc.ID,
+				Platform:        acc.Platform,
+				Step:            "login",
+				State:           "failed",
+				Profile:         profile,
+				RequestedScopes: requestedScopes,
+				Message:         fmt.Sprintf("启动飞书授权监听进程失败：%v", err),
 			}
 			saveOAuthJob(ctx, job)
 			return job, nil
 		}
 
+		waitMsg := "请使用手机飞书扫码完成本人授权（二维码 2/2）"
+		if len(requestedScopes) > 0 {
+			waitMsg = "请使用手机飞书扫码完成所选权限授权"
+		}
 		job := OAuthJob{
 			AccountID:        acc.ID,
 			Platform:         acc.Platform,
@@ -337,7 +536,8 @@ func oauthStart(ctx *sdk.Ctx, args map[string]string) (any, error) {
 			PID:              pid,
 			LogFile:          logPath,
 			Profile:          profile,
-			Message:          "请使用手机飞书扫码完成本人授权（二维码 2/2）",
+			RequestedScopes:  requestedScopes,
+			Message:          waitMsg,
 		}
 		saveOAuthJob(ctx, job)
 		return job, nil
@@ -414,7 +614,7 @@ func oauthStart(ctx *sdk.Ctx, args map[string]string) (any, error) {
 	return job, nil
 }
 
-func verifyPlatformAuth(acc ConnectorAccount, profile, step string) (bool, string, string) {
+func verifyPlatformAuth(acc ConnectorAccount, profile, step string, requestedScopes []string) (bool, string, string) {
 	cctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	switch acc.Platform {
@@ -444,8 +644,27 @@ func verifyPlatformAuth(acc ConnectorAccount, profile, step string) (bool, strin
 			identities, _ := parsed["identities"].(map[string]any)
 			userObj, _ := identities["user"].(map[string]any)
 			scopeStr, _ := userObj["scope"].(string)
-			if avail, _ := userObj["available"].(bool); avail && (strings.Contains(scopeStr, "im:message.send_as_user") || strings.Contains(scopeStr, "im:message:send_as_user")) {
-				openID, _ := userObj["openId"].(string)
+			avail, _ := userObj["available"].(bool)
+			if !avail {
+				return false, "", ""
+			}
+			openID, _ := userObj["openId"].(string)
+			grantedSet := make(map[string]bool)
+			for _, s := range parseScopeList(scopeStr) {
+				grantedSet[s] = true
+			}
+			if len(requestedScopes) > 0 {
+				for _, req := range requestedScopes {
+					if !hasFeishuScope(grantedSet, req) {
+						return false, "", ""
+					}
+				}
+				if includesFeishuSendScope(requestedScopes) {
+					return true, "飞书本人授权已完成（含发信权限），可以开始同步与发信", openID
+				}
+				return true, "飞书读取消息权限已授权，可以开始同步消息", openID
+			}
+			if hasFeishuScope(grantedSet, "im:message.send_as_user") {
 				return true, "飞书本人授权已完成（含收发消息权限），可以开始同步与发信", openID
 			}
 		}
@@ -542,7 +761,7 @@ func oauthStatus(ctx *sdk.Ctx, args map[string]string) (any, error) {
 			if profile == "" {
 				profile = acc.ID
 			}
-			if ok, msg, userID := verifyPlatformAuth(acc, profile, job.Step); ok {
+			if ok, msg, userID := verifyPlatformAuth(acc, profile, job.Step, job.RequestedScopes); ok {
 				job.State = "completed"
 				job.AuthorizationURL = ""
 				job.Message = msg

@@ -79,8 +79,193 @@
     selectedChatKey: '',
     messages: [],
     messagesByChat: {},
+    pendingItems: [],
+    missingSendScope: null,
     drawerTab: 'accounts',
     ruleView: 'visual',
+  }
+
+  let scopePollTimer = null
+
+  function clearScopePoll() {
+    if (scopePollTimer) {
+      clearInterval(scopePollTimer)
+      scopePollTimer = null
+    }
+  }
+
+  function isMissingScopeError(err) {
+    const raw = String(err?.message || err || '')
+    const lower = raw.toLowerCase()
+    return lower.includes('missing_scope') ||
+      (lower.includes('send_as_user') && (lower.includes('scope') || lower.includes('permission') || lower.includes('权限')))
+  }
+
+  async function handleMissingSendScope(accountId) {
+    const acc = state.accounts.find((a) => a.id === accountId)
+    clearScopePoll()
+    state.missingSendScope = {
+      accountId,
+      accountName: acc?.name || accountId,
+      authUrl: '',
+      statusMsg: '',
+      loading: false,
+    }
+    renderPendingBanner()
+    await toast('warning', '当前账号缺少本人发信权限，请点击下方「一键补齐发信权限」完成授权')
+  }
+
+  async function requestSendScopeGrant(accountId) {
+    if (!accountId || !state.missingSendScope) return
+    clearScopePoll()
+    state.missingSendScope.loading = true
+    state.missingSendScope.statusMsg = '正在获取飞书发信授权链接...'
+    renderPendingBanner()
+    try {
+      const job = await runCmd('im-bridge.oauth-start', {
+        account_id: accountId,
+        step: 'login',
+        scopes: 'im:message.send_as_user',
+      })
+      if (!state.missingSendScope || state.missingSendScope.accountId !== accountId) return
+      state.missingSendScope.loading = false
+      if (job?.state === 'completed') {
+        state.missingSendScope = null
+        renderPendingBanner()
+        await toast('success', '本人发信权限已补齐，可重新发送消息')
+        return
+      }
+      if (job?.authorization_url) {
+        state.missingSendScope.authUrl = job.authorization_url
+        state.missingSendScope.statusMsg = job.message || '请打开授权链接完成飞书发信授权，完成后自动生效'
+        renderPendingBanner()
+        let attempts = 0
+        scopePollTimer = setInterval(async () => {
+          attempts += 1
+          if (attempts > 60 || !state.missingSendScope || state.missingSendScope.accountId !== accountId) {
+            clearScopePoll()
+            return
+          }
+          try {
+            const st = await runCmd('im-bridge.oauth-status', { account_id: accountId })
+            if (st?.state === 'completed') {
+              clearScopePoll()
+              state.missingSendScope = null
+              renderPendingBanner()
+              await toast('success', '本人发信权限已补齐，可重新发送消息')
+            } else if (st?.state === 'failed') {
+              clearScopePoll()
+              if (state.missingSendScope) {
+                state.missingSendScope.statusMsg = st.message || '授权未完成，请重试'
+                renderPendingBanner()
+              }
+            }
+          } catch {}
+        }, 2000)
+        return
+      }
+      state.missingSendScope.statusMsg = job?.message || '获取授权链接失败，请重试'
+      renderPendingBanner()
+      await toast('error', state.missingSendScope.statusMsg)
+    } catch (e) {
+      if (state.missingSendScope && state.missingSendScope.accountId === accountId) {
+        state.missingSendScope.loading = false
+        state.missingSendScope.statusMsg = String(e?.message || e || '获取授权链接失败')
+        renderPendingBanner()
+      }
+      await toast('error', String(e?.message || e))
+    }
+  }
+
+  function renderPendingBanner() {
+    const banner = document.getElementById('pendingBanner')
+    const items = state.pendingItems || []
+    const scopeNotice = state.missingSendScope
+    if (!items.length && !scopeNotice) {
+      banner.hidden = true
+      banner.innerHTML = ''
+      return
+    }
+    banner.hidden = false
+    banner.innerHTML = ''
+
+    if (scopeNotice) {
+      const row = document.createElement('div')
+      row.className = 'im-confirm-item'
+      const info = document.createElement('div')
+      const accLabel = scopeNotice.accountName ? `（${esc(scopeNotice.accountName)}）` : ''
+      info.innerHTML = `<span class="im-pill warn">缺少发信权限</span> <strong>当前账号缺少本人发信权限${accLabel}</strong>${scopeNotice.statusMsg ? ` · ${esc(scopeNotice.statusMsg)}` : ''}`
+      const ops = document.createElement('div')
+      ops.className = 'im-actions'
+
+      if (scopeNotice.authUrl) {
+        const safeUrl = sanitizeHref(scopeNotice.authUrl)
+        if (safeUrl) {
+          const link = document.createElement('a')
+          link.className = 'im-btn primary'
+          link.href = safeUrl
+          link.target = '_blank'
+          link.rel = 'noopener noreferrer'
+          link.textContent = '打开授权链接'
+          ops.appendChild(link)
+        }
+      }
+
+      const grantBtn = document.createElement('button')
+      grantBtn.type = 'button'
+      grantBtn.className = scopeNotice.authUrl ? 'im-btn ghost' : 'im-btn primary'
+      grantBtn.disabled = !!scopeNotice.loading
+      grantBtn.textContent = scopeNotice.loading ? '获取中...' : (scopeNotice.authUrl ? '重新获取链接' : '一键补齐发信权限')
+      grantBtn.onclick = () => void requestSendScopeGrant(scopeNotice.accountId)
+
+      const closeBtn = document.createElement('button')
+      closeBtn.type = 'button'
+      closeBtn.className = 'im-btn ghost'
+      closeBtn.textContent = '关闭'
+      closeBtn.onclick = () => {
+        clearScopePoll()
+        state.missingSendScope = null
+        renderPendingBanner()
+      }
+
+      ops.appendChild(grantBtn)
+      ops.appendChild(closeBtn)
+      row.appendChild(info)
+      row.appendChild(ops)
+      banner.appendChild(row)
+    }
+
+    items.forEach((item) => {
+      const row = document.createElement('div')
+      row.className = 'im-confirm-item'
+      row.innerHTML = `<div><span class="im-pill warn">Agent 待确认发信</span> <strong>${esc(platformName(item.platform))} → ${esc(item.chat_name || item.chat_id)}</strong>：${esc(item.text)}</div>`
+      const ops = document.createElement('div')
+      ops.className = 'im-actions'
+      const okBtn = document.createElement('button')
+      okBtn.type = 'button'; okBtn.className = 'im-btn primary'; okBtn.textContent = '确认发送'
+      okBtn.onclick = async () => {
+        try {
+          const rec = await runCmd('im-bridge.confirm-send', { confirm_id: item.confirm_id, confirm_token: item.confirm_token })
+          if (state.missingSendScope && state.missingSendScope.accountId === item.account_id) {
+            clearScopePoll()
+            state.missingSendScope = null
+          }
+          await toast('success', rec?.message_id ? `已发送 (${rec.message_id})` : '已发送')
+          await loadPending(); await loadChats()
+        } catch (err) {
+          if (isMissingScopeError(err)) {
+            await handleMissingSendScope(item.account_id)
+          } else {
+            await toast('error', String(err.message || err))
+          }
+        }
+      }
+      const cancelBtn = document.createElement('button')
+      cancelBtn.type = 'button'; cancelBtn.className = 'im-btn ghost'; cancelBtn.textContent = '取消'
+      cancelBtn.onclick = async () => { await runCmd('im-bridge.pending-cancel', { confirm_id: item.confirm_id }); await loadPending() }
+      ops.appendChild(okBtn); ops.appendChild(cancelBtn)
+      row.appendChild(ops); banner.appendChild(row)
+    })
   }
 
   const platformName = (p) => ({ feishu: '飞书', dingtalk: '钉钉', email: '邮箱', slack: 'Slack', github: 'GitHub' }[p] || p)
@@ -710,35 +895,14 @@
   }
 
   async function loadPending() {
-    const banner = document.getElementById('pendingBanner')
     try {
       const res = await runCmd('im-bridge.pending-list', {})
-      const items = res?.items || []
-      if (!items.length) { banner.hidden = true; banner.innerHTML = ''; return }
-      banner.hidden = false
-      banner.innerHTML = ''
-      items.forEach((item) => {
-        const row = document.createElement('div')
-        row.className = 'im-confirm-item'
-        row.innerHTML = `<div><span class="im-pill warn">Agent 待确认发信</span> <strong>${esc(platformName(item.platform))} → ${esc(item.chat_name || item.chat_id)}</strong>：${esc(item.text)}</div>`
-        const ops = document.createElement('div')
-        ops.className = 'im-actions'
-        const okBtn = document.createElement('button')
-        okBtn.type = 'button'; okBtn.className = 'im-btn primary'; okBtn.textContent = '确认发送'
-        okBtn.onclick = async () => {
-          try {
-            const rec = await runCmd('im-bridge.confirm-send', { confirm_id: item.confirm_id, confirm_token: item.confirm_token })
-            await toast('success', rec?.message_id ? `已发送 (${rec.message_id})` : '已发送')
-            await loadPending(); await loadChats()
-          } catch (err) { await toast('error', String(err.message || err)) }
-        }
-        const cancelBtn = document.createElement('button')
-        cancelBtn.type = 'button'; cancelBtn.className = 'im-btn ghost'; cancelBtn.textContent = '取消'
-        cancelBtn.onclick = async () => { await runCmd('im-bridge.pending-cancel', { confirm_id: item.confirm_id }); await loadPending() }
-        ops.appendChild(okBtn); ops.appendChild(cancelBtn)
-        row.appendChild(ops); banner.appendChild(row)
-      })
-    } catch { banner.hidden = true }
+      state.pendingItems = res?.items || []
+      renderPendingBanner()
+    } catch {
+      state.pendingItems = []
+      renderPendingBanner()
+    }
   }
 
   // Filters & Composer
@@ -764,11 +928,22 @@
     try {
       const receipt = await runCmd('im-bridge.ui-send', { account_id: accountId, chat_id: chatId, text })
       input.value = ''
+      if (state.missingSendScope && state.missingSendScope.accountId === accountId) {
+        clearScopePoll()
+        state.missingSendScope = null
+        renderPendingBanner()
+      }
       await toast('success', receipt?.message_id ? `已发送 (${receipt.message_id})` : '已发送')
       delete state.messagesByChat[state.selectedChatKey]
       const chat = state.chats.find((c) => `${c.account_id}:${c.chat_id}` === state.selectedChatKey)
       if (chat) await selectChat(chat)
-    } catch (e) { await toast('error', String(e.message || e)) }
+    } catch (e) {
+      if (isMissingScopeError(e)) {
+        await handleMissingSendScope(accountId)
+      } else {
+        await toast('error', String(e.message || e))
+      }
+    }
   }
   document.getElementById('sendBtn').addEventListener('click', () => void handleSend())
   const composerEl = document.getElementById('composerInput')
@@ -989,32 +1164,8 @@
   }
 
   function applyPendingItems(items) {
-    const banner = document.getElementById('pendingBanner')
-    const list = items || []
-    if (!list.length) { banner.hidden = true; banner.innerHTML = ''; return }
-    banner.hidden = false
-    banner.innerHTML = ''
-    list.forEach((item) => {
-      const row = document.createElement('div')
-      row.className = 'im-confirm-item'
-      row.innerHTML = `<div><span class="im-pill warn">Agent 待确认发信</span> <strong>${esc(platformName(item.platform))} → ${esc(item.chat_name || item.chat_id)}</strong>：${esc(item.text)}</div>`
-      const ops = document.createElement('div')
-      ops.className = 'im-actions'
-      const okBtn = document.createElement('button')
-      okBtn.type = 'button'; okBtn.className = 'im-btn primary'; okBtn.textContent = '确认发送'
-      okBtn.onclick = async () => {
-        try {
-          const rec = await runCmd('im-bridge.confirm-send', { confirm_id: item.confirm_id, confirm_token: item.confirm_token })
-          await toast('success', rec?.message_id ? `已发送 (${rec.message_id})` : '已发送')
-          await loadPending(); await loadChats()
-        } catch (err) { await toast('error', String(err.message || err)) }
-      }
-      const cancelBtn = document.createElement('button')
-      cancelBtn.type = 'button'; cancelBtn.className = 'im-btn ghost'; cancelBtn.textContent = '取消'
-      cancelBtn.onclick = async () => { await runCmd('im-bridge.pending-cancel', { confirm_id: item.confirm_id }); await loadPending() }
-      ops.appendChild(okBtn); ops.appendChild(cancelBtn)
-      row.appendChild(ops); banner.appendChild(row)
-    })
+    state.pendingItems = items || []
+    renderPendingBanner()
   }
 
   const SYNC_STALE_MS = 2 * 60 * 1000

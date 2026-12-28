@@ -188,6 +188,11 @@ func Manifest() manifest.Manifest {
 					ExposeToAgent: false,
 				},
 				{
+					ID:            "im-bridge.oauth-permissions",
+					Title:         manifest.LocaleText{"zh-CN": "查询飞书分组权限状态", "en-US": "Query Feishu permission groups"},
+					ExposeToAgent: false,
+				},
+				{
 					ID:            "im-bridge.cli-install",
 					Title:         manifest.LocaleText{"zh-CN": "一键安装飞书/钉钉官方 CLI", "en-US": "Install Feishu/DingTalk official CLI"},
 					ExposeToAgent: false,
