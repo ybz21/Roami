@@ -22,6 +22,12 @@
     callHost('plugin:runCommand', { command, args, cacheable: !!opts.cacheable }, opts.timeoutMs)
   const toast = (level, text) => callHost('plugin:toast', { level, text }, 5000).catch(() => {})
 
+  function openHostConfig() {
+    void callHost('plugin:navigate', { target: 'capabilities/plugins/roam.im-bridge/config' }).catch((e) => {
+      void toast('error', String(e?.message || e || '无法打开账号配置页'))
+    })
+  }
+
   function applyContext(ctx) {
     if (!ctx) return
     const root = document.documentElement
@@ -58,21 +64,16 @@
     slack: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M6.2 14.2a1.8 1.8 0 1 1-1.8-1.8h1.8v1.8Zm.9 0a1.8 1.8 0 1 1 3.6 0v4.6a1.8 1.8 0 1 1-3.6 0v-4.6Z" fill="#E01E5A"/><path d="M9.8 6.2a1.8 1.8 0 1 1 1.8-1.8v1.8H9.8Zm0 .9a1.8 1.8 0 1 1 0 3.6H5.2a1.8 1.8 0 1 1 0-3.6h4.6Z" fill="#36C5F0"/><path d="M17.8 9.8a1.8 1.8 0 1 1 1.8 1.8h-1.8V9.8Zm-.9 0a1.8 1.8 0 1 1-3.6 0V5.2a1.8 1.8 0 1 1 3.6 0v4.6Z" fill="#2EB67D"/><path d="M14.2 17.8a1.8 1.8 0 1 1-1.8 1.8v-1.8h1.8Zm0-.9a1.8 1.8 0 1 1 0-3.6h4.6a1.8 1.8 0 1 1 0 3.6h-4.6Z" fill="#ECB22E"/></svg>',
   }
   const ONBOARD_ITEMS = [
-    { id: 'feishu', name: '飞书 (Feishu)', desc: '两步向导配置多公司飞书账号，支持同事消歧与机器人管家。', cta: '配置飞书' },
+    { id: 'feishu', name: '飞书 (Feishu)', desc: '前往统一账号配置页绑定多公司飞书账号，支持同事消歧与机器人管家。', cta: '配置飞书' },
     { id: 'dingtalk', name: '钉钉 (DingTalk)', desc: '多组织 OAuth 接入，支持私聊/群聊收发与告警联动。', cta: '配置钉钉' },
     { id: 'email', name: '邮箱 (IMAP / SMTP)', desc: '内置 Gmail、腾讯/阿里/网易企业邮预设，多账号实时收发。', cta: '配置邮箱' },
     { id: 'slack', name: 'Slack', desc: '多工作区频道与私聊同步，支持团队消息回复与每日汇总。', cta: '配置 Slack' },
   ]
-  const EMAIL_PRESETS = {
-    gmail: { imap: 'imap.gmail.com', imapPort: '993', smtp: 'smtp.gmail.com', smtpPort: '465' },
-    exmail: { imap: 'imap.exmail.qq.com', imapPort: '993', smtp: 'smtp.exmail.qq.com', smtpPort: '465' },
-    alimail: { imap: 'imap.qiye.aliyun.com', imapPort: '993', smtp: 'smtp.qiye.aliyun.com', smtpPort: '465' },
-    '163': { imap: 'imap.163.com', imapPort: '993', smtp: 'smtp.163.com', smtpPort: '465' },
-  }
   const AVATAR_COLORS = ['#6284da', '#57a99c', '#b384c3', '#db9b61', '#788ba5']
 
   const state = {
     accounts: [],
+    allChats: [],
     chats: [],
     filterUnread: 'all',
     filterSource: 'all',
@@ -81,8 +82,14 @@
     messagesByChat: {},
     pendingItems: [],
     missingSendScope: null,
-    drawerTab: 'accounts',
+    drawerTab: 'rules',
     ruleView: 'visual',
+    policyDraft: {
+      accountId: '',
+      sendPolicy: 'confirm',
+      whitelist: [],
+      requireConfirm: [],
+    },
   }
 
   let scopePollTimer = null
@@ -238,12 +245,13 @@
     items.forEach((item) => {
       const row = document.createElement('div')
       row.className = 'im-confirm-item'
-      row.innerHTML = `<div><span class="im-pill warn">Agent 待确认发信</span> <strong>${esc(platformName(item.platform))} → ${esc(item.chat_name || item.chat_id)}</strong>：${esc(item.text)}</div>`
+      row.innerHTML = `<div><span class="im-pill warn">Agent 待确认发信</span> <strong>${esc(platformName(item.platform))} 发送给 ${esc(item.chat_name || item.chat_id)}</strong>：${esc(item.text)}</div>`
       const ops = document.createElement('div')
       ops.className = 'im-actions'
       const okBtn = document.createElement('button')
       okBtn.type = 'button'; okBtn.className = 'im-btn primary'; okBtn.textContent = '确认发送'
       okBtn.onclick = async () => {
+        okBtn.disabled = true
         try {
           const rec = await runCmd('im-bridge.confirm-send', { confirm_id: item.confirm_id, confirm_token: item.confirm_token })
           if (state.missingSendScope && state.missingSendScope.accountId === item.account_id) {
@@ -251,8 +259,10 @@
             state.missingSendScope = null
           }
           await toast('success', rec?.message_id ? `已发送 (${rec.message_id})` : '已发送')
-          await loadPending(); await loadChats()
+          state.messagesByChat = {}
+          await bootstrap(false)
         } catch (err) {
+          okBtn.disabled = false
           if (isMissingScopeError(err)) {
             await handleMissingSendScope(item.account_id)
           } else {
@@ -269,9 +279,27 @@
   }
 
   const platformName = (p) => ({ feishu: '飞书', dingtalk: '钉钉', email: '邮箱', slack: 'Slack', github: 'GitHub' }[p] || p)
-  const policyLabel = (p) => ({ confirm: '每次确认', whitelist: '白名单直发', draft: '仅草稿' }[p] || p)
+  const policyLabel = (p) => ({ confirm: '每次确认', whitelist: '白名单直发，其余确认', draft: '仅草稿' }[p] || p)
   const chatTypeLabel = (t, p) => p === 'email' ? '邮件' : ({ p2p: '私聊', group: '群聊' }[t] || '会话')
   const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+
+  function normalizeMatchKey(v) { return String(v || '').trim().toLowerCase() }
+  function chatMatchesEntry(entry, chat) {
+    const e = normalizeMatchKey(entry)
+    if (!e || !chat) return false
+    return e === normalizeMatchKey(chat.chat_id) || (!!chat.name && e === normalizeMatchKey(chat.name))
+  }
+  function isChatInList(list, chat) {
+    return (list || []).some((entry) => chatMatchesEntry(entry, chat))
+  }
+  function removeChatFromList(list, chat) {
+    return (list || []).filter((entry) => !chatMatchesEntry(entry, chat))
+  }
+  function addChatToList(list, chat) {
+    const next = removeChatFromList(list, chat)
+    if (chat?.chat_id) next.push(chat.chat_id)
+    return next
+  }
 
   function avatarColor(seed) {
     let h = 0
@@ -314,7 +342,7 @@
     'svg', 'math', 'form', 'input', 'textarea', 'select', 'button',
     'meta', 'link', 'base', 'title', 'head',
   ])
-  const INLINE_TOKEN_RE = /!\[([^\]]*)\]\(([^)\s]+)\)|\[(Image|File):\s*([^\]]+)\]/gi
+  const INLINE_TOKEN_RE = /!\[([^\]]*)\]\(([^)\s]+)\)|\[([^\]]+)\]\(([^)\s]+)\)|\[(Image|File):\s*([^\]]+)\]|(https?:\/\/[^\s<>"'`]+)/gi
 
   function parseCardMarkup(text) {
     const raw = String(text || '').trim()
@@ -345,6 +373,40 @@
       return ''
     }
     return ''
+  }
+
+  function trimBareUrlTrailing(rawUrl) {
+    let url = rawUrl
+    let trailing = ''
+    while (url.length > 0) {
+      const last = url[url.length - 1]
+      if (/[.,;:!?，。；：！？、》」】'"）\]}]/.test(last)) {
+        if (last === ')') {
+          const opens = (url.match(/\(/g) || []).length
+          const closes = (url.match(/\)/g) || []).length
+          if (opens >= closes) break
+        }
+        if (last === ']') {
+          const opens = (url.match(/\[/g) || []).length
+          const closes = (url.match(/\]/g) || []).length
+          if (opens >= closes) break
+        }
+        trailing = last + trailing
+        url = url.slice(0, -1)
+      } else {
+        break
+      }
+    }
+    return { url, trailing }
+  }
+
+  function createSafeAnchor(href, label) {
+    const anchor = document.createElement('a')
+    anchor.href = href
+    anchor.target = '_blank'
+    anchor.rel = 'noopener noreferrer'
+    anchor.textContent = label || href
+    return anchor
   }
 
   function createMediaChip(label) {
@@ -384,7 +446,7 @@
     return createMediaChip(label ? `图片 · ${label}` : '图片消息')
   }
 
-  function appendRichTextTokens(target, text, inPre) {
+  function appendRichTextTokens(target, text, inPre, inLink) {
     if (!text) return
     if (inPre) {
       target.appendChild(document.createTextNode(text))
@@ -397,16 +459,37 @@
       if (match.index > lastIndex) {
         target.appendChild(document.createTextNode(text.slice(lastIndex, match.index)))
       }
-      if (match[3]) {
-        const kind = match[3].toLowerCase()
-        const detail = (match[4] || '').trim()
+      if (match[1] !== undefined) {
+        target.appendChild(createImageChip(match[1]))
+      } else if (match[3] !== undefined) {
+        const label = match[3]
+        const safeUrl = !inLink ? sanitizeHref(match[4]) : ''
+        if (safeUrl) {
+          target.appendChild(createSafeAnchor(safeUrl, label))
+        } else {
+          target.appendChild(document.createTextNode(inLink ? label : match[0]))
+        }
+      } else if (match[5] !== undefined) {
+        const kind = match[5].toLowerCase()
+        const detail = (match[6] || '').trim()
         if (kind === 'image') {
           target.appendChild(createImageChip(''))
         } else {
           target.appendChild(createMediaChip(detail ? `文件 · ${detail}` : '文件附件'))
         }
-      } else {
-        target.appendChild(createImageChip(match[1]))
+      } else if (match[7] !== undefined) {
+        if (inLink) {
+          target.appendChild(document.createTextNode(match[7]))
+        } else {
+          const { url, trailing } = trimBareUrlTrailing(match[7])
+          const safeUrl = sanitizeHref(url)
+          if (safeUrl) {
+            target.appendChild(createSafeAnchor(safeUrl, url))
+            if (trailing) target.appendChild(document.createTextNode(trailing))
+          } else {
+            target.appendChild(document.createTextNode(match[7]))
+          }
+        }
       }
       lastIndex = INLINE_TOKEN_RE.lastIndex
     }
@@ -432,13 +515,13 @@
     if (bodyNodes && bodyNodes.length > 0) {
       const bodyEl = document.createElement('div')
       bodyEl.className = 'im-card-body'
-      appendSafeNodes(bodyEl, bodyNodes, false)
+      appendSafeNodes(bodyEl, bodyNodes, false, false)
       if (bodyEl.childNodes.length > 0) cardEl.appendChild(bodyEl)
     }
     return cardEl
   }
 
-  function appendSafeNodes(target, nodes, inPre) {
+  function appendSafeNodes(target, nodes, inPre, inLink = false) {
     const nodeList = Array.from(nodes || [])
     const hasBlockChild = !inPre && nodeList.some(
       (n) => n.nodeType === Node.ELEMENT_NODE && BLOCK_RICH_TAGS.has(n.tagName.toLowerCase())
@@ -447,7 +530,7 @@
       if (node.nodeType === Node.TEXT_NODE) {
         const val = node.nodeValue || ''
         if (hasBlockChild && !val.trim()) continue
-        appendRichTextTokens(target, val, inPre)
+        appendRichTextTokens(target, val, inPre, inLink)
         continue
       }
       if (node.nodeType !== Node.ELEMENT_NODE) continue
@@ -472,7 +555,7 @@
       }
 
       if (!SAFE_RICH_TAGS.has(tag)) {
-        appendSafeNodes(target, node.childNodes, inPre)
+        appendSafeNodes(target, node.childNodes, inPre, inLink)
         continue
       }
 
@@ -483,9 +566,9 @@
 
       if (tag === 'a') {
         const safeUrl = sanitizeHref(node.getAttribute('href'))
-        if (!safeUrl) {
+        if (!safeUrl || inLink) {
           const fallback = document.createElement('span')
-          appendSafeNodes(fallback, node.childNodes, inPre)
+          appendSafeNodes(fallback, node.childNodes, inPre, inLink)
           if (fallback.childNodes.length > 0) target.appendChild(fallback)
           continue
         }
@@ -493,14 +576,14 @@
         anchor.href = safeUrl
         anchor.target = '_blank'
         anchor.rel = 'noopener noreferrer'
-        appendSafeNodes(anchor, node.childNodes, inPre)
+        appendSafeNodes(anchor, node.childNodes, inPre, true)
         if (!anchor.childNodes.length) anchor.textContent = safeUrl
         target.appendChild(anchor)
         continue
       }
 
       const el = document.createElement(tag)
-      appendSafeNodes(el, node.childNodes, inPre || tag === 'pre')
+      appendSafeNodes(el, node.childNodes, inPre || tag === 'pre', inLink)
       target.appendChild(el)
     }
   }
@@ -511,7 +594,7 @@
     if (!input) return
     const doc = new DOMParser().parseFromString(normalizeCustomSelfClosingTags(input), 'text/html')
     const frag = document.createDocumentFragment()
-    appendSafeNodes(frag, doc.body ? doc.body.childNodes : [], false)
+    appendSafeNodes(frag, doc.body ? doc.body.childNodes : [], false, false)
     container.appendChild(frag)
   }
 
@@ -520,6 +603,7 @@
       if (node.nodeType === Node.TEXT_NODE) {
         const text = (node.nodeValue || '')
           .replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (_, alt) => (alt && alt.trim() ? `[图片 ${alt.trim()}]` : '[图片]'))
+          .replace(/\[([^\]]+)\]\((?:https?:\/\/|mailto:)[^)\s]+\)/gi, '$1')
           .replace(/\[Image:\s*[^\]]+\]/gi, '[图片]')
           .replace(/\[File:\s*([^\]]+)\]/gi, (_, name) => `[文件] ${name.trim()}`)
         if (text) out.push(text)
@@ -615,23 +699,319 @@
     renderSafeRichContent(bubble, text || '')
   }
 
-  function openDrawer(tab, preselectPlatform) {
-    state.drawerTab = tab
+  // Send Approval Policy Editor (Drawer Tab 1)
+  function syncPolicyDraftFromAccount(preferredAccountId) {
+    if (!state.accounts.length) {
+      state.policyDraft = { accountId: '', sendPolicy: 'confirm', whitelist: [], requireConfirm: [] }
+      return
+    }
+    const selectedChat = getSelectedChat()
+    const targetId = preferredAccountId || state.policyDraft.accountId || selectedChat?.account_id || state.accounts[0].id
+    const acc = state.accounts.find((a) => a.id === targetId) || state.accounts[0]
+    state.policyDraft = {
+      accountId: acc.id,
+      sendPolicy: acc.send_policy || 'confirm',
+      whitelist: [...(acc.whitelist || [])],
+      requireConfirm: [...(acc.require_confirm || [])],
+    }
+  }
+
+  function renderSendPolicyEditor() {
+    const block = document.getElementById('sendPolicyBlock')
+    const accSel = document.getElementById('policyAccountSelect')
+    const policySel = document.getElementById('policyDefaultSelect')
+    const listEl = document.getElementById('policyChatList')
+    const metaEl = document.getElementById('policySummaryMeta')
+    const hintEl = document.getElementById('policyHint')
+    const saveBtn = document.getElementById('saveSendPolicyBtn')
+    if (!block || !accSel || !policySel || !listEl) return
+
+    if (!state.accounts.length) {
+      accSel.innerHTML = '<option value="">暂无已连接账号</option>'
+      accSel.disabled = true
+      policySel.disabled = true
+      saveBtn.disabled = true
+      metaEl.textContent = ''
+      hintEl.textContent = '请先前往「账号配置」绑定账号。'
+      listEl.innerHTML = ''
+      return
+    }
+
+    if (!state.accounts.some((a) => a.id === state.policyDraft.accountId)) {
+      syncPolicyDraftFromAccount()
+    }
+
+    accSel.disabled = false
+    policySel.disabled = false
+    saveBtn.disabled = false
+    accSel.innerHTML = state.accounts.map((a) =>
+      `<option value="${esc(a.id)}">${esc(platformName(a.platform))} · ${esc(a.name)}</option>`
+    ).join('')
+    accSel.value = state.policyDraft.accountId
+    policySel.value = state.policyDraft.sendPolicy
+
+    const wlCount = state.policyDraft.whitelist.length
+    const rcCount = state.policyDraft.requireConfirm.length
+    metaEl.textContent = `免审批 ${wlCount} · 强制审批 ${rcCount}`
+
+    if (state.policyDraft.sendPolicy === 'whitelist') {
+      hintEl.textContent = '白名单内会话免审批直发，其余需确认；强制审批始终优先。'
+    } else if (state.policyDraft.sendPolicy === 'draft') {
+      hintEl.textContent = '默认仅保存草稿；命中「强制审批」的会话仍会进入待确认发信单。'
+    } else {
+      hintEl.textContent = '默认每次发信前确认；勾选「免审批直发」需将默认策略设为「白名单直发，其余确认」。'
+    }
+
+    const q = (document.getElementById('policyChatFilter')?.value || '').trim().toLowerCase()
+    const chats = state.allChats.filter((c) => {
+      if (c.account_id !== state.policyDraft.accountId) return false
+      if (!q) return true
+      return `${c.name || ''} ${c.chat_id || ''} ${chatTypeLabel(c.chat_type, c.platform)}`.toLowerCase().includes(q)
+    })
+
+    if (!chats.length) {
+      listEl.innerHTML = '<div class="im-muted">暂无匹配的已同步会话，可点击右上角「同步」拉取私聊与群聊。</div>'
+      return
+    }
+
+    listEl.innerHTML = ''
+    chats.forEach((chat) => {
+      const inWl = isChatInList(state.policyDraft.whitelist, chat)
+      const inRc = isChatInList(state.policyDraft.requireConfirm, chat)
+      const row = document.createElement('div')
+      row.className = 'im-policy-chat-row'
+
+      const head = document.createElement('div')
+      head.className = 'im-policy-chat-head'
+      const nameEl = document.createElement('span')
+      nameEl.className = 'im-policy-chat-name'
+      nameEl.textContent = chat.name || chat.chat_id
+      const typePill = document.createElement('span')
+      typePill.className = 'im-pill'
+      typePill.textContent = chatTypeLabel(chat.chat_type, chat.platform)
+      head.appendChild(nameEl)
+      head.appendChild(typePill)
+
+      const toggles = document.createElement('div')
+      toggles.className = 'im-policy-chat-toggles'
+
+      const wlBtn = document.createElement('button')
+      wlBtn.type = 'button'
+      wlBtn.className = 'im-toggle-chip' + (inWl ? ' active-ok' : '')
+      wlBtn.setAttribute('aria-pressed', inWl ? 'true' : 'false')
+      wlBtn.textContent = '免审批直发'
+      wlBtn.onclick = () => {
+        if (isChatInList(state.policyDraft.whitelist, chat)) {
+          state.policyDraft.whitelist = removeChatFromList(state.policyDraft.whitelist, chat)
+        } else {
+          state.policyDraft.whitelist = addChatToList(state.policyDraft.whitelist, chat)
+          state.policyDraft.requireConfirm = removeChatFromList(state.policyDraft.requireConfirm, chat)
+        }
+        renderSendPolicyEditor()
+      }
+
+      const rcBtn = document.createElement('button')
+      rcBtn.type = 'button'
+      rcBtn.className = 'im-toggle-chip' + (inRc ? ' active-warn' : '')
+      rcBtn.setAttribute('aria-pressed', inRc ? 'true' : 'false')
+      rcBtn.textContent = '强制审批'
+      rcBtn.onclick = () => {
+        if (isChatInList(state.policyDraft.requireConfirm, chat)) {
+          state.policyDraft.requireConfirm = removeChatFromList(state.policyDraft.requireConfirm, chat)
+        } else {
+          state.policyDraft.requireConfirm = addChatToList(state.policyDraft.requireConfirm, chat)
+          state.policyDraft.whitelist = removeChatFromList(state.policyDraft.whitelist, chat)
+        }
+        renderSendPolicyEditor()
+      }
+
+      toggles.appendChild(wlBtn)
+      toggles.appendChild(rcBtn)
+      row.appendChild(head)
+      row.appendChild(toggles)
+      listEl.appendChild(row)
+    })
+  }
+
+  async function saveAccountApprovalRules(acc, sendPolicy, whitelist, requireConfirm) {
+    const saved = await runCmd('im-bridge.accounts-save', {
+      id: acc.id,
+      platform: acc.platform,
+      name: acc.name,
+      send_policy: sendPolicy,
+      whitelist: whitelist.join(','),
+      require_confirm: requireConfirm.join(','),
+    })
+    if (saved?.id) {
+      state.accounts = state.accounts.map((a) => (a.id === saved.id ? saved : a))
+    }
+    if (state.policyDraft.accountId === acc.id) {
+      syncPolicyDraftFromAccount(acc.id)
+    }
+    renderSendPolicyEditor()
+    renderActiveChatInfo()
+    return saved
+  }
+
+  document.getElementById('policyAccountSelect').addEventListener('change', (e) => {
+    syncPolicyDraftFromAccount(e.target.value)
+    renderSendPolicyEditor()
+  })
+  document.getElementById('policyDefaultSelect').addEventListener('change', (e) => {
+    state.policyDraft.sendPolicy = e.target.value
+    renderSendPolicyEditor()
+  })
+  document.getElementById('policyChatFilter').addEventListener('input', renderSendPolicyEditor)
+  document.getElementById('saveSendPolicyBtn').addEventListener('click', async () => {
+    const acc = state.accounts.find((a) => a.id === state.policyDraft.accountId)
+    if (!acc) return
+    const btn = document.getElementById('saveSendPolicyBtn')
+    btn.disabled = true
+    try {
+      await saveAccountApprovalRules(
+        acc,
+        state.policyDraft.sendPolicy,
+        state.policyDraft.whitelist,
+        state.policyDraft.requireConfirm,
+      )
+      await toast('success', '发信审批规则已保存')
+    } catch (e) {
+      await toast('error', String(e?.message || e))
+    } finally {
+      btn.disabled = false
+    }
+  })
+
+  // Active Chat Info & Quick 3-Way Approval Switch (Drawer Tab 2)
+  function getSelectedChat() {
+    if (!state.selectedChatKey) return null
+    return state.allChats.find((c) => `${c.account_id}:${c.chat_id}` === state.selectedChatKey) ||
+      state.chats.find((c) => `${c.account_id}:${c.chat_id}` === state.selectedChatKey) ||
+      null
+  }
+
+  function getChatApprovalMode(acc, chat) {
+    if (!acc || !chat) return 'default'
+    if (isChatInList(acc.require_confirm, chat)) return 'confirm'
+    if (isChatInList(acc.whitelist, chat)) return 'whitelist'
+    return 'default'
+  }
+
+  function renderActiveChatInfo() {
+    const chat = getSelectedChat()
+    const infoBody = document.getElementById('infoBody')
+    const approvalBlock = document.getElementById('infoApprovalBlock')
+    if (!infoBody || !approvalBlock) return
+    if (!chat) {
+      infoBody.innerHTML = '<div class="im-muted">请先从左侧选择一个会话。</div>'
+      approvalBlock.hidden = true
+      return
+    }
+    const acc = state.accounts.find((a) => a.id === chat.account_id)
+    const accName = acc?.name || chat.account_id
+    infoBody.innerHTML = `
+      <div class="im-kv"><span>会话名称</span><strong>${esc(chat.name || chat.chat_id)}</strong></div>
+      <div class="im-kv"><span>会话类型</span><strong>${esc(chatTypeLabel(chat.chat_type, chat.platform))}</strong></div>
+      <div class="im-kv"><span>所属平台</span><strong>${esc(platformName(chat.platform))}</strong></div>
+      <div class="im-kv"><span>连接账号</span><strong>${esc(accName)}</strong></div>
+      <div class="im-kv"><span>账号默认策略</span><strong>${esc(policyLabel(acc?.send_policy || 'confirm'))}</strong></div>
+      <div class="im-kv"><span>Chat ID</span><code>${esc(chat.chat_id)}</code></div>
+    `
+    if (!acc) {
+      approvalBlock.hidden = true
+      return
+    }
+    approvalBlock.hidden = false
+    const mode = getChatApprovalMode(acc, chat)
+    const badge = document.getElementById('infoApprovalBadge')
+    const hint = document.getElementById('infoApprovalHint')
+    if (mode === 'confirm') {
+      badge.textContent = '强制审批'
+      badge.className = 'im-pill warn'
+      hint.textContent = 'Agent 向此会话发信时，始终需要你确认后才会发出。'
+    } else if (mode === 'whitelist') {
+      badge.textContent = '免审批直发'
+      badge.className = acc.send_policy === 'whitelist' ? 'im-pill ok' : 'im-pill accent'
+      hint.textContent = acc.send_policy === 'whitelist'
+        ? 'Agent 向此会话发信将直接发出，无需二次确认。'
+        : '已加入白名单；当前账号默认策略不是「白名单直发」，点击「免审批直发」将自动启用白名单直发。'
+    } else {
+      badge.textContent = '跟随默认'
+      badge.className = 'im-pill'
+      hint.textContent = `当前跟随账号默认策略：${policyLabel(acc.send_policy || 'confirm')}。`
+    }
+
+    approvalBlock.querySelectorAll('[data-chat-approval]').forEach((btn) => {
+      const val = btn.dataset.chatApproval
+      btn.classList.remove('active', 'active-ok', 'active-warn')
+      if (val === mode) {
+        btn.classList.add(val === 'whitelist' ? 'active-ok' : val === 'confirm' ? 'active-warn' : 'active')
+      }
+      btn.setAttribute('aria-pressed', val === mode ? 'true' : 'false')
+    })
+  }
+
+  document.querySelectorAll('[data-chat-approval]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const chat = getSelectedChat()
+      if (!chat) return
+      const acc = state.accounts.find((a) => a.id === chat.account_id)
+      if (!acc) return
+      const targetMode = btn.dataset.chatApproval
+      const buttons = document.querySelectorAll('[data-chat-approval]')
+      buttons.forEach((b) => { b.disabled = true })
+      try {
+        let nextPolicy = acc.send_policy || 'confirm'
+        let nextWl = [...(acc.whitelist || [])]
+        let nextRc = [...(acc.require_confirm || [])]
+        let toastMsg = '已恢复跟随账号默认策略'
+
+        if (targetMode === 'default') {
+          nextWl = removeChatFromList(nextWl, chat)
+          nextRc = removeChatFromList(nextRc, chat)
+        } else if (targetMode === 'whitelist') {
+          nextWl = addChatToList(nextWl, chat)
+          nextRc = removeChatFromList(nextRc, chat)
+          if (nextPolicy !== 'whitelist') {
+            nextPolicy = 'whitelist'
+            toastMsg = '已设为免审批直发（账号策略已同步切换为白名单直发）'
+          } else {
+            toastMsg = '已设为免审批直发'
+          }
+        } else if (targetMode === 'confirm') {
+          nextRc = addChatToList(nextRc, chat)
+          nextWl = removeChatFromList(nextWl, chat)
+          toastMsg = '已设为强制审批'
+        }
+
+        await saveAccountApprovalRules(acc, nextPolicy, nextWl, nextRc)
+        await toast('success', toastMsg)
+      } catch (e) {
+        await toast('error', String(e?.message || e))
+      } finally {
+        buttons.forEach((b) => { b.disabled = false })
+      }
+    })
+  })
+
+  function openDrawer(tab) {
+    const nextTab = tab === 'info' ? 'info' : 'rules'
+    state.drawerTab = nextTab
     document.getElementById('contextDrawer').hidden = false
-    document.querySelectorAll('.im-drawer-tabs button').forEach((b) => b.classList.toggle('active', b.dataset.ctx === tab))
-    document.getElementById('ctx-accounts').hidden = tab !== 'accounts'
-    document.getElementById('ctx-rules').hidden = tab !== 'rules'
-    document.getElementById('ctx-info').hidden = tab !== 'info'
-    if (tab === 'rules') void loadRules()
-    if (tab === 'accounts' && preselectPlatform) {
-      document.getElementById('accPlatform').value = preselectPlatform
-      syncEmailFields()
-      document.getElementById('accName').focus()
+    document.querySelectorAll('.im-drawer-tabs button').forEach((b) => b.classList.toggle('active', b.dataset.ctx === nextTab))
+    document.getElementById('ctx-rules').hidden = nextTab !== 'rules'
+    document.getElementById('ctx-info').hidden = nextTab !== 'info'
+    if (nextTab === 'rules') {
+      syncPolicyDraftFromAccount()
+      renderSendPolicyEditor()
+      void loadRules()
+    } else {
+      renderActiveChatInfo()
     }
   }
   function closeDrawer() { document.getElementById('contextDrawer').hidden = true }
 
-  document.getElementById('openAccountsBtn').addEventListener('click', () => openDrawer('accounts'))
+  document.getElementById('openAccountsBtn').addEventListener('click', openHostConfig)
   document.getElementById('openRulesBtn').addEventListener('click', () => openDrawer('rules'))
   document.getElementById('closeDrawerBtn').addEventListener('click', closeDrawer)
   document.getElementById('threadInfoBtn').addEventListener('click', () => openDrawer('info'))
@@ -639,7 +1019,7 @@
     b.addEventListener('click', () => openDrawer(b.dataset.ctx))
   })
 
-  // Render Onboarding Cards
+  // Render Onboarding Cards (all navigate to unified host config page)
   function renderOnboarding() {
     const grid = document.getElementById('onboardCards')
     grid.innerHTML = ONBOARD_ITEMS.map((item) => `
@@ -651,7 +1031,7 @@
       </div>
     `).join('')
     grid.querySelectorAll('[data-ob]').forEach((btn) => {
-      btn.addEventListener('click', () => openDrawer('accounts', btn.dataset.ob))
+      btn.addEventListener('click', openHostConfig)
     })
   }
 
@@ -671,92 +1051,11 @@
     }
   })
 
-  async function loadAccounts() {
-    const pill = document.getElementById('accStatusPill')
-    const errBox = document.getElementById('loadErrorView')
-    if (errBox) errBox.hidden = true
-    try {
-      const res = await runCmd('im-bridge.accounts-list', {})
-      state.accounts = res?.items || []
-      const count = state.accounts.length
-      pill.textContent = count > 0 ? `${count} 个账号已连接` : '未连接账号'
-      pill.className = count > 0 ? 'im-pill ok' : 'im-pill'
-      document.getElementById('accCountText').textContent = `${count} 个`
-
-      // Toggle Onboarding vs Connected Split Workspace
-      document.getElementById('onboardingView').hidden = count > 0
-      document.getElementById('inboxSplit').hidden = count === 0
-
-      // Populate source dropdown
-      const sel = document.getElementById('sourceFilter')
-      const prev = sel.value
-      sel.innerHTML = '<option value="all">全部来源</option>' + state.accounts.map((a) =>
-        `<option value="${esc(a.id)}">${esc(platformName(a.platform))} · ${esc(a.name)}</option>`
-      ).join('')
-      if ([...sel.options].some((o) => o.value === prev)) sel.value = prev
-      else state.filterSource = 'all'
-
-      renderAccountsList()
-      return true
-    } catch (e) {
-      pill.textContent = '加载失败'
-      pill.className = 'im-pill warn'
-      if (errBox) {
-        const msgEl = document.getElementById('loadErrorMsg')
-        if (msgEl) msgEl.textContent = String(e?.message || e || '加载账号失败')
-        errBox.hidden = false
-      }
-      await toast('error', String(e?.message || e))
-      return false
-    }
-  }
-
-  function renderAccountsList() {
-    const el = document.getElementById('accountsList')
-    if (!state.accounts.length) {
-      el.innerHTML = '<div class="im-muted">尚未绑定账号，请在下方添加飞书、钉钉或邮箱。</div>'
-      return
-    }
-    el.innerHTML = ''
-    state.accounts.forEach((a) => {
-      const item = document.createElement('div')
-      item.className = 'im-acc-item'
-      item.innerHTML = `
-        <div class="im-acc-top">
-          <strong>${esc(a.name)}</strong>
-          <span class="im-pill ${a.connected ? 'ok' : 'warn'}">${a.connected ? '已连接' : '待授权'}</span>
-        </div>
-        <div class="im-muted">${esc(platformName(a.platform))} · ${esc(policyLabel(a.send_policy))}</div>
-        <div class="im-acc-ops">
-          ${(a.platform === 'feishu' || a.platform === 'dingtalk') ? `<button type="button" class="im-btn ghost" data-oauth="${esc(a.id)}">验证授权</button>` : ''}
-          <button type="button" class="im-btn ghost" data-sync="${esc(a.id)}">同步</button>
-          <button type="button" class="im-btn danger" data-rm="${esc(a.id)}">移除</button>
-        </div>
-      `
-      item.querySelector('[data-oauth]')?.addEventListener('click', async () => {
-        try {
-          const job = await runCmd('im-bridge.oauth-start', { account_id: a.id })
-          await toast(job?.state === 'completed' ? 'success' : 'info', job?.message || `授权状态：${job?.state}`)
-          await loadAccounts()
-        } catch (e) { await toast('error', String(e.message || e)) }
-      })
-      item.querySelector('[data-sync]').addEventListener('click', async () => {
-        try {
-          const r = await runCmd('im-bridge.sync', { account_id: a.id })
-          await toast('success', `已同步 ${a.name}（新消息 ${r?.pulled ?? r?.newItems ?? 0} 条）`)
-          await loadChats()
-        } catch (e) { await toast('error', String(e.message || e)) }
-      })
-      item.querySelector('[data-rm]').addEventListener('click', async () => {
-        try {
-          await runCmd('im-bridge.accounts-remove', { id: a.id })
-          await toast('success', '已移除账号')
-          await loadAccounts()
-          await loadChats()
-        } catch (e) { await toast('error', String(e.message || e)) }
-      })
-      el.appendChild(item)
-    })
+  function updateChatListMeta() {
+    const unreadTotal = state.chats.reduce((sum, c) => sum + (c.unread_count || 0), 0)
+    document.getElementById('unreadFilterBtn').textContent = unreadTotal > 0 ? `未读 (${unreadTotal})` : '未读'
+    const chatMeta = document.getElementById('chatCountMeta')
+    if (chatMeta) chatMeta.textContent = state.chats.length > 0 ? `${state.chats.length} 个会话` : ''
   }
 
   async function loadChats() {
@@ -765,10 +1064,8 @@
       const args = state.filterSource !== 'all' ? { account_id: state.filterSource } : {}
       const res = await runCmd('im-bridge.chat-list', args)
       state.chats = res?.items || []
-      const unreadTotal = state.chats.reduce((sum, c) => sum + (c.unread_count || 0), 0)
-      document.getElementById('unreadFilterBtn').textContent = unreadTotal > 0 ? `未读 (${unreadTotal})` : '未读'
-      const chatMeta = document.getElementById('chatCountMeta')
-      if (chatMeta) chatMeta.textContent = state.chats.length > 0 ? `${state.chats.length} 个会话` : ''
+      if (state.filterSource === 'all') state.allChats = state.chats
+      updateChatListMeta()
       renderConvList()
       if (!state.selectedChatKey && state.chats.length > 0 && document.documentElement.dataset.size !== 'compact') {
         void selectChat(state.chats[0])
@@ -820,8 +1117,7 @@
     })
   }
 
-  async function selectChat(chat) {
-    state.selectedChatKey = `${chat.account_id}:${chat.chat_id}`
+  function updateThreadChrome(chat) {
     const acc = state.accounts.find((a) => a.id === chat.account_id)
     const accName = acc?.name || chat.account_id
     document.getElementById('inboxSplit').classList.add('show-thread')
@@ -831,16 +1127,15 @@
     document.getElementById('composerBox').hidden = false
     document.getElementById('threadInfoBtn').hidden = false
     document.getElementById('ctxInfoTab').hidden = false
-    document.getElementById('infoBody').innerHTML = `
-      <div class="im-kv"><span>会话名称</span><strong>${esc(chat.name || chat.chat_id)}</strong></div>
-      <div class="im-kv"><span>所属平台</span><strong>${esc(platformName(chat.platform))}</strong></div>
-      <div class="im-kv"><span>连接账号</span><strong>${esc(accName)}</strong></div>
-      <div class="im-kv"><span>发信策略</span><strong>${esc(policyLabel(acc?.send_policy || 'confirm'))}</strong></div>
-      <div class="im-kv"><span>Chat ID</span><code>${esc(chat.chat_id)}</code></div>
-    `
-    renderConvList()
+    renderActiveChatInfo()
+  }
+
+  async function selectChat(chat, forceReload = false) {
     const key = `${chat.account_id}:${chat.chat_id}`
-    if (Array.isArray(state.messagesByChat[key])) {
+    state.selectedChatKey = key
+    updateThreadChrome(chat)
+    renderConvList()
+    if (!forceReload && Array.isArray(state.messagesByChat[key])) {
       state.messages = state.messagesByChat[key]
       renderMessages()
       return
@@ -928,15 +1223,15 @@
     try {
       const receipt = await runCmd('im-bridge.ui-send', { account_id: accountId, chat_id: chatId, text })
       input.value = ''
+      input.style.height = 'auto'
       if (state.missingSendScope && state.missingSendScope.accountId === accountId) {
         clearScopePoll()
         state.missingSendScope = null
         renderPendingBanner()
       }
       await toast('success', receipt?.message_id ? `已发送 (${receipt.message_id})` : '已发送')
-      delete state.messagesByChat[state.selectedChatKey]
-      const chat = state.chats.find((c) => `${c.account_id}:${c.chat_id}` === state.selectedChatKey)
-      if (chat) await selectChat(chat)
+      state.messagesByChat = {}
+      await bootstrap(false)
     } catch (e) {
       if (isMissingScopeError(e)) {
         await handleMissingSendScope(accountId)
@@ -985,57 +1280,6 @@
       window.addEventListener('pointerup', onUp)
     })
   })()
-
-  // Account Form + Email Presets
-  const accPlatform = document.getElementById('accPlatform')
-  function syncEmailFields() { document.getElementById('emailFields').hidden = accPlatform.value !== 'email' }
-  accPlatform.addEventListener('change', syncEmailFields)
-  document.querySelectorAll('#emailPresets .im-preset').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      document.querySelectorAll('#emailPresets .im-preset').forEach((x) => x.classList.toggle('active', x === btn))
-      const p = EMAIL_PRESETS[btn.dataset.preset]
-      if (p) {
-        document.getElementById('emailImapHost').value = p.imap
-        document.getElementById('emailImapPort').value = p.imapPort
-        document.getElementById('emailSmtpHost').value = p.smtp
-        document.getElementById('emailSmtpPort').value = p.smtpPort
-      }
-    })
-  })
-
-  document.getElementById('addAccountForm').addEventListener('submit', async (e) => {
-    e.preventDefault()
-    const platform = accPlatform.value
-    try {
-      const saved = await runCmd('im-bridge.accounts-save', {
-        platform,
-        name: document.getElementById('accName').value.trim(),
-        send_policy: document.getElementById('accPolicy').value,
-        whitelist: document.getElementById('accWhitelist').value.trim(),
-        is_default: state.accounts.filter((a) => a.platform === platform).length === 0 ? 'true' : 'false',
-        connected: 'true',
-      })
-      if (platform === 'email' && saved?.id) {
-        await runCmd('im-bridge.email-config', {
-          account_id: saved.id,
-          username: document.getElementById('emailUsername').value.trim(),
-          password: document.getElementById('emailPassword').value,
-          mailbox: 'INBOX',
-          imap_host: document.getElementById('emailImapHost').value.trim(),
-          imap_port: document.getElementById('emailImapPort').value.trim() || '993',
-          imap_security: 'tls',
-          smtp_host: document.getElementById('emailSmtpHost').value.trim(),
-          smtp_port: document.getElementById('emailSmtpPort').value.trim() || '465',
-          smtp_security: 'tls',
-        })
-      }
-      e.target.reset()
-      syncEmailFields()
-      await toast('success', '账号已保存')
-      await loadAccounts()
-      await loadChats()
-    } catch (err) { await toast('error', String(err.message || err)) }
-  })
 
   // Rules & Digest
   document.querySelectorAll('[data-rview]').forEach((b) => {
@@ -1098,7 +1342,7 @@
     } catch (e) { await toast('error', String(e.message || e)) }
   })
   document.getElementById('runDigestNowBtn').addEventListener('click', async () => {
-    const out = document.getElementById('rulePreviewOut')
+    const out = document.getElementById('digestPreviewOut')
     try {
       const res = await runCmd('im-bridge.digest-push', { hours: '24', scope: document.getElementById('digestScope').value })
       const d = res?.digest || {}
@@ -1150,7 +1394,6 @@
     const pill = document.getElementById('accStatusPill')
     pill.textContent = count > 0 ? `${count} 个账号已连接` : '未连接账号'
     pill.className = count > 0 ? 'im-pill ok' : 'im-pill'
-    document.getElementById('accCountText').textContent = `${count} 个`
     document.getElementById('onboardingView').hidden = count > 0
     document.getElementById('inboxSplit').hidden = count === 0
     const sel = document.getElementById('sourceFilter')
@@ -1160,7 +1403,6 @@
     ).join('')
     if ([...sel.options].some((o) => o.value === prev)) sel.value = prev
     else state.filterSource = 'all'
-    renderAccountsList()
   }
 
   function applyPendingItems(items) {
@@ -1178,26 +1420,48 @@
     return Date.now() - ts > SYNC_STALE_MS
   }
 
-  async function refreshWorkspaceSilently() {
-    const data = await runCmd('im-bridge.bootstrap', {}, { cacheable: false })
+  async function applyBootstrapPayload(data) {
     applyAccountsState(data?.accounts || [])
-    const allChats = data?.chats || []
+    state.allChats = data?.chats || []
     state.chats = state.filterSource !== 'all'
-      ? allChats.filter((c) => c.account_id === state.filterSource)
-      : allChats
+      ? state.allChats.filter((c) => c.account_id === state.filterSource)
+      : state.allChats
     state.messagesByChat = data?.messages_by_chat || {}
-    const unreadTotal = state.chats.reduce((sum, c) => sum + (c.unread_count || 0), 0)
-    document.getElementById('unreadFilterBtn').textContent = unreadTotal > 0 ? `未读 (${unreadTotal})` : '未读'
-    const chatMeta = document.getElementById('chatCountMeta')
-    if (chatMeta) chatMeta.textContent = state.chats.length > 0 ? `${state.chats.length} 个会话` : ''
+    updateChatListMeta()
     applyPendingItems(data?.pending || [])
-    renderConvList()
-    if (state.selectedChatKey && Array.isArray(state.messagesByChat[state.selectedChatKey])) {
-      state.messages = state.messagesByChat[state.selectedChatKey]
-      renderMessages()
-    } else if (!state.selectedChatKey && state.chats.length > 0 && document.documentElement.dataset.size !== 'compact') {
-      void selectChat(state.chats[0])
+
+    const drawerOpen = !document.getElementById('contextDrawer').hidden
+    if (drawerOpen && state.drawerTab === 'rules') {
+      syncPolicyDraftFromAccount()
+      renderSendPolicyEditor()
     }
+
+    const activeChat = getSelectedChat()
+    if (activeChat) {
+      const key = `${activeChat.account_id}:${activeChat.chat_id}`
+      updateThreadChrome(activeChat)
+      renderConvList()
+      if (Array.isArray(state.messagesByChat[key])) {
+        state.messages = state.messagesByChat[key]
+        renderMessages()
+      } else {
+        await selectChat(activeChat, true)
+      }
+      return
+    }
+
+    if (state.chats.length > 0 && document.documentElement.dataset.size !== 'compact') {
+      const first = state.chats[0]
+      const key = `${first.account_id}:${first.chat_id}`
+      state.selectedChatKey = key
+      updateThreadChrome(first)
+      state.messages = Array.isArray(state.messagesByChat[key]) ? state.messagesByChat[key] : (data?.first_messages || [])
+      renderConvList()
+      renderMessages()
+      return
+    }
+
+    renderConvList()
   }
 
   async function silentBackgroundSync() {
@@ -1207,7 +1471,9 @@
       const res = await runCmd('im-bridge.sync', {}, { timeoutMs: 90000 })
       const pulled = Number(res?.pulled ?? res?.newItems ?? 0)
       if (pulled > 0) {
-        await refreshWorkspaceSilently()
+        state.messagesByChat = {}
+        const data = await runCmd('im-bridge.bootstrap', {}, { cacheable: false })
+        await applyBootstrapPayload(data)
       }
     } catch {
       // Background sync stays silent so first-screen UX is never interrupted.
@@ -1223,32 +1489,7 @@
     if (errBox) errBox.hidden = true
     try {
       const data = await runCmd('im-bridge.bootstrap', {}, { cacheable: allowCache })
-      applyAccountsState(data?.accounts || [])
-      state.chats = data?.chats || []
-      state.messagesByChat = data?.messages_by_chat || {}
-      const unreadTotal = state.chats.reduce((sum, c) => sum + (c.unread_count || 0), 0)
-      document.getElementById('unreadFilterBtn').textContent = unreadTotal > 0 ? `未读 (${unreadTotal})` : '未读'
-      const chatMeta = document.getElementById('chatCountMeta')
-      if (chatMeta) chatMeta.textContent = state.chats.length > 0 ? `${state.chats.length} 个会话` : ''
-      applyPendingItems(data?.pending || [])
-      if (state.chats.length > 0 && document.documentElement.dataset.size !== 'compact') {
-        const first = state.chats[0]
-        state.selectedChatKey = `${first.account_id}:${first.chat_id}`
-        const acc = state.accounts.find((a) => a.id === first.account_id)
-        const accName = acc?.name || first.account_id
-        document.getElementById('inboxSplit').classList.add('show-thread')
-        document.getElementById('threadTitle').textContent = first.name || first.chat_id
-        document.getElementById('threadMeta').textContent = `${platformName(first.platform)} · ${accName} · ${chatTypeLabel(first.chat_type, first.platform)}`
-        document.getElementById('composerSource').textContent = `以 ${platformName(first.platform)} · ${accName} 身份发送`
-        document.getElementById('composerBox').hidden = false
-        document.getElementById('threadInfoBtn').hidden = false
-        document.getElementById('ctxInfoTab').hidden = false
-        state.messages = data?.first_messages || []
-        renderConvList()
-        renderMessages()
-      } else {
-        renderConvList()
-      }
+      await applyBootstrapPayload(data)
       if (allowCache && state.accounts.some((a) => a.connected) && isSyncStale(data?.last_sync_at)) {
         void silentBackgroundSync()
       }

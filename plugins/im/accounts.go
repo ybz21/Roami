@@ -38,6 +38,7 @@ type ConnectorAccount struct {
 	IsDefault       bool     `json:"is_default"`
 	SendPolicy      string   `json:"send_policy"`
 	Whitelist       []string `json:"whitelist,omitempty"`
+	RequireConfirm  []string `json:"require_confirm,omitempty"`
 	EnabledForAgent bool     `json:"enabled_for_agent"`
 	UpdatedAt       string   `json:"updated_at"`
 }
@@ -183,6 +184,7 @@ func accountsSave(ctx *sdk.Ctx, args map[string]string) (any, error) {
 			IsDefault:       isDefault,
 			SendPolicy:      policy,
 			Whitelist:       parseCSV(args["whitelist"]),
+			RequireConfirm:  parseCSV(args["require_confirm"]),
 			EnabledForAgent: enabledForAgent,
 			UpdatedAt:       now,
 		}
@@ -201,7 +203,9 @@ func accountsSave(ctx *sdk.Ctx, args map[string]string) (any, error) {
 	}
 
 	acc := list[idx]
-	acc.Name = name
+	if v, ok := args["name"]; ok && strings.TrimSpace(v) != "" {
+		acc.Name = strings.TrimSpace(v)
+	}
 	if v, ok := args["profile"]; ok {
 		acc.Profile = strings.TrimSpace(v)
 	}
@@ -222,6 +226,9 @@ func accountsSave(ctx *sdk.Ctx, args map[string]string) (any, error) {
 	}
 	if _, ok := args["whitelist"]; ok {
 		acc.Whitelist = parseCSV(args["whitelist"])
+	}
+	if _, ok := args["require_confirm"]; ok {
+		acc.RequireConfirm = parseCSV(args["require_confirm"])
 	}
 	if _, ok := args["enabled_for_agent"]; ok {
 		acc.EnabledForAgent = enabledForAgent

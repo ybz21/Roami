@@ -704,3 +704,112 @@ func TestWorkbenchBootstrapLastSyncAt(t *testing.T) {
 		t.Fatalf("expected last_sync_at=%q, got %q", tLatestConnected, got)
 	}
 }
+
+func TestSendPolicyRequireConfirmOverridesWhitelist(t *testing.T) {
+	ctx := newTestCtx(t)
+
+	fakeBin := filepath.Join(t.TempDir(), "lark-cli")
+	script := "#!/bin/sh\necho '{\"message_id\":\"om_direct_ok\"}'\n"
+	if err := os.WriteFile(fakeBin, []byte(script), 0o755); err != nil {
+		t.Fatalf("write fake lark-cli: %v", err)
+	}
+	t.Setenv("ROAMI_LARK_CLI", fakeBin)
+
+	accAny, err := accountsSave(ctx, map[string]string{
+		"id":              "acc_fs_policy",
+		"platform":        "feishu",
+		"name":            "飞书审批测试",
+		"send_policy":     "whitelist",
+		"whitelist":       "oc_p2p_free, oc_grp_free, 郑宇, oc_grp_both",
+		"require_confirm": "郑宇, oc_grp_both",
+		"connected":       "true",
+	})
+	if err != nil {
+		t.Fatalf("accountsSave: %v", err)
+	}
+	acc := accAny.(ConnectorAccount)
+	if len(acc.RequireConfirm) != 2 {
+		t.Fatalf("expected 2 require_confirm entries, got %+v", acc.RequireConfirm)
+	}
+
+	// 1. P2P in whitelist only -> direct send.
+	rec1, err := sendAsUser(ctx, map[string]string{
+		"account_id": acc.ID, "chat_id": "oc_p2p_free", "chat_name": "林晓",
+		"chat_type": "p2p", "text": "私聊免审批直发", "idempotency_key": "k_p2p_free",
+	})
+	if err != nil {
+		t.Fatalf("p2p whitelist send: %v", err)
+	}
+	if r := rec1.(SendReceipt); r.Status != "delivered" || r.MessageID != "om_direct_ok" {
+		t.Fatalf("expected p2p whitelist direct delivery, got %+v", r)
+	}
+
+	// 2. Group in whitelist only -> direct send.
+	rec2, err := sendAsUser(ctx, map[string]string{
+		"account_id": acc.ID, "chat_id": "oc_grp_free", "chat_name": "研发同步群",
+		"chat_type": "group", "text": "群聊免审批直发", "idempotency_key": "k_grp_free",
+	})
+	if err != nil {
+		t.Fatalf("group whitelist send: %v", err)
+	}
+	if r := rec2.(SendReceipt); r.Status != "delivered" || r.MessageID != "om_direct_ok" {
+		t.Fatalf("expected group whitelist direct delivery, got %+v", r)
+	}
+
+	// 3. P2P in BOTH whitelist and require_confirm (matched by chat_name) -> pending_confirmation.
+	rec3, err := sendAsUser(ctx, map[string]string{
+		"account_id": acc.ID, "chat_id": "oc_p2p_zy", "chat_name": "郑宇",
+		"chat_type": "p2p", "text": "私聊强制审批优先", "idempotency_key": "k_p2p_both",
+	})
+	if err != nil {
+		t.Fatalf("p2p require_confirm override: %v", err)
+	}
+	if r := rec3.(SendReceipt); r.Status != "pending_confirmation" || r.ConfirmID == "" {
+		t.Fatalf("expected require_confirm to override whitelist for p2p, got %+v", r)
+	}
+
+	// 4. Group in BOTH whitelist and require_confirm (matched by chat_id) -> pending_confirmation.
+	rec4, err := sendAsUser(ctx, map[string]string{
+		"account_id": acc.ID, "chat_id": "oc_grp_both", "chat_name": "产品研发",
+		"chat_type": "group", "text": "群聊强制审批优先", "idempotency_key": "k_grp_both",
+	})
+	if err != nil {
+		t.Fatalf("group require_confirm override: %v", err)
+	}
+	if r := rec4.(SendReceipt); r.Status != "pending_confirmation" || r.ConfirmID == "" {
+		t.Fatalf("expected require_confirm to override whitelist for group, got %+v", r)
+	}
+
+	// 5. Unlisted chat under policy=whitelist -> pending_confirmation.
+	rec5, err := sendAsUser(ctx, map[string]string{
+		"account_id": acc.ID, "chat_id": "oc_other", "chat_name": "其他群",
+		"chat_type": "group", "text": "未在白名单", "idempotency_key": "k_other",
+	})
+	if err != nil {
+		t.Fatalf("unlisted send: %v", err)
+	}
+	if r := rec5.(SendReceipt); r.Status != "pending_confirmation" {
+		t.Fatalf("expected unlisted chat to require confirmation, got %+v", r)
+	}
+
+	// 6. RequireConfirm overrides even draft policy.
+	_, err = accountsSave(ctx, map[string]string{
+		"id":              acc.ID,
+		"platform":        "feishu",
+		"send_policy":     "draft",
+		"require_confirm": "oc_grp_both",
+	})
+	if err != nil {
+		t.Fatalf("update account to draft: %v", err)
+	}
+	rec6, err := sendAsUser(ctx, map[string]string{
+		"account_id": acc.ID, "chat_id": "oc_grp_both", "chat_name": "产品研发",
+		"chat_type": "group", "text": "draft策略下强制审批", "idempotency_key": "k_draft_rc",
+	})
+	if err != nil {
+		t.Fatalf("draft with require_confirm: %v", err)
+	}
+	if r := rec6.(SendReceipt); r.Status != "pending_confirmation" {
+		t.Fatalf("expected require_confirm to override draft policy, got %+v", r)
+	}
+}
