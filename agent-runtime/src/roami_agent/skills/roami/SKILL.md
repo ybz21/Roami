@@ -23,7 +23,8 @@ user-invocable: true
 | **蜂群与团队编排** | `roami swarm` | 多角色团队创建、成员热切换、群聊/私信、任务板、依赖门禁与独立验收 | `skill://roami/references/swarm.md` |
 | **任务拆分与多模型 Review** | `catalog` + `model list` + `fork` + `chrome` / `adb` | 复杂任务规模门控、Harness × Model 动态路由、真环境验收与独立 Review 闭环 | `skill://roami/references/orchestration-review.md` |
 | **受管后台任务与续接** | `delegate` / `task_steer` / `roami agent` | 后台委派、受管任务进度查询、原任务续接/取消、提醒与原会话回报闭环 | `skill://roami/references/agent-tasks.md` |
-| **IM 消息与能力扩展** | `roami connector` / `roami im-bridge` / `roami agent capability` | 飞书/钉钉/邮箱消息读写与跨源汇总、记忆/文件操作、能力市场搜索与安装 | `skill://roami/references/capabilities.md` |
+| **IM 消息与连接器** | `roami connector` / `roami im-bridge` | 飞书/钉钉/邮箱消息读写、本人发信与门禁、跨源汇总与入站规则 | `skill://roami/references/im-connectors.md` |
+| **记忆、文件与能力扩展** | `roami agent capability` | 能力动态发现与市场安装、自动记忆检索、文件/产物读写、MCP/HTTP/Computer Use | `skill://roami/references/capabilities.md` |
 | **节点运维与设备** | `roami model` / `cron` / `plugin` / `skill` / `chrome` / `adb` | 本机模型路由、定时任务、插件/数据库/认证/语音、内置 Skill 安装、浏览器与 Android 真机 | `skill://roami/references/node-operations.md` |
 
 ## 二、常见场景怎么用（决策与避坑）
@@ -33,7 +34,7 @@ user-invocable: true
 | **拆子任务（并行改代码、代码审查、验证）** | 用 `roami session fork` 建子会话挂在当前父会话下；确需独立顶层会话才用 `roami session new` | **严禁直接用 `new` 拆子任务**（会打散侧边栏父子树）；已误建用 `roami session parent set <子ID> <父ID>` 归回 |
 | **同会话跑伴随进程（dev server、日志尾随）** | 用 `roami session window new` 或 `roami session pane split --right\|--down` | 不要为一条临时命令或伴随进程另建整个会话 |
 | **受管后台任务委派与续接** | 用 `delegate` / `task_steer` / `roami agent steer` / `roami swarm say --to` | 不要对受管任务直接 `roami session send`（会破坏宿主提示绑定） |
-| **IM 消息收发与跨源汇总（飞书/钉钉/邮箱）** | 用 `roami connector accounts/sync/query/digest/act` 与 `roami im-bridge` | 发信前必先 `contact-search` 确认唯一 `account_id`/`chat_id`；遇 `pending_confirmation` 提示用户在 IM 工作区确认，严禁重试或绕过 |
+| **IM 消息收发与跨源汇总（飞书/钉钉/邮箱）** | 用 `roami connector accounts/sync/query/digest/act` 与 `roami im-bridge`（详见 `references/im-connectors.md`） | 发信前必先 `contact-search` 确认唯一 `account_id`/`chat_id`；遇 `pending_confirmation` 提示用户在 IM 工作区确认，严禁重试或绕过 |
 | **复杂任务拆解与多模型配模** | 先查 `roami agent execution catalog --json` 与 `roami model list`，再按能力拆活配模 | 小改动直接做不为拆而拆；勿硬编码模型 ID、勿猜 CLI 传模参数、勿用 `sleep` 当定时器 |
 | **开发或测试 Roami 自身** | 用 `scripts/dev/isolated-roami.sh <测试目录> <命令...>` 隔离运行并用 `--stop` 清理 | 严禁拿用户活会话当测试夹具或清理目标 |
 
