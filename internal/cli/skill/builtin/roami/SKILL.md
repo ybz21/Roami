@@ -13,28 +13,33 @@ user-invocable: true
 
 使用 `roami` CLI 命令族完成会话、团队、项目、任务与节点操作。遇到陌生命令先查逐级帮助：`roami --help`、`roami <命令组> --help`、`roami <命令组> <子命令> -h`；在 Roami 原生运行时内也可用 `tool_list(kind="cli",query="roami")` 发现受管命令与 schema。公共 CLI 不透传原生 `tmux` 命令，旧 `ttmux` 入口已退役。浏览器自动化归 `skill://browser_use` 与 `roami chrome`。
 
-## 一、什么情况怎么用（场景决策表）
+## 一、命令模块总览（Scope 与参考文档）
 
-| 当前场景 | 正确入口 | 避免误区 |
+在 Roami 原生运行时中用 `read` 读取 `skill://roami/references/<文件>`；在外部 Agent 中读取同目录 `references/<文件>`：
+
+| 模块 | 命令族 / 入口 | 负责什么（Scope） | 参考文档 |
+|---|---|---|---|
+| **会话与项目** | `roami session` / `roami project` | 项目登记与会话归属、终端会话创建、`fork` 子会话、窗口/分屏与可靠派活 | `skill://roami/references/projects-sessions.md` |
+| **蜂群与团队编排** | `roami swarm` | 多角色团队创建、成员热切换、群聊/私信、任务板、依赖门禁与独立验收 | `skill://roami/references/swarm.md` |
+| **任务拆分与多模型 Review** | `catalog` + `model list` + `fork` + `chrome` / `adb` | 复杂任务规模门控、Harness × Model 动态路由、真环境验收与独立 Review 闭环 | `skill://roami/references/orchestration-review.md` |
+| **受管后台任务与续接** | `delegate` / `task_steer` / `roami agent` | 后台委派、受管任务进度查询、原任务续接/取消、提醒与原会话回报闭环 | `skill://roami/references/agent-tasks.md` |
+| **IM 消息与能力扩展** | `roami connector` / `roami im-bridge` / `roami agent capability` | 飞书/钉钉/邮箱消息读写与跨源汇总、记忆/文件操作、能力市场搜索与安装 | `skill://roami/references/capabilities.md` |
+| **节点运维与设备** | `roami model` / `cron` / `plugin` / `skill` / `chrome` / `adb` | 本机模型路由、定时任务、插件/数据库/认证/语音、内置 Skill 安装、浏览器与 Android 真机 | `skill://roami/references/node-operations.md` |
+
+## 二、常见场景怎么用（决策与避坑）
+
+| 高频场景 | 正确做法 | 避坑要点 |
 |---|---|---|
-| 在当前会话里跑伴随进程（dev server、日志尾随、临时命令） | `roami session window new` / `roami session pane split --right\|--down` | 不要为一条命令另建整个会话 |
-| **从当前会话拆子任务（并行改代码、代码审查、回归验证、起辅助 Agent）** | **`roami session fork`（建子会话，挂在当前父会话下）** | **严禁直接用 `roami session new`！`new` 会建出平级顶层会话，打散侧边栏父子树** |
-| **复杂任务拆解、按能力给不同 Harness 传模型、真环境验收与独立 Review** | **`references/orchestration-review.md`（先 `catalog` + `model list` 再 `fork` / `chrome` / `adb`）** | **小改动直接完成不为拆而拆；勿硬编码模型 ID 或猜错 CLI 传模参数** |
-| 建与当前任务无关的独立顶层会话，或当前不在任何 Roami 会话中 | `roami session new <名称> --dir <目录> --detach --json` | 明确需要独立顶层会话才用 `new` |
-| 已经误用 `new` 建成了平级会话，想归到父会话名下 | `roami session parent set <子会话ID> <父会话ID>` | 不必删掉重建，直接调整父子归属 |
-| 多角色协作、带依赖门禁、独立验收、群聊看板的正式团队任务 | `roami swarm` / Roami Main 团队编排（见 `references/swarm.md`） | 不要手工拼一堆散会话冒充受管团队 |
-| Roami Main 发起后台委派任务 / 续接已有受管任务 | `delegate` / `task_steer` / `roami agent steer` / `roami swarm say --to` | 不要对受管任务直接 `roami session send`（破坏提示绑定） |
-| 查飞书/钉钉/邮箱消息、找人发消息、每日消息总结与入站规则 | `roami connector accounts/sync/query/digest/act` 与 `roami im-bridge contact-search/chat-list/message-list`（详见 `references/capabilities.md`） | 发信前必须先 `contact-search` 确认唯一 `account_id`/`chat_id`，遇 `pending_confirmation` 提示用户在 IM 工作区点确认，严禁重试或绕过 |
-| 浏览器操作、多视口截图、录屏验收 | `roami chrome`（配合 `skill://browser_use`） | 不要绕开 Roami 浏览器写临时脚本 |
-| Android 真机调试、截图、点按/滑动 | `roami adb` | 多设备务必加 `-s SERIAL` |
-| 查看/登记项目、查项目会话与活动 | `roami project` | `project remove` 只删登记，不删磁盘仓库 |
-| 查询本机模型路由、免费模型与定时任务 | `roami model list` / `roami cron` / `roami agent reminder` | 不要硬编码模型 ID 或用 `sleep` 当定时器 |
-| 把内置 `roami` Skill 安装/同步到各家 Agent | `roami skill install` / `roami skill ls` | 不要只拷到一个 Agent 目录导致其他 Agent 看不到 |
-| 开发/测试 Roami 自身需要隔离实例 | `scripts/dev/isolated-roami.sh <测试目录> <命令...>` 与 `--stop` | 严禁拿用户活会话当测试夹具或清理目标 |
+| **拆子任务（并行改代码、代码审查、验证）** | 用 `roami session fork` 建子会话挂在当前父会话下；确需独立顶层会话才用 `roami session new` | **严禁直接用 `new` 拆子任务**（会打散侧边栏父子树）；已误建用 `roami session parent set <子ID> <父ID>` 归回 |
+| **同会话跑伴随进程（dev server、日志尾随）** | 用 `roami session window new` 或 `roami session pane split --right\|--down` | 不要为一条临时命令或伴随进程另建整个会话 |
+| **受管后台任务委派与续接** | 用 `delegate` / `task_steer` / `roami agent steer` / `roami swarm say --to` | 不要对受管任务直接 `roami session send`（会破坏宿主提示绑定） |
+| **IM 消息收发与跨源汇总（飞书/钉钉/邮箱）** | 用 `roami connector accounts/sync/query/digest/act` 与 `roami im-bridge` | 发信前必先 `contact-search` 确认唯一 `account_id`/`chat_id`；遇 `pending_confirmation` 提示用户在 IM 工作区确认，严禁重试或绕过 |
+| **复杂任务拆解与多模型配模** | 先查 `roami agent execution catalog --json` 与 `roami model list`，再按能力拆活配模 | 小改动直接做不为拆而拆；勿硬编码模型 ID、勿猜 CLI 传模参数、勿用 `sleep` 当定时器 |
+| **开发或测试 Roami 自身** | 用 `scripts/dev/isolated-roami.sh <测试目录> <命令...>` 隔离运行并用 `--stop` 清理 | 严禁拿用户活会话当测试夹具或清理目标 |
 
-## 二、会话核心铁律：建子会话（`fork`）vs 建平级会话（`new`）
+## 三、会话核心铁律：fork 建子会话示例
 
-Roami 项目侧边栏与 `roami session ls --tree` 按 `parent` 关系归组子会话。`roami-term` 会在每个会话内自动注入 **`$ROAMI_SESSION`**（当前会话稳定 ID）和 **`$ROAMI_PANE`**。
+Roami 项目侧边栏与 `roami session ls --tree` 按 `parent` 归组子会话。`roami-term` 在每个会话内自动注入 **`$ROAMI_SESSION`**（当前会话 ID）和 **`$ROAMI_PANE`**。
 
 ```bash
 # 1. 并行改代码先建独立 Git worktree（只读审查/验证可省略）
@@ -43,34 +48,21 @@ git worktree add .worktrees/feat-api -b feat/api
 # 2. 从当前父会话 fork 子会话（省略父 ID 时自动读取 $ROAMI_SESSION；推荐显式传入）
 roami session fork "$ROAMI_SESSION" feat-api --dir "$(pwd)/.worktrees/feat-api" --detach --json
 
-# 3. 派活前先 capture 确认目标跑的是裸 shell 还是已有 Agent（绝不把自然语言发给裸 shell）
+# 3. 派活前先 capture 确认是裸 shell 还是已有 Agent（绝不把自然语言发给裸 shell）
 roami session capture <子会话ID> --lines 40
 
-# 4. 启动已安装执行器（先用 roami agent execution catalog --json 核对）并等待就绪后再派任务
+# 4. 启动已安装执行器（先用 roami agent execution catalog --json 核对）就绪后再派任务
 roami session send <子会话ID> 'codex'     # 或 claude / agy / opencode / pi / mcode
 roami session send <子会话ID> "请在当前 worktree 完成 xxx 并运行测试后汇报。"
 
-# 若此前误用 new 建成了平级会话，直接挂回父会话下即可：
+# 若误用 new 建成了平级会话，直接挂回父会话下：
 roami session parent set <子会话ID> "$ROAMI_SESSION"
 roami session ls --tree
 ```
 
 - `fork` 只创建带父子关系的登录 shell 并继承环境，**不建 Git worktree、不复制 Agent 对话、不自动启动 Agent**。
-- 每个子任务复用一个子会话；结果不明先 `capture` 和查产物/日志（默认 `~/.roami/logs/<会话ID>.log`），不另开第二个会话补跑。
+- 每个子任务复用一个子会话；结果不明先 `capture` 并查日志（`~/.roami/logs/<会话ID>.log`），不另开第二个会话补跑。
 - 只清理自己创建的会话：`roami session kill <会话ID> --yes`（确认关闭整个子树才加 `--cascade`）。
-
-## 三、按需读取参考文档
-
-在 Roami 运行时中用 `read` 读取 `skill://roami/references/<文件>`；在外部 Agent 中直接读取同目录 `references/<文件>`：
-
-| 主题 | 参考文档 |
-|---|---|
-| **任务拆分、多模型路由、真环境验收与独立 Review 实战** | `skill://roami/references/orchestration-review.md` |
-| 项目、会话、`fork` 子会话、窗口分屏与派活 | `skill://roami/references/projects-sessions.md` |
-| 团队编排（Roami Main / `roami swarm`）、依赖门禁与独立验收 | `skill://roami/references/swarm.md` |
-| 受管任务进度、回报、提醒与人工接管 | `skill://roami/references/agent-tasks.md` |
-| 飞书/钉钉/邮箱收发消息与连接器（`roami connector` / `im-bridge`）、记忆、文件、能力市场与外部能力 | `skill://roami/references/capabilities.md` |
-| 登录、模型、定时任务、插件、数据库、语音、真机与 Skill 安装 | `skill://roami/references/node-operations.md` |
 
 ## 四、Roami 原生运行时约束
 
