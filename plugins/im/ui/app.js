@@ -18,7 +18,8 @@
       window.parent.postMessage({ source: 'roami-plugin', type, reqId, payload }, '*')
     })
   }
-  const runCmd = (command, args = {}, opts = {}) => callHost('plugin:runCommand', { command, args, cacheable: !!opts.cacheable })
+  const runCmd = (command, args = {}, opts = {}) =>
+    callHost('plugin:runCommand', { command, args, cacheable: !!opts.cacheable }, opts.timeoutMs)
   const toast = (level, text) => callHost('plugin:toast', { level, text }, 5000).catch(() => {})
 
   function applyContext(ctx) {
@@ -754,6 +755,54 @@
     })
   }
 
+  const SYNC_STALE_MS = 2 * 60 * 1000
+  let bgSyncInFlight = false
+
+  function isSyncStale(lastSyncAt) {
+    if (!lastSyncAt) return true
+    const ts = Date.parse(lastSyncAt)
+    if (!Number.isFinite(ts)) return true
+    return Date.now() - ts > SYNC_STALE_MS
+  }
+
+  async function refreshWorkspaceSilently() {
+    const data = await runCmd('im-bridge.bootstrap', {}, { cacheable: false })
+    applyAccountsState(data?.accounts || [])
+    const allChats = data?.chats || []
+    state.chats = state.filterSource !== 'all'
+      ? allChats.filter((c) => c.account_id === state.filterSource)
+      : allChats
+    state.messagesByChat = data?.messages_by_chat || {}
+    const unreadTotal = state.chats.reduce((sum, c) => sum + (c.unread_count || 0), 0)
+    document.getElementById('unreadFilterBtn').textContent = unreadTotal > 0 ? `未读 (${unreadTotal})` : '未读'
+    const chatMeta = document.getElementById('chatCountMeta')
+    if (chatMeta) chatMeta.textContent = state.chats.length > 0 ? `${state.chats.length} 个会话` : ''
+    applyPendingItems(data?.pending || [])
+    renderConvList()
+    if (state.selectedChatKey && Array.isArray(state.messagesByChat[state.selectedChatKey])) {
+      state.messages = state.messagesByChat[state.selectedChatKey]
+      renderMessages()
+    } else if (!state.selectedChatKey && state.chats.length > 0 && document.documentElement.dataset.size !== 'compact') {
+      void selectChat(state.chats[0])
+    }
+  }
+
+  async function silentBackgroundSync() {
+    if (bgSyncInFlight) return
+    bgSyncInFlight = true
+    try {
+      const res = await runCmd('im-bridge.sync', {}, { timeoutMs: 90000 })
+      const pulled = Number(res?.pulled ?? res?.newItems ?? 0)
+      if (pulled > 0) {
+        await refreshWorkspaceSilently()
+      }
+    } catch {
+      // Background sync stays silent so first-screen UX is never interrupted.
+    } finally {
+      bgSyncInFlight = false
+    }
+  }
+
   async function bootstrap(allowCache = true) {
     bootstrapped = true
     const pill = document.getElementById('accStatusPill')
@@ -786,6 +835,9 @@
         renderMessages()
       } else {
         renderConvList()
+      }
+      if (allowCache && state.accounts.some((a) => a.connected) && isSyncStale(data?.last_sync_at)) {
+        void silentBackgroundSync()
       }
     } catch (e) {
       if (pill) { pill.textContent = '加载失败'; pill.className = 'im-pill warn' }

@@ -299,13 +299,42 @@ func workbenchBootstrap(ctx *sdk.Ctx, args map[string]string) (any, error) {
 	if firstMsgs == nil {
 		firstMsgs = []ConnectorMessage{}
 	}
+	cursors, _ := loadJSONMap[SyncCursor](ctx, storageSyncCursorsKey)
+	lastSyncAt := latestConnectedSyncAt(accounts, cursors)
 	return map[string]any{
 		"accounts":         accounts,
 		"chats":            chats,
 		"pending":          pendingItems,
 		"first_messages":   firstMsgs,
 		"messages_by_chat": msgsByChat,
+		"last_sync_at":     lastSyncAt,
 	}, nil
+}
+
+func latestConnectedSyncAt(accounts []ConnectorAccount, cursors map[string]SyncCursor) string {
+	var latest time.Time
+	var latestRaw string
+	for _, a := range accounts {
+		if !a.Connected {
+			continue
+		}
+		raw := strings.TrimSpace(cursors[a.ID].LastSyncAt)
+		if raw == "" {
+			continue
+		}
+		ts, err := time.Parse(time.RFC3339Nano, raw)
+		if err != nil {
+			ts, err = time.Parse(time.RFC3339, raw)
+			if err != nil {
+				continue
+			}
+		}
+		if latestRaw == "" || ts.After(latest) {
+			latest = ts
+			latestRaw = raw
+		}
+	}
+	return latestRaw
 }
 
 // chatList aggregates conversations sorted by latest message timestamp.
