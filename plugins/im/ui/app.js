@@ -115,11 +115,27 @@
     return `${d.getMonth() + 1}月${d.getDate()}日`
   }
 
+  const SAFE_RICH_TAGS = new Set([
+    'p', 'br', 'div', 'span', 'strong', 'b', 'em', 'i', 'u', 's', 'del',
+    'code', 'pre', 'blockquote', 'ul', 'ol', 'li', 'hr',
+    'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'a',
+  ])
+  const BLOCK_RICH_TAGS = new Set([
+    'p', 'div', 'pre', 'blockquote', 'ul', 'ol', 'li', 'hr',
+    'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'card',
+  ])
+  const STRIP_SUBTREE_TAGS = new Set([
+    'script', 'style', 'iframe', 'object', 'embed', 'noscript', 'template',
+    'svg', 'math', 'form', 'input', 'textarea', 'select', 'button',
+    'meta', 'link', 'base', 'title', 'head',
+  ])
+  const INLINE_TOKEN_RE = /!\[([^\]]*)\]\(([^)\s]+)\)|\[(Image|File):\s*([^\]]+)\]/gi
+
   function parseCardMarkup(text) {
     const raw = String(text || '').trim()
     const m = raw.match(/^<card\s+title="([^"]*)">([\s\S]*?)(?:<\/card>)?$/i)
     if (!m) return null
-    return { title: m[1].trim(), body: m[2].replace(/<\/?[^>]+>/g, '').trim() }
+    return { title: m[1].trim(), body: m[2].trim() }
   }
 
   function parseFileMarkup(text) {
@@ -128,44 +144,290 @@
     return m ? m[1].trim() : null
   }
 
+  function normalizeCustomSelfClosingTags(raw) {
+    return String(raw ?? '').replace(/<(file|at)\b([^>]*?)\/>/gi, '<$1$2></$1>')
+  }
+
+  function sanitizeHref(rawHref) {
+    const cleaned = String(rawHref || '').replace(/[\u0000-\u001F\u007F]+/g, '').trim()
+    if (!cleaned || !/^(https?:|mailto:)/i.test(cleaned)) return ''
+    try {
+      const parsed = new URL(cleaned)
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:' || parsed.protocol === 'mailto:') {
+        return parsed.href
+      }
+    } catch {
+      return ''
+    }
+    return ''
+  }
+
+  function createMediaChip(label) {
+    const chip = document.createElement('span')
+    chip.className = 'im-media-chip'
+    chip.textContent = label
+    return chip
+  }
+
+  function createMentionChip(node) {
+    const label = (
+      node.textContent ||
+      node.getAttribute('name') ||
+      node.getAttribute('user_name') ||
+      node.getAttribute('id') ||
+      node.getAttribute('user_id') ||
+      ''
+    ).trim()
+    const chip = document.createElement('span')
+    chip.className = 'im-mention'
+    chip.textContent = label ? (label.startsWith('@') ? label : `@${label}`) : '@成员'
+    return chip
+  }
+
+  function createFileChip(node) {
+    const name = (
+      node.getAttribute('name') ||
+      node.getAttribute('filename') ||
+      node.textContent ||
+      ''
+    ).trim()
+    return createMediaChip(name ? `文件 · ${name}` : '文件附件')
+  }
+
+  function createImageChip(alt) {
+    const label = String(alt || '').trim()
+    return createMediaChip(label ? `图片 · ${label}` : '图片消息')
+  }
+
+  function appendRichTextTokens(target, text, inPre) {
+    if (!text) return
+    if (inPre) {
+      target.appendChild(document.createTextNode(text))
+      return
+    }
+    INLINE_TOKEN_RE.lastIndex = 0
+    let lastIndex = 0
+    let match
+    while ((match = INLINE_TOKEN_RE.exec(text)) !== null) {
+      if (match.index > lastIndex) {
+        target.appendChild(document.createTextNode(text.slice(lastIndex, match.index)))
+      }
+      if (match[3]) {
+        const kind = match[3].toLowerCase()
+        const detail = (match[4] || '').trim()
+        if (kind === 'image') {
+          target.appendChild(createImageChip(''))
+        } else {
+          target.appendChild(createMediaChip(detail ? `文件 · ${detail}` : '文件附件'))
+        }
+      } else {
+        target.appendChild(createImageChip(match[1]))
+      }
+      lastIndex = INLINE_TOKEN_RE.lastIndex
+    }
+    if (lastIndex < text.length) {
+      target.appendChild(document.createTextNode(text.slice(lastIndex)))
+    }
+  }
+
+  function buildCardElement(title, bodyNodes) {
+    const cardEl = document.createElement('div')
+    cardEl.className = 'im-card-msg'
+    const titleEl = document.createElement('div')
+    titleEl.className = 'im-card-title'
+    const badge = document.createElement('span')
+    badge.className = 'im-card-badge'
+    badge.textContent = '卡片'
+    const titleText = document.createElement('span')
+    titleText.textContent = title || '通知卡片'
+    titleEl.appendChild(badge)
+    titleEl.appendChild(titleText)
+    cardEl.appendChild(titleEl)
+
+    if (bodyNodes && bodyNodes.length > 0) {
+      const bodyEl = document.createElement('div')
+      bodyEl.className = 'im-card-body'
+      appendSafeNodes(bodyEl, bodyNodes, false)
+      if (bodyEl.childNodes.length > 0) cardEl.appendChild(bodyEl)
+    }
+    return cardEl
+  }
+
+  function appendSafeNodes(target, nodes, inPre) {
+    const nodeList = Array.from(nodes || [])
+    const hasBlockChild = !inPre && nodeList.some(
+      (n) => n.nodeType === Node.ELEMENT_NODE && BLOCK_RICH_TAGS.has(n.tagName.toLowerCase())
+    )
+    for (const node of nodeList) {
+      if (node.nodeType === Node.TEXT_NODE) {
+        const val = node.nodeValue || ''
+        if (hasBlockChild && !val.trim()) continue
+        appendRichTextTokens(target, val, inPre)
+        continue
+      }
+      if (node.nodeType !== Node.ELEMENT_NODE) continue
+      const tag = node.tagName.toLowerCase()
+      if (STRIP_SUBTREE_TAGS.has(tag)) continue
+
+      if (tag === 'at') {
+        target.appendChild(createMentionChip(node))
+        continue
+      }
+      if (tag === 'file') {
+        target.appendChild(createFileChip(node))
+        continue
+      }
+      if (tag === 'img') {
+        target.appendChild(createImageChip(node.getAttribute('alt') || node.getAttribute('title') || ''))
+        continue
+      }
+      if (tag === 'card') {
+        target.appendChild(buildCardElement((node.getAttribute('title') || '').trim(), node.childNodes))
+        continue
+      }
+
+      if (!SAFE_RICH_TAGS.has(tag)) {
+        appendSafeNodes(target, node.childNodes, inPre)
+        continue
+      }
+
+      if (tag === 'br' || tag === 'hr') {
+        target.appendChild(document.createElement(tag))
+        continue
+      }
+
+      if (tag === 'a') {
+        const safeUrl = sanitizeHref(node.getAttribute('href'))
+        if (!safeUrl) {
+          const fallback = document.createElement('span')
+          appendSafeNodes(fallback, node.childNodes, inPre)
+          if (fallback.childNodes.length > 0) target.appendChild(fallback)
+          continue
+        }
+        const anchor = document.createElement('a')
+        anchor.href = safeUrl
+        anchor.target = '_blank'
+        anchor.rel = 'noopener noreferrer'
+        appendSafeNodes(anchor, node.childNodes, inPre)
+        if (!anchor.childNodes.length) anchor.textContent = safeUrl
+        target.appendChild(anchor)
+        continue
+      }
+
+      const el = document.createElement(tag)
+      appendSafeNodes(el, node.childNodes, inPre || tag === 'pre')
+      target.appendChild(el)
+    }
+  }
+
+  function renderSafeRichContent(container, raw) {
+    container.textContent = ''
+    const input = String(raw ?? '')
+    if (!input) return
+    const doc = new DOMParser().parseFromString(normalizeCustomSelfClosingTags(input), 'text/html')
+    const frag = document.createDocumentFragment()
+    appendSafeNodes(frag, doc.body ? doc.body.childNodes : [], false)
+    container.appendChild(frag)
+  }
+
+  function extractPlainTextNodes(nodes, out) {
+    for (const node of Array.from(nodes || [])) {
+      if (node.nodeType === Node.TEXT_NODE) {
+        const text = (node.nodeValue || '')
+          .replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (_, alt) => (alt && alt.trim() ? `[图片 ${alt.trim()}]` : '[图片]'))
+          .replace(/\[Image:\s*[^\]]+\]/gi, '[图片]')
+          .replace(/\[File:\s*([^\]]+)\]/gi, (_, name) => `[文件] ${name.trim()}`)
+        if (text) out.push(text)
+        continue
+      }
+      if (node.nodeType !== Node.ELEMENT_NODE) continue
+      const tag = node.tagName.toLowerCase()
+      if (STRIP_SUBTREE_TAGS.has(tag)) continue
+      if (tag === 'at') {
+        const label = (
+          node.textContent ||
+          node.getAttribute('name') ||
+          node.getAttribute('user_name') ||
+          node.getAttribute('id') ||
+          node.getAttribute('user_id') ||
+          ''
+        ).trim()
+        out.push(label ? (label.startsWith('@') ? label : `@${label}`) : '@成员')
+        continue
+      }
+      if (tag === 'file') {
+        const name = (node.getAttribute('name') || node.getAttribute('filename') || node.textContent || '').trim()
+        out.push(name ? `[文件] ${name}` : '[文件]')
+        continue
+      }
+      if (tag === 'img') {
+        const alt = (node.getAttribute('alt') || node.getAttribute('title') || '').trim()
+        out.push(alt ? `[图片 ${alt}]` : '[图片]')
+        continue
+      }
+      if (tag === 'br' || tag === 'hr') {
+        out.push(' ')
+        continue
+      }
+      const isBlock = BLOCK_RICH_TAGS.has(tag)
+      if (isBlock) out.push(' ')
+      extractPlainTextNodes(node.childNodes, out)
+      if (isBlock) out.push(' ')
+    }
+  }
+
+  function stripRichToPlainText(raw) {
+    const input = String(raw || '').trim()
+    if (!input) return ''
+    const doc = new DOMParser().parseFromString(normalizeCustomSelfClosingTags(input), 'text/html')
+    const parts = []
+    extractPlainTextNodes(doc.body ? doc.body.childNodes : [], parts)
+    return parts.join('').replace(/\s+/g, ' ').trim()
+  }
+
   function formatPreview(text) {
     const raw = String(text || '').trim()
     if (!raw) return '暂无消息'
     const card = parseCardMarkup(raw)
-    if (card) return `[卡片] ${card.title || card.body || '通知卡片'}`
+    if (card) {
+      const cardSummary = card.title || stripRichToPlainText(card.body) || '通知卡片'
+      return `[卡片] ${cardSummary}`
+    }
     const fileName = parseFileMarkup(raw)
     if (fileName) return `[文件] ${fileName}`
     if (/^\[Image:\s*[^\]]+\]$/i.test(raw)) return '[图片]'
     if (/^\[File:\s*[^\]]+\]$/i.test(raw)) return '[文件]'
-    return raw.replace(/\s+/g, ' ')
+    const plain = stripRichToPlainText(raw)
+    return plain || '暂无消息'
   }
 
   function renderRichBubble(bubble, text) {
     const raw = String(text || '').trim()
     const card = parseCardMarkup(raw)
     if (card) {
-      bubble.innerHTML = `
-        <div class="im-card-msg">
-          <div class="im-card-title"><span class="im-card-badge">卡片</span><span>${esc(card.title || '通知卡片')}</span></div>
-          ${card.body ? `<div class="im-card-body">${esc(card.body)}</div>` : ''}
-        </div>
-      `
+      bubble.textContent = ''
+      const cardEl = document.createElement('div')
+      cardEl.className = 'im-card-msg'
+      const titleEl = document.createElement('div')
+      titleEl.className = 'im-card-title'
+      const badge = document.createElement('span')
+      badge.className = 'im-card-badge'
+      badge.textContent = '卡片'
+      const titleText = document.createElement('span')
+      titleText.textContent = card.title || '通知卡片'
+      titleEl.appendChild(badge)
+      titleEl.appendChild(titleText)
+      cardEl.appendChild(titleEl)
+      if (card.body) {
+        const bodyEl = document.createElement('div')
+        bodyEl.className = 'im-card-body'
+        renderSafeRichContent(bodyEl, card.body)
+        if (bodyEl.childNodes.length > 0) cardEl.appendChild(bodyEl)
+      }
+      bubble.appendChild(cardEl)
       return
     }
-    const fileName = parseFileMarkup(raw)
-    if (fileName) {
-      bubble.innerHTML = `<span class="im-media-chip">文件 · ${esc(fileName)}</span>`
-      return
-    }
-    if (/^\[Image:\s*[^\]]+\]$/i.test(raw)) {
-      bubble.innerHTML = '<span class="im-media-chip">图片消息</span>'
-      return
-    }
-    if (/^\[File:\s*[^\]]+\]$/i.test(raw)) {
-      bubble.innerHTML = '<span class="im-media-chip">文件附件</span>'
-      return
-    }
-    bubble.textContent = text || ''
+    renderSafeRichContent(bubble, text || '')
   }
 
   function openDrawer(tab, preselectPlatform) {
@@ -335,7 +597,7 @@
     const q = (document.getElementById('convSearch').value || '').trim().toLowerCase()
     const list = state.chats.filter((c) => {
       if (state.filterUnread === 'unread' && !(c.unread_count > 0)) return false
-      if (q && !`${c.name} ${c.last_message?.text || ''}`.toLowerCase().includes(q)) return false
+      if (q && !`${c.name} ${formatPreview(c.last_message?.text)}`.toLowerCase().includes(q)) return false
       return true
     })
     const el = document.getElementById('convList')
