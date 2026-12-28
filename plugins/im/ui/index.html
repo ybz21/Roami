@@ -11,6 +11,13 @@
     <!-- Slim Single Workspace Header -->
     <header class="im-head">
       <div class="im-head-left">
+        <div class="im-view-seg" id="viewSwitch" role="tablist" aria-label="工作区视图" hidden>
+          <button type="button" role="tab" class="active" data-view="inbox" aria-selected="true">消息</button>
+          <button type="button" role="tab" data-view="approvals" aria-selected="false">
+            <span>待审批</span>
+            <span class="im-badge-warn" id="approvalsBadge" hidden>0</span>
+          </button>
+        </div>
         <span class="im-pill" id="accStatusPill">加载中</span>
         <span class="im-muted" id="chatCountMeta"></span>
       </div>
@@ -83,7 +90,7 @@
 
           <div class="im-msg-list" id="msgList"></div>
 
-          <!-- Inline Pending Agent Send Confirmation Strip (hidden when empty) -->
+          <!-- Inline Missing Send Scope Strip (hidden when empty) -->
           <div class="im-confirm-strip" id="pendingBanner" hidden></div>
 
           <div class="im-composer" id="composerBox" hidden>
@@ -97,6 +104,21 @@
           </div>
         </section>
       </div>
+
+      <!-- Independent Approvals View (mutually exclusive with #inboxSplit) -->
+      <section class="im-approvals" id="approvalsView" hidden>
+        <div class="im-approvals-head">
+          <div class="im-approvals-title">
+            <strong>待审批发信</strong>
+            <span class="im-muted" id="approvalsCountMeta"></span>
+          </div>
+          <button type="button" class="im-btn ghost" id="approvalsRulesBtn">审批规则</button>
+        </div>
+        <div class="im-confirm-strip im-approvals-scope" id="approvalsScopeBanner" hidden></div>
+        <div class="im-approvals-body">
+          <div class="im-approvals-list" id="approvalsList"></div>
+        </div>
+      </section>
 
       <!-- Right Collapsible Context Drawer (Rules & Approval / Active Chat Info) -->
       <aside class="im-drawer" id="contextDrawer" hidden>
