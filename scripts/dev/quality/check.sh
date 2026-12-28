@@ -52,6 +52,7 @@ if suite_enabled audit; then
     bash scripts/dev/selftest/daily-release-tag.sh
     bash scripts/dev/selftest/install-antigravity-cli.sh
     bash scripts/dev/selftest/retired-session-entries.sh
+    bash scripts/dev/selftest/deploy-local-runtime-sync.sh
     bash scripts/dev/selftest/python-check-scope.sh
     node --test scripts/dev/selftest/python-check-plan.test.mjs
     node --test scripts/dev/selftest/design-index.test.mjs
