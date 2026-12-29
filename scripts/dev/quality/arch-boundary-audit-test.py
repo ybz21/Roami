@@ -668,6 +668,38 @@ import (
             ],
         )
 
+    def test_blocks_town_imports_outside_wiring_and_in_agent_runtime(self):
+        self.write(
+            "internal/api/wiring.go",
+            f'package api\nimport "{GO_MODULE}/internal/api/town"\n',
+        )
+        self.write(
+            "internal/api/town/handler_test.go",
+            f'package town_test\nimport "{GO_MODULE}/internal/api/town"\n',
+        )
+        self.write(
+            "internal/api/api.go",
+            f'package api\nimport "{GO_MODULE}/internal/api/town"\n',
+        )
+        self.write(
+            "internal/server/server.go",
+            f'package server\nimport "{GO_MODULE}/internal/api/town"\n',
+        )
+        self.write(
+            f"{AGENT}/app.py",
+            'TOWN_PKG = "internal/api/town"\n',
+        )
+        result = self.audit()
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(
+            result.stderr.splitlines(),
+            [
+                f"internal/api/api.go:2: only internal/api/wiring.go may import {GO_MODULE}/internal/api/town",
+                f"internal/server/server.go:2: only internal/api/wiring.go may import {GO_MODULE}/internal/api/town",
+                f"{AGENT}/app.py:1: agent-runtime/ cannot reference internal/api/town",
+            ],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

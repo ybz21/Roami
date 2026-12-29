@@ -272,6 +272,15 @@ def go_layer_violations(file, line, local_target, target):
     if matches_go_package(source_pkg, "internal/api") and local_target == "internal/session":
         yield f"{location}: {source_pkg} cannot import {target}"
 
+    # 8. Roami City (internal/api/town) is strictly isolated: only internal/api/wiring.go
+    # and internal/api/town itself may import internal/api/town.
+    if (
+        matches_go_package(local_target, "internal/api/town")
+        and Path(file).as_posix() != "internal/api/wiring.go"
+        and not matches_go_package(source_pkg, "internal/api/town")
+    ):
+        yield f"{location}: only internal/api/wiring.go may import {target}"
+
 
 def local_go_package(target):
     if target == GO_MODULE_ROOT:
@@ -668,6 +677,21 @@ def ledger_source_violations(file, source):
         yield f"{file}:{line}: persistent goal ledger write to {match['table']} requires a storage or migration owner"
 
 
+def town_runtime_violations(files):
+    for file in files:
+        if not file.as_posix().startswith("agent-runtime/"):
+            continue
+        try:
+            source = file.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            continue
+        if "internal/api/town" not in source:
+            continue
+        for line, content in enumerate(source.splitlines(), 1):
+            if "internal/api/town" in content:
+                yield f"{file}:{line}: agent-runtime/ cannot reference internal/api/town"
+
+
 def main():
     entries = repository_entries()
     paths = [path for path in entries if path.is_file()]
@@ -675,6 +699,7 @@ def main():
     violations = [
         *go_violations(files),
         *python_violations(files),
+        *town_runtime_violations(paths),
         *promotion_residue_violations(paths),
         *skill_layer_violations(entries),
         *name_violations(files),

@@ -1,6 +1,11 @@
 package api
 
 import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/gin-gonic/gin"
 	"github.com/ybz21/Roami/internal/api/activity"
 	"github.com/ybz21/Roami/internal/api/agent"
 	"github.com/ybz21/Roami/internal/api/command"
@@ -10,6 +15,7 @@ import (
 	"github.com/ybz21/Roami/internal/api/projects"
 	"github.com/ybz21/Roami/internal/api/sessions"
 	"github.com/ybz21/Roami/internal/api/settings"
+	"github.com/ybz21/Roami/internal/api/town"
 	"github.com/ybz21/Roami/internal/application"
 )
 
@@ -66,4 +72,60 @@ func (a *API) sessionsRoutes() *sessions.Handler {
 
 func (a *API) settingsRoutes() *settings.Handler {
 	return &settings.Handler{CLI: a.CLI, Prefs: a.Prefs, Speech: a.Speech, Workspace: a.Workspace}
+}
+
+// MountTown attaches /api/town/* routes via a thin read-only adapter over host activity stores.
+func (a *API) MountTown(g *gin.RouterGroup, dataDir string) {
+	store := town.NewStore(dataDir)
+	adapter := townActivityAdapter{git: a.GitFootprints, journal: a.Journal, ai: a.Footprints}
+	town.NewHandler(store, adapter, dataDir).Mount(g)
+}
+
+type townActivityAdapter struct {
+	git     *GitFootprintStore
+	journal *DailyJournalStore
+	ai      *AIFootprintStore
+}
+
+func (t townActivityAdapter) CommitsSince(ctx context.Context, sinceUnix int64) ([]town.CommitFact, error) {
+	if t.git == nil {
+		return nil, errors.New("git footprint store unavailable")
+	}
+	commits, err := t.git.Recent(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]town.CommitFact, 0, len(commits))
+	for _, c := range commits {
+		if c.At >= sinceUnix {
+			out = append(out, town.CommitFact{OID: c.OID, At: c.At, Repo: c.Repo, Subject: c.Subject})
+		}
+	}
+	return out, nil
+}
+
+func (t townActivityAdapter) DailyTodosCleared(day string) (bool, int, error) {
+	if t.journal == nil {
+		return false, 0, errors.New("daily journal store unavailable")
+	}
+	summary := t.journal.Summary()
+	entry := summary[day]
+	return entry.Total >= 1 && entry.Done == entry.Total, entry.Total, nil
+}
+
+func (t townActivityAdapter) AIDialogueCount(day string) (int, error) {
+	if t.ai == nil {
+		return 0, errors.New("ai footprint store unavailable")
+	}
+	events, failed := t.ai.Snapshot()
+	if failed && len(events) == 0 {
+		return 0, errors.New("ai footprint store degraded")
+	}
+	total := 0
+	for _, e := range events {
+		if time.Unix(e.At, 0).In(time.Local).Format("2006-01-02") == day {
+			total += e.Dialogues + e.Tasks
+		}
+	}
+	return total, nil
 }
