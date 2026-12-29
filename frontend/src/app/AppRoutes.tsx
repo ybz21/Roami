@@ -1,5 +1,5 @@
 import { Spin } from 'antd'
-import { Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { type AgentKind } from '../agent-kind'
 import { useAgentInbox } from '../components/agent/workspace/useAgentInbox'
 import { lazyRetry } from '../components/lazy-retry'
@@ -37,6 +37,7 @@ const NewSwarmV2Modal = lazyRetry(() => import('../components/swarm/NewSwarmV2Mo
 const HubPage = lazyRetry(() => import('../components/cluster/HubPage'))
 const AgentHomePage = lazyRetry(() => import('../components/agent/workspace/AgentHomePage'))
 const AgentChat = lazyRetry(() => import('../components/agent/chat/AgentChat'))
+const TownRoute = lazy(() => import('../features/town/TownRoute'))
 
 
 type RouteActions = {
@@ -192,6 +193,7 @@ function AppRouteContent({ foreground, routing, isMobile, hasDock, active, proje
     tools: definePage(<MobileTools onNav={(k) => go(k)} />),
     browser: definePage(<BrowserView key={route} initialTarget={route.startsWith('browser/task/') ? route.split('/')[3] || '' : ''} browserInstance={route.startsWith('browser/task/') ? route.split('/')[2] || '' : ''} />, { scroll: 'content', resource: route }),
     phone: definePage(<PhoneView />, { scroll: 'content' }),
+    town: definePage(<TownRoute />, { scroll: 'content' }),
   }
   const lazyFallback = <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}><Spin /></div>
   const definition = pages[tab as keyof typeof pages] || pages.projects

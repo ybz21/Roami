@@ -12,11 +12,12 @@ export const NAV = [
   { key: 'settings', labelKey: 'nav.env' },
   { key: 'sessions', labelKey: 'nav.sessions' }, // 兼容旧会话页路由；手机归入项目，桌面不列
   { key: 'tools', labelKey: 'nav.groupTools' },
+  { key: 'town', labelKey: 'town.shortTitle' },
 ]
 
 export const NAV_WORKSPACE = ['home', 'projects', 'files']
 export const NAV_TOOLS = ['browser', 'phone', 'capabilities']
-export const DESKTOP_PAGE_KEYS = new Set(['onboarding', 'home', 'activity', 'projects', 'okr', 'files', 'browser', 'phone', 'capabilities', 'settings', 'sessions', 'swarm', 'hub'])
+export const DESKTOP_PAGE_KEYS = new Set(['onboarding', 'home', 'activity', 'projects', 'okr', 'files', 'browser', 'phone', 'capabilities', 'settings', 'sessions', 'swarm', 'hub', 'town'])
 export const PAGE_TABS_KEY = 'roam.pageTabs'
 export function loadPageTabs(): string[] {
   try {

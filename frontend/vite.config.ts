@@ -49,6 +49,7 @@ export default defineConfig({
           if (pkg === '@jvmr/pptx-to-html') return 'office-pptx'
           if (pkg.startsWith('@xterm/')) return 'xterm'
           if (pkg === '@babel/runtime') return 'module-runtime'
+          if (pkg === 'three') return 'three'
           if (pkg === 'antd' || pkg.startsWith('@ant-design/') || pkg.startsWith('@rc-component/') || pkg.startsWith('rc-')) return 'antd'
           if (pkg === 'react' || pkg === 'react-dom' || pkg === 'scheduler') return 'react'
           // Rollup keeps shared dependencies and Mermaid's per-diagram imports on their own boundaries.

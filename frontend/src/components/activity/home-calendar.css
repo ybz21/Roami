@@ -33,6 +33,17 @@
   font-size: var(--fs-meta);
 }
 
+.home-calendar-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.home-calendar-town-btn {
+  text-decoration: none;
+  font-size: var(--fs-meta);
+}
+
 .home-calendar-switch {
   display: inline-flex;
   padding: 2px;

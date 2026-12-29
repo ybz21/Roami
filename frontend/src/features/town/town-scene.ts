@@ -1,0 +1,816 @@
+import * as THREE from 'three'
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { townAssetUrl } from './api'
+import { rotatedFootprint } from './catalog'
+import {
+  CHUNK_SIZE,
+  TILE_UNIT,
+  type BuildingInstance,
+  type CameraSnapshot,
+  type CatalogItem,
+  type RoadCell,
+  type RoadKind,
+  type RotationQuarter,
+  type TerrainCell,
+  type TerrainChunk,
+  type TerrainKind,
+} from './types'
+
+export interface GhostPreviewSpec {
+  x: number
+  z: number
+  w: number
+  h: number
+  rot: RotationQuarter
+  valid: boolean
+}
+
+export interface TownSceneCallbacks {
+  onSelectBuilding: (buildingId: string | null) => void
+  onClickTile: (gx: number, gz: number) => void
+  onHoverTile: (gx: number | null, gz: number | null) => void
+  onContextLost?: () => void
+  onContextRestored?: () => void
+  onFrame?: () => void
+}
+
+const TERRAIN_COLORS: Record<TerrainKind, number> = {
+  grass: 0x4f9d5a,
+  forest: 0x357a47,
+  water: 0x2f81c7,
+  sand: 0xd6c08a,
+  hill: 0x6c8c5e,
+  ramp: 0x869a68,
+}
+
+const ROAD_COLORS: Record<RoadKind, number> = {
+  asphalt: 0x39414a,
+  dirt: 0x9c7b54,
+  bridge: 0x7a6552,
+}
+
+const CATEGORY_COLORS: Record<string, number> = {
+  residencial: 0xd88c6a,
+  comercial: 0x5c9ce6,
+  beira_rio: 0x47b0b8,
+  ruas: 0x6e7681,
+  terreno: 0x6ea063,
+  vegetacao: 0x3d8b4e,
+  industrial: 0x9b8875,
+  anexos: 0xb99d7a,
+  mobiliario: 0x8ea0b5,
+  energia: 0xe3b341,
+  agua: 0x4ca6e8,
+  residuos: 0x7c8f73,
+  agro: 0x9bb556,
+  veiculos: 0xd96b6b,
+  publicos: 0x7b8cde,
+  parques: 0x52a866,
+  lazer: 0xe082a0,
+  transporte: 0x62a8d4,
+}
+
+export function tileToWorldCenter(gx: number, gz: number, chunk: TerrainChunk): { x: number; z: number } {
+  const half = (chunk.size * TILE_UNIT) / 2
+  const lx = gx - chunk.originX
+  const lz = gz - chunk.originZ
+  return {
+    x: lx * TILE_UNIT - half + TILE_UNIT / 2,
+    z: lz * TILE_UNIT - half + TILE_UNIT / 2,
+  }
+}
+
+export function worldToTile(wx: number, wz: number, chunk: TerrainChunk): { gx: number; gz: number } | null {
+  const half = (chunk.size * TILE_UNIT) / 2
+  const lx = Math.floor((wx + half) / TILE_UNIT)
+  const lz = Math.floor((wz + half) / TILE_UNIT)
+  if (lx < 0 || lz < 0 || lx >= chunk.size || lz >= chunk.size) return null
+  return { gx: chunk.originX + lx, gz: chunk.originZ + lz }
+}
+
+function disposeObject3D(root: THREE.Object3D, protectedMaterials?: Set<THREE.Material>, protectedGeometries?: Set<THREE.BufferGeometry>) {
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh
+    if (mesh.geometry && !protectedGeometries?.has(mesh.geometry)) {
+      mesh.geometry.dispose()
+    }
+    if (mesh.material) {
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+      for (const m of mats) {
+        if (!protectedMaterials?.has(m)) {
+          disposeMaterialTextures(m)
+          m.dispose()
+        }
+      }
+    }
+  })
+}
+
+function disposeMaterialTextures(mat: THREE.Material) {
+  const m = mat as unknown as Record<string, unknown>
+  for (const key of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'emissiveMap']) {
+    const tex = m[key]
+    if (tex && typeof (tex as THREE.Texture).dispose === 'function') {
+      ;(tex as THREE.Texture).dispose()
+    }
+  }
+}
+
+export class TownSceneController {
+  private container: HTMLElement
+  private callbacks: TownSceneCallbacks
+  private renderer: THREE.WebGLRenderer
+  private scene: THREE.Scene
+  private camera: THREE.PerspectiveCamera
+  private controls: OrbitControls
+  private sunLight: THREE.DirectionalLight
+  private hemiLight: THREE.HemisphereLight
+  private ambientLight: THREE.AmbientLight
+  private loader = new GLTFLoader()
+
+  private terrainGroup = new THREE.Group()
+  private roadGroup = new THREE.Group()
+  private buildingGroup = new THREE.Group()
+  private overlayGroup = new THREE.Group()
+  private groundPickPlane: THREE.Mesh
+
+  private chunk: TerrainChunk | null = null
+  private terrainMap = new Map<string, TerrainCell>()
+  private catalogMap = new Map<string, CatalogItem>()
+  private placements: BuildingInstance[] = []
+  private buildingNodes = new Map<string, { group: THREE.Group; isProd: boolean; modelId: string }>()
+  private glbCache = new Map<string, THREE.Object3D | null>()
+  private glbPending = new Map<string, Promise<THREE.Object3D | null>>()
+
+  // Shared translucent material for production-building highlight mode (never mutates original materials).
+  private dimmedMaterial: THREE.MeshStandardMaterial
+  private prodRingGeo: THREE.RingGeometry
+  private prodRingMat: THREE.MeshBasicMaterial
+  private selectionGeo: THREE.EdgesGeometry
+  private selectionMat: THREE.LineBasicMaterial
+  private selectionBox: THREE.LineSegments | null = null
+  private ghostMesh: THREE.Mesh
+  private ghostValidMat: THREE.MeshBasicMaterial
+  private ghostInvalidMat: THREE.MeshBasicMaterial
+  private originalMaterials = new WeakMap<THREE.Mesh, THREE.Material | THREE.Material[]>()
+  private protectedMaterials = new Set<THREE.Material>()
+  private protectedGeometries = new Set<THREE.BufferGeometry>()
+
+  private highlightProduction = false
+  private selectedBuildingId: string | null = null
+  private raycaster = new THREE.Raycaster()
+  private pointer = new THREE.Vector2()
+  private pointerDownPos: { x: number; y: number } | null = null
+
+  private rafId: number | null = null
+  private disposed = false
+  private contextLost = false
+  private resizeObserver: ResizeObserver | null = null
+
+  private boundPointerDown: (e: PointerEvent) => void
+  private boundPointerUp: (e: PointerEvent) => void
+  private boundPointerMove: (e: PointerEvent) => void
+  private boundVisibilityChange: () => void
+  private boundContextLost: (e: Event) => void
+  private boundContextRestored: () => void
+
+  constructor(container: HTMLElement, callbacks: TownSceneCallbacks, theme: 'dark' | 'light' = 'dark', initialCamera?: CameraSnapshot) {
+    this.container = container
+    this.callbacks = callbacks
+
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
+    this.renderer.shadowMap.enabled = true
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace
+    this.renderer.domElement.className = 'town-canvas'
+    this.container.appendChild(this.renderer.domElement)
+
+    this.scene = new THREE.Scene()
+    this.camera = new THREE.PerspectiveCamera(42, Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight), 0.5, 240)
+    if (initialCamera) {
+      this.camera.position.set(...initialCamera.pos)
+    } else {
+      this.camera.position.set(22, 24, 24)
+    }
+
+    this.controls = new OrbitControls(this.camera, this.renderer.domElement)
+    this.controls.enableDamping = true
+    this.controls.dampingFactor = 0.08
+    this.controls.minDistance = 10
+    this.controls.maxDistance = 68
+    this.controls.minPolarAngle = 0.35
+    this.controls.maxPolarAngle = Math.PI / 2.25
+    if (initialCamera) {
+      this.controls.target.set(...initialCamera.target)
+    } else {
+      this.controls.target.set(0, 0, 0)
+    }
+
+    this.ambientLight = new THREE.AmbientLight(0xffffff, 0.55)
+    this.hemiLight = new THREE.HemisphereLight(0xdceeff, 0x3b4d3b, 0.65)
+    this.sunLight = new THREE.DirectionalLight(0xfff6e5, 1.35)
+    this.sunLight.position.set(24, 38, 18)
+    this.sunLight.castShadow = true
+    this.sunLight.shadow.mapSize.set(1024, 1024)
+    this.sunLight.shadow.camera.near = 4
+    this.sunLight.shadow.camera.far = 110
+    this.sunLight.shadow.camera.left = -26
+    this.sunLight.shadow.camera.right = 26
+    this.sunLight.shadow.camera.top = 26
+    this.sunLight.shadow.camera.bottom = -26
+    this.sunLight.shadow.bias = -0.0005
+
+    this.scene.add(this.ambientLight, this.hemiLight, this.sunLight, this.sunLight.target)
+    this.scene.add(this.terrainGroup, this.roadGroup, this.buildingGroup, this.overlayGroup)
+
+    const pickGeo = new THREE.PlaneGeometry(CHUNK_SIZE * TILE_UNIT, CHUNK_SIZE * TILE_UNIT)
+    pickGeo.rotateX(-Math.PI / 2)
+    const pickMat = new THREE.MeshBasicMaterial({ visible: false })
+    this.groundPickPlane = new THREE.Mesh(pickGeo, pickMat)
+    this.scene.add(this.groundPickPlane)
+
+    this.dimmedMaterial = new THREE.MeshStandardMaterial({
+      color: 0x8b949e,
+      transparent: true,
+      opacity: 0.24,
+      roughness: 0.9,
+      metalness: 0.05,
+      depthWrite: false,
+    })
+    this.prodRingGeo = new THREE.RingGeometry(0.65, 0.92, 24)
+    this.prodRingGeo.rotateX(-Math.PI / 2)
+    this.prodRingMat = new THREE.MeshBasicMaterial({ color: 0x3fb950, side: THREE.DoubleSide })
+
+    this.selectionGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1))
+    this.selectionMat = new THREE.LineBasicMaterial({ color: 0x58a6ff })
+
+    const ghostGeo = new THREE.BoxGeometry(1, 0.24, 1)
+    this.ghostValidMat = new THREE.MeshBasicMaterial({ color: 0x3fb950, transparent: true, opacity: 0.45, depthWrite: false })
+    this.ghostInvalidMat = new THREE.MeshBasicMaterial({ color: 0xf85149, transparent: true, opacity: 0.5, depthWrite: false })
+    this.ghostMesh = new THREE.Mesh(ghostGeo, this.ghostValidMat)
+    this.ghostMesh.visible = false
+    this.overlayGroup.add(this.ghostMesh)
+
+    for (const m of [this.dimmedMaterial, this.prodRingMat, this.selectionMat, this.ghostValidMat, this.ghostInvalidMat, pickMat]) {
+      this.protectedMaterials.add(m)
+    }
+    for (const g of [this.prodRingGeo, this.selectionGeo, ghostGeo, pickGeo]) {
+      this.protectedGeometries.add(g)
+    }
+
+    this.setThemeMode(theme)
+    this.handleResize()
+
+    this.boundPointerDown = (e) => {
+      if (e.button !== 0) return
+      this.pointerDownPos = { x: e.clientX, y: e.clientY }
+    }
+    this.boundPointerUp = (e) => {
+      if (e.button !== 0 || !this.pointerDownPos) return
+      const dist = Math.hypot(e.clientX - this.pointerDownPos.x, e.clientY - this.pointerDownPos.y)
+      this.pointerDownPos = null
+      if (dist > 6) return
+      this.handleClick(e)
+    }
+    this.boundPointerMove = (e) => this.handlePointerMove(e)
+    this.boundVisibilityChange = () => {
+      if (document.hidden) this.stopLoop()
+      else if (!this.disposed && !this.contextLost) this.startLoop()
+    }
+    this.boundContextLost = (e) => {
+      e.preventDefault()
+      this.contextLost = true
+      this.stopLoop()
+      this.callbacks.onContextLost?.()
+    }
+    this.boundContextRestored = () => {
+      this.contextLost = false
+      this.callbacks.onContextRestored?.()
+      if (!this.disposed && !document.hidden) this.startLoop()
+    }
+
+    const dom = this.renderer.domElement
+    dom.addEventListener('pointerdown', this.boundPointerDown)
+    dom.addEventListener('pointerup', this.boundPointerUp)
+    dom.addEventListener('pointermove', this.boundPointerMove)
+    dom.addEventListener('webglcontextlost', this.boundContextLost)
+    dom.addEventListener('webglcontextrestored', this.boundContextRestored)
+    document.addEventListener('visibilitychange', this.boundVisibilityChange)
+
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => this.handleResize())
+      this.resizeObserver.observe(this.container)
+    }
+
+    if (!document.hidden) this.startLoop()
+  }
+
+  public setThemeMode(theme: 'dark' | 'light') {
+    const bg = theme === 'light' ? 0xe9eef5 : 0x0d1117
+    this.scene.background = new THREE.Color(bg)
+    this.scene.fog = new THREE.Fog(bg, 45, 115)
+    this.ambientLight.intensity = theme === 'light' ? 0.72 : 0.52
+    this.sunLight.intensity = theme === 'light' ? 1.45 : 1.25
+  }
+
+  public setCatalog(items: CatalogItem[]) {
+    this.catalogMap.clear()
+    for (const item of items) this.catalogMap.set(item.modelId, item)
+  }
+
+  /** Batched InstancedMesh terrain rendering (at most 6 draw calls for 16x16 starter chunk). */
+  public setTerrain(chunk: TerrainChunk) {
+    this.chunk = chunk
+    this.terrainMap.clear()
+    for (const c of chunk.cells) this.terrainMap.set(`${c.x},${c.z}`, c)
+
+    this.clearGroup(this.terrainGroup)
+
+    const buckets = new Map<TerrainKind, TerrainCell[]>()
+    for (const cell of chunk.cells) {
+      const list = buckets.get(cell.terrain) || []
+      list.push(cell)
+      buckets.set(cell.terrain, list)
+    }
+
+    const dummy = new THREE.Object3D()
+    for (const [kind, cells] of buckets.entries()) {
+      const height = kind === 'water' ? 0.35 : kind === 'hill' ? 1.0 : kind === 'ramp' ? 0.7 : 0.45
+      const geo = new THREE.BoxGeometry(TILE_UNIT - 0.04, height, TILE_UNIT - 0.04)
+      const mat = new THREE.MeshStandardMaterial({
+        color: TERRAIN_COLORS[kind],
+        roughness: kind === 'water' ? 0.22 : 0.88,
+        metalness: kind === 'water' ? 0.12 : 0.02,
+        transparent: kind === 'water',
+        opacity: kind === 'water' ? 0.86 : 1,
+      })
+      const inst = new THREE.InstancedMesh(geo, mat, cells.length)
+      inst.receiveShadow = true
+      inst.castShadow = kind === 'hill'
+      inst.name = `terrain-${kind}`
+
+      cells.forEach((cell, idx) => {
+        const pos = tileToWorldCenter(cell.x, cell.z, chunk)
+        const baseY = cell.elevation - height / 2
+        dummy.position.set(pos.x, baseY, pos.z)
+        dummy.rotation.set(0, 0, 0)
+        if (kind === 'ramp') {
+          const dir = cell.rampDir || 0
+          dummy.rotation.set(dir === 2 ? -0.18 : 0, 0, dir === 1 ? 0.18 : 0)
+        }
+        dummy.scale.set(1, 1, 1)
+        dummy.updateMatrix()
+        inst.setMatrixAt(idx, dummy.matrix)
+      })
+      inst.instanceMatrix.needsUpdate = true
+      this.terrainGroup.add(inst)
+    }
+  }
+
+  /** Batched InstancedMesh road rendering. */
+  public setRoads(roads: RoadCell[]) {
+    this.clearGroup(this.roadGroup)
+    if (!this.chunk || !roads.length) return
+
+    const buckets = new Map<RoadKind, RoadCell[]>()
+    for (const r of roads) {
+      const kind: RoadKind = r.kind || 'asphalt'
+      const list = buckets.get(kind) || []
+      list.push(r)
+      buckets.set(kind, list)
+    }
+
+    const dummy = new THREE.Object3D()
+    for (const [kind, list] of buckets.entries()) {
+      const geo = new THREE.BoxGeometry(TILE_UNIT - 0.08, 0.08, TILE_UNIT - 0.08)
+      const mat = new THREE.MeshStandardMaterial({ color: ROAD_COLORS[kind], roughness: 0.85, metalness: 0.04 })
+      const inst = new THREE.InstancedMesh(geo, mat, list.length)
+      inst.receiveShadow = true
+      inst.name = `road-${kind}`
+
+      list.forEach((road, idx) => {
+        const pos = tileToWorldCenter(road.x, road.z, this.chunk!)
+        const cell = this.terrainMap.get(`${road.x},${road.z}`)
+        const elev = kind === 'bridge' ? 0.08 : (cell?.elevation ?? 0) + 0.04
+        dummy.position.set(pos.x, elev, pos.z)
+        dummy.rotation.set(0, 0, 0)
+        dummy.updateMatrix()
+        inst.setMatrixAt(idx, dummy.matrix)
+      })
+      inst.instanceMatrix.needsUpdate = true
+      this.roadGroup.add(inst)
+    }
+  }
+
+  public setPlacements(placements: BuildingInstance[]) {
+    this.placements = placements
+    const nextIds = new Set(placements.map((p) => p.id))
+
+    for (const [id, entry] of this.buildingNodes.entries()) {
+      if (!nextIds.has(id)) {
+        this.buildingGroup.remove(entry.group)
+        disposeObject3D(entry.group, this.protectedMaterials, this.protectedGeometries)
+        this.buildingNodes.delete(id)
+      }
+    }
+
+    if (!this.chunk) return
+
+    for (const b of placements) {
+      const item = this.catalogMap.get(b.modelId)
+      const isProd = Boolean(item?.prod)
+      const existing = this.buildingNodes.get(b.id)
+      if (!existing || existing.modelId !== b.modelId) {
+        if (existing) {
+          this.buildingGroup.remove(existing.group)
+          disposeObject3D(existing.group, this.protectedMaterials, this.protectedGeometries)
+        }
+        const group = this.createBuildingGroup(b, item, isProd)
+        this.buildingGroup.add(group)
+        this.buildingNodes.set(b.id, { group, isProd, modelId: b.modelId })
+        void this.tryUpgradeWithGlb(b, group, item, isProd)
+      } else {
+        this.positionBuildingGroup(existing.group, b)
+      }
+    }
+
+    this.applyHighlightProduction()
+    this.updateSelectionVisual()
+  }
+
+  public setSelectedBuilding(buildingId: string | null) {
+    this.selectedBuildingId = buildingId
+    this.updateSelectionVisual()
+  }
+
+  public setHighlightProduction(enabled: boolean) {
+    if (this.highlightProduction === enabled) return
+    this.highlightProduction = enabled
+    this.applyHighlightProduction()
+  }
+
+  public setGhostPreview(spec: GhostPreviewSpec | null) {
+    if (!spec || !this.chunk) {
+      this.ghostMesh.visible = false
+      return
+    }
+    const { w, h } = rotatedFootprint(spec.w, spec.h, spec.rot)
+    const start = tileToWorldCenter(spec.x, spec.z, this.chunk)
+    const cx = start.x + ((w - 1) * TILE_UNIT) / 2
+    const cz = start.z + ((h - 1) * TILE_UNIT) / 2
+    const cell = this.terrainMap.get(`${spec.x},${spec.z}`)
+    const elev = cell ? Math.max(0, cell.elevation) : 0
+
+    this.ghostMesh.visible = true
+    this.ghostMesh.material = spec.valid ? this.ghostValidMat : this.ghostInvalidMat
+    this.ghostMesh.scale.set(w * TILE_UNIT - 0.12, 1, h * TILE_UNIT - 0.12)
+    this.ghostMesh.position.set(cx, elev + 0.16, cz)
+  }
+
+  public getBuildingWorldAnchor(buildingId: string): { x: number; y: number; z: number } | null {
+    const entry = this.buildingNodes.get(buildingId)
+    if (!entry) return null
+    const p = entry.group.position
+    return { x: p.x, y: p.y + 2.6, z: p.z }
+  }
+
+  public projectWorldToScreen(x: number, y: number, z: number): { x: number; y: number; visible: boolean } {
+    const v = new THREE.Vector3(x, y, z)
+    v.project(this.camera)
+    const rect = this.renderer.domElement.getBoundingClientRect()
+    const visible = v.z >= -1 && v.z <= 1
+    return {
+      x: (v.x * 0.5 + 0.5) * rect.width,
+      y: (-v.y * 0.5 + 0.5) * rect.height,
+      visible,
+    }
+  }
+
+  public getCameraSnapshot(): CameraSnapshot {
+    const p = this.camera.position
+    const t = this.controls.target
+    return {
+      pos: [Number(p.x.toFixed(2)), Number(p.y.toFixed(2)), Number(p.z.toFixed(2))],
+      target: [Number(t.x.toFixed(2)), Number(t.y.toFixed(2)), Number(t.z.toFixed(2))],
+    }
+  }
+
+  public getMemoryStats(): { geometries: number; textures: number; drawCalls: number } {
+    return {
+      geometries: this.renderer.info.memory.geometries,
+      textures: this.renderer.info.memory.textures,
+      drawCalls: this.renderer.info.render.calls,
+    }
+  }
+
+  public dispose() {
+    if (this.disposed) return
+    this.disposed = true
+    this.stopLoop()
+
+    const dom = this.renderer.domElement
+    dom.removeEventListener('pointerdown', this.boundPointerDown)
+    dom.removeEventListener('pointerup', this.boundPointerUp)
+    dom.removeEventListener('pointermove', this.boundPointerMove)
+    dom.removeEventListener('webglcontextlost', this.boundContextLost)
+    dom.removeEventListener('webglcontextrestored', this.boundContextRestored)
+    document.removeEventListener('visibilitychange', this.boundVisibilityChange)
+    this.resizeObserver?.disconnect()
+    this.resizeObserver = null
+
+    this.clearGroup(this.terrainGroup)
+    this.clearGroup(this.roadGroup)
+    this.clearGroup(this.buildingGroup)
+    this.clearGroup(this.overlayGroup)
+    this.buildingNodes.clear()
+
+    for (const cached of this.glbCache.values()) {
+      if (cached) disposeObject3D(cached)
+    }
+    this.glbCache.clear()
+    this.glbPending.clear()
+
+    for (const geo of this.protectedGeometries) geo.dispose()
+    for (const mat of this.protectedMaterials) {
+      disposeMaterialTextures(mat)
+      mat.dispose()
+    }
+    this.protectedGeometries.clear()
+    this.protectedMaterials.clear()
+
+    this.controls.dispose()
+    this.renderer.dispose()
+    if (dom.parentElement === this.container) {
+      this.container.removeChild(dom)
+    }
+  }
+
+  private createBuildingGroup(b: BuildingInstance, item: CatalogItem | undefined, isProd: boolean): THREE.Group {
+    const group = new THREE.Group()
+    group.userData.buildingId = b.id
+    group.userData.isProd = isProd
+
+    const color = CATEGORY_COLORS[item?.category || ''] ?? 0x7d8590
+    const height = isProd ? 2.4 : item?.water ? 0.55 : item && item.w * item.h >= 4 ? 2.0 : 1.15 + Math.min(0.8, (b.tier - 1) * 0.35)
+    const bodyGeo = new THREE.BoxGeometry(b.w * TILE_UNIT * 0.78, height, b.h * TILE_UNIT * 0.78)
+    const bodyMat = new THREE.MeshStandardMaterial({ color, roughness: 0.72, metalness: 0.08 })
+    const body = new THREE.Mesh(bodyGeo, bodyMat)
+    body.position.y = height / 2
+    body.castShadow = true
+    body.receiveShadow = true
+    body.userData.buildingId = b.id
+    this.originalMaterials.set(body, bodyMat)
+    group.add(body)
+
+    const roofGeo = new THREE.BoxGeometry(b.w * TILE_UNIT * 0.84, 0.16, b.h * TILE_UNIT * 0.84)
+    const roofMat = new THREE.MeshStandardMaterial({ color: 0xe6edf3, roughness: 0.65, metalness: 0.05 })
+    const roof = new THREE.Mesh(roofGeo, roofMat)
+    roof.position.y = height + 0.08
+    roof.castShadow = true
+    roof.userData.buildingId = b.id
+    this.originalMaterials.set(roof, roofMat)
+    group.add(roof)
+
+    if (isProd) {
+      const ring = new THREE.Mesh(this.prodRingGeo, this.prodRingMat)
+      ring.position.y = 0.06
+      ring.scale.setScalar(Math.max(b.w, b.h))
+      ring.visible = this.highlightProduction
+      ring.name = 'prod-ring'
+      group.add(ring)
+    }
+
+    this.positionBuildingGroup(group, b)
+    return group
+  }
+
+  private positionBuildingGroup(group: THREE.Group, b: BuildingInstance) {
+    if (!this.chunk) return
+    const { w, h } = rotatedFootprint(b.w, b.h, b.rot)
+    const start = tileToWorldCenter(b.x, b.z, this.chunk)
+    const cx = start.x + ((w - 1) * TILE_UNIT) / 2
+    const cz = start.z + ((h - 1) * TILE_UNIT) / 2
+    const cell = this.terrainMap.get(`${b.x},${b.z}`)
+    const elev = cell ? cell.elevation : 0
+    group.position.set(cx, elev, cz)
+    group.rotation.y = -(b.rot * Math.PI) / 2
+  }
+
+  private async tryUpgradeWithGlb(b: BuildingInstance, group: THREE.Group, item: CatalogItem | undefined, isProd: boolean) {
+    const template = await this.loadGlbTemplate(b.modelId)
+    if (!template || this.disposed) return
+    const current = this.buildingNodes.get(b.id)
+    if (!current || current.group !== group) return
+
+    const toRemove = group.children.filter((c) => c.name !== 'prod-ring')
+    for (const child of toRemove) {
+      group.remove(child)
+      disposeObject3D(child, this.protectedMaterials, this.protectedGeometries)
+    }
+
+    const clone = template.clone(true)
+    const box = new THREE.Box3().setFromObject(clone)
+    const size = new THREE.Vector3()
+    box.getSize(size)
+    const targetSpan = Math.max(b.w, b.h) * TILE_UNIT * 0.88
+    const maxXZ = Math.max(size.x, size.z, 0.01)
+    const scale = targetSpan / maxXZ
+    clone.scale.setScalar(scale)
+    box.setFromObject(clone)
+    const center = new THREE.Vector3()
+    box.getCenter(center)
+    clone.position.set(-center.x, -box.min.y, -center.z)
+
+    clone.traverse((obj) => {
+      const mesh = obj as THREE.Mesh
+      if (mesh.isMesh) {
+        mesh.castShadow = true
+        mesh.receiveShadow = true
+        mesh.userData.buildingId = b.id
+        this.originalMaterials.set(mesh, mesh.material)
+      }
+    })
+    group.add(clone)
+
+    if (isProd && !group.getObjectByName('prod-ring')) {
+      const ring = new THREE.Mesh(this.prodRingGeo, this.prodRingMat)
+      ring.position.y = 0.06
+      ring.scale.setScalar(Math.max(item?.w || b.w, item?.h || b.h))
+      ring.visible = this.highlightProduction
+      ring.name = 'prod-ring'
+      group.add(ring)
+    }
+    this.applyHighlightProduction()
+  }
+
+  private loadGlbTemplate(modelId: string): Promise<THREE.Object3D | null> {
+    if (this.glbCache.has(modelId)) return Promise.resolve(this.glbCache.get(modelId) || null)
+    const existing = this.glbPending.get(modelId)
+    if (existing) return existing
+
+    const url = townAssetUrl(modelId)
+    const promise = new Promise<THREE.Object3D | null>((resolve) => {
+      this.loader.load(
+        url,
+        (gltf) => {
+          this.glbCache.set(modelId, gltf.scene)
+          this.glbPending.delete(modelId)
+          resolve(gltf.scene)
+        },
+        undefined,
+        () => {
+          this.glbCache.set(modelId, null)
+          this.glbPending.delete(modelId)
+          resolve(null)
+        },
+      )
+    })
+    this.glbPending.set(modelId, promise)
+    return promise
+  }
+
+  /** Swaps non-production meshes to a dedicated translucent material without mutating shared original materials. */
+  private applyHighlightProduction() {
+    for (const entry of this.buildingNodes.values()) {
+      const ring = entry.group.getObjectByName('prod-ring')
+      if (ring) ring.visible = this.highlightProduction && entry.isProd
+
+      entry.group.traverse((obj) => {
+        const mesh = obj as THREE.Mesh
+        if (!mesh.isMesh || mesh.name === 'prod-ring') return
+        const orig = this.originalMaterials.get(mesh)
+        if (!orig) return
+        if (this.highlightProduction && !entry.isProd) {
+          mesh.material = this.dimmedMaterial
+        } else {
+          mesh.material = orig
+        }
+      })
+    }
+  }
+
+  private updateSelectionVisual() {
+    if (this.selectionBox) {
+      this.overlayGroup.remove(this.selectionBox)
+      this.selectionBox = null
+    }
+    if (!this.selectedBuildingId || !this.chunk) return
+    const b = this.placements.find((p) => p.id === this.selectedBuildingId)
+    if (!b) return
+    const { w, h } = rotatedFootprint(b.w, b.h, b.rot)
+    const start = tileToWorldCenter(b.x, b.z, this.chunk)
+    const cx = start.x + ((w - 1) * TILE_UNIT) / 2
+    const cz = start.z + ((h - 1) * TILE_UNIT) / 2
+    const cell = this.terrainMap.get(`${b.x},${b.z}`)
+    const elev = cell ? cell.elevation : 0
+
+    const box = new THREE.LineSegments(this.selectionGeo, this.selectionMat)
+    box.scale.set(w * TILE_UNIT, 2.6, h * TILE_UNIT)
+    box.position.set(cx, elev + 1.3, cz)
+    this.selectionBox = box
+    this.overlayGroup.add(box)
+  }
+
+  private updatePointer(e: PointerEvent) {
+    const rect = this.renderer.domElement.getBoundingClientRect()
+    this.pointer.x = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1
+    this.pointer.y = -((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1
+  }
+
+  private handlePointerMove(e: PointerEvent) {
+    if (!this.chunk) return
+    this.updatePointer(e)
+    this.raycaster.setFromCamera(this.pointer, this.camera)
+    const hits = this.raycaster.intersectObject(this.groundPickPlane, false)
+    if (!hits.length) {
+      this.callbacks.onHoverTile(null, null)
+      return
+    }
+    const tile = worldToTile(hits[0].point.x, hits[0].point.z, this.chunk)
+    if (tile) this.callbacks.onHoverTile(tile.gx, tile.gz)
+    else this.callbacks.onHoverTile(null, null)
+  }
+
+  /** Bidirectional raycast: hit building mesh first to select building, otherwise hit ground tile. */
+  private handleClick(e: PointerEvent) {
+    if (!this.chunk) return
+    this.updatePointer(e)
+    this.raycaster.setFromCamera(this.pointer, this.camera)
+
+    const buildingHits = this.raycaster.intersectObjects(this.buildingGroup.children, true)
+    if (buildingHits.length > 0) {
+      let node: THREE.Object3D | null = buildingHits[0].object
+      while (node && !node.userData.buildingId) node = node.parent
+      if (node?.userData.buildingId) {
+        this.callbacks.onSelectBuilding(String(node.userData.buildingId))
+        return
+      }
+    }
+
+    const groundHits = this.raycaster.intersectObject(this.groundPickPlane, false)
+    if (groundHits.length > 0) {
+      const tile = worldToTile(groundHits[0].point.x, groundHits[0].point.z, this.chunk)
+      if (tile) {
+        this.callbacks.onClickTile(tile.gx, tile.gz)
+        return
+      }
+    }
+    this.callbacks.onSelectBuilding(null)
+  }
+
+  private handleResize() {
+    if (this.disposed) return
+    const width = Math.max(1, this.container.clientWidth)
+    const height = Math.max(1, this.container.clientHeight)
+    this.camera.aspect = width / height
+    this.camera.updateProjectionMatrix()
+    this.renderer.setSize(width, height, false)
+  }
+
+  private clampTarget() {
+    const bound = (CHUNK_SIZE * TILE_UNIT) / 2
+    this.controls.target.x = THREE.MathUtils.clamp(this.controls.target.x, -bound, bound)
+    this.controls.target.z = THREE.MathUtils.clamp(this.controls.target.z, -bound, bound)
+    this.controls.target.y = THREE.MathUtils.clamp(this.controls.target.y, -1, 4)
+
+    this.sunLight.target.position.copy(this.controls.target)
+    this.sunLight.position.set(
+      this.controls.target.x + 24,
+      38,
+      this.controls.target.z + 18,
+    )
+  }
+
+  private startLoop() {
+    if (this.rafId !== null || this.disposed) return
+    const tick = () => {
+      if (this.disposed || this.contextLost || document.hidden) {
+        this.rafId = null
+        return
+      }
+      this.rafId = window.requestAnimationFrame(tick)
+      this.controls.update()
+      this.clampTarget()
+      this.renderer.render(this.scene, this.camera)
+      this.callbacks.onFrame?.()
+    }
+    this.rafId = window.requestAnimationFrame(tick)
+  }
+
+  private stopLoop() {
+    if (this.rafId !== null) {
+      window.cancelAnimationFrame(this.rafId)
+      this.rafId = null
+    }
+  }
+
+  private clearGroup(group: THREE.Group) {
+    while (group.children.length > 0) {
+      const child = group.children[0]
+      group.remove(child)
+      disposeObject3D(child, this.protectedMaterials, this.protectedGeometries)
+    }
+  }
+}
