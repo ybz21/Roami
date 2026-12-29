@@ -55,6 +55,7 @@ var (
 type Handler struct {
 	Store               *Store
 	Activity            ActivitySource
+	Tunnel              *TunnelClient
 	AssetsDir           string
 	VariantUpstream     string
 	VariantCacheMaxByte int64
@@ -67,10 +68,37 @@ func NewHandler(store *Store, activity ActivitySource, dataDir string) *Handler 
 	return &Handler{
 		Store:               store,
 		Activity:            activity,
+		Tunnel:              NewTunnelClient(store),
 		AssetsDir:           filepath.Join(dataDir, "town", "assets"),
 		VariantUpstream:     strings.TrimRight(strings.TrimSpace(os.Getenv("ROAMI_TOWN_ASSET_UPSTREAM")), "/"),
 		VariantCacheMaxByte: defaultVariantCacheMaxBytes,
 		HTTPClient:          &http.Client{Timeout: 15 * time.Second},
+	}
+}
+
+// StartTunnel restores the outbound read-only tunnel if VisitingConfig was persisted as invite/public.
+// When mode is "off" (default), this performs zero writes and launches no goroutines.
+func (h *Handler) StartTunnel() {
+	if h == nil || h.Store == nil || h.Tunnel == nil {
+		return
+	}
+	_, cfg, err := h.Store.VisitingConfig()
+	if err != nil || cfg.Mode == VisitingModeOff || cfg.RelayURL == "" {
+		return
+	}
+	h.Tunnel.Reconcile(cfg)
+}
+
+// Close shuts down the outbound visiting tunnel if active.
+func (h *Handler) Close() {
+	if h != nil && h.Tunnel != nil {
+		h.Tunnel.Close()
+	}
+}
+
+func (h *Handler) notifyTunnel(state TownState) {
+	if h != nil && h.Tunnel != nil {
+		h.Tunnel.NotifyStateChanged(state)
 	}
 }
 
@@ -99,6 +127,8 @@ func (h *Handler) Mount(apiGroup *gin.RouterGroup) {
 	t.POST("/blueprints/:id/approve", h.ApproveBlueprint)
 	t.POST("/blueprints/:id/reject", h.RejectBlueprint)
 	t.POST("/undo", h.Undo)
+	t.GET("/visiting", h.GetVisiting)
+	t.PUT("/visiting", h.UpdateVisiting)
 	t.GET("/assets/*path", h.ServeAsset)
 }
 
@@ -171,6 +201,7 @@ func (h *Handler) Buy(c *gin.Context) {
 		writeErr(c, err)
 		return
 	}
+	h.notifyTunnel(state)
 	c.Header("ETag", fmt.Sprintf(`"v%d"`, state.Version))
 	c.JSON(http.StatusOK, gin.H{"data": gin.H{"state": state, "placement": inst}})
 }
@@ -190,6 +221,7 @@ func (h *Handler) PatchPlacement(c *gin.Context) {
 		writeErr(c, err)
 		return
 	}
+	h.notifyTunnel(state)
 	c.Header("ETag", fmt.Sprintf(`"v%d"`, state.Version))
 	c.JSON(http.StatusOK, gin.H{"data": gin.H{"state": state, "placement": inst}})
 }
@@ -209,6 +241,7 @@ func (h *Handler) DeletePlacement(c *gin.Context) {
 		writeErr(c, err)
 		return
 	}
+	h.notifyTunnel(state)
 	c.Header("ETag", fmt.Sprintf(`"v%d"`, state.Version))
 	c.JSON(http.StatusOK, gin.H{"data": gin.H{"state": state, "refundCredits": refund}})
 }
@@ -228,6 +261,7 @@ func (h *Handler) StashPlacement(c *gin.Context) {
 		writeErr(c, err)
 		return
 	}
+	h.notifyTunnel(state)
 	c.Header("ETag", fmt.Sprintf(`"v%d"`, state.Version))
 	c.JSON(http.StatusOK, gin.H{"data": gin.H{"state": state, "stashed": stashed}})
 }
@@ -247,6 +281,7 @@ func (h *Handler) PlaceInventory(c *gin.Context) {
 		writeErr(c, err)
 		return
 	}
+	h.notifyTunnel(state)
 	c.Header("ETag", fmt.Sprintf(`"v%d"`, state.Version))
 	c.JSON(http.StatusOK, gin.H{"data": gin.H{"state": state, "placement": inst}})
 }
@@ -266,6 +301,7 @@ func (h *Handler) ApplyLayout(c *gin.Context) {
 		writeErr(c, err)
 		return
 	}
+	h.notifyTunnel(state)
 	c.Header("ETag", fmt.Sprintf(`"v%d"`, state.Version))
 	c.JSON(http.StatusOK, gin.H{"data": state})
 }
@@ -285,6 +321,7 @@ func (h *Handler) UpdateRoads(c *gin.Context) {
 		writeErr(c, err)
 		return
 	}
+	h.notifyTunnel(state)
 	c.Header("ETag", fmt.Sprintf(`"v%d"`, state.Version))
 	c.JSON(http.StatusOK, gin.H{"data": gin.H{"state": state, "creditsSpent": cost}})
 }
@@ -304,6 +341,7 @@ func (h *Handler) UnlockDistrict(c *gin.Context) {
 		writeErr(c, err)
 		return
 	}
+	h.notifyTunnel(state)
 	c.Header("ETag", fmt.Sprintf(`"v%d"`, state.Version))
 	c.JSON(http.StatusOK, gin.H{"data": gin.H{"state": state, "creditsSpent": cost}})
 }
@@ -394,6 +432,7 @@ func (h *Handler) ApproveBlueprint(c *gin.Context) {
 		writeErr(c, err)
 		return
 	}
+	h.notifyTunnel(state)
 	c.Header("ETag", fmt.Sprintf(`"v%d"`, state.Version))
 	c.JSON(http.StatusOK, gin.H{"data": gin.H{"state": state, "blueprint": bp, "audit": audit}})
 }
@@ -436,8 +475,70 @@ func (h *Handler) Undo(c *gin.Context) {
 		writeErr(c, err)
 		return
 	}
+	h.notifyTunnel(state)
 	c.Header("ETag", fmt.Sprintf(`"v%d"`, state.Version))
 	c.JSON(http.StatusOK, gin.H{"data": state})
+}
+
+// GetVisiting returns the persisted VisitingConfig and live outbound tunnel status without write side effects.
+func (h *Handler) GetVisiting(c *gin.Context) {
+	version, cfg, err := h.Store.VisitingConfig()
+	if err != nil {
+		writeErr(c, err)
+		return
+	}
+	status := h.Tunnel.Status()
+	status.Mode = cfg.Mode
+	status.CityID = cfg.CityID
+	status.RelayURL = cfg.RelayURL
+	c.Header("ETag", fmt.Sprintf(`"v%d"`, version))
+	c.JSON(http.StatusOK, gin.H{"data": VisitingResponse{
+		Version: version,
+		Config:  cfg,
+		Status:  status,
+	}})
+}
+
+// UpdateVisiting updates VisitingConfig with optimistic version locking and reconciles the outbound tunnel.
+func (h *Handler) UpdateVisiting(c *gin.Context) {
+	var req UpdateVisitingRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		writeErr(c, apiErr(http.StatusBadRequest, "BAD_JSON", err.Error()))
+		return
+	}
+	if req.Version == nil {
+		req.Version = parseVersionHint(c)
+	}
+	// If enabling visiting with blank relayUrl, default to this gateway's own /api/city-relay/host/register endpoint.
+	if mode := strings.ToLower(strings.TrimSpace(req.Mode)); mode != "" && mode != VisitingModeOff {
+		emptyRelay := req.RelayURL == nil || strings.TrimSpace(*req.RelayURL) == ""
+		if emptyRelay && c.Request != nil && c.Request.Host != "" {
+			scheme := "ws"
+			if c.Request.TLS != nil || strings.EqualFold(c.GetHeader("X-Forwarded-Proto"), "https") {
+				scheme = "wss"
+			}
+			derived := fmt.Sprintf("%s://%s/api/city-relay/host/register", scheme, c.Request.Host)
+			req.RelayURL = &derived
+		}
+	}
+	state, cfg, err := h.Store.UpdateVisiting(req)
+	if err != nil {
+		writeErr(c, err)
+		return
+	}
+	if h.Tunnel != nil {
+		h.Tunnel.Reconcile(cfg)
+	}
+	status := h.Tunnel.Status()
+	status.Mode = cfg.Mode
+	status.CityID = cfg.CityID
+	status.RelayURL = cfg.RelayURL
+	c.Header("ETag", fmt.Sprintf(`"v%d"`, state.Version))
+	c.JSON(http.StatusOK, gin.H{"data": VisitingResponse{
+		Version: state.Version,
+		Config:  cfg,
+		Status:  status,
+	}})
 }
 
 // ServeAsset serves whitelisted static assets from <dataDir>/town/assets/ with strict path-traversal guards.

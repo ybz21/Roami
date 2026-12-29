@@ -1,0 +1,772 @@
+/* Phase 7 city visiting, plaza, and host switch styles.
+   Strictly tokens.css variables only, zero hardcoded hex/rgb, fine-pointer scoped :hover. */
+
+.town-visit-overlay {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--sp-4);
+  background: var(--overlay-backdrop);
+  z-index: var(--z-scrim);
+}
+
+.town-visit-modal {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  width: min(640px, 100%);
+  max-height: min(88vh, 780px);
+  padding: var(--sp-4);
+  border-radius: var(--r-card);
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--text-bright);
+  box-shadow: var(--elevated-shadow);
+  overflow: hidden;
+}
+
+.town-visit-modal.plaza {
+  width: min(760px, 100%);
+}
+
+.town-visit-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  flex-shrink: 0;
+}
+
+.town-visit-modal-title {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.town-visit-modal-title h2 {
+  margin: 0;
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  color: var(--text-bright);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.town-visit-modal-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-shrink: 0;
+}
+
+.town-visit-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: var(--sp-1);
+}
+
+.town-visit-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding-top: var(--sp-3);
+  border-top: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.town-visit-modal-footer-right {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-left: auto;
+}
+
+.town-visit-status-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-container);
+  font-size: var(--fs-meta);
+}
+
+.town-visit-status-left {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.town-visit-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--r-pill);
+  background: var(--text-dimmer);
+  flex-shrink: 0;
+}
+
+.town-visit-dot.online {
+  background: var(--ok);
+}
+
+.town-visit-dot.connecting {
+  background: var(--warn);
+}
+
+.town-visit-dot.error {
+  background: var(--danger);
+}
+
+.town-visit-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.town-visit-section-label {
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  color: var(--text-dim);
+}
+
+.town-visit-mode-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--sp-2);
+}
+
+.town-visit-mode-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-1);
+  padding: var(--sp-3);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-container);
+  color: var(--text-bright);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
+.town-visit-mode-card.active {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+
+:where(html[data-pointer="fine"]) .town-visit-mode-card:hover {
+  border-color: var(--accent-border);
+}
+
+.town-visit-mode-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-bright);
+}
+
+.town-visit-mode-card.active .town-visit-mode-head {
+  color: var(--accent);
+}
+
+.town-visit-mode-desc {
+  font-size: var(--fs-meta);
+  color: var(--text-dim);
+  line-height: 1.4;
+}
+
+.town-visit-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-3);
+}
+
+.town-visit-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+
+.town-visit-field.full {
+  grid-column: 1 / -1;
+}
+
+.town-visit-field label {
+  font-size: var(--fs-meta);
+  color: var(--text-dim);
+}
+
+.town-visit-input {
+  width: 100%;
+  height: var(--ctl-h);
+  padding: 0 var(--sp-2);
+  border-radius: var(--r-xs);
+  border: 1px solid var(--border);
+  background: var(--bg-base);
+  color: var(--text-bright);
+  font: inherit;
+  font-size: var(--fs-sm);
+  box-sizing: border-box;
+}
+
+.town-visit-input:focus {
+  outline: none;
+  border-color: var(--accent-border);
+}
+
+.town-visit-input-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.town-visit-input-row .town-visit-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.town-visit-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-1);
+  height: var(--ctl-h);
+  padding: 0 var(--sp-3);
+  border-radius: var(--r-xs);
+  border: 1px solid var(--border);
+  background: var(--bg-container);
+  color: var(--text-bright);
+  font: inherit;
+  font-size: var(--fs-meta);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.town-visit-btn.icon-only {
+  width: var(--ctl-h);
+  padding: 0;
+}
+
+.town-visit-btn.primary {
+  border-color: var(--accent-solid);
+  background: var(--accent-solid);
+  color: var(--on-accent);
+}
+
+.town-visit-btn.accent {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.town-visit-btn.ok {
+  border-color: var(--ok-border);
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.town-visit-btn.danger {
+  border-color: var(--danger-border);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.town-visit-btn.ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-dim);
+}
+
+.town-visit-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+:where(html[data-pointer="fine"]) .town-visit-btn:not(:disabled):hover {
+  border-color: var(--accent-border);
+  background: var(--bg-elevated);
+  color: var(--text-bright);
+}
+
+:where(html[data-pointer="fine"]) .town-visit-btn.primary:not(:disabled):hover {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+
+:where(html[data-pointer="fine"]) .town-visit-btn.danger:not(:disabled):hover {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.town-visit-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: 2px var(--sp-2);
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-container);
+  color: var(--text-dim);
+  font-size: var(--fs-meta);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.town-visit-pill.accent {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.town-visit-pill.ok {
+  border-color: var(--ok-border);
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.town-visit-pill.warn {
+  border-color: var(--warn-border);
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.town-visit-pill.danger {
+  border-color: var(--danger-border);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.town-visit-note {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-base);
+  color: var(--text-dim);
+  font-size: var(--fs-meta);
+  line-height: 1.45;
+}
+
+.town-visit-note.error {
+  border-color: var(--danger-border);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.town-visit-note.ok {
+  border-color: var(--ok-border);
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+/* City Plaza */
+.town-plaza-direct {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-container);
+}
+
+.town-plaza-direct-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto;
+  gap: var(--sp-2);
+  align-items: center;
+}
+
+.town-plaza-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.town-plaza-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  max-width: 320px;
+}
+
+.town-plaza-search-icon {
+  position: absolute;
+  left: var(--sp-2);
+  color: var(--text-dimmer);
+  pointer-events: none;
+  display: inline-flex;
+}
+
+.town-plaza-search .town-visit-input {
+  padding-left: calc(var(--sp-4) + var(--sp-3));
+}
+
+.town-plaza-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-height: 140px;
+}
+
+.town-plaza-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: var(--sp-3);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-container);
+}
+
+:where(html[data-pointer="fine"]) .town-plaza-row:hover {
+  border-color: var(--accent-border);
+  background: var(--list-hover);
+}
+
+.town-plaza-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.town-plaza-row-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--text-bright);
+}
+
+.town-plaza-row-handle {
+  font-size: var(--fs-meta);
+  font-weight: 400;
+  color: var(--text-dim);
+}
+
+.town-plaza-row-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  font-size: var(--fs-meta);
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.town-plaza-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  padding: var(--sp-5) var(--sp-4);
+  border-radius: var(--r-sm);
+  border: 1px dashed var(--border-subtle);
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+  text-align: center;
+}
+
+/* Fullscreen Read-Only 3D Visit View */
+.town-visit-view {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  background: var(--bg-base);
+  color: var(--text-bright);
+  overflow: hidden;
+}
+
+.town-visit-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  min-height: calc(var(--topbar-h) + var(--sp-2));
+  padding: var(--sp-2) var(--sp-3);
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-base);
+  flex-shrink: 0;
+  z-index: var(--z-sticky);
+}
+
+.town-visit-topbar-left {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.town-visit-city-heading {
+  margin: 0;
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--text-bright);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 240px;
+}
+
+.town-visit-topbar-right {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-shrink: 0;
+}
+
+.town-visit-stage-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+}
+
+.town-visit-stage {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.town-visit-delta-feed {
+  position: absolute;
+  left: var(--sp-3);
+  bottom: var(--sp-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  max-width: min(360px, calc(100% - var(--sp-5)));
+  z-index: var(--z-fab);
+  pointer-events: none;
+}
+
+.town-visit-delta-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--accent-border);
+  background: var(--bg-elevated);
+  color: var(--text-bright);
+  box-shadow: var(--elevated-shadow);
+  font-size: var(--fs-meta);
+  pointer-events: auto;
+}
+
+.town-visit-delta-text {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.town-visit-react-dock {
+  position: absolute;
+  right: var(--sp-3);
+  bottom: var(--sp-3);
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: var(--sp-1);
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  box-shadow: var(--elevated-shadow);
+  z-index: var(--z-fab);
+}
+
+.town-visit-react-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  height: var(--ctl-h);
+  padding: 0 var(--sp-2);
+  border-radius: var(--r-pill);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-bright);
+  font: inherit;
+  font-size: var(--fs-meta);
+  cursor: pointer;
+}
+
+.town-visit-react-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+:where(html[data-pointer="fine"]) .town-visit-react-btn:not(:disabled):hover {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.town-visit-react-burst {
+  position: absolute;
+  right: var(--sp-3);
+  bottom: calc(var(--sp-3) + var(--ctl-h) + var(--sp-3));
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--sp-1);
+  pointer-events: none;
+  z-index: var(--z-fab);
+}
+
+.town-visit-react-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--r-pill);
+  border: 1px solid var(--ok-border);
+  background: var(--bg-elevated);
+  color: var(--ok);
+  font-size: var(--fs-meta);
+  box-shadow: var(--elevated-shadow);
+}
+
+.town-visit-inspect-card {
+  position: absolute;
+  top: var(--sp-3);
+  right: var(--sp-3);
+  width: min(280px, calc(100% - var(--sp-5)));
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  border-radius: var(--r-card);
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--text-bright);
+  box-shadow: var(--elevated-shadow);
+  z-index: var(--z-fab);
+}
+
+.town-visit-inspect-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.town-visit-inspect-head h3 {
+  margin: 0;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+
+.town-visit-inspect-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+}
+
+.town-visit-state-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-3);
+  padding: var(--sp-5);
+  background: var(--overlay-backdrop);
+  z-index: var(--z-panel);
+  text-align: center;
+}
+
+.town-visit-state-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-3);
+  max-width: 400px;
+  padding: var(--sp-4);
+  border-radius: var(--r-card);
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  box-shadow: var(--elevated-shadow);
+}
+
+.town-visit-state-card p {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--text-dim);
+}
+
+.town-visit-phone-gate {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-3);
+  width: 100%;
+  height: 100%;
+  padding: var(--sp-5);
+  background: var(--bg-base);
+  color: var(--text-bright);
+  text-align: center;
+  box-sizing: border-box;
+}
+
+.town-visit-phone-gate h1 {
+  margin: 0;
+  font-size: var(--fs-lg);
+}
+
+.town-visit-phone-gate p {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--text-dim);
+}
+
+html[data-pointer="coarse"] .town-visit-btn,
+html[data-pointer="coarse"] .town-visit-react-btn {
+  min-height: var(--tap);
+  min-width: var(--tap);
+}
+
+@media (max-width: 680px) {
+  .town-visit-mode-grid,
+  .town-visit-form-grid,
+  .town-plaza-direct-row {
+    grid-template-columns: 1fr;
+  }
+}

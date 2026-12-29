@@ -1,5 +1,5 @@
 import { Spin } from 'antd'
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { useI18n } from '../../i18n'
 import { ChevronLeft, CityIcon } from '../../icons'
 import { useLayout } from '../../layout'
@@ -7,10 +7,44 @@ import './town.css'
 
 // Strictly lazy-load the Three.js workspace only on desktop viewports so phones never download Three.js or init WebGL.
 const TownWorkspace = lazy(() => import('./TownWorkspace'))
+const TownVisitView = lazy(() => import('./visiting/TownVisitView'))
+
+interface VisitHashTarget {
+  cityId: string
+  inviteCode?: string
+  relayBaseUrl?: string
+}
+
+function parseVisitHash(hash: string): VisitHashTarget | null {
+  const cleaned = (hash || '').replace(/^#/, '')
+  const [pathPart, queryPart = ''] = cleaned.split('?')
+  const match = /^\/town\/visit\/([^/]+)\/?$/.exec(pathPart)
+  if (!match) return null
+  let cityId = match[1]
+  try {
+    cityId = decodeURIComponent(cityId)
+  } catch {
+    // Keep raw segment if malformed percent encoding.
+  }
+  if (!cityId.trim()) return null
+  const params = new URLSearchParams(queryPart)
+  const invite = params.get('invite')?.trim() || undefined
+  const relay = params.get('relay')?.trim() || undefined
+  return { cityId, inviteCode: invite, relayBaseUrl: relay }
+}
 
 export default function TownRoute() {
   const { phone } = useLayout()
   const { t } = useI18n()
+  const [visitTarget, setVisitTarget] = useState<VisitHashTarget | null>(() =>
+    typeof window !== 'undefined' ? parseVisitHash(window.location.hash) : null,
+  )
+
+  useEffect(() => {
+    const sync = () => setVisitTarget(parseVisitHash(window.location.hash))
+    window.addEventListener('hashchange', sync)
+    return () => window.removeEventListener('hashchange', sync)
+  }, [])
 
   if (phone) {
     return (
@@ -37,7 +71,18 @@ export default function TownRoute() {
         </div>
       }
     >
-      <TownWorkspace />
+      {visitTarget ? (
+        <TownVisitView
+          cityId={visitTarget.cityId}
+          inviteCode={visitTarget.inviteCode}
+          relayBaseUrl={visitTarget.relayBaseUrl}
+          onExit={() => {
+            window.location.hash = '#/town'
+          }}
+        />
+      ) : (
+        <TownWorkspace />
+      )}
     </Suspense>
   )
 }
