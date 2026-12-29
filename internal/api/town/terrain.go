@@ -146,8 +146,8 @@ func StarterPlacements(world *WorldTerrain, cat *Catalog, nowUnix int64) []Build
 		{id: "starter-house-3", modelID: "residencial/casa_simples", lx: 6, lz: 9, rot: 0},
 		{id: "starter-tree-1", modelID: "vegetacao/ipe_amarelo", lx: 4, lz: 4, rot: 0},
 		{id: "starter-tree-2", modelID: "vegetacao/araucaria", lx: 9, lz: 4, rot: 0},
-		{id: "starter-dock-1", modelID: "beira_rio/trapiche", lx: 12, lz: 12, rot: 3},
-		{id: "starter-boat-1", modelID: "beira_rio/barco_pesca", lx: 14, lz: 13, rot: 2},
+		{id: "starter-dock-1", modelID: "beira_rio/trapiche", lx: 11, lz: 13, rot: 2},
+		{id: "starter-boat-1", modelID: "beira_rio/barco_pesca", lx: 13, lz: 14, rot: 1},
 	}
 	out := make([]BuildingInstance, 0, len(specs))
 	for _, sp := range specs {
@@ -192,65 +192,33 @@ func GenerateWorld(seed int64) *WorldTerrain {
 		Cells:     make([]TerrainCell, WorldSize*WorldSize),
 	}
 
-	// Pass 1: base biome classification (water, hill, forest, grass).
+	// Pass 1: One sweeping mainland-to-ocean coastline (ONLY the South side faces the open sea).
+	// Looking North/West/East: continuous lush green mainland & northern mountain range.
+	// Looking South: one clean sweeping golden coastline opening onto endless blue sea.
 	for z := 0; z < WorldSize; z++ {
 		for x := 0; x < WorldSize; x++ {
 			idx := z*WorldSize + x
 			n1 := fbm2D(seed, x, z)
 			n2 := fbm2D(seed^0x5a3c9e17, x+37, z+91)
 
-			// Open coastal sea on the South & East right beside starter chunk_3_3 (z >= 66 or x >= 68),
-			// sculpted into a living archipelago with scenic buildable coastal islands & harbor headlands
-			// so unlocking coastal districts (4,3 / 3,4 / 4,4 / 4,5 / 4,6...) gives rich waterfront land + bays.
-			southCoast := float64(z) + (n1-0.5)*7.0
-			eastCoast := float64(x) + (n2-0.5)*7.0
-			if southCoast > 67.5 || eastCoast > 69.5 {
-				// Keep a clear open sea channel (6–8 tiles wide) directly hugging chunk_3_3's SE shore,
-				// then scatter lush buildable islands across each coastal district (chunk_4_*, chunk_*_4+).
-				inChannel := (x >= 56 && x <= 72 && z >= 62 && z <= 73)
-				if !inChannel {
-					// Deterministic island centered inside each coastal chunk so every coastal district has ~45-60% land.
-					cx, cz := x/ChunkSize, z/ChunkSize
-					icx := float64(cx*ChunkSize) + 8.0 + (float64(hash2D(seed^0x7711, cx, cz)%5) - 2.0)
-					icz := float64(cz*ChunkSize) + 8.0 + (float64(hash2D(seed^0x33aa, cx, cz)%5) - 2.0)
-					dIsl := math.Sqrt((float64(x)-icx)*(float64(x)-icx)+(float64(z)-icz)*(float64(z)-icz)) + (n1-0.5)*3.8
-					if dIsl < 6.4 {
-						if n2 > 0.65 {
-							w.Cells[idx] = TerrainCell{Terrain: TerrainForest, Elevation: ElevationFlat}
-						} else {
-							w.Cells[idx] = TerrainCell{Terrain: TerrainGrass, Elevation: ElevationFlat}
-						}
-						continue
-					}
-				}
+			// Smooth sweeping east-west coastline around z ≈ 63..71 (dips into a natural harbor cove near starter chunk_3_3).
+			bayWave := math.Sin(float64(x)*0.055)*4.2 + math.Cos(float64(x)*0.025)*2.4
+			coastZ := 65.5 + bayWave + (n1-0.5)*4.5
+			if float64(z) > coastZ {
 				w.Cells[idx] = TerrainCell{Terrain: TerrainWater, Elevation: ElevationFlat}
 				continue
 			}
 
-			// Small, cozy inland pond (only ~4 tiles radius) near the NW-mid edge — never an oversized lake.
-			dxLake := float64(x) - 52.0
-			dzLake := float64(z) - 43.0
-			lakeDist := math.Sqrt(dxLake*dxLake+dzLake*dzLake) + (n2-0.5)*1.5
-			if lakeDist < 3.6 {
-				w.Cells[idx] = TerrainCell{Terrain: TerrainWater, Elevation: ElevationFlat}
-				continue
-			}
-
-			// Northern ridge ("Beiling") hills, scenic NW ridge visible from starter town, plus scattered inland hills.
-			northRidge := float64(46-z)/34.0 + (n1 - 0.42)
-			nwPeak := 0.0
-			if x < 54 && z < 47 {
-				nwPeak = float64(47-z)/22.0 + (n2 - 0.35)
-			}
-			inlandHill := n1*0.7 + n2*0.3
-			if (z < 46 && northRidge > 0.50) || nwPeak > 0.48 || (z >= 46 && z < 92 && x < 92 && inlandHill > 0.76) {
-				// Vary hill elevation deterministically between 0.8 and 1.8 for multi-tiered 3D mountain ridges.
+			// Northern mountain range ("Beiling") stretching continuously across the northern mainland (z < 36).
+			northRidge := float64(36-z)/30.0 + (n1 - 0.42)
+			if z < 36 && northRidge > 0.48 {
 				elev := ElevationHill + 0.4 + math.Round(n1*4.0)*0.25
 				w.Cells[idx] = TerrainCell{Terrain: TerrainHill, Elevation: elev}
 				continue
 			}
 
-			if n2 > 0.62 {
+			// Lush woodland groves scattered across the inland mainland.
+			if n2 > 0.66 && float64(z) < coastZ-4.0 {
 				w.Cells[idx] = TerrainCell{Terrain: TerrainForest, Elevation: ElevationFlat}
 			} else {
 				w.Cells[idx] = TerrainCell{Terrain: TerrainGrass, Elevation: ElevationFlat}
@@ -258,19 +226,19 @@ func GenerateWorld(seed int64) *WorldTerrain {
 		}
 	}
 
-	// Pass 2: guarantee starter chunk_3_3 (x in [48..63], z in [48..63]) has >= 70% flat buildable
-	// land, a clear crossroad corridor at x=55 / z=55, and a scenic corner lake in SE corner.
+	// Pass 2: guarantee starter chunk_3_3 (x in [48..63], z in [48..63]) has >= 75% flat buildable
+	// land, a clear crossroad corridor at x=55 / z=55, and a clean southern waterfront along lz >= 13.
 	sx0, sz0 := StarterChunkX*ChunkSize, StarterChunkZ*ChunkSize
 	for z := sz0; z < sz0+ChunkSize; z++ {
 		for x := sx0; x < sx0+ChunkSize; x++ {
 			idx := z*WorldSize + x
 			lx, lz := x-sx0, z-sz0
-			// Keep a compact SE harbor cove (lx >= 12 && lz >= 12) opening seamlessly into the southern/eastern sea.
-			if lx >= 12 && lz >= 12 && (lx+lz) >= 24 {
+			// Clean southern coastal harbor edge (lz >= 13 on the east half, lz >= 14 on the west half).
+			if (lz >= 13 && lx >= 10) || lz >= 14 {
 				w.Cells[idx] = TerrainCell{Terrain: TerrainWater, Elevation: ElevationFlat}
 				continue
 			}
-			// Flatten any hills inside the starter chunk so >= 70% is buildable flat land.
+			// Keep the rest of starter chunk flat buildable green mainland.
 			if w.Cells[idx].Terrain == TerrainHill || w.Cells[idx].Terrain == TerrainWater {
 				w.Cells[idx] = TerrainCell{Terrain: TerrainGrass, Elevation: ElevationFlat}
 			}

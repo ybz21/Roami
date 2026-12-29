@@ -71,12 +71,12 @@ export function getDistrictStatus(cx: number, cz: number, unlocked: ReadonlySet<
   return isDistrictAdjacent(cx, cz, unlocked) ? 'purchasable' : 'locked'
 }
 
-/** Deterministic mountain-sea geography classification for the 8x8 = 64 districts. */
+/** Deterministic mainland-to-ocean geography classification for the 8x8 = 64 districts. */
 export function getDistrictBiome(cx: number, cz: number): DistrictBiome {
-  if (cx === 3 && cz === 3) return 'lake'
-  if (cx >= 4 || cz >= 4) return 'coast'
   if (cz <= 1) return 'mountain'
-  if (cx <= 1 && cz >= 2 && cz <= 3) return 'forest'
+  if (cz >= 4) return 'coast'
+  if (cx === 3 && cz === 3) return 'lake'
+  if (cx <= 1 && cz === 2) return 'forest'
   return 'plain'
 }
 

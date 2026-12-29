@@ -206,17 +206,17 @@ export function createAtmosphereRig(): AtmosphereRig {
         float px = wp.x;
         float pz = wp.z;
 
-        // Three gentle cross-swell harmonics moving with the coastal wind.
-        float p1 = px * 0.16 + pz * 0.08 + uTime * 1.25;
-        float p2 = px * 0.09 - pz * 0.15 + uTime * 0.95;
-        float p3 = (px + pz) * 0.24 - uTime * 1.55;
+        // Gentle coastal swells capped to ±0.075 so waves NEVER flood over land or beaches (sea sits at y=-0.46).
+        float p1 = px * 0.12 + pz * 0.06 + uTime * 1.1;
+        float p2 = px * 0.07 - pz * 0.11 + uTime * 0.85;
+        float p3 = (px + pz) * 0.18 - uTime * 1.3;
 
-        float h = sin(p1) * 0.11 + cos(p2) * 0.08 + sin(p3) * 0.045;
-        float dhdx = cos(p1) * 0.11 * 0.16 - sin(p2) * 0.08 * 0.09 + cos(p3) * 0.045 * 0.24;
-        float dhdz = cos(p1) * 0.11 * 0.08 + sin(p2) * 0.08 * 0.15 + cos(p3) * 0.045 * 0.24;
+        float h = sin(p1) * 0.04 + cos(p2) * 0.025 + sin(p3) * 0.012;
+        float dhdx = cos(p1) * 0.04 * 0.12 - sin(p2) * 0.025 * 0.07 + cos(p3) * 0.012 * 0.18;
+        float dhdz = cos(p1) * 0.04 * 0.06 + sin(p2) * 0.025 * 0.11 + cos(p3) * 0.012 * 0.18;
 
         wp.y += h;
-        vNormal = normalize(vec3(-dhdx * 2.4, 1.0, -dhdz * 2.4));
+        vNormal = normalize(vec3(-dhdx * 3.0, 1.0, -dhdz * 3.0));
         vCrest = h;
         vWorldPos = wp.xyz;
         gl_Position = projectionMatrix * viewMatrix * wp;
@@ -239,42 +239,41 @@ export function createAtmosphereRig(): AtmosphereRig {
         vec3 V = normalize(cameraPosition - vWorldPos);
         vec3 L = normalize(uSunDir);
 
-        float dist = length(vWorldPos.xz);
-        float nearMix = smoothstep(14.0, 56.0, dist);
-        float farMix = smoothstep(56.0, 170.0, dist);
+        // Smooth depth gradient moving southward into the open ocean (clean, zero blotchy spots).
+        float seaDist = max(0.0, vWorldPos.z - 12.0);
+        float nearMix = smoothstep(0.0, 38.0, seaDist);
+        float farMix = smoothstep(38.0, 145.0, seaDist);
         vec3 baseCol = mix(uShallowColor, uMidColor, nearMix);
         baseCol = mix(baseCol, uDeepColor, farMix);
 
         // Soft diffuse wave shading + Fresnel sky bounce.
         float ndl = max(dot(N, L), 0.0);
-        float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.2);
-        vec3 col = baseCol * (0.84 + 0.26 * ndl);
-        col = mix(col, uHorizonColor, fresnel * 0.34);
+        float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.4);
+        vec3 col = baseCol * (0.88 + 0.20 * ndl);
+        col = mix(col, uHorizonColor, fresnel * 0.30);
 
-        // Crisp stylized sun sparkle dancing across wave facets.
+        // Subtle silky sun glint across rolling swells.
         vec3 H = normalize(L + V);
-        float spec = pow(max(dot(N, H), 0.0), 72.0);
-        col += uSunColor * spec * 0.72;
+        float spec = pow(max(dot(N, H), 0.0), 96.0);
+        col += uSunColor * spec * 0.55;
 
-        // Wind-blown shimmering surface ripples & airy foam ribbons.
-        float r1 = sin(vWorldPos.x * 0.9 + vWorldPos.z * 0.45 + uTime * 1.75);
-        float r2 = cos(vWorldPos.x * 0.38 - vWorldPos.z * 0.85 + uTime * 1.35);
-        float ripple = smoothstep(0.74, 0.97, r1 * r2);
-        float foam = smoothstep(0.14, 0.23, vCrest);
-        col = mix(col, vec3(0.95, 0.99, 1.0), ripple * 0.24 + foam * 0.22);
+        // Soft continuous wind-wave sheen (smooth sine band, no spotted noise dots).
+        float sheen = smoothstep(0.035, 0.072, vCrest);
+        col = mix(col, vec3(0.92, 0.98, 1.0), sheen * 0.16);
 
         // Seamless horizon haze blend into sky dome.
-        float fog = 1.0 - exp(-pow(dist * 0.0038, 2.0));
+        float dist = length(vWorldPos.xz);
+        float fog = 1.0 - exp(-pow(dist * 0.0036, 2.0));
         col = mix(col, uHorizonColor, clamp(fog, 0.0, 0.94));
 
-        // Semi-translucent near shore so sculpted sandy seabed & lagoon glow through, opaque offshore.
-        float alpha = mix(0.78, 0.96, nearMix);
+        // Slightly translucent near shore so smooth sandy seabed glows through, opaque offshore.
+        float alpha = mix(0.84, 0.98, nearMix);
         gl_FragColor = vec4(col, alpha);
       }
     `,
   })
   const oceanMesh = new THREE.Mesh(oceanGeo, oceanMat)
-  oceanMesh.position.set(0, -0.22, 0)
+  oceanMesh.position.set(0, -0.46, 0)
   oceanMesh.renderOrder = 2
   oceanMesh.name = 'animated-coastal-ocean'
   geometries.push(oceanGeo)

@@ -225,7 +225,7 @@ export class TownSceneController {
     if (initialCamera) {
       this.camera.position.set(...initialCamera.pos)
     } else {
-      this.camera.position.set(28, 25, 30)
+      this.camera.position.set(14, 24, 34)
     }
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement)
@@ -238,7 +238,7 @@ export class TownSceneController {
     if (initialCamera) {
       this.controls.target.set(...initialCamera.target)
     } else {
-      this.controls.target.set(0, 0, 0)
+      this.controls.target.set(0, 0, 4)
     }
 
     this.atmosphere = createAtmosphereRig()
@@ -467,41 +467,61 @@ export class TownSceneController {
 
   private rebuildOuterRingSkirt(focusCx: number, focusCz: number) {
     this.clearGroup(this.outerSkirtGroup)
-    // Only render land skirts for non-ocean outer chunks so the bright infinite ocean plane stretches cleanly to the horizon.
-    const outer = getOuterRingCoords(focusCx, focusCz).filter((coord) => getDistrictBiome(coord.cx, coord.cz) !== 'coast')
-    if (!outer.length) return
-
+    const bounds = getWorldBounds()
     const chunkSpan = CHUNK_SIZE * TILE_UNIT
-    const geo = new THREE.BoxGeometry(chunkSpan - 0.2, 0.42, chunkSpan - 0.2)
-    const mat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      roughness: 0.94,
-      metalness: 0.02,
-    })
-    const inst = new THREE.InstancedMesh(geo, mat, outer.length)
-    inst.receiveShadow = false
-    inst.castShadow = false
-    inst.name = 'outer-ring-lod-skirt'
 
-    const dummy = new THREE.Object3D()
-    const color = new THREE.Color()
-    outer.forEach((coord, idx) => {
-      const center = chunkWorldCenter(coord.cx, coord.cz)
-      const biome = getDistrictBiome(coord.cx, coord.cz)
-      const unlocked = this.unlockedDistricts.has(coord.key)
-      const elev = biome === 'mountain' ? 0.28 : biome === 'coast' ? -0.18 : -0.06
-      dummy.position.set(center.x, elev - 0.21, center.z)
-      dummy.rotation.set(0, 0, 0)
-      dummy.scale.set(1, 1, 1)
-      dummy.updateMatrix()
-      inst.setMatrixAt(idx, dummy.matrix)
-
-      color.setHex(unlocked ? BIOME_SKIRT_COLORS[biome].unlocked : BIOME_SKIRT_COLORS[biome].locked)
-      inst.setColorAt(idx, color)
+    // 1. Vast continuous green mainland horizon extending North, West, and East (z <= coastZ ≈ +16 world units)
+    // so looking inland is ALWAYS endless lush green mainland, while looking South is ALWAYS wide-open blue sea.
+    const coastWorldZ = 16
+    const mainlandDepth = 420
+    const mainlandWidth = 860
+    const mainlandGeo = new THREE.PlaneGeometry(mainlandWidth, mainlandDepth)
+    mainlandGeo.rotateX(-Math.PI / 2)
+    const mainlandMat = new THREE.MeshStandardMaterial({
+      color: 0x94d381,
+      roughness: 0.9,
+      metalness: 0.01,
     })
-    inst.instanceMatrix.needsUpdate = true
-    if (inst.instanceColor) inst.instanceColor.needsUpdate = true
-    this.outerSkirtGroup.add(inst)
+    const mainlandMesh = new THREE.Mesh(mainlandGeo, mainlandMat)
+    mainlandMesh.position.set(0, -0.06, coastWorldZ - mainlandDepth / 2)
+    mainlandMesh.receiveShadow = true
+    mainlandMesh.name = 'mainland-green-horizon'
+    this.outerSkirtGroup.add(mainlandMesh)
+
+    // 2. Subtle outer playable city boundary line around the 128x128 metropolis.
+    const y = 0.14
+    const borderVerts = [
+      bounds.minX, y, bounds.minZ, bounds.maxX, y, bounds.minZ,
+      bounds.maxX, y, bounds.minZ, bounds.maxX, y, bounds.maxZ,
+      bounds.maxX, y, bounds.maxZ, bounds.minX, y, bounds.maxZ,
+      bounds.minX, y, bounds.maxZ, bounds.minX, y, bounds.minZ,
+    ]
+    const borderGeo = new THREE.BufferGeometry()
+    borderGeo.setAttribute('position', new THREE.Float32BufferAttribute(borderVerts, 3))
+    const borderMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.32 })
+    const borderLines = new THREE.LineSegments(borderGeo, borderMat)
+    borderLines.name = 'city-world-boundary'
+    this.outerSkirtGroup.add(borderLines)
+
+    // 3. Soft distant mountain silhouettes along the far northern outer chunks (cz <= 1).
+    const outer = getOuterRingCoords(focusCx, focusCz).filter((coord) => getDistrictBiome(coord.cx, coord.cz) === 'mountain')
+    if (outer.length > 0) {
+      const mGeo = new THREE.ConeGeometry(chunkSpan * 0.52, 5.2, 6)
+      const mMat = new THREE.MeshStandardMaterial({ color: 0x7cb56e, roughness: 0.9, flatShading: true })
+      const mInst = new THREE.InstancedMesh(mGeo, mMat, outer.length)
+      mInst.name = 'outer-northern-mountains'
+      const dummy = new THREE.Object3D()
+      outer.forEach((coord, idx) => {
+        const center = chunkWorldCenter(coord.cx, coord.cz)
+        dummy.position.set(center.x, 2.2, center.z)
+        dummy.rotation.set(0, (coord.cx * 0.7) % Math.PI, 0)
+        dummy.scale.set(1.15, 0.9 + (coord.cx % 3) * 0.25, 1.15)
+        dummy.updateMatrix()
+        mInst.setMatrixAt(idx, dummy.matrix)
+      })
+      mInst.instanceMatrix.needsUpdate = true
+      this.outerSkirtGroup.add(mInst)
+    }
   }
 
   private rebuildDistrictBorders() {
@@ -982,7 +1002,7 @@ export class TownSceneController {
     const cx = start.x + ((w - 1) * TILE_UNIT) / 2
     const cz = start.z + ((h - 1) * TILE_UNIT) / 2
     const cell = this.terrainMap.get(`${b.x},${b.z}`)
-    const elev = cell ? (cell.terrain === 'water' ? -0.22 : cell.elevation) : 0
+    const elev = cell ? (cell.terrain === 'water' ? -0.46 : cell.elevation) : 0
     group.position.set(cx, elev, cz)
     group.rotation.y = -(b.rot * Math.PI) / 2
   }
@@ -1247,13 +1267,13 @@ export class TownSceneController {
       if (c.mesh.position.z > 100) c.mesh.position.z = -100
     }
 
-    // 4. Gently bobbing boats & waterfront vessels riding the coastal waves.
+    // 4. Gently bobbing boats & waterfront vessels riding the coastal waves (never above sea level -0.46).
     for (const [id, entry] of this.buildingNodes.entries()) {
       if (!entry.modelId.startsWith('beira_rio/barco') && !entry.modelId.startsWith('beira_rio/navio')) continue
       const phase = id.charCodeAt(id.length - 1) * 0.7
-      entry.group.position.y = -0.22 + Math.sin(t * 1.85 + phase) * 0.05
-      entry.group.rotation.z = Math.sin(t * 1.45 + phase) * 0.045
-      entry.group.rotation.x = Math.cos(t * 1.15 + phase) * 0.03
+      entry.group.position.y = -0.46 + Math.sin(t * 1.85 + phase) * 0.035
+      entry.group.rotation.z = Math.sin(t * 1.45 + phase) * 0.04
+      entry.group.rotation.x = Math.cos(t * 1.15 + phase) * 0.025
     }
 
     // 5. Circling coastal sea birds.
