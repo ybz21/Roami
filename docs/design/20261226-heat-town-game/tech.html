@@ -141,6 +141,17 @@ interface TileCell {
           <li><strong>移动端硬约束</strong>：通过 <code>useLayout()</code> 在手机/紧凑屏自动限制 DPR ≤ 1.5、阴影贴图 1024×1024；退出路由完整 <code>dispose()</code> 所有 GPU 资源。</li>
         </ul>
       </div>
+      <div class="box">
+        <h3>3.3 大地图全景 ↔ 局部片区聚焦（UI 交互与视距 LOD）</h3>
+        <ul>
+          <li><strong>双态相机状态机（<code>local</code> / <code>overview</code>）</strong>：
+            <br/>• <strong>局部建造态（默认）</strong>：镜头近距聚焦在中心湖畔 <code>8×8</code> 起步区（视距 8–28），建筑、车流、水豚与生产飘字清晰可操作，四周山水自然延伸出地平线。
+            <br/>• <strong>大地图战略态（Overview）</strong>：一键平滑插值（<code>lerp</code>）拉高镜头至 <code>24×24</code> 全景，展示 3×3 九大片区边界与未解锁片区购地入口。
+          </li>
+          <li><strong>2D 战略小地图（Mini-Map 双向联动）</strong>：左上角嵌入 <code>160×160</code> 离屏缓存 Canvas，实时绘制山/湖/海/路/建筑、3×3 片区格线与白色相机视野框；点击小地图任意坐标即平滑飞跃聚焦过去。</li>
+          <li><strong>阴影盒动态跟随 + 远距 LOD</strong>：局部态下 <code>sunLight.shadow.camera</code> 紧跟 <code>controls.target</code>（±18 范围）保持锐利软阴影；拉远到全景态自动淡出微小飘字与低优先级装饰细节，确保大地图不掉帧。</li>
+        </ul>
+      </div>
     </div>
 
     <h2>4. Web Worker 确定性世界仿真引擎</h2>
@@ -205,6 +216,12 @@ type TownState struct {
         <tr><td><code>GET /town/assets/*path</code></td><td>本地磁盘缓存代理 <code>kit-cidade-lowpoly</code> CC0 <code>.glb</code></td><td>严格白名单路径防穿越，缓存至 <code>&lt;dataDir&gt;/town-assets/</code>，响应 <code>Cache-Control: immutable</code></td></tr>
       </tbody>
     </table>
+
+    <h3>5.4 与 Project / Session / Swarm 的单向只读投影（严守架构边界）</h3>
+    <ul>
+      <li><strong>零反向侵入</strong>：严禁向 <code>agent-runtime</code>、<code>sessmeta</code> 或 Swarm 内核写入任何城市坐标、楼层或游戏字段。所有映射均保存在 <code>town-state.json</code> 的可选绑定表（<code>districtBindings: map[districtId]projectId</code>、<code>buildingBindings: map[buildingId]projectOrSwarmId</code>）。</li>
+      <li><strong>复用现有状态流</strong>：前端直接订阅已有的 <code>useSessionOverview()</code> 与 <code>projects</code> 列表，在渲染层将活跃会话（运行中 / 需关注）与活跃 Swarm 实时投影到对应生产大楼的发光环与点击跳转目标（<code>#/projects/:id</code>、<code>#/sessions/:id</code>、<code>#/swarm/:id</code>），不新增任何会话轮询。</li>
+    </ul>
 
     <h2>6. 分期实施与验收门禁</h2>
     <ul>

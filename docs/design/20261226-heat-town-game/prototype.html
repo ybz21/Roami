@@ -128,6 +128,20 @@
       position: fixed; top: 70px; left: 16px; padding: 6px 12px;
       font-size: 12px; color: var(--text-bright); z-index: 15;
     }
+    .minimap-wrap {
+      position: fixed; top: 70px; left: 16px; width: 176px;
+      padding: 8px; z-index: 10; display: flex; flex-direction: column; gap: 6px;
+    }
+    .minimap-head {
+      display: flex; align-items: center; justify-content: space-between;
+      font-size: 11px; color: var(--text-dim);
+    }
+    .minimap-head strong { color: var(--text-bright); font-size: 11px; }
+    #minimapCanvas {
+      width: 160px; height: 160px; border-radius: var(--r-xs);
+      border: 1px solid var(--border); cursor: crosshair; display: block;
+    }
+    .minimap-hint { font-size: 10px; color: var(--text-dim); text-align: center; }
     .prod-tag {
       position: absolute; transform: translate(-50%, -100%);
       display: inline-flex; align-items: center; gap: 6px;
@@ -180,6 +194,15 @@
   </header>
 
   <div class="glass loading-pill" id="loadingPill">正在加载山丘、湖泊、海湾、码头与城市 3D 模型...</div>
+
+  <div class="glass minimap-wrap" aria-label="24x24 世界小地图">
+    <div class="minimap-head">
+      <strong>24×24 战略小地图</strong>
+      <button type="button" class="btn-ghost" id="minimapToggleView" style="height:20px;padding:0 6px;font-size:10px;">全景</button>
+    </div>
+    <canvas id="minimapCanvas" width="160" height="160"></canvas>
+    <div class="minimap-hint">点小地图任意点飞跃聚焦</div>
+  </div>
 
   <aside class="glass shop">
     <div class="shop-head">
@@ -755,6 +778,68 @@
     document.getElementById('simToken').onclick = () => { state.compute += 20; renderHud(); renderShop(); showToast('闲置 Token 转化：算力 +20 ⚡'); };
     document.getElementById('simPr').onclick = () => { state.rep += 15; state.credits += 40; renderHud(); renderShop(); showToast('PR 合并：声望 +15 ★，信用点 +40 ₵'); };
     document.querySelectorAll('.focus-btn').forEach(b => b.onclick = () => focusCamera(b.dataset.focus));
+    const miniCanvas = document.getElementById('minimapCanvas');
+    const miniCtx = miniCanvas.getContext('2d');
+    const MINI_COLORS = { M: '#5a7d52', R: '#6b8e5a', F: '#2d6a3e', G: '#4d9458', S: '#d9c598', W: '#2f80a8' };
+
+    function drawMiniMap() {
+      const cell = miniCanvas.width / GRID;
+      for (let z = 0; z < GRID; z++) {
+        for (let x = 0; x < GRID; x++) {
+          const key = `${x},${z}`;
+          miniCtx.fillStyle = BRIDGE_CELLS.has(key) ? '#94a3b8' : ROAD_CELLS.has(key) ? '#334155' : (MINI_COLORS[getTerrainCode(x, z)] || '#2f80a8');
+          miniCtx.fillRect(x * cell, z * cell, cell + 0.5, cell + 0.5);
+        }
+      }
+      // 3x3 district grid lines (each 8x8)
+      miniCtx.strokeStyle = 'rgba(255,255,255,0.22)';
+      miniCtx.lineWidth = 1;
+      for (let i = 1; i < 3; i++) {
+        const p = i * 8 * cell;
+        miniCtx.beginPath(); miniCtx.moveTo(p, 0); miniCtx.lineTo(p, miniCanvas.height); miniCtx.stroke();
+        miniCtx.beginPath(); miniCtx.moveTo(0, p); miniCtx.lineTo(miniCanvas.width, p); miniCtx.stroke();
+      }
+      // Highlight unlocked center 8x8 starter district
+      miniCtx.strokeStyle = 'rgba(88,166,255,0.85)';
+      miniCtx.lineWidth = 1.5;
+      miniCtx.strokeRect(8 * cell, 8 * cell, 8 * cell, 8 * cell);
+
+      // Draw placed buildings (gold/cyan for Agent production buildings)
+      for (const item of state.placements) {
+        const meta = SHOP_CATALOG.find(c => c.id === item.modelId);
+        miniCtx.fillStyle = meta?.producer ? meta.producer.color : '#e6edf3';
+        const s = item.multi2x2 ? cell * 1.8 : cell * 0.9;
+        miniCtx.fillRect(item.x * cell + 0.5, item.z * cell + 0.5, s, s);
+      }
+
+      // Current 3D camera target indicator
+      const tx = ((controls.target.x + OFFSET) / TILE + 0.5) * cell;
+      const tz = ((controls.target.z + OFFSET) / TILE + 0.5) * cell;
+      const dist = camera.position.distanceTo(controls.target);
+      const boxR = Math.max(8, Math.min(68, dist * 1.15));
+      miniCtx.strokeStyle = '#ffffff';
+      miniCtx.lineWidth = 1.5;
+      miniCtx.strokeRect(tx - boxR / 2, tz - boxR / 2, boxR, boxR);
+    }
+
+    miniCanvas.addEventListener('click', (e) => {
+      const r = miniCanvas.getBoundingClientRect();
+      const gx = ((e.clientX - r.left) / r.width) * GRID;
+      const gz = ((e.clientY - r.top) / r.height) * GRID;
+      const wp = gridToWorld(gx - 0.5, gz - 0.5);
+      camLerp = {
+        target: new THREE.Vector3(wp.x, 0.5, wp.z),
+        pos: new THREE.Vector3(wp.x + 14, 14, wp.z + 15),
+      };
+      document.querySelectorAll('.focus-btn').forEach(b => b.classList.remove('active'));
+    });
+
+    let isOverview = false;
+    document.getElementById('minimapToggleView').onclick = (e) => {
+      isOverview = !isOverview;
+      focusCamera(isOverview ? 'overview' : 'center');
+      e.currentTarget.textContent = isOverview ? '局部' : '全景';
+    };
     document.querySelectorAll('.mood-btn').forEach(b => b.onclick = () => applyMood(b.dataset.mood));
     document.getElementById('toggleProdFocus').onclick = (e) => {
       state.prodFocus = !state.prodFocus;
@@ -806,6 +891,7 @@
       }
       controls.update();
       renderer.render(scene, camera);
+      drawMiniMap();
 
       for (const n of prodTagNodes) {
         if (!state.prodFocus) { n.el.style.display = 'none'; continue; }

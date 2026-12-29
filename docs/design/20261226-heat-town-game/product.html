@@ -251,7 +251,37 @@
       <li><strong>点楼直达真实工作流</strong>：在 3D 城里点击任意生产大楼，右侧面板展示楼内正在跑的 Agent、今日累计产出资源与最近任务，点击可一键跳转回对应的 Roami 会话或任务详情。</li>
     </ul>
 
-    <h2>6. 核心城建交互、正向增益仿真与 Agent 安全护栏</h2>
+    <h2>6. 与 Roami 核心实体（Project / 会话 / Swarm）的映射关系</h2>
+    <p>Roami City 不是孤立在产品之外的“小游戏”，而是你整个 Roami 工作台的 <strong>3D 空间投影层</strong>——让抽象的项目、并发会话与多智能体蜂群在城市里拥有具象的物理坐标：</p>
+    <table>
+      <thead>
+        <tr><th>Roami 核心实体</th><th>3D 城市空间映射</th><th>实时视觉反馈与点击跳转</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Project（项目）</strong></td>
+          <td><strong>城市片区 / 产业园区（District）</strong></td>
+          <td>每个常用项目可绑定一个 <code>8×8</code> 片区或街区（如主仓库绑定「中心湖畔科创区」）；该项目产生的 Commit 信用点与 PR 声望自动归属并点亮该园区，点击片区标牌直达 Project 页面。</td>
+        </tr>
+        <tr>
+          <td><strong>Session（智能体会话）</strong></td>
+          <td><strong>生产大楼入驻状态 &amp; 巡逻小人</strong></td>
+          <td>活跃中的 Claude / Codex / 内置智能体会话自动入驻对应项目的生产大楼：<strong>运行中</strong>时楼顶脉冲发光并持续冒产出飘字；<strong>等待你确认（需关注）</strong>时亮起琥珀色信号灯，点大楼直接跳入该会话！</td>
+        </tr>
+        <tr>
+          <td><strong>Swarm（多智能体蜂群）</strong></td>
+          <td><strong>多格协同总部（Swarm HQ）</strong></td>
+          <td>每个活跃 Swarm 对应一座 <code>2×2</code> 综合总部：协调者坐镇主楼，各成员化作对应品牌色小人在总部与周边工位间穿梭；点击总部直达 Swarm 群聊与进度看板。</td>
+        </tr>
+        <tr>
+          <td><strong>首页日历与待办</strong></td>
+          <td><strong>市政厅每日补贴 &amp; 城市生长年鉴</strong></td>
+          <td>当日 To Do 全清触发市政厅补贴 <code>+30 ₵</code>；历史每日足迹沉淀为城市生长时间轴。</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2>7. 核心城建交互、正向增益仿真与 Agent 安全护栏</h2>
     <div class="grid">
       <div class="card">
         <h3>正向增益仿真（零惩罚）</h3>
