@@ -1111,8 +1111,9 @@ func TestOutboundOriginEdgeCasesAndReceiptHealing(t *testing.T) {
 		t.Fatalf("saveMessages: %v", err)
 	}
 
-	// All read paths (workbenchBootstrap, chatList, messageList, connectorQuery, digestBuild)
-	// must heal direction -> outbound and origin -> agent_approved/reviewer from SendReceipt.
+	// workbenchBootstrap, messageList and digestBuild heal direction -> outbound and
+	// origin -> agent_approved/reviewer from SendReceipt (chatList / connectorQuery
+	// are covered in attribution_test.go).
 	bootAny, err := workbenchBootstrap(ctx, nil)
 	if err != nil {
 		t.Fatalf("workbenchBootstrap: %v", err)
@@ -1309,7 +1310,7 @@ printf '{"message_id":"%s"}\n' "$ID"
 		t.Fatalf("confirmSend did not preserve swarm caller attribution: %+v", cfm)
 	}
 
-	// Verify connectorQuery & messageList expose session ID and label.
+	// connectorQuery exposes session ID and label.
 	qAny, err := connectorQuery(ctx, map[string]string{"account_id": acc.ID, "thread_id": "oc_confirm"})
 	if err != nil {
 		t.Fatalf("connectorQuery: %v", err)

@@ -267,11 +267,15 @@ func (d *TerminalDriver) Launch(ctx context.Context, req LaunchRequest) (string,
 		return "", fmt.Errorf("%w: could not build interactive command for executor %q", ErrLaunchFailed, executor)
 	}
 
+	sessionLabel := buildSessionLabel(req.SwarmName, req.Member.Name, memberID)
 	env := []string{
 		"ROAMI_SWARM_ID=" + swarmID,
 		"ROAMI_MEMBER_ID=" + memberID,
 		"ROAMI_PROJECT_ID=" + strings.TrimSpace(req.ProjectID),
 		"ROAMI_SWARM_SOCK=" + d.swarmSock,
+		// Swarm member sessions have no sessmeta row; carry attribution for host-side plugins.
+		"ROAMI_AGENT_KIND=" + executor,
+		"ROAMI_SESSION_LABEL=" + sessionLabel,
 	}
 	if d.apiBaseURL != "" {
 		env = append(env, "ROAMI_SWARM_API="+d.apiBaseURL)
@@ -280,7 +284,7 @@ func (d *TerminalDriver) Launch(ctx context.Context, req LaunchRequest) (string,
 	sessionID := newSwarmSessionID(req.SwarmSlug, req.Member.Slug, swarmID, memberID)
 	spec := sessionbackend.CreateSpec{
 		SessionID: sessionID,
-		Label:     buildSessionLabel(req.SwarmName, req.Member.Name, memberID),
+		Label:     sessionLabel,
 		Dir:       projectDir,
 		Exe:       "/bin/sh",
 		Args:      []string{"-c", launchCmd},

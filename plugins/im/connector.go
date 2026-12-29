@@ -93,43 +93,103 @@ func normalizeSendOriginValue(raw string) string {
 }
 
 func resolveAgentLabel(raw string) string {
-	if v := strings.TrimSpace(raw); v != "" {
+	if v := sanitizeAgentField(raw); v != "" {
 		return v
 	}
 	return "agent"
 }
 
-func resolveAgentAttribution(ctx *sdk.Ctx, args map[string]string) agentAttribution {
-	attr := agentAttribution{
-		ViaAgent:     strings.TrimSpace(args["via_agent"]),
-		SessionID:    strings.TrimSpace(args["agent_session_id"]),
-		SessionLabel: strings.TrimSpace(args["agent_session_label"]),
+const maxAgentFieldRunes = 128
+
+// reservedAgentLabels would let a caller masquerade as a human or a user-approved send.
+var reservedAgentLabels = map[string]bool{
+	"approved": true, "true": true, "1": true,
+	SendOriginHuman: true, SendOriginHumanUI: true, SendOriginAgentApproved: true,
+}
+
+// sanitizeAgentField trims, drops control characters and caps length.
+func sanitizeAgentField(raw string) string {
+	var b strings.Builder
+	n := 0
+	for _, r := range strings.TrimSpace(raw) {
+		if r < 0x20 || r == 0x7f {
+			continue
+		}
+		if n >= maxAgentFieldRunes {
+			break
+		}
+		b.WriteRune(r)
+		n++
 	}
+	return strings.TrimSpace(b.String())
+}
+
+func sanitizeAgentLabel(raw string) string {
+	v := sanitizeAgentField(raw)
+	if reservedAgentLabels[strings.ToLower(v)] {
+		return ""
+	}
+	return v
+}
+
+// callerAgentLabel composes a display label from host-resolved caller context.
+func callerAgentLabel(c *sdk.CallerContext) string {
+	kind := sanitizeAgentLabel(c.AgentKind)
+	parts := []string{}
+	if kind != "" {
+		parts = append(parts, kind)
+	}
+	if role := sanitizeAgentLabel(c.CallerRole); kind == "native" && (role == "worker" || role == "research") {
+		parts = append(parts, role)
+	}
+	if member := sanitizeAgentLabel(c.MemberID); member != "" {
+		parts = append(parts, member)
+	}
+	return strings.Join(parts, " · ")
+}
+
+// resolveAgentAttribution prefers host-resolved caller context; explicit args only
+// fill fields the host could not resolve, so an Agent cannot impersonate another
+// session or claim a user-approved send.
+func resolveAgentAttribution(ctx *sdk.Ctx, args map[string]string) agentAttribution {
+	var attr agentAttribution
 	if ctx != nil && ctx.Caller != nil {
-		c := ctx.Caller
-		if attr.SessionID == "" {
-			attr.SessionID = strings.TrimSpace(c.SessionID)
-		}
-		if attr.SessionLabel == "" {
-			attr.SessionLabel = strings.TrimSpace(c.SessionLabel)
-		}
-		if attr.ViaAgent == "" {
-			kind := strings.TrimSpace(c.AgentKind)
-			member := strings.TrimSpace(c.MemberID)
-			switch {
-			case kind != "" && member != "":
-				attr.ViaAgent = kind + " · " + member
-			case kind != "":
-				attr.ViaAgent = kind
-			case member != "":
-				attr.ViaAgent = member
-			case strings.TrimSpace(c.CallerRole) != "":
-				attr.ViaAgent = "home"
-			}
-		}
+		attr.ViaAgent = callerAgentLabel(ctx.Caller)
+		attr.SessionID = sanitizeAgentField(ctx.Caller.SessionID)
+		attr.SessionLabel = sanitizeAgentField(ctx.Caller.SessionLabel)
+	}
+	if attr.ViaAgent == "" {
+		attr.ViaAgent = sanitizeAgentLabel(args["via_agent"])
+	}
+	if attr.SessionID == "" {
+		attr.SessionID = sanitizeAgentField(args["agent_session_id"])
+	}
+	if attr.SessionLabel == "" {
+		attr.SessionLabel = sanitizeAgentField(args["agent_session_label"])
 	}
 	attr.ViaAgent = resolveAgentLabel(attr.ViaAgent)
 	return attr
+}
+
+func receiptRichness(r SendReceipt) int {
+	n := 0
+	for _, v := range []string{r.SendOrigin, r.ViaAgent, r.AgentSessionID, r.AgentSessionLabel} {
+		if strings.TrimSpace(v) != "" {
+			n++
+		}
+	}
+	return n
+}
+
+// receiptBetter picks deterministically between receipts sharing a message ID.
+func receiptBetter(a, b SendReceipt) bool {
+	if a.DeliveredAt != b.DeliveredAt {
+		return a.DeliveredAt > b.DeliveredAt
+	}
+	if ra, rb := receiptRichness(a), receiptRichness(b); ra != rb {
+		return ra > rb
+	}
+	return a.IdempotencyKey < b.IdempotencyKey
 }
 
 func indexSendsByMsgID(ctx *sdk.Ctx) map[string]SendReceipt {
@@ -139,16 +199,42 @@ func indexSendsByMsgID(ctx *sdk.Ctx) map[string]SendReceipt {
 	}
 	byMsg := make(map[string]SendReceipt, len(sends))
 	for _, rec := range sends {
-		if rec.AccountID == "" || rec.MessageID == "" {
+		if rec.AccountID == "" || rec.MessageID == "" || receiptRichness(rec) == 0 {
 			continue
 		}
-		if rec.SendOrigin == "" && strings.TrimSpace(rec.ViaAgent) == "" &&
-			strings.TrimSpace(rec.AgentSessionID) == "" && strings.TrimSpace(rec.AgentSessionLabel) == "" {
-			continue
+		key := rec.AccountID + ":" + rec.MessageID
+		if prev, ok := byMsg[key]; !ok || receiptBetter(rec, prev) {
+			byMsg[key] = rec
 		}
-		byMsg[rec.AccountID+":"+rec.MessageID] = rec
 	}
 	return byMsg
+}
+
+const maxSendReceipts = 2000
+
+// pruneSendReceipts keeps the newest receipts so per-read indexing stays bounded.
+func pruneSendReceipts(sends map[string]SendReceipt) {
+	if len(sends) <= maxSendReceipts {
+		return
+	}
+	keys := make([]string, 0, len(sends))
+	for k := range sends {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if sends[keys[i]].DeliveredAt != sends[keys[j]].DeliveredAt {
+			return sends[keys[i]].DeliveredAt < sends[keys[j]].DeliveredAt
+		}
+		return keys[i] < keys[j]
+	})
+	for _, k := range keys[:len(keys)-maxSendReceipts] {
+		delete(sends, k)
+	}
+}
+
+func isGenericAgentLabel(v string) bool {
+	v = strings.ToLower(strings.TrimSpace(v))
+	return v == "" || v == "agent" || reservedAgentLabels[v]
 }
 
 // applyReceiptOrigin enriches a stored message from an authoritative SendReceipt
@@ -167,29 +253,31 @@ func applyReceiptOrigin(m ConnectorMessage, sendsByMsg map[string]SendReceipt) C
 	recSessID := strings.TrimSpace(rec.AgentSessionID)
 	recSessLabel := strings.TrimSpace(rec.AgentSessionLabel)
 	if recOrigin == "" && (recAgent != "" || recSessID != "" || recSessLabel != "") {
+		// Legacy receipts predating send_origin recorded approvals as via_agent="approved".
 		if strings.EqualFold(recAgent, "approved") {
 			recOrigin = SendOriginAgentApproved
 		} else {
 			recOrigin = SendOriginAgent
 		}
 	}
-	if recOrigin != "" && (m.SendOrigin == "" || m.SendOrigin == SendOriginHuman) {
+	if recOrigin != "" {
 		m.SendOrigin = recOrigin
 	}
-	if m.SendOrigin == SendOriginAgent || m.SendOrigin == SendOriginAgentApproved {
-		if recAgent != "" && (m.ViaAgent == "" || strings.EqualFold(m.ViaAgent, "agent")) {
+	switch m.SendOrigin {
+	case SendOriginAgent, SendOriginAgentApproved:
+		if !isGenericAgentLabel(recAgent) || isGenericAgentLabel(m.ViaAgent) {
 			m.ViaAgent = recAgent
 		}
-		if m.ViaAgent == "" {
+		if isGenericAgentLabel(m.ViaAgent) {
 			m.ViaAgent = "agent"
 		}
-		if recSessID != "" && m.AgentSessionID == "" {
+		if recSessID != "" {
 			m.AgentSessionID = recSessID
 		}
-		if recSessLabel != "" && m.AgentSessionLabel == "" {
+		if recSessLabel != "" {
 			m.AgentSessionLabel = recSessLabel
 		}
-	} else if m.SendOrigin == SendOriginHumanUI {
+	case SendOriginHuman, SendOriginHumanUI:
 		m.ViaAgent = ""
 		m.AgentSessionID = ""
 		m.AgentSessionLabel = ""
@@ -654,8 +742,12 @@ func messageList(ctx *sdk.Ctx, args map[string]string) (any, error) {
 	return map[string]any{"items": out, "count": len(out)}, nil
 }
 
-// messageIngest appends a normalized message (used by sync or local testing/simulation).
+// messageIngest appends a normalized message for local testing/simulation. It is
+// Web-UI-only because it writes arbitrary send_origin/agent attribution.
 func messageIngest(ctx *sdk.Ctx, args map[string]string) (any, error) {
+	if err := requireWebActor(ctx, "message-ingest"); err != nil {
+		return nil, err
+	}
 	accountID := strings.TrimSpace(args["account_id"])
 	chatID := strings.TrimSpace(args["chat_id"])
 	text := strings.TrimSpace(args["text"])
@@ -701,9 +793,9 @@ func messageIngest(ctx *sdk.Ctx, args map[string]string) (any, error) {
 		Text:              text,
 		ReadState:         readState,
 		SendOrigin:        strings.TrimSpace(args["send_origin"]),
-		ViaAgent:          strings.TrimSpace(args["via_agent"]),
-		AgentSessionID:    strings.TrimSpace(args["agent_session_id"]),
-		AgentSessionLabel: strings.TrimSpace(args["agent_session_label"]),
+		ViaAgent:          sanitizeAgentField(args["via_agent"]),
+		AgentSessionID:    sanitizeAgentField(args["agent_session_id"]),
+		AgentSessionLabel: sanitizeAgentField(args["agent_session_label"]),
 		CreatedAtMs:       time.Now().UnixMilli(),
 	}, nil)
 	list, err := loadMessages(ctx)
@@ -960,7 +1052,11 @@ func executeSendAsUser(ctx *sdk.Ctx, acc ConnectorAccount, chatID, chatName, cha
 		AgentSessionLabel: sessLabel,
 	}
 	sends[dedupKey] = receipt
-	_ = saveJSONMap(ctx, storageSendsKey, sends)
+	pruneSendReceipts(sends)
+	if err := saveJSONMap(ctx, storageSendsKey, sends); err != nil {
+		// Delivery already happened; never fail the call, but keep the evidence in logs.
+		ctx.Logf("persist send receipt %s failed (origin may degrade to human on next sync): %v", msgID, err)
+	}
 
 	// Record into local message history so the workspace reflects it immediately.
 	// Upsert by (account_id, message_id) so a concurrent sync never causes duplicates or drops origin metadata.
@@ -1003,7 +1099,9 @@ func executeSendAsUser(ctx *sdk.Ctx, acc ConnectorAccount, chatID, chatName, cha
 			CreatedAtMs:       now.UnixMilli(),
 		})
 	}
-	_ = saveMessages(ctx, msgs)
+	if err := saveMessages(ctx, msgs); err != nil {
+		ctx.Logf("persist outbound message %s failed: %v", msgID, err)
+	}
 	return receipt, nil
 }
 
@@ -1123,22 +1221,11 @@ func confirmSend(ctx *sdk.Ctx, args map[string]string) (any, error) {
 		return nil, err
 	}
 	chatType := inferChatType(ctx, acc.ID, item.ChatID, "")
+	// The staged record is the only source of attribution; confirm-time args cannot rewrite it.
 	attr := agentAttribution{
-		ViaAgent:     strings.TrimSpace(item.ViaAgent),
-		SessionID:    strings.TrimSpace(item.AgentSessionID),
-		SessionLabel: strings.TrimSpace(item.AgentSessionLabel),
-	}
-	if attr.ViaAgent == "" {
-		attr.ViaAgent = strings.TrimSpace(args["via_agent"])
-	}
-	if attr.ViaAgent == "" {
-		attr.ViaAgent = "agent"
-	}
-	if attr.SessionID == "" {
-		attr.SessionID = strings.TrimSpace(args["agent_session_id"])
-	}
-	if attr.SessionLabel == "" {
-		attr.SessionLabel = strings.TrimSpace(args["agent_session_label"])
+		ViaAgent:     resolveAgentLabel(sanitizeAgentLabel(item.ViaAgent)),
+		SessionID:    sanitizeAgentField(item.AgentSessionID),
+		SessionLabel: sanitizeAgentField(item.AgentSessionLabel),
 	}
 	receipt, err := executeSendAsUser(ctx, acc, item.ChatID, item.ChatName, chatType, text, item.IdempotencyKey, SendOriginAgentApproved, attr)
 	if err != nil {
