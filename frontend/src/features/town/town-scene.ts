@@ -15,6 +15,8 @@ import {
   worldToTileGlobal,
 } from './chunk-streamer'
 import { computeRoadAutoTiles, ROAD_MASK_E, ROAD_MASK_N, ROAD_MASK_S, ROAD_MASK_W } from './road-autotile'
+import { applyAtmosphereHour, createAtmosphereRig, type AtmosphereRig } from './scene-atmosphere'
+import { buildSculptedTerrainGroup } from './scene-terrain'
 import {
   CHUNK_SIZE,
   CHUNKS_PER_AXIS,
@@ -134,11 +136,18 @@ export class TownSceneController {
   private scene: THREE.Scene
   private camera: THREE.PerspectiveCamera
   private controls: OrbitControls
-  private sunLight: THREE.DirectionalLight
-  private fillLight: THREE.DirectionalLight
-  private hemiLight: THREE.HemisphereLight
-  private ambientLight: THREE.AmbientLight
-  private oceanMesh: THREE.Mesh
+  private atmosphere: AtmosphereRig
+  private forestCrowns: THREE.InstancedMesh[] = []
+  private shoreFoam: THREE.InstancedMesh | null = null
+  private cloudGroup = new THREE.Group()
+  private cloudItems: Array<{ mesh: THREE.Group; speed: number; baseY: number; phase: number }> = []
+  private birdInst: THREE.InstancedMesh | null = null
+  private birdSpecs: Array<{ cx: number; cz: number; radius: number; y: number; speed: number; phase: number }> = []
+  private carInst: THREE.InstancedMesh | null = null
+  private carSpecs: Array<{ ax: number; az: number; bx: number; bz: number; speed: number; phase: number }> = []
+  private animStartMs = performance.now()
+  private worldHour = 9.5
+  private animDummy = new THREE.Object3D()
   private loader = new GLTFLoader()
 
   private terrainGroup = new THREE.Group()
@@ -232,41 +241,23 @@ export class TownSceneController {
       this.controls.target.set(0, 0, 0)
     }
 
-    this.ambientLight = new THREE.AmbientLight(0xffffff, 0.32)
-    this.hemiLight = new THREE.HemisphereLight(0xffffff, 0x5c7a62, 0.95)
-    this.sunLight = new THREE.DirectionalLight(0xfff5e4, 2.0)
-    this.sunLight.position.set(24, 38, 18)
-    this.sunLight.castShadow = true
-    this.sunLight.shadow.mapSize.set(1024, 1024)
-    this.sunLight.shadow.camera.near = 4
-    this.sunLight.shadow.camera.far = 110
-    this.sunLight.shadow.camera.left = -26
-    this.sunLight.shadow.camera.right = 26
-    this.sunLight.shadow.camera.top = 26
-    this.sunLight.shadow.camera.bottom = -26
-    this.sunLight.shadow.bias = -0.0005
+    this.atmosphere = createAtmosphereRig()
+    for (const g of this.atmosphere.geometries) this.protectedGeometries.add(g)
+    for (const m of this.atmosphere.materials) this.protectedMaterials.add(m)
 
-    this.fillLight = new THREE.DirectionalLight(0x9ec5ff, 0.48)
-    this.fillLight.position.set(-24, 20, -20)
+    this.initAmbientLife()
 
-    // Infinite bright coastal ocean horizon matching the airy pastel prototype aesthetic.
-    const oceanGeo = new THREE.PlaneGeometry(900, 900)
-    oceanGeo.rotateX(-Math.PI / 2)
-    const oceanMat = new THREE.MeshStandardMaterial({
-      color: 0x52b6cf,
-      emissive: 0x165e78,
-      emissiveIntensity: 0.14,
-      roughness: 0.24,
-      metalness: 0.12,
-    })
-    this.oceanMesh = new THREE.Mesh(oceanGeo, oceanMat)
-    this.oceanMesh.position.set(0, -0.34, 0)
-    this.oceanMesh.receiveShadow = true
-    this.oceanMesh.name = 'infinite-ocean-plane'
-    this.protectedGeometries.add(oceanGeo)
-    this.protectedMaterials.add(oceanMat)
-
-    this.scene.add(this.ambientLight, this.hemiLight, this.sunLight, this.sunLight.target, this.fillLight, this.oceanMesh)
+    this.scene.add(
+      this.atmosphere.skyMesh,
+      this.atmosphere.ambientLight,
+      this.atmosphere.hemiLight,
+      this.atmosphere.sunLight,
+      this.atmosphere.sunLight.target,
+      this.atmosphere.fillLight,
+      this.atmosphere.oceanMesh,
+      this.cloudGroup,
+    )
+    if (this.birdInst) this.scene.add(this.birdInst)
     this.scene.add(
       this.outerSkirtGroup,
       this.terrainGroup,
@@ -366,14 +357,73 @@ export class TownSceneController {
     if (!document.hidden) this.startLoop()
   }
 
-  public setThemeMode(theme: 'dark' | 'light') {
-    // 3D outdoor world canvas keeps bright airy coastal daylight sky in both UI themes.
-    const bg = 0xdbeafe
-    this.scene.background = new THREE.Color(bg)
-    this.scene.fog = new THREE.FogExp2(bg, 0.0058)
-    this.ambientLight.intensity = theme === 'light' ? 0.38 : 0.35
-    this.hemiLight.intensity = 1.05
-    this.sunLight.intensity = 2.05
+  public setThemeMode(_theme: 'dark' | 'light') {
+    applyAtmosphereHour(this.atmosphere, this.scene, this.worldHour)
+  }
+
+  /** Syncs sun angle, sky/fog warmth, and ocean shimmer to the 24-hour world simulation clock. */
+  public setWorldHour(hour: number) {
+    if (!Number.isFinite(hour)) return
+    this.worldHour = ((hour % 24) + 24) % 24
+    applyAtmosphereHour(this.atmosphere, this.scene, this.worldHour)
+  }
+
+  private initAmbientLife() {
+    // 1. Fluffy low-poly clouds drifting slowly across the coastal sky.
+    const cloudGeo = new THREE.DodecahedronGeometry(1.4, 0)
+    const cloudMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.95,
+      metalness: 0,
+      transparent: true,
+      opacity: 0.86,
+      flatShading: true,
+    })
+    this.protectedGeometries.add(cloudGeo)
+    this.protectedMaterials.add(cloudMat)
+
+    for (let i = 0; i < 12; i++) {
+      const cluster = new THREE.Group()
+      const puffs = 3 + (i % 3)
+      for (let p = 0; p < puffs; p++) {
+        const m = new THREE.Mesh(cloudGeo, cloudMat)
+        m.position.set((p - 1) * 1.6, (p % 2) * 0.45, ((p * 7) % 3 - 1) * 0.7)
+        const s = 0.8 + ((i + p) % 3) * 0.35
+        m.scale.set(s * 1.35, s * 0.65, s)
+        cluster.add(m)
+      }
+      const x = -85 + ((i * 29) % 170)
+      const z = -75 + ((i * 41) % 150)
+      const baseY = 21 + (i % 4) * 2.2
+      cluster.position.set(x, baseY, z)
+      this.cloudGroup.add(cluster)
+      this.cloudItems.push({
+        mesh: cluster,
+        speed: 0.55 + (i % 4) * 0.22,
+        baseY,
+        phase: i * 0.9,
+      })
+    }
+
+    // 2. Circling coastal sea birds gliding above the bay (1 draw call).
+    const birdGeo = new THREE.ConeGeometry(0.18, 0.55, 3)
+    birdGeo.rotateX(Math.PI / 2)
+    const birdMat = new THREE.MeshBasicMaterial({ color: 0xffffff })
+    this.protectedGeometries.add(birdGeo)
+    this.protectedMaterials.add(birdMat)
+    const birdCount = 10
+    this.birdInst = new THREE.InstancedMesh(birdGeo, birdMat, birdCount)
+    this.birdInst.name = 'coastal-seagulls'
+    for (let i = 0; i < birdCount; i++) {
+      this.birdSpecs.push({
+        cx: 10 + (i % 3) * 14,
+        cz: 12 + Math.floor(i / 3) * 11,
+        radius: 6 + (i % 4) * 3.5,
+        y: 6.5 + (i % 5) * 1.4,
+        speed: 0.32 + (i % 3) * 0.11,
+        phase: (i * Math.PI * 2) / birdCount,
+      })
+    }
   }
 
   public setReducedMotion(reduced: boolean) {
@@ -400,135 +450,16 @@ export class TownSceneController {
     this.unlockedDistricts = new Set(unlockedDistricts)
     this.terrainMap.clear()
 
-    const buckets = new Map<TerrainKind, TerrainCell[]>()
     for (const chunk of chunks) {
       for (const cell of chunk.cells) {
         this.terrainMap.set(`${cell.x},${cell.z}`, cell)
-        const list = buckets.get(cell.terrain) || []
-        list.push(cell)
-        buckets.set(cell.terrain, list)
       }
     }
 
     this.clearGroup(this.terrainGroup)
-    const dummy = new THREE.Object3D()
-    for (const [kind, cells] of buckets.entries()) {
-      const isWater = kind === 'water'
-      const isHill = kind === 'hill'
-      const height = isWater ? 0.22 : isHill ? 1.8 : kind === 'ramp' ? 0.9 : 0.85
-      // Seamless tiles (no dark checkerboard gaps) with water recessed 0.32 units below land for crisp 3D shoreline banks.
-      const span = isWater ? TILE_UNIT + 0.04 : TILE_UNIT + 0.01
-      const geo = new THREE.BoxGeometry(span, height, span)
-      const mat = new THREE.MeshStandardMaterial({
-        color: TERRAIN_COLORS[kind],
-        emissive: isWater ? 0x1a7294 : 0x000000,
-        emissiveIntensity: isWater ? 0.16 : 0,
-        roughness: isWater ? 0.2 : isHill ? 0.88 : 0.82,
-        metalness: isWater ? 0.14 : 0.02,
-        transparent: isWater,
-        opacity: isWater ? 0.9 : 1,
-      })
-      const inst = new THREE.InstancedMesh(geo, mat, cells.length)
-      inst.receiveShadow = true
-      inst.castShadow = isHill
-      inst.name = `terrain-${kind}`
-
-      cells.forEach((cell, idx) => {
-        const pos = tileToWorldCenterGlobal(cell.x, cell.z)
-        const baseY = isWater ? -0.43 : cell.elevation - height / 2
-        dummy.position.set(pos.x, baseY, pos.z)
-        dummy.rotation.set(0, 0, 0)
-        if (kind === 'ramp') {
-          const dir = cell.rampDir || 0
-          dummy.rotation.set(dir === 2 ? -0.22 : 0, 0, dir === 1 ? 0.22 : 0)
-        }
-        dummy.scale.set(1, 1, 1)
-        dummy.updateMatrix()
-        inst.setMatrixAt(idx, dummy.matrix)
-      })
-      inst.instanceMatrix.needsUpdate = true
-      this.terrainGroup.add(inst)
-
-      // Add low-poly pine trees on forest cells for lush prototype-style woodland borders (2 draw calls).
-      if (kind === 'forest' && cells.length > 0) {
-        const trunkGeo = new THREE.CylinderGeometry(0.11, 0.15, 0.55, 5)
-        const trunkMat = new THREE.MeshStandardMaterial({ color: 0x8b6748, roughness: 0.92, flatShading: true })
-        const crownGeo = new THREE.ConeGeometry(0.55, 1.45, 6)
-        const crownMat = new THREE.MeshStandardMaterial({ color: 0x4ca45a, roughness: 0.84, flatShading: true })
-        const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, cells.length)
-        const crownInst = new THREE.InstancedMesh(crownGeo, crownMat, cells.length)
-        crownInst.castShadow = true
-        crownInst.receiveShadow = true
-        trunkInst.name = 'terrain-forest-trunks'
-        crownInst.name = 'terrain-forest-crowns'
-
-        const treeColor = new THREE.Color()
-        cells.forEach((cell, idx) => {
-          const pos = tileToWorldCenterGlobal(cell.x, cell.z)
-          const hash = ((cell.x * 2654435761) ^ (cell.z * 2246822519)) >>> 0
-          const ox = ((hash % 40) - 20) / 100
-          const oz = (((hash >> 6) % 40) - 20) / 100
-          const s = 0.8 + ((hash >> 12) % 45) / 100
-
-          dummy.position.set(pos.x + ox, cell.elevation + 0.27 * s, pos.z + oz)
-          dummy.rotation.set(0, 0, 0)
-          dummy.scale.set(s, s, s)
-          dummy.updateMatrix()
-          trunkInst.setMatrixAt(idx, dummy.matrix)
-
-          dummy.position.set(pos.x + ox, cell.elevation + 1.05 * s, pos.z + oz)
-          dummy.rotation.set(0, ((hash % 6) * Math.PI) / 3, 0)
-          dummy.scale.set(s, s, s)
-          dummy.updateMatrix()
-          crownInst.setMatrixAt(idx, dummy.matrix)
-
-          treeColor.setHex(hash % 3 === 0 ? 0x5bb865 : hash % 3 === 1 ? 0x459d54 : 0x67c26c)
-          crownInst.setColorAt(idx, treeColor)
-        })
-        trunkInst.instanceMatrix.needsUpdate = true
-        crownInst.instanceMatrix.needsUpdate = true
-        if (crownInst.instanceColor) crownInst.instanceColor.needsUpdate = true
-        this.terrainGroup.add(trunkInst, crownInst)
-      }
-
-      // Add low-poly 3D faceted mountain peaks on hill cells for genuine sculpted mountain silhouettes (1 draw call).
-      if (isHill && cells.length > 0) {
-        const peakGeo = new THREE.ConeGeometry(TILE_UNIT * 0.78, 2.4, 6)
-        const peakMat = new THREE.MeshStandardMaterial({
-          color: 0x6f9860,
-          roughness: 0.88,
-          metalness: 0.03,
-          flatShading: true,
-        })
-        const peakInst = new THREE.InstancedMesh(peakGeo, peakMat, cells.length)
-        peakInst.castShadow = true
-        peakInst.receiveShadow = true
-        peakInst.name = 'terrain-hill-peaks'
-
-        const peakColor = new THREE.Color()
-        cells.forEach((cell, idx) => {
-          const pos = tileToWorldCenterGlobal(cell.x, cell.z)
-          const hash = ((cell.x * 73856093) ^ (cell.z * 19349663)) >>> 0
-          const scaleXZ = 0.82 + (hash % 45) / 100
-          const scaleY = 0.75 + Math.max(0, cell.elevation - 0.6) * 0.85 + ((hash >> 8) % 55) / 100
-          const peakH = 2.4 * scaleY
-          dummy.position.set(pos.x, cell.elevation + peakH * 0.42, pos.z)
-          dummy.rotation.set(0, ((hash % 6) * Math.PI) / 3, 0)
-          dummy.scale.set(scaleXZ, scaleY, scaleXZ)
-          dummy.updateMatrix()
-          peakInst.setMatrixAt(idx, dummy.matrix)
-
-          // Taller peaks transition from lush hillside green to alpine slate-grey rock.
-          if (scaleY > 1.45) peakColor.setHex(0x8a9aa0)
-          else if (scaleY > 1.15) peakColor.setHex(0x6d8e62)
-          else peakColor.setHex(0x5d8a55)
-          peakInst.setColorAt(idx, peakColor)
-        })
-        peakInst.instanceMatrix.needsUpdate = true
-        if (peakInst.instanceColor) peakInst.instanceColor.needsUpdate = true
-        this.terrainGroup.add(peakInst)
-      }
-    }
+    const refs = buildSculptedTerrainGroup(chunks, this.terrainMap, this.terrainGroup)
+    this.forestCrowns = refs.forestCrowns
+    this.shoreFoam = refs.shoreFoam
 
     this.rebuildOuterRingSkirt(focusCx, focusCz)
     this.rebuildDistrictBorders()
@@ -722,6 +653,69 @@ export class TownSceneController {
       railInst.instanceMatrix.needsUpdate = true
       this.roadGroup.add(railInst)
     }
+
+    this.rebuildRoadCars(roads)
+  }
+
+  private rebuildRoadCars(roads: RoadCell[]) {
+    this.carInst = null
+    this.carSpecs = []
+    const asphalt = roads.filter((r) => r.kind === 'asphalt' || r.kind === 'bridge')
+    if (asphalt.length < 3) return
+
+    // Group straight horizontal (same z) and vertical (same x) road corridors for smooth gliding traffic.
+    const byZ = new Map<number, number[]>()
+    const byX = new Map<number, number[]>()
+    for (const r of asphalt) {
+      const xs = byZ.get(r.z) || []
+      xs.push(r.x)
+      byZ.set(r.z, xs)
+      const zs = byX.get(r.x) || []
+      zs.push(r.z)
+      byX.set(r.x, zs)
+    }
+
+    const corridors: Array<{ ax: number; az: number; bx: number; bz: number }> = []
+    for (const [z, xs] of byZ.entries()) {
+      if (xs.length < 4) continue
+      xs.sort((a, b) => a - b)
+      const a = tileToWorldCenterGlobal(xs[0], z)
+      const b = tileToWorldCenterGlobal(xs[xs.length - 1], z)
+      corridors.push({ ax: a.x, az: a.z + 0.34, bx: b.x, bz: b.z + 0.34 })
+      corridors.push({ ax: b.x, az: b.z - 0.34, bx: a.x, bz: a.z - 0.34 })
+    }
+    for (const [x, zs] of byX.entries()) {
+      if (zs.length < 4) continue
+      zs.sort((a, b) => a - b)
+      const a = tileToWorldCenterGlobal(x, zs[0])
+      const b = tileToWorldCenterGlobal(x, zs[zs.length - 1])
+      corridors.push({ ax: a.x - 0.34, az: a.z, bx: b.x - 0.34, bz: b.z })
+      corridors.push({ ax: b.x + 0.34, az: b.z, bx: a.x + 0.34, bz: a.z })
+    }
+    if (!corridors.length) return
+
+    const maxCars = Math.min(12, corridors.length * 2)
+    const carGeo = new THREE.BoxGeometry(0.42, 0.24, 0.72)
+    const carMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.45, metalness: 0.15 })
+    const inst = new THREE.InstancedMesh(carGeo, carMat, maxCars)
+    inst.castShadow = true
+    inst.name = 'road-ambient-cars'
+
+    const palette = [0xe85d5d, 0x4da3ff, 0xf2c94c, 0xf5f7fa, 0x5ec985, 0xff9f5a]
+    const col = new THREE.Color()
+    for (let i = 0; i < maxCars; i++) {
+      const c = corridors[i % corridors.length]
+      this.carSpecs.push({
+        ...c,
+        speed: 0.08 + (i % 4) * 0.025,
+        phase: (i * 0.37) % 1,
+      })
+      col.setHex(palette[i % palette.length])
+      inst.setColorAt(i, col)
+    }
+    if (inst.instanceColor) inst.instanceColor.needsUpdate = true
+    this.carInst = inst
+    this.roadGroup.add(inst)
   }
 
   public setPlacements(placements: BuildingInstance[]) {
@@ -911,6 +905,15 @@ export class TownSceneController {
     this.clearGroup(this.roadGroup)
     this.clearGroup(this.buildingGroup)
     this.clearGroup(this.overlayGroup)
+    this.clearGroup(this.cloudGroup)
+    this.cloudItems = []
+    if (this.birdInst) {
+      this.scene.remove(this.birdInst)
+      this.birdInst = null
+    }
+    this.carInst = null
+    this.forestCrowns = []
+    this.shoreFoam = null
     this.buildingNodes.clear()
 
     for (const cached of this.glbCache.values()) {
@@ -979,7 +982,7 @@ export class TownSceneController {
     const cx = start.x + ((w - 1) * TILE_UNIT) / 2
     const cz = start.z + ((h - 1) * TILE_UNIT) / 2
     const cell = this.terrainMap.get(`${b.x},${b.z}`)
-    const elev = cell ? (cell.terrain === 'water' ? -0.3 : cell.elevation) : 0
+    const elev = cell ? (cell.terrain === 'water' ? -0.22 : cell.elevation) : 0
     group.position.set(cx, elev, cz)
     group.rotation.y = -(b.rot * Math.PI) / 2
   }
@@ -1179,12 +1182,14 @@ export class TownSceneController {
     this.controls.target.z = THREE.MathUtils.clamp(this.controls.target.z, bounds.minZ, bounds.maxZ)
     this.controls.target.y = THREE.MathUtils.clamp(this.controls.target.y, -1, 4)
 
-    // Keep directional light shadow box (±26 world units) anchored to controls.target.
-    this.sunLight.target.position.copy(this.controls.target)
-    this.sunLight.position.set(
-      this.controls.target.x + 24,
-      38,
-      this.controls.target.z + 18,
+    // Keep directional light shadow box (±38 world units) and sky dome anchored to controls.target.
+    this.atmosphere.skyMesh.position.set(this.controls.target.x, 0, this.controls.target.z)
+    this.atmosphere.sunLight.target.position.copy(this.controls.target)
+    const sunDir = this.atmosphere.skyUniforms.uSunDir.value
+    this.atmosphere.sunLight.position.set(
+      this.controls.target.x + sunDir.x * 52,
+      Math.max(18, sunDir.y * 58),
+      this.controls.target.z + sunDir.z * 52,
     )
   }
 
@@ -1213,14 +1218,90 @@ export class TownSceneController {
     }
   }
 
+  private stepAmbientAnimation(nowMs: number) {
+    if (this.reducedMotion) return
+    const t = (nowMs - this.animStartMs) * 0.001
+    this.atmosphere.oceanUniforms.uTime.value = t
+
+    // 1. Rhythmic shoreline surf foam pulsing gently along golden beaches.
+    if (this.shoreFoam) {
+      const pulse = Math.sin(t * 1.65)
+      this.shoreFoam.position.y = pulse * 0.025
+      const mat = this.shoreFoam.material as THREE.MeshBasicMaterial
+      mat.opacity = 0.42 + (pulse * 0.5 + 0.5) * 0.28
+    }
+
+    // 2. Soft coastal wind swaying multi-tier pine crowns.
+    for (let i = 0; i < this.forestCrowns.length; i++) {
+      const swayScale = i === 0 ? 0.032 : 0.056
+      this.forestCrowns[i].position.x = Math.sin(t * 1.7 + i * 0.4) * swayScale
+      this.forestCrowns[i].position.z = Math.cos(t * 1.3 + i * 0.3) * (swayScale * 0.6)
+    }
+
+    // 3. Drifting low-poly clouds across the sky dome.
+    for (const c of this.cloudItems) {
+      c.mesh.position.x += c.speed * 0.024
+      c.mesh.position.z += c.speed * 0.01
+      c.mesh.position.y = c.baseY + Math.sin(t * 0.45 + c.phase) * 0.25
+      if (c.mesh.position.x > 110) c.mesh.position.x = -110
+      if (c.mesh.position.z > 100) c.mesh.position.z = -100
+    }
+
+    // 4. Gently bobbing boats & waterfront vessels riding the coastal waves.
+    for (const [id, entry] of this.buildingNodes.entries()) {
+      if (!entry.modelId.startsWith('beira_rio/barco') && !entry.modelId.startsWith('beira_rio/navio')) continue
+      const phase = id.charCodeAt(id.length - 1) * 0.7
+      entry.group.position.y = -0.22 + Math.sin(t * 1.85 + phase) * 0.05
+      entry.group.rotation.z = Math.sin(t * 1.45 + phase) * 0.045
+      entry.group.rotation.x = Math.cos(t * 1.15 + phase) * 0.03
+    }
+
+    // 5. Circling coastal sea birds.
+    if (this.birdInst && this.birdSpecs.length > 0) {
+      const d = this.animDummy
+      for (let i = 0; i < this.birdSpecs.length; i++) {
+        const b = this.birdSpecs[i]
+        const ang = t * b.speed + b.phase
+        const x = b.cx + Math.cos(ang) * b.radius
+        const z = b.cz + Math.sin(ang) * b.radius
+        const y = b.y + Math.sin(t * 2.4 + b.phase) * 0.35
+        d.position.set(x, y, z)
+        d.rotation.set(0, -ang, Math.sin(t * 6.5 + b.phase) * 0.22)
+        d.scale.set(1, 1, 1)
+        d.updateMatrix()
+        this.birdInst.setMatrixAt(i, d.matrix)
+      }
+      this.birdInst.instanceMatrix.needsUpdate = true
+    }
+
+    // 6. Gliding colorful cars along asphalt streets.
+    if (this.carInst && this.carSpecs.length > 0) {
+      const d = this.animDummy
+      for (let i = 0; i < this.carSpecs.length; i++) {
+        const c = this.carSpecs[i]
+        const u = (t * c.speed + c.phase) % 1
+        const x = c.ax + (c.bx - c.ax) * u
+        const z = c.az + (c.bz - c.az) * u
+        const yaw = Math.atan2(c.bx - c.ax, c.bz - c.az)
+        d.position.set(x, 0.22, z)
+        d.rotation.set(0, yaw, 0)
+        d.scale.set(1, 1, 1)
+        d.updateMatrix()
+        this.carInst.setMatrixAt(i, d.matrix)
+      }
+      this.carInst.instanceMatrix.needsUpdate = true
+    }
+  }
+
   private startLoop() {
     if (this.rafId !== null || this.disposed) return
-    const tick = () => {
+    const tick = (nowMs: number) => {
       if (this.disposed || this.contextLost || document.hidden) {
         this.rafId = null
         return
       }
       this.rafId = window.requestAnimationFrame(tick)
+      this.stepAmbientAnimation(nowMs)
       this.stepFlyTo()
       this.controls.update()
       this.clampTarget()

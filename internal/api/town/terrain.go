@@ -200,16 +200,30 @@ func GenerateWorld(seed int64) *WorldTerrain {
 			n2 := fbm2D(seed^0x5a3c9e17, x+37, z+91)
 
 			// Open coastal sea on the South & East right beside starter chunk_3_3 (z >= 66 or x >= 68),
-			// with scenic outer archipelago islands further out so players can build bridges & harbors.
+			// sculpted into a living archipelago with scenic buildable coastal islands & harbor headlands
+			// so unlocking coastal districts (4,3 / 3,4 / 4,4 / 4,5 / 4,6...) gives rich waterfront land + bays.
 			southCoast := float64(z) + (n1-0.5)*7.0
 			eastCoast := float64(x) + (n2-0.5)*7.0
 			if southCoast > 67.5 || eastCoast > 69.5 {
-				// Leave a few scenic offshore islands in the deep sea for late-game expansion.
-				if (z > 82 || x > 84) && n1*0.6+n2*0.4 > 0.68 {
-					w.Cells[idx] = TerrainCell{Terrain: TerrainGrass, Elevation: ElevationFlat}
-				} else {
-					w.Cells[idx] = TerrainCell{Terrain: TerrainWater, Elevation: ElevationFlat}
+				// Keep a clear open sea channel (6–8 tiles wide) directly hugging chunk_3_3's SE shore,
+				// then scatter lush buildable islands across each coastal district (chunk_4_*, chunk_*_4+).
+				inChannel := (x >= 56 && x <= 72 && z >= 62 && z <= 73)
+				if !inChannel {
+					// Deterministic island centered inside each coastal chunk so every coastal district has ~45-60% land.
+					cx, cz := x/ChunkSize, z/ChunkSize
+					icx := float64(cx*ChunkSize) + 8.0 + (float64(hash2D(seed^0x7711, cx, cz)%5) - 2.0)
+					icz := float64(cz*ChunkSize) + 8.0 + (float64(hash2D(seed^0x33aa, cx, cz)%5) - 2.0)
+					dIsl := math.Sqrt((float64(x)-icx)*(float64(x)-icx)+(float64(z)-icz)*(float64(z)-icz)) + (n1-0.5)*3.8
+					if dIsl < 6.4 {
+						if n2 > 0.65 {
+							w.Cells[idx] = TerrainCell{Terrain: TerrainForest, Elevation: ElevationFlat}
+						} else {
+							w.Cells[idx] = TerrainCell{Terrain: TerrainGrass, Elevation: ElevationFlat}
+						}
+						continue
+					}
 				}
+				w.Cells[idx] = TerrainCell{Terrain: TerrainWater, Elevation: ElevationFlat}
 				continue
 			}
 
