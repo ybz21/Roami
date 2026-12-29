@@ -65,6 +65,10 @@ export function BrowserControlBanner({ tab, onReturnToAgent }: {
 
 const label = (t: TabInfo) => t.title || splitUrl(t.url).host || 'about:blank'
 
+export function sleepingTabCloseTargets(tabs: readonly Pick<TabInfo, 'id' | 'sleeping'>[], pinned: ReadonlySet<string>, active = ''): string[] {
+  return tabs.filter(tab => tab.sleeping && tab.id !== active && !pinned.has(tab.id)).map(tab => tab.id)
+}
+
 /** 桌面标签条：激活的那枚底色提到 --bg-container，与下面的工具行连成一片。 */
 export function TabStrip({ tabs, active, pinned, onSelect, onClose, onCloseMany, onPin, onOrigin, onAdd, onOpenTabs, onGroupChange }: {
   tabs: TabInfo[]
@@ -72,7 +76,7 @@ export function TabStrip({ tabs, active, pinned, onSelect, onClose, onCloseMany,
   pinned: ReadonlySet<string>
   onSelect: (id: string) => void
   onClose: (id: string) => void
-  onCloseMany: (ids: string[]) => void
+  onCloseMany: (ids: string[]) => void | Promise<void>
   onOrigin?: (id: string, origin: 'human' | 'agent') => void
   onPin: (id: string) => void
   onAdd: () => void
@@ -85,6 +89,7 @@ export function TabStrip({ tabs, active, pinned, onSelect, onClose, onCloseMany,
   const recent = useViewRef<Partial<Record<'human' | 'agent', string>>>('browser.strip.recent', {})
   useEffect(() => { const selected = tabs.find(tab => tab.id === active); if (selected) recent.current = { ...recent.current, [selected.origin || 'agent']: selected.id } }, [active, tabs.find(tab => tab.id === active)?.origin])
   const grouped = tabs.filter(tab => (tab.origin || 'agent') === group)
+  const sleepingIds = sleepingTabCloseTargets(grouped, pinned, active)
   const groups = <Segmented aria-label={t('browser.groups')} value={group} onChange={value => { onGroupChange?.(); setGroup(value as 'human' | 'agent'); const first = tabs.find(tab => tab.id === recent.current[value as 'human' | 'agent'] && (tab.origin || 'agent') === value) || tabs.find(tab => (tab.origin || 'agent') === value); if (first) onSelect(first.id) }}
     options={(['human', 'agent'] as const).map(origin => ({ value: origin, label: t('browser.groupCount', { group: t(`browser.group.${origin}`), count: tabs.filter(tab => (tab.origin || 'agent') === origin).length }) }))} />
   return (
@@ -107,6 +112,7 @@ export function TabStrip({ tabs, active, pinned, onSelect, onClose, onCloseMany,
               { key: 'others', label: t('tabs.closeOthers'), disabled: !targets('others').length, onClick: () => onCloseMany(targets('others')) },
               { key: 'right', label: t('tabs.closeRight'), disabled: !targets('right').length, onClick: () => onCloseMany(targets('right')) },
               { key: 'left', label: t('tabs.closeLeft'), disabled: !targets('left').length, onClick: () => onCloseMany(targets('left')) },
+              { key: 'sleeping', label: t('browser.closeSleepingTabs'), disabled: !sleepingIds.length, onClick: () => onCloseMany(sleepingIds) },
             ] }}><div className={`mc-tab${on ? ' is-on' : ''}${pinned.has(tb.id) ? ' pinned' : ''}`} title={`${label(tb)} · ${tb.url}`}
               // 中键关闭：跟真浏览器一致
               onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); onClose(tb.id) } }}>
@@ -145,7 +151,7 @@ export function TabSheet({ open, tabs, active, pinned, onClose, onSelect, onClos
   onClose: () => void
   onSelect: (id: string) => void
   onCloseTab: (id: string) => void
-  onCloseMany: (ids: string[]) => void
+  onCloseMany: (ids: string[]) => void | Promise<void>
   onOrigin?: (id: string, origin: 'human' | 'agent') => void
   onPin: (id: string) => void
   onAdd: () => void
@@ -153,6 +159,7 @@ export function TabSheet({ open, tabs, active, pinned, onClose, onSelect, onClos
   const { t } = useI18n()
   const [group, setGroup] = useViewState<'all' | 'human' | 'agent'>('browser.directory.group', 'all')
   const [query, setQuery] = useViewState('browser.directory.query', '')
+  const [closingSleeping, setClosingSleeping] = useState(false)
   const directoryRef = useRef<HTMLElement>(null)
   useEffect(() => {
     if (!open || compact) return
@@ -163,6 +170,16 @@ export function TabSheet({ open, tabs, active, pinned, onClose, onSelect, onClos
   const wasOpen = useRef(open)
   useEffect(() => { if (open && !wasOpen.current) { setGroup('all'); setQuery('') }; wasOpen.current = open }, [open])
   const grouped = tabs.filter(tab => (group === 'all' || (tab.origin || 'agent') === group) && `${label(tab)} ${tab.url}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
+  const sleepingIds = sleepingTabCloseTargets(grouped, pinned, active)
+  const closeSleeping = async () => {
+    if (!sleepingIds.length || closingSleeping) return
+    setClosingSleeping(true)
+    try {
+      await onCloseMany(sleepingIds)
+    } finally {
+      setClosingSleeping(false)
+    }
+  }
   const groups = <Segmented aria-label={t('browser.groups')} value={group} onChange={value => setGroup(value as typeof group)}
     options={['all', 'human', 'agent'].map(origin => ({ value: origin, label: origin === 'all' ? t('common.all') : t(`browser.group.${origin}`) }))} />
   if (!open) return null
@@ -171,7 +188,20 @@ export function TabSheet({ open, tabs, active, pinned, onClose, onSelect, onClos
       <div className="mc-tab-directory-controls">
         <Input allowClear placeholder={t('browser.searchPages')} aria-label={t('browser.searchPages')}
           value={query} onChange={event => setQuery(event.target.value)} />
-        <div className="mc-tab-groups">{groups}</div>
+        <div className="mc-tab-directory-bar">
+          <div className="mc-tab-groups">{groups}</div>
+          {sleepingIds.length > 0 && (
+            <button
+              type="button"
+              className="tt-act danger mc-tab-close-sleeping"
+              disabled={closingSleeping}
+              onClick={() => void closeSleeping()}
+            >
+              <CloseIcon size={12} />
+              <span>{t('browser.closeSleeping', { count: sleepingIds.length })}</span>
+            </button>
+          )}
+        </div>
       </div>
       <div className="mc-tab-list">
       {(['human', 'agent'] as const).map(origin => {

@@ -177,6 +177,8 @@ export default {
   'browser.moveToAgent': "Move to Agent",
   'browser.moveToHuman': "Move to Human",
   'browser.sleeping': "Sleeping",
+  'browser.closeSleeping': "Close sleeping ({count})",
+  'browser.closeSleepingTabs': "Close sleeping tabs",
   'browser.tabBusy': "This page is busy. Try again after the operation finishes.",
   'browser.handoffToUser': "Take over page from Agent",
   'browser.returnToAgent': "Return to Agent",

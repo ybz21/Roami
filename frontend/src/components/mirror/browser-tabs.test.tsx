@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { I18nProvider } from '../../i18n'
 import { useState } from 'react'
-import { BrowserControlBanner, TabSheet, TabStrip } from './browser-tabs'
+import { BrowserControlBanner, sleepingTabCloseTargets, TabSheet, TabStrip } from './browser-tabs'
 
 afterEach(cleanup)
 
@@ -126,4 +126,92 @@ it('renders BrowserControlBanner only when user_in_control and invokes onReturnT
   expect(screen.getByText('遇到验证码，智能体已暂停等待人工处理')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: '交还智能体' }))
   expect(onReturn).toHaveBeenCalledWith('t1')
+})
+
+it('closes displayed unpinned sleeping tabs in one click from the directory', async () => {
+  let resolveClose!: () => void
+  const onCloseMany = vi.fn(() => new Promise<void>((resolve) => { resolveClose = resolve }))
+  const onClose = vi.fn()
+  const tabs = [
+    { id: 'h-active-sleep', title: 'Human active', url: 'https://h1.test', origin: 'human' as const, sleeping: true },
+    { id: 'h-sleep', title: 'Human sleep', url: 'https://h2.test', origin: 'human' as const, sleeping: true },
+    { id: 'a-sleep', title: 'Agent sleep', url: 'https://a1.test', origin: 'agent' as const, sleeping: true },
+    { id: 'a-pinned', title: 'Pinned sleep', url: 'https://a2.test', origin: 'agent' as const, sleeping: true },
+  ]
+  expect(sleepingTabCloseTargets(tabs, new Set(['a-pinned']), 'h-active-sleep')).toEqual(['h-sleep', 'a-sleep'])
+
+  const { rerender } = render(
+    <I18nProvider>
+      <TabSheet compact={false} open tabs={tabs} active="h-active-sleep" pinned={new Set(['a-pinned'])}
+        onClose={onClose} onSelect={vi.fn()} onCloseTab={vi.fn()} onCloseMany={onCloseMany} onPin={vi.fn()} onAdd={vi.fn()} />
+    </I18nProvider>,
+  )
+
+  const button = screen.getByRole('button', { name: '关闭休眠 (2)' })
+  fireEvent.click(button)
+  expect(onCloseMany).toHaveBeenCalledWith(['h-sleep', 'a-sleep'])
+  expect((button as HTMLButtonElement).disabled).toBe(true)
+  fireEvent.click(button)
+  expect(onCloseMany).toHaveBeenCalledTimes(1)
+  expect(onClose).not.toHaveBeenCalled()
+
+  resolveClose()
+  await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false))
+
+  // Search narrows the close-sleeping target to matching displayed tabs.
+  fireEvent.change(screen.getByRole('textbox', { name: '搜索标题或网址' }), { target: { value: 'h2.test' } })
+  const searchButton = screen.getByRole('button', { name: '关闭休眠 (1)' })
+  fireEvent.click(searchButton)
+  expect(onCloseMany).toHaveBeenLastCalledWith(['h-sleep'])
+  resolveClose()
+  await waitFor(() => expect((searchButton as HTMLButtonElement).disabled).toBe(false))
+  fireEvent.change(screen.getByRole('textbox', { name: '搜索标题或网址' }), { target: { value: '' } })
+
+  // Group filtering narrows the close-sleeping target to the displayed view.
+  fireEvent.click(screen.getByText('智能体', { exact: true }))
+  const agentButton = screen.getByRole('button', { name: '关闭休眠 (1)' })
+  fireEvent.click(agentButton)
+  expect(onCloseMany).toHaveBeenLastCalledWith(['a-sleep'])
+  resolveClose()
+  await waitFor(() => expect((agentButton as HTMLButtonElement).disabled).toBe(false))
+
+  // Hides the button when no closable sleeping tabs remain (only active/pinned sleeping tabs).
+  rerender(
+    <I18nProvider>
+      <TabSheet compact={false} open tabs={[tabs[0], tabs[3]]} active="h-active-sleep" pinned={new Set(['a-pinned'])}
+        onClose={onClose} onSelect={vi.fn()} onCloseTab={vi.fn()} onCloseMany={onCloseMany} onPin={vi.fn()} onAdd={vi.fn()} />
+    </I18nProvider>,
+  )
+  expect(screen.queryByRole('button', { name: /关闭休眠/ })).toBeNull()
+})
+
+it('closes sleeping tabs in the active TabStrip group from its context menu', async () => {
+  const onCloseMany = vi.fn()
+  const tabs = [
+    { id: 'h-sleep', title: 'Human sleep', url: 'https://h.test', origin: 'human' as const, sleeping: true },
+    { id: 'a-active-sleep', title: 'Agent active', url: 'https://a1.test', origin: 'agent' as const, sleeping: true },
+    { id: 'a-sleep', title: 'Agent sleep', url: 'https://a2.test', origin: 'agent' as const, sleeping: true },
+    { id: 'a-pinned', title: 'Agent pinned', url: 'https://a3.test', origin: 'agent' as const, sleeping: true },
+  ]
+  const { rerender } = render(
+    <I18nProvider>
+      <TabStrip tabs={tabs} active="a-active-sleep" pinned={new Set(['a-pinned'])}
+        onSelect={vi.fn()} onClose={vi.fn()} onCloseMany={onCloseMany} onPin={vi.fn()} onAdd={vi.fn()} onOpenTabs={vi.fn()} />
+    </I18nProvider>,
+  )
+  fireEvent.contextMenu(screen.getByRole('button', { name: 'Agent active' }).closest('.mc-tab')!)
+  fireEvent.click(await screen.findByText('关闭休眠标签'))
+  expect(onCloseMany).toHaveBeenCalledWith(['a-sleep'])
+
+  // Disables the context-menu action when no closable sleeping tabs remain in the active group.
+  onCloseMany.mockClear()
+  rerender(
+    <I18nProvider>
+      <TabStrip tabs={[tabs[0], tabs[1], tabs[3]]} active="a-active-sleep" pinned={new Set(['a-pinned'])}
+        onSelect={vi.fn()} onClose={vi.fn()} onCloseMany={onCloseMany} onPin={vi.fn()} onAdd={vi.fn()} onOpenTabs={vi.fn()} />
+    </I18nProvider>,
+  )
+  fireEvent.contextMenu(screen.getByRole('button', { name: 'Agent active' }).closest('.mc-tab')!)
+  const disabledItem = (await screen.findByText('关闭休眠标签')).closest('li')
+  expect(disabledItem?.getAttribute('aria-disabled')).toBe('true')
 })

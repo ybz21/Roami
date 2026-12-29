@@ -256,6 +256,7 @@ export default function BrowserView({ initialTarget = '', browserInstance = '' }
     } catch (e: any) { message.error(e.apiError?.code === 'BROWSER_TAB_BUDGET_EXCEEDED' ? t('browser.groupLimit') : e.message) } finally { release() }
   }
   const closeTabs = async (ids: string[]) => {
+    if (!ids.length) return
     const release = retain()
     try {
       if (ids.includes(pinnedTarget.current)) { pinnedTarget.current = ''; expectedBrowserRef.current = ''; setExpectedBrowser('') }
