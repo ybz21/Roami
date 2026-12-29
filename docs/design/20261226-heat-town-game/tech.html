@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>技术架构方案 — Roami City 热力 3D 城建</title>
+  <title>技术架构方案 — Roami City 3D 城建与世界仿真</title>
   <style>
     :root {
       --bg-base: #0d1117;
@@ -15,6 +15,7 @@
       --accent: #58a6ff;
       --ok: #3fb950;
       --warn: #d29922;
+      --purple: #bc8cff;
       --r-sm: 10px;
       --r-card: 14px;
     }
@@ -24,13 +25,13 @@
       font-family: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
       line-height: 1.65;
     }
-    .wrap { max-width: 1040px; margin: 0 auto; padding: 28px 24px 64px; }
+    .wrap { max-width: 1080px; margin: 0 auto; padding: 28px 24px 72px; }
     .topbar { display: flex; gap: 16px; align-items: center; margin-bottom: 24px; font-size: 13px; }
     .topbar a { color: var(--accent); text-decoration: none; }
     .topbar a:hover { text-decoration: underline; }
     h1 { font-size: 24px; margin: 0 0 8px; }
-    h2 { font-size: 18px; margin: 32px 0 12px; padding-top: 20px; border-top: 1px solid var(--border-subtle); }
-    h3 { font-size: 15px; margin: 18px 0 8px; }
+    h2 { font-size: 18px; margin: 34px 0 12px; padding-top: 22px; border-top: 1px solid var(--border-subtle); }
+    h3 { font-size: 15px; margin: 18px 0 8px; color: var(--text-bright); }
     p, li { font-size: 14px; color: var(--text-dim); }
     strong { color: var(--text-bright); }
     pre {
@@ -40,120 +41,176 @@
       font-size: 12px; line-height: 1.55; color: var(--text-bright);
     }
     table { width: 100%; border-collapse: collapse; margin: 14px 0; font-size: 13px; }
-    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border-subtle); }
+    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border-subtle); vertical-align: top; }
     th { color: var(--text-bright); background: var(--bg-container); font-weight: 600; }
     td { color: var(--text-dim); }
     code {
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;
       background: rgba(110, 118, 129, 0.2); padding: 1px 5px; border-radius: 4px; color: var(--text-bright);
     }
+    .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 14px 0; }
+    @media (max-width: 760px) { .grid2 { grid-template-columns: 1fr; } }
+    .box {
+      background: var(--bg-container); border: 1px solid var(--border-subtle);
+      border-radius: var(--r-card); padding: 16px 18px;
+    }
+    .box h3 { margin-top: 0; }
   </style>
 </head>
 <body>
   <div class="wrap">
     <nav class="topbar">
       <a href="./index.html">← 返回总览</a>
-      <a href="./product.html">产品设计</a>
-      <a href="./prototype.html">打开 3D 原型 →</a>
+      <a href="./product.html">产品与数值</a>
+      <a href="./prototype.html">打开山水大世界 3D 原型 →</a>
     </nav>
 
-    <h1>技术架构设计</h1>
-    <p>遵循 Roami 仓库的核心架构约束：<strong>零首屏包体增长（全懒加载）</strong>、<strong>CC0 资产独立缓存不膨胀 Go 二进制</strong>、<strong>幂等后端资源账本</strong>，以及<strong>不向 <code>agent-runtime</code> 渗透任何游戏状态</strong>。</p>
+    <h1>技术架构方案（Roami City 3D 城建与世界仿真）</h1>
+    <p>面向 <strong><code>24×24</code> 山水湖海大世界 + 207 款 CC0 GLB 模型（含 3 阶变体）+ Web Worker 确定性仿真 + Agent 蓝图施工</strong> 的端到端工程设计。严格遵守 Roami 架构边界：首屏零包体增量、不膨胀 Go 主二进制、不向 <code>agent-runtime</code> 渗透游戏状态、手机端稳跑 50+ FPS。</p>
 
-    <h2>1. 3D 资产分发与离线缓存策略</h2>
-    <p><code>kayquer/kit-cidade-lowpoly</code> 的 207 个 <code>.glb</code> 单文件在 15–150 KB 之间，总计约 12–18 MB。为避免让 Roami 主二进制（当前约 92 MB）和 Git 仓库体积膨胀，采用两级策略：</p>
-    <ul>
-      <li><strong>Phase 1（轻量起步）</strong>：前端仅按需从静态缓存接口 <code>GET /api/town/assets/:cat/:id.glb</code> 加载用到的模型。后端首次请求时从上游拉取（或读取本机预下载目录 <code>&lt;dataDir&gt;/town-assets/models/</code>）并落盘缓存，后续 100% 本地秒开、局域网手机离线可用。</li>
-      <li><strong>模型清单</strong>：直接复用仓库的 <code>models/catalogo.json</code> 元数据（含三角形数、所属分类），在前端配合一份精简的 <code>town-catalog.ts</code> 映射中文名、占地尺寸（<code>1×1</code> / <code>2×2</code> / <code>3×3</code> / <code>4×4</code>）、解锁等级与售价。</li>
-    </ul>
+    <h2>1. 整体分层架构</h2>
+    <pre>┌─────────────────────────────────────────────────────────────────────────┐
+│ Frontend (React.lazy 独立路由 #/town，零首屏开销)                         │
+│  ├── TownStage.tsx / TownShopDrawer.tsx   (UI 壳层 · 3+1 HUD · 蓝图审批) │
+│  ├── town-scene.ts                        (Three.js 渲染 · InstancedMesh)│
+│  └── sim.worker.ts                        (独立 Web Worker 确定性仿真)    │
+│        ├── world-clock.ts    (昼夜时钟 · 倍速 · 离线补算)                 │
+│        ├── utility-net.ts    (沿路网 BFS 供电/供水/绿化正向增益)          │
+│        ├── economy-rci.ts    (人口/岗位/RCI 需求/税收)                    │
+│        ├── traffic-router.ts (路网有向图 A* 寻路 · 拥堵热力)              │
+│        └── telemetry.ts      (输出结构化城市体检报告)                     │
+└──────────────────────────────────┬──────────────────────────────────────┘
+                                   │ HTTP JSON + Immutable GLB Cache
+┌──────────────────────────────────▼──────────────────────────────────────┐
+│ Go Host (internal/api/town/)                                            │
+│  ├── store.go         (原子落盘 town-state.json · Undo 快照 · 区域锁)    │
+│  ├── ledger.go        (只读复用 Git/AI/Journal/PR 源做幂等 ₵/⚡/★ 结算)  │
+│  ├── blueprint.go     (Agent 蓝图提案校验 · 批复原子扣费落盘)             │
+│  └── assets_proxy.go  (按需拉取并本地缓存 kit-cidade-lowpoly CC0 GLB)    │
+└──────────────────────────────────┬──────────────────────────────────────┘
+                                   │ 仅通过公开 CLI / Skill 调用，不侵入内核
+┌──────────────────────────────────▼──────────────────────────────────────┐
+│ Roami Agent / Swarm（外部城市规划师 Skill）                               │
+│  读 GET /town/telemetry → 规划道路/建筑 → 提 POST /town/blueprint        │
+└─────────────────────────────────────────────────────────────────────────┘</pre>
 
-    <h2>2. 后端设计与数据持久化（Go <code>internal/api/town/</code>）</h2>
+    <h2>2. 24×24 山水大世界地图与地形约束模型</h2>
+    <p>整张大地图（默认 <code>24×24 = 576</code> 格，后续可扩展 <code>32×32</code>）按 <code>8×8</code> 划分为 9 个特色片区，每个格子带有明确的地形与高程元数据，由确定性种子生成（支持多套预设地形：湖海半岛、双河峡谷、海湾群岛）：</p>
+    <pre>type TerrainKind = 'grass' | 'forest' | 'water' | 'sand' | 'hill' | 'ramp'
 
-    <h3>2.1 幂等资源账本 + 24×24 大世界布局快照</h3>
-    <pre>// 落盘路径：&lt;dataDir&gt;/town-state.json（原子 tmp+rename 写入，后续可平滑迁 SQLite）
-type TownState struct {
-    Version           int                `json:"version"`
-    CityLevel         int                `json:"cityLevel"`         // 1..20 细粒度成长等级
-    MapSize           int                `json:"mapSize"`           // 默认 24（24×24 = 576 格，按 8×8 分 9 大片区）
-    UnlockedDistricts []string           `json:"unlockedDistricts"` // 已购地解锁的片区 ID（初始含中心湖畔区）
-    Mood              string             `json:"mood"`              // auto | day | sunset | night
-    Balance           TownResources      `json:"balance"`           // credits(₵), compute(⚡), reputation(★ 只增不减)
-    SettledKeys       map[string]bool    `json:"settledKeys"`       // 幂等去重：commit:&lt;oid&gt;, pr:&lt;repo&gt;#&lt;n&gt;, day:&lt;YYYY-MM-DD&gt;
-    Roads             []RoadCell         `json:"roads"`             // {x, z, kind: "asphalt"|"rail"|"avenue"|"bridge"}
-    Placements        []BuildingInstance `json:"placements"`        // {id, x, z, w, h, modelId, tier(1..3), rot, locked, builtAt}
-    UpdatedAt         int64              `json:"updatedAt"`
+interface TileCell {
+  x: number; z: number            // 0..23
+  districtId: string              // 'center_lake' | 'east_harbor' | 'north_hills' | ...
+  terrain: TerrainKind
+  elevation: 0 | 0.6              // kit-cidade-lowpoly 标准：平地 0，山丘台地 0.6
+  rampDir?: 0 | 1 | 2 | 3         // 斜坡朝向（仅 terrain==='ramp'）
 }</pre>
 
-    <h3>2.2 真实数据结算器（只读复用既有事实源）</h3>
-    <ul>
-      <li><strong>Git Commits</strong>：直接读取 <code>GitFootprintStore</code>，按 <code>commit:&lt;oid&gt;</code> 幂等结算 <code>信用点 +12 ₵</code>（单日软上限 240 ₵）。</li>
-      <li><strong>智能体对话与任务</strong>：直接读取 <code>AIFootprintStore</code>，按自然日增量结算 <code>算力 +6 ⚡</code>（叠加闲置 Token 消耗每 100K +10 ⚡，单日软上限 160 ⚡）。</li>
-      <li><strong>每日待办清零</strong>：读取 <code>DailyJournalStore</code>，当日所有待办勾选完成时按 <code>todo-clear:&lt;day&gt;</code> 一次性结算 <code>信用点 +30 ₵</code>。</li>
-      <li><strong>GitHub PR 声望</strong>：Phase 2 接入轻量 GitHub PR 同步（按 <code>pr:&lt;repo&gt;#&lt;num&gt;</code> 去重），发起 +5 ★ / Review +4 ★ / 合并 +15 ★（永久累计不扣除，同时奖励 <code>+40 ₵</code>）。</li>
-    </ul>
-
-    <h3>2.3 HTTP API 契约</h3>
     <table>
       <thead>
-        <tr><th>接口</th><th>用途</th><th>校验要点</th></tr>
+        <tr><th>建筑 / 设施类别</th><th>合法地形与高程约束</th><th>典型模型（CC0 GLB）</th></tr>
       </thead>
       <tbody>
-        <tr><td><code>GET /town/state</code></td><td>触发一次轻量增量结算并返回最新 <code>₵ / ⚡ / ★</code> 余额、宜居度、片区与建筑布局</td><td>不开启后台轮询，进入页面时按需拉取</td></tr>
-        <tr><td><code>POST /town/buy</code></td><td>购买并放置新建筑 <code>{x, z, modelId, rot}</code></td><td>服务端校验等级与声望 <code>★</code> 门槛、余额充足、片区已解锁、地形合法且无冲突</td></tr>
-        <tr><td><code>PATCH /town/placements/:id</code></td><td>旋转、搬迁、锁定或升级建筑形态（Tier 1→2→3）</td><td>旋转/搬迁/锁定零成本；升阶校验信用点与算力</td></tr>
-        <tr><td><code>DELETE /town/placements/:id</code></td><td>拆除建筑</td><td>原子退还 50% 信用点 <code>₵</code></td></tr>
-        <tr><td><code>PUT /town/roads</code></td><td>批量铺设或清除道路/桥梁格 <code>{cells, action}</code></td><td>扣除少量信用点 <code>₵</code>，前端实时计算四邻自动拼接模型</td></tr>
-        <tr><td><code>POST /town/districts/unlock</code></td><td>消耗信用点 <code>₵</code>（并校验声望 <code>★</code> 批文）解锁相邻 <code>8×8</code> 新片区</td><td>原地解锁，不移动已有建筑坐标</td></tr>
-        <tr><td><code>GET /town/assets/*path</code></td><td>代理并本地缓存 <code>kit-cidade-lowpoly</code> CC0 <code>.glb</code> 文件（含 <code>detail/pbr/motion</code> 变体）</td><td>严格路径白名单校验防目录穿越，带 <code>Cache-Control: immutable</code></td></tr>
+        <tr><td>常规建筑（1×1 ~ 4×4）</td><td>全部占地格须位于已解锁片区、同高程（全 0 或全 0.6）、<code>grass | forest</code> 且无道路/建筑冲突</td><td><code>casa_simples</code>、<code>escritorio</code>、<code>hotel</code>、<code>aeroporto</code></td></tr>
+        <tr><td>坡地建筑</td><td>必须放在 <code>terrain === 'ramp'</code> 上，自动对齐 <code>rampDir</code> 朝向并替换原斜坡瓦片</td><td><code>residencial/casa_encosta</code></td></tr>
+        <tr><td>木码头 / 深水港</td><td>必须位于 <code>water</code> 格且至少有一条边紧邻陆地（<code>grass | sand</code>）；港口自动朝向开阔水面</td><td><code>beira_rio/trapiche</code>（1×1）、<code>industrial/porto</code>（2×2）</td></tr>
+        <tr><td>跨河 / 跨海桥梁</td><td>必须位于 <code>water</code> 格，两端接入陆地道路后在交通寻路图中自动打通连通边</td><td><code>ruas/ponte</code>、<code>ruas/ponte_terra</code></td></tr>
+        <tr><td>水电站 / 滨水生态</td><td>水电站（<code>3×3</code>）需跨越河流格；渔船/木舟/浮标放于 <code>water</code> 格</td><td><code>energia/hidreletrica</code>、<code>beira_rio/barco_pesca</code></td></tr>
       </tbody>
     </table>
 
-    <h2>3. 底层世界仿真引擎架构（Deterministic Tick + Web Worker）</h2>
-    <p>参考 <code>SlimCityGame</code> 与 <code>3d.city</code> 的成熟实践，将<strong>世界仿真逻辑</strong>与 <strong>Three.js 渲染线程</strong>彻底解耦，确保百栋建筑 + 实时车流下仍稳跑 60 FPS：</p>
+    <h2>3. Three.js 高性能渲染与 3 阶资产管线</h2>
+    <div class="grid2">
+      <div class="box">
+        <h3>3.1 InstancedMesh 批处理（解决每色一材质 Draw Call 爆炸）</h3>
+        <ul>
+          <li><code>kit-cidade-lowpoly</code> 单模型约 4–12 个纯色 PBR 材质。576 格地形若逐格克隆，会产生 > 3,000 次 Draw Call。</li>
+          <li><strong>解决方案</strong>：按「模型 ID × 子 Mesh 索引」分组，将全图静态地形（<code>grama</code>、<code>agua</code>、<code>areia</code>、<code>morro</code>、<code>rampa</code>）和重复道路段全部合并进 <code>THREE.InstancedMesh</code>，总地形 Draw Call 严格控制在 <strong>&lt; 15</strong>。</li>
+          <li>建筑实例共享同一份只读 <code>Material</code>；仅在开启「高亮生产楼」时对非生产建筑切换到预创建的统一半透明材质，零运行期 Shader 重编译。</li>
+        </ul>
+      </div>
+      <div class="box">
+        <h3>3.2 三阶外观进化与内置动画自动驱动</h3>
+        <ul>
+          <li><strong>3 阶模型路径映射</strong>（零美术成本）：
+            <br/>Tier 1：<code>/api/town/assets/models/{id}.glb</code>
+            <br/>Tier 2：<code>/api/town/assets/variants/detail/{id}.glb</code>
+            <br/>Tier 3：<code>/api/town/assets/variants/pbr/{id}.glb</code>
+          </li>
+          <li><strong>节点动画自动识别</strong>：加载 GLB 后遍历节点名，前缀 <code>pas_</code>（风电场叶片、摩天轮转子）自动绕局部轴匀速旋转，<code>gira_</code> 绕 Y 轴自转，旋转速度随当前城市供电/活跃度动态调节。</li>
+          <li><strong>移动端硬约束</strong>：通过 <code>useLayout()</code> 在手机/紧凑屏自动限制 DPR ≤ 1.5、阴影贴图 1024×1024；退出路由完整 <code>dispose()</code> 所有 GPU 资源。</li>
+        </ul>
+      </div>
+    </div>
+
+    <h2>4. Web Worker 确定性世界仿真引擎</h2>
+    <p>仿真逻辑完全运行在独立 <code>sim.worker.ts</code>，主线程只做 60 FPS 插值渲染，互不卡顿：</p>
     <pre>frontend/src/components/town/
 ├── sim/
-│   ├── world-clock.ts       # 游戏时钟（1x/2x/4x/暂停、昼夜相位 0..1、离线经过天数补算）
-│   ├── utility-network.ts   # 沿道路网 BFS 传播电力/供水/垃圾覆盖与污染半径计算
-│   ├── economy-rci.ts       # 人口、岗位、R/C/I 需求条、满意度与繁荣度确定性 Tick
-│   ├── traffic-router.ts    # 道路有向图 A* 寻路、通勤车流生成、路段拥堵热力统计
-│   ├── telemetry.ts         # 生成结构化《城市体检报告》（供 HUD 告警与 Agent 规划师读取）
-│   └── sim.worker.ts        # 独立 Web Worker（固定步长 1Hz 逻辑 Tick + 20Hz 车辆位置插值）
-├── town-catalog.ts          # 207 款 CC0 模型元数据（含能耗/水耗/岗位/污染/繁荣度参数）
-├── town-grid.ts             # 多格占用检测、道路/铁轨四邻自动拼接
-├── town-scene.ts            # Three.js 渲染层（只消费 Worker 快照，零业务逻辑）
-├── TownStage.tsx            # 3D 舞台 + 顶部资源/RCI/倍速 HUD + 数据图层切换（电/水/交通/环保）
-└── TownShopDrawer.tsx       # 分类商店 + 蓝图预览审批面板</pre>
+│   ├── world-clock.ts       # 1x/2x/4x/暂停 · 1 游戏日=180s · 离线经过时间平滑补算
+│   ├── utility-net.ts       # 从电站/水务/公园出发沿路网 BFS，输出每格 power/water/eco (0..1)
+│   ├── economy-rci.ts       # 人口/岗位/RCI 需求条 + 正向增益税收（50%..150%，绝不破产）
+│   ├── traffic-router.ts    # 道路+桥梁有向图 A* 寻路，输出实时车流坐标与拥堵热力
+│   ├── telemetry.ts         # 汇总结构化《城市体检报告》供 HUD 与 Agent 规划师读取
+│   └── sim.worker.ts        # 1Hz 逻辑 Tick + 20Hz 车辆位置快照 postMessage
+├── town-catalog.ts          # 207 模型元数据（分类/占地/地形约束/等级/售价/产能/能耗）
+├── town-world-gen.ts        # 确定性 24×24 山水湖海地图生成器 + 9 片区边界
+├── town-scene.ts            # Three.js 场景、InstancedMesh 地形、OrbitControls、射线拾取
+├── TownStage.tsx            # 3D 舞台 + 3+1 HUD + R/C/I 与倍速条 + 生产楼高亮
+└── TownShopDrawer.tsx       # 20 级商店 + 蓝图预览审批 + 区域锁管理</pre>
 
-    <h3>仿真与后端/Agent 的数据契约</h3>
+    <h2>5. Go 后端存储、幂等账本与 Agent 安全契约</h2>
+
+    <h3>5.1 数据结构（<code>internal/api/town/store.go</code>）</h3>
+    <pre>// 落盘路径：&lt;dataDir&gt;/town-state.json（原子 tmp+rename 写入，带 1 份 undo 快照）
+type TownState struct {
+    Version           int                `json:"version"`
+    Seed              int64              `json:"seed"`              // 地形确定性种子
+    MapSize           int                `json:"mapSize"`           // 默认 24 (24×24)
+    CityLevel         int                `json:"cityLevel"`         // 1..20
+    UnlockedDistricts []string           `json:"unlockedDistricts"` // 初始 ['center_lake']
+    Mood              string             `json:"mood"`              // auto | day | sunset | night
+    Balance           TownBalance        `json:"balance"`           // credits(₵), compute(⚡), rep(★)
+    SettledKeys       map[string]bool    `json:"settledKeys"`       // 幂等去重键
+    Roads             []RoadCell         `json:"roads"`             // {x, z, kind: "asphalt"|"rail"|"bridge"}
+    Placements        []BuildingInstance `json:"placements"`        // {id, x, z, w, h, modelId, tier, rot, locked, label, builtAt}
+    PendingBlueprint  *TownBlueprint     `json:"pendingBlueprint,omitempty"` // Agent 待批蓝图
+    SimClockDay       int                `json:"simClockDay"`       // 离线补算基准游戏日
+    UpdatedAt         int64              `json:"updatedAt"`
+}</pre>
+
+    <h3>5.2 真实行为幂等结算器（只读复用既有数据源）</h3>
     <ul>
-      <li><strong>确定性种子与轻量存档</strong>：后端只存建筑布局、道路网、资源余额与 <code>simClock</code>（当前游戏日 + 人口/满意度摘要），不存瞬时车辆坐标；重新打开页面时由仿真引擎按离线时长平滑补算一次收益并立刻恢复车流运转。</li>
-      <li><strong>Agent 体检与蓝图接口</strong>：新增 <code>GET /town/telemetry</code>（暴露当前供需缺口、拥堵点、空地列表与余额）与 <code>POST /town/blueprint</code>（Agent 提交建议施工方案，前端在 3D 场景以半透明高亮预览，用户点「批准施工」后才真正扣费落盘）。</li>
+      <li><strong>Git Commits</strong>：读取 <code>GitFootprintStore</code>，按 <code>commit:&lt;oid&gt;</code> 结算 <code>+12 ₵</code>（日软上限 240 ₵）。</li>
+      <li><strong>每日待办清零</strong>：读取 <code>DailyJournalStore</code>，按 <code>todo-clear:&lt;YYYY-MM-DD&gt;</code> 结算 <code>+30 ₵</code>。</li>
+      <li><strong>智能体会话 &amp; 闲置 Token</strong>：读取 <code>AIFootprintStore</code> 与网关用量汇总，按日增量结算 <code>+6 ⚡ / 轮</code> + <code>+10 ⚡ / 100K Token</code>（日软上限 160 ⚡）。</li>
+      <li><strong>GitHub PR 声望</strong>：按 <code>pr:&lt;repo&gt;#&lt;num&gt;</code> 幂等累计 <code>+5/+4/+15 ★</code>（只增不减），合并 PR 同时奖励 <code>+40 ₵</code>。</li>
     </ul>
 
-    <h3>生产大楼（Agent Workplaces）与实时产出映射</h3>
-    <ul>
-      <li><strong>实时状态订阅</strong>：复用 Roami 现有的 <code>useSessionOverview</code> 与 <code>/activity/daily</code> 事实源，把活跃会话（Claude / Codex / 内置智能体 / Swarm）自动绑定到城内对应类型的生产大楼，不新增独立轮询。</li>
-      <li><strong>3D 标牌与飘字渲染</strong>：生产大楼顶部挂接轻量 3D 发光脉冲光环（<code>RingGeometry</code>）+ 屏幕空间投影标签（HTML Overlay，比 Canvas 贴图更清晰省内存），定时触发 <code>+PR / +Commit / +Token</code> 向上漂浮动画；开启「高亮生产楼」时将非生产建筑材质统一降透明度，一目了然。</li>
-    </ul>
+    <h3>5.3 HTTP API 与 Agent 蓝图安全协议</h3>
+    <table>
+      <thead>
+        <tr><th>接口</th><th>用途</th><th>安全与一致性校验</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>GET /town/state</code></td><td>触发增量结算并返回完整城市状态、3+1 余额与待批蓝图</td><td>按需拉取，不开启后台轮询</td></tr>
+        <tr><td><code>GET /town/telemetry</code></td><td>返回当前供电/绿化/拥堵瓶颈、R/C/I 需求与可建空地摘要</td><td>供前端告警条与 Agent 规划师只读消费</td></tr>
+        <tr><td><code>POST /town/buy</code></td><td>购买并落子 <code>{x, z, modelId, rot}</code></td><td>校验片区已解锁、地形/高程合法、等级与声望 <code>★</code> 达标、余额充足</td></tr>
+        <tr><td><code>PATCH /town/placements/:id</code></td><td>旋转、搬迁、锁定 <code>locked</code> 或升阶 <code>tier (1→2→3)</code></td><td>升阶扣信用点与算力；旋转/锁定零消耗</td></tr>
+        <tr><td><code>DELETE /town/placements/:id</code></td><td>拆除建筑（需未锁定）</td><td>原子退还 50% 信用点 <code>₵</code></td></tr>
+        <tr><td><code>PUT /town/roads</code></td><td>批量铺设道路/桥梁/铁轨</td><td>校验陆地或水面桥梁合法性并扣信用点 <code>₵</code></td></tr>
+        <tr><td><code>POST /town/districts/unlock</code></td><td>买下相邻 <code>8×8</code> 山水片区</td><td>校验声望 <code>★</code> 批文与信用点，原地解锁不平移旧坐标</td></tr>
+        <tr><td><code>POST /town/blueprint</code></td><td><strong>Agent 提交施工蓝图提案</strong>（含规划理由、拟建道路/建筑与预算）</td><td>强制校验不触碰任何 <code>locked</code> 建筑；仅写入 <code>pendingBlueprint</code> 不扣费</td></tr>
+        <tr><td><code>POST /town/blueprint/approve</code></td><td>用户一键批准 Agent 蓝图（或拒绝 / 撤销上一次施工 <code>/town/undo</code>）</td><td>批准前自动拍一份 Undo 快照，原子扣费落盘</td></tr>
+        <tr><td><code>GET /town/assets/*path</code></td><td>本地磁盘缓存代理 <code>kit-cidade-lowpoly</code> CC0 <code>.glb</code></td><td>严格白名单路径防穿越，缓存至 <code>&lt;dataDir&gt;/town-assets/</code>，响应 <code>Cache-Control: immutable</code></td></tr>
+      </tbody>
+    </table>
 
-    <h2>4. 前端模块与 Three.js 性能设计</h2>
-    <p>Roami 前端已安装 <code>three@0.180.0</code>。整个城建模块通过 <code>React.lazy()</code> 独立分包，不进入主入口 chunk：</p>
-    <pre>frontend/src/components/town/
-├── town-catalog.ts          # 精选/全量 207 款模型元数据、分类、占地尺寸、售价与繁荣度
-├── town-grid.ts             # 纯逻辑：多格占用检测、道路四邻自动选型（直/弯/T/十字）、坐标映射
-├── town-scene.ts            # Three.js 场景管理器（WebGLRenderer、OrbitControls、GLTFLoader 缓存）
-├── TownStage.tsx            # 全画布 3D 舞台 + 顶部资源 HUD + 右侧/底部商店抽屉
-├── TownShopDrawer.tsx       # 分类商店（住宅/商业/能源生态/道路奇观），支持按 R 旋转与筛选
-└── town-stage.css           # 全设计令牌 + :where(html[data-pointer="fine"]) 悬停门禁</pre>
-
-    <h3>关键渲染与交互优化（Review 硬性约束）</h3>
+    <h2>6. 分期实施与验收门禁</h2>
     <ul>
-      <li><strong><code>24×24</code> 大山水地图实例化（防手机端 OOM）</strong>：全图 576 格（甚至 <code>32×32</code> 1024 格）的山丘（<code>morro</code>）、斜坡（<code>rampa</code>）、海/湖水面（<code>agua</code>）、岸线（<code>margem_*</code>）、草地与道路全部通过 <code>THREE.InstancedMesh</code> 批处理，总 Draw Call 压至 <code>&lt; 15</code>；建筑克隆共享只读 <code>material</code>，仅在「高亮生产楼」模式切换半透明材质。</li>
-      <li><strong>高程与地形合法性校验</strong>：每个格子记录 <code>terrain</code>（<code>grass | water | coast | sand | hill | ramp</code>）与高度 <code>elevation</code>（0 或 0.6）。普通建筑只能建在平地或山顶台地；坡地洋房（<code>casa_encosta</code>）仅可建在 <code>ramp</code>；木码头（<code>trapiche</code>）与深水港（<code>porto</code>）仅可贴岸临水建造；桥梁（<code>ponte</code>）跨水连通两岸路网。</li>
-      <li><strong>多格建筑对齐</strong>：<code>1×1</code> 建筑居中在 <code>(x*2, z*2)</code>；<code>2×2</code> 居中在 <code>((x+0.5)*2, (z+0.5)*2)</code>，所有模型 Y=0 贴地。</li>
-      <li><strong>内置动画节点自动驱动</strong>：遍历 GLB 节点前缀 <code>pas_</code>（风车/摩天轮）与 <code>gira_</code> 自动旋转，零硬编码。</li>
-      <li><strong>手机与低端 GPU 适配</strong>：通过 <code>useLayout()</code> 在紧凑屏自动限制 DPR <code>&lt;= 1.5</code>、阴影贴图 <code>1024×1024</code>；页面卸载时完整 <code>dispose()</code> 所有几何体/材质/Renderer。</li>
-      <li><strong>Agent 规划师边界与安全</strong>：所有自动施工均通过 <code>POST /town/blueprint</code> 生成待批蓝图，服务端校验 <code>locked</code> 区域锁并保留 1 份 Undo 快照；不耦合进 <code>agent-runtime</code> 内核。</li>
+      <li><strong>Phase 1（MVP 可玩闭环）</strong>：Go 账本 + 资产缓存代理 + <code>24×24</code> 实例化山水地形（起始中心湖畔 <code>8×8</code> 含木码头）+ 首批 24 款 1×1 建筑（含 4 类 Agent 生产楼）+ 基础车流/昼夜仿真 + <code>#/town</code> 懒加载路由。</li>
+      <li><strong>Phase 2（20 级大世界与多格奇观）</strong>：开放 9 大片区购地、<code>2×2</code> 深水港/火车站、<code>3×3</code> 摩天轮、<code>4×4</code> 机场/体育场、水电绿化 BFS 仿真与数据热力层、<code>pas_N</code> 旋转动画。</li>
+      <li><strong>Phase 3（Agent 规划师与三阶 PBR 终局）</strong>：上线 <code>/town/telemetry</code> + <code>/town/blueprint</code> 3D 半透明预览审批、三阶模型切换（Detail/PBR/Motion）、207 图鉴套装与多浮岛切换。</li>
     </ul>
   </div>
 </body>

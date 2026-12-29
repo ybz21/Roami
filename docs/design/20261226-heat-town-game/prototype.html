@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Roami City — 基于 Kit Cidade Low Poly (207 CC0 模型) 的热力 3D 城建原型</title>
+  <title>Roami City — 3D 山水湖海大世界城建与仿真原型</title>
   <style>
     :root {
       --bg-base: #0d1117;
@@ -33,6 +33,7 @@
     button { font: inherit; color: inherit; background: none; border: none; cursor: pointer; }
     button:disabled { opacity: 0.4; cursor: not-allowed; }
     #scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+    #overlayLayer { position: fixed; inset: 0; pointer-events: none; z-index: 6; overflow: hidden; }
 
     .glass {
       pointer-events: auto;
@@ -53,18 +54,24 @@
       font-size: 11px; font-weight: 600; padding: 2px 10px; border-radius: var(--r-pill);
       background: var(--accent-soft); color: var(--accent); border: 1px solid rgba(88,166,255,0.35);
     }
+    .sim-pill {
+      display: inline-flex; align-items: center; gap: 8px;
+      font-size: 12px; color: var(--text-dim); padding-left: 8px;
+      border-left: 1px solid var(--border);
+    }
+    .sim-pill b { color: var(--text-bright); font-variant-numeric: tabular-nums; }
     .res-bar { display: flex; align-items: center; gap: 14px; padding: 8px 14px; flex-wrap: wrap; }
     .res-item { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-dim); }
     .res-item b { color: var(--text-bright); font-size: 14px; font-variant-numeric: tabular-nums; }
     .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
-    .dot-heat { background: var(--purple); }
-    .dot-pr { background: var(--warn); }
-    .dot-commit { background: var(--ok); }
-    .dot-token { background: var(--accent); }
+    .dot-cr { background: var(--ok); }
+    .dot-cp { background: var(--accent); }
+    .dot-rp { background: var(--warn); }
+    .dot-ec { background: var(--purple); }
 
-    /* Right Shop & Inspector */
+    /* Right Shop */
     .shop {
-      position: fixed; top: 70px; right: 16px; width: 320px; max-height: calc(100vh - 144px);
+      position: fixed; top: 70px; right: 16px; width: 324px; max-height: calc(100vh - 144px);
       display: flex; flex-direction: column; overflow: hidden; z-index: 10;
     }
     .shop-head {
@@ -72,12 +79,8 @@
       display: flex; align-items: center; justify-content: space-between; gap: 8px;
     }
     .shop-head h3 { margin: 0; font-size: 14px; }
-    .shop-tabs {
-      display: flex; gap: 4px; padding: 8px 12px; border-bottom: 1px solid var(--border);
-    }
-    .shop-tab {
-      flex: 1; height: 28px; border-radius: var(--r-xs); font-size: 12px; color: var(--text-dim);
-    }
+    .shop-tabs { display: flex; gap: 4px; padding: 8px 12px; border-bottom: 1px solid var(--border); }
+    .shop-tab { flex: 1; height: 28px; border-radius: var(--r-xs); font-size: 12px; color: var(--text-dim); }
     .shop-tab.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
     .shop-body {
       flex: 1; overflow-y: auto; padding: 10px 12px 12px;
@@ -90,7 +93,6 @@
     .tile-info .eyebrow { font-size: 11px; color: var(--accent); font-weight: 600; }
     .tile-info .title { font-size: 14px; font-weight: 600; margin: 2px 0; }
     .tile-info .desc { font-size: 12px; color: var(--text-dim); margin: 0; }
-
     .shop-item {
       display: flex; align-items: center; justify-content: space-between; gap: 8px;
       padding: 9px 10px; border-radius: var(--r-sm); text-align: left; width: 100%;
@@ -101,16 +103,10 @@
     .shop-item strong { display: block; font-size: 13px; }
     .shop-item small { display: block; font-size: 11px; color: var(--text-dim); margin-top: 1px; }
     .costs { display: flex; gap: 8px; margin-top: 4px; font-size: 11px; font-variant-numeric: tabular-nums; }
-    .c-heat { color: var(--purple); }
-    .c-pr { color: var(--warn); }
-    .c-cm { color: var(--ok); }
-    .c-tk { color: var(--accent); }
+    .c-cr { color: var(--ok); }
+    .c-cp { color: var(--accent); }
+    .c-rp { color: var(--warn); }
 
-    .btn-primary {
-      height: 30px; padding: 0 12px; border-radius: var(--r-xs);
-      background: var(--accent-solid); color: #fff; font-size: 12px; font-weight: 600;
-      display: inline-flex; align-items: center; justify-content: center; gap: 5px;
-    }
     .btn-ghost {
       height: 28px; padding: 0 10px; border-radius: var(--r-xs);
       border: 1px solid var(--border); color: var(--text-dim); font-size: 12px;
@@ -119,7 +115,7 @@
     .btn-ghost:hover { color: var(--text-bright); border-color: rgba(255,255,255,0.28); }
     .btn-ghost.active { background: var(--accent-soft); color: var(--accent); border-color: rgba(88,166,255,0.45); }
 
-    /* Bottom Controls */
+    /* Bottom Dock */
     .hud-bottom {
       position: fixed; bottom: 14px; left: 16px; right: 16px;
       display: flex; align-items: center; justify-content: space-between;
@@ -132,6 +128,22 @@
       position: fixed; top: 70px; left: 16px; padding: 6px 12px;
       font-size: 12px; color: var(--text-bright); z-index: 15;
     }
+    .prod-tag {
+      position: absolute; transform: translate(-50%, -100%);
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 4px 9px; border-radius: 999px;
+      background: rgba(13, 17, 23, 0.88); backdrop-filter: blur(8px);
+      border: 1px solid rgba(255,255,255,0.18);
+      font-size: 11px; color: #e6edf3; white-space: nowrap;
+      box-shadow: 0 4px 14px rgba(0,0,0,0.4);
+    }
+    .prod-tag .pulse { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; animation: prodPulse 1.6s infinite; }
+    @keyframes prodPulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.4; transform: scale(1.35); } }
+    .float-gain {
+      position: absolute; transform: translate(-50%, -50%);
+      font-size: 12px; font-weight: 700; white-space: nowrap;
+      text-shadow: 0 2px 8px rgba(0,0,0,0.8); pointer-events: none;
+    }
     .toast {
       position: fixed; bottom: 68px; left: 50%; transform: translateX(-50%) translateY(10px);
       background: var(--bg-solid); border: 1px solid var(--border);
@@ -139,34 +151,6 @@
       opacity: 0; pointer-events: none; transition: opacity 0.2s, transform 0.2s; z-index: 20;
     }
     .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
-
-    /* 3D projected overlays for Agent Production Buildings */
-    #overlayLayer { position: fixed; inset: 0; pointer-events: none; z-index: 6; overflow: hidden; }
-    .prod-tag {
-      position: absolute; transform: translate(-50%, -100%);
-      display: inline-flex; align-items: center; gap: 6px;
-      padding: 4px 9px; border-radius: 999px;
-      background: rgba(13, 17, 23, 0.86); backdrop-filter: blur(8px);
-      border: 1px solid rgba(255,255,255,0.18);
-      font-size: 11px; color: #e6edf3; white-space: nowrap;
-      box-shadow: 0 4px 14px rgba(0,0,0,0.4);
-    }
-    .prod-tag .pulse {
-      width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0;
-      animation: prodPulse 1.6s infinite;
-    }
-    .prod-tag .agent-name { font-weight: 600; }
-    .prod-tag .rate { color: #8b949e; }
-    @keyframes prodPulse {
-      0%, 100% { opacity: 1; transform: scale(1); }
-      50% { opacity: 0.45; transform: scale(1.35); }
-    }
-    .float-gain {
-      position: absolute; transform: translate(-50%, -50%);
-      font-size: 12px; font-weight: 700; white-space: nowrap;
-      text-shadow: 0 2px 8px rgba(0,0,0,0.75);
-      pointer-events: none;
-    }
   </style>
   <script type="importmap">
     {
@@ -183,41 +167,42 @@
 
   <header class="hud-top">
     <div class="glass brand-bar">
-      <span class="brand-title">Roami City · Kit Cidade Low Poly</span>
-      <span class="badge" id="cityScore">繁荣度 140</span>
+      <span class="brand-title">Roami City · 山水大世界原型 (14×14)</span>
+      <span class="badge" id="cityScore">Lv.3 · 人口 148</span>
+      <span class="sim-pill">仿真 <b id="simClock">Day 1 · 10:20</b></span>
     </div>
     <div class="glass res-bar">
-      <span class="res-item"><span class="dot dot-commit"></span>信用点 ₵ <b id="resCredits">320</b></span>
-      <span class="res-item"><span class="dot dot-token"></span>算力 ⚡ <b id="resCompute">85</b></span>
-      <span class="res-item"><span class="dot dot-pr"></span>声望 ★ <b id="resRep">45</b></span>
-      <span class="res-item"><span class="dot dot-heat"></span>宜居度 ♥ <b id="resEco">88%</b></span>
+      <span class="res-item"><span class="dot dot-cr"></span>信用点 ₵ <b id="resCredits">420</b></span>
+      <span class="res-item"><span class="dot dot-cp"></span>算力 ⚡ <b id="resCompute">95</b></span>
+      <span class="res-item"><span class="dot dot-rp"></span>声望 ★ <b id="resRep">45</b></span>
+      <span class="res-item"><span class="dot dot-ec"></span>宜居度 ♥ <b id="resEco">92%</b></span>
     </div>
   </header>
 
-  <div class="glass loading-pill" id="loadingPill">正在加载 CC0 3D 城市模型...</div>
+  <div class="glass loading-pill" id="loadingPill">正在加载山丘、湖泊、海湾、码头与城市 3D 模型...</div>
 
   <aside class="glass shop">
     <div class="shop-head">
       <h3>城市建造商店（真实 GLB 模型）</h3>
-      <button type="button" class="btn-ghost" id="rotateBtn" title="快捷键 R">旋转朝向 (R)</button>
+      <button type="button" class="btn-ghost" id="rotateBtn" title="快捷键 R">旋转 (R)</button>
     </div>
     <div class="shop-tabs" id="shopTabs">
       <button type="button" class="shop-tab active" data-cat="residential">住宅与街铺</button>
-      <button type="button" class="shop-tab" data-cat="commercial">商业地标</button>
-      <button type="button" class="shop-tab" data-cat="eco">能源与生态</button>
+      <button type="button" class="shop-tab" data-cat="commercial">生产与地标</button>
+      <button type="button" class="shop-tab" data-cat="waterfront">能源与滨水</button>
     </div>
     <div class="shop-body" id="shopBody"></div>
   </aside>
 
   <footer class="hud-bottom">
     <div class="glass dock-group">
-      <span class="dock-label">模拟真实行为入账</span>
+      <span class="dock-label">真实行为入账</span>
       <button type="button" class="btn-ghost" id="simCommit">+3 Commit (+36 ₵)</button>
       <button type="button" class="btn-ghost" id="simToken">闲置 Token (+20 ⚡)</button>
       <button type="button" class="btn-ghost" id="simPr">+1 PR 合并 (+15 ★ / +40 ₵)</button>
     </div>
     <div class="glass dock-group">
-      <span class="dock-label">光影</span>
+      <span class="dock-label">世界控制</span>
       <button type="button" class="btn-ghost mood-btn active" data-mood="day">晴朗日光</button>
       <button type="button" class="btn-ghost mood-btn" data-mood="sunset">黄金日落</button>
       <button type="button" class="btn-ghost mood-btn" data-mood="night">星夜微光</button>
@@ -234,57 +219,90 @@
     import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
     const MODEL_BASE = 'https://cdn.jsdelivr.net/gh/kayquer/kit-cidade-lowpoly@main/models/';
-    const GRID = 7;
-    const TILE = 2; // kit-cidade-lowpoly exact tile size = 2x2 units!
+    const GRID = 14; // 14x14 scenic peninsula: north mountains & forest, west inland lake, east/south sea & beach!
+    const TILE = 2;
     const OFFSET = ((GRID - 1) * TILE) / 2;
 
-    // Curated catalog from kayquer/kit-cidade-lowpoly (converged 3+1 economy: Credits ₵, Compute ⚡, Reputation ★ unlock)
-    const SHOP_CATALOG = [
-      // Residential & Street Shops (mostly Credits ₵ only!)
-      { id: 'residencial/casa_simples', name: '红瓦温馨小宅', cat: 'residential', desc: '奶油墙面 + 红瓦斜顶 + 小院绿树', credits: 30, compute: 0, reqRep: 0, score: 12 },
-      { id: 'residencial/casa_media', name: '中产花园洋房', cat: 'residential', desc: '双坡屋顶 + 带顶车库 + 门前花坛', credits: 55, compute: 0, reqRep: 0, score: 22 },
-      { id: 'residencial/casa_medio_alta', name: '现代落地窗别墅', cat: 'residential', desc: '极简白墙 + 大面玻璃 + 庭院棕榈', credits: 90, compute: 0, reqRep: 20, score: 36 },
-      { id: 'comercial/loja_esquina', name: '薄荷绿转角商铺', cat: 'residential', desc: '二层复古转角店 + 遮阳棚橱窗', credits: 65, compute: 0, reqRep: 0, score: 26 },
-      { id: 'comercial/mercado', name: '社区生鲜超市', cat: 'residential', desc: '便民社区商超，提升街区税收', credits: 75, compute: 0, reqRep: 10, score: 28 },
-
-      // Commercial & Agent Production Landmarks (unlock by Reputation ★, does not spend ★!)
-      { id: 'comercial/escritorio', name: '摩天玻璃写字楼', cat: 'commercial', desc: 'Agent 生产总部 · 持续产出信用点与声望', credits: 140, compute: 20, reqRep: 30, score: 65, producer: { role: 'PR 交付总部', agent: 'Claude Code', color: '#e3b341', res: 'credits', gain: 12, label: '+12 ₵', height: 4.1 } },
-      { id: 'comercial/hotel', name: '七层精品酒店', cat: 'commercial', desc: '代码锻造中心 · 持续产出信用点', credits: 120, compute: 15, reqRep: 25, score: 55, producer: { role: '代码锻造中心', agent: 'Codex', color: '#3fb950', res: 'credits', gain: 10, label: '+10 ₵', height: 3.9 } },
-      { id: 'comercial/banco', name: '古典穹顶银行', cat: 'commercial', desc: '石材柱廊地标，提升全城税收倍率', credits: 110, compute: 10, reqRep: 20, score: 48 },
-
-      // Energy & Eco
-      { id: 'comercial/posto_recarga', name: '光伏快充站', cat: 'eco', desc: '太阳能顶棚 · 稳定补给城市算力', credits: 60, compute: 10, reqRep: 0, score: 32, producer: { role: '光伏能源站', agent: '定时巡检', color: '#58a6ff', res: 'compute', gain: 4, label: '+4 ⚡', height: 1.9 } },
-      { id: 'energia/torre_celular', name: '算力通信塔', cat: 'eco', desc: '红白钢架塔 · 将闲置 Token 转为城市算力', credits: 80, compute: 15, reqRep: 15, score: 40, producer: { role: '算力研发塔', agent: '内置智能体', color: '#58a6ff', res: 'compute', gain: 6, label: '+6 ⚡', height: 3.4 } },
-      { id: 'parques/parede_verde', name: '垂直森林大厦', cat: 'eco', desc: '外墙布满绿植，大幅提升城市宜居度 ♥', credits: 95, compute: 10, reqRep: 20, score: 46, ecoBonus: 6 },
-      { id: 'terreno/arvores_mata', name: '城市小森林', cat: 'eco', desc: '低多边形绿树林地，提升宜居度 ♥', credits: 25, compute: 0, reqRep: 0, score: 15, ecoBonus: 4, replacesTerrain: true },
+    // 14x14 scenic terrain map legend:
+    // M = mountain hill (morro, y=0.6)   R = hill ramp (rampa)   F = dense forest (arvores_mata)
+    // W = water (lake / river / sea)     S = sandy beach (areia) G = buildable grass (grama)
+    const TERRAIN_LAYOUT = [
+      'MMMMFFGGGGGWWW',
+      'MMMRFFGGGGSWWW',
+      'MFRGGGGGGGSWWW',
+      'FFGGGGGGGGSWWW',
+      'FGGWWGGGGGGWWW',
+      'FGGWWGGGGGGWWW',
+      'FGGGGGGGGGGWWW',
+      'FGGGGGGGGGGWWW',
+      'GGGGGGGGGGSWWW',
+      'GGGGGGGGGGSWWW',
+      'GGGGGGGGGSSWWW',
+      'GGSSWWWWWWWWWW',
+      'WWWWWWWWWWWWWW',
+      'WWWWWWWWWWWWWW',
     ];
 
+    const SHOP_CATALOG = [
+      // Residential & Street Shops
+      { id: 'residencial/casa_simples', name: '红瓦温馨小宅', cat: 'residential', desc: '奶油墙面 + 红瓦斜顶 + 小院绿树', credits: 30, compute: 0, reqRep: 0, pop: 12, terrain: 'land' },
+      { id: 'residencial/casa_media', name: '中产花园洋房', cat: 'residential', desc: '双坡屋顶 + 带顶车库 + 门前花坛', credits: 55, compute: 0, reqRep: 0, pop: 20, terrain: 'land' },
+      { id: 'residencial/casa_medio_alta', name: '现代落地窗别墅', cat: 'residential', desc: '极简白墙 + 大面玻璃 + 庭院棕榈', credits: 90, compute: 0, reqRep: 20, pop: 28, terrain: 'land' },
+      { id: 'comercial/loja_esquina', name: '薄荷绿转角商铺', cat: 'residential', desc: '二层复古转角店 + 遮阳棚橱窗', credits: 65, compute: 0, reqRep: 0, pop: 10, terrain: 'land' },
+      { id: 'comercial/mercado', name: '社区生鲜超市', cat: 'residential', desc: '便民社区商超，提升街区税收', credits: 75, compute: 0, reqRep: 10, pop: 14, terrain: 'land' },
+
+      // Production & Landmarks
+      { id: 'comercial/escritorio', name: '摩天玻璃写字楼', cat: 'commercial', desc: 'Agent 生产总部 · 持续产出信用点', credits: 140, compute: 20, reqRep: 30, pop: 32, terrain: 'land', producer: { role: 'PR 交付总部', agent: 'Claude Code', color: '#e3b341', res: 'credits', gain: 12, label: '+12 ₵', height: 4.1 } },
+      { id: 'comercial/hotel', name: '七层精品酒店', cat: 'commercial', desc: '代码锻造中心 · 持续产出信用点', credits: 120, compute: 15, reqRep: 25, pop: 26, terrain: 'land', producer: { role: '代码锻造中心', agent: 'Codex', color: '#3fb950', res: 'credits', gain: 10, label: '+10 ₵', height: 3.9 } },
+      { id: 'comercial/banco', name: '古典穹顶银行', cat: 'commercial', desc: '复古柱廊地标，提升全城税收倍率', credits: 110, compute: 10, reqRep: 20, pop: 16, terrain: 'land' },
+
+      // Energy, Eco & Waterfront (Piers, Boats, Bridges!)
+      { id: 'comercial/posto_recarga', name: '光伏快充站', cat: 'waterfront', desc: '太阳能顶棚 · 稳定补给城市算力', credits: 60, compute: 10, reqRep: 0, pop: 4, terrain: 'land', producer: { role: '光伏能源站', agent: '定时巡检', color: '#58a6ff', res: 'compute', gain: 4, label: '+4 ⚡', height: 1.9 } },
+      { id: 'energia/torre_celular', name: '算力通信塔', cat: 'waterfront', desc: '可建于平地或山顶 · 产出城市算力', credits: 80, compute: 15, reqRep: 15, pop: 2, terrain: 'land', producer: { role: '算力研发塔', agent: '内置智能体', color: '#58a6ff', res: 'compute', gain: 6, label: '+6 ⚡', height: 3.4 } },
+      { id: 'parques/parede_verde', name: '垂直森林大厦', cat: 'waterfront', desc: '外墙布满绿植，大幅提升宜居度 ♥', credits: 95, compute: 10, reqRep: 20, pop: 18, ecoBonus: 6, terrain: 'land' },
+      { id: 'beira_rio/trapiche', name: '湖畔木栈桥码头', cat: 'waterfront', desc: '建在水面/岸边 · 停靠渔船与木舟', credits: 45, compute: 0, reqRep: 0, pop: 4, ecoBonus: 4, terrain: 'water' },
+      { id: 'beira_rio/barco_pesca', name: '滨海机动渔船', cat: 'waterfront', desc: '放置于湖泊或海面，带来渔业生机', credits: 35, compute: 0, reqRep: 0, pop: 2, ecoBonus: 2, terrain: 'water' },
+    ];
+
+    // Cross roads + concrete bridge crossing the east harbor channel!
+    const ROAD_CELLS = new Set([
+      '4,6','5,6','6,6','7,6','8,6','9,6','10,6','11,6',
+      '6,2','6,3','6,4','6,5','6,7','6,8','6,9','6,10','6,11',
+    ]);
+    const BRIDGE_CELLS = new Set(['11,6', '6,11']);
+
     const state = {
-      credits: 320,
-      compute: 85,
+      credits: 420,
+      compute: 95,
       rep: 45,
+      simMinutes: 10 * 60 + 20,
+      simDay: 1,
       shopCat: 'residential',
-      selected: { x: 2, z: 2 },
-      rotationStep: 0, // 0..3 => 0, 90, 180, 270 deg
+      selected: { x: 5, z: 5 },
+      rotationStep: 0,
       mood: 'day',
       autoRotate: false,
       prodFocus: false,
-      roads: new Set([
-        '0,3','1,3','2,3','3,3','4,3','5,3','6,3',
-        '3,0','3,1','3,2','3,4','3,5','3,6',
-      ]),
       placements: [
-        { x: 2, z: 2, modelId: 'comercial/escritorio', rot: 0 },
-        { x: 4, z: 2, modelId: 'comercial/hotel', rot: 3 },
-        { x: 2, z: 4, modelId: 'comercial/loja_esquina', rot: 1 },
-        { x: 4, z: 4, modelId: 'residencial/casa_medio_alta', rot: 2 },
-        { x: 1, z: 2, modelId: 'residencial/casa_media', rot: 0 },
-        { x: 5, z: 2, modelId: 'comercial/posto_recarga', rot: 0 },
-        { x: 1, z: 4, modelId: 'residencial/casa_simples', rot: 2 },
-        { x: 5, z: 4, modelId: 'parques/parede_verde', rot: 2 },
-        { x: 2, z: 5, modelId: 'energia/torre_celular', rot: 0 },
-        { x: 4, z: 1, modelId: 'terreno/arvores_mata', rot: 0 },
-        { x: 1, z: 1, modelId: 'terreno/arvores_mata', rot: 1 },
+        // Starter lakeside town around (6,6)
+        { x: 5, z: 5, modelId: 'comercial/escritorio', rot: 0 },
+        { x: 7, z: 5, modelId: 'comercial/hotel', rot: 3 },
+        { x: 5, z: 7, modelId: 'comercial/loja_esquina', rot: 1 },
+        { x: 7, z: 7, modelId: 'residencial/casa_medio_alta', rot: 2 },
+        { x: 4, z: 5, modelId: 'residencial/casa_media', rot: 0 },
+        { x: 8, z: 5, modelId: 'comercial/posto_recarga', rot: 0 },
+        { x: 4, z: 7, modelId: 'residencial/casa_simples', rot: 2 },
+        { x: 8, z: 7, modelId: 'parques/parede_verde', rot: 2 },
+        // Mountain-top compute tower!
+        { x: 1, z: 1, modelId: 'energia/torre_celular', rot: 0 },
+        // Lakeside wooden pier + fishing boat + canoe + capybara!
+        { x: 4, z: 4, modelId: 'beira_rio/trapiche', rot: 1 },
+        { x: 3, z: 5, modelId: 'beira_rio/barco_pesca', rot: 2 },
+        { x: 3, z: 4, modelId: 'beira_rio/canoa', rot: 0 },
+        { x: 2, z: 6, modelId: 'beira_rio/capivara', rot: 0 },
+        // Sea bay fishing boat + 2x2 Deep-water Container Harbor!
+        { x: 12, z: 8, modelId: 'beira_rio/barco_pesca', rot: 1 },
+        { x: 11, z: 9, modelId: 'industrial/porto', rot: 3, multi2x2: true },
       ]
     };
 
@@ -297,12 +315,19 @@
       toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2200);
     }
 
+    function getTerrainCode(x, z) {
+      return TERRAIN_LAYOUT[z]?.[x] || 'W';
+    }
+    function getElevation(x, z) {
+      return getTerrainCode(x, z) === 'M' ? 0.6 : 0;
+    }
+
     // =========================================================================
     // THREE.JS SETUP
     // =========================================================================
     const canvas = document.getElementById('scene');
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -311,27 +336,27 @@
     renderer.toneMappingExposure = 1.08;
 
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(38, window.innerWidth / window.innerHeight, 0.1, 200);
-    camera.position.set(14.5, 13.5, 14.5);
+    const camera = new THREE.PerspectiveCamera(38, window.innerWidth / window.innerHeight, 0.2, 260);
+    camera.position.set(22, 19, 23);
 
     const controls = new OrbitControls(camera, canvas);
     controls.enableDamping = true;
     controls.dampingFactor = 0.06;
-    controls.maxPolarAngle = Math.PI / 2.25;
-    controls.minDistance = 8;
-    controls.maxDistance = 32;
+    controls.maxPolarAngle = Math.PI / 2.22;
+    controls.minDistance = 10;
+    controls.maxDistance = 54;
     controls.target.set(0, 0.5, 0);
 
-    const hemiLight = new THREE.HemisphereLight(0xffffff, 0x5c7a62, 0.9);
+    const hemiLight = new THREE.HemisphereLight(0xffffff, 0x5c7a62, 0.92);
     scene.add(hemiLight);
 
-    const sunLight = new THREE.DirectionalLight(0xfff5e4, 2.0);
-    sunLight.position.set(14, 22, 12);
+    const sunLight = new THREE.DirectionalLight(0xfff5e4, 2.05);
+    sunLight.position.set(22, 32, 18);
     sunLight.castShadow = true;
     sunLight.shadow.mapSize.set(2048, 2048);
     sunLight.shadow.camera.near = 2;
-    sunLight.shadow.camera.far = 60;
-    const sc = 13;
+    sunLight.shadow.camera.far = 90;
+    const sc = 22;
     sunLight.shadow.camera.left = -sc;
     sunLight.shadow.camera.right = sc;
     sunLight.shadow.camera.top = sc;
@@ -339,52 +364,41 @@
     sunLight.shadow.bias = -0.0006;
     scene.add(sunLight);
 
-    const fillLight = new THREE.DirectionalLight(0x9ec5ff, 0.5);
-    fillLight.position.set(-12, 10, -10);
+    const fillLight = new THREE.DirectionalLight(0x9ec5ff, 0.48);
+    fillLight.position.set(-18, 14, -14);
     scene.add(fillLight);
 
-    // =========================================================================
-    // GLB LOADER WITH IN-MEMORY CACHE
-    // =========================================================================
+    // Infinite ocean horizon surrounding the 14x14 scenic peninsula
+    const oceanMat = new THREE.MeshStandardMaterial({ color: 0x3b8ea5, roughness: 0.28, metalness: 0.18 });
+    const ocean = new THREE.Mesh(new THREE.PlaneGeometry(240, 240), oceanMat);
+    ocean.rotation.x = -Math.PI / 2;
+    ocean.position.y = -0.14;
+    ocean.receiveShadow = true;
+    scene.add(ocean);
+
     const loader = new GLTFLoader();
     const modelCache = new Map();
-
     async function loadModel(modelId) {
       if (modelCache.has(modelId)) return modelCache.get(modelId).clone(true);
-      const url = `${MODEL_BASE}${modelId}.glb`;
-      const gltf = await loader.loadAsync(url);
+      const gltf = await loader.loadAsync(`${MODEL_BASE}${modelId}.glb`);
       gltf.scene.traverse((obj) => {
-        if (obj.isMesh) {
-          obj.castShadow = true;
-          obj.receiveShadow = true;
-        }
+        if (obj.isMesh) { obj.castShadow = true; obj.receiveShadow = true; }
       });
       modelCache.set(modelId, gltf.scene);
       return gltf.scene.clone(true);
     }
 
-    // =========================================================================
-    // WORLD & GRID
-    // =========================================================================
     const world = new THREE.Group();
     scene.add(world);
     const terrainGroup = new THREE.Group();
     const buildingGroup = new THREE.Group();
     world.add(terrainGroup, buildingGroup);
 
-    // Surrounding water & island skirt
-    const waterMat = new THREE.MeshStandardMaterial({ color: 0x3b8ea5, roughness: 0.25, metalness: 0.2 });
-    const water = new THREE.Mesh(new THREE.PlaneGeometry(140, 140), waterMat);
-    water.rotation.x = -Math.PI / 2;
-    water.position.y = -0.42;
-    water.receiveShadow = true;
-    scene.add(water);
-
     function gridToWorld(gx, gz) {
       return { x: gx * TILE - OFFSET, z: gz * TILE - OFFSET };
     }
 
-    // Invisible raycast hit planes for crisp tile picking
+    // Raycast hit planes at each tile's elevation
     const hitMeshes = [];
     const hitGeo = new THREE.PlaneGeometry(TILE, TILE);
     const hitMat = new THREE.MeshBasicMaterial({ visible: false });
@@ -393,17 +407,18 @@
         const p = gridToWorld(x, z);
         const hm = new THREE.Mesh(hitGeo, hitMat);
         hm.rotation.x = -Math.PI / 2;
-        hm.position.set(p.x, 0.02, p.z);
+        hm.position.set(p.x, getElevation(x, z) + 0.03, p.z);
         hm.userData = { gx: x, gz: z };
         world.add(hm);
         hitMeshes.push(hm);
       }
     }
 
-    // Selection & hover rings
     function makeRing(color) {
-      const geo = new THREE.EdgesGeometry(new THREE.BoxGeometry(TILE - 0.06, 0.14, TILE - 0.06));
-      return new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color }));
+      return new THREE.LineSegments(
+        new THREE.EdgesGeometry(new THREE.BoxGeometry(TILE - 0.06, 0.14, TILE - 0.06)),
+        new THREE.LineBasicMaterial({ color })
+      );
     }
     const selectRing = makeRing(0x58a6ff);
     const hoverRing = makeRing(0xffffff);
@@ -412,31 +427,34 @@
 
     function updateSelectRing() {
       const p = gridToWorld(state.selected.x, state.selected.z);
-      selectRing.position.set(p.x, 0.1, p.z);
+      selectRing.position.set(p.x, getElevation(state.selected.x, state.selected.z) + 0.1, p.z);
     }
     updateSelectRing();
 
-    // Build terrain + road tiles using real CC0 GLBs
+    // Build 14x14 scenic terrain + bridges + roads
     async function buildBaseMap() {
       const tasks = [];
       for (let x = 0; x < GRID; x++) {
         for (let z = 0; z < GRID; z++) {
           const key = `${x},${z}`;
           const p = gridToWorld(x, z);
-          const isRoad = state.roads.has(key);
+          const code = getTerrainCode(x, z);
           let modelId = 'terreno/grama';
           let rotY = 0;
-          if (isRoad) {
-            if (x === 3 && z === 3) {
-              modelId = 'ruas/asfalto_cruzamento';
-            } else if (z === 3) {
-              modelId = (x === 2 || x === 4) ? 'ruas/asfalto_faixa_pedestre' : 'ruas/asfalto_reta';
-              rotY = Math.PI / 2;
-            } else {
-              modelId = (z === 2 || z === 4) ? 'ruas/asfalto_faixa_pedestre' : 'ruas/asfalto_reta';
-              rotY = 0;
-            }
-          }
+
+          if (BRIDGE_CELLS.has(key)) {
+            modelId = 'ruas/ponte';
+            rotY = z === 6 ? Math.PI / 2 : 0;
+          } else if (ROAD_CELLS.has(key)) {
+            if (x === 6 && z === 6) modelId = 'ruas/asfalto_cruzamento';
+            else if (z === 6) { modelId = (x === 5 || x === 7) ? 'ruas/asfalto_faixa_pedestre' : 'ruas/asfalto_reta'; rotY = Math.PI / 2; }
+            else { modelId = (z === 5 || z === 7) ? 'ruas/asfalto_faixa_pedestre' : 'ruas/asfalto_reta'; rotY = 0; }
+          } else if (code === 'M') modelId = 'terreno/morro';
+          else if (code === 'R') { modelId = 'terreno/rampa'; rotY = Math.PI; }
+          else if (code === 'F') { modelId = 'terreno/arvores_mata'; rotY = ((x + z) % 4) * (Math.PI / 2); }
+          else if (code === 'W') modelId = 'terreno/agua';
+          else if (code === 'S') modelId = 'terreno/areia';
+
           tasks.push(loadModel(modelId).then((m) => {
             m.position.set(p.x, 0, p.z);
             m.rotation.y = rotY;
@@ -448,24 +466,31 @@
     }
 
     const placedMeshes = new Map();
+    const overlayLayer = document.getElementById('overlayLayer');
+    const prodTagNodes = [];
+    const floatGains = [];
+
     async function syncBuildings() {
-      const activeKeys = new Set();
+      const active = new Set();
       for (const item of state.placements) {
         const key = `${item.x},${item.z}:${item.modelId}:${item.rot}`;
-        activeKeys.add(key);
+        active.add(key);
         if (placedMeshes.has(key)) continue;
         const p = gridToWorld(item.x, item.z);
         const m = await loadModel(item.modelId);
         const meta = SHOP_CATALOG.find(c => c.id === item.modelId);
-        m.position.set(p.x, 0, p.z);
+        const elev = getElevation(item.x, item.z);
+        const cx = item.multi2x2 ? p.x + TILE / 2 : p.x;
+        const cz = item.multi2x2 ? p.z + TILE / 2 : p.z;
+        m.position.set(cx, elev, cz);
         m.rotation.y = item.rot * (Math.PI / 2);
         m.userData.pop = 0.01;
         m.userData.isProducer = Boolean(meta?.producer);
         m.scale.setScalar(0.01);
         if (meta?.producer) {
           const ring = new THREE.Mesh(
-            new THREE.RingGeometry(0.72, 0.92, 24),
-            new THREE.MeshBasicMaterial({ color: meta.producer.color, side: THREE.DoubleSide, transparent: true, opacity: 0.78 })
+            new THREE.RingGeometry(0.74, 0.94, 24),
+            new THREE.MeshBasicMaterial({ color: meta.producer.color, side: THREE.DoubleSide, transparent: true, opacity: 0.82 })
           );
           ring.rotation.x = -Math.PI / 2;
           ring.position.y = 0.06;
@@ -475,18 +500,11 @@
         placedMeshes.set(key, m);
       }
       for (const [k, m] of placedMeshes.entries()) {
-        if (!activeKeys.has(k)) {
-          buildingGroup.remove(m);
-          placedMeshes.delete(k);
-        }
+        if (!active.has(k)) { buildingGroup.remove(m); placedMeshes.delete(k); }
       }
       applyProdFocus();
       rebuildProdTags();
     }
-
-    const overlayLayer = document.getElementById('overlayLayer');
-    const prodTagNodes = [];
-    const floatGains = [];
 
     function applyProdFocus() {
       for (const m of buildingGroup.children) {
@@ -494,7 +512,7 @@
         m.traverse((obj) => {
           if (obj.isMesh && obj.material) {
             obj.material.transparent = dim || obj.material.opacity < 1;
-            obj.material.opacity = dim ? 0.28 : 1;
+            obj.material.opacity = dim ? 0.25 : 1;
           }
         });
       }
@@ -507,46 +525,29 @@
         const meta = SHOP_CATALOG.find(c => c.id === item.modelId);
         if (!meta?.producer) continue;
         const p = gridToWorld(item.x, item.z);
+        const elev = getElevation(item.x, item.z);
         const el = document.createElement('div');
         el.className = 'prod-tag';
-        el.innerHTML = `<span class="pulse" style="background:${meta.producer.color}"></span><span class="agent-name">${meta.producer.agent}</span><span class="rate">· ${meta.producer.role}</span>`;
+        el.innerHTML = `<span class="pulse" style="background:${meta.producer.color}"></span><b>${meta.producer.agent}</b><span style="color:#8b949e">· ${meta.producer.role}</span>`;
         overlayLayer.appendChild(el);
-        prodTagNodes.push({ el, wx: p.x, wy: meta.producer.height, wz: p.z, prod: meta.producer });
+        prodTagNodes.push({ el, wx: p.x, wy: elev + meta.producer.height, wz: p.z, prod: meta.producer });
       }
     }
 
     function projectToScreen(wx, wy, wz) {
       const v = new THREE.Vector3(wx, wy, wz).project(camera);
       if (v.z > 1) return null;
-      return {
-        x: (v.x * 0.5 + 0.5) * window.innerWidth,
-        y: (-v.y * 0.5 + 0.5) * window.innerHeight,
-      };
+      return { x: (v.x * 0.5 + 0.5) * window.innerWidth, y: (-v.y * 0.5 + 0.5) * window.innerHeight };
     }
 
-    // Periodic live production ticks from Agent Production Buildings!
-    setInterval(() => {
-      if (!prodTagNodes.length) return;
-      const pick = prodTagNodes[Math.floor(Math.random() * prodTagNodes.length)];
-      const pr = pick.prod;
-      state[pr.res] += pr.gain;
-      renderHud();
-      const el = document.createElement('div');
-      el.className = 'float-gain';
-      el.style.color = pr.color;
-      el.textContent = pr.label;
-      overlayLayer.appendChild(el);
-      floatGains.push({ el, wx: pick.wx, wy: pick.wy + 1.05, wz: pick.wz, life: 1 });
-    }, 2400);
-
-    // Real CC0 vehicles driving along the cross roads
+    // Driving vehicles across town and across the concrete bridges!
     const cars = [];
     async function spawnVehicles() {
       const specs = [
-        { id: 'veiculos/carro', axis: 'x', dir: 1, t: -4, speed: 0.032 },
-        { id: 'veiculos/carro_eletrico', axis: 'x', dir: -1, t: 3, speed: 0.038 },
-        { id: 'veiculos/caminhao', axis: 'z', dir: 1, t: -2, speed: 0.025 },
-        { id: 'veiculos/carro_eletrico', axis: 'z', dir: -1, t: 4.5, speed: 0.035 },
+        { id: 'veiculos/carro', axis: 'x', dir: 1, t: -3, min: -4.5, max: 9.5, speed: 0.036 },
+        { id: 'veiculos/carro_eletrico', axis: 'x', dir: -1, t: 5, min: -4.5, max: 9.5, speed: 0.04 },
+        { id: 'veiculos/caminhao', axis: 'z', dir: 1, t: -4, min: -8.5, max: 9.5, speed: 0.028 },
+        { id: 'veiculos/carro_eletrico', axis: 'z', dir: -1, t: 4, min: -8.5, max: 9.5, speed: 0.038 },
       ];
       for (const sp of specs) {
         const m = await loadModel(sp.id);
@@ -557,11 +558,29 @@
       }
     }
 
-    // =========================================================================
-    // LIGHTING MOODS
-    // =========================================================================
+    // Simulation clock & periodic live Agent building output
+    setInterval(() => {
+      state.simMinutes += 5;
+      if (state.simMinutes >= 24 * 60) { state.simMinutes = 0; state.simDay += 1; }
+      const hh = String(Math.floor(state.simMinutes / 60)).padStart(2, '0');
+      const mm = String(state.simMinutes % 60).padStart(2, '0');
+      document.getElementById('simClock').textContent = `Day ${state.simDay} · ${hh}:${mm}`;
+
+      if (!prodTagNodes.length) return;
+      const pick = prodTagNodes[Math.floor(Math.random() * prodTagNodes.length)];
+      state[pick.prod.res] += pick.prod.gain;
+      renderHud();
+      const el = document.createElement('div');
+      el.className = 'float-gain';
+      el.style.color = pick.prod.color;
+      el.textContent = pick.prod.label;
+      overlayLayer.appendChild(el);
+      floatGains.push({ el, wx: pick.wx, wy: pick.wy + 1.0, wz: pick.wz, life: 1 });
+    }, 2400);
+
+    // Moods
     const MOODS = {
-      day:    { bg: 0xdbeafe, fog: 0xdbeafe, sunC: 0xfff5e4, sunI: 2.1, hemiSky: 0xffffff, hemiG: 0x5c7a62, hemiI: 0.95, water: 0x38bdf8 },
+      day:    { bg: 0xdbeafe, fog: 0xdbeafe, sunC: 0xfff5e4, sunI: 2.1, hemiSky: 0xffffff, hemiG: 0x5c7a62, hemiI: 0.95, water: 0x3b8ea5 },
       sunset: { bg: 0x3b263d, fog: 0x4c2d42, sunC: 0xff9f5a, sunI: 2.2, hemiSky: 0xffb38a, hemiG: 0x2d2036, hemiI: 0.72, water: 0x263759 },
       night:  { bg: 0x0b1220, fog: 0x0b1220, sunC: 0x8fb8ff, sunI: 1.0, hemiSky: 0x3b82f6, hemiG: 0x111827, hemiI: 0.55, water: 0x0b1f36 },
     };
@@ -569,23 +588,17 @@
       state.mood = k;
       const m = MOODS[k] || MOODS.day;
       scene.background = new THREE.Color(m.bg);
-      scene.fog = new THREE.FogExp2(m.fog, 0.015);
-      sunLight.color.setHex(m.sunC);
-      sunLight.intensity = m.sunI;
-      hemiLight.color.setHex(m.hemiSky);
-      hemiLight.groundColor.setHex(m.hemiG);
-      hemiLight.intensity = m.hemiI;
-      waterMat.color.setHex(m.water);
+      scene.fog = new THREE.FogExp2(m.fog, 0.009);
+      sunLight.color.setHex(m.sunC); sunLight.intensity = m.sunI;
+      hemiLight.color.setHex(m.hemiSky); hemiLight.groundColor.setHex(m.hemiG); hemiLight.intensity = m.hemiI;
+      oceanMat.color.setHex(m.water);
       document.querySelectorAll('.mood-btn').forEach(b => b.classList.toggle('active', b.dataset.mood === k));
     }
 
-    // =========================================================================
-    // RAYCAST PICKING
-    // =========================================================================
+    // Raycast picking
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
     let downPos = { x: 0, y: 0 };
-
     function pickTile(e) {
       const r = canvas.getBoundingClientRect();
       pointer.x = ((e.clientX - r.left) / r.width) * 2 - 1;
@@ -594,12 +607,11 @@
       const hits = raycaster.intersectObjects(hitMeshes);
       return hits.length ? hits[0].object.userData : null;
     }
-
     canvas.addEventListener('pointermove', (e) => {
       const h = pickTile(e);
       if (h) {
         const p = gridToWorld(h.gx, h.gz);
-        hoverRing.position.set(p.x, 0.11, p.z);
+        hoverRing.position.set(p.x, getElevation(h.gx, h.gz) + 0.11, p.z);
         hoverRing.visible = true;
       } else hoverRing.visible = false;
     });
@@ -613,50 +625,38 @@
       renderShop();
     });
 
-    // =========================================================================
-    // SHOP & HUD RENDERING
-    // =========================================================================
     function renderHud() {
       document.getElementById('resCredits').textContent = state.credits;
       document.getElementById('resCompute').textContent = state.compute;
       document.getElementById('resRep').textContent = state.rep;
-      const ecoCount = state.placements.reduce((s, p) => {
-        const m = SHOP_CATALOG.find(c => c.id === p.modelId);
-        return s + (m?.ecoBonus || 0);
-      }, 72);
-      document.getElementById('resEco').textContent = Math.min(100, ecoCount) + '%';
-      const score = state.placements.reduce((s, p) => {
-        const m = SHOP_CATALOG.find(c => c.id === p.modelId);
-        return s + (m ? m.score : 10);
-      }, 0);
-      document.getElementById('cityScore').textContent = `繁荣度 ${score}`;
+      const pop = state.placements.reduce((s, p) => s + (SHOP_CATALOG.find(c => c.id === p.modelId)?.pop || 8), 0);
+      const eco = Math.min(100, 82 + state.placements.reduce((s, p) => s + (SHOP_CATALOG.find(c => c.id === p.modelId)?.ecoBonus || 0), 0));
+      document.getElementById('resEco').textContent = eco + '%';
+      document.getElementById('cityScore').textContent = `Lv.3 · 人口 ${pop}`;
     }
 
-    function canAfford(m) {
-      return state.credits >= m.credits && state.compute >= m.compute && state.rep >= m.reqRep;
-    }
-    function spend(m) {
-      state.credits -= m.credits; state.compute -= m.compute;
-      // Reputation ★ is an unlock threshold and never spent!
-    }
+    function canAfford(m) { return state.credits >= m.credits && state.compute >= m.compute && state.rep >= m.reqRep; }
 
     function renderShop() {
       const body = document.getElementById('shopBody');
       const { x, z } = state.selected;
       const key = `${x},${z}`;
-      const isRoad = state.roads.has(key);
+      const code = getTerrainCode(x, z);
+      const isRoad = ROAD_CELLS.has(key);
+      const isWater = code === 'W';
       const existing = state.placements.find(p => p.x === x && p.z === z);
       const existingMeta = existing ? SHOP_CATALOG.find(c => c.id === existing.modelId) : null;
+      const terrainNames = { M: '北山台地 (高程 +0.6)', R: '山坡斜坡', F: '原始森林', W: '湖泊 / 海湾水面', S: '海滨金色沙滩', G: '可建绿地' };
 
       let topCard = '';
       if (isRoad) {
-        topCard = `<div class="tile-info"><div class="eyebrow">主干道 (${x + 1}, ${z + 1})</div><div class="title">城市柏油大道</div><p class="desc">点击道路两侧的绿地地块，即可用信用点 ₵ 与算力 ⚡ 购买建筑落子。</p></div>`;
+        topCard = `<div class="tile-info"><div class="eyebrow">${BRIDGE_CELLS.has(key) ? '跨海/跨河混凝土大桥' : '城市主干道'} (${x + 1}, ${z + 1})</div><div class="title">交通干线</div><p class="desc">连通湖畔主城与东海深水港区，点击两侧绿地、山顶或水域即可建造。</p></div>`;
       } else if (existing) {
         topCard = `
           <div class="tile-info">
-            <div class="eyebrow">已建地块 (${x + 1}, ${z + 1}) · 朝向 ${existing.rot * 90}°</div>
+            <div class="eyebrow">${terrainNames[code]} (${x + 1}, ${z + 1}) · 朝向 ${existing.rot * 90}°</div>
             <div class="title">${existingMeta ? existingMeta.name : existing.modelId}</div>
-            <p class="desc">${existingMeta ? existingMeta.desc : ''}</p>
+            <p class="desc">${existingMeta ? existingMeta.desc : '自然/地标设施'}</p>
             <div style="display:flex;gap:8px;margin-top:8px;">
               <button type="button" class="btn-ghost" id="rotPlacedBtn">旋转 90°</button>
               <button type="button" class="btn-ghost" id="delPlacedBtn">拆除（退一半 ₵）</button>
@@ -664,24 +664,25 @@
           </div>
         `;
       } else {
-        topCard = `<div class="tile-info"><div class="eyebrow">空闲绿地 (${x + 1}, ${z + 1}) · 预设朝向 ${state.rotationStep * 90}°</div><div class="title">从下方商店购买建筑</div><p class="desc">全部为 Kit Cidade Low Poly 真实 CC0 3D 模型，点击即刻建造。</p></div>`;
+        topCard = `<div class="tile-info"><div class="eyebrow">${terrainNames[code]} (${x + 1}, ${z + 1})</div><div class="title">${isWater ? '水域可建木码头或渔船' : '可建地块 · 从下方商店选购'}</div><p class="desc">完整 14×14 山水湖海半岛，支持自由旋转缩放、山顶建塔与滨水建码头。</p></div>`;
       }
 
       const items = SHOP_CATALOG.filter(c => c.cat === state.shopCat);
       const listHtml = items.map(m => {
-        const disabled = isRoad || Boolean(existing) || !canAfford(m);
+        const terrainOk = m.terrain === 'water' ? isWater : (!isWater && code !== 'R');
+        const disabled = isRoad || Boolean(existing) || !terrainOk || !canAfford(m);
         return `
           <button type="button" class="shop-item" data-buy="${m.id}" ${disabled ? 'disabled' : ''}>
             <div>
               <strong>${m.name}</strong>
               <small>${m.desc}</small>
               <div class="costs">
-                <span class="c-cm">信用点 ${m.credits} ₵</span>
-                ${m.compute ? `<span class="c-tk">算力 ${m.compute} ⚡</span>` : ''}
-                ${m.reqRep ? `<span class="c-pr">需声望 ${m.reqRep} ★</span>` : ''}
+                <span class="c-cr">信用点 ${m.credits} ₵</span>
+                ${m.compute ? `<span class="c-cp">算力 ${m.compute} ⚡</span>` : ''}
+                ${m.reqRep ? `<span class="c-rp">需声望 ${m.reqRep} ★</span>` : ''}
               </div>
             </div>
-            <span style="color:var(--accent);font-weight:600;white-space:nowrap;">购买</span>
+            <span style="color:var(--accent);font-weight:600;white-space:nowrap;">${terrainOk ? '购买' : (m.terrain === 'water' ? '限水域' : '限陆地')}</span>
           </button>
         `;
       }).join('');
@@ -689,33 +690,21 @@
       body.innerHTML = topCard + listHtml;
 
       const rotBtn = document.getElementById('rotPlacedBtn');
-      if (rotBtn && existing) {
-        rotBtn.onclick = async () => {
-          existing.rot = (existing.rot + 1) % 4;
-          await syncBuildings();
-          renderShop();
-        };
-      }
+      if (rotBtn && existing) rotBtn.onclick = async () => { existing.rot = (existing.rot + 1) % 4; await syncBuildings(); renderShop(); };
       const delBtn = document.getElementById('delPlacedBtn');
-      if (delBtn && existing) {
-        delBtn.onclick = async () => {
-          if (existingMeta) state.credits += Math.floor(existingMeta.credits / 2);
-          state.placements = state.placements.filter(p => !(p.x === x && p.z === z));
-          await syncBuildings();
-          renderHud(); renderShop();
-          showToast('已拆除并返还一半信用点 ₵');
-        };
-      }
-
+      if (delBtn && existing) delBtn.onclick = async () => {
+        if (existingMeta) state.credits += Math.floor(existingMeta.credits / 2);
+        state.placements = state.placements.filter(p => !(p.x === x && p.z === z));
+        await syncBuildings(); renderHud(); renderShop(); showToast('已拆除并返还一半信用点 ₵');
+      };
       body.querySelectorAll('[data-buy]').forEach(btn => {
         btn.onclick = async () => {
           const m = SHOP_CATALOG.find(c => c.id === btn.dataset.buy);
-          if (!m || !canAfford(m) || isRoad || existing) return;
-          spend(m);
+          if (!m || !canAfford(m)) return;
+          state.credits -= m.credits; state.compute -= m.compute;
           state.placements.push({ x, z, modelId: m.id, rot: state.rotationStep });
-          renderHud(); renderShop();
-          await syncBuildings();
-          showToast(`已购买并建成「${m.name}」`);
+          renderHud(); renderShop(); await syncBuildings();
+          showToast(`已建成「${m.name}」`);
         };
       });
     }
@@ -727,18 +716,11 @@
       document.querySelectorAll('.shop-tab').forEach(b => b.classList.toggle('active', b === btn));
       renderShop();
     };
-    document.getElementById('rotateBtn').onclick = () => {
-      state.rotationStep = (state.rotationStep + 1) % 4;
-      renderShop();
-      showToast(`建造朝向已设为 ${state.rotationStep * 90}°`);
-    };
-    window.addEventListener('keydown', (e) => {
-      if (e.key === 'r' || e.key === 'R') document.getElementById('rotateBtn').click();
-    });
-
-    document.getElementById('simPr').onclick = () => { state.rep += 15; state.credits += 40; renderHud(); renderShop(); showToast('PR 合并：声望 +15 ★（永久解锁），信用点 +40 ₵'); };
-    document.getElementById('simCommit').onclick = () => { state.credits += 36; renderHud(); renderShop(); showToast('Commit 提交：信用点 +36 ₵'); };
+    document.getElementById('rotateBtn').onclick = () => { state.rotationStep = (state.rotationStep + 1) % 4; renderShop(); showToast(`朝向 ${state.rotationStep * 90}°`); };
+    window.addEventListener('keydown', (e) => { if (e.key === 'r' || e.key === 'R') document.getElementById('rotateBtn').click(); });
+    document.getElementById('simCommit').onclick = () => { state.credits += 36; renderHud(); renderShop(); showToast('Commit 入账：信用点 +36 ₵'); };
     document.getElementById('simToken').onclick = () => { state.compute += 20; renderHud(); renderShop(); showToast('闲置 Token 转化：算力 +20 ⚡'); };
+    document.getElementById('simPr').onclick = () => { state.rep += 15; state.credits += 40; renderHud(); renderShop(); showToast('PR 合并：声望 +15 ★，信用点 +40 ₵'); };
     document.querySelectorAll('.mood-btn').forEach(b => b.onclick = () => applyMood(b.dataset.mood));
     document.getElementById('toggleProdFocus').onclick = (e) => {
       state.prodFocus = !state.prodFocus;
@@ -749,7 +731,7 @@
     document.getElementById('toggleOrbit').onclick = (e) => {
       state.autoRotate = !state.autoRotate;
       controls.autoRotate = state.autoRotate;
-      controls.autoRotateSpeed = 1.0;
+      controls.autoRotateSpeed = 0.9;
       e.currentTarget.classList.toggle('active', state.autoRotate);
     };
     window.addEventListener('resize', () => {
@@ -758,18 +740,13 @@
       renderer.setSize(window.innerWidth, window.innerHeight);
     });
 
-    // =========================================================================
-    // BOOT & ANIMATION LOOP
-    // =========================================================================
     applyMood('day');
     renderHud();
     renderShop();
 
     Promise.all([buildBaseMap(), syncBuildings(), spawnVehicles()])
       .then(() => { document.getElementById('loadingPill').style.display = 'none'; })
-      .catch((err) => {
-        document.getElementById('loadingPill').textContent = '模型加载失败：' + (err?.message || err);
-      });
+      .catch((err) => { document.getElementById('loadingPill').textContent = '模型加载失败：' + (err?.message || err); });
 
     function animate() {
       requestAnimationFrame(animate);
@@ -780,19 +757,17 @@
           m.scale.set(s, s, s);
         }
       }
-      const lim = OFFSET + TILE * 0.45;
       for (const c of cars) {
         c.t += c.speed * c.dir;
-        if (c.t > lim) c.t = -lim;
-        if (c.t < -lim) c.t = lim;
+        if (c.t > c.max) c.t = c.min;
+        if (c.t < c.min) c.t = c.max;
         const lane = c.dir > 0 ? 0.32 : -0.32;
-        if (c.axis === 'x') c.mesh.position.set(c.t, 0.04, gridToWorld(0, 3).z + lane);
-        else c.mesh.position.set(gridToWorld(3, 0).x - lane, 0.04, c.t);
+        if (c.axis === 'x') c.mesh.position.set(c.t, 0.04, gridToWorld(0, 6).z + lane);
+        else c.mesh.position.set(gridToWorld(6, 0).x - lane, 0.04, c.t);
       }
       controls.update();
       renderer.render(scene, camera);
 
-      // Update 3D projected Agent production labels (only shown in Highlight mode to keep roofs clean!) & rising resource gains
       for (const n of prodTagNodes) {
         if (!state.prodFocus) { n.el.style.display = 'none'; continue; }
         const sc = projectToScreen(n.wx, n.wy, n.wz);
@@ -803,15 +778,10 @@
       }
       for (let i = floatGains.length - 1; i >= 0; i--) {
         const fg = floatGains[i];
-        fg.wy += 0.018;
-        fg.life -= 0.014;
+        fg.wy += 0.018; fg.life -= 0.014;
         if (fg.life <= 0) { fg.el.remove(); floatGains.splice(i, 1); continue; }
         const sc = projectToScreen(fg.wx, fg.wy, fg.wz);
-        if (sc) {
-          fg.el.style.left = sc.x + 'px';
-          fg.el.style.top = sc.y + 'px';
-          fg.el.style.opacity = String(fg.life);
-        }
+        if (sc) { fg.el.style.left = sc.x + 'px'; fg.el.style.top = sc.y + 'px'; fg.el.style.opacity = String(fg.life); }
       }
     }
     animate();
