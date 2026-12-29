@@ -813,3 +813,509 @@ func TestSendPolicyRequireConfirmOverridesWhitelist(t *testing.T) {
 		t.Fatalf("expected require_confirm to override draft policy, got %+v", r)
 	}
 }
+
+func TestOutboundSendOriginTrackingAndSyncHydration(t *testing.T) {
+	ctx := newTestCtx(t)
+	ctx.Actor = "web:ui"
+
+	// Fake lark-cli that returns a unique message_id based on the idempotency-key argument.
+	fakeBin := filepath.Join(t.TempDir(), "lark-cli")
+	script := `#!/bin/sh
+ID="om_default"
+PREV=""
+for arg in "$@"; do
+  if [ "$PREV" = "--idempotency-key" ]; then
+    ID="om_${arg}"
+  fi
+  PREV="$arg"
+done
+printf '{"message_id":"%s"}\n' "$ID"
+`
+	if err := os.WriteFile(fakeBin, []byte(script), 0o755); err != nil {
+		t.Fatalf("write fake lark-cli: %v", err)
+	}
+	t.Setenv("ROAMI_LARK_CLI", fakeBin)
+	t.Setenv("ROAMI_AGENT_KIND", "")
+
+	accAny, err := accountsSave(ctx, map[string]string{
+		"id":          "acc_origin",
+		"platform":    "feishu",
+		"name":        "飞书测试号",
+		"user_id":     "ou_me",
+		"send_policy": "whitelist",
+		"whitelist":   "oc_chat_1",
+		"connected":   "true",
+	})
+	if err != nil {
+		t.Fatalf("accountsSave: %v", err)
+	}
+	acc := accAny.(ConnectorAccount)
+
+	// 1. Human manual send via UI composer -> send_origin=human_ui, via_agent=""
+	uiRecAny, err := uiSend(ctx, map[string]string{
+		"account_id":      acc.ID,
+		"chat_id":         "oc_chat_1",
+		"chat_name":       "张三",
+		"text":            "本人手动发的消息",
+		"idempotency_key": "ui_1",
+	})
+	if err != nil {
+		t.Fatalf("uiSend: %v", err)
+	}
+	uiRec := uiRecAny.(SendReceipt)
+	if uiRec.SendOrigin != SendOriginHumanUI || uiRec.ViaAgent != "" {
+		t.Fatalf("expected human_ui receipt with empty via_agent, got %+v", uiRec)
+	}
+
+	// 2. Agent whitelist direct send WITHOUT explicit via_agent -> defaults to send_origin=agent, via_agent="agent"
+	agentDirectAny, err := sendAsUser(ctx, map[string]string{
+		"account_id":      acc.ID,
+		"chat_id":         "oc_chat_1",
+		"chat_name":       "张三",
+		"text":            "Agent 默认代发消息",
+		"idempotency_key": "agent_1",
+	})
+	if err != nil {
+		t.Fatalf("sendAsUser direct: %v", err)
+	}
+	agentDirect := agentDirectAny.(SendReceipt)
+	if agentDirect.Status != "delivered" || agentDirect.SendOrigin != SendOriginAgent || agentDirect.ViaAgent != "agent" {
+		t.Fatalf("expected direct agent receipt, got %+v", agentDirect)
+	}
+
+	// 3. Agent send with explicit via_agent to non-whitelisted chat -> pending_confirmation -> confirm-send without via_agent arg
+	stagedAny, err := sendAsUser(ctx, map[string]string{
+		"account_id":      acc.ID,
+		"chat_id":         "oc_chat_confirm",
+		"chat_name":       "李四",
+		"text":            "Agent 起草待审批",
+		"idempotency_key": "agent_cfm_1",
+		"via_agent":       "codex",
+	})
+	if err != nil {
+		t.Fatalf("sendAsUser confirm: %v", err)
+	}
+	staged := stagedAny.(SendReceipt)
+	if staged.Status != "pending_confirmation" || staged.ViaAgent != "codex" || staged.SendOrigin != SendOriginAgent {
+		t.Fatalf("expected staged receipt preserving via_agent=codex, got %+v", staged)
+	}
+
+	plistAny, err := pendingList(ctx, nil)
+	if err != nil {
+		t.Fatalf("pendingList: %v", err)
+	}
+	pitems := plistAny.(map[string]any)["items"].([]PendingSendRecord)
+	if len(pitems) != 1 || pitems[0].ViaAgent != "codex" {
+		t.Fatalf("expected 1 pending item with via_agent=codex, got %+v", pitems)
+	}
+
+	// Confirm without passing via_agent: backend must still preserve via_agent="codex" and mark agent_approved.
+	cfmRecAny, err := confirmSend(ctx, map[string]string{
+		"confirm_id":    pitems[0].ConfirmID,
+		"confirm_token": pitems[0].ConfirmToken,
+	})
+	if err != nil {
+		t.Fatalf("confirmSend: %v", err)
+	}
+	cfmRec := cfmRecAny.(SendReceipt)
+	if cfmRec.Status != "delivered" || cfmRec.SendOrigin != SendOriginAgentApproved || cfmRec.ViaAgent != "codex" {
+		t.Fatalf("expected agent_approved receipt with via_agent=codex, got %+v", cfmRec)
+	}
+
+	// 4. Native Feishu client outbound message merged via sync -> send_origin=human, via_agent=""
+	// Also test dedup: re-syncing agent_1 message_id must NOT wipe send_origin/via_agent.
+	added, err := mergeMessagesDedup(ctx, []ConnectorMessage{
+		{
+			ID:          "om_native_human_1",
+			AccountID:   acc.ID,
+			Platform:    "feishu",
+			ChatID:      "oc_chat_1",
+			ChatName:    "张三",
+			ChatType:    "p2p",
+			SenderID:    "ou_me",
+			SenderName:  "颜丙政",
+			Direction:   "outbound",
+			Text:        "我在飞书客户端直接发的",
+			CreatedAtMs: time.Now().UnixMilli() + 10,
+		},
+		{
+			ID:          agentDirect.MessageID,
+			AccountID:   acc.ID,
+			Platform:    "feishu",
+			ChatID:      "oc_chat_1",
+			ChatName:    "张三",
+			ChatType:    "p2p",
+			SenderID:    "ou_me",
+			SenderName:  "颜丙政",
+			Direction:   "outbound",
+			Text:        "Agent 默认代发消息",
+			CreatedAtMs: time.Now().UnixMilli(),
+		},
+	})
+	if err != nil {
+		t.Fatalf("mergeMessagesDedup: %v", err)
+	}
+	if added != 1 {
+		t.Fatalf("expected 1 new message added (agent_1 deduped), got %d", added)
+	}
+
+	// 5. Verify messageList and connectorQuery expose consistent origins.
+	msgListAny, err := messageList(ctx, map[string]string{"account_id": acc.ID, "chat_id": "oc_chat_1"})
+	if err != nil {
+		t.Fatalf("messageList: %v", err)
+	}
+	msgs := msgListAny.(map[string]any)["items"].([]ConnectorMessage)
+	byID := map[string]ConnectorMessage{}
+	for _, m := range msgs {
+		byID[m.ID] = m
+	}
+	if m := byID[uiRec.MessageID]; m.SendOrigin != SendOriginHumanUI || m.ViaAgent != "" {
+		t.Fatalf("ui message origin mismatch: %+v", m)
+	}
+	if m := byID[agentDirect.MessageID]; m.SendOrigin != SendOriginAgent || m.ViaAgent != "agent" {
+		t.Fatalf("agent direct message origin mismatch after sync dedup: %+v", m)
+	}
+	if m := byID["om_native_human_1"]; m.SendOrigin != SendOriginHuman || m.ViaAgent != "" {
+		t.Fatalf("native client message origin mismatch: %+v", m)
+	}
+
+	// Verify confirmed chat message
+	cfmListAny, err := messageList(ctx, map[string]string{"account_id": acc.ID, "chat_id": "oc_chat_confirm"})
+	if err != nil {
+		t.Fatalf("messageList confirm chat: %v", err)
+	}
+	cfmMsgs := cfmListAny.(map[string]any)["items"].([]ConnectorMessage)
+	if len(cfmMsgs) != 1 || cfmMsgs[0].SendOrigin != SendOriginAgentApproved || cfmMsgs[0].ViaAgent != "codex" {
+		t.Fatalf("confirmed agent message mismatch: %+v", cfmMsgs)
+	}
+
+	// Verify connectorQuery rawExt carries sendOrigin and viaAgent
+	qAny, err := connectorQuery(ctx, map[string]string{"account_id": acc.ID, "thread_id": "oc_chat_confirm"})
+	if err != nil {
+		t.Fatalf("connectorQuery: %v", err)
+	}
+	qRes := qAny.(sdk.ConnectorQueryResponse)
+	if qRes.Count != 1 || qRes.Items[0].RawExt["sendOrigin"] != SendOriginAgentApproved || qRes.Items[0].RawExt["viaAgent"] != "codex" {
+		t.Fatalf("expected connectorQuery rawExt sendOrigin=agent_approved viaAgent=codex, got %+v", qRes)
+	}
+
+	// 6. Verify backfill hydration: if local messages are cleared and re-synced from platform,
+	// mergeMessagesDedup restores SendOrigin & ViaAgent from SendReceipt storage.
+	if err := saveMessages(ctx, []ConnectorMessage{}); err != nil {
+		t.Fatalf("clear messages: %v", err)
+	}
+	if _, err := mergeMessagesDedup(ctx, []ConnectorMessage{
+		{
+			ID:          cfmRec.MessageID,
+			AccountID:   acc.ID,
+			Platform:    "feishu",
+			ChatID:      "oc_chat_confirm",
+			ChatName:    "李四",
+			ChatType:    "p2p",
+			SenderID:    "ou_me",
+			SenderName:  "颜丙政",
+			Direction:   "outbound",
+			Text:        "Agent 起草待审批",
+			CreatedAtMs: time.Now().UnixMilli(),
+		},
+	}); err != nil {
+		t.Fatalf("backfill mergeMessagesDedup: %v", err)
+	}
+	reloadedAny, err := messageList(ctx, map[string]string{"account_id": acc.ID, "chat_id": "oc_chat_confirm"})
+	if err != nil {
+		t.Fatalf("reloaded messageList: %v", err)
+	}
+	reloaded := reloadedAny.(map[string]any)["items"].([]ConnectorMessage)
+	if len(reloaded) != 1 || reloaded[0].SendOrigin != SendOriginAgentApproved || reloaded[0].ViaAgent != "codex" {
+		t.Fatalf("expected backfill to restore agent_approved/codex from receipt store, got %+v", reloaded)
+	}
+}
+
+func TestOutboundOriginEdgeCasesAndReceiptHealing(t *testing.T) {
+	ctx := newTestCtx(t)
+	ctx.Actor = "web:ui"
+
+	// Process-global ROAMI_AGENT_KIND must NOT leak into resolveAgentLabel.
+	t.Setenv("ROAMI_AGENT_KIND", "stale-daemon-agent")
+	if got := resolveAgentLabel(""); got != "agent" {
+		t.Fatalf("expected resolveAgentLabel(\"\") == \"agent\", got %q", got)
+	}
+
+	fakeBin := filepath.Join(t.TempDir(), "dws")
+	script := "#!/bin/sh\necho '{\"openMessageId\":\"dt_msg_1\"}'\n"
+	if err := os.WriteFile(fakeBin, []byte(script), 0o755); err != nil {
+		t.Fatalf("write fake dws: %v", err)
+	}
+	t.Setenv("ROAMI_DWS_CLI", fakeBin)
+
+	// DingTalk account with empty UserID.
+	accAny, err := accountsSave(ctx, map[string]string{
+		"id":          "acc_dt_origin",
+		"platform":    "dingtalk",
+		"name":        "钉钉测试号",
+		"send_policy": "confirm",
+		"connected":   "true",
+	})
+	if err != nil {
+		t.Fatalf("accountsSave: %v", err)
+	}
+	acc := accAny.(ConnectorAccount)
+
+	// Stage with via_agent="reviewer" and confirm while passing a conflicting via_agent="hijack".
+	stagedAny, err := sendAsUser(ctx, map[string]string{
+		"account_id":      acc.ID,
+		"chat_id":         "cid_1",
+		"chat_name":       "研发群",
+		"chat_type":       "group",
+		"text":            "发版已完成",
+		"idempotency_key": "dt_k1",
+		"via_agent":       "reviewer",
+	})
+	if err != nil {
+		t.Fatalf("sendAsUser: %v", err)
+	}
+	staged := stagedAny.(SendReceipt)
+	plistAny, _ := pendingList(ctx, nil)
+	pitems := plistAny.(map[string]any)["items"].([]PendingSendRecord)
+	cfmAny, err := confirmSend(ctx, map[string]string{
+		"confirm_id":    staged.ConfirmID,
+		"confirm_token": pitems[0].ConfirmToken,
+		"via_agent":     "hijack",
+	})
+	if err != nil {
+		t.Fatalf("confirmSend: %v", err)
+	}
+	cfm := cfmAny.(SendReceipt)
+	if cfm.ViaAgent != "reviewer" || cfm.SendOrigin != SendOriginAgentApproved {
+		t.Fatalf("confirmSend must preserve staged via_agent=reviewer, got %+v", cfm)
+	}
+
+	// Simulate sync-race where the message in storage was saved as inbound / human before receipt healing.
+	nowMs := time.Now().UnixMilli()
+	if err := saveMessages(ctx, []ConnectorMessage{
+		{
+			ID:          "dt_msg_1",
+			AccountID:   acc.ID,
+			Platform:    "dingtalk",
+			ChatID:      "cid_1",
+			ChatName:    "研发群",
+			ChatType:    "group",
+			SenderID:    "u_me_unknown",
+			SenderName:  "我",
+			Direction:   "inbound",
+			Text:        "发版已完成",
+			SendOrigin:  SendOriginHuman,
+			CreatedAtMs: nowMs,
+		},
+	}); err != nil {
+		t.Fatalf("saveMessages: %v", err)
+	}
+
+	// All read paths (workbenchBootstrap, chatList, messageList, connectorQuery, digestBuild)
+	// must heal direction -> outbound and origin -> agent_approved/reviewer from SendReceipt.
+	bootAny, err := workbenchBootstrap(ctx, nil)
+	if err != nil {
+		t.Fatalf("workbenchBootstrap: %v", err)
+	}
+	bootMsgs := bootAny.(map[string]any)["messages_by_chat"].(map[string][]ConnectorMessage)[acc.ID+":cid_1"]
+	if len(bootMsgs) != 1 || bootMsgs[0].Direction != "outbound" || bootMsgs[0].SendOrigin != SendOriginAgentApproved || bootMsgs[0].ViaAgent != "reviewer" {
+		t.Fatalf("bootstrap failed to heal from receipt: %+v", bootMsgs)
+	}
+
+	mlAny, err := messageList(ctx, map[string]string{"account_id": acc.ID, "chat_id": "cid_1"})
+	if err != nil {
+		t.Fatalf("messageList: %v", err)
+	}
+	ml := mlAny.(map[string]any)["items"].([]ConnectorMessage)
+	if len(ml) != 1 || ml[0].Direction != "outbound" || ml[0].SendOrigin != SendOriginAgentApproved || ml[0].ViaAgent != "reviewer" {
+		t.Fatalf("messageList failed to heal from receipt: %+v", ml)
+	}
+
+	digestAny, err := digestBuild(ctx, map[string]string{"hours": "24", "account_id": acc.ID})
+	if err != nil {
+		t.Fatalf("digestBuild: %v", err)
+	}
+	digestMap := digestAny.(map[string]any)
+	dChats := digestMap["chats"].([]DigestChatGroup)
+	dItems := digestMap["items"].([]sdk.ConnectorItem)
+	if len(dChats) != 1 || len(dChats[0].Messages) != 1 ||
+		dChats[0].Messages[0].Direction != "outbound" ||
+		dChats[0].Messages[0].SendOrigin != SendOriginAgentApproved ||
+		dChats[0].Messages[0].ViaAgent != "reviewer" {
+		t.Fatalf("digestBuild chats failed to heal from receipt: %+v", dChats)
+	}
+	if len(dItems) != 1 || dItems[0].Direction != "outbound" || dItems[0].RawExt["sendOrigin"] != SendOriginAgentApproved || dItems[0].RawExt["viaAgent"] != "reviewer" {
+		t.Fatalf("digestBuild items failed to heal from receipt: %+v", dItems)
+	}
+
+	// Legacy receipt (SendOrigin == "", ViaAgent == "concierge") dedup heals once without rewriting on repeat sync.
+	sends, _ := loadJSONMap[SendReceipt](ctx, storageSendsKey)
+	sends[acc.ID+":legacy_k"] = SendReceipt{
+		Status:     "delivered",
+		AccountID:  acc.ID,
+		MessageID:  "dt_legacy_1",
+		ViaAgent:   "concierge",
+		SendOrigin: "",
+	}
+	_ = saveJSONMap(ctx, storageSendsKey, sends)
+	_ = saveMessages(ctx, []ConnectorMessage{
+		{
+			ID:          "dt_legacy_1",
+			AccountID:   acc.ID,
+			Platform:    "dingtalk",
+			ChatID:      "cid_1",
+			Direction:   "inbound",
+			Text:        "legacy agent msg",
+			CreatedAtMs: nowMs,
+		},
+	})
+	writes := 0
+	origSet := kvSet
+	kvSet = func(c *sdk.Ctx, k, v string) error {
+		if k == storageMessagesKey {
+			writes++
+		}
+		return origSet(c, k, v)
+	}
+	t.Cleanup(func() { kvSet = origSet })
+
+	incoming := []ConnectorMessage{{ID: "dt_legacy_1", AccountID: acc.ID, Platform: "dingtalk", ChatID: "cid_1", Direction: "inbound", Text: "legacy agent msg", CreatedAtMs: nowMs}}
+	if _, err := mergeMessagesDedup(ctx, incoming); err != nil {
+		t.Fatalf("mergeMessagesDedup #1: %v", err)
+	}
+	if writes != 1 {
+		t.Fatalf("expected 1 heal write on first sync, got %d", writes)
+	}
+	if _, err := mergeMessagesDedup(ctx, incoming); err != nil {
+		t.Fatalf("mergeMessagesDedup #2: %v", err)
+	}
+	if writes != 1 {
+		t.Fatalf("expected 0 writes on repeat sync (no dirty loop), got %d", writes)
+	}
+
+	// Contradictory human + via_agent normalizes cleanly by clearing via_agent.
+	contradictory := normalizeOutboundOrigin(ConnectorMessage{
+		Direction:         "outbound",
+		SendOrigin:        SendOriginHuman,
+		ViaAgent:          "stale",
+		AgentSessionID:    "2026-1229-1827-1b08",
+		AgentSessionLabel: "不应保留",
+	}, nil)
+	if contradictory.SendOrigin != SendOriginHuman || contradictory.ViaAgent != "" || contradictory.AgentSessionID != "" || contradictory.AgentSessionLabel != "" {
+		t.Fatalf("expected human origin to clear contradictory agent fields, got %+v", contradictory)
+	}
+}
+
+func TestCallerContextAgentAndSessionAttribution(t *testing.T) {
+	ctx := newTestCtx(t)
+	ctx.Actor = "web:ui"
+
+	fakeBin := filepath.Join(t.TempDir(), "lark-cli")
+	script := `#!/bin/sh
+ID="om_caller_default"
+PREV=""
+for arg in "$@"; do
+  if [ "$PREV" = "--idempotency-key" ]; then
+    ID="om_${arg}"
+  fi
+  PREV="$arg"
+done
+printf '{"message_id":"%s"}\n' "$ID"
+`
+	if err := os.WriteFile(fakeBin, []byte(script), 0o755); err != nil {
+		t.Fatalf("write fake lark-cli: %v", err)
+	}
+	t.Setenv("ROAMI_LARK_CLI", fakeBin)
+
+	accAny, err := accountsSave(ctx, map[string]string{
+		"id":          "acc_caller",
+		"platform":    "feishu",
+		"name":        "飞书·工作号",
+		"user_id":     "ou_me",
+		"send_policy": "whitelist",
+		"whitelist":   "oc_direct",
+		"connected":   "true",
+	})
+	if err != nil {
+		t.Fatalf("accountsSave: %v", err)
+	}
+	acc := accAny.(ConnectorAccount)
+
+	// 1. Direct send with host-injected CallerContext (Claude session).
+	callerCtx := &sdk.Ctx{
+		Actor:  "cli:ai",
+		Config: map[string]string{},
+		Caller: &sdk.CallerContext{
+			SessionID:    "2026-1229-1827-1b08",
+			SessionLabel: "PR5770冲突解决",
+			AgentKind:    "claude",
+		},
+	}
+	directAny, err := sendAsUser(callerCtx, map[string]string{
+		"account_id":      acc.ID,
+		"chat_id":         "oc_direct",
+		"chat_name":       "张永波",
+		"text":            "冲突已解完",
+		"idempotency_key": "caller_direct_1",
+	})
+	if err != nil {
+		t.Fatalf("sendAsUser direct with caller: %v", err)
+	}
+	direct := directAny.(SendReceipt)
+	if direct.ViaAgent != "claude" || direct.AgentSessionID != "2026-1229-1827-1b08" || direct.AgentSessionLabel != "PR5770冲突解决" {
+		t.Fatalf("unexpected direct caller attribution: %+v", direct)
+	}
+
+	// 2. Pending confirmation staged by Swarm Codex member -> confirmed by Web UI.
+	swarmCtx := &sdk.Ctx{
+		Actor:  "cli:ai",
+		Config: map[string]string{},
+		Caller: &sdk.CallerContext{
+			SessionID:    "2026-1229-1840-9abc",
+			SessionLabel: "自动Review跟进",
+			AgentKind:    "codex",
+			SwarmID:      "sw-1",
+			MemberID:     "reviewer",
+		},
+	}
+	stagedAny, err := sendAsUser(swarmCtx, map[string]string{
+		"account_id":      acc.ID,
+		"chat_id":         "oc_confirm",
+		"chat_name":       "林晓",
+		"text":            "Review 已通过",
+		"idempotency_key": "caller_cfm_1",
+	})
+	if err != nil {
+		t.Fatalf("sendAsUser staged with swarm caller: %v", err)
+	}
+	staged := stagedAny.(SendReceipt)
+	if staged.Status != "pending_confirmation" || staged.ViaAgent != "codex · reviewer" ||
+		staged.AgentSessionID != "2026-1229-1840-9abc" || staged.AgentSessionLabel != "自动Review跟进" {
+		t.Fatalf("unexpected staged swarm attribution: %+v", staged)
+	}
+
+	plistAny, _ := pendingList(ctx, nil)
+	pitems := plistAny.(map[string]any)["items"].([]PendingSendRecord)
+	cfmAny, err := confirmSend(ctx, map[string]string{
+		"confirm_id":    staged.ConfirmID,
+		"confirm_token": pitems[0].ConfirmToken,
+	})
+	if err != nil {
+		t.Fatalf("confirmSend: %v", err)
+	}
+	cfm := cfmAny.(SendReceipt)
+	if cfm.SendOrigin != SendOriginAgentApproved || cfm.ViaAgent != "codex · reviewer" ||
+		cfm.AgentSessionID != "2026-1229-1840-9abc" || cfm.AgentSessionLabel != "自动Review跟进" {
+		t.Fatalf("confirmSend did not preserve swarm caller attribution: %+v", cfm)
+	}
+
+	// Verify connectorQuery & messageList expose session ID and label.
+	qAny, err := connectorQuery(ctx, map[string]string{"account_id": acc.ID, "thread_id": "oc_confirm"})
+	if err != nil {
+		t.Fatalf("connectorQuery: %v", err)
+	}
+	qRes := qAny.(sdk.ConnectorQueryResponse)
+	if qRes.Count != 1 || qRes.Items[0].RawExt["agentSessionId"] != "2026-1229-1840-9abc" || qRes.Items[0].RawExt["agentSessionLabel"] != "自动Review跟进" {
+		t.Fatalf("connectorQuery missing session rawExt: %+v", qRes)
+	}
+}
