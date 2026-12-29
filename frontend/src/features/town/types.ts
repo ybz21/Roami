@@ -1,9 +1,16 @@
 export const WORLD_SIZE = 128
 export const CHUNK_SIZE = 16
+export const CHUNKS_PER_AXIS = WORLD_SIZE / CHUNK_SIZE
 export const TILE_UNIT = 2
 export const STARTER_CHUNK_X = 3
 export const STARTER_CHUNK_Z = 3
 export const STARTER_DISTRICT_ID = 'chunk_3_3'
+
+export type DistrictStatus = 'unlocked' | 'purchasable' | 'locked'
+
+export type DistrictBiome = 'lake' | 'coast' | 'mountain' | 'forest' | 'plain'
+
+export type TownZoomTier = 'street' | 'district' | 'map'
 
 export type TerrainKind = 'grass' | 'forest' | 'water' | 'sand' | 'hill' | 'ramp'
 
@@ -180,6 +187,46 @@ export interface UpdateRoadsRequest {
   version: number
   add?: RoadCell[]
   remove?: Array<{ x: number; z: number }>
+}
+
+export interface UnlockDistrictRequest {
+  version: number
+  districtId: string
+}
+
+export interface LayoutMoveOp {
+  id: string
+  x: number
+  z: number
+  rot: RotationQuarter
+}
+
+export interface LayoutPlaceOp {
+  id: string
+  x: number
+  z: number
+  rot: RotationQuarter
+}
+
+export interface LayoutApplyRequest {
+  operationId: string
+  version: number
+  stashes?: string[]
+  moves?: LayoutMoveOp[]
+  places?: LayoutPlaceOp[]
+}
+
+export interface CameraViewportBounds {
+  minTileX: number
+  maxTileX: number
+  minTileZ: number
+  maxTileZ: number
+  focusTileX: number
+  focusTileZ: number
+  focusCx: number
+  focusCz: number
+  distance: number
+  zoomTier: 'street' | 'district'
 }
 
 export type TownToolMode =

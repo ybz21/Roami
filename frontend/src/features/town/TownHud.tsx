@@ -1,10 +1,12 @@
 import { BackLink } from '../../components/BackButton'
 import { useI18n } from '../../i18n'
 import {
+  AppsIcon,
   BoxIcon,
   CityIcon,
   CoinIcon,
   CpuIcon,
+  GlobeIcon,
   PanelRightIcon,
   SparkIcon,
   StarIcon,
@@ -16,6 +18,10 @@ export interface TownHudProps {
   state: TownState
   highlightProd: boolean
   onToggleHighlightProd: () => void
+  layoutMode: boolean
+  onToggleLayoutMode: () => void
+  mapOpen: boolean
+  onToggleMap: () => void
   onUndo: () => void
   canUndo: boolean
   busy: boolean
@@ -29,6 +35,10 @@ export default function TownHud({
   state,
   highlightProd,
   onToggleHighlightProd,
+  layoutMode,
+  onToggleLayoutMode,
+  mapOpen,
+  onToggleMap,
   onUndo,
   canUndo,
   busy,
@@ -70,6 +80,27 @@ export default function TownHud({
       </div>
 
       <div className="town-topbar-right">
+        <button
+          type="button"
+          className={`town-btn${mapOpen ? ' active' : ''}`}
+          aria-pressed={mapOpen}
+          onClick={onToggleMap}
+        >
+          <GlobeIcon size={14} />
+          <span>{t('town.minimapTitle')}</span>
+        </button>
+
+        <button
+          type="button"
+          className={`town-btn${layoutMode ? ' active' : ''}`}
+          aria-pressed={layoutMode}
+          disabled={busy}
+          onClick={onToggleLayoutMode}
+        >
+          <AppsIcon size={14} />
+          <span>{t('town.layoutEnter')}</span>
+        </button>
+
         <button
           type="button"
           className={`town-btn${highlightProd ? ' ok' : ''}`}

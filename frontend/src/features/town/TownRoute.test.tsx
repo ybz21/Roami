@@ -21,18 +21,34 @@ vi.mock('../../theme', () => ({
 
 const mockDispose = vi.fn()
 const mockSetHighlightProduction = vi.fn()
+const mockFlyToDistrict = vi.fn()
 vi.mock('./town-scene', () => ({
   tileToWorldCenter: () => ({ x: 0, z: 0 }),
   TownSceneController: vi.fn().mockImplementation(() => ({
     setThemeMode: vi.fn(),
+    setReducedMotion: vi.fn(),
     setCatalog: vi.fn(),
     setTerrain: vi.fn(),
+    setChunks: vi.fn(),
     setRoads: vi.fn(),
     setPlacements: vi.fn(),
     setSelectedBuilding: vi.fn(),
     setPickBuildings: vi.fn(),
     setHighlightProduction: mockSetHighlightProduction,
     setGhostPreview: vi.fn(),
+    flyToDistrict: mockFlyToDistrict,
+    getViewportBounds: () => ({
+      minTileX: 48,
+      maxTileX: 64,
+      minTileZ: 48,
+      maxTileZ: 64,
+      focusTileX: 56,
+      focusTileZ: 56,
+      focusCx: 3,
+      focusCz: 3,
+      distance: 28,
+      zoomTier: 'street',
+    }),
     projectWorldToScreen: () => ({ x: 100, y: 100, visible: true }),
     getCameraSnapshot: () => ({ pos: [22, 24, 24], target: [0, 0, 0] }),
     dispose: mockDispose,
@@ -106,6 +122,21 @@ describe('TownRoute desktop gate and workspace', () => {
     searchInput.focus()
     fireEvent.keyDown(searchInput, { key: 'r' })
     expect(screen.getByText(/正在放置.*90°|Placing.*90°/)).toBeTruthy()
+    searchInput.blur()
+
+    // M shortcut opens the 128x128 strategic map showing all 64 districts; Esc closes it.
+    fireEvent.keyDown(window, { key: 'm' })
+    expect(screen.getByRole('dialog', { name: /全市战略大地图|City Strategic Map/ })).toBeTruthy()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: /全市战略大地图|City Strategic Map/ })).toBeNull()
+
+    // Enter and discard Layout Mode.
+    const layoutBtn = screen.getByRole('button', { name: /整理模式|Layout Mode/ })
+    fireEvent.click(layoutBtn)
+    expect(screen.getByRole('region', { name: /规划整理草稿态|Layout Draft Mode/ })).toBeTruthy()
+    const discardBtn = screen.getByRole('button', { name: /放弃草稿|Discard Draft/ })
+    fireEvent.click(discardBtn)
+    expect(screen.queryByRole('region', { name: /规划整理草稿态|Layout Draft Mode/ })).toBeNull()
 
     unmount()
     expect(mockDispose).toHaveBeenCalledTimes(1)

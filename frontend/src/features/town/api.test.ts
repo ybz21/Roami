@@ -9,6 +9,7 @@ vi.mock('../../components/cluster/node-url', () => ({
 }))
 
 import {
+  applyTownLayout,
   buyBuilding,
   demolishPlacement,
   loadTownBootstrap,
@@ -17,6 +18,7 @@ import {
   stashPlacement,
   townAssetUrl,
   undoTown,
+  unlockDistrict,
   updatePlacement,
   updateRoads,
 } from './api'
@@ -80,5 +82,23 @@ describe('town API client', () => {
 
     await undoTown(7)
     expect(apiMock).toHaveBeenLastCalledWith('POST', '/town/undo', { version: 7 })
+
+    await unlockDistrict({ version: 8, districtId: 'chunk_4_3' })
+    expect(apiMock).toHaveBeenLastCalledWith('POST', '/town/districts/unlock', { version: 8, districtId: 'chunk_4_3' })
+
+    await applyTownLayout({
+      operationId: 'op-layout-2',
+      version: 9,
+      stashes: ['b-1'],
+      moves: [{ id: 'b-2', x: 52, z: 52, rot: 1 }],
+      places: [{ id: 's-1', x: 53, z: 53, rot: 0 }],
+    })
+    expect(apiMock).toHaveBeenLastCalledWith('POST', '/town/layout/apply', {
+      operationId: 'op-layout-2',
+      version: 9,
+      stashes: ['b-1'],
+      moves: [{ id: 'b-2', x: 52, z: 52, rot: 1 }],
+      places: [{ id: 's-1', x: 53, z: 53, rot: 0 }],
+    })
   })
 })

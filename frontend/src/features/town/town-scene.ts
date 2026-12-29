@@ -4,10 +4,27 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { townAssetUrl } from './api'
 import { rotatedFootprint } from './catalog'
 import {
+  BIOME_SKIRT_COLORS,
+  chunkWorldCenter,
+  getDistrictBiome,
+  getDistrictStatus,
+  getOuterRingCoords,
+  getWorldBounds,
+  tileToWorldCenterGlobal,
+  worldToChunkCoord,
+  worldToTileGlobal,
+} from './chunk-streamer'
+import { computeRoadAutoTiles, ROAD_MASK_E, ROAD_MASK_N, ROAD_MASK_S, ROAD_MASK_W } from './road-autotile'
+import {
   CHUNK_SIZE,
+  CHUNKS_PER_AXIS,
+  STARTER_CHUNK_X,
+  STARTER_CHUNK_Z,
   TILE_UNIT,
+  WORLD_SIZE,
   type BuildingInstance,
   type CameraSnapshot,
+  type CameraViewportBounds,
   type CatalogItem,
   type RoadCell,
   type RoadKind,
@@ -33,6 +50,7 @@ export interface TownSceneCallbacks {
   onContextLost?: () => void
   onContextRestored?: () => void
   onFrame?: () => void
+  onCameraChange?: (bounds: CameraViewportBounds) => void
 }
 
 const TERRAIN_COLORS: Record<TerrainKind, number> = {
@@ -71,22 +89,14 @@ const CATEGORY_COLORS: Record<string, number> = {
   transporte: 0x62a8d4,
 }
 
-export function tileToWorldCenter(gx: number, gz: number, chunk: TerrainChunk): { x: number; z: number } {
-  const half = (chunk.size * TILE_UNIT) / 2
-  const lx = gx - chunk.originX
-  const lz = gz - chunk.originZ
-  return {
-    x: lx * TILE_UNIT - half + TILE_UNIT / 2,
-    z: lz * TILE_UNIT - half + TILE_UNIT / 2,
-  }
+const DISTRICT_ZOOM_THRESHOLD = 32
+
+export function tileToWorldCenter(gx: number, gz: number, _chunk?: TerrainChunk): { x: number; z: number } {
+  return tileToWorldCenterGlobal(gx, gz)
 }
 
-export function worldToTile(wx: number, wz: number, chunk: TerrainChunk): { gx: number; gz: number } | null {
-  const half = (chunk.size * TILE_UNIT) / 2
-  const lx = Math.floor((wx + half) / TILE_UNIT)
-  const lz = Math.floor((wz + half) / TILE_UNIT)
-  if (lx < 0 || lz < 0 || lx >= chunk.size || lz >= chunk.size) return null
-  return { gx: chunk.originX + lx, gz: chunk.originZ + lz }
+export function worldToTile(wx: number, wz: number, _chunk?: TerrainChunk): { gx: number; gz: number } | null {
+  return worldToTileGlobal(wx, wz)
 }
 
 function disposeObject3D(root: THREE.Object3D, protectedMaterials?: Set<THREE.Material>, protectedGeometries?: Set<THREE.BufferGeometry>) {
@@ -130,13 +140,19 @@ export class TownSceneController {
   private loader = new GLTFLoader()
 
   private terrainGroup = new THREE.Group()
+  private outerSkirtGroup = new THREE.Group()
+  private districtBorderGroup = new THREE.Group()
   private roadGroup = new THREE.Group()
   private buildingGroup = new THREE.Group()
   private overlayGroup = new THREE.Group()
   private groundPickPlane: THREE.Mesh
 
-  private chunk: TerrainChunk | null = null
   private terrainMap = new Map<string, TerrainCell>()
+  private unlockedDistricts = new Set<string>(['chunk_3_3'])
+  private focusCx = STARTER_CHUNK_X
+  private focusCz = STARTER_CHUNK_Z
+  private lastZoomTier: 'street' | 'district' = 'street'
+  private lastReportedFocus = ''
   private catalogMap = new Map<string, CatalogItem>()
   private placements: BuildingInstance[] = []
   private buildingNodes = new Map<string, { group: THREE.Group; isProd: boolean; modelId: string }>()
@@ -160,6 +176,9 @@ export class TownSceneController {
   private highlightProduction = false
   private selectedBuildingId: string | null = null
   private pickBuildings = true
+  private reducedMotion = false
+  private flyGoal: { target: THREE.Vector3; cameraPos: THREE.Vector3 } | null = null
+
   private raycaster = new THREE.Raycaster()
   private pointer = new THREE.Vector2()
   private pointerDownPos: { x: number; y: number } | null = null
@@ -189,7 +208,7 @@ export class TownSceneController {
     this.container.appendChild(this.renderer.domElement)
 
     this.scene = new THREE.Scene()
-    this.camera = new THREE.PerspectiveCamera(42, Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight), 0.5, 240)
+    this.camera = new THREE.PerspectiveCamera(42, Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight), 0.5, 360)
     if (initialCamera) {
       this.camera.position.set(...initialCamera.pos)
     } else {
@@ -199,8 +218,8 @@ export class TownSceneController {
     this.controls = new OrbitControls(this.camera, this.renderer.domElement)
     this.controls.enableDamping = true
     this.controls.dampingFactor = 0.08
-    this.controls.minDistance = 10
-    this.controls.maxDistance = 68
+    this.controls.minDistance = 8
+    this.controls.maxDistance = 90
     this.controls.minPolarAngle = 0.35
     this.controls.maxPolarAngle = Math.PI / 2.25
     if (initialCamera) {
@@ -224,12 +243,24 @@ export class TownSceneController {
     this.sunLight.shadow.bias = -0.0005
 
     this.scene.add(this.ambientLight, this.hemiLight, this.sunLight, this.sunLight.target)
-    this.scene.add(this.terrainGroup, this.roadGroup, this.buildingGroup, this.overlayGroup)
+    this.scene.add(
+      this.outerSkirtGroup,
+      this.terrainGroup,
+      this.districtBorderGroup,
+      this.roadGroup,
+      this.buildingGroup,
+      this.overlayGroup,
+    )
+    this.districtBorderGroup.visible = false
 
-    const pickGeo = new THREE.PlaneGeometry(CHUNK_SIZE * TILE_UNIT, CHUNK_SIZE * TILE_UNIT)
+    // Full 128x128 ground picking plane centered on world bounds.
+    const bounds = getWorldBounds()
+    const worldSpan = WORLD_SIZE * TILE_UNIT
+    const pickGeo = new THREE.PlaneGeometry(worldSpan, worldSpan)
     pickGeo.rotateX(-Math.PI / 2)
     const pickMat = new THREE.MeshBasicMaterial({ visible: false })
     this.groundPickPlane = new THREE.Mesh(pickGeo, pickMat)
+    this.groundPickPlane.position.set((bounds.minX + bounds.maxX) / 2, 0, (bounds.minZ + bounds.maxZ) / 2)
     this.scene.add(this.groundPickPlane)
 
     this.dimmedMaterial = new THREE.MeshStandardMaterial({
@@ -267,6 +298,7 @@ export class TownSceneController {
     this.handleResize()
 
     this.boundPointerDown = (e) => {
+      this.flyGoal = null
       if (e.button !== 0) return
       this.pointerDownPos = { x: e.clientX, y: e.clientY }
     }
@@ -313,9 +345,13 @@ export class TownSceneController {
   public setThemeMode(theme: 'dark' | 'light') {
     const bg = theme === 'light' ? 0xe9eef5 : 0x0d1117
     this.scene.background = new THREE.Color(bg)
-    this.scene.fog = new THREE.Fog(bg, 45, 115)
+    this.scene.fog = new THREE.Fog(bg, 68, 195)
     this.ambientLight.intensity = theme === 'light' ? 0.72 : 0.52
     this.sunLight.intensity = theme === 'light' ? 1.45 : 1.25
+  }
+
+  public setReducedMotion(reduced: boolean) {
+    this.reducedMotion = reduced
   }
 
   public setCatalog(items: CatalogItem[]) {
@@ -323,21 +359,32 @@ export class TownSceneController {
     for (const item of items) this.catalogMap.set(item.modelId, item)
   }
 
-  /** Batched InstancedMesh terrain rendering (at most 6 draw calls for 16x16 starter chunk). */
+  /** Convenience single-chunk wrapper preserved for compatibility. */
   public setTerrain(chunk: TerrainChunk) {
-    this.chunk = chunk
-    this.terrainMap.clear()
-    for (const c of chunk.cells) this.terrainMap.set(`${c.x},${c.z}`, c)
+    this.setChunks([chunk], chunk.cx, chunk.cz, Array.from(this.unlockedDistricts))
+  }
 
-    this.clearGroup(this.terrainGroup)
+  /**
+   * Batched InstancedMesh terrain rendering for the active 3x3 chunk window (<= 6 draw calls total)
+   * plus a single-draw-call 2D silhouette skirt for outer-ring chunks to prevent world edge voids.
+   */
+  public setChunks(chunks: TerrainChunk[], focusCx: number, focusCz: number, unlockedDistricts: string[]) {
+    this.focusCx = focusCx
+    this.focusCz = focusCz
+    this.unlockedDistricts = new Set(unlockedDistricts)
+    this.terrainMap.clear()
 
     const buckets = new Map<TerrainKind, TerrainCell[]>()
-    for (const cell of chunk.cells) {
-      const list = buckets.get(cell.terrain) || []
-      list.push(cell)
-      buckets.set(cell.terrain, list)
+    for (const chunk of chunks) {
+      for (const cell of chunk.cells) {
+        this.terrainMap.set(`${cell.x},${cell.z}`, cell)
+        const list = buckets.get(cell.terrain) || []
+        list.push(cell)
+        buckets.set(cell.terrain, list)
+      }
     }
 
+    this.clearGroup(this.terrainGroup)
     const dummy = new THREE.Object3D()
     for (const [kind, cells] of buckets.entries()) {
       const height = kind === 'water' ? 0.35 : kind === 'hill' ? 1.0 : kind === 'ramp' ? 0.7 : 0.45
@@ -355,7 +402,7 @@ export class TownSceneController {
       inst.name = `terrain-${kind}`
 
       cells.forEach((cell, idx) => {
-        const pos = tileToWorldCenter(cell.x, cell.z, chunk)
+        const pos = tileToWorldCenterGlobal(cell.x, cell.z)
         const baseY = cell.elevation - height / 2
         dummy.position.set(pos.x, baseY, pos.z)
         dummy.rotation.set(0, 0, 0)
@@ -370,40 +417,197 @@ export class TownSceneController {
       inst.instanceMatrix.needsUpdate = true
       this.terrainGroup.add(inst)
     }
+
+    this.rebuildOuterRingSkirt(focusCx, focusCz)
+    this.rebuildDistrictBorders()
   }
 
-  /** Batched InstancedMesh road rendering. */
+  private rebuildOuterRingSkirt(focusCx: number, focusCz: number) {
+    this.clearGroup(this.outerSkirtGroup)
+    const outer = getOuterRingCoords(focusCx, focusCz)
+    if (!outer.length) return
+
+    const chunkSpan = CHUNK_SIZE * TILE_UNIT
+    const geo = new THREE.BoxGeometry(chunkSpan - 0.2, 0.42, chunkSpan - 0.2)
+    const mat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.94,
+      metalness: 0.02,
+    })
+    const inst = new THREE.InstancedMesh(geo, mat, outer.length)
+    inst.receiveShadow = false
+    inst.castShadow = false
+    inst.name = 'outer-ring-lod-skirt'
+
+    const dummy = new THREE.Object3D()
+    const color = new THREE.Color()
+    outer.forEach((coord, idx) => {
+      const center = chunkWorldCenter(coord.cx, coord.cz)
+      const biome = getDistrictBiome(coord.cx, coord.cz)
+      const unlocked = this.unlockedDistricts.has(coord.key)
+      const elev = biome === 'mountain' ? 0.28 : biome === 'coast' ? -0.18 : -0.06
+      dummy.position.set(center.x, elev - 0.21, center.z)
+      dummy.rotation.set(0, 0, 0)
+      dummy.scale.set(1, 1, 1)
+      dummy.updateMatrix()
+      inst.setMatrixAt(idx, dummy.matrix)
+
+      color.setHex(unlocked ? BIOME_SKIRT_COLORS[biome].unlocked : BIOME_SKIRT_COLORS[biome].locked)
+      inst.setColorAt(idx, color)
+    })
+    inst.instanceMatrix.needsUpdate = true
+    if (inst.instanceColor) inst.instanceColor.needsUpdate = true
+    this.outerSkirtGroup.add(inst)
+  }
+
+  private rebuildDistrictBorders() {
+    this.clearGroup(this.districtBorderGroup)
+    const chunkSpan = CHUNK_SIZE * TILE_UNIT
+    const half = chunkSpan / 2 - 0.15
+    const y = 0.22
+
+    const unlockedVerts: number[] = []
+    const purchasableVerts: number[] = []
+    const lockedVerts: number[] = []
+
+    const pushRect = (arr: number[], cx: number, cz: number) => {
+      const c = chunkWorldCenter(cx, cz)
+      const x0 = c.x - half
+      const x1 = c.x + half
+      const z0 = c.z - half
+      const z1 = c.z + half
+      arr.push(
+        x0, y, z0, x1, y, z0,
+        x1, y, z0, x1, y, z1,
+        x1, y, z1, x0, y, z1,
+        x0, y, z1, x0, y, z0,
+      )
+    }
+
+    for (let cz = 0; cz < CHUNKS_PER_AXIS; cz++) {
+      for (let cx = 0; cx < CHUNKS_PER_AXIS; cx++) {
+        const status = getDistrictStatus(cx, cz, this.unlockedDistricts)
+        if (status === 'unlocked') pushRect(unlockedVerts, cx, cz)
+        else if (status === 'purchasable') pushRect(purchasableVerts, cx, cz)
+        else pushRect(lockedVerts, cx, cz)
+      }
+    }
+
+    const addLines = (verts: number[], color: number, opacity: number, name: string) => {
+      if (!verts.length) return
+      const geo = new THREE.BufferGeometry()
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3))
+      const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity })
+      const lines = new THREE.LineSegments(geo, mat)
+      lines.name = name
+      this.districtBorderGroup.add(lines)
+    }
+
+    addLines(unlockedVerts, 0x3fb950, 0.85, 'district-borders-unlocked')
+    addLines(purchasableVerts, 0xd29922, 0.8, 'district-borders-purchasable')
+    addLines(lockedVerts, 0x6e7681, 0.28, 'district-borders-locked')
+  }
+
+  /** Batched InstancedMesh road rendering with 4-neighbor autotile lane markings and bridge rails. */
   public setRoads(roads: RoadCell[]) {
     this.clearGroup(this.roadGroup)
-    if (!this.chunk || !roads.length) return
+    if (!roads.length) return
 
-    const buckets = new Map<RoadKind, RoadCell[]>()
-    for (const r of roads) {
-      const kind: RoadKind = r.kind === 'bridge' ? 'bridge' : r.kind === 'dirt' ? 'dirt' : 'asphalt'
-      const list = buckets.get(kind) || []
-      list.push(r)
-      buckets.set(kind, list)
+    const autoTiles = computeRoadAutoTiles(roads)
+    const buckets = new Map<RoadKind, typeof autoTiles>()
+    for (const tile of autoTiles) {
+      const list = buckets.get(tile.kind) || []
+      list.push(tile)
+      buckets.set(tile.kind, list)
     }
 
     const dummy = new THREE.Object3D()
     for (const [kind, list] of buckets.entries()) {
-      const geo = new THREE.BoxGeometry(TILE_UNIT - 0.08, 0.08, TILE_UNIT - 0.08)
+      const deckHeight = kind === 'bridge' ? 0.14 : 0.08
+      const geo = new THREE.BoxGeometry(TILE_UNIT - 0.04, deckHeight, TILE_UNIT - 0.04)
       const mat = new THREE.MeshStandardMaterial({ color: ROAD_COLORS[kind], roughness: 0.85, metalness: 0.04 })
       const inst = new THREE.InstancedMesh(geo, mat, list.length)
       inst.receiveShadow = true
       inst.name = `road-${kind}`
 
-      list.forEach((road, idx) => {
-        const pos = tileToWorldCenter(road.x, road.z, this.chunk!)
-        const cell = this.terrainMap.get(`${road.x},${road.z}`)
-        const elev = kind === 'bridge' ? 0.08 : (cell?.elevation ?? 0) + 0.04
+      list.forEach((tile, idx) => {
+        const pos = tileToWorldCenterGlobal(tile.x, tile.z)
+        const cell = this.terrainMap.get(`${tile.x},${tile.z}`)
+        const elev = kind === 'bridge' ? 0.1 : (cell?.elevation ?? 0) + 0.04
         dummy.position.set(pos.x, elev, pos.z)
-        dummy.rotation.set(0, 0, 0)
+        dummy.rotation.set(0, -(tile.rot * Math.PI) / 2, 0)
+        dummy.scale.set(1, 1, 1)
         dummy.updateMatrix()
         inst.setMatrixAt(idx, dummy.matrix)
       })
       inst.instanceMatrix.needsUpdate = true
       this.roadGroup.add(inst)
+    }
+
+    // Batched directional lane markings oriented by 4-neighbor connectivity (1 draw call).
+    const markMatrices: THREE.Matrix4[] = []
+    const halfArm = TILE_UNIT * 0.25
+    const armLen = TILE_UNIT * 0.42
+    for (const tile of autoTiles) {
+      if (tile.kind !== 'asphalt') continue
+      const pos = tileToWorldCenterGlobal(tile.x, tile.z)
+      const cell = this.terrainMap.get(`${tile.x},${tile.z}`)
+      const markY = (cell?.elevation ?? 0) + 0.095
+
+      const pushArm = (dx: number, dz: number, sx: number, sz: number) => {
+        dummy.position.set(pos.x + dx, markY, pos.z + dz)
+        dummy.rotation.set(0, 0, 0)
+        dummy.scale.set(sx, 1, sz)
+        dummy.updateMatrix()
+        markMatrices.push(dummy.matrix.clone())
+      }
+
+      if (tile.mask === 0) {
+        pushArm(0, 0, 0.26, 0.26)
+      } else {
+        if (tile.mask & ROAD_MASK_N) pushArm(0, -halfArm, 0.12, armLen)
+        if (tile.mask & ROAD_MASK_S) pushArm(0, halfArm, 0.12, armLen)
+        if (tile.mask & ROAD_MASK_E) pushArm(halfArm, 0, armLen, 0.12)
+        if (tile.mask & ROAD_MASK_W) pushArm(-halfArm, 0, armLen, 0.12)
+      }
+    }
+
+    if (markMatrices.length > 0) {
+      const markGeo = new THREE.BoxGeometry(1, 0.015, 1)
+      const markMat = new THREE.MeshBasicMaterial({ color: 0xd9e1ec })
+      const markInst = new THREE.InstancedMesh(markGeo, markMat, markMatrices.length)
+      markInst.name = 'road-autotile-markings'
+      markMatrices.forEach((m, i) => markInst.setMatrixAt(i, m))
+      markInst.instanceMatrix.needsUpdate = true
+      this.roadGroup.add(markInst)
+    }
+
+    // Batched bridge side-rails oriented along the bridge axis (1 draw call).
+    const bridges = buckets.get('bridge') || []
+    if (bridges.length > 0) {
+      const railGeo = new THREE.BoxGeometry(0.12, 0.22, TILE_UNIT - 0.08)
+      const railMat = new THREE.MeshStandardMaterial({ color: 0xb09a7e, roughness: 0.78 })
+      const railInst = new THREE.InstancedMesh(railGeo, railMat, bridges.length * 2)
+      railInst.name = 'road-bridge-rails'
+      let idx = 0
+      for (const b of bridges) {
+        const pos = tileToWorldCenterGlobal(b.x, b.z)
+        const horizontal = b.rot % 2 === 1
+        const offset = TILE_UNIT * 0.44
+        for (const side of [-1, 1]) {
+          dummy.position.set(
+            pos.x + (horizontal ? 0 : side * offset),
+            0.24,
+            pos.z + (horizontal ? side * offset : 0),
+          )
+          dummy.rotation.set(0, horizontal ? Math.PI / 2 : 0, 0)
+          dummy.scale.set(1, 1, 1)
+          dummy.updateMatrix()
+          railInst.setMatrixAt(idx++, dummy.matrix)
+        }
+      }
+      railInst.instanceMatrix.needsUpdate = true
+      this.roadGroup.add(railInst)
     }
   }
 
@@ -418,8 +622,6 @@ export class TownSceneController {
         this.buildingNodes.delete(id)
       }
     }
-
-    if (!this.chunk) return
 
     for (const b of placements) {
       const item = this.catalogMap.get(b.modelId)
@@ -459,12 +661,12 @@ export class TownSceneController {
   }
 
   public setGhostPreview(spec: GhostPreviewSpec | null) {
-    if (!spec || !this.chunk) {
+    if (!spec) {
       this.ghostMesh.visible = false
       return
     }
     const { w, h } = rotatedFootprint(spec.w, spec.h, spec.rot)
-    const start = tileToWorldCenter(spec.x, spec.z, this.chunk)
+    const start = tileToWorldCenterGlobal(spec.x, spec.z)
     const cx = start.x + ((w - 1) * TILE_UNIT) / 2
     const cz = start.z + ((h - 1) * TILE_UNIT) / 2
     const cell = this.terrainMap.get(`${spec.x},${spec.z}`)
@@ -474,6 +676,69 @@ export class TownSceneController {
     this.ghostMesh.material = spec.valid ? this.ghostValidMat : this.ghostInvalidMat
     this.ghostMesh.scale.set(w * TILE_UNIT - 0.12, 1, h * TILE_UNIT - 0.12)
     this.ghostMesh.position.set(cx, elev + 0.16, cz)
+  }
+
+  /** Smoothly glides the camera to the center of district (cx, cz). */
+  public flyToDistrict(cx: number, cz: number) {
+    const center = chunkWorldCenter(cx, cz)
+    const offset = this.camera.position.clone().sub(this.controls.target)
+    const desiredLen = THREE.MathUtils.clamp(offset.length(), 22, 48)
+    if (offset.lengthSq() < 1) offset.set(22, 24, 24)
+    offset.setLength(desiredLen)
+    const goalTarget = new THREE.Vector3(center.x, 0, center.z)
+    const goalCam = goalTarget.clone().add(offset)
+
+    if (this.reducedMotion) {
+      this.flyGoal = null
+      this.controls.target.copy(goalTarget)
+      this.camera.position.copy(goalCam)
+      this.controls.update()
+      this.clampTarget()
+      return
+    }
+    this.flyGoal = { target: goalTarget, cameraPos: goalCam }
+  }
+
+  /** Smoothly glides the camera to a specific tile coordinate. */
+  public flyToTile(gx: number, gz: number) {
+    const pos = tileToWorldCenterGlobal(gx, gz)
+    const offset = this.camera.position.clone().sub(this.controls.target)
+    if (offset.lengthSq() < 1) offset.set(18, 20, 20)
+    const goalTarget = new THREE.Vector3(pos.x, 0, pos.z)
+    const goalCam = goalTarget.clone().add(offset)
+
+    if (this.reducedMotion) {
+      this.flyGoal = null
+      this.controls.target.copy(goalTarget)
+      this.camera.position.copy(goalCam)
+      this.controls.update()
+      this.clampTarget()
+      return
+    }
+    this.flyGoal = { target: goalTarget, cameraPos: goalCam }
+  }
+
+  public getViewportBounds(): CameraViewportBounds {
+    const t = this.controls.target
+    const dist = this.camera.position.distanceTo(t)
+    const focusTile = worldToTileGlobal(t.x, t.z) ?? { gx: STARTER_CHUNK_X * CHUNK_SIZE + 8, gz: STARTER_CHUNK_Z * CHUNK_SIZE + 8 }
+    const focusChunk = worldToChunkCoord(t.x, t.z)
+    const halfSpanTiles = THREE.MathUtils.clamp((dist * 0.65) / TILE_UNIT, 4, 40)
+    const aspect = Math.max(0.5, this.camera.aspect || 1.5)
+    const halfX = halfSpanTiles * Math.min(aspect, 2.2)
+    const halfZ = halfSpanTiles
+    return {
+      minTileX: Math.max(0, focusTile.gx - halfX),
+      maxTileX: Math.min(WORLD_SIZE, focusTile.gx + halfX),
+      minTileZ: Math.max(0, focusTile.gz - halfZ),
+      maxTileZ: Math.min(WORLD_SIZE, focusTile.gz + halfZ),
+      focusTileX: focusTile.gx,
+      focusTileZ: focusTile.gz,
+      focusCx: focusChunk.cx,
+      focusCz: focusChunk.cz,
+      distance: dist,
+      zoomTier: dist >= DISTRICT_ZOOM_THRESHOLD ? 'district' : 'street',
+    }
   }
 
   public getBuildingWorldAnchor(buildingId: string): { x: number; y: number; z: number } | null {
@@ -527,7 +792,9 @@ export class TownSceneController {
     this.resizeObserver?.disconnect()
     this.resizeObserver = null
 
+    this.clearGroup(this.outerSkirtGroup)
     this.clearGroup(this.terrainGroup)
+    this.clearGroup(this.districtBorderGroup)
     this.clearGroup(this.roadGroup)
     this.clearGroup(this.buildingGroup)
     this.clearGroup(this.overlayGroup)
@@ -594,9 +861,8 @@ export class TownSceneController {
   }
 
   private positionBuildingGroup(group: THREE.Group, b: BuildingInstance) {
-    if (!this.chunk) return
     const { w, h } = rotatedFootprint(b.w, b.h, b.rot)
-    const start = tileToWorldCenter(b.x, b.z, this.chunk)
+    const start = tileToWorldCenterGlobal(b.x, b.z)
     const cx = start.x + ((w - 1) * TILE_UNIT) / 2
     const cz = start.z + ((h - 1) * TILE_UNIT) / 2
     const cell = this.terrainMap.get(`${b.x},${b.z}`)
@@ -721,11 +987,11 @@ export class TownSceneController {
       this.overlayGroup.remove(this.selectionBox)
       this.selectionBox = null
     }
-    if (!this.selectedBuildingId || !this.chunk) return
+    if (!this.selectedBuildingId) return
     const b = this.placements.find((p) => p.id === this.selectedBuildingId)
     if (!b) return
     const { w, h } = rotatedFootprint(b.w, b.h, b.rot)
-    const start = tileToWorldCenter(b.x, b.z, this.chunk)
+    const start = tileToWorldCenterGlobal(b.x, b.z)
     const cx = start.x + ((w - 1) * TILE_UNIT) / 2
     const cz = start.z + ((h - 1) * TILE_UNIT) / 2
     const cell = this.terrainMap.get(`${b.x},${b.z}`)
@@ -745,7 +1011,6 @@ export class TownSceneController {
   }
 
   private handlePointerMove(e: PointerEvent) {
-    if (!this.chunk) return
     this.updatePointer(e)
     this.raycaster.setFromCamera(this.pointer, this.camera)
     const hits = this.raycaster.intersectObject(this.groundPickPlane, false)
@@ -753,14 +1018,13 @@ export class TownSceneController {
       this.callbacks.onHoverTile(null, null)
       return
     }
-    const tile = worldToTile(hits[0].point.x, hits[0].point.z, this.chunk)
+    const tile = worldToTileGlobal(hits[0].point.x, hits[0].point.z)
     if (tile) this.callbacks.onHoverTile(tile.gx, tile.gz)
     else this.callbacks.onHoverTile(null, null)
   }
 
   /** Bidirectional raycast: hit building mesh first in inspect mode, otherwise pick ground tile directly. */
   private handleClick(e: PointerEvent) {
-    if (!this.chunk) return
     this.updatePointer(e)
     this.raycaster.setFromCamera(this.pointer, this.camera)
 
@@ -778,7 +1042,7 @@ export class TownSceneController {
 
     const groundHits = this.raycaster.intersectObject(this.groundPickPlane, false)
     if (groundHits.length > 0) {
-      const tile = worldToTile(groundHits[0].point.x, groundHits[0].point.z, this.chunk)
+      const tile = worldToTileGlobal(groundHits[0].point.x, groundHits[0].point.z)
       if (tile) {
         this.callbacks.onClickTile(tile.gx, tile.gz)
         return
@@ -797,17 +1061,43 @@ export class TownSceneController {
   }
 
   private clampTarget() {
-    const bound = (CHUNK_SIZE * TILE_UNIT) / 2
-    this.controls.target.x = THREE.MathUtils.clamp(this.controls.target.x, -bound, bound)
-    this.controls.target.z = THREE.MathUtils.clamp(this.controls.target.z, -bound, bound)
+    const bounds = getWorldBounds()
+    this.controls.target.x = THREE.MathUtils.clamp(this.controls.target.x, bounds.minX, bounds.maxX)
+    this.controls.target.z = THREE.MathUtils.clamp(this.controls.target.z, bounds.minZ, bounds.maxZ)
     this.controls.target.y = THREE.MathUtils.clamp(this.controls.target.y, -1, 4)
 
+    // Keep directional light shadow box (±26 world units) anchored to controls.target.
     this.sunLight.target.position.copy(this.controls.target)
     this.sunLight.position.set(
       this.controls.target.x + 24,
       38,
       this.controls.target.z + 18,
     )
+  }
+
+  private stepFlyTo() {
+    if (!this.flyGoal) return
+    this.controls.target.lerp(this.flyGoal.target, 0.14)
+    this.camera.position.lerp(this.flyGoal.cameraPos, 0.14)
+    if (
+      this.controls.target.distanceTo(this.flyGoal.target) < 0.25
+      && this.camera.position.distanceTo(this.flyGoal.cameraPos) < 0.35
+    ) {
+      this.controls.target.copy(this.flyGoal.target)
+      this.camera.position.copy(this.flyGoal.cameraPos)
+      this.flyGoal = null
+    }
+  }
+
+  private syncCameraTelemetry() {
+    const vp = this.getViewportBounds()
+    this.districtBorderGroup.visible = vp.zoomTier === 'district'
+    const focusKey = `${vp.focusCx}_${vp.focusCz}_${vp.zoomTier}`
+    if (focusKey !== this.lastReportedFocus || vp.zoomTier !== this.lastZoomTier) {
+      this.lastReportedFocus = focusKey
+      this.lastZoomTier = vp.zoomTier
+      this.callbacks.onCameraChange?.(vp)
+    }
   }
 
   private startLoop() {
@@ -818,8 +1108,10 @@ export class TownSceneController {
         return
       }
       this.rafId = window.requestAnimationFrame(tick)
+      this.stepFlyTo()
       this.controls.update()
       this.clampTarget()
+      this.syncCameraTelemetry()
       this.renderer.render(this.scene, this.camera)
       this.callbacks.onFrame?.()
     }
