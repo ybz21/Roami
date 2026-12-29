@@ -376,7 +376,7 @@ export class TownSceneController {
 
     const buckets = new Map<RoadKind, RoadCell[]>()
     for (const r of roads) {
-      const kind: RoadKind = r.kind || 'asphalt'
+      const kind: RoadKind = r.kind === 'bridge' ? 'bridge' : r.kind === 'dirt' ? 'dirt' : 'asphalt'
       const list = buckets.get(kind) || []
       list.push(r)
       buckets.set(kind, list)

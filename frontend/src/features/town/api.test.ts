@@ -27,7 +27,7 @@ describe('town API client', () => {
   })
 
   it('builds safe asset URLs', () => {
-    expect(townAssetUrl('residencial/casa_simples')).toBe('/api/town/assets/residencial/casa_simples.glb')
+    expect(townAssetUrl('residencial/casa_simples')).toBe('/api/town/assets/models/residencial/casa_simples.glb')
   })
 
   it('falls back to local read-only preview mode when backend returns 404', async () => {
@@ -39,13 +39,15 @@ describe('town API client', () => {
     expect(boot.state.unlockedDistricts).toContain('chunk_3_3')
   })
 
-  it('sends expected payloads to /api/town/* endpoints', async () => {
-    apiMock.mockResolvedValue({ data: { version: 2 } })
+  it('sends expected payloads to /api/town/* endpoints and unwraps Go wire responses', async () => {
+    apiMock.mockResolvedValue({ data: { state: { version: 2 } } })
 
-    await settleTown()
+    const settle = await settleTown()
     expect(apiMock).toHaveBeenLastCalledWith('POST', '/town/settle', {}, undefined)
+    expect(settle.deltaCredits).toBe(0)
 
-    await buyBuilding({ operationId: 'op-1', version: 1, modelId: 'residencial/casa_simples', x: 52, z: 52, rot: 1 })
+    const bought = await buyBuilding({ operationId: 'op-1', version: 1, modelId: 'residencial/casa_simples', x: 52, z: 52, rot: 1 })
+    expect(bought.version).toBe(2)
     expect(apiMock).toHaveBeenLastCalledWith('POST', '/town/buy', {
       operationId: 'op-1',
       version: 1,
@@ -67,10 +69,13 @@ describe('town API client', () => {
     await demolishPlacement('b-2', 5)
     expect(apiMock).toHaveBeenLastCalledWith('DELETE', '/town/placements/b-2?version=5', { version: 5 })
 
-    await updateRoads({ version: 6, add: [{ x: 50, z: 50, kind: 'asphalt' }] })
+    await updateRoads({ version: 6, add: [{ x: 50, z: 50, kind: 'asphalt' }], remove: [{ x: 51, z: 51 }] })
     expect(apiMock).toHaveBeenLastCalledWith('PUT', '/town/roads', {
       version: 6,
-      add: [{ x: 50, z: 50, kind: 'asphalt' }],
+      cells: [
+        { x: 50, z: 50, kind: 'road' },
+        { x: 51, z: 51, kind: 'clear' },
+      ],
     })
 
     await undoTown(7)

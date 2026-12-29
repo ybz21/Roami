@@ -32,6 +32,86 @@ function unwrap<T>(res: unknown): T {
   return res as T
 }
 
+function unwrapState(res: unknown): TownState {
+  const payload = unwrap<TownState | { state: TownState }>(res)
+  if (payload && typeof payload === 'object' && 'state' in payload && payload.state) {
+    return payload.state
+  }
+  return payload as TownState
+}
+
+function normalizeTerrainChunk(raw: unknown, fallbackCx: number, fallbackCz: number): TerrainChunk {
+  const data = raw as {
+    cx?: number
+    cz?: number
+    seed?: number
+    size?: number
+    chunkSize?: number
+    originX?: number
+    originZ?: number
+    cells?: Array<{ x?: number; z?: number; terrain: TerrainChunk['cells'][number]['terrain']; elevation: number; rampDir?: number }>
+  }
+  const cx = typeof data.cx === 'number' ? data.cx : fallbackCx
+  const cz = typeof data.cz === 'number' ? data.cz : fallbackCz
+  const size = typeof data.size === 'number' ? data.size : (typeof data.chunkSize === 'number' ? data.chunkSize : 16)
+  const originX = typeof data.originX === 'number' ? data.originX : cx * size
+  const originZ = typeof data.originZ === 'number' ? data.originZ : cz * size
+  const cells = (data.cells ?? []).map((cell, idx) => ({
+    x: typeof cell.x === 'number' ? cell.x : originX + (idx % size),
+    z: typeof cell.z === 'number' ? cell.z : originZ + Math.floor(idx / size),
+    terrain: cell.terrain,
+    elevation: cell.elevation,
+    rampDir: cell.rampDir,
+  }))
+  return {
+    cx,
+    cz,
+    seed: typeof data.seed === 'number' ? data.seed : 0,
+    size,
+    originX,
+    originZ,
+    cells,
+  }
+}
+
+function normalizeSettleResult(raw: unknown): SettleResult {
+  const data = raw as {
+    settled?: boolean
+    deltaCredits?: number
+    deltaCompute?: number
+    creditsAdded?: number
+    computeAdded?: number
+    events?: Array<{
+      source?: string
+      kind?: string
+      credits?: number
+      compute?: number
+      buildingId?: string
+      modelId?: string
+      label?: string
+      detail?: string
+    }>
+    state?: TownState
+  }
+  const deltaCredits = typeof data.deltaCredits === 'number' ? data.deltaCredits : (data.creditsAdded ?? 0)
+  const deltaCompute = typeof data.deltaCompute === 'number' ? data.deltaCompute : (data.computeAdded ?? 0)
+  const events = (data.events ?? []).map((ev) => ({
+    source: ev.source || (ev.kind === 'todo_clear' ? 'todo' : ev.kind === 'ai_dialogue' ? 'dialogue' : (ev.kind || 'commit')),
+    credits: ev.credits ?? 0,
+    compute: ev.compute,
+    buildingId: ev.buildingId,
+    modelId: ev.modelId,
+    label: ev.label || ev.detail,
+  }))
+  return {
+    settled: typeof data.settled === 'boolean' ? data.settled : (deltaCredits > 0 || deltaCompute > 0),
+    deltaCredits,
+    deltaCompute,
+    events,
+    state: data.state,
+  }
+}
+
 function toTownError(err: unknown): TownApiError {
   if (err instanceof TownApiError) return err
   const e = err as Error & { status?: number; apiError?: { code?: string; message?: string } }
@@ -60,7 +140,7 @@ export function townAssetUrl(modelId: string): string {
     .split('/')
     .map((seg) => encodeURIComponent(seg))
     .join('/')
-  return nodeApi(`/town/assets/${safePath}.glb`)
+  return nodeApi(`/town/assets/models/${safePath}.glb`)
 }
 
 export interface LoadTownBootstrapResult {
@@ -97,7 +177,7 @@ export async function fetchTerrainChunk(
 ): Promise<TerrainChunk> {
   try {
     const res = await api('GET', `/town/chunks/${cx}/${cz}/terrain`, undefined, signal ? { signal } : undefined)
-    return unwrap<TerrainChunk>(res)
+    return normalizeTerrainChunk(unwrap(res), cx, cz)
   } catch (err) {
     throw toTownError(err)
   }
@@ -128,7 +208,11 @@ export async function loadTownBootstrap(signal?: AbortSignal): Promise<LoadTownB
 export async function settleTown(signal?: AbortSignal): Promise<SettleResult> {
   try {
     const res = await api('POST', '/town/settle', {}, signal ? { signal } : undefined)
-    return unwrap<SettleResult>(res)
+    const normalized = normalizeSettleResult(unwrap(res))
+    if (!normalized.state && (normalized.deltaCredits > 0 || normalized.deltaCompute > 0)) {
+      normalized.state = await fetchTownState(signal)
+    }
+    return normalized
   } catch (err) {
     throw toTownError(err)
   }
@@ -137,7 +221,7 @@ export async function settleTown(signal?: AbortSignal): Promise<SettleResult> {
 export async function buyBuilding(req: BuyBuildingRequest): Promise<TownState> {
   try {
     const res = await api('POST', '/town/buy', req)
-    return unwrap<TownState>(res)
+    return unwrapState(res)
   } catch (err) {
     throw toTownError(err)
   }
@@ -146,7 +230,7 @@ export async function buyBuilding(req: BuyBuildingRequest): Promise<TownState> {
 export async function updatePlacement(id: string, req: UpdatePlacementRequest): Promise<TownState> {
   try {
     const res = await api('PATCH', `/town/placements/${encodeURIComponent(id)}`, req)
-    return unwrap<TownState>(res)
+    return unwrapState(res)
   } catch (err) {
     throw toTownError(err)
   }
@@ -155,7 +239,7 @@ export async function updatePlacement(id: string, req: UpdatePlacementRequest): 
 export async function stashPlacement(id: string, version: number): Promise<TownState> {
   try {
     const res = await api('POST', `/town/placements/${encodeURIComponent(id)}/stash`, { version })
-    return unwrap<TownState>(res)
+    return unwrapState(res)
   } catch (err) {
     throw toTownError(err)
   }
@@ -164,7 +248,7 @@ export async function stashPlacement(id: string, version: number): Promise<TownS
 export async function placeFromInventory(id: string, req: PlaceFromInventoryRequest): Promise<TownState> {
   try {
     const res = await api('POST', `/town/inventory/${encodeURIComponent(id)}/place`, req)
-    return unwrap<TownState>(res)
+    return unwrapState(res)
   } catch (err) {
     throw toTownError(err)
   }
@@ -173,7 +257,7 @@ export async function placeFromInventory(id: string, req: PlaceFromInventoryRequ
 export async function demolishPlacement(id: string, version: number): Promise<TownState> {
   try {
     const res = await api('DELETE', `/town/placements/${encodeURIComponent(id)}?version=${encodeURIComponent(String(version))}`, { version })
-    return unwrap<TownState>(res)
+    return unwrapState(res)
   } catch (err) {
     throw toTownError(err)
   }
@@ -181,8 +265,19 @@ export async function demolishPlacement(id: string, version: number): Promise<To
 
 export async function updateRoads(req: UpdateRoadsRequest): Promise<TownState> {
   try {
-    const res = await api('PUT', '/town/roads', req)
-    return unwrap<TownState>(res)
+    const cells: Array<{ x: number; z: number; kind: 'road' | 'bridge' | 'clear' }> = []
+    for (const cell of req.add ?? []) {
+      cells.push({
+        x: cell.x,
+        z: cell.z,
+        kind: cell.kind === 'bridge' ? 'bridge' : 'road',
+      })
+    }
+    for (const cell of req.remove ?? []) {
+      cells.push({ x: cell.x, z: cell.z, kind: 'clear' })
+    }
+    const res = await api('PUT', '/town/roads', { version: req.version, cells })
+    return unwrapState(res)
   } catch (err) {
     throw toTownError(err)
   }
@@ -191,7 +286,7 @@ export async function updateRoads(req: UpdateRoadsRequest): Promise<TownState> {
 export async function undoTown(version: number): Promise<TownState> {
   try {
     const res = await api('POST', '/town/undo', { version })
-    return unwrap<TownState>(res)
+    return unwrapState(res)
   } catch (err) {
     throw toTownError(err)
   }
