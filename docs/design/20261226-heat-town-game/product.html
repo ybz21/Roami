@@ -73,37 +73,37 @@
       <li><strong>手机端支持</strong>：通过独立二级页打开全屏 3D 舞台，商店折叠为底部可拉起抽屉（<code>MobileSheet</code>），支持单指旋转、双指缩放、点击落子。</li>
     </ul>
 
-    <h2>2. 热力值与三类资源经济模型</h2>
-    <p>采用 <strong>「1 种通用热力货币 + 3 种行为专属建材」</strong> 的经典城建双层经济，既保证随便干点活都能买基础装饰，又让高价值里程碑（如合并 PR、持续用 Agent）能解锁地标奇观：</p>
+    <h2>2. 3+1 未来通货经济模型（收敛定稿）</h2>
+    <p>为避免多货币凑账带来的心智负担，采用 <strong>「2 种消耗资源（信用点 ₵ / 算力 ⚡）+ 1 个只升不降解锁门槛（声望 ★）+ 1 个环境状态指标（宜居度 ♥）」</strong> 的现代未来城建经济：</p>
 
     <table>
       <thead>
-        <tr><th>货币 / 资源</th><th>真实行为来源</th><th>单次产出与防刷软上限</th><th>主要消耗场景</th></tr>
+        <tr><th>通货 / 指标</th><th>真实行为来源</th><th>结算规则（幂等防刷）</th><th>在城里的用途</th></tr>
       </thead>
       <tbody>
         <tr>
-          <td><strong style="color:var(--purple)">热力值（Heat）</strong></td>
-          <td>所有有效活动汇总 + 每日待办全清奖励</td>
-          <td>PR +20 · Commit +4 · 对话/任务 +3 · 待办清零 +15 · 闲置 Token 每 100K +6</td>
-          <td>所有商店购买的基础门槛、扩建城市地块上限</td>
+          <td><strong style="color:var(--ok)">信用点 ₵（通用钱）</strong></td>
+          <td>Git Commit + 每日待办清零 + 城市税收</td>
+          <td>每次非合并 Commit +12 ₵（日上限 240）；待办清零 +30 ₵；商业/住宅仿真定期纳税</td>
+          <td><strong>90% 建筑与铺路的唯一花销</strong>，随买随建无心智负担</td>
         </tr>
         <tr>
-          <td><strong style="color:var(--warn)">PR 钢锭</strong></td>
-          <td>GitHub 发起 / Review / 合并 PR</td>
-          <td>发起 +4 · Review +3 · 合并 +10（按 <code>repo#number</code> 幂等去重）</td>
-          <td>商业地标（写字楼、酒店、银行）、多格奇观（机场、体育场、火车站）</td>
+          <td><strong style="color:var(--accent)">算力 ⚡（AI 能源）</strong></td>
+          <td>智能体会话 + 闲置 Token 消耗</td>
+          <td>有效对话/任务 +6 ⚡；网关消耗每 100K Token +10 ⚡（日上限 160）</td>
+          <td>给生产大楼与科技设施供能运转；<strong>雇佣 Agent 规划师出蓝图施工</strong></td>
         </tr>
         <tr>
-          <td><strong style="color:var(--ok)">Commit 石材</strong></td>
-          <td>本地/已登记 Git 仓库提交</td>
-          <td>每次非合并 Commit +3（单日软上限 60，按 <code>oid</code> 去重）</td>
-          <td>住宅、街铺、道路与铁路铺设、社区配套设施</td>
+          <td><strong style="color:var(--warn)">声望 ★（只累计不消耗）</strong></td>
+          <td>GitHub PR 发起 / Review / 合并</td>
+          <td>发起 +5 ★ · Review +4 ★ · 合并 +15 ★（按 <code>repo#num</code> 去重，永久累计不扣除）</td>
+          <td>解锁写字楼/酒店/火车站/机场等高阶地标与<strong>城市扩地批文</strong></td>
         </tr>
         <tr>
-          <td><strong style="color:var(--accent)">会话 / Token 能量</strong></td>
-          <td>智能体对话、后台任务与闲置 Token 消耗</td>
-          <td>有效对话/任务 +3；网关记录的 Token 消耗每 100K +5（单日软上限 80）</td>
-          <td>光伏快充站、风力发电场、算力通信塔、垂直森林、智能体规划师委托</td>
+          <td><strong style="color:var(--purple)">宜居度 ♥（状态指标）</strong></td>
+          <td>公园绿化 + 交通顺畅度 + 连续活跃节奏</td>
+          <td>0–100% 实时仿真计算，不作为货币消耗</td>
+          <td>决定城市繁荣倍率（最高 1.5×）与樱花/晴空视觉氛围</td>
         </tr>
       </tbody>
     </table>
@@ -234,22 +234,20 @@
       <li><strong>点楼直达真实工作流</strong>：在 3D 城里点击任意生产大楼，右侧面板展示楼内正在跑的 Agent、今日累计产出资源与最近任务，点击可一键跳转回对应的 Roami 会话或任务详情。</li>
     </ul>
 
-    <h2>6. 核心城建交互与防焦虑护栏</h2>
+    <h2>6. 核心城建交互、正向增益仿真与 Agent 安全护栏</h2>
     <div class="grid">
       <div class="card">
-        <h3>顺手的城建操作</h3>
+        <h3>正向增益仿真（零惩罚）</h3>
         <ul>
-          <li><strong>自由 3D 视角</strong>：左键旋转、滚轮缩放、右键平移、一键「自动环绕」当桌面屏保看。</li>
-          <li><strong>智能道路拼接</strong>：点击/拖动画路时，系统根据四邻自动选用 <code>asfalto_reta</code> / <code>curva</code> / <code>t</code> / <code>cruzamento</code>，无需手动挑弯头。</li>
-          <li><strong>无损微调</strong>：已建建筑支持 <code>R</code> 键旋转 90°、免费搬迁到新空地、拆除返还 50% 热力与建材。</li>
+          <li><strong>只增不崩</strong>：供电、供水、交通与绿化达标时，产出提升至 <code>100%–150%</code>；缺电或长期离线仅降速至 <code>50%</code> 并生成体检告警，<strong>绝不破产、绝不掉人口、绝不塌房</strong>。</li>
+          <li><strong>自由微调</strong>：已建建筑支持 <code>R</code> 键旋转 90°、免费搬迁、拆除返还 50% 信用点。</li>
         </ul>
       </div>
       <div class="card">
-        <h3>零焦虑热力呈现</h3>
+        <h3>Agent 施工安全护栏</h3>
         <ul>
-          <li><strong>高热力（近 3 日日均活跃）</strong>：车流更密、风车与摩天轮顺畅转动、夜景模式下灯火璀璨。</li>
-          <li><strong>低热力（连续数日未活跃）</strong>：自动切为柔和「静谧晨雾」氛围，车流变缓。</li>
-          <li><strong>绝不惩罚</strong>：不扣钱、不拆房、建筑不会老化倒塌；回来提交一次代码或完成一次对话立刻恢复繁荣。</li>
+          <li><strong>蓝图预览批复</strong>：Agent 规划师默认生成 3D 半透明预览蓝图，用户点「批准施工」后才扣费落盘，并自动保存一步 Undo 快照。</li>
+          <li><strong>区域锁保护</strong>：用户手摆的建筑可一键「锁定」，Agent 只能在未锁定的空地或指定新区规划施工。</li>
         </ul>
       </div>
     </div>

@@ -145,12 +145,13 @@ type TownState struct {
 ├── TownShopDrawer.tsx       # 分类商店（住宅/商业/能源生态/道路奇观），支持按 R 旋转与筛选
 └── town-stage.css           # 全设计令牌 + :where(html[data-pointer="fine"]) 悬停门禁</pre>
 
-    <h3>关键渲染与交互优化</h3>
+    <h3>关键渲染与交互优化（Review 硬性约束）</h3>
     <ul>
-      <li><strong>多格建筑对齐</strong>：<code>kit-cidade-lowpoly</code> 中 <code>1×1</code> 建筑居中在 <code>(x*2, z*2)</code>；<code>2×2</code> 建筑居中在四格交点 <code>((x+0.5)*2, (z+0.5)*2)</code>，所有模型 Y=0 贴地，零浮空穿模。</li>
-      <li><strong>内置动画节点自动驱动</strong>：加载 GLB 后遍历节点名，凡前缀匹配 <code>pas_</code>（风力涡轮、摩天轮转子）自动绕轴心匀速旋转，<code>gira_</code> 绕 Y 轴自转，无需为每个模型手写动画代码。</li>
-      <li><strong>手机与低端 GPU 适配</strong>：通过 <code>useLayout()</code> 判断紧凑屏——自动将 DPR 封顶在 <code>1.5</code>、阴影贴图降为 <code>1024×1024</code>、关闭抗锯齿超采样，保证 Android WebView 稳定 50–60 FPS；退出页面时显式 <code>dispose()</code> 所有 geometry/material/renderer，零 WebGL 上下文泄漏。</li>
-      <li><strong>Agent 规划师边界</strong>：Phase 3 的「智能体规划师」只通过公开 CLI/HTTP 接口读写 <code>/town/state</code> 与 <code>/town/buy</code>，以纯外部技能（Skill）方式提供，不耦合进 <code>agent-runtime</code> 内核。</li>
+      <li><strong>地形与道路实例化（防手机端 OOM）</strong>：<code>kit-cidade-lowpoly</code> 采用“每色一材质”，重复度最高的草地、水面与道路块必须通过 <code>THREE.InstancedMesh</code> 批处理，将 256 格地形 Draw Call 压至 <code>&lt; 10</code>；建筑克隆共享只读 <code>material</code>，仅在「高亮生产楼」模式切换半透明材质。</li>
+      <li><strong>多格建筑对齐</strong>：<code>1×1</code> 建筑居中在 <code>(x*2, z*2)</code>；<code>2×2</code> 居中在 <code>((x+0.5)*2, (z+0.5)*2)</code>，所有模型 Y=0 贴地。</li>
+      <li><strong>内置动画节点自动驱动</strong>：遍历 GLB 节点前缀 <code>pas_</code>（风车/摩天轮）与 <code>gira_</code> 自动旋转，零硬编码。</li>
+      <li><strong>手机与低端 GPU 适配</strong>：通过 <code>useLayout()</code> 在紧凑屏自动限制 DPR <code>&lt;= 1.5</code>、阴影贴图 <code>1024×1024</code>；页面卸载时完整 <code>dispose()</code> 所有几何体/材质/Renderer。</li>
+      <li><strong>Agent 规划师边界与安全</strong>：所有自动施工均通过 <code>POST /town/blueprint</code> 生成待批蓝图，服务端校验 <code>locked</code> 区域锁并保留 1 份 Undo 快照；不耦合进 <code>agent-runtime</code> 内核。</li>
     </ul>
   </div>
 </body>

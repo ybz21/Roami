@@ -187,10 +187,10 @@
       <span class="badge" id="cityScore">繁荣度 140</span>
     </div>
     <div class="glass res-bar">
-      <span class="res-item"><span class="dot dot-heat"></span>热力值 <b id="resHeat">180</b></span>
-      <span class="res-item"><span class="dot dot-pr"></span>PR 钢锭 <b id="resPr">25</b></span>
-      <span class="res-item"><span class="dot dot-commit"></span>Commit 石材 <b id="resCommit">50</b></span>
-      <span class="res-item"><span class="dot dot-token"></span>闲置 Token <b id="resToken">60</b></span>
+      <span class="res-item"><span class="dot dot-commit"></span>信用点 ₵ <b id="resCredits">320</b></span>
+      <span class="res-item"><span class="dot dot-token"></span>算力 ⚡ <b id="resCompute">85</b></span>
+      <span class="res-item"><span class="dot dot-pr"></span>声望 ★ <b id="resRep">45</b></span>
+      <span class="res-item"><span class="dot dot-heat"></span>宜居度 ♥ <b id="resEco">88%</b></span>
     </div>
   </header>
 
@@ -211,10 +211,10 @@
 
   <footer class="hud-bottom">
     <div class="glass dock-group">
-      <span class="dock-label">赚热力与资源</span>
-      <button type="button" class="btn-ghost" id="simPr">+1 PR (+10 钢锭 / +20 热力)</button>
-      <button type="button" class="btn-ghost" id="simCommit">+3 Commit (+9 石材 / +12 热力)</button>
-      <button type="button" class="btn-ghost" id="simToken">烧闲置 Token (+15 能量 / +18 热力)</button>
+      <span class="dock-label">模拟真实行为入账</span>
+      <button type="button" class="btn-ghost" id="simCommit">+3 Commit (+36 ₵)</button>
+      <button type="button" class="btn-ghost" id="simToken">闲置 Token (+20 ⚡)</button>
+      <button type="button" class="btn-ghost" id="simPr">+1 PR 合并 (+15 ★ / +40 ₵)</button>
     </div>
     <div class="glass dock-group">
       <span class="dock-label">光影</span>
@@ -238,32 +238,31 @@
     const TILE = 2; // kit-cidade-lowpoly exact tile size = 2x2 units!
     const OFFSET = ((GRID - 1) * TILE) / 2;
 
-    // Curated catalog from kayquer/kit-cidade-lowpoly (all 1x1 lot = 2x2 units, CC0 1.0)
+    // Curated catalog from kayquer/kit-cidade-lowpoly (converged 3+1 economy: Credits ₵, Compute ⚡, Reputation ★ unlock)
     const SHOP_CATALOG = [
-      // Residential & Street Shops
-      { id: 'residencial/casa_simples', name: '红瓦温馨小宅', cat: 'residential', desc: '奶油墙面 + 红瓦斜顶 + 小院绿树', heat: 20, pr: 0, commit: 6, token: 0, score: 12 },
-      { id: 'residencial/casa_media', name: '中产花园洋房', cat: 'residential', desc: '双坡屋顶 + 带顶车库 + 门前花坛', heat: 35, pr: 0, commit: 10, token: 4, score: 22 },
-      { id: 'residencial/casa_medio_alta', name: '现代落地窗别墅', cat: 'residential', desc: '极简白墙 + 大面玻璃 + 庭院棕榈', heat: 55, pr: 4, commit: 12, token: 8, score: 36 },
-      { id: 'comercial/loja_esquina', name: '薄荷绿转角商铺', cat: 'residential', desc: '二层复古转角店 + 遮阳棚橱窗', heat: 40, pr: 0, commit: 10, token: 6, score: 26 },
-      { id: 'comercial/mercado', name: '社区生鲜超市', cat: 'residential', desc: '便民社区商超，提升街区活力', heat: 45, pr: 2, commit: 10, token: 6, score: 28 },
+      // Residential & Street Shops (mostly Credits ₵ only!)
+      { id: 'residencial/casa_simples', name: '红瓦温馨小宅', cat: 'residential', desc: '奶油墙面 + 红瓦斜顶 + 小院绿树', credits: 30, compute: 0, reqRep: 0, score: 12 },
+      { id: 'residencial/casa_media', name: '中产花园洋房', cat: 'residential', desc: '双坡屋顶 + 带顶车库 + 门前花坛', credits: 55, compute: 0, reqRep: 0, score: 22 },
+      { id: 'residencial/casa_medio_alta', name: '现代落地窗别墅', cat: 'residential', desc: '极简白墙 + 大面玻璃 + 庭院棕榈', credits: 90, compute: 0, reqRep: 20, score: 36 },
+      { id: 'comercial/loja_esquina', name: '薄荷绿转角商铺', cat: 'residential', desc: '二层复古转角店 + 遮阳棚橱窗', credits: 65, compute: 0, reqRep: 0, score: 26 },
+      { id: 'comercial/mercado', name: '社区生鲜超市', cat: 'residential', desc: '便民社区商超，提升街区税收', credits: 75, compute: 0, reqRep: 10, score: 28 },
 
-      // Commercial Landmarks
-      { id: 'comercial/escritorio', name: '摩天玻璃写字楼', cat: 'commercial', desc: '烟熏玻璃幕墙 + 金色楼板阶梯塔楼', heat: 90, pr: 10, commit: 14, token: 12, score: 65, producer: { role: 'PR 交付总部', agent: 'Claude Code', color: '#e3b341', res: 'pr', gain: 2, label: '+2 PR 钢锭', height: 4.1 } },
-      { id: 'comercial/hotel', name: '七层精品酒店', cat: 'commercial', desc: '奶油陶土色现代塔楼 + 宽景带状窗', heat: 80, pr: 8, commit: 12, token: 10, score: 55, producer: { role: '代码锻造中心', agent: 'Codex', color: '#3fb950', res: 'commit', gain: 3, label: '+3 Commit 石材', height: 3.9 } },
-      { id: 'comercial/banco', name: '古典穹顶银行', cat: 'commercial', desc: '石材柱廊 + 屋顶低穹顶地标', heat: 70, pr: 8, commit: 10, token: 6, score: 48 },
+      // Commercial & Agent Production Landmarks (unlock by Reputation ★, does not spend ★!)
+      { id: 'comercial/escritorio', name: '摩天玻璃写字楼', cat: 'commercial', desc: 'Agent 生产总部 · 持续产出信用点与声望', credits: 140, compute: 20, reqRep: 30, score: 65, producer: { role: 'PR 交付总部', agent: 'Claude Code', color: '#e3b341', res: 'credits', gain: 12, label: '+12 ₵', height: 4.1 } },
+      { id: 'comercial/hotel', name: '七层精品酒店', cat: 'commercial', desc: '代码锻造中心 · 持续产出信用点', credits: 120, compute: 15, reqRep: 25, score: 55, producer: { role: '代码锻造中心', agent: 'Codex', color: '#3fb950', res: 'credits', gain: 10, label: '+10 ₵', height: 3.9 } },
+      { id: 'comercial/banco', name: '古典穹顶银行', cat: 'commercial', desc: '石材柱廊地标，提升全城税收倍率', credits: 110, compute: 10, reqRep: 20, score: 48 },
 
       // Energy & Eco
-      { id: 'comercial/posto_recarga', name: '光伏快充站', cat: 'eco', desc: '太阳能顶棚 + 电动车快充桩', heat: 40, pr: 2, commit: 6, token: 14, score: 32, producer: { role: '光伏能源站', agent: '定时巡检', color: '#58a6ff', res: 'heat', gain: 4, label: '+4 热力', height: 1.9 } },
-      { id: 'energia/torre_celular', name: '算力通信塔', cat: 'eco', desc: '红白钢架信号塔，把闲置 Token 化作覆盖全城的算力', heat: 50, pr: 4, commit: 6, token: 18, score: 40, producer: { role: 'Token 算力塔', agent: '内置智能体', color: '#58a6ff', res: 'token', gain: 4, label: '+4 Token 能量', height: 3.4 } },
-      { id: 'parques/parede_verde', name: '垂直森林大厦', cat: 'eco', desc: '外墙布满绿植模块的生态建筑', heat: 65, pr: 4, commit: 10, token: 14, score: 46 },
-      { id: 'terreno/arvores_mata', name: '城市小森林', cat: 'eco', desc: '多种低多边形绿树与灌木林地', heat: 15, pr: 0, commit: 4, token: 4, score: 15, replacesTerrain: true },
+      { id: 'comercial/posto_recarga', name: '光伏快充站', cat: 'eco', desc: '太阳能顶棚 · 稳定补给城市算力', credits: 60, compute: 10, reqRep: 0, score: 32, producer: { role: '光伏能源站', agent: '定时巡检', color: '#58a6ff', res: 'compute', gain: 4, label: '+4 ⚡', height: 1.9 } },
+      { id: 'energia/torre_celular', name: '算力通信塔', cat: 'eco', desc: '红白钢架塔 · 将闲置 Token 转为城市算力', credits: 80, compute: 15, reqRep: 15, score: 40, producer: { role: '算力研发塔', agent: '内置智能体', color: '#58a6ff', res: 'compute', gain: 6, label: '+6 ⚡', height: 3.4 } },
+      { id: 'parques/parede_verde', name: '垂直森林大厦', cat: 'eco', desc: '外墙布满绿植，大幅提升城市宜居度 ♥', credits: 95, compute: 10, reqRep: 20, score: 46, ecoBonus: 6 },
+      { id: 'terreno/arvores_mata', name: '城市小森林', cat: 'eco', desc: '低多边形绿树林地，提升宜居度 ♥', credits: 25, compute: 0, reqRep: 0, score: 15, ecoBonus: 4, replacesTerrain: true },
     ];
 
     const state = {
-      heat: 180,
-      pr: 25,
-      commit: 50,
-      token: 60,
+      credits: 320,
+      compute: 85,
+      rep: 45,
       shopCat: 'residential',
       selected: { x: 2, z: 2 },
       rotationStep: 0, // 0..3 => 0, 90, 180, 270 deg
@@ -531,14 +530,13 @@
       const pick = prodTagNodes[Math.floor(Math.random() * prodTagNodes.length)];
       const pr = pick.prod;
       state[pr.res] += pr.gain;
-      if (pr.res !== 'heat') state.heat += 2;
       renderHud();
       const el = document.createElement('div');
       el.className = 'float-gain';
       el.style.color = pr.color;
       el.textContent = pr.label;
       overlayLayer.appendChild(el);
-      floatGains.push({ el, wx: pick.wx, wy: pick.wy + 0.45, wz: pick.wz, life: 1 });
+      floatGains.push({ el, wx: pick.wx, wy: pick.wy + 1.05, wz: pick.wz, life: 1 });
     }, 2400);
 
     // Real CC0 vehicles driving along the cross roads
@@ -619,10 +617,14 @@
     // SHOP & HUD RENDERING
     // =========================================================================
     function renderHud() {
-      document.getElementById('resHeat').textContent = state.heat;
-      document.getElementById('resPr').textContent = state.pr;
-      document.getElementById('resCommit').textContent = state.commit;
-      document.getElementById('resToken').textContent = state.token;
+      document.getElementById('resCredits').textContent = state.credits;
+      document.getElementById('resCompute').textContent = state.compute;
+      document.getElementById('resRep').textContent = state.rep;
+      const ecoCount = state.placements.reduce((s, p) => {
+        const m = SHOP_CATALOG.find(c => c.id === p.modelId);
+        return s + (m?.ecoBonus || 0);
+      }, 72);
+      document.getElementById('resEco').textContent = Math.min(100, ecoCount) + '%';
       const score = state.placements.reduce((s, p) => {
         const m = SHOP_CATALOG.find(c => c.id === p.modelId);
         return s + (m ? m.score : 10);
@@ -631,10 +633,11 @@
     }
 
     function canAfford(m) {
-      return state.heat >= m.heat && state.pr >= m.pr && state.commit >= m.commit && state.token >= m.token;
+      return state.credits >= m.credits && state.compute >= m.compute && state.rep >= m.reqRep;
     }
     function spend(m) {
-      state.heat -= m.heat; state.pr -= m.pr; state.commit -= m.commit; state.token -= m.token;
+      state.credits -= m.credits; state.compute -= m.compute;
+      // Reputation ★ is an unlock threshold and never spent!
     }
 
     function renderShop() {
@@ -673,10 +676,9 @@
               <strong>${m.name}</strong>
               <small>${m.desc}</small>
               <div class="costs">
-                <span class="c-heat">热力 ${m.heat}</span>
-                ${m.pr ? `<span class="c-pr">PR ${m.pr}</span>` : ''}
-                ${m.commit ? `<span class="c-cm">Commit ${m.commit}</span>` : ''}
-                ${m.token ? `<span class="c-tk">Token ${m.token}</span>` : ''}
+                <span class="c-cm">信用点 ${m.credits} ₵</span>
+                ${m.compute ? `<span class="c-tk">算力 ${m.compute} ⚡</span>` : ''}
+                ${m.reqRep ? `<span class="c-pr">需声望 ${m.reqRep} ★</span>` : ''}
               </div>
             </div>
             <span style="color:var(--accent);font-weight:600;white-space:nowrap;">购买</span>
@@ -697,11 +699,11 @@
       const delBtn = document.getElementById('delPlacedBtn');
       if (delBtn && existing) {
         delBtn.onclick = async () => {
-          if (existingMeta) state.heat += Math.floor(existingMeta.heat / 2);
+          if (existingMeta) state.credits += Math.floor(existingMeta.credits / 2);
           state.placements = state.placements.filter(p => !(p.x === x && p.z === z));
           await syncBuildings();
           renderHud(); renderShop();
-          showToast('已拆除并返还一半热力值');
+          showToast('已拆除并返还一半信用点 ₵');
         };
       }
 
@@ -734,9 +736,9 @@
       if (e.key === 'r' || e.key === 'R') document.getElementById('rotateBtn').click();
     });
 
-    document.getElementById('simPr').onclick = () => { state.pr += 10; state.heat += 20; renderHud(); renderShop(); showToast('PR 合并：钢锭 +10，热力 +20'); };
-    document.getElementById('simCommit').onclick = () => { state.commit += 9; state.heat += 12; renderHud(); renderShop(); showToast('Commit 提交：石材 +9，热力 +12'); };
-    document.getElementById('simToken').onclick = () => { state.token += 15; state.heat += 18; renderHud(); renderShop(); showToast('闲置 Token 转化：能量 +15，热力 +18'); };
+    document.getElementById('simPr').onclick = () => { state.rep += 15; state.credits += 40; renderHud(); renderShop(); showToast('PR 合并：声望 +15 ★（永久解锁），信用点 +40 ₵'); };
+    document.getElementById('simCommit').onclick = () => { state.credits += 36; renderHud(); renderShop(); showToast('Commit 提交：信用点 +36 ₵'); };
+    document.getElementById('simToken').onclick = () => { state.compute += 20; renderHud(); renderShop(); showToast('闲置 Token 转化：算力 +20 ⚡'); };
     document.querySelectorAll('.mood-btn').forEach(b => b.onclick = () => applyMood(b.dataset.mood));
     document.getElementById('toggleProdFocus').onclick = (e) => {
       state.prodFocus = !state.prodFocus;
@@ -790,8 +792,9 @@
       controls.update();
       renderer.render(scene, camera);
 
-      // Update 3D projected Agent production labels & rising resource gains
+      // Update 3D projected Agent production labels (only shown in Highlight mode to keep roofs clean!) & rising resource gains
       for (const n of prodTagNodes) {
+        if (!state.prodFocus) { n.el.style.display = 'none'; continue; }
         const sc = projectToScreen(n.wx, n.wy, n.wz);
         if (!sc) { n.el.style.display = 'none'; continue; }
         n.el.style.display = 'inline-flex';
