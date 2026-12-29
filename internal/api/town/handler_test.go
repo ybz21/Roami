@@ -169,8 +169,9 @@ func TestBuyIdempotencyConflictPatchStashInventoryLayoutRoadsDistrictUndo(t *tes
 	if wbDup.Code != http.StatusOK {
 		t.Fatalf("idempotent replay = %d", wbDup.Code)
 	}
+	starterCount := len(StarterPlacements(store.World(), store.Catalog(), now.Unix()))
 	st, _ = store.Snapshot()
-	if len(st.Placements) != 1 || st.Balance.Credits != 282 {
+	if len(st.Placements) != starterCount+1 || st.Balance.Credits != 282 {
 		t.Fatalf("replay mutated state: placements=%d credits=%d", len(st.Placements), st.Balance.Credits)
 	}
 
@@ -196,7 +197,7 @@ func TestBuyIdempotencyConflictPatchStashInventoryLayoutRoadsDistrictUndo(t *tes
 		t.Fatalf("POST /undo = %d: %s", wu.Code, wu.Body.String())
 	}
 	st, _ = store.Snapshot()
-	if len(st.Placements) != 0 {
+	if len(st.Placements) != starterCount {
 		t.Fatalf("undo did not remove placement")
 	}
 	// Starter 300 + 2 commits (24) = 324; the 30-credit buy was refunded while both commits stayed settled!
@@ -220,7 +221,7 @@ func TestBuyIdempotencyConflictPatchStashInventoryLayoutRoadsDistrictUndo(t *tes
 		t.Fatalf("buy #2 = %d: %s", wb2.Code, wb2.Body.String())
 	}
 	st, _ = store.Snapshot()
-	b1 = st.Placements[0]
+	b1 = st.Placements[len(st.Placements)-1]
 
 	// Upgrade to Tier 2 (costs 45 credits + 20 compute) and lock.
 	wp := doJSON(t, r, http.MethodPatch, "/api/town/placements/"+b1.ID, map[string]any{
@@ -254,7 +255,7 @@ func TestBuyIdempotencyConflictPatchStashInventoryLayoutRoadsDistrictUndo(t *tes
 		t.Fatalf("stash = %d: %s", wst.Code, wst.Body.String())
 	}
 	st, _ = store.Snapshot()
-	if len(st.Placements) != 0 || len(st.Inventory) != 1 || st.Inventory[0].Tier != 2 || st.Inventory[0].InvestedCredits != 75 {
+	if len(st.Placements) != starterCount || len(st.Inventory) != 1 || st.Inventory[0].Tier != 2 || st.Inventory[0].InvestedCredits != 75 {
 		t.Fatalf("unexpected inventory after stash: %+v", st.Inventory)
 	}
 
@@ -267,7 +268,7 @@ func TestBuyIdempotencyConflictPatchStashInventoryLayoutRoadsDistrictUndo(t *tes
 		t.Fatalf("inventory place = %d: %s", wpl.Code, wpl.Body.String())
 	}
 	st, _ = store.Snapshot()
-	if st.Balance.Credits != creditsBefore || len(st.Placements) != 1 || st.Placements[0].Tier != 2 {
+	if st.Balance.Credits != creditsBefore || len(st.Placements) != starterCount+1 || st.Placements[len(st.Placements)-1].Tier != 2 {
 		t.Fatalf("inventory place did not preserve free placement/tier")
 	}
 

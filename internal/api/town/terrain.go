@@ -125,6 +125,63 @@ func StarterRoads(world *WorldTerrain) []RoadCell {
 	return roads
 }
 
+// StarterPlacements returns a curated initial coastal village inside starter chunk_3_3
+// (houses, corner shop, scenic trees, wooden pier, and fishing boat on Cloud Bay).
+// All starter placements have InvestedCredits=0 and can be freely relocated, stashed, or demolished.
+func StarterPlacements(world *WorldTerrain, cat *Catalog, nowUnix int64) []BuildingInstance {
+	if world == nil || cat == nil {
+		return []BuildingInstance{}
+	}
+	sx0, sz0 := StarterChunkX*ChunkSize, StarterChunkZ*ChunkSize
+	type seedSpec struct {
+		id      string
+		modelID string
+		lx, lz  int
+		rot     int
+	}
+	specs := []seedSpec{
+		{id: "starter-house-1", modelID: "residencial/casa_simples", lx: 5, lz: 5, rot: 1},
+		{id: "starter-house-2", modelID: "residencial/casa_simples_b", lx: 5, lz: 6, rot: 1},
+		{id: "starter-shop-1", modelID: "comercial/loja_esquina", lx: 8, lz: 5, rot: 2},
+		{id: "starter-house-3", modelID: "residencial/casa_simples", lx: 6, lz: 9, rot: 0},
+		{id: "starter-tree-1", modelID: "vegetacao/ipe_amarelo", lx: 4, lz: 4, rot: 0},
+		{id: "starter-tree-2", modelID: "vegetacao/araucaria", lx: 9, lz: 4, rot: 0},
+		{id: "starter-dock-1", modelID: "beira_rio/trapiche", lx: 12, lz: 12, rot: 3},
+		{id: "starter-boat-1", modelID: "beira_rio/barco_pesca", lx: 14, lz: 13, rot: 2},
+	}
+	out := make([]BuildingInstance, 0, len(specs))
+	for _, sp := range specs {
+		item, ok := cat.ByID(sp.modelID)
+		if !ok {
+			continue
+		}
+		gx, gz := sx0+sp.lx, sz0+sp.lz
+		cell, ok := world.At(gx, gz)
+		if !ok {
+			continue
+		}
+		if item.Water && cell.Terrain != TerrainWater {
+			continue
+		}
+		if !item.Water && (cell.Terrain == TerrainWater || cell.Terrain == TerrainHill || cell.Terrain == TerrainRamp) {
+			continue
+		}
+		out = append(out, BuildingInstance{
+			ID:              sp.id,
+			ModelID:         item.ModelID,
+			X:               gx,
+			Z:               gz,
+			W:               item.W,
+			H:               item.H,
+			Rot:             sp.rot,
+			Tier:            1,
+			InvestedCredits: 0,
+			BuiltAt:         nowUnix,
+		})
+	}
+	return out
+}
+
 // GenerateWorld deterministically produces the 128x128 mountain-and-sea terrain grid.
 // Uses pure integer hash value-noise so the output is bit-identical across platforms.
 func GenerateWorld(seed int64) *WorldTerrain {
@@ -142,28 +199,34 @@ func GenerateWorld(seed int64) *WorldTerrain {
 			n1 := fbm2D(seed, x, z)
 			n2 := fbm2D(seed^0x5a3c9e17, x+37, z+91)
 
-			// South bay & East sea coastline.
+			// South bay & East sea coastline — wide, unmistakable coastal sea around the peninsula.
 			southCoast := float64(z) + (n1-0.5)*14.0
 			eastCoast := float64(x) + (n2-0.5)*14.0
-			if southCoast > 111.0 || eastCoast > 113.0 {
+			if southCoast > 100.0 || eastCoast > 102.0 {
 				w.Cells[idx] = TerrainCell{Terrain: TerrainWater, Elevation: ElevationFlat}
 				continue
 			}
 
-			// Cloud Lake centered near (64, 64), dipping into the SE corner of chunk_3_3.
-			dxLake := float64(x) - 64.5
-			dzLake := float64(z) - 64.5
-			lakeDist := math.Sqrt(dxLake*dxLake+dzLake*dzLake) + (n2-0.5)*3.0
-			if lakeDist < 8.5 {
+			// Wide scenic Cloud Bay (云湖湾) sweeping across the SE edge of starter chunk_3_3 into chunk_4_3/3_4/4_4.
+			dxLake := float64(x) - 70.0
+			dzLake := float64(z) - 69.0
+			lakeDist := math.Sqrt(dxLake*dxLake+dzLake*dzLake) + (n2-0.5)*3.5
+			if lakeDist < 14.5 {
 				w.Cells[idx] = TerrainCell{Terrain: TerrainWater, Elevation: ElevationFlat}
 				continue
 			}
 
-			// Northern ridge ("Beiling") hills plus scattered inland hills.
-			northRidge := float64(32-z)/32.0 + (n1 - 0.45)
+			// Northern ridge ("Beiling") hills, scenic NW ridge visible from starter town, plus scattered inland hills.
+			northRidge := float64(46-z)/34.0 + (n1 - 0.42)
+			nwPeak := 0.0
+			if x < 54 && z < 47 {
+				nwPeak = float64(47-z)/22.0 + (n2 - 0.35)
+			}
 			inlandHill := n1*0.7 + n2*0.3
-			if (z < 36 && northRidge > 0.52) || (z >= 36 && z < 96 && x < 96 && inlandHill > 0.77) {
-				w.Cells[idx] = TerrainCell{Terrain: TerrainHill, Elevation: ElevationHill}
+			if (z < 46 && northRidge > 0.50) || nwPeak > 0.48 || (z >= 46 && z < 92 && x < 92 && inlandHill > 0.76) {
+				// Vary hill elevation deterministically between 0.8 and 1.8 for multi-tiered 3D mountain ridges.
+				elev := ElevationHill + 0.4 + math.Round(n1*4.0)*0.25
+				w.Cells[idx] = TerrainCell{Terrain: TerrainHill, Elevation: elev}
 				continue
 			}
 

@@ -149,7 +149,15 @@ func TestDistrictAndBuildingBindingsOptimisticLockAndPreserveBuildings(t *testin
 	if _, exists := unbindDistResp.Data.DistrictBindings["chunk_3_3"]; exists {
 		t.Fatalf("expected district binding removed")
 	}
-	if len(unbindDistResp.Data.Placements) != 1 || unbindDistResp.Data.Placements[0].ID != bld.ID {
+	hasBld := func(list []BuildingInstance) bool {
+		for _, p := range list {
+			if p.ID == bld.ID {
+				return true
+			}
+		}
+		return false
+	}
+	if !hasBld(unbindDistResp.Data.Placements) {
 		t.Fatalf("unbinding district must preserve placed buildings, got %+v", unbindDistResp.Data.Placements)
 	}
 
@@ -167,7 +175,7 @@ func TestDistrictAndBuildingBindingsOptimisticLockAndPreserveBuildings(t *testin
 	if _, exists := unbindBldResp.Data.BuildingBindings[bld.ID]; exists {
 		t.Fatalf("expected building binding removed")
 	}
-	if len(unbindBldResp.Data.Placements) != 1 || unbindBldResp.Data.Placements[0].ID != bld.ID {
+	if !hasBld(unbindBldResp.Data.Placements) {
 		t.Fatalf("unbinding building must preserve placed building, got %+v", unbindBldResp.Data.Placements)
 	}
 
@@ -176,7 +184,7 @@ func TestDistrictAndBuildingBindingsOptimisticLockAndPreserveBuildings(t *testin
 	if err != nil {
 		t.Fatalf("reloaded Snapshot: %v", err)
 	}
-	if len(reloaded.DistrictBindings) != 0 || len(reloaded.BuildingBindings) != 0 || len(reloaded.Placements) != 1 {
+	if len(reloaded.DistrictBindings) != 0 || len(reloaded.BuildingBindings) != 0 || !hasBld(reloaded.Placements) {
 		t.Fatalf("unexpected reloaded state: %+v", reloaded)
 	}
 }
