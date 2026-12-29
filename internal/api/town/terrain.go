@@ -199,19 +199,25 @@ func GenerateWorld(seed int64) *WorldTerrain {
 			n1 := fbm2D(seed, x, z)
 			n2 := fbm2D(seed^0x5a3c9e17, x+37, z+91)
 
-			// South bay & East sea coastline — wide, unmistakable coastal sea around the peninsula.
-			southCoast := float64(z) + (n1-0.5)*14.0
-			eastCoast := float64(x) + (n2-0.5)*14.0
-			if southCoast > 100.0 || eastCoast > 102.0 {
-				w.Cells[idx] = TerrainCell{Terrain: TerrainWater, Elevation: ElevationFlat}
+			// Open coastal sea on the South & East right beside starter chunk_3_3 (z >= 66 or x >= 68),
+			// with scenic outer archipelago islands further out so players can build bridges & harbors.
+			southCoast := float64(z) + (n1-0.5)*7.0
+			eastCoast := float64(x) + (n2-0.5)*7.0
+			if southCoast > 67.5 || eastCoast > 69.5 {
+				// Leave a few scenic offshore islands in the deep sea for late-game expansion.
+				if (z > 82 || x > 84) && n1*0.6+n2*0.4 > 0.68 {
+					w.Cells[idx] = TerrainCell{Terrain: TerrainGrass, Elevation: ElevationFlat}
+				} else {
+					w.Cells[idx] = TerrainCell{Terrain: TerrainWater, Elevation: ElevationFlat}
+				}
 				continue
 			}
 
-			// Wide scenic Cloud Bay (云湖湾) sweeping across the SE edge of starter chunk_3_3 into chunk_4_3/3_4/4_4.
-			dxLake := float64(x) - 70.0
-			dzLake := float64(z) - 69.0
-			lakeDist := math.Sqrt(dxLake*dxLake+dzLake*dzLake) + (n2-0.5)*3.5
-			if lakeDist < 14.5 {
+			// Small, cozy inland pond (only ~4 tiles radius) near the NW-mid edge — never an oversized lake.
+			dxLake := float64(x) - 52.0
+			dzLake := float64(z) - 43.0
+			lakeDist := math.Sqrt(dxLake*dxLake+dzLake*dzLake) + (n2-0.5)*1.5
+			if lakeDist < 3.6 {
 				w.Cells[idx] = TerrainCell{Terrain: TerrainWater, Elevation: ElevationFlat}
 				continue
 			}
@@ -245,8 +251,8 @@ func GenerateWorld(seed int64) *WorldTerrain {
 		for x := sx0; x < sx0+ChunkSize; x++ {
 			idx := z*WorldSize + x
 			lx, lz := x-sx0, z-sz0
-			// Preserve SE corner lake (lx >= 11 && lz >= 11, excluding the outermost corner bevel).
-			if lx >= 11 && lz >= 11 && (lx+lz) >= 23 {
+			// Keep a compact SE harbor cove (lx >= 12 && lz >= 12) opening seamlessly into the southern/eastern sea.
+			if lx >= 12 && lz >= 12 && (lx+lz) >= 24 {
 				w.Cells[idx] = TerrainCell{Terrain: TerrainWater, Elevation: ElevationFlat}
 				continue
 			}

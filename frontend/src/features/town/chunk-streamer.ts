@@ -73,11 +73,10 @@ export function getDistrictStatus(cx: number, cz: number, unlocked: ReadonlySet<
 
 /** Deterministic mountain-sea geography classification for the 8x8 = 64 districts. */
 export function getDistrictBiome(cx: number, cz: number): DistrictBiome {
-  if ((cx === 3 && cz === 3) || (cx === 4 && cz === 3)) return 'lake'
-  if (cx >= 6) return 'coast'
+  if (cx === 3 && cz === 3) return 'lake'
+  if (cx >= 4 || cz >= 4) return 'coast'
   if (cz <= 1) return 'mountain'
-  if (cx <= 1 && cz >= 2 && cz <= 5) return 'forest'
-  if ((cx + cz * 2) % 5 === 0 && cz >= 5) return 'forest'
+  if (cx <= 1 && cz >= 2 && cz <= 3) return 'forest'
   return 'plain'
 }
 
