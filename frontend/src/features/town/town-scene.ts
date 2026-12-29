@@ -448,8 +448,8 @@ export class TownSceneController {
     const chunkSpan = CHUNK_SIZE * TILE_UNIT
 
     // 1. Vast continuous green mainland horizon extending North, West, and East (strictly inland behind the
-    // southern harbor coastline at z ≈ +8 world units) so it never overlaps the active waterfront piers/boats.
-    const coastWorldZ = 8
+    // northernmost curve of the southern coastline at z ≈ -8 world units) so it never covers the open sea.
+    const coastWorldZ = -8
     const mainlandDepth = 420
     const mainlandWidth = 860
     const mainlandGeo = new THREE.PlaneGeometry(mainlandWidth, mainlandDepth)

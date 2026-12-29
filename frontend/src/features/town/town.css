@@ -1001,7 +1001,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--sp-3);
-  width: min(820px, 100%);
+  width: min(740px, 100%);
   max-height: 100%;
   padding: var(--sp-4);
   border-radius: var(--r-card);
@@ -1039,145 +1039,199 @@
   color: var(--text-dim);
 }
 
-.town-map-legend {
+.town-map-body {
+  display: flex;
+  align-items: stretch;
+  gap: var(--sp-4);
+  min-height: 0;
+}
+
+.town-map-visual-stage {
+  position: relative;
+  width: min(448px, 60vh);
+  height: min(448px, 60vh);
+  flex-shrink: 0;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  overflow: hidden;
+  background: var(--bg-base);
+}
+
+.town-map-visual-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+}
+
+.town-map-grid-overlay {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  grid-template-rows: repeat(8, 1fr);
+}
+
+.town-district-cell {
+  position: relative;
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: transparent;
+  color: var(--text-bright);
+  font: inherit;
+  cursor: pointer;
+  transition: background-color 120ms ease, box-shadow 120ms ease;
+}
+
+.town-district-cell.unlocked {
+  border-color: var(--ok-border);
+  background: transparent;
+}
+
+.town-district-cell.purchasable {
+  border-color: var(--warn-border);
+  background: rgba(245, 166, 35, 0.14);
+}
+
+.town-district-cell.locked {
+  background: rgba(10, 16, 28, 0.48);
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+.town-district-cell.focus {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.town-district-cell.selected {
+  box-shadow: inset 0 0 0 2px var(--text-bright);
+  z-index: 1;
+}
+
+:where(html[data-pointer="fine"]) .town-district-cell:hover {
+  box-shadow: inset 0 0 0 2px var(--accent);
+  z-index: 2;
+}
+
+:where(html[data-pointer="fine"]) .town-district-cell.purchasable:hover {
+  background: rgba(245, 166, 35, 0.28);
+}
+
+:where(html[data-pointer="fine"]) .town-district-cell.locked:hover {
+  background: rgba(10, 16, 28, 0.34);
+}
+
+.town-district-pin {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: var(--r-pill);
+  background: var(--accent-solid);
+  color: var(--text-bright);
+}
+
+.town-district-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--r-pill);
+  font-size: var(--fs-micro);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  background: rgba(12, 18, 30, 0.78);
+  color: var(--text-bright);
+}
+
+.town-district-badge.unlocked {
+  border: 1px solid var(--ok-border);
+  color: var(--ok);
+}
+
+.town-district-badge.purchasable {
+  border: 1px solid var(--warn-border);
+  color: var(--warn);
+}
+
+.town-map-inspector {
+  flex: 1;
+  min-width: 210px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
   gap: var(--sp-3);
+}
+
+.town-map-legend-col {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-container);
   font-size: var(--fs-meta);
   color: var(--text-dim);
-  flex-shrink: 0;
 }
 
 .town-map-legend-item {
   display: inline-flex;
   align-items: center;
-  gap: var(--sp-1);
+  gap: var(--sp-2);
 }
 
-.town-map-grid {
-  display: grid;
-  grid-template-columns: repeat(8, minmax(0, 1fr));
-  gap: var(--sp-1);
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-}
-
-.town-district-cell {
+.town-map-detail-card {
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  gap: 2px;
-  min-height: 64px;
-  padding: var(--sp-1) var(--sp-2);
-  border-radius: var(--r-xs);
+  gap: var(--sp-3);
+  padding: var(--sp-3);
+  border-radius: var(--r-sm);
   border: 1px solid var(--border-subtle);
   background: var(--bg-container);
-  color: var(--text-bright);
-  text-align: left;
-  font: inherit;
-  cursor: pointer;
 }
 
-.town-district-cell.unlocked {
-  border-color: var(--ok-border);
-  background: var(--ok-soft);
-}
-
-.town-district-cell.purchasable {
-  border-color: var(--warn-border);
-  background: var(--warn-soft);
-}
-
-.town-district-cell.locked {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-.town-district-cell.focus {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-
-.town-district-cell.selected {
-  border-color: var(--accent-border);
-  box-shadow: 0 0 0 1px var(--accent);
-}
-
-:where(html[data-pointer="fine"]) .town-district-cell:not(:disabled):hover {
-  border-color: var(--accent-border);
-  background: var(--bg-base);
-}
-
-.town-district-top {
+.town-map-detail-head {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
-  gap: var(--sp-1);
-  font-size: var(--fs-micro);
-  color: var(--text-dim);
-}
-
-.town-district-coord {
-  font-variant-numeric: tabular-nums;
-}
-
-.town-district-biome {
-  font-size: var(--fs-meta);
-  font-weight: 600;
-  color: var(--text-bright);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.town-district-foot {
-  font-size: var(--fs-micro);
-  color: var(--text-dim);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.town-district-price {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  color: var(--warn);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
-.town-map-action-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-3);
-  padding: var(--sp-2) var(--sp-3);
-  border-radius: var(--r-sm);
-  border: 1px solid var(--warn-border);
-  background: var(--bg-container);
-  flex-shrink: 0;
-}
-
-.town-map-action-info {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  font-size: var(--fs-meta);
-  color: var(--text-dim);
-}
-
-.town-map-action-info strong {
-  font-size: var(--fs-sm);
-  color: var(--text-bright);
-}
-
-.town-map-action-btns {
-  display: flex;
-  align-items: center;
   gap: var(--sp-2);
+}
+
+.town-map-detail-head strong {
+  font-size: var(--fs-body);
+  color: var(--text-bright);
+}
+
+.town-map-detail-coord {
+  font-size: var(--fs-meta);
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.town-map-detail-desc {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  font-size: var(--fs-sm);
+  color: var(--text-dim);
+  line-height: 1.45;
+}
+
+.town-map-primary-btn {
+  width: 100%;
+  justify-content: center;
+  padding: var(--sp-2) var(--sp-3);
 }
 
 /* ── Layout Organization Mode Bar ── */
