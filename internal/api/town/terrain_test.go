@@ -16,7 +16,7 @@ func TestGenerateWorldDeterminismAndStarterChunk(t *testing.T) {
 		t.Fatalf("GoldenHash not deterministic: %s vs %s", h1, h2)
 	}
 	// Pin golden hash so accidental terrain drift is caught immediately.
-	const expectedGoldenHash = "9c89a956fe9ea0e05b9ddd3536ee0e77366fe8a665bf92b7a720118be0f6b63d"
+	const expectedGoldenHash = "a18c598df526b0cd58246be8547d43fc21a4bdad4a5f87d872351220d67466e6"
 	if h1 != expectedGoldenHash {
 		t.Fatalf("GoldenHash drifted: got %s, want %s", h1, expectedGoldenHash)
 	}

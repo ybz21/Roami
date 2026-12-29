@@ -848,6 +848,12 @@ export default function TownWorkspace() {
     sceneRef.current?.setHighlightProduction(highlightProd)
   }, [highlightProd])
 
+  useEffect(() => {
+    if (simulation.clock) {
+      sceneRef.current?.setWorldHour?.(simulation.clock.hour)
+    }
+  }, [simulation.clock])
+
   // Sync placement footprint ghost preview.
   useEffect(() => {
     const scene = sceneRef.current
@@ -973,16 +979,20 @@ export default function TownWorkspace() {
       try {
         const next = await unlockDistrict({ version: state.version, districtId: distId })
         setState(next)
-        void streamerRef.current?.ensureChunkLoaded(cx, cz)
+        await streamerRef.current?.ensureChunkLoaded(cx, cz)
+        syncChunksFromStreamer()
         const biomeName = t(`town.biome.${getDistrictBiome(cx, cz)}`)
         message.success(t('town.districtUnlockOk', { name: `${biomeName} (${cx}, ${cz})` }))
+        // Immediately close map modal and glide camera onto the newly unlocked district so the player can see & build right away.
+        setMapOpen(false)
+        handleFlyToDistrict(cx, cz)
       } catch (err) {
         handleApiError(err)
       } finally {
         setBusy(false)
       }
     },
-    [busy, handleApiError, previewMode, state, t],
+    [busy, handleApiError, handleFlyToDistrict, previewMode, state, syncChunksFromStreamer, t],
   )
 
   const handleToggleLayoutMode = useCallback(() => {
