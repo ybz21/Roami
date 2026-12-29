@@ -54,7 +54,7 @@ import LayoutModeBar, {
   type LayoutDraft,
 } from './LayoutModeBar'
 import TownCatalogPanel, { type SidebarTab } from './TownCatalogPanel'
-import TownHud from './TownHud'
+import TownHud, { TownSimDock } from './TownHud'
 import TownInspector from './TownInspector'
 import TownMinimap, { type TownMinimapHandle } from './TownMinimap'
 import {
@@ -1251,12 +1251,6 @@ export default function TownWorkspace() {
           setSidebarOpen(true)
           setSidebarTab('inventory')
         }}
-        simClock={simulation.clock}
-        simMetrics={simulation.metrics}
-        heatmapLayer={heatmapLayer}
-        onSetSimSpeed={handleSetSimSpeed}
-        onToggleSimPause={handleToggleSimPause}
-        onSelectHeatmap={handleSelectHeatmap}
         codexOpen={codexOpen}
         onToggleCodex={() => setCodexOpen((v) => !v)}
         blueprintsOpen={blueprintsOpen}
@@ -1307,7 +1301,16 @@ export default function TownWorkspace() {
       )}
 
       <div className="town-body">
-        <div className="town-stage-wrap" ref={stageRef}>
+        <div
+          className="town-stage-wrap"
+          ref={stageRef}
+          onContextMenu={(e) => {
+            if (toolMode.kind !== 'inspect') {
+              e.preventDefault()
+              setToolMode({ kind: 'inspect' })
+            }
+          }}
+        >
           <TownMinimap
             ref={minimapRef}
             state={effectiveState}
@@ -1323,36 +1326,40 @@ export default function TownWorkspace() {
             onUnlockDistrict={(id, cx, cz) => void handleUnlockDistrict(id, cx, cz)}
           />
 
-          <div className="town-stage-status">
-            <span className="town-stage-pill">
-              {t('town.chunkActiveLabel', {
-                biome: activeBiome,
-                cx: focusChunk.cx,
-                cz: focusChunk.cz,
-                loaded: activeChunks.length,
-              })}
-            </span>
-            <DistrictProjectionPlaque
-              state={effectiveState}
-              focusCx={focusChunk.cx}
-              focusCz={focusChunk.cz}
-              projects={projects}
-              busy={busy}
-              previewMode={previewMode || layoutMode}
-              onBindDistrict={handleBindDistrict}
-              onNavigate={navigateWithCameraSave}
-              onFlyToDistrict={handleFlyToDistrict}
-            />
-            {hoveredCell && (
+          {mapOpen && (
+            <div className="town-stage-status">
               <span className="town-stage-pill">
-                {t('town.tileSelected', {
-                  x: hoveredCell.x,
-                  z: hoveredCell.z,
-                  terrain: t(`town.terrain.${hoveredCell.terrain}`),
+                {t('town.chunkActiveLabel', {
+                  biome: activeBiome,
+                  cx: focusChunk.cx,
+                  cz: focusChunk.cz,
+                  loaded: activeChunks.length,
                 })}
               </span>
-            )}
-          </div>
+              <DistrictProjectionPlaque
+                state={effectiveState}
+                focusCx={focusChunk.cx}
+                focusCz={focusChunk.cz}
+                projects={projects}
+                busy={busy}
+                previewMode={previewMode || layoutMode}
+                onBindDistrict={handleBindDistrict}
+                onNavigate={navigateWithCameraSave}
+                onFlyToDistrict={handleFlyToDistrict}
+              />
+            </div>
+          )}
+
+          {!selectedBuilding && !layoutMode && (
+            <TownSimDock
+              simClock={simulation.clock}
+              simMetrics={simulation.metrics}
+              heatmapLayer={heatmapLayer}
+              onSetSimSpeed={handleSetSimSpeed}
+              onToggleSimPause={handleToggleSimPause}
+              onSelectHeatmap={handleSelectHeatmap}
+            />
+          )}
 
           {heatmapLayer !== 'none' && (
             <div

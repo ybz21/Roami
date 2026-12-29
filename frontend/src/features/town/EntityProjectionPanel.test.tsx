@@ -10,7 +10,7 @@ import {
   MAX_BUILDING_SESSIONS,
   selectBuildingSessions,
 } from './EntityProjectionPanel'
-import TownHud, { formatSimClockTime } from './TownHud'
+import TownHud, { formatSimClockTime, TownSimDock } from './TownHud'
 import TownInspector from './TownInspector'
 import type { CityMetrics, WorldClockState } from './sim'
 import type { BuildingInstance, TownState } from './types'
@@ -256,6 +256,8 @@ describe('TownHud Phase 4 simulation bar', () => {
           catalogOpen={true}
           onToggleCatalog={vi.fn()}
           onOpenInventory={vi.fn()}
+        />
+        <TownSimDock
           simClock={clock}
           simMetrics={metrics}
           heatmapLayer="power"
@@ -277,7 +279,8 @@ describe('TownHud Phase 4 simulation bar', () => {
     fireEvent.click(screen.getByRole('button', { name: /暂停|Pause/ }))
     expect(onToggleSimPause).toHaveBeenCalledTimes(1)
 
-    fireEvent.click(screen.getByRole('button', { name: /交通|Traffic/ }))
+    fireEvent.click(screen.getByRole('button', { name: /电力|Power/ }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /交通|Traffic/ }))
     expect(onSelectHeatmap).toHaveBeenCalledWith('traffic')
   })
 })

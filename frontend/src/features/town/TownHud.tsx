@@ -1,15 +1,18 @@
+import { useEffect, useRef, useState } from 'react'
 import { BackLink } from '../../components/BackButton'
 import { useI18n } from '../../i18n'
 import {
   AppsIcon,
-  BoxIcon,
+  CheckIcon,
   CityIcon,
   ClockIcon,
   CoinIcon,
   CpuIcon,
   GlobeIcon,
+  ImageIcon,
   LinkIcon,
   MoonIcon,
+  MoreIcon,
   PanelRightIcon,
   PauseIcon,
   PlayIcon,
@@ -50,13 +53,7 @@ export interface TownHudProps {
   previewMode: boolean
   catalogOpen: boolean
   onToggleCatalog: () => void
-  onOpenInventory: () => void
-  simClock?: WorldClockState | null
-  simMetrics?: CityMetrics | null
-  heatmapLayer?: HeatmapLayer
-  onSetSimSpeed?: (speed: SimSpeed) => void
-  onToggleSimPause?: () => void
-  onSelectHeatmap?: (layer: HeatmapLayer) => void
+  onOpenInventory?: () => void
   codexOpen?: boolean
   onToggleCodex?: () => void
   blueprintsOpen?: boolean
@@ -83,13 +80,6 @@ export default function TownHud({
   previewMode,
   catalogOpen,
   onToggleCatalog,
-  onOpenInventory,
-  simClock = null,
-  simMetrics = null,
-  heatmapLayer = 'none',
-  onSetSimSpeed,
-  onToggleSimPause,
-  onSelectHeatmap,
   codexOpen = false,
   onToggleCodex,
   blueprintsOpen = false,
@@ -104,19 +94,31 @@ export default function TownHud({
   const { t } = useI18n()
   const extrasCopy = useExtrasCopy()
   const visitingCopy = useVisitingCopy()
+  const [moreOpen, setMoreOpen] = useState(false)
+  const moreRef = useRef<HTMLDivElement | null>(null)
 
-  const day = simClock?.day ?? 1
-  const timeText = formatSimClockTime(simClock?.hour ?? 8.4)
-  const isNightPhase = simClock?.phase === 'dusk' || simClock?.phase === 'night'
-  const paused = Boolean(simClock?.paused)
-  const activeSpeed: SimSpeed = simClock?.speed ?? 1
+  useEffect(() => {
+    if (!moreOpen) return
+    const onPointerDown = (e: PointerEvent) => {
+      if (moreRef.current && !moreRef.current.contains(e.target as Node)) {
+        setMoreOpen(false)
+      }
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMoreOpen(false)
+    }
+    window.addEventListener('pointerdown', onPointerDown)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [moreOpen])
 
-  const population = simMetrics?.population ?? 0
-  const livability = simMetrics?.livability ?? 50
-  const prosperity = simMetrics ? Math.max(0.5, Math.min(1.5, simMetrics.prosperityMultiplier)) : 1.0
-
-  const livabilityTone = livability >= 70 ? 'ok' : livability < 50 ? 'warn' : ''
-  const prosperityTone = prosperity >= 1.1 ? 'ok' : prosperity < 0.9 ? 'warn' : ''
+  const runMoreAction = (fn?: () => void) => {
+    setMoreOpen(false)
+    fn?.()
+  }
 
   return (
     <header className="town-header">
@@ -125,13 +127,14 @@ export default function TownHud({
           <BackLink href="#/home" label={t('town.backHome')} />
           <div className="town-title-group">
             <CityIcon size={16} />
-            <h1 className="town-title">{t('town.title')}</h1>
-            <span className="town-level-pill">{t('town.levelBadge', { level: state.cityLevel })}</span>
-            <span className="town-xp-label">{t('town.xpProgress', { xp: state.cityXp })}</span>
+            <h1 className="town-title">{t('town.shortTitle')}</h1>
+            <span className="town-level-pill" title={t('town.xpProgress', { xp: state.cityXp })}>
+              {t('town.levelBadge', { level: state.cityLevel })}
+            </span>
           </div>
         </div>
 
-        <div className="town-topbar-center">
+        <div className="town-topbar-center" aria-label={t('town.title')}>
           <span className="town-resource-chip credits" title={t('town.credits')}>
             <CoinIcon size={14} />
             <span className="town-resource-chip-label">{t('town.credits')}</span>
@@ -152,12 +155,13 @@ export default function TownHud({
         <div className="town-topbar-right">
           <button
             type="button"
-            className={`town-btn${mapOpen ? ' active' : ''}`}
-            aria-pressed={mapOpen}
-            onClick={onToggleMap}
+            className="town-btn"
+            disabled={busy || previewMode || !canUndo}
+            onClick={onUndo}
+            aria-label={t('town.undo')}
           >
-            <GlobeIcon size={14} />
-            <span>{t('town.minimapTitle')}</span>
+            <UndoIcon size={14} />
+            <span>{t('town.undo')}</span>
           </button>
 
           <button
@@ -173,94 +177,109 @@ export default function TownHud({
 
           <button
             type="button"
-            className={`town-btn${highlightProd ? ' ok' : ''}`}
-            aria-pressed={highlightProd}
-            onClick={onToggleHighlightProd}
+            className={`town-btn${mapOpen ? ' active' : ''}`}
+            aria-pressed={mapOpen}
+            onClick={onToggleMap}
           >
-            <SparkIcon size={14} />
-            <span>{t('town.highlightProd')}</span>
+            <GlobeIcon size={14} />
+            <span>{t('town.minimapTitle')}</span>
           </button>
 
-          <button
-            type="button"
-            className="town-btn"
-            onClick={onOpenInventory}
-          >
-            <BoxIcon size={14} />
-            <span>{t('town.tabInventory', { count: state.inventory.length })}</span>
-          </button>
-
-          <button
-            type="button"
-            className="town-btn"
-            disabled={busy || previewMode || !canUndo}
-            onClick={onUndo}
-            aria-label={t('town.undo')}
-          >
-            <UndoIcon size={14} />
-            <span>{t('town.undo')}</span>
-          </button>
-
-          {onToggleCodex && (
+          <div className="town-more-wrap" ref={moreRef}>
             <button
               type="button"
-              className={`town-btn${codexOpen ? ' active' : ''}`}
-              aria-pressed={codexOpen}
-              onClick={onToggleCodex}
+              className={`town-btn${moreOpen || codexOpen || blueprintsOpen || plazaOpen || visitingSettingsOpen ? ' active' : ''}`}
+              aria-haspopup="menu"
+              aria-expanded={moreOpen}
+              aria-label={t('common.more')}
+              onClick={() => setMoreOpen((v) => !v)}
             >
-              <SparkIcon size={14} />
-              <span>{extrasCopy.codexHeading}</span>
+              <MoreIcon size={15} />
+              {pendingBlueprintsCount > 0 && <span className="town-more-dot" aria-hidden="true" />}
             </button>
-          )}
 
-          {onToggleBlueprints && (
-            <button
-              type="button"
-              className={`town-btn${blueprintsOpen ? ' active' : ''}`}
-              aria-pressed={blueprintsOpen}
-              aria-label={extrasCopy.blueprintHeading}
-              onClick={onToggleBlueprints}
-            >
-              <TargetIcon size={14} />
-              <span>{pendingBlueprintsCount > 0 ? `${pendingBlueprintsCount}` : '0'}</span>
-            </button>
-          )}
+            {moreOpen && (
+              <div className="town-more-menu" role="menu">
+                <button
+                  type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={highlightProd}
+                  className={`town-more-item${highlightProd ? ' active' : ''}`}
+                  onClick={() => runMoreAction(onToggleHighlightProd)}
+                >
+                  <SparkIcon size={14} />
+                  <span>{t('town.highlightProd')}</span>
+                  {highlightProd && <CheckIcon size={13} />}
+                </button>
 
-          {onExportPostcard && (
-            <button
-              type="button"
-              className="town-btn"
-              disabled={busy}
-              aria-label={visitingCopy.visitPostcardAction}
-              onClick={onExportPostcard}
-            >
-              <StarIcon size={14} />
-            </button>
-          )}
+                {onToggleCodex && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={`town-more-item${codexOpen ? ' active' : ''}`}
+                    onClick={() => runMoreAction(onToggleCodex)}
+                  >
+                    <CityIcon size={14} />
+                    <span>{extrasCopy.codexHeading}</span>
+                  </button>
+                )}
 
-          {onOpenPlaza && (
-            <button
-              type="button"
-              className={`town-btn${plazaOpen ? ' active' : ''}`}
-              aria-pressed={plazaOpen}
-              onClick={onOpenPlaza}
-            >
-              <SwarmIcon size={14} />
-              <span>{visitingCopy.plazaHeading}</span>
-            </button>
-          )}
+                {onToggleBlueprints && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={`town-more-item${blueprintsOpen ? ' active' : ''}`}
+                    onClick={() => runMoreAction(onToggleBlueprints)}
+                  >
+                    <TargetIcon size={14} />
+                    <span>{extrasCopy.blueprintHeading}</span>
+                    {pendingBlueprintsCount > 0 && (
+                      <span className="town-more-badge">{pendingBlueprintsCount}</span>
+                    )}
+                  </button>
+                )}
 
-          {onOpenVisitingSettings && (
-            <button
-              type="button"
-              className={`town-btn${visitingSettingsOpen ? ' active' : ''}`}
-              aria-pressed={visitingSettingsOpen}
-              onClick={onOpenVisitingSettings}
-            >
-              <LinkIcon size={14} />
-              <span>{visitingCopy.settingsHeading}</span>
-            </button>
-          )}
+                {onExportPostcard && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={busy}
+                    className="town-more-item"
+                    onClick={() => runMoreAction(onExportPostcard)}
+                  >
+                    <ImageIcon size={14} />
+                    <span>{visitingCopy.visitPostcardAction}</span>
+                  </button>
+                )}
+
+                {(onOpenPlaza || onOpenVisitingSettings) && <div className="town-more-sep" role="separator" />}
+
+                {onOpenPlaza && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={`town-more-item${plazaOpen ? ' active' : ''}`}
+                    onClick={() => runMoreAction(onOpenPlaza)}
+                  >
+                    <SwarmIcon size={14} />
+                    <span>{visitingCopy.plazaHeading}</span>
+                  </button>
+                )}
+
+                {onOpenVisitingSettings && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={`town-more-item${visitingSettingsOpen ? ' active' : ''}`}
+                    onClick={() => runMoreAction(onOpenVisitingSettings)}
+                  >
+                    <LinkIcon size={14} />
+                    <span>{visitingCopy.settingsHeading}</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
 
           <button
             type="button"
@@ -273,85 +292,143 @@ export default function TownHud({
           </button>
         </div>
       </div>
+    </header>
+  )
+}
 
-      <div className="town-simbar">
-        <div className="town-simbar-group">
-          <span className="town-sim-clock" aria-live="off">
-            {isNightPhase ? <MoonIcon size={13} /> : <SunIcon size={13} />}
-            <ClockIcon size={13} />
-            <strong>{t('town.sim.clockDayTime', { day, time: timeText })}</strong>
-          </span>
+export interface TownSimDockProps {
+  simClock?: WorldClockState | null
+  simMetrics?: CityMetrics | null
+  heatmapLayer?: HeatmapLayer
+  onSetSimSpeed?: (speed: SimSpeed) => void
+  onToggleSimPause?: () => void
+  onSelectHeatmap?: (layer: HeatmapLayer) => void
+}
 
-          <div className="town-segmented" role="group" aria-label={t('town.sim.speedControl')}>
+/** Compact floating bottom-left simulation dock so the 3D city gets full vertical canvas height. */
+export function TownSimDock({
+  simClock = null,
+  simMetrics = null,
+  heatmapLayer = 'none',
+  onSetSimSpeed,
+  onToggleSimPause,
+  onSelectHeatmap,
+}: TownSimDockProps) {
+  const { t } = useI18n()
+  const [layerOpen, setLayerOpen] = useState(false)
+  const layerRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    if (!layerOpen) return
+    const onPointerDown = (e: PointerEvent) => {
+      if (layerRef.current && !layerRef.current.contains(e.target as Node)) {
+        setLayerOpen(false)
+      }
+    }
+    window.addEventListener('pointerdown', onPointerDown)
+    return () => window.removeEventListener('pointerdown', onPointerDown)
+  }, [layerOpen])
+
+  const day = simClock?.day ?? 1
+  const timeText = formatSimClockTime(simClock?.hour ?? 8.4)
+  const isNightPhase = simClock?.phase === 'dusk' || simClock?.phase === 'night'
+  const paused = Boolean(simClock?.paused)
+  const activeSpeed: SimSpeed = simClock?.speed ?? 1
+
+  const population = simMetrics?.population ?? 0
+  const livability = simMetrics?.livability ?? 50
+  const prosperity = simMetrics ? Math.max(0.5, Math.min(1.5, simMetrics.prosperityMultiplier)) : 1.0
+  const livabilityTone = livability >= 70 ? 'ok' : livability < 50 ? 'warn' : ''
+  const prosperityTone = prosperity >= 1.1 ? 'ok' : prosperity < 0.9 ? 'warn' : ''
+
+  return (
+    <div className="town-sim-dock" role="region" aria-label={t('town.sim.speedControl')}>
+      <span className="town-sim-clock" aria-live="off">
+        {isNightPhase ? <MoonIcon size={13} /> : <SunIcon size={13} />}
+        <ClockIcon size={13} />
+        <strong>{t('town.sim.clockDayTime', { day, time: timeText })}</strong>
+      </span>
+
+      <div className="town-segmented" role="group" aria-label={t('town.sim.speedControl')}>
+        <button
+          type="button"
+          className={`town-seg-btn${paused ? ' active' : ''}`}
+          aria-pressed={paused}
+          aria-label={paused ? t('town.sim.resume') : t('town.sim.pause')}
+          onClick={() => onToggleSimPause?.()}
+        >
+          {paused ? <PlayIcon size={11} /> : <PauseIcon size={11} />}
+        </button>
+        {SIM_SPEEDS.map((spd) => {
+          const isActive = !paused && activeSpeed === spd
+          const key = spd === 1 ? 'town.sim.speed1x' : spd === 2 ? 'town.sim.speed2x' : 'town.sim.speed4x'
+          return (
             <button
+              key={spd}
               type="button"
-              className={`town-seg-btn${paused ? ' active' : ''}`}
-              aria-pressed={paused}
-              aria-label={paused ? t('town.sim.resume') : t('town.sim.pause')}
-              onClick={() => onToggleSimPause?.()}
+              className={`town-seg-btn${isActive ? ' active' : ''}`}
+              aria-pressed={isActive}
+              onClick={() => onSetSimSpeed?.(spd)}
             >
-              {paused ? <PlayIcon size={11} /> : <PauseIcon size={11} />}
-              <span>{paused ? t('town.sim.resume') : t('town.sim.pause')}</span>
+              {t(key)}
             </button>
-            {SIM_SPEEDS.map((spd) => {
-              const isActive = !paused && activeSpeed === spd
-              const key = spd === 1 ? 'town.sim.speed1x' : spd === 2 ? 'town.sim.speed2x' : 'town.sim.speed4x'
-              return (
-                <button
-                  key={spd}
-                  type="button"
-                  className={`town-seg-btn${isActive ? ' active' : ''}`}
-                  aria-pressed={isActive}
-                  onClick={() => onSetSimSpeed?.(spd)}
-                >
-                  {t(key)}
-                </button>
-              )
-            })}
-          </div>
-        </div>
+          )
+        })}
+      </div>
 
-        <div className="town-simbar-group">
-          <span className="town-sim-metric">
-            <UserIcon size={13} />
-            <span className="town-sim-metric-label">{t('town.sim.population')}</span>
-            <strong>{population}</strong>
-          </span>
-          <span className={`town-sim-metric ${livabilityTone}`}>
-            <SparkIcon size={13} />
-            <span className="town-sim-metric-label">{t('town.sim.livability')}</span>
-            <strong>{livability}%</strong>
-          </span>
-          <span className={`town-sim-metric ${prosperityTone}`}>
-            <StarIcon size={13} />
-            <span className="town-sim-metric-label">{t('town.sim.prosperity')}</span>
-            <strong>{`${prosperity.toFixed(2)}×`}</strong>
-          </span>
-        </div>
+      <span className="town-sim-divider" aria-hidden="true" />
 
-        <div className="town-simbar-group">
-          <span className="town-sim-heatmap-title">
-            <TargetIcon size={12} />
-            <span>{t('town.sim.heatmapLabel')}</span>
+      <span className="town-sim-metric" title={t('town.sim.population')}>
+        <UserIcon size={12} />
+        <strong>{population}</strong>
+      </span>
+      <span className={`town-sim-metric ${livabilityTone}`} title={t('town.sim.livability')}>
+        <SparkIcon size={12} />
+        <strong>{livability}%</strong>
+      </span>
+      <span className={`town-sim-metric ${prosperityTone}`} title={t('town.sim.prosperity')}>
+        <StarIcon size={12} />
+        <strong>{`${prosperity.toFixed(2)}×`}</strong>
+      </span>
+
+      <div className="town-layer-wrap" ref={layerRef}>
+        <button
+          type="button"
+          className={`town-btn town-btn-compact${heatmapLayer !== 'none' || layerOpen ? ' active' : ''}`}
+          aria-expanded={layerOpen}
+          onClick={() => setLayerOpen((v) => !v)}
+        >
+          <TargetIcon size={12} />
+          <span>
+            {heatmapLayer === 'none'
+              ? t('town.sim.heatmapLabel')
+              : t(`town.sim.heatmap.${heatmapLayer}` as 'town.sim.heatmap.power')}
           </span>
-          <div className="town-segmented" role="group" aria-label={t('town.sim.heatmapLabel')}>
+        </button>
+        {layerOpen && (
+          <div className="town-layer-popover" role="menu">
             {HEATMAP_LAYERS.map((layer) => {
               const active = heatmapLayer === layer
               return (
                 <button
                   key={layer}
                   type="button"
-                  className={`town-seg-btn${active ? ' active' : ''}`}
-                  aria-pressed={active}
-                  onClick={() => onSelectHeatmap?.(layer)}
+                  role="menuitemradio"
+                  aria-checked={active}
+                  className={`town-more-item${active ? ' active' : ''}`}
+                  onClick={() => {
+                    onSelectHeatmap?.(layer)
+                    setLayerOpen(false)
+                  }}
                 >
-                  {t(`town.sim.heatmap.${layer}` as 'town.sim.heatmap.none')}
+                  <span>{t(`town.sim.heatmap.${layer}` as 'town.sim.heatmap.none')}</span>
+                  {active && <CheckIcon size={12} />}
                 </button>
               )
             })}
           </div>
-        </div>
+        )}
       </div>
-    </header>
+    </div>
   )
 }
