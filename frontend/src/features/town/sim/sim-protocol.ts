@@ -186,6 +186,7 @@ export type SimCommand =
   | {
       type: 'resume'
       nowMs: number
+      catchUp?: boolean
     }
   | {
       type: 'step'

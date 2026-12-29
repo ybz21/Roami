@@ -60,6 +60,7 @@ function emptySnapshot(seed: number): SimWorldSnapshot {
  */
 export class TownSimEngine {
   private tick = 0
+  private lastTrafficMs = 0
   private clock: WorldClockState
   private snapshot: SimWorldSnapshot
   private router: TrafficRouter
@@ -128,11 +129,8 @@ export class TownSimEngine {
     return { size, data: new Uint8Array(0) }
   }
 
-  syncState(state: SimWorldSnapshot, nowMs?: number): TickSummaryPayload {
+  syncState(state: SimWorldSnapshot, _nowMs?: number): TickSummaryPayload {
     this.snapshot = state
-    if (nowMs !== undefined && nowMs > this.clock.lastRealMs) {
-      this.clock = { ...this.clock, lastRealMs: nowMs }
-    }
     this.recomputeCity()
     return this.buildSummary()
   }
@@ -158,7 +156,15 @@ export class TownSimEngine {
     return this.buildSummary()
   }
 
-  resume(nowMs: number): TickSummaryPayload {
+  resume(nowMs: number, catchUp = true): TickSummaryPayload {
+    if (!catchUp) {
+      this.clock = {
+        ...this.clock,
+        paused: false,
+        lastRealMs: Math.max(this.clock.lastRealMs, nowMs),
+      }
+      return this.buildSummary()
+    }
     const baseDailyCredits = estimateBaseDailyCredits(this.metrics)
     const { clock, report } = catchUpWorldClockOffline({
       clock: this.clock,
@@ -171,12 +177,11 @@ export class TownSimEngine {
     return this.buildSummary(report)
   }
 
-  /** Advance 1Hz logic tick by dtRealMs (default 1000ms). */
+  /** Advance 1Hz logic tick by dtRealMs (default 1000ms). Vehicle physics is stepped once per traffic frame. */
   stepLogic(dtRealMs = 1000): TickSummaryPayload {
     this.tick++
     this.clock = advanceWorldClock(this.clock, dtRealMs)
     if (!this.clock.paused && dtRealMs > 0) {
-      this.router.stepVehicles((dtRealMs / 1000) * this.clock.speed)
       this.macroStats = {
         ...this.macroStats,
         activeVehicles: this.router.getActiveVehicleCount(),
@@ -190,9 +195,10 @@ export class TownSimEngine {
     if (!this.clock.paused && dtRealMs > 0) {
       this.router.stepVehicles((dtRealMs / 1000) * this.clock.speed)
     }
+    this.lastTrafficMs = Math.max(this.lastTrafficMs + Math.max(1, dtRealMs), this.clock.lastRealMs)
     const { count, buffer } = this.router.buildTrafficFrame()
     return {
-      timestampMs: this.clock.lastRealMs,
+      timestampMs: this.lastTrafficMs,
       count,
       stride: TRAFFIC_STRIDE,
       buffer,
@@ -229,7 +235,7 @@ export class TownSimEngine {
       case 'pause':
         return this.pause(cmd.nowMs)
       case 'resume':
-        return this.resume(cmd.nowMs)
+        return this.resume(cmd.nowMs, cmd.catchUp ?? true)
       case 'step':
         return this.stepLogic(cmd.dtMs)
       case 'requestHeatmap':

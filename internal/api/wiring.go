@@ -114,7 +114,12 @@ func (t townActivityAdapter) PRsSince(ctx context.Context, sinceUnix int64) ([]t
 	if t.pr == nil {
 		return nil, nil
 	}
-	_ = t.pr.Sync(ctx)
+	// Trigger low-frequency background refresh without blocking the HTTP settle handler.
+	go func() {
+		bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = t.pr.Sync(bgCtx)
+	}()
 	prs, err := t.pr.Since(ctx, sinceUnix)
 	if err != nil {
 		return nil, err

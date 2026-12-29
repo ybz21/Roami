@@ -178,7 +178,7 @@ export function useTownSimulation(options: UseTownSimulationOptions): TownSimula
       } else if (document.visibilityState === 'visible') {
         if (pausedByVisibilityRef.current && !manualPausedRef.current) {
           pausedByVisibilityRef.current = false
-          worker.postMessage({ type: 'resume', nowMs: Date.now() } satisfies SimCommand)
+          worker.postMessage({ type: 'resume', nowMs: Date.now(), catchUp: true } satisfies SimCommand)
         }
       }
     }
@@ -193,7 +193,13 @@ export function useTownSimulation(options: UseTownSimulationOptions): TownSimula
       }
       worker.terminate()
       workerRef.current = null
+      trafficFrameRef.current = null
       setReady(false)
+      setClock(null)
+      setMetrics(null)
+      setMacroStats(null)
+      setOfflineCatchup(null)
+      setHeatmap(null)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled])
@@ -231,7 +237,7 @@ export function useTownSimulation(options: UseTownSimulationOptions): TownSimula
   const resume = useCallback(() => {
     manualPausedRef.current = false
     pausedByVisibilityRef.current = false
-    post({ type: 'resume', nowMs: Date.now() })
+    post({ type: 'resume', nowMs: Date.now(), catchUp: false })
   }, [post])
 
   const requestHeatmap = useCallback(

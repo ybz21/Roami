@@ -329,5 +329,7 @@ export class ChunkStreamer {
     this.disposed = true
     this.abortController.abort()
     this.inFlight.clear()
+    this.cache.clear()
+    this.activeKeys.clear()
   }
 }

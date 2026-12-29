@@ -251,13 +251,34 @@ export class TrafficRouter {
     this.vehicles = this.vehicles.filter((v) => {
       const gx = Math.floor(v.x)
       const gz = Math.floor(v.z)
-      return (
-        gx >= bounds.minX &&
-        gx <= bounds.maxX &&
-        gz >= bounds.minZ &&
-        gz <= bounds.maxZ &&
-        this.roadCodeGrid[gz * this.worldSize + gx] !== 0
-      )
+      if (
+        gx < bounds.minX ||
+        gx > bounds.maxX ||
+        gz < bounds.minZ ||
+        gz > bounds.maxZ ||
+        this.roadCodeGrid[gz * this.worldSize + gx] === 0
+      ) {
+        return false
+      }
+      // Invalidate stale path if any remaining segment leaves active bounds or was erased.
+      for (let i = v.segIndex; i < v.path.length; i++) {
+        const idx = v.path[i]
+        const px = idx % this.worldSize
+        const pz = Math.floor(idx / this.worldSize)
+        if (
+          px < bounds.minX ||
+          px > bounds.maxX ||
+          pz < bounds.minZ ||
+          pz > bounds.maxZ ||
+          this.roadCodeGrid[idx] === 0
+        ) {
+          v.path = new Int32Array(0)
+          v.segIndex = 0
+          v.progress = 0
+          break
+        }
+      }
+      return true
     })
   }
 

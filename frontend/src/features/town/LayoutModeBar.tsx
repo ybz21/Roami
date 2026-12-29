@@ -188,7 +188,7 @@ export function applyLayoutDraftToState(
         locked: false,
         investedCredits: st.investedCredits,
         label: st.label,
-        builtAt: st.stashedAt ?? Date.now(),
+        builtAt: st.builtAt ?? st.stashedAt ?? Date.now(),
       })
     } else {
       nextInventory.push(st)

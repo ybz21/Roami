@@ -59,6 +59,7 @@ export interface StashedBuilding {
   tier: number
   investedCredits: number
   label?: string
+  builtAt?: number
   stashedAt?: number
 }
 

@@ -48,6 +48,7 @@ import TownCatalogPanel, { type SidebarTab } from './TownCatalogPanel'
 import TownHud from './TownHud'
 import TownInspector from './TownInspector'
 import TownMinimap, { type TownMinimapHandle } from './TownMinimap'
+import { useTownSimulation } from './sim'
 import { tileToWorldCenter, TownSceneController } from './town-scene'
 import {
   STARTER_CHUNK_X,
@@ -161,6 +162,11 @@ export default function TownWorkspace() {
     try {
       const fresh = await fetchTownState()
       setState(fresh)
+      if (layoutModeRef.current) {
+        setLayoutMode(false)
+        setLayoutDraft(EMPTY_LAYOUT_DRAFT)
+        setToolMode({ kind: 'inspect' })
+      }
     } catch {
       // Keep current state if refresh also fails.
     }
@@ -537,15 +543,27 @@ export default function TownWorkspace() {
     sceneRef.current?.setCatalog(catalogItems)
   }, [catalogItems, loading])
 
+  const unlockedDistrictsKey = (state?.unlockedDistricts ?? ['chunk_3_3']).join(',')
+
+  const simulation = useTownSimulation({
+    enabled: !loading && Boolean(effectiveState),
+    state: effectiveState,
+    initialFocusChunk: focusChunk,
+  })
+
+  useEffect(() => {
+    simulation.setFocusChunk(focusChunk.cx, focusChunk.cz)
+  }, [focusChunk.cx, focusChunk.cz, simulation.setFocusChunk]) // eslint-disable-line react-hooks/exhaustive-deps
+
   useEffect(() => {
     if (!sceneRef.current || !activeChunks.length) return
-    const unlocked = state?.unlockedDistricts ?? ['chunk_3_3']
+    const unlocked = unlockedDistrictsKey ? unlockedDistrictsKey.split(',') : ['chunk_3_3']
     if (typeof sceneRef.current.setChunks === 'function') {
       sceneRef.current.setChunks(activeChunks, focusChunk.cx, focusChunk.cz, unlocked)
     } else {
       sceneRef.current.setTerrain(activeChunks[0])
     }
-  }, [activeChunks, focusChunk.cx, focusChunk.cz, loading, state?.unlockedDistricts])
+  }, [activeChunks, focusChunk.cx, focusChunk.cz, loading, unlockedDistrictsKey])
 
   useEffect(() => {
     if (!effectiveState || !sceneRef.current) return

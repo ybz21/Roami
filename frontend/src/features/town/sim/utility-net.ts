@@ -466,7 +466,7 @@ export function computeUtilityNetwork(snapshot: SimWorldSnapshot): UtilityNetwor
   for (const b of snapshot.placements) {
     const spec = getInfrastructureSpec(b.modelId)
     const scale = tierScale(b.tier)
-    const fp = rotatedFootprint(b.w, b.h, b.rot)
+    const fp = { w: Math.max(1, b.w), h: Math.max(1, b.h) }
     const centerX = b.x + (fp.w - 1) * 0.5
     const centerZ = b.z + (fp.h - 1) * 0.5
 
@@ -544,7 +544,7 @@ export function computeUtilityNetwork(snapshot: SimWorldSnapshot): UtilityNetwor
 
   for (const b of snapshot.placements) {
     const dem = buildingDemand(b)
-    const fp = rotatedFootprint(b.w, b.h, b.rot)
+    const fp = { w: Math.max(1, b.w), h: Math.max(1, b.h) }
 
     let hasPower = false
     let hasWater = false
