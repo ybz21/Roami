@@ -169,7 +169,7 @@ func TestRelayPublicDirectoryInviteAuthAndOfflineRemoval(t *testing.T) {
 			break
 		}
 	}
-	snapMsg := readJSONTimeout(t, invVisitor, 2*time.Second)
+	snapMsg := readJSONUntilType(t, invVisitor, MsgCitySnapshot, 2*time.Second)
 	if snapMsg["type"] != MsgCitySnapshot {
 		t.Fatalf("expected city.snapshot, got %+v", snapMsg)
 	}
@@ -330,7 +330,7 @@ func TestRelayMultiVisitorFanOutMaxVisitorsReactRateLimitAndDisconnect(t *testin
 		t.Fatalf("write city.delta: %v", err)
 	}
 	for i, vc := range visitors {
-		delta := readJSONTimeout(t, vc, 2*time.Second)
+		delta := readJSONUntilType(t, vc, MsgCityDelta, 2*time.Second)
 		if delta["type"] != MsgCityDelta || int(delta["version"].(float64)) != 2 {
 			t.Fatalf("visitor %d expected city.delta v2, got %+v", i, delta)
 		}
@@ -340,7 +340,7 @@ func TestRelayMultiVisitorFanOutMaxVisitorsReactRateLimitAndDisconnect(t *testin
 	if err := visitors[0].WriteJSON(map[string]any{"type": "town.buy", "modelId": "residencial/casa_simples"}); err != nil {
 		t.Fatalf("write forged visitor cmd: %v", err)
 	}
-	errFrame := readJSONTimeout(t, visitors[0], 2*time.Second)
+	errFrame := readJSONUntilType(t, visitors[0], MsgRelayError, 2*time.Second)
 	if errFrame["type"] != MsgRelayError || errFrame["code"] != "READ_ONLY_VISITOR" {
 		t.Fatalf("expected READ_ONLY_VISITOR error, got %+v", errFrame)
 	}
@@ -350,7 +350,7 @@ func TestRelayMultiVisitorFanOutMaxVisitorsReactRateLimitAndDisconnect(t *testin
 		t.Fatalf("write react 1: %v", err)
 	}
 	for i, vc := range visitors {
-		rf := readJSONTimeout(t, vc, 2*time.Second)
+		rf := readJSONUntilType(t, vc, MsgVisitReact, 2*time.Second)
 		if rf["type"] != MsgVisitReact || rf["kind"] != "firework" {
 			t.Fatalf("visitor %d expected visit.react firework, got %+v", i, rf)
 		}
@@ -457,4 +457,17 @@ func TestRelayHostHeartbeatTimeoutAndCityIDHijackProtection(t *testing.T) {
 		time.Sleep(30 * time.Millisecond)
 	}
 	t.Fatal("expected silent host to be reaped after HostTimeout")
+}
+
+func readJSONUntilType(t *testing.T, conn *websocket.Conn, wantType string, d time.Duration) map[string]any {
+	t.Helper()
+	deadline := time.Now().Add(d)
+	for time.Now().Before(deadline) {
+		msg := readJSONTimeout(t, conn, time.Until(deadline))
+		if msg["type"] == wantType {
+			return msg
+		}
+	}
+	t.Fatalf("timed out waiting for ws message type %q", wantType)
+	return nil
 }

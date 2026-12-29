@@ -4,11 +4,22 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"sort"
 	"strings"
 	"unicode"
+)
+
+var (
+	publicURLPattern      = regexp.MustCompile(`https?://\S+`)
+	publicUnixPathPattern = regexp.MustCompile(`/(?:home|Users|var|etc|tmp|opt|srv|root)(?:/[^\s,;"']+)+`)
+	publicWinPathPattern  = regexp.MustCompile(`[A-Za-z]:\\[^\s,;"']+`)
+	publicPRPattern       = regexp.MustCompile(`(?i)\bPR\s*#\d+\b`)
+	publicProjectPattern  = regexp.MustCompile(`(?i)\b(?:project|session|swarm|repo)\s*:\s*\S+`)
+	publicSlugPattern     = regexp.MustCompile(`\b[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\b`)
 )
 
 const (
@@ -391,6 +402,9 @@ func (s *Store) UpdateVisiting(req UpdateVisitingRequest) (TownState, VisitingCo
 		if len(code) > MaxInviteCodeLen {
 			return TownState{}, VisitingConfig{}, apiErr(http.StatusBadRequest, "INVALID_INVITE_CODE", "inviteCode is too long")
 		}
+		if code != "" && len(code) < 6 {
+			return TownState{}, VisitingConfig{}, apiErr(http.StatusBadRequest, "INVALID_INVITE_CODE", "inviteCode must be at least 6 characters")
+		}
 		cfg.InviteCode = code
 	}
 	if req.MaxVisitors != nil {
@@ -450,6 +464,9 @@ func normalizeRelayRegisterURL(raw string) (string, error) {
 	if u.Host == "" {
 		return "", fmt.Errorf("relayUrl must include host")
 	}
+	if u.RawQuery != "" || u.Fragment != "" {
+		return "", fmt.Errorf("relayUrl must not contain query or fragment")
+	}
 	switch strings.ToLower(u.Scheme) {
 	case "wss", "ws":
 	case "https":
@@ -459,15 +476,39 @@ func normalizeRelayRegisterURL(raw string) (string, error) {
 	default:
 		return "", fmt.Errorf("relayUrl scheme must be ws, wss, http, or https")
 	}
+	if strings.EqualFold(u.Scheme, "ws") && !isLoopbackRelayHost(u.Hostname()) {
+		return "", fmt.Errorf("relayUrl must use wss:// for non-loopback hosts")
+	}
 	if u.Path == "" || u.Path == "/" {
 		u.Path = "/api/city-relay/host/register"
 	}
 	return u.String(), nil
 }
 
+func isLoopbackRelayHost(host string) bool {
+	h := strings.ToLower(strings.TrimSpace(host))
+	if h == "localhost" {
+		return true
+	}
+	if ip := net.ParseIP(h); ip != nil && ip.IsLoopback() {
+		return true
+	}
+	return false
+}
+
 func sanitizePublicText(raw string, maxRunes int) string {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" || maxRunes <= 0 {
+		return ""
+	}
+	trimmed = publicURLPattern.ReplaceAllString(trimmed, "")
+	trimmed = publicUnixPathPattern.ReplaceAllString(trimmed, "")
+	trimmed = publicWinPathPattern.ReplaceAllString(trimmed, "")
+	trimmed = publicPRPattern.ReplaceAllString(trimmed, "")
+	trimmed = publicProjectPattern.ReplaceAllString(trimmed, "")
+	trimmed = publicSlugPattern.ReplaceAllString(trimmed, "")
+	trimmed = strings.TrimSpace(trimmed)
+	if trimmed == "" {
 		return ""
 	}
 	var b strings.Builder

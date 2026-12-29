@@ -29,7 +29,9 @@ export interface VisitingSettingsModalProps {
   initialConfig?: VisitingConfig
   fetchConfig?: (signal?: AbortSignal) => Promise<VisitingConfig>
   saveConfig?: (
-    config: Pick<VisitingConfig, 'mode' | 'cityName' | 'handle' | 'relayUrl' | 'inviteCode' | 'maxVisitors'>,
+    config: Pick<VisitingConfig, 'mode' | 'cityName' | 'handle' | 'relayUrl' | 'inviteCode' | 'maxVisitors'> & {
+      version?: number
+    },
     signal?: AbortSignal,
   ) => Promise<VisitingConfig>
 }
@@ -49,13 +51,26 @@ function statusDotClass(status: VisitingHostStatus): string {
   return 'town-visit-dot'
 }
 
-function buildShareableVisitUrl(cityId: string, inviteCode?: string): string {
+function buildShareableVisitUrl(cityId: string, inviteCode?: string, relayUrl?: string): string {
   const origin = typeof window !== 'undefined' && window.location ? window.location.origin + window.location.pathname : ''
   const base = `${origin}#/town/visit/${encodeURIComponent(cityId)}`
+  const params = new URLSearchParams()
   if (inviteCode && inviteCode.trim()) {
-    return `${base}?invite=${encodeURIComponent(inviteCode.trim())}`
+    params.set('invite', inviteCode.trim())
   }
-  return base
+  if (relayUrl && relayUrl.trim()) {
+    try {
+      const u = new URL(relayUrl.trim())
+      const currentHost = typeof window !== 'undefined' ? window.location.host : ''
+      if (u.host && u.host !== currentHost) {
+        params.set('relay', u.origin)
+      }
+    } catch {
+      // Ignore unparseable custom relay URL.
+    }
+  }
+  const qs = params.toString()
+  return qs ? `${base}?${qs}` : base
 }
 
 async function copyText(text: string): Promise<boolean> {
@@ -173,7 +188,11 @@ export default function VisitingSettingsModal({
         target === 'code'
           ? config.inviteCode.trim()
           : config.cityId
-            ? buildShareableVisitUrl(config.cityId, config.mode === 'invite' ? config.inviteCode : undefined)
+            ? buildShareableVisitUrl(
+                config.cityId,
+                config.mode === 'invite' ? config.inviteCode : undefined,
+                config.relayUrl,
+              )
             : ''
       if (!value) return
       const ok = await copyText(value)
@@ -184,7 +203,7 @@ export default function VisitingSettingsModal({
         setErrorMsg(copy.copyFailed)
       }
     },
-    [config.cityId, config.inviteCode, config.mode, copy.copyFailed],
+    [config.cityId, config.inviteCode, config.mode, config.relayUrl, copy.copyFailed],
   )
 
   const submitConfig = useCallback(
@@ -194,12 +213,13 @@ export default function VisitingSettingsModal({
       setSavedBanner(false)
       try {
         const saved = await saveConfig({
+          version: nextDraft.version,
           mode: nextDraft.mode,
           cityName: nextDraft.cityName,
           handle: nextDraft.handle,
           relayUrl: nextDraft.relayUrl,
           inviteCode: nextDraft.inviteCode,
-          maxVisitors: nextDraft.maxVisitors,
+          maxVisitors: Math.max(1, Math.min(100, Math.round(nextDraft.maxVisitors || 20))),
         })
         setConfig(saved)
         setSavedBanner(true)

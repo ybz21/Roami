@@ -51,12 +51,14 @@ type Relay struct {
 	cfg      Config
 	upgrader websocket.Upgrader
 
-	mu        sync.RWMutex
-	rooms     map[string]*cityRoom
-	closed    bool
-	stopCh    chan struct{}
-	closeOnce sync.Once
-	wg        sync.WaitGroup
+	mu           sync.RWMutex
+	rooms        map[string]*cityRoom
+	inviteFailMu sync.Mutex
+	inviteFails  map[string][]time.Time
+	closed       bool
+	stopCh       chan struct{}
+	closeOnce    sync.Once
+	wg           sync.WaitGroup
 }
 
 // NewRelay creates a new in-memory Relay and starts its liveness reaper.
@@ -101,8 +103,9 @@ func NewRelay(cfg Config) *Relay {
 			WriteBufferSize: 8192,
 			CheckOrigin:     checkOrigin,
 		},
-		rooms:  make(map[string]*cityRoom),
-		stopCh: make(chan struct{}),
+		rooms:       make(map[string]*cityRoom),
+		inviteFails: make(map[string][]time.Time),
+		stopCh:      make(chan struct{}),
 	}
 
 	r.wg.Add(1)
@@ -183,6 +186,7 @@ func (r *Relay) ListPublicCities() []PublicCityEntry {
 // HandleListCities serves GET /api/city-relay/cities.
 func (r *Relay) HandleListCities(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
+	c.Header("Access-Control-Allow-Origin", "*")
 	c.JSON(http.StatusOK, gin.H{
 		"data": gin.H{
 			"cities": r.ListPublicCities(),
@@ -314,29 +318,21 @@ func (r *Relay) HandleHostRegister(c *gin.Context) {
 			if len(env.Snapshot) == 0 {
 				continue
 			}
+			sanitizedSnap, _, _, err := sanitizeSnapshotPayload(env.Snapshot)
+			if err != nil {
+				continue
+			}
 			clean, err := json.Marshal(cleanSnapshotBroadcast{
 				Type:     MsgCitySnapshot,
 				Version:  env.Version,
-				Snapshot: env.Snapshot,
+				Snapshot: sanitizedSnap,
 			})
 			if err != nil {
 				continue
 			}
 			room.onHostSnapshot(env.Version, clean, now)
 		case MsgCityDelta:
-			clean, err := json.Marshal(cleanDeltaBroadcast{
-				Type:                MsgCityDelta,
-				Version:             env.Version,
-				CityLevel:           env.CityLevel,
-				Livability:          env.Livability,
-				UnlockedDistricts:   env.UnlockedDistricts,
-				AddedPlacements:     env.AddedPlacements,
-				UpdatedPlacements:   env.UpdatedPlacements,
-				RemovedPlacementIDs: env.RemovedPlacementIDs,
-				AddedRoads:          env.AddedRoads,
-				RemovedRoads:        env.RemovedRoads,
-				TS:                  env.TS,
-			})
+			clean, err := sanitizeDeltaBroadcast(env)
 			if err != nil {
 				continue
 			}
@@ -360,16 +356,26 @@ func (r *Relay) HandleVisit(c *gin.Context) {
 
 	inviteCode := strings.TrimSpace(c.Query("inviteCode"))
 	if inviteCode == "" {
+		inviteCode = strings.TrimSpace(c.Query("invite"))
+	}
+	if inviteCode == "" {
 		inviteCode = strings.TrimSpace(c.Query("code"))
 	}
 	if inviteCode == "" {
 		inviteCode = strings.TrimSpace(c.GetHeader("X-Invite-Code"))
 	}
 
+	clientIP := c.ClientIP()
+	if !r.allowInviteAttempt(clientIP, time.Now()) {
+		c.JSON(http.StatusTooManyRequests, gin.H{"error": gin.H{"code": "RATE_LIMITED", "message": "too many invalid invite attempts"}})
+		return
+	}
+
 	if ok, code, status := room.checkAccess(inviteCode); !ok {
 		msg := "cannot join city"
 		switch code {
 		case "INVALID_INVITE_CODE":
+			r.recordInviteFailure(clientIP, time.Now())
 			msg = "invalid or missing invite code"
 		case "CITY_FULL":
 			msg = "city has reached its maximum visitor limit"
@@ -385,16 +391,29 @@ func (r *Relay) HandleVisit(c *gin.Context) {
 		return
 	}
 	conn.SetReadLimit(maxVisitorMessageBytes)
+	const visitorIdleTimeout = 120 * time.Second
+	_ = conn.SetReadDeadline(time.Now().Add(visitorIdleTimeout))
+	conn.SetPongHandler(func(string) error {
+		return conn.SetReadDeadline(time.Now().Add(visitorIdleTimeout))
+	})
+	conn.SetPingHandler(func(appData string) error {
+		_ = conn.SetReadDeadline(time.Now().Add(visitorIdleTimeout))
+		return conn.WriteControl(websocket.PongMessage, []byte(appData), time.Now().Add(r.cfg.WriteTimeout))
+	})
 	peer := newWSPeer(conn, r.cfg.WriteTimeout)
 	vp := &visitorPeer{peer: peer}
 
 	joined, errCode := room.addVisitor(vp, time.Now(), r.cfg.SnapshotCacheTTL, r.cfg.SnapshotReqTimeout)
 	if !joined {
+		closeCode := CloseCodeCityFull
+		if errCode == "CITY_OFFLINE" {
+			closeCode = CloseCodeCityOffline
+		}
 		peer.sendAndClose(relayErrorMsg{
 			Type:    MsgRelayError,
 			Code:    errCode,
 			Message: "unable to join city",
-		}, websocket.CloseTryAgainLater, errCode)
+		}, closeCode, errCode)
 		return
 	}
 
@@ -410,6 +429,7 @@ func (r *Relay) HandleVisit(c *gin.Context) {
 		if err != nil {
 			return
 		}
+		_ = conn.SetReadDeadline(time.Now().Add(visitorIdleTimeout))
 		if mt != websocket.TextMessage {
 			_ = peer.enqueueJSON(relayErrorMsg{
 				Type:    MsgRelayError,
@@ -429,16 +449,24 @@ func (r *Relay) HandleVisit(c *gin.Context) {
 		}
 		switch env.Type {
 		case MsgVisitJoin:
-			if env.InviteCode != "" && room.mode == ModeInvite {
+			joinCode := strings.TrimSpace(env.InviteCode)
+			if joinCode == "" {
+				joinCode = strings.TrimSpace(env.Invite)
+			}
+			if joinCode == "" {
+				joinCode = inviteCode
+			}
+			if room.mode == ModeInvite {
 				room.mu.Lock()
-				match := subtle.ConstantTimeCompare([]byte(room.inviteCode), []byte(strings.TrimSpace(env.InviteCode))) == 1
+				match := subtle.ConstantTimeCompare([]byte(room.inviteCode), []byte(joinCode)) == 1
 				room.mu.Unlock()
 				if !match {
+					r.recordInviteFailure(clientIP, time.Now())
 					peer.sendAndClose(relayErrorMsg{
 						Type:    MsgRelayError,
 						Code:    "INVALID_INVITE_CODE",
 						Message: "invalid invite code",
-					}, websocket.ClosePolicyViolation, "invalid invite code")
+					}, CloseCodeInvalidInvite, "invalid invite code")
 					return
 				}
 			}
@@ -545,6 +573,38 @@ func (r *Relay) reapExpired(now time.Time) {
 	for _, rm := range expired {
 		rm.closeRoom("host heartbeat timeout")
 	}
+}
+
+func (r *Relay) allowInviteAttempt(ip string, now time.Time) bool {
+	if ip == "" {
+		return true
+	}
+	const maxFails = 10
+	const window = time.Minute
+	r.inviteFailMu.Lock()
+	defer r.inviteFailMu.Unlock()
+	list := r.inviteFails[ip]
+	kept := list[:0]
+	for _, ts := range list {
+		if now.Sub(ts) < window {
+			kept = append(kept, ts)
+		}
+	}
+	if len(kept) == 0 {
+		delete(r.inviteFails, ip)
+		return true
+	}
+	r.inviteFails[ip] = kept
+	return len(kept) < maxFails
+}
+
+func (r *Relay) recordInviteFailure(ip string, now time.Time) {
+	if ip == "" {
+		return
+	}
+	r.inviteFailMu.Lock()
+	defer r.inviteFailMu.Unlock()
+	r.inviteFails[ip] = append(r.inviteFails[ip], now)
 }
 
 func trimToLen(s string, maxBytes int) string {

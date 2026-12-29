@@ -341,7 +341,13 @@ func (r *cityRoom) addVisitor(vp *visitorPeer, now time.Time, cacheTTL, reqTimeo
 	}
 	r.visitors[vp] = struct{}{}
 	visitorCount := len(r.visitors)
+	maxVisitors := r.maxVisitors
+	cityID := r.cityID
 	host := r.host
+	targets := make([]*visitorPeer, 0, len(r.visitors))
+	for v := range r.visitors {
+		targets = append(targets, v)
+	}
 
 	var cached []byte
 	var needReq bool
@@ -371,6 +377,17 @@ func (r *cityRoom) addVisitor(vp *visitorPeer, now time.Time, cacheTTL, reqTimeo
 			VisitorCount: visitorCount,
 		})
 	}
+	if rawPresence, err := json.Marshal(visitPresenceMsg{
+		Type:         MsgVisitPresence,
+		CityID:       cityID,
+		VisitorCount: visitorCount,
+		MaxVisitors:  maxVisitors,
+		TS:           now.Unix(),
+	}); err == nil {
+		for _, v := range targets {
+			_ = v.peer.enqueueRaw(rawPresence)
+		}
+	}
 	return true, ""
 }
 
@@ -391,8 +408,16 @@ func (r *cityRoom) removeVisitor(vp *visitorPeer) {
 		r.pendingWaiters = kept
 	}
 	visitorCount := len(r.visitors)
+	maxVisitors := r.maxVisitors
+	cityID := r.cityID
 	host := r.host
 	closed := r.closed
+	targets := make([]*visitorPeer, 0, len(r.visitors))
+	if !closed {
+		for v := range r.visitors {
+			targets = append(targets, v)
+		}
+	}
 	r.mu.Unlock()
 
 	if !closed && host != nil {
@@ -400,6 +425,19 @@ func (r *cityRoom) removeVisitor(vp *visitorPeer) {
 			Type:         MsgRelayVisitorCount,
 			VisitorCount: visitorCount,
 		})
+	}
+	if !closed && len(targets) > 0 {
+		if rawPresence, err := json.Marshal(visitPresenceMsg{
+			Type:         MsgVisitPresence,
+			CityID:       cityID,
+			VisitorCount: visitorCount,
+			MaxVisitors:  maxVisitors,
+			TS:           time.Now().Unix(),
+		}); err == nil {
+			for _, v := range targets {
+				_ = v.peer.enqueueRaw(rawPresence)
+			}
+		}
 	}
 }
 
@@ -507,7 +545,7 @@ func (r *cityRoom) closeRoom(reason string) {
 		Reason: reason,
 	}
 	for _, vp := range visitors {
-		vp.peer.sendAndClose(offlineMsg, websocket.CloseGoingAway, reason)
+		vp.peer.sendAndClose(offlineMsg, CloseCodeCityOffline, reason)
 	}
 	if host != nil {
 		host.closeWith(websocket.CloseGoingAway, reason)

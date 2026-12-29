@@ -207,6 +207,23 @@ func TestTownReverseTunnelEndToEndWithRelay(t *testing.T) {
 	// 4. Connect 4 concurrent visitors and verify each receives a strictly sanitized city.snapshot.
 	visitURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/api/city-relay/visit/" + cityID
 	visitors := make([]*websocket.Conn, 4)
+	readUntil := func(vc *websocket.Conn, needle string) string {
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			_ = vc.SetReadDeadline(deadline)
+			_, raw, err := vc.ReadMessage()
+			if err != nil {
+				t.Fatalf("read ws waiting for %s: %v", needle, err)
+			}
+			text := string(raw)
+			if strings.Contains(text, needle) {
+				return text
+			}
+		}
+		t.Fatalf("timed out waiting for %s", needle)
+		return ""
+	}
+
 	for i := range visitors {
 		vc, _, err := websocket.DefaultDialer.Dial(visitURL, nil)
 		if err != nil {
@@ -215,13 +232,8 @@ func TestTownReverseTunnelEndToEndWithRelay(t *testing.T) {
 		visitors[i] = vc
 		defer vc.Close()
 
-		_ = vc.SetReadDeadline(time.Now().Add(3 * time.Second))
-		_, raw, err := vc.ReadMessage()
-		if err != nil {
-			t.Fatalf("visitor %d read snapshot: %v", i, err)
-		}
-		text := string(raw)
-		if !strings.Contains(text, `"type":"city.snapshot"`) || !strings.Contains(text, `"E2E Harbor"`) {
+		text := readUntil(vc, `"type":"city.snapshot"`)
+		if !strings.Contains(text, `"E2E Harbor"`) {
 			t.Fatalf("visitor %d unexpected snapshot: %s", i, text)
 		}
 		for _, forbidden := range []string{"SENSITIVE-SESSION-LABEL-999", "proj-secret-e2e", "swarm-e2e-007", "settledDays", "districtBindings", "buildingBindings"} {
@@ -247,13 +259,8 @@ func TestTownReverseTunnelEndToEndWithRelay(t *testing.T) {
 	ver++
 
 	for i, vc := range visitors {
-		_ = vc.SetReadDeadline(time.Now().Add(3 * time.Second))
-		_, raw, err := vc.ReadMessage()
-		if err != nil {
-			t.Fatalf("visitor %d read delta: %v", i, err)
-		}
-		text := string(raw)
-		if !strings.Contains(text, `"type":"city.delta"`) || !strings.Contains(text, `"comercial/loja_simples"`) {
+		text := readUntil(vc, `"type":"city.delta"`)
+		if !strings.Contains(text, `"comercial/loja_simples"`) {
 			t.Fatalf("visitor %d unexpected delta: %s", i, text)
 		}
 		if strings.Contains(text, "DO-NOT-LEAK-DELTA") {
@@ -294,13 +301,9 @@ func TestTownReverseTunnelEndToEndWithRelay(t *testing.T) {
 		t.Fatalf("dial invite visitor: %v", err)
 	}
 	defer invVisitor.Close()
-	_ = invVisitor.SetReadDeadline(time.Now().Add(3 * time.Second))
-	_, invSnap, err := invVisitor.ReadMessage()
-	if err != nil {
-		t.Fatalf("read invite snapshot: %v", err)
-	}
-	if !strings.Contains(string(invSnap), "comercial/loja_simples") {
-		t.Fatalf("invite snapshot missing second building: %s", string(invSnap))
+	invSnap := readUntil(invVisitor, `"type":"city.snapshot"`)
+	if !strings.Contains(invSnap, "comercial/loja_simples") {
+		t.Fatalf("invite snapshot missing second building: %s", invSnap)
 	}
 
 	// 7. Turn visiting OFF -> city disappears immediately and visitor disconnects.

@@ -167,7 +167,6 @@ function makeCleanSnapshot(): PublicCitySnapshot {
         modelId: 'residencial/casa_simples',
         tier: 1,
         rot: 0,
-        builtAt: 1700000000000,
       },
     ],
     visitorCount: 2,
@@ -230,7 +229,6 @@ describe('Phase 7 City Visiting', () => {
         modelId: 'residencial/casa_simples',
         tier: 2,
         rot: 1,
-        builtAt: 1700000000000,
       })
 
       const rawPlacementOnly = sanitizePublicPlacement({
@@ -265,13 +263,13 @@ describe('Phase 7 City Visiting', () => {
   describe('TownVisitClient WebSocket lifecycle', () => {
     it('builds default and custom relay WebSocket URLs with optional invite code', () => {
       const defaultUrl = buildVisitWsUrl('city 1', { invite: 'AB12' })
-      expect(defaultUrl).toContain('/api/city-relay/visit/city%201?invite=AB12')
+      expect(defaultUrl).toContain('/api/city-relay/visit/city%201?inviteCode=AB12')
 
       const customHttps = buildVisitWsUrl('city-9', {
         relayBaseUrl: 'https://relay.roami.dev/',
         invite: 'XYZ9',
       })
-      expect(customHttps).toBe('wss://relay.roami.dev/api/city-relay/visit/city-9?invite=XYZ9')
+      expect(customHttps).toBe('wss://relay.roami.dev/api/city-relay/visit/city-9?inviteCode=XYZ9')
 
       const customWs = buildVisitWsUrl('city-9', {
         relayBaseUrl: 'wss://relay.roami.dev/api/city-relay',
@@ -304,14 +302,14 @@ describe('Phase 7 City Visiting', () => {
 
       client.connect()
       expect(sockets).toHaveLength(1)
-      expect(sockets[0].url).toContain('/api/city-relay/visit/city-alpha?invite=INV123')
+      expect(sockets[0].url).toContain('/api/city-relay/visit/city-alpha?inviteCode=INV123')
 
       sockets[0].emitOpen()
       expect(states).toContain('connected')
       expect(JSON.parse(sockets[0].sent[0])).toEqual({
         type: 'visit.join',
         cityId: 'city-alpha',
-        invite: 'INV123',
+        inviteCode: 'INV123',
       })
 
       // Snapshot arrives with private fields -> stripped automatically.
@@ -355,6 +353,25 @@ describe('Phase 7 City Visiting', () => {
         rot: 2,
       })
 
+      // Backend batch-style city.delta contract test (addedPlacements / removedPlacementIds / addedRoads / unlockedDistricts / cityLevel)
+      sockets[0].emitMessage({
+        type: 'city.delta',
+        version: 8,
+        cityLevel: 5,
+        livability: 84,
+        unlockedDistricts: ['chunk_2_3'],
+        addedPlacements: [
+          { id: 'b-batch', x: 58, z: 58, w: 1, h: 1, modelId: 'residencial/casa_simples', tier: 1, rot: 0, builtAt: 999 },
+        ],
+        addedRoads: [{ x: 58, z: 57, kind: 'asphalt' }],
+        ts: 1700000002500,
+      })
+      expect(client.getSnapshot()?.version).toBe(8)
+      expect(client.getSnapshot()?.level).toBe(5)
+      expect(client.getSnapshot()?.unlockedDistricts).toContain('chunk_2_3')
+      expect(client.getSnapshot()?.placements.some((p) => p.id === 'b-batch')).toBe(true)
+      expect(hasPrivateFields(client.getSnapshot())).toBe(false)
+
       sockets[0].emitMessage({
         type: 'city.delta',
         data: { version: 8, op: 'upgrade', buildingId: 'b-2', tier: 3, ts: 1700000003000 },
@@ -373,6 +390,7 @@ describe('Phase 7 City Visiting', () => {
       })
       expect(client.getSnapshot()?.roads).toEqual([
         { x: 53, z: 52, kind: 'bridge' },
+        { x: 58, z: 57, kind: 'asphalt' },
         { x: 58, z: 58, kind: 'asphalt' },
       ])
 
@@ -386,7 +404,7 @@ describe('Phase 7 City Visiting', () => {
         type: 'city.delta',
         data: { version: 11, op: 'remove', buildingId: 'b-2', ts: 1700000006000 },
       })
-      expect(client.getSnapshot()?.placements).toHaveLength(1)
+      expect(client.getSnapshot()?.placements).toHaveLength(2)
 
       // Send visit.react (succeeds once, throttled on immediate retry)
       expect(client.sendReact('sparkle')).toBe(true)

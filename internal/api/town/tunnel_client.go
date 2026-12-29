@@ -243,7 +243,10 @@ func (tc *TunnelClient) stopCurrentLoop() {
 		cancel()
 	}
 	if done != nil {
-		<-done
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+		}
 	}
 }
 
@@ -406,10 +409,8 @@ func (tc *TunnelClient) serveOneConnection(ctx context.Context, cfg VisitingConf
 	tc.activeConn = tconn
 	snapCopy := snap
 	tc.lastSnap = &snapCopy
-	tc.connected = true
 	tc.visitorCount = 0
 	tc.lastError = ""
-	tc.connectedAt = time.Now().Unix()
 	tc.mu.Unlock()
 
 	defer func() {
@@ -427,21 +428,22 @@ func (tc *TunnelClient) serveOneConnection(ctx context.Context, cfg VisitingConf
 	writeDone := make(chan struct{})
 	go tc.writeLoop(ctx, tconn, cfg, writeDone)
 
-	// Close underlying socket promptly on context cancellation to unblock ReadMessage.
+	// Close underlying socket promptly on context cancellation to unblock ReadMessage immediately.
 	stopWatch := make(chan struct{})
 	go func() {
 		select {
 		case <-ctx.Done():
 			tconn.closeSignal()
+			_ = wsConn.Close()
 		case <-stopWatch:
 		}
 	}()
 
-	tc.readLoop(tconn, cfg)
+	welcomed := tc.readLoop(tconn, cfg)
 	close(stopWatch)
 	tconn.closeSignal()
 	<-writeDone
-	return true
+	return welcomed
 }
 
 func (tc *TunnelClient) writeLoop(ctx context.Context, tconn *tunnelConn, cfg VisitingConfig, done chan struct{}) {
@@ -523,18 +525,24 @@ func (tc *TunnelClient) writeLoop(ctx context.Context, tconn *tunnelConn, cfg Vi
 	}
 }
 
-func (tc *TunnelClient) readLoop(tconn *tunnelConn, cfg VisitingConfig) {
+func (tc *TunnelClient) readLoop(tconn *tunnelConn, cfg VisitingConfig) bool {
+	var welcomed bool
+	var lastSnapReq time.Time
 	for {
 		msgType, raw, err := tconn.conn.ReadMessage()
 		if err != nil {
-			return
+			return welcomed
 		}
 		if msgType != websocket.TextMessage {
 			tc.rejectAndClose(tconn, "binary", "only JSON text messages are allowed on read-only tunnel")
-			return
+			return welcomed
 		}
-		if !tc.handleReadOnlyRelayMessage(tconn, cfg, raw) {
-			return
+		ok, isWelcome := tc.handleReadOnlyRelayMessage(tconn, cfg, raw, &lastSnapReq)
+		if isWelcome {
+			welcomed = true
+		}
+		if !ok {
+			return welcomed
 		}
 	}
 }
@@ -542,16 +550,25 @@ func (tc *TunnelClient) readLoop(tconn *tunnelConn, cfg VisitingConfig) {
 // handleReadOnlyRelayMessage is the zero-trust read-only PublicCityFeed handler.
 // It ONLY serves relay.snapshot_req and read-only status frames; every write command
 // or unknown message type is rejected and immediately disconnects the tunnel.
-func (tc *TunnelClient) handleReadOnlyRelayMessage(tconn *tunnelConn, cfg VisitingConfig, raw []byte) bool {
+func (tc *TunnelClient) handleReadOnlyRelayMessage(tconn *tunnelConn, cfg VisitingConfig, raw []byte, lastSnapReq *time.Time) (bool, bool) {
 	var env relayInboundEnvelope
 	if err := json.Unmarshal(raw, &env); err != nil || strings.TrimSpace(env.Type) == "" {
 		tc.rejectAndClose(tconn, "", "malformed message on read-only tunnel")
-		return false
+		return false, false
 	}
 
 	switch env.Type {
-	case msgRelayWelcome, msgRelayPong:
-		return true
+	case msgRelayWelcome:
+		tc.mu.Lock()
+		if tc.activeConn == tconn {
+			tc.connected = true
+			tc.lastError = ""
+			tc.connectedAt = time.Now().Unix()
+		}
+		tc.mu.Unlock()
+		return true, true
+	case msgRelayPong:
+		return true, false
 	case msgRelayVisitorCount:
 		count := env.VisitorCount
 		if count < 0 {
@@ -560,12 +577,29 @@ func (tc *TunnelClient) handleReadOnlyRelayMessage(tconn *tunnelConn, cfg Visiti
 		tc.mu.Lock()
 		tc.visitorCount = count
 		tc.mu.Unlock()
-		return true
+		return true, false
 	case msgRelaySnapshotReq:
+		now := time.Now()
+		if lastSnapReq != nil && !lastSnapReq.IsZero() && now.Sub(*lastSnapReq) < time.Second {
+			tc.mu.Lock()
+			cached := tc.lastSnap
+			tc.mu.Unlock()
+			if cached != nil {
+				_ = tconn.enqueueJSON(outboundSnapshotMsg{
+					Type:      msgCitySnapshot,
+					RequestID: env.RequestID,
+					Snapshot:  *cached,
+				})
+				return true, false
+			}
+		}
+		if lastSnapReq != nil {
+			*lastSnapReq = now
+		}
 		st, err := tc.store.Snapshot()
 		if err != nil {
 			tc.setLastError(err.Error())
-			return true
+			return true, false
 		}
 		snap := ExportPublicSnapshot(st, cfg.CityName, cfg.Handle)
 		tc.mu.Lock()
@@ -578,17 +612,17 @@ func (tc *TunnelClient) handleReadOnlyRelayMessage(tconn *tunnelConn, cfg Visiti
 			Version:   st.Version,
 			Snapshot:  snap,
 		})
-		return true
+		return true, false
 	case msgRelayError:
 		msg := strings.TrimSpace(env.Message)
 		if msg == "" {
 			msg = env.Code
 		}
 		tc.setLastError(msg)
-		return false
+		return false, false
 	default:
 		tc.rejectAndClose(tconn, env.Type, "outbound visiting tunnel is strictly read-only")
-		return false
+		return false, false
 	}
 }
 

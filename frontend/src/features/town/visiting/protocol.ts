@@ -25,6 +25,7 @@ export type VisitConnectionState =
 export type VisitReactKind = 'applause' | 'sparkle' | 'heart' | 'firework'
 
 export interface VisitingConfig {
+  version?: number
   mode: VisitingMode
   cityName: string
   handle: string
@@ -67,7 +68,6 @@ export interface PublicBuildingPlacement {
   modelId: string
   tier: number
   rot: RotationQuarter
-  builtAt?: number
 }
 
 export interface PublicWorldClock {
@@ -122,6 +122,10 @@ export interface CityDeltaEvent {
   roadsRemove?: Array<{ x: number; z: number }>
   roads?: RoadCell[]
   districtId?: string
+  unlockedDistricts?: string[]
+  addedPlacements?: PublicBuildingPlacement[]
+  updatedPlacements?: PublicBuildingPlacement[]
+  removedPlacementIds?: string[]
   level?: number
   livability?: number
   cityName?: string
@@ -146,15 +150,19 @@ export interface VisitPresenceEvent {
 }
 
 export type VisitOutboundMessage =
-  | { type: 'visit.join'; cityId: string; invite?: string }
+  | { type: 'visit.join'; cityId: string; inviteCode?: string; invite?: string }
   | { type: 'visit.react'; cityId: string; kind: VisitReactKind; ts: number }
   | { type: 'visit.ping'; ts: number }
 
 export type VisitInboundMessage =
-  | { type: 'city.snapshot'; data?: unknown; snapshot?: unknown; payload?: unknown }
-  | { type: 'city.delta'; data?: unknown; delta?: unknown; payload?: unknown }
-  | { type: 'visit.react'; data?: unknown; kind?: VisitReactKind; from?: string; count?: number; ts?: number }
+  | { type: 'city.snapshot'; version?: number; data?: unknown; snapshot?: unknown; payload?: unknown }
+  | { type: 'city.delta'; version?: number; data?: unknown; delta?: unknown; payload?: unknown }
+  | { type: 'visit.react'; data?: unknown; kind?: string; from?: string; count?: number; ts?: number }
   | { type: 'visit.presence'; data?: unknown; visitorCount?: number; maxVisitors?: number }
+  | { type: 'relay.joined'; cityId?: string; cityName?: string; handle?: string; visitorCount?: number }
+  | { type: 'relay.visitor_count'; visitorCount?: number }
+  | { type: 'relay.city_offline'; cityId?: string; reason?: string }
+  | { type: 'relay.error'; code?: string; message?: string }
   | { type: 'host.offline'; reason?: string; code?: string }
   | { type: 'visit.error'; code?: string; message?: string; error?: string }
   | { type: 'visit.pong'; ts?: number }
@@ -174,6 +182,7 @@ export const FORBIDDEN_PRIVATE_FIELDS = [
   'investedCredits',
   'locked',
   'label',
+  'builtAt',
   'projectId',
   'projectName',
   'projects',
@@ -241,9 +250,6 @@ export function sanitizePublicPlacement(raw: unknown): PublicBuildingPlacement |
   const rot = clampRotation(rec.rot)
 
   const out: PublicBuildingPlacement = { id, x, z, w, h, modelId, tier, rot }
-  if (typeof rec.builtAt === 'number' && Number.isFinite(rec.builtAt)) {
-    out.builtAt = rec.builtAt
-  }
   return out
 }
 
@@ -366,30 +372,53 @@ export function sanitizePublicCitySummary(raw: unknown): PublicCitySummary | nul
 }
 
 export function normalizeVisitingConfig(raw: unknown): VisitingConfig {
-  const rec = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
+  const outer = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
+  // Support both backend envelope { version, config: {...}, status: { connected, visitorCount, lastError } } and flat shape.
+  const cfgRec = (outer.config && typeof outer.config === 'object' ? outer.config : outer) as Record<string, unknown>
+  const statusRec = (outer.status && typeof outer.status === 'object' ? outer.status : null) as Record<string, unknown> | null
+
   const mode: VisitingMode =
-    rec.mode === 'public' || rec.mode === 'invite' || rec.mode === 'off' ? rec.mode : 'off'
-  const status: VisitingHostStatus =
-    rec.status === 'online' || rec.status === 'connecting' || rec.status === 'error' || rec.status === 'offline'
-      ? rec.status
-      : rec.online
-        ? 'online'
-        : 'offline'
-  const maxVisitors = Math.max(1, Math.min(200, Math.round(Number(rec.maxVisitors) || DEFAULT_VISITING_CONFIG.maxVisitors)))
+    cfgRec.mode === 'public' || cfgRec.mode === 'invite' || cfgRec.mode === 'off' ? cfgRec.mode : 'off'
+
+  let status: VisitingHostStatus = 'offline'
+  if (
+    outer.status === 'online' ||
+    outer.status === 'connecting' ||
+    outer.status === 'error' ||
+    outer.status === 'offline'
+  ) {
+    status = outer.status
+  } else if (statusRec) {
+    if (statusRec.connected === true) status = 'online'
+    else if (typeof statusRec.lastError === 'string' && statusRec.lastError.trim()) status = 'error'
+    else if (mode !== 'off') status = 'connecting'
+  } else if (outer.online === true) {
+    status = 'online'
+  }
+
+  const maxVisitors = Math.max(
+    1,
+    Math.min(100, Math.round(Number(cfgRec.maxVisitors) || DEFAULT_VISITING_CONFIG.maxVisitors)),
+  )
+  const rawCityId = cfgRec.cityId ?? statusRec?.cityId ?? outer.cityId
+  const rawVisitorCount = statusRec?.visitorCount ?? outer.visitorCount
+  const rawLastError = statusRec?.lastError ?? outer.lastError
+  const rawVersion = outer.version ?? cfgRec.version
 
   return {
+    version: typeof rawVersion === 'number' && Number.isFinite(rawVersion) ? Math.floor(rawVersion) : undefined,
     mode,
-    cityName: typeof rec.cityName === 'string' ? rec.cityName.slice(0, 32) : DEFAULT_VISITING_CONFIG.cityName,
-    handle: typeof rec.handle === 'string' ? rec.handle.slice(0, 24) : DEFAULT_VISITING_CONFIG.handle,
-    relayUrl: typeof rec.relayUrl === 'string' ? rec.relayUrl.trim() : '',
-    inviteCode: typeof rec.inviteCode === 'string' ? rec.inviteCode.trim() : '',
+    cityName: typeof cfgRec.cityName === 'string' && cfgRec.cityName.trim() ? cfgRec.cityName.slice(0, 32) : DEFAULT_VISITING_CONFIG.cityName,
+    handle: typeof cfgRec.handle === 'string' && cfgRec.handle.trim() ? cfgRec.handle.slice(0, 24) : DEFAULT_VISITING_CONFIG.handle,
+    relayUrl: typeof cfgRec.relayUrl === 'string' ? cfgRec.relayUrl.trim() : '',
+    inviteCode: typeof cfgRec.inviteCode === 'string' ? cfgRec.inviteCode.trim() : '',
     maxVisitors,
-    cityId: typeof rec.cityId === 'string' && rec.cityId.trim() ? rec.cityId.trim() : undefined,
-    online: typeof rec.online === 'boolean' ? rec.online : status === 'online',
+    cityId: typeof rawCityId === 'string' && rawCityId.trim() ? rawCityId.trim() : undefined,
+    online: statusRec ? statusRec.connected === true : typeof outer.online === 'boolean' ? outer.online : status === 'online',
     status,
-    visitorCount: typeof rec.visitorCount === 'number' ? Math.max(0, Math.floor(rec.visitorCount)) : 0,
-    lastError: typeof rec.lastError === 'string' && rec.lastError.trim() ? rec.lastError.trim() : undefined,
-    updatedAt: typeof rec.updatedAt === 'number' ? rec.updatedAt : undefined,
+    visitorCount: typeof rawVisitorCount === 'number' ? Math.max(0, Math.floor(rawVisitorCount)) : 0,
+    lastError: typeof rawLastError === 'string' && rawLastError.trim() ? rawLastError.trim() : undefined,
+    updatedAt: typeof outer.updatedAt === 'number' ? outer.updatedAt : undefined,
   }
 }
 
@@ -427,16 +456,39 @@ function normalizeDeltaOp(raw: unknown): CityDeltaOpKind {
 export function normalizeCityDelta(raw: unknown): CityDeltaEvent | null {
   if (!raw || typeof raw !== 'object') return null
   const rec = raw as Record<string, unknown>
-  const op = normalizeDeltaOp(rec.op ?? rec.action ?? rec.kind)
-  const placement = sanitizePublicPlacement(rec.placement ?? rec.building) ?? undefined
-  const roadsAdd = Array.isArray(rec.roadsAdd)
-    ? rec.roadsAdd.map(sanitizeRoadCell).filter((r): r is RoadCell => Boolean(r))
+  const addedPlacements = Array.isArray(rec.addedPlacements)
+    ? rec.addedPlacements.map(sanitizePublicPlacement).filter((p): p is PublicBuildingPlacement => Boolean(p))
+    : undefined
+  const updatedPlacements = Array.isArray(rec.updatedPlacements)
+    ? rec.updatedPlacements.map(sanitizePublicPlacement).filter((p): p is PublicBuildingPlacement => Boolean(p))
+    : undefined
+  const removedPlacementIds = Array.isArray(rec.removedPlacementIds)
+    ? rec.removedPlacementIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+    : undefined
+  const unlockedDistricts = Array.isArray(rec.unlockedDistricts)
+    ? rec.unlockedDistricts.filter((d): d is string => typeof d === 'string' && /^chunk_\d+_\d+$/.test(d))
+    : undefined
+
+  let op = normalizeDeltaOp(rec.op ?? rec.action ?? rec.kind)
+  if (!rec.op && !rec.action && !rec.kind) {
+    if (addedPlacements && addedPlacements.length > 0) op = 'place'
+    else if (updatedPlacements && updatedPlacements.length > 0) op = 'move'
+    else if (removedPlacementIds && removedPlacementIds.length > 0) op = 'remove'
+    else if (Array.isArray(rec.addedRoads) || Array.isArray(rec.removedRoads)) op = 'road'
+    else if (unlockedDistricts && unlockedDistricts.length > 0) op = 'unlock_district'
+  }
+
+  const placement = sanitizePublicPlacement(rec.placement ?? rec.building) ?? addedPlacements?.[0] ?? updatedPlacements?.[0]
+  const rawRoadsAdd = Array.isArray(rec.roadsAdd) ? rec.roadsAdd : Array.isArray(rec.addedRoads) ? rec.addedRoads : undefined
+  const roadsAdd = rawRoadsAdd
+    ? rawRoadsAdd.map(sanitizeRoadCell).filter((r): r is RoadCell => Boolean(r))
     : undefined
   const roads = Array.isArray(rec.roads)
     ? rec.roads.map(sanitizeRoadCell).filter((r): r is RoadCell => Boolean(r))
     : undefined
-  const roadsRemove = Array.isArray(rec.roadsRemove)
-    ? rec.roadsRemove
+  const rawRoadsRemove = Array.isArray(rec.roadsRemove) ? rec.roadsRemove : Array.isArray(rec.removedRoads) ? rec.removedRoads : undefined
+  const roadsRemove = rawRoadsRemove
+    ? rawRoadsRemove
         .map((r) => {
           if (!r || typeof r !== 'object') return null
           const rr = r as Record<string, unknown>
@@ -447,13 +499,15 @@ export function normalizeCityDelta(raw: unknown): CityDeltaEvent | null {
         .filter((r): r is { x: number; z: number } => Boolean(r))
     : undefined
 
+  const rawLevel = rec.level ?? rec.cityLevel
+
   return {
     type: 'city.delta',
     cityId: typeof rec.cityId === 'string' ? rec.cityId : undefined,
     version: typeof rec.version === 'number' && Number.isFinite(rec.version) ? Math.max(0, Math.floor(rec.version)) : 0,
     op,
     placement,
-    buildingId: typeof rec.buildingId === 'string' ? rec.buildingId : placement?.id,
+    buildingId: typeof rec.buildingId === 'string' ? rec.buildingId : placement?.id ?? removedPlacementIds?.[0],
     modelId: typeof rec.modelId === 'string' ? rec.modelId : placement?.modelId,
     x: typeof rec.x === 'number' ? Math.floor(rec.x) : placement?.x,
     z: typeof rec.z === 'number' ? Math.floor(rec.z) : placement?.z,
@@ -462,9 +516,13 @@ export function normalizeCityDelta(raw: unknown): CityDeltaEvent | null {
     roadsAdd,
     roadsRemove,
     roads,
-    districtId: typeof rec.districtId === 'string' ? rec.districtId.trim() : undefined,
-    level: typeof rec.level === 'number' ? Math.max(1, Math.min(99, Math.round(rec.level))) : undefined,
-    livability: typeof rec.livability === 'number' ? Math.max(0, Math.min(100, Math.round(rec.livability))) : undefined,
+    districtId: typeof rec.districtId === 'string' ? rec.districtId.trim() : unlockedDistricts?.[0],
+    unlockedDistricts,
+    addedPlacements,
+    updatedPlacements,
+    removedPlacementIds,
+    level: typeof rawLevel === 'number' && rawLevel > 0 ? Math.max(1, Math.min(99, Math.round(rawLevel))) : undefined,
+    livability: typeof rec.livability === 'number' && rec.livability > 0 ? Math.max(0, Math.min(100, Math.round(rec.livability))) : undefined,
     cityName: typeof rec.cityName === 'string' ? sanitizePostcardCityName(rec.cityName, [], 'Roami City') : undefined,
     visitorCount: typeof rec.visitorCount === 'number' ? Math.max(0, Math.floor(rec.visitorCount)) : undefined,
     ts: typeof rec.ts === 'number' && Number.isFinite(rec.ts) ? rec.ts : Date.now(),
@@ -473,10 +531,65 @@ export function normalizeCityDelta(raw: unknown): CityDeltaEvent | null {
 
 /**
  * Pure immutable merge of a real-time city.delta onto the visitor's PublicCitySnapshot.
+ * Supports both backend batch diff payloads and legacy single-op delta events.
  */
 export function applyCityDelta(snapshot: PublicCitySnapshot, delta: CityDeltaEvent): PublicCitySnapshot {
   const nextVersion = delta.version > snapshot.version ? delta.version : snapshot.version + 1
   const nextUpdatedAt = delta.ts || Date.now()
+
+  const hasBatchFields = Boolean(
+    (delta.addedPlacements && delta.addedPlacements.length > 0) ||
+    (delta.updatedPlacements && delta.updatedPlacements.length > 0) ||
+    (delta.removedPlacementIds && delta.removedPlacementIds.length > 0) ||
+    (delta.unlockedDistricts && delta.unlockedDistricts.length > 0) ||
+    (delta.roadsAdd && delta.roadsAdd.length > 0 && !delta.roads) ||
+    (delta.roadsRemove && delta.roadsRemove.length > 0),
+  )
+
+  if (hasBatchFields) {
+    let placements = snapshot.placements.slice()
+    if (delta.removedPlacementIds && delta.removedPlacementIds.length > 0) {
+      const removed = new Set(delta.removedPlacementIds)
+      placements = placements.filter((item) => !removed.has(item.id))
+    }
+    if (delta.updatedPlacements && delta.updatedPlacements.length > 0) {
+      const byId = new Map(delta.updatedPlacements.map((p) => [p.id, p]))
+      placements = placements.map((item) => byId.get(item.id) ?? item)
+    }
+    if (delta.addedPlacements && delta.addedPlacements.length > 0) {
+      const addIds = new Set(delta.addedPlacements.map((p) => p.id))
+      placements = [...placements.filter((item) => !addIds.has(item.id)), ...delta.addedPlacements]
+    }
+
+    let roads = snapshot.roads
+    if ((delta.roadsRemove && delta.roadsRemove.length > 0) || (delta.roadsAdd && delta.roadsAdd.length > 0)) {
+      const roadMap = new Map<string, RoadCell>()
+      for (const r of snapshot.roads) roadMap.set(`${r.x},${r.z}`, r)
+      for (const rem of delta.roadsRemove ?? []) roadMap.delete(`${rem.x},${rem.z}`)
+      for (const add of delta.roadsAdd ?? []) roadMap.set(`${add.x},${add.z}`, add)
+      roads = Array.from(roadMap.values())
+    }
+
+    let unlockedDistricts = snapshot.unlockedDistricts
+    if (delta.unlockedDistricts && delta.unlockedDistricts.length > 0) {
+      const merged = new Set(snapshot.unlockedDistricts)
+      for (const d of delta.unlockedDistricts) merged.add(d)
+      unlockedDistricts = Array.from(merged)
+    }
+
+    return {
+      ...snapshot,
+      version: nextVersion,
+      updatedAt: nextUpdatedAt,
+      level: delta.level ?? snapshot.level,
+      livability: delta.livability ?? snapshot.livability,
+      cityName: delta.cityName ?? snapshot.cityName,
+      visitorCount: delta.visitorCount ?? snapshot.visitorCount,
+      placements,
+      roads,
+      unlockedDistricts,
+    }
+  }
 
   switch (delta.op) {
     case 'place': {
@@ -638,7 +751,7 @@ export function toReadonlyTownState(snapshot: PublicCitySnapshot): TownState {
     tier: p.tier,
     rot: p.rot,
     investedCredits: 0,
-    builtAt: p.builtAt ?? 0,
+    builtAt: 0,
   }))
 
   return {

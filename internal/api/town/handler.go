@@ -509,6 +509,18 @@ func (h *Handler) UpdateVisiting(c *gin.Context) {
 	if req.Version == nil {
 		req.Version = parseVersionHint(c)
 	}
+	// If enabling visiting with blank relayUrl, default to this gateway's own /api/city-relay/host/register endpoint.
+	if mode := strings.ToLower(strings.TrimSpace(req.Mode)); mode != "" && mode != VisitingModeOff {
+		emptyRelay := req.RelayURL == nil || strings.TrimSpace(*req.RelayURL) == ""
+		if emptyRelay && c.Request != nil && c.Request.Host != "" {
+			scheme := "ws"
+			if c.Request.TLS != nil || strings.EqualFold(c.GetHeader("X-Forwarded-Proto"), "https") {
+				scheme = "wss"
+			}
+			derived := fmt.Sprintf("%s://%s/api/city-relay/host/register", scheme, c.Request.Host)
+			req.RelayURL = &derived
+		}
+	}
 	state, cfg, err := h.Store.UpdateVisiting(req)
 	if err != nil {
 		writeErr(c, err)

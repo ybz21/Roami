@@ -70,7 +70,7 @@ export function buildVisitWsUrl(
 ): string {
   const safeId = encodeURIComponent(cityId.trim())
   const invite = opts?.invite?.trim()
-  const query = invite ? `?invite=${encodeURIComponent(invite)}` : ''
+  const query = invite ? `?inviteCode=${encodeURIComponent(invite)}` : ''
   const custom = opts?.relayBaseUrl?.trim()
 
   if (custom) {
@@ -124,16 +124,21 @@ export async function fetchVisitingConfig(signal?: AbortSignal): Promise<Visitin
 }
 
 export async function saveVisitingConfig(
-  config: Pick<VisitingConfig, 'mode' | 'cityName' | 'handle' | 'relayUrl' | 'inviteCode' | 'maxVisitors'>,
+  config: Pick<VisitingConfig, 'mode' | 'cityName' | 'handle' | 'relayUrl' | 'inviteCode' | 'maxVisitors'> & {
+    version?: number
+  },
   signal?: AbortSignal,
 ): Promise<VisitingConfig> {
-  const payload = {
+  const payload: Record<string, unknown> = {
     mode: config.mode,
     cityName: config.cityName.trim() || 'Roami City',
     handle: config.handle.trim() || 'mayor',
     relayUrl: config.relayUrl.trim(),
     inviteCode: config.inviteCode.trim(),
-    maxVisitors: Math.max(1, Math.min(200, Math.round(config.maxVisitors || 20))),
+    maxVisitors: Math.max(1, Math.min(100, Math.round(config.maxVisitors || 20))),
+  }
+  if (typeof config.version === 'number' && Number.isFinite(config.version)) {
+    payload.version = Math.floor(config.version)
   }
   const res = await api('PUT', '/town/visiting', payload, signal ? { signal } : undefined)
   return normalizeVisitingConfig(unwrapData(res))
@@ -304,7 +309,7 @@ export class TownVisitClient {
       this.sendMessage({
         type: 'visit.join',
         cityId: this.cityId,
-        ...(this.invite ? { invite: this.invite } : {}),
+        ...(this.invite ? { inviteCode: this.invite } : {}),
       })
     }
 
@@ -373,8 +378,12 @@ export class TownVisitClient {
 
     switch (msg.type) {
       case 'city.snapshot': {
-        const body = msg.data ?? msg.snapshot ?? msg.payload ?? msg
-        const sanitized = sanitizePublicSnapshot(body, this.cityId)
+        const rawBody = msg.data ?? msg.snapshot ?? msg.payload ?? msg
+        const bodyWithMeta =
+          rawBody && typeof rawBody === 'object' && typeof msg.version === 'number'
+            ? { ...(rawBody as Record<string, unknown>), version: (rawBody as Record<string, unknown>).version ?? msg.version }
+            : rawBody
+        const sanitized = sanitizePublicSnapshot(bodyWithMeta, this.cityId)
         this.snapshot = sanitized
         this.callbacks.onSnapshot?.(sanitized)
         return
@@ -391,20 +400,22 @@ export class TownVisitClient {
       }
       case 'visit.react': {
         const body = (msg.data && typeof msg.data === 'object' ? msg.data : msg) as Record<string, unknown>
-        const kind = body.kind
-        if (kind !== 'applause' && kind !== 'sparkle' && kind !== 'heart' && kind !== 'firework') return
+        const rawKind = body.kind === 'clap' || body.kind === 'like' ? 'applause' : body.kind
+        if (rawKind !== 'applause' && rawKind !== 'sparkle' && rawKind !== 'heart' && rawKind !== 'firework') return
         this.callbacks.onReact?.({
           type: 'visit.react',
           cityId: this.cityId,
-          kind,
+          kind: rawKind,
           from: typeof body.from === 'string' ? body.from : undefined,
           count: typeof body.count === 'number' ? body.count : undefined,
           ts: typeof body.ts === 'number' ? body.ts : Date.now(),
         })
         return
       }
-      case 'visit.presence': {
-        const body = (msg.data && typeof msg.data === 'object' ? msg.data : msg) as Record<string, unknown>
+      case 'visit.presence':
+      case 'relay.joined':
+      case 'relay.visitor_count': {
+        const body = ('data' in msg && msg.data && typeof msg.data === 'object' ? msg.data : msg) as Record<string, unknown>
         const visitorCount = Math.max(0, Math.floor(Number(body.visitorCount) || 0))
         const maxVisitors = typeof body.maxVisitors === 'number' ? Math.max(1, Math.floor(body.maxVisitors)) : undefined
         if (this.snapshot) {
@@ -419,7 +430,8 @@ export class TownVisitClient {
         })
         return
       }
-      case 'host.offline': {
+      case 'host.offline':
+      case 'relay.city_offline': {
         this.closedExplicitly = true
         this.clearReconnectTimer()
         this.detachSocket(true)
@@ -427,15 +439,25 @@ export class TownVisitClient {
         this.callbacks.onHostOffline?.(msg.reason)
         return
       }
-      case 'visit.error': {
+      case 'visit.error':
+      case 'relay.error': {
         const code = msg.code || 'VISIT_ERROR'
-        const detail = msg.message || msg.error
+        const detail = msg.message || ('error' in msg ? msg.error : undefined)
         this.callbacks.onError?.(code, detail)
-        if (code === 'INVITE_REJECTED' || code === 'CITY_OFFLINE' || code === 'CITY_FULL' || code === 'FORBIDDEN') {
+        if (
+          code === 'INVITE_REJECTED' ||
+          code === 'INVALID_INVITE_CODE' ||
+          code === 'CITY_OFFLINE' ||
+          code === 'CITY_FULL' ||
+          code === 'FORBIDDEN'
+        ) {
           this.closedExplicitly = true
           this.clearReconnectTimer()
           this.detachSocket(true)
           this.setState('error', { code, reason: detail })
+          if (code === 'CITY_OFFLINE') {
+            this.callbacks.onHostOffline?.(detail)
+          }
         }
         return
       }
