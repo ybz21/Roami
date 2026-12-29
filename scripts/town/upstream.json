@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-29",
+  "primary": {
+    "repo": "kayquer/kit-cidade-lowpoly",
+    "url": "https://github.com/kayquer/kit-cidade-lowpoly",
+    "branch": "main",
+    "commit": "7936e2e069c0dee5804eff67b023a3f982af415d",
+    "commitDate": "2026-12-25T13:32:22Z",
+    "author": "Kayque Rotondo (@kayquer)",
+    "license": "CC0-1.0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "itchUrl": "https://kayquer.itch.io/low-poly-city-kit",
+    "modelsPath": "models",
+    "catalogPath": "models/catalogo.json",
+    "expectedModels": 207,
+    "expectedCategories": 18,
+    "downloadMirrors": [
+      "https://cdn.jsdelivr.net/gh/kayquer/kit-cidade-lowpoly@7936e2e069c0dee5804eff67b023a3f982af415d",
+      "https://raw.githubusercontent.com/kayquer/kit-cidade-lowpoly/7936e2e069c0dee5804eff67b023a3f982af415d"
+    ]
+  },
+  "icons": {
+    "repo": "kayquer/guardiao_da_agua_js",
+    "url": "https://github.com/kayquer/guardiao_da_agua_js",
+    "branch": "main",
+    "commit": "724df0bbdc56d85715827564e5b03a107845ef08",
+    "commitDate": "2026-11-20T00:50:31Z",
+    "author": "Kayque Rotondo (@kayquer)",
+    "license": "CC0-1.0 (excluding Sounds/SFX/)",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "allowedPaths": [
+      "assets/icons/svg/"
+    ],
+    "excludedPaths": [
+      "Sounds/SFX/"
+    ],
+    "exclusionReason": "Sounds/SFX/ contains ElevenLabs audio under All Rights Reserved (no extraction, redistribution, sublicensing, or AI training). Strictly prohibited."
+  }
+}

@@ -1,0 +1,17 @@
+THIRD-PARTY ASSET NOTICES — Roami City (scripts/town)
+
+1. kit-cidade-lowpoly (Low Poly City Kit)
+   - Author: Kayque Rotondo (@kayquer)
+   - Repository: https://github.com/kayquer/kit-cidade-lowpoly
+   - Pinned Commit: 7936e2e069c0dee5804eff67b023a3f982af415d (main, 2026-12-25)
+   - License: CC0 1.0 Universal (Public Domain Dedication)
+     https://creativecommons.org/publicdomain/zero/1.0/
+   - Scope: 18 categories, 207 base GLB models under models/ and models/catalogo.json.
+
+2. guardiao_da_agua_js (SVG icons & algorithm reference only)
+   - Author: Kayque Rotondo (@kayquer)
+   - Repository: https://github.com/kayquer/guardiao_da_agua_js
+   - Pinned Commit: 724df0bbdc56d85715827564e5b03a107845ef08 (main, 2026-11-20)
+   - License: CC0 1.0 Universal for code and SVG icons under assets/icons/svg/.
+   - STRICT EXCLUSION: Sounds/SFX/ is NOT CC0 (ElevenLabs audio, All Rights Reserved)
+     and MUST NEVER be synced, copied, bundled, or redistributed in this repository.
