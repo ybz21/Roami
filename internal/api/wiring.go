@@ -77,12 +77,14 @@ func (a *API) settingsRoutes() *settings.Handler {
 // MountTown attaches /api/town/* routes via a thin read-only adapter over host activity stores.
 func (a *API) MountTown(g *gin.RouterGroup, dataDir string) {
 	store := town.NewStore(dataDir)
-	adapter := townActivityAdapter{git: a.GitFootprints, journal: a.Journal, ai: a.Footprints}
+	prStore := activity.NewPRFootprintStore(dataDir)
+	adapter := townActivityAdapter{git: a.GitFootprints, pr: prStore, journal: a.Journal, ai: a.Footprints}
 	town.NewHandler(store, adapter, dataDir).Mount(g)
 }
 
 type townActivityAdapter struct {
 	git     *GitFootprintStore
+	pr      *activity.PRFootprintStore
 	journal *DailyJournalStore
 	ai      *AIFootprintStore
 }
@@ -91,15 +93,45 @@ func (t townActivityAdapter) CommitsSince(ctx context.Context, sinceUnix int64) 
 	if t.git == nil {
 		return nil, errors.New("git footprint store unavailable")
 	}
-	commits, err := t.git.Recent(ctx)
+	commits, err := t.git.CommitsSince(ctx, sinceUnix)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]town.CommitFact, 0, len(commits))
 	for _, c := range commits {
-		if c.At >= sinceUnix {
-			out = append(out, town.CommitFact{OID: c.OID, At: c.At, Repo: c.Repo, Subject: c.Subject})
-		}
+		out = append(out, town.CommitFact{
+			OID:     c.OID,
+			At:      c.At,
+			Repo:    c.Repo,
+			Subject: c.Subject,
+			IsMerge: c.IsMerge,
+		})
+	}
+	return out, nil
+}
+
+func (t townActivityAdapter) PRsSince(ctx context.Context, sinceUnix int64) ([]town.PRFact, error) {
+	if t.pr == nil {
+		return nil, nil
+	}
+	// Trigger low-frequency background refresh without blocking the HTTP settle handler.
+	go func() {
+		bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = t.pr.Sync(bgCtx)
+	}()
+	prs, err := t.pr.Since(ctx, sinceUnix)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]town.PRFact, 0, len(prs))
+	for _, p := range prs {
+		out = append(out, town.PRFact{
+			Repo:   p.Repo,
+			Number: p.Number,
+			Action: p.Action,
+			At:     p.At,
+		})
 	}
 	return out, nil
 }

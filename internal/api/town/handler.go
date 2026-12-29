@@ -62,6 +62,8 @@ func (h *Handler) Mount(apiGroup *gin.RouterGroup) {
 	t.POST("/layout/apply", h.ApplyLayout)
 	t.PUT("/roads", h.UpdateRoads)
 	t.POST("/districts/unlock", h.UnlockDistrict)
+	t.PUT("/bindings/districts/:districtId", h.BindDistrict)
+	t.PUT("/bindings/buildings/:buildingId", h.BindBuilding)
 	t.POST("/undo", h.Undo)
 	t.GET("/assets/*path", h.ServeAsset)
 }
@@ -270,6 +272,44 @@ func (h *Handler) UnlockDistrict(c *gin.Context) {
 	}
 	c.Header("ETag", fmt.Sprintf(`"v%d"`, state.Version))
 	c.JSON(http.StatusOK, gin.H{"data": gin.H{"state": state, "creditsSpent": cost}})
+}
+
+// BindDistrict binds or unbinds an unlocked district to a Roami projectId.
+func (h *Handler) BindDistrict(c *gin.Context) {
+	var req BindDistrictRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		writeErr(c, apiErr(http.StatusBadRequest, "BAD_JSON", err.Error()))
+		return
+	}
+	if req.Version == nil {
+		req.Version = parseVersionHint(c)
+	}
+	state, err := h.Store.BindDistrict(c.Param("districtId"), req)
+	if err != nil {
+		writeErr(c, err)
+		return
+	}
+	c.Header("ETag", fmt.Sprintf(`"v%d"`, state.Version))
+	c.JSON(http.StatusOK, gin.H{"data": state})
+}
+
+// BindBuilding binds or unbinds a placed building to a Roami project or swarm.
+func (h *Handler) BindBuilding(c *gin.Context) {
+	var req BindBuildingRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		writeErr(c, apiErr(http.StatusBadRequest, "BAD_JSON", err.Error()))
+		return
+	}
+	if req.Version == nil {
+		req.Version = parseVersionHint(c)
+	}
+	state, err := h.Store.BindBuilding(c.Param("buildingId"), req)
+	if err != nil {
+		writeErr(c, err)
+		return
+	}
+	c.Header("ETag", fmt.Sprintf(`"v%d"`, state.Version))
+	c.JSON(http.StatusOK, gin.H{"data": state})
 }
 
 // Undo restores the previous layout/balance snapshot without rolling back SettledDays.

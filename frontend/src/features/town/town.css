@@ -247,7 +247,7 @@
 
 .town-stage-status {
   position: absolute;
-  left: var(--sp-3);
+  left: 196px;
   top: var(--sp-3);
   display: flex;
   flex-direction: column;
@@ -625,4 +625,317 @@
   font-size: var(--fs-meta);
   color: var(--text-dim);
   line-height: 1.5;
+}
+
+/* ── Strategic Minimap & 128x128 World Map ── */
+.town-minimap-dock {
+  position: absolute;
+  left: var(--sp-3);
+  top: var(--sp-3);
+  width: 172px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  box-shadow: var(--elevated-shadow);
+  overflow: hidden;
+  z-index: var(--z-sticky);
+}
+
+.town-minimap-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-1);
+  padding: var(--sp-1) var(--sp-2);
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-container);
+}
+
+.town-minimap-tier {
+  font-size: var(--fs-micro);
+  font-weight: 600;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+.town-minimap-expand-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+:where(html[data-pointer="fine"]) .town-minimap-expand-btn:hover {
+  background: var(--list-hover);
+  color: var(--text-bright);
+}
+
+.town-minimap-canvas-btn {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: var(--bg-base);
+  cursor: pointer;
+}
+
+.town-minimap-canvas {
+  display: block;
+  width: 170px;
+  height: 170px;
+  image-rendering: pixelated;
+}
+
+.town-map-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--sp-4);
+  background: var(--overlay-backdrop);
+  z-index: var(--z-scrim);
+}
+
+.town-map-modal {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  width: min(820px, 100%);
+  max-height: 100%;
+  padding: var(--sp-4);
+  border-radius: var(--r-card);
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  box-shadow: var(--elevated-shadow);
+  overflow: hidden;
+}
+
+.town-map-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  flex-shrink: 0;
+}
+
+.town-map-title-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.town-map-title-row h2 {
+  margin: 0;
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  color: var(--text-bright);
+}
+
+.town-map-summary {
+  font-size: var(--fs-meta);
+  color: var(--text-dim);
+}
+
+.town-map-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+  font-size: var(--fs-meta);
+  color: var(--text-dim);
+  flex-shrink: 0;
+}
+
+.town-map-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.town-map-grid {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: var(--sp-1);
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.town-district-cell {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 2px;
+  min-height: 64px;
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--r-xs);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-container);
+  color: var(--text-bright);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
+.town-district-cell.unlocked {
+  border-color: var(--ok-border);
+  background: var(--ok-soft);
+}
+
+.town-district-cell.purchasable {
+  border-color: var(--warn-border);
+  background: var(--warn-soft);
+}
+
+.town-district-cell.locked {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.town-district-cell.focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.town-district-cell.selected {
+  border-color: var(--accent-border);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+:where(html[data-pointer="fine"]) .town-district-cell:not(:disabled):hover {
+  border-color: var(--accent-border);
+  background: var(--bg-base);
+}
+
+.town-district-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-1);
+  font-size: var(--fs-micro);
+  color: var(--text-dim);
+}
+
+.town-district-coord {
+  font-variant-numeric: tabular-nums;
+}
+
+.town-district-biome {
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  color: var(--text-bright);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.town-district-foot {
+  font-size: var(--fs-micro);
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.town-district-price {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--warn);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.town-map-action-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--warn-border);
+  background: var(--bg-container);
+  flex-shrink: 0;
+}
+
+.town-map-action-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--fs-meta);
+  color: var(--text-dim);
+}
+
+.town-map-action-info strong {
+  font-size: var(--fs-sm);
+  color: var(--text-bright);
+}
+
+.town-map-action-btns {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+/* ── Layout Organization Mode Bar ── */
+.town-layout-bar {
+  position: absolute;
+  left: 50%;
+  top: var(--sp-3);
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--accent-border);
+  background: var(--bg-elevated);
+  box-shadow: var(--elevated-shadow);
+  z-index: var(--z-fab);
+  max-width: calc(100% - 220px);
+}
+
+.town-layout-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.town-layout-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: 2px var(--sp-2);
+  border-radius: var(--r-pill);
+  border: 1px solid var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.town-layout-counts {
+  font-size: var(--fs-meta);
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.town-layout-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-shrink: 0;
 }

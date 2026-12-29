@@ -95,17 +95,18 @@ type TownState struct {
 // UndoSnapshot stores the pre-mutation state for 1-step Undo.
 // SettledDays is intentionally excluded; income settled after the snapshot is preserved via deltas.
 type UndoSnapshot struct {
-	ValidForVersion     int64              `json:"validForVersion"`
-	Balance             TownBalance        `json:"balance"`
-	SettledCreditsDelta int                `json:"settledCreditsDelta,omitempty"`
-	SettledComputeDelta int                `json:"settledComputeDelta,omitempty"`
-	CityLevel           int                `json:"cityLevel"`
-	CityXP              int                `json:"cityXp"`
-	UnlockedDistricts   []string           `json:"unlockedDistricts"`
-	Roads               []RoadCell         `json:"roads"`
-	Placements          []BuildingInstance `json:"placements"`
-	Inventory           []StashedBuilding  `json:"inventory"`
-	BuildingBindings    map[string]string  `json:"buildingBindings,omitempty"`
+	ValidForVersion        int64              `json:"validForVersion"`
+	Balance                TownBalance        `json:"balance"`
+	SettledCreditsDelta    int                `json:"settledCreditsDelta,omitempty"`
+	SettledComputeDelta    int                `json:"settledComputeDelta,omitempty"`
+	SettledReputationDelta int                `json:"settledReputationDelta,omitempty"`
+	CityLevel              int                `json:"cityLevel"`
+	CityXP                 int                `json:"cityXp"`
+	UnlockedDistricts      []string           `json:"unlockedDistricts"`
+	Roads                  []RoadCell         `json:"roads"`
+	Placements             []BuildingInstance `json:"placements"`
+	Inventory              []StashedBuilding  `json:"inventory"`
+	BuildingBindings       map[string]string  `json:"buildingBindings,omitempty"`
 }
 
 type persistedFile struct {
@@ -273,6 +274,7 @@ func (s *Store) Settle(ctx context.Context, src ActivitySource) (SettleResult, e
 			pf.Undo.ValidForVersion = pf.State.Version
 			pf.Undo.SettledCreditsDelta += res.CreditsAdded
 			pf.Undo.SettledComputeDelta += res.ComputeAdded
+			pf.Undo.SettledReputationDelta += res.ReputationAdded
 		}
 		if err := s.saveLocked(pf); err != nil {
 			return SettleResult{}, err
@@ -940,7 +942,7 @@ func (s *Store) Undo(version *int64) (TownState, error) {
 	pf.State.Balance = TownBalance{
 		Credits:    snap.Balance.Credits + snap.SettledCreditsDelta,
 		Compute:    snap.Balance.Compute + snap.SettledComputeDelta,
-		Reputation: snap.Balance.Reputation,
+		Reputation: snap.Balance.Reputation + snap.SettledReputationDelta,
 	}
 	pf.State.CityLevel = snap.CityLevel
 	pf.State.CityXP = snap.CityXP
@@ -1121,6 +1123,7 @@ func cloneState(st TownState) TownState {
 	for k, v := range st.SettledDays {
 		vc := v
 		vc.SettledCommits = append([]string{}, v.SettledCommits...)
+		vc.SettledPRs = append([]string{}, v.SettledPRs...)
 		out.SettledDays[k] = vc
 	}
 	out.DistrictBindings = make(map[string]string, len(st.DistrictBindings))

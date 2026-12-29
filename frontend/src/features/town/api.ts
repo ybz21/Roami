@@ -6,10 +6,12 @@ import {
   STARTER_CHUNK_Z,
   type BuyBuildingRequest,
   type CatalogData,
+  type LayoutApplyRequest,
   type PlaceFromInventoryRequest,
   type SettleResult,
   type TerrainChunk,
   type TownState,
+  type UnlockDistrictRequest,
   type UpdatePlacementRequest,
   type UpdateRoadsRequest,
 } from './types'
@@ -288,6 +290,24 @@ export async function updateRoads(req: UpdateRoadsRequest): Promise<TownState> {
 export async function undoTown(version: number): Promise<TownState> {
   try {
     const res = await api('POST', '/town/undo', { version })
+    return unwrapState(res)
+  } catch (err) {
+    throw toTownError(err)
+  }
+}
+
+export async function unlockDistrict(req: UnlockDistrictRequest): Promise<TownState> {
+  try {
+    const res = await api('POST', '/town/districts/unlock', req)
+    return unwrapState(res)
+  } catch (err) {
+    throw toTownError(err)
+  }
+}
+
+export async function applyTownLayout(req: LayoutApplyRequest): Promise<TownState> {
+  try {
+    const res = await api('POST', '/town/layout/apply', req)
     return unwrapState(res)
   } catch (err) {
     throw toTownError(err)
