@@ -71,7 +71,7 @@
           <ul>
             <li>后端上线 <code>POST /api/town/districts/unlock</code>：校验与已解锁片区相邻、等级门槛、指数递增地价 <code>100 × 1.15^(n-2)</code>，原地解锁不平移旧坐标。</li>
             <li>完整多格占地校验（<code>occupancy[z][x]</code>）：全量支持 <code>kit-cidade-lowpoly</code> 全部 18 大类 207 款模型的 <code>1×1 / 2×2 / 3×3 / 4×4</code> 占地——含水面多格设施（<strong>潮汐发电 2×2、水力发电 3×3、浮动花园 3×3、深水港 2×2</strong>）与陆地大型设施（<strong>核电站 4×4、太阳能电站 3×3、海水淡化厂 3×3、大学 3×3、博物馆 3×3、游乐园 3×3、区域机场 4×4、体育场 4×4</strong>），旋转自动交换 <code>(w, h)</code> 并禁止跨未解锁片区或跨高程放置。</li>
-            <li>建筑工地模型（<code>canteiro_de_obras</code> / <code>canteiro_de_obras_grande</code>）支持作为大型多格奇观的施工中占位态。</li>
+            <li>建筑工地模型（<code>canteiro_obras</code> / <code>canteiro_obras_grande</code>）支持作为大型多格奇观的施工中占位态。</li>
             <li>道路/桥梁/铁轨四邻自动拼接：根据上下左右邻接自动选型直道/弯道/T字/十字/斑马线/平交道口。</li>
             <li>全量上架 <strong>18 大类 207 款</strong> CC0 基础模型（按类别筛选 + 搜索），覆盖 <code>Lv.1–20</code> 完整解锁曲线。</li>
           </ul>
