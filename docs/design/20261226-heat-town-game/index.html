@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Roami City 热力 3D 城建 — 设计总览</title>
+  <title>Roami City 桌面端 3D 城建 — 设计总览（v2.0 收敛定稿）</title>
   <style>
     :root {
       --bg-base: #0d1117;
@@ -19,7 +19,6 @@
       --warn: #d29922;
       --warn-soft: rgba(210, 153, 34, 0.14);
       --purple: #bc8cff;
-      --purple-soft: rgba(188, 140, 255, 0.14);
       --r-sm: 10px;
       --r-card: 14px;
       --r-pill: 999px;
@@ -33,8 +32,8 @@
     .wrap { max-width: 1080px; margin: 0 auto; padding: 32px 24px 64px; }
     .eyebrow { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--accent); font-weight: 600; }
     h1 { margin: 6px 0 10px; font-size: 26px; font-weight: 600; }
-    .lead { color: var(--text-dim); font-size: 14px; max-width: 780px; margin: 0 0 28px; }
-    .nav-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; margin-bottom: 36px; }
+    .lead { color: var(--text-dim); font-size: 14px; max-width: 820px; margin: 0 0 28px; }
+    .nav-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 16px; margin-bottom: 36px; }
     .nav-card {
       display: block; text-decoration: none; color: inherit;
       background: var(--bg-container); border: 1px solid var(--border-subtle);
@@ -70,86 +69,93 @@
     .phase h3 { margin: 0 0 8px; font-size: 15px; }
     .phase ul { margin: 0; padding-left: 18px; font-size: 13px; color: var(--text-dim); }
     .phase li { margin-bottom: 5px; }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; background: rgba(110,118,129,0.2); padding: 1px 5px; border-radius: 4px; color: var(--text-bright); }
   </style>
 </head>
 <body>
   <div class="wrap">
-    <div class="eyebrow">Roami Design Proposal · Three.js + Kit Cidade Low Poly (CC0)</div>
-    <h1>Roami City：深圳级 128×128 山海大世界与 207 款 CC0 模型的 3D 城建系统</h1>
+    <div class="eyebrow">Roami Design Proposal · v2.0 Phase 0 收敛定稿 · Desktop-First</div>
+    <h1>Roami City：128×128 虚构山海大世界与 207 款 CC0 模型的桌面端 3D 城建</h1>
     <p class="lead">
-      把你每天真实的工作产出（GitHub PR、Git Commit、智能体会话、每日待办清零）和<strong>闲置 Token 额度</strong>，
-      变成一座真正好看、可 360° 自由浏览、可持续购买扩建的 3D 低多边形城市。平时不打扰工作流，闲暇时点开即可逛城、盖楼、看车水马龙。
+      将日常真实工作足迹（Git Commit、每日待办清零，以及后续阶段的 GitHub PR 与有效任务算力回馈）单轨结算为城建资金，
+      在 <code>128×128</code>（64 个 <code>16×16</code> 行政片区）的虚构沿海山海世界里建设、升级并观看 AI 智能体在生产大楼中工作的 3D 城市。
+      <strong>Phase 1 聚焦桌面端垂直切片</strong>，不打扰主工作流、零首屏包体增长。
     </p>
 
     <div class="nav-grid">
       <a class="nav-card primary" href="./prototype.html">
-        <span class="badge ok">真实 GLB 可交互</span>
-        <h2>3D 城建原型（prototype.html）</h2>
-        <p>直连 Kit Cidade Low Poly CC0 模型：360° 旋转缩放、商店购买落子、R 键旋转朝向、动态车流与日光/日落/夜景切换。</p>
+        <span class="badge ok">视觉概念稿</span>
+        <h2>3D 城建概念原型（prototype.html）</h2>
+        <p>直连 CC0 GLB 模型的 24×24 视觉与交互演示：360° 旋转、战略小地图飞跃、生产大楼高亮、商店购买与旋转。</p>
       </a>
       <a class="nav-card" href="./product.html">
-        <span class="badge">经济数值与玩法</span>
-        <h2>产品设计方案（product.html）</h2>
-        <p>3+1 未来通货（信用点 ₵ / 算力 ⚡ / 声望 ★ / 宜居度 ♥）、24×24 山水湖海 9 片区扩张、20 级解锁与三阶进化、底层仿真与 Agent 生产大楼。</p>
+        <span class="badge">产品 + 完整数值附录</span>
+        <h2>产品与数值设计（product.html）</h2>
+        <p>单轨 2+1+1 经济、反刷基线日规则、64 片区 × 20 级成长、建筑数值表、公式表、3 份样例账本与 Non-Goals。</p>
       </a>
       <a class="nav-card" href="./tech.html">
-        <span class="badge warn">工程实现蓝图</span>
+        <span class="badge warn">工程实现契约</span>
         <h2>技术架构设计（tech.html）</h2>
-        <p>CC0 资产懒加载分发、Three.js 渲染与 InstancedMesh 优化、多格建筑网格占用、Go 幂等账本与 HTTP API 契约。</p>
+        <p>Go 权威地形、顶点色烘焙与真实 Draw Call 预算、Web Worker 仿真协议、/api/town/* 幂等并发与蓝图安全护栏。</p>
+      </a>
+      <a class="nav-card" href="./review.md">
+        <span class="badge">9 项 P0 已清零</span>
+        <h2>设计评审记录（review.md）</h2>
+        <p>独立设计 Review 核查到的上游资产实测体量、仓库代码现状与全部 P0/P1 问题清单。</p>
       </a>
     </div>
 
     <div class="section">
-      <h2>一、四大核心支柱（Review 收敛定稿）</h2>
+      <h2>一、四大核心支柱（v2.0 收敛定稿）</h2>
       <div class="pillars">
         <div class="pillar">
-          <span class="tag" style="color:var(--ok)">信用点 ₵ · 通用资金</span>
-          <strong>Commit + 税收 + 待办</strong>
-          <span>90% 建筑与铺路只花信用点，无凑齐多币种的报销单负担。</span>
+          <span class="tag" style="color:var(--ok)">信用点 · 唯一通用资金</span>
+          <strong>单轨幂等结算</strong>
+          <span>Phase 1 仅接 Commit 与每日待办清零（开启当日为基线日），90% 建筑与铺路只花信用点。</span>
         </div>
         <div class="pillar">
-          <span class="tag" style="color:var(--accent)">算力 ⚡ · 未来能源</span>
-          <strong>会话 + 闲置 Token</strong>
-          <span>给 Agent 生产大楼供能，并雇佣 Agent 城市规划师读体检报告自动施工。</span>
+          <span class="tag" style="color:var(--accent)">算力 · 能源与规划</span>
+          <strong>驱动生产楼与 Agent</strong>
+          <span>支撑高阶设施运转与 Phase 3 的 Agent 蓝图规划师（不以“多烧 Token”换钱，严格日上限）。</span>
         </div>
         <div class="pillar">
-          <span class="tag" style="color:var(--warn)">声望 ★ · 永久解锁</span>
-          <strong>GitHub PR 合并积累</strong>
-          <span>只累计不消耗，达标直接解锁摩天楼、火车站、机场与城市扩地批文。</span>
+          <span class="tag" style="color:var(--warn)">声望 · 永久解锁门槛</span>
+          <strong>Phase 2 接入 PR 源</strong>
+          <span>Phase 1 先以城市等级 Lv 解锁；Phase 2 独立立项 GitHub PR 同步后引入只升不降的声望门槛。</span>
         </div>
         <div class="pillar">
-          <span class="tag" style="color:var(--purple)">宜居度 ♥ · 正向仿真</span>
-          <strong>Web Worker 世界运转</strong>
-          <span>昼夜车流、水电绿化与 R/C/I 仿真采用正向增益，永不破产、永不塌房。</span>
+          <span class="tag" style="color:var(--purple)">宜居度 · 正向增益仿真</span>
+          <strong>只增不崩、零焦虑</strong>
+          <span>环境与管网达标带来最高 1.5× 正向加成，缺电/离线仅降速至 0.5× 并发体检告警，永不破产塌房。</span>
         </div>
       </div>
     </div>
 
     <div class="section">
-      <h2>二、分阶段落地路线图</h2>
+      <h2>二、收敛后的分阶段路线图（Phase 1 仅桌面端 MVP）</h2>
       <div class="roadmap">
         <div class="phase">
-          <h3>Phase 1 · MVP 可玩闭环</h3>
+          <h3>Phase 1 · 桌面端垂直切片 MVP</h3>
           <ul>
-            <li>Go 后端：幂等热力/资源账本（复用 `/activity/daily` + 待办清零）与 `town_state` 存档 API。</li>
-            <li>前端：独立懒加载路由 `#/town` + 首页「日历」顶部轻量入口条。</li>
-            <li>首批精选 24 款 1×1 建筑 + 模块化道路 + 3 款动态车辆，8×8 网格可自由买卖/旋转/拆除。</li>
+            <li>Go 后端：<code>/api/town/*</code> 纯读 state + 显式 settle + 幂等 buy/patch/delete/undo + Go 权威 <code>16×16</code> 起步区地形 + 11.3 MB 基础 GLB 本地缓存代理。</li>
+            <li>前端：<code>React.lazy</code> 独立路由 <code>#/town</code>（桌面端专用；手机端显示轻量提示），开放中心「云湖起步区」<code>16×16</code> + 精选 16 款 1×1 模型 + 4 栋生产大楼视觉回放。</li>
+            <li>仅接现有 <strong>Commit + 每日待办清零</strong> 两源，零复杂管网仿真，优先跑通稳态帧率与退出 <code>dispose()</code> 归零。</li>
           </ul>
         </div>
         <div class="phase">
-          <h3>Phase 2 · 全量 207 模型与多格奇观</h3>
+          <h3>Phase 2 · 128×128 大世界与正向仿真</h3>
           <ul>
-            <li>支持 `2×2`、`3×3`、`4×4` 大型建筑（火车站、风电场、游乐园摩天轮、区域机场、体育场）。</li>
-            <li>道路与铁轨智能邻接自动变形（直道/弯道/T字/十字/平交道口）。</li>
-            <li>接入 GitHub PR 同步与 `pas_N` / `gira_N` 旋转动画 + 水面微波动效。</li>
+            <li>开放全图 <code>128×128</code>（64 个 <code>16×16</code> 片区）Chunk 流式加载 + 2D 战略大地图 + 多格奇观（港口/火车站/摩天轮/机场）。</li>
+            <li>上线 Web Worker 仿真（昼夜、水电绿化 BFS、正向税收与本地车流）+ Project/Session/Swarm 只读空间投影。</li>
+            <li>独立立项 GitHub PR 同步器并接入声望解锁体系。</li>
           </ul>
         </div>
         <div class="phase">
-          <h3>Phase 3 · 闲置 Token 规划师与社交快照</h3>
+          <h3>Phase 3 · Agent 蓝图规划师与三阶 PBR</h3>
           <ul>
-            <li>「闲置 Token 转化」开关：按网关真实 Token 消耗自动结算算力能量。</li>
-            <li>「智能体规划师」工具：调用 Roami 智能体按规则自动扩建空白街区并留设计说明。</li>
-            <li>一键导出 4K 航拍 PNG 城市明信片与年度城市生长延时回放。</li>
+            <li>上线 <code>/api/town/telemetry</code> 与多槽位 <code>/api/town/blueprints</code>（3D 半透明预览 + 区域锁 + 审批复验 + 审计日志）。</li>
+            <li>按需拉取 <code>detail/</code>（33.8 MB）与 <code>pbr/</code>（90.4 MB）实现三阶模型进化与 173 款 <code>motion/</code> 动效（34 款静态降级）。</li>
+            <li>207 模型图鉴套装、年度城市明信片导出（脱敏）与后续移动端适配。</li>
           </ul>
         </div>
       </div>

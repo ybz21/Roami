@@ -125,7 +125,7 @@
     .dock-label { font-size: 11px; color: var(--text-dim); padding: 0 4px; }
 
     .loading-pill {
-      position: fixed; top: 70px; left: 16px; padding: 6px 12px;
+      position: fixed; bottom: 68px; left: 16px; padding: 6px 12px;
       font-size: 12px; color: var(--text-bright); z-index: 15;
     }
     .minimap-wrap {
@@ -181,7 +181,7 @@
 
   <header class="hud-top">
     <div class="glass brand-bar">
-      <span class="brand-title">Roami City · 24×24 山水大世界</span>
+      <span class="brand-title">Roami City · 视觉概念原型（桌面端）</span>
       <span class="badge" id="cityScore">Lv.3 · 人口 184</span>
       <span class="sim-pill">仿真 <b id="simClock">Day 1 · 10:20</b></span>
     </div>
@@ -562,14 +562,14 @@
       rebuildProdTags();
     }
 
+    const dimMat = new THREE.MeshStandardMaterial({ color: 0x8b949e, transparent: true, opacity: 0.22, roughness: 0.9 });
     function applyProdFocus() {
       for (const m of buildingGroup.children) {
         const dim = state.prodFocus && !m.userData.isProducer;
         m.traverse((obj) => {
-          if (obj.isMesh && obj.material) {
-            obj.material.transparent = dim || obj.material.opacity < 1;
-            obj.material.opacity = dim ? 0.25 : 1;
-          }
+          if (!obj.isMesh || !obj.material) return;
+          if (!obj.userData.origMat) obj.userData.origMat = obj.material;
+          obj.material = dim ? dimMat : obj.userData.origMat;
         });
       }
     }
@@ -693,6 +693,13 @@
 
     function canAfford(m) { return state.credits >= m.credits && state.compute >= m.compute && state.rep >= m.reqRep; }
 
+    function findPlacementAt(x, z) {
+      return state.placements.find(p => {
+        const span = p.multi2x2 ? 2 : 1;
+        return x >= p.x && x < p.x + span && z >= p.z && z < p.z + span;
+      });
+    }
+
     function renderShop() {
       const body = document.getElementById('shopBody');
       const { x, z } = state.selected;
@@ -700,7 +707,7 @@
       const code = getTerrainCode(x, z);
       const isRoad = ROAD_CELLS.has(key);
       const isWater = code === 'W';
-      const existing = state.placements.find(p => p.x === x && p.z === z);
+      const existing = findPlacementAt(x, z);
       const existingMeta = existing ? SHOP_CATALOG.find(c => c.id === existing.modelId) : null;
       const terrainNames = { M: '北山台地 (高程 +0.6)', R: '山坡斜坡', F: '原始森林', W: '湖泊 / 海湾水面', S: '海滨金色沙滩', G: '可建绿地' };
 
@@ -720,7 +727,7 @@
           </div>
         `;
       } else {
-        topCard = `<div class="tile-info"><div class="eyebrow">${terrainNames[code]} (${x + 1}, ${z + 1})</div><div class="title">${isWater ? '水域可建木码头或渔船' : '可建地块 · 从下方商店选购'}</div><p class="desc">完整 14×14 山水湖海半岛，支持自由旋转缩放、山顶建塔与滨水建码头。</p></div>`;
+        topCard = `<div class="tile-info"><div class="eyebrow">${terrainNames[code]} (${x + 1}, ${z + 1})</div><div class="title">${isWater ? '水域可建木码头或渔船' : '可建地块 · 从下方商店选购'}</div><p class="desc">24×24 视觉概念演示地图（正式版为 128×128 Chunk 流式大世界），支持自由旋转与水域建造。</p></div>`;
       }
 
       const items = SHOP_CATALOG.filter(c => c.cat === state.shopCat);
@@ -750,7 +757,7 @@
       const delBtn = document.getElementById('delPlacedBtn');
       if (delBtn && existing) delBtn.onclick = async () => {
         if (existingMeta) state.credits += Math.floor(existingMeta.credits / 2);
-        state.placements = state.placements.filter(p => !(p.x === x && p.z === z));
+        state.placements = state.placements.filter(p => p !== existing);
         await syncBuildings(); renderHud(); renderShop(); showToast('已拆除并返还一半信用点 ₵');
       };
       body.querySelectorAll('[data-buy]').forEach(btn => {
