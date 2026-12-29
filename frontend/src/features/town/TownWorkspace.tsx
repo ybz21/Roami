@@ -64,6 +64,7 @@ import {
   TownCodexModal,
   type TownThemeFilterId,
 } from './extras'
+import { CityPlazaModal, VisitingSettingsModal } from './visiting'
 import {
   useTownSimulation,
   type HeatmapLayer,
@@ -200,6 +201,8 @@ export default function TownWorkspace() {
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>('catalog')
   const [codexOpen, setCodexOpen] = useState(false)
   const [blueprintsOpen, setBlueprintsOpen] = useState(false)
+  const [plazaOpen, setPlazaOpen] = useState(false)
+  const [visitingSettingsOpen, setVisitingSettingsOpen] = useState(false)
   const [activeThemeFilter, setActiveThemeFilter] = useState<TownThemeFilterId>('clear')
   const [highlightProd, setHighlightProd] = useState(false)
   const [selectedBuildingId, setSelectedBuildingId] = useState<string | null>(null)
@@ -1276,6 +1279,10 @@ export default function TownWorkspace() {
             redactStrings,
           })
         }}
+        plazaOpen={plazaOpen}
+        onOpenPlaza={() => setPlazaOpen(true)}
+        visitingSettingsOpen={visitingSettingsOpen}
+        onOpenVisitingSettings={() => setVisitingSettingsOpen(true)}
       />
 
       {previewMode && (
@@ -1474,6 +1481,21 @@ export default function TownWorkspace() {
               onClose={() => setBlueprintsOpen(false)}
             />
           )}
+
+          <CityPlazaModal
+            open={plazaOpen}
+            onClose={() => setPlazaOpen(false)}
+            onEnterCity={(cityId, inviteCode) => {
+              setPlazaOpen(false)
+              const q = inviteCode ? `?invite=${encodeURIComponent(inviteCode)}` : ''
+              window.location.hash = `#/town/visit/${encodeURIComponent(cityId)}${q}`
+            }}
+          />
+
+          <VisitingSettingsModal
+            open={visitingSettingsOpen}
+            onClose={() => setVisitingSettingsOpen(false)}
+          />
 
           {toolMode.kind === 'inspect' && selectedBuilding && (
             <TownInspector

@@ -8,6 +8,7 @@ import {
   CoinIcon,
   CpuIcon,
   GlobeIcon,
+  LinkIcon,
   MoonIcon,
   PanelRightIcon,
   PauseIcon,
@@ -15,12 +16,15 @@ import {
   SparkIcon,
   StarIcon,
   SunIcon,
+  SwarmIcon,
   TargetIcon,
   UndoIcon,
   UserIcon,
 } from '../../icons'
+import { useExtrasCopy } from './extras'
 import type { CityMetrics, HeatmapLayer, SimSpeed, WorldClockState } from './sim'
 import type { TownState } from './types'
+import { useVisitingCopy } from './visiting'
 
 const SIM_SPEEDS: readonly SimSpeed[] = [1, 2, 4]
 const HEATMAP_LAYERS: readonly HeatmapLayer[] = ['none', 'power', 'water', 'livability', 'traffic']
@@ -59,6 +63,10 @@ export interface TownHudProps {
   pendingBlueprintsCount?: number
   onToggleBlueprints?: () => void
   onExportPostcard?: () => void
+  plazaOpen?: boolean
+  onOpenPlaza?: () => void
+  visitingSettingsOpen?: boolean
+  onOpenVisitingSettings?: () => void
 }
 
 export default function TownHud({
@@ -88,8 +96,14 @@ export default function TownHud({
   pendingBlueprintsCount = 0,
   onToggleBlueprints,
   onExportPostcard,
+  plazaOpen = false,
+  onOpenPlaza,
+  visitingSettingsOpen = false,
+  onOpenVisitingSettings,
 }: TownHudProps) {
   const { t } = useI18n()
+  const extrasCopy = useExtrasCopy()
+  const visitingCopy = useVisitingCopy()
 
   const day = simClock?.day ?? 1
   const timeText = formatSimClockTime(simClock?.hour ?? 8.4)
@@ -195,7 +209,7 @@ export default function TownHud({
               onClick={onToggleCodex}
             >
               <SparkIcon size={14} />
-              <span>{t('town.tabCatalog')}</span>
+              <span>{extrasCopy.codexHeading}</span>
             </button>
           )}
 
@@ -204,6 +218,7 @@ export default function TownHud({
               type="button"
               className={`town-btn${blueprintsOpen ? ' active' : ''}`}
               aria-pressed={blueprintsOpen}
+              aria-label={extrasCopy.blueprintHeading}
               onClick={onToggleBlueprints}
             >
               <TargetIcon size={14} />
@@ -216,9 +231,34 @@ export default function TownHud({
               type="button"
               className="town-btn"
               disabled={busy}
+              aria-label={visitingCopy.visitPostcardAction}
               onClick={onExportPostcard}
             >
               <StarIcon size={14} />
+            </button>
+          )}
+
+          {onOpenPlaza && (
+            <button
+              type="button"
+              className={`town-btn${plazaOpen ? ' active' : ''}`}
+              aria-pressed={plazaOpen}
+              onClick={onOpenPlaza}
+            >
+              <SwarmIcon size={14} />
+              <span>{visitingCopy.plazaHeading}</span>
+            </button>
+          )}
+
+          {onOpenVisitingSettings && (
+            <button
+              type="button"
+              className={`town-btn${visitingSettingsOpen ? ' active' : ''}`}
+              aria-pressed={visitingSettingsOpen}
+              onClick={onOpenVisitingSettings}
+            >
+              <LinkIcon size={14} />
+              <span>{visitingCopy.settingsHeading}</span>
             </button>
           )}
 
