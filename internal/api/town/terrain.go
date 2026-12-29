@@ -146,8 +146,8 @@ func StarterPlacements(world *WorldTerrain, cat *Catalog, nowUnix int64) []Build
 		{id: "starter-house-3", modelID: "residencial/casa_simples", lx: 6, lz: 9, rot: 0},
 		{id: "starter-tree-1", modelID: "vegetacao/ipe_amarelo", lx: 4, lz: 4, rot: 0},
 		{id: "starter-tree-2", modelID: "vegetacao/araucaria", lx: 9, lz: 4, rot: 0},
-		{id: "starter-dock-1", modelID: "beira_rio/trapiche", lx: 11, lz: 13, rot: 2},
-		{id: "starter-boat-1", modelID: "beira_rio/barco_pesca", lx: 13, lz: 14, rot: 1},
+		{id: "starter-dock-1", modelID: "beira_rio/trapiche", lx: 11, lz: 14, rot: 2},
+		{id: "starter-boat-1", modelID: "beira_rio/barco_pesca", lx: 13, lz: 15, rot: 1},
 	}
 	out := make([]BuildingInstance, 0, len(specs))
 	for _, sp := range specs {
@@ -201,9 +201,10 @@ func GenerateWorld(seed int64) *WorldTerrain {
 			n1 := fbm2D(seed, x, z)
 			n2 := fbm2D(seed^0x5a3c9e17, x+37, z+91)
 
-			// Smooth sweeping east-west coastline around z ≈ 63..71 (dips into a natural harbor cove near starter chunk_3_3).
-			bayWave := math.Sin(float64(x)*0.055)*4.2 + math.Cos(float64(x)*0.025)*2.4
-			coastZ := 65.5 + bayWave + (n1-0.5)*4.5
+			// Smooth sweeping east-west coastline around z ≈ 60..63 (passes naturally across the south edge of chunk_3_3).
+			// Everything south of coastZ is 100% uninterrupted open sea — zero trenches or detached land strips.
+			bayWave := math.Sin(float64(x)*0.055)*2.8 + math.Cos(float64(x)*0.025)*1.4
+			coastZ := 61.5 + bayWave + (n1-0.5)*2.4
 			if float64(z) > coastZ {
 				w.Cells[idx] = TerrainCell{Terrain: TerrainWater, Elevation: ElevationFlat}
 				continue
@@ -227,24 +228,20 @@ func GenerateWorld(seed int64) *WorldTerrain {
 	}
 
 	// Pass 2: guarantee starter chunk_3_3 (x in [48..63], z in [48..63]) has >= 75% flat buildable
-	// land, a clear crossroad corridor at x=55 / z=55, and a clean southern waterfront along lz >= 13.
+	// land north of the natural coastline (lz <= 11) and a clear crossroad corridor, without carving any artificial trench.
 	sx0, sz0 := StarterChunkX*ChunkSize, StarterChunkZ*ChunkSize
 	for z := sz0; z < sz0+ChunkSize; z++ {
 		for x := sx0; x < sx0+ChunkSize; x++ {
 			idx := z*WorldSize + x
 			lx, lz := x-sx0, z-sz0
-			// Clean southern coastal harbor edge (lz >= 13 on the east half, lz >= 14 on the west half).
-			if (lz >= 13 && lx >= 10) || lz >= 14 {
-				w.Cells[idx] = TerrainCell{Terrain: TerrainWater, Elevation: ElevationFlat}
-				continue
-			}
-			// Keep the rest of starter chunk flat buildable green mainland.
-			if w.Cells[idx].Terrain == TerrainHill || w.Cells[idx].Terrain == TerrainWater {
-				w.Cells[idx] = TerrainCell{Terrain: TerrainGrass, Elevation: ElevationFlat}
-			}
-			// Keep the initial crossroad corridor pure grass.
-			if lx == 7 || lz == 7 {
-				w.Cells[idx] = TerrainCell{Terrain: TerrainGrass, Elevation: ElevationFlat}
+			if lz <= 11 {
+				// Guarantee flat buildable land north of the natural beach line.
+				if w.Cells[idx].Terrain == TerrainHill || w.Cells[idx].Terrain == TerrainWater {
+					w.Cells[idx] = TerrainCell{Terrain: TerrainGrass, Elevation: ElevationFlat}
+				}
+				if lx == 7 || lz == 7 {
+					w.Cells[idx] = TerrainCell{Terrain: TerrainGrass, Elevation: ElevationFlat}
+				}
 			}
 		}
 	}

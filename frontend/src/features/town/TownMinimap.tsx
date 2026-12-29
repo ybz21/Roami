@@ -27,12 +27,12 @@ import {
 } from './types'
 
 const TERRAIN_PIXEL_COLORS: Record<TerrainKind, string> = {
-  grass: '#4f9d5a',
-  forest: '#357a47',
-  water: '#2f81c7',
-  sand: '#d6c08a',
-  hill: '#6c8c5e',
-  ramp: '#869a68',
+  grass: '#94d381',
+  forest: '#68b263',
+  water: '#4cb9dc',
+  sand: '#efe0b6',
+  hill: '#7aa874',
+  ramp: '#a2c987',
 }
 
 export interface TownMinimapHandle {
@@ -71,9 +71,10 @@ const TownMinimap = forwardRef<TownMinimapHandle, TownMinimapProps>(function Tow
 ) {
   const { t } = useI18n()
   const visibleCanvasRef = useRef<HTMLCanvasElement | null>(null)
+  const bigMapCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const offscreenCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const lastBoundsRef = useRef<CameraViewportBounds | null>(null)
-  const [selectedPurchasable, setSelectedPurchasable] = useState<{ cx: number; cz: number; id: string } | null>(null)
+  const [selectedDistrict, setSelectedDistrict] = useState<{ cx: number; cz: number; id: string } | null>(null)
 
   const unlockedSet = useMemo(() => new Set(state.unlockedDistricts), [state.unlockedDistricts])
   const nextCost = useMemo(() => districtUnlockCost(state.unlockedDistricts.length + 1), [state.unlockedDistricts.length])
@@ -89,24 +90,26 @@ const TownMinimap = forwardRef<TownMinimapHandle, TownMinimapProps>(function Tow
     return counts
   }, [state.placements])
 
-  const blitWithViewport = (bounds: CameraViewportBounds | null) => {
-    const visible = visibleCanvasRef.current
+  const blitToCanvas = (target: HTMLCanvasElement | null, bounds: CameraViewportBounds | null, drawBorder: boolean) => {
     const offscreen = offscreenCanvasRef.current
-    if (!visible || !offscreen) return
-    const ctx = visible.getContext('2d')
+    if (!target || !offscreen) return
+    const ctx = target.getContext('2d')
     if (!ctx) return
 
-    ctx.clearRect(0, 0, WORLD_SIZE, WORLD_SIZE)
-    ctx.drawImage(offscreen, 0, 0)
+    ctx.clearRect(0, 0, target.width, target.height)
+    ctx.imageSmoothingEnabled = false
+    ctx.drawImage(offscreen, 0, 0, target.width, target.height)
 
-    if (!bounds) return
-    const rx = Math.max(0, Math.min(WORLD_SIZE - 4, bounds.minTileX))
-    const rz = Math.max(0, Math.min(WORLD_SIZE - 4, bounds.minTileZ))
-    const rw = Math.max(4, Math.min(WORLD_SIZE - rx, bounds.maxTileX - bounds.minTileX))
-    const rh = Math.max(4, Math.min(WORLD_SIZE - rz, bounds.maxTileZ - bounds.minTileZ))
+    if (!bounds || !drawBorder) return
+    const scaleX = target.width / WORLD_SIZE
+    const scaleZ = target.height / WORLD_SIZE
+    const rx = Math.max(0, Math.min(WORLD_SIZE - 4, bounds.minTileX)) * scaleX
+    const rz = Math.max(0, Math.min(WORLD_SIZE - 4, bounds.minTileZ)) * scaleZ
+    const rw = Math.max(4, Math.min(WORLD_SIZE - bounds.minTileX, bounds.maxTileX - bounds.minTileX)) * scaleX
+    const rh = Math.max(4, Math.min(WORLD_SIZE - bounds.minTileZ, bounds.maxTileZ - bounds.minTileZ)) * scaleZ
 
     ctx.strokeStyle = '#ffffff'
-    ctx.lineWidth = 1.5
+    ctx.lineWidth = target.width > WORLD_SIZE ? 2 : 1.5
     ctx.strokeRect(rx + 0.5, rz + 0.5, rw, rh)
   }
 
@@ -123,13 +126,13 @@ const TownMinimap = forwardRef<TownMinimapHandle, TownMinimapProps>(function Tow
     const ctx = offscreen.getContext('2d')
     if (!ctx) return
 
-    // 1. Base 8x8 district biome fill
+    // 1. Base 8x8 visual geography fill (always readable so locked sea/mountains are immediately obvious).
     for (let cz = 0; cz < CHUNKS_PER_AXIS; cz++) {
       for (let cx = 0; cx < CHUNKS_PER_AXIS; cx++) {
         const biome = getDistrictBiome(cx, cz)
         const status = getDistrictStatus(cx, cz, unlockedSet)
         ctx.fillStyle = BIOME_SKIRT_COLORS[biome].css
-        ctx.globalAlpha = status === 'unlocked' ? 0.92 : status === 'purchasable' ? 0.52 : 0.24
+        ctx.globalAlpha = status === 'unlocked' ? 1 : status === 'purchasable' ? 0.78 : 0.45
         ctx.fillRect(cx * CHUNK_SIZE, cz * CHUNK_SIZE, CHUNK_SIZE, CHUNK_SIZE)
       }
     }
@@ -138,71 +141,66 @@ const TownMinimap = forwardRef<TownMinimapHandle, TownMinimapProps>(function Tow
     // 2. Loaded high-res terrain cells
     for (const chunk of terrainChunks) {
       const unlocked = unlockedSet.has(districtId(chunk.cx, chunk.cz))
-      ctx.globalAlpha = unlocked ? 1 : 0.45
+      ctx.globalAlpha = unlocked ? 1 : 0.72
       for (const cell of chunk.cells) {
-        ctx.fillStyle = TERRAIN_PIXEL_COLORS[cell.terrain] || '#4f9d5a'
+        ctx.fillStyle = TERRAIN_PIXEL_COLORS[cell.terrain] || '#94d381'
         ctx.fillRect(cell.x, cell.z, 1, 1)
       }
     }
     ctx.globalAlpha = 1
 
     // 3. Roads
-    ctx.fillStyle = '#c9d1d9'
+    ctx.fillStyle = '#2d3540'
     for (const road of state.roads) {
       ctx.fillRect(road.x, road.z, 1, 1)
     }
 
     // 4. Buildings
-    ctx.fillStyle = '#f2cc60'
+    ctx.fillStyle = '#ffcb47'
     for (const b of state.placements) {
       ctx.fillRect(b.x, b.z, Math.max(1, b.w), Math.max(1, b.h))
     }
 
-    // 5. District grid & unlocked/purchasable borders
-    ctx.lineWidth = 1
-    for (let cz = 0; cz < CHUNKS_PER_AXIS; cz++) {
-      for (let cx = 0; cx < CHUNKS_PER_AXIS; cx++) {
-        const status = getDistrictStatus(cx, cz, unlockedSet)
-        if (status === 'unlocked') {
-          ctx.strokeStyle = 'rgba(63, 185, 80, 0.85)'
-        } else if (status === 'purchasable') {
-          ctx.strokeStyle = 'rgba(210, 153, 34, 0.72)'
-        } else {
-          ctx.strokeStyle = 'rgba(139, 148, 158, 0.18)'
-        }
-        ctx.strokeRect(cx * CHUNK_SIZE + 0.5, cz * CHUNK_SIZE + 0.5, CHUNK_SIZE - 1, CHUNK_SIZE - 1)
-      }
+    blitToCanvas(visibleCanvasRef.current, lastBoundsRef.current, true)
+    if (mapOpen) {
+      blitToCanvas(bigMapCanvasRef.current, lastBoundsRef.current, true)
     }
+  }, [mapOpen, state.placements, state.roads, terrainChunks, unlockedSet])
 
-    blitWithViewport(lastBoundsRef.current)
-  }, [state.placements, state.roads, terrainChunks, unlockedSet])
+  // Refresh big visual map canvas whenever modal opens.
+  useEffect(() => {
+    if (mapOpen) {
+      blitToCanvas(bigMapCanvasRef.current, lastBoundsRef.current, true)
+    } else {
+      setSelectedDistrict(null)
+    }
+  }, [mapOpen])
 
   useImperativeHandle(ref, () => ({
     drawViewport: (bounds: CameraViewportBounds) => {
       lastBoundsRef.current = bounds
-      blitWithViewport(bounds)
+      blitToCanvas(visibleCanvasRef.current, bounds, true)
+      if (mapOpen) {
+        blitToCanvas(bigMapCanvasRef.current, bounds, true)
+      }
     },
   }))
 
-  // Clear selected purchasable if it was just unlocked.
-  useEffect(() => {
-    if (selectedPurchasable && unlockedSet.has(selectedPurchasable.id)) {
-      setSelectedPurchasable(null)
-    }
-  }, [selectedPurchasable, unlockedSet])
+  const activeSelection = selectedDistrict ?? { cx: focusCx, cz: focusCz, id: districtId(focusCx, focusCz) }
+  const activeStatus = getDistrictStatus(activeSelection.cx, activeSelection.cz, unlockedSet)
+  const activeBiome = getDistrictBiome(activeSelection.cx, activeSelection.cz)
+  const activeCount = buildingCountByDistrict.get(activeSelection.id) ?? 0
 
   const handleDistrictClick = (cx: number, cz: number) => {
     const id = districtId(cx, cz)
     const status = getDistrictStatus(cx, cz, unlockedSet)
     if (status === 'unlocked') {
-      setSelectedPurchasable(null)
+      setSelectedDistrict(null)
       onFlyToDistrict(cx, cz)
       onToggleMap(false)
       return
     }
-    if (status === 'purchasable') {
-      setSelectedPurchasable({ cx, cz, id })
-    }
+    setSelectedDistrict({ cx, cz, id })
   }
 
   return (
@@ -243,6 +241,9 @@ const TownMinimap = forwardRef<TownMinimapHandle, TownMinimapProps>(function Tow
           role="dialog"
           aria-modal="true"
           aria-label={t('town.zoomMap')}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) onToggleMap(false)
+          }}
         >
           <div className="town-map-modal">
             <div className="town-map-header">
@@ -267,97 +268,120 @@ const TownMinimap = forwardRef<TownMinimapHandle, TownMinimapProps>(function Tow
               </button>
             </div>
 
-            <div className="town-map-legend">
-              <span className="town-map-legend-item">
-                <Swatch color="var(--ok)" />
-                <span>{t('town.mapLegendUnlocked')}</span>
-              </span>
-              <span className="town-map-legend-item">
-                <Swatch color="var(--warn)" />
-                <span>{t('town.mapLegendPurchasable')}</span>
-              </span>
-              <span className="town-map-legend-item">
-                <Swatch color="var(--border)" />
-                <span>{t('town.mapLegendLocked')}</span>
-              </span>
-              <span className="town-map-legend-item">
-                <TargetIcon size={12} />
-                <span>{t('town.mapLegendFocus')}</span>
-              </span>
-            </div>
+            <div className="town-map-body">
+              <div className="town-map-visual-stage">
+                <canvas
+                  ref={bigMapCanvasRef}
+                  width={448}
+                  height={448}
+                  className="town-map-visual-canvas"
+                />
+                <div className="town-map-grid-overlay" role="grid" aria-label={t('town.zoomMap')}>
+                  {Array.from({ length: CHUNKS_PER_AXIS * CHUNKS_PER_AXIS }, (_, idx) => {
+                    const cx = idx % CHUNKS_PER_AXIS
+                    const cz = Math.floor(idx / CHUNKS_PER_AXIS)
+                    const id = districtId(cx, cz)
+                    const status = getDistrictStatus(cx, cz, unlockedSet)
+                    const biome = getDistrictBiome(cx, cz)
+                    const isFocus = cx === focusCx && cz === focusCz
+                    const isSelected = activeSelection.id === id
+                    const count = buildingCountByDistrict.get(id) ?? 0
 
-            <div className="town-map-grid" role="grid" aria-label={t('town.zoomMap')}>
-              {Array.from({ length: CHUNKS_PER_AXIS * CHUNKS_PER_AXIS }, (_, idx) => {
-                const cx = idx % CHUNKS_PER_AXIS
-                const cz = Math.floor(idx / CHUNKS_PER_AXIS)
-                const id = districtId(cx, cz)
-                const status = getDistrictStatus(cx, cz, unlockedSet)
-                const biome = getDistrictBiome(cx, cz)
-                const isFocus = cx === focusCx && cz === focusCz
-                const isSelected = selectedPurchasable?.id === id
-                const count = buildingCountByDistrict.get(id) ?? 0
-
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    className={`town-district-cell ${status} biome-${biome}${isFocus ? ' focus' : ''}${isSelected ? ' selected' : ''}`}
-                    disabled={status === 'locked'}
-                    aria-label={`${t(`town.biome.${biome}`)} ${t('town.districtCoord', { cx, cz })}`}
-                    onClick={() => handleDistrictClick(cx, cz)}
-                  >
-                    <span className="town-district-top">
-                      <span className="town-district-coord">{cx},{cz}</span>
-                      {isFocus && <TargetIcon size={11} />}
-                      {status === 'locked' && <LockIcon size={11} />}
-                    </span>
-                    <span className="town-district-biome">{t(`town.biome.${biome}`)}</span>
-                    <span className="town-district-foot">
-                      {status === 'unlocked' && t('town.districtBuildings', { count })}
-                      {status === 'purchasable' && (
-                        <span className="town-district-price">
-                          <CoinIcon size={11} />
-                          <span>{nextCost}</span>
-                        </span>
-                      )}
-                      {status === 'locked' && t('town.districtLocked')}
-                    </span>
-                  </button>
-                )
-              })}
-            </div>
-
-            {selectedPurchasable && (
-              <div className="town-map-action-bar">
-                <div className="town-map-action-info">
-                  <strong>
-                    {t(`town.biome.${getDistrictBiome(selectedPurchasable.cx, selectedPurchasable.cz)}`)}
-                  </strong>
-                  <span>
-                    {t('town.districtCoord', { cx: selectedPurchasable.cx, cz: selectedPurchasable.cz })} ·{' '}
-                    {t('town.districtPurchasable', { cost: nextCost })}
-                  </span>
-                </div>
-                <div className="town-map-action-btns">
-                  <button
-                    type="button"
-                    className="town-btn ok"
-                    disabled={busy || previewMode || state.balance.credits < nextCost}
-                    onClick={() => onUnlockDistrict(selectedPurchasable.id, selectedPurchasable.cx, selectedPurchasable.cz)}
-                  >
-                    <CoinIcon size={14} />
-                    <span>{t('town.districtBuyAction', { cost: nextCost })}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="town-btn"
-                    onClick={() => setSelectedPurchasable(null)}
-                  >
-                    <CloseIcon size={14} />
-                  </button>
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        className={`town-district-cell ${status}${isFocus ? ' focus' : ''}${isSelected ? ' selected' : ''}`}
+                        aria-label={`${t(`town.biome.${biome}`)} ${t('town.districtCoord', { cx, cz })}`}
+                        onClick={() => handleDistrictClick(cx, cz)}
+                      >
+                        {isFocus && (
+                          <span className="town-district-pin" aria-hidden="true">
+                            <TargetIcon size={11} />
+                          </span>
+                        )}
+                        {status === 'unlocked' && count > 0 && (
+                          <span className="town-district-badge unlocked">{count}</span>
+                        )}
+                        {status === 'purchasable' && (
+                          <span className="town-district-badge purchasable">{nextCost}</span>
+                        )}
+                      </button>
+                    )
+                  })}
                 </div>
               </div>
-            )}
+
+              <div className="town-map-inspector">
+                <div className="town-map-legend-col">
+                  <span className="town-map-legend-item">
+                    <Swatch color="var(--ok)" />
+                    <span>{t('town.mapLegendUnlocked')}</span>
+                  </span>
+                  <span className="town-map-legend-item">
+                    <Swatch color="var(--warn)" />
+                    <span>{t('town.mapLegendPurchasable')}</span>
+                  </span>
+                  <span className="town-map-legend-item">
+                    <Swatch color="var(--border)" />
+                    <span>{t('town.mapLegendLocked')}</span>
+                  </span>
+                </div>
+
+                <div className="town-map-detail-card">
+                  <div className="town-map-detail-head">
+                    <strong>{t(`town.biome.${activeBiome}`)}</strong>
+                    <span className="town-map-detail-coord">
+                      {t('town.districtCoord', { cx: activeSelection.cx, cz: activeSelection.cz })}
+                    </span>
+                  </div>
+
+                  {activeStatus === 'unlocked' && (
+                    <>
+                      <p className="town-map-detail-desc">
+                        {t('town.districtBuildings', { count: activeCount })}
+                      </p>
+                      <button
+                        type="button"
+                        className="town-btn active town-map-primary-btn"
+                        onClick={() => {
+                          onFlyToDistrict(activeSelection.cx, activeSelection.cz)
+                          onToggleMap(false)
+                        }}
+                      >
+                        <TargetIcon size={13} />
+                        <span>{t('town.districtFlyTo')}</span>
+                      </button>
+                    </>
+                  )}
+
+                  {activeStatus === 'purchasable' && (
+                    <>
+                      <p className="town-map-detail-desc">
+                        {state.balance.credits < nextCost
+                          ? t('town.districtNotEnoughCredits', { cost: nextCost })
+                          : t('town.districtPurchasable', { cost: nextCost })}
+                      </p>
+                      <button
+                        type="button"
+                        className="town-btn ok town-map-primary-btn"
+                        disabled={busy || previewMode || state.balance.credits < nextCost}
+                        onClick={() => onUnlockDistrict(activeSelection.id, activeSelection.cx, activeSelection.cz)}
+                      >
+                        <CoinIcon size={13} />
+                        <span>{t('town.districtBuyAction', { cost: nextCost })}</span>
+                      </button>
+                    </>
+                  )}
+
+                  {activeStatus === 'locked' && (
+                    <p className="town-map-detail-desc">
+                      <LockIcon size={12} /> {t('town.districtLocked')}
+                    </p>
+                  )}
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       )}
