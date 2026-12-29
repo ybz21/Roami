@@ -60,7 +60,7 @@
         <article class="card">
           <h3>1.2 Three.js 场景与顶点色 InstancedMesh 渲染</h3>
           <ul>
-            <li>文件：<code>frontend/src/components/town/town-scene.ts</code></li>
+            <li>文件：<code>frontend/src/features/town/town-scene.ts</code></li>
             <li>拉取起步片区 <code>chunk_3_3</code>（<code>16×16</code>）Go 权威地形，按烘焙后的单材质模型使用 <code>THREE.InstancedMesh</code> 批处理地形与道路（主通道 + 阴影通道总 Draw Call ≤ 60）。</li>
             <li><code>OrbitControls</code> 平滑阻尼、俯仰角限位、<code>controls.target</code> 边界钳制；支持 <code>R</code> 键旋转朝向（输入框/IME 聚焦时自动忽略快捷键）。</li>
             <li>双向射线拾取：同时支持「点击建筑 Mesh = 选楼」与「点击地面 = 选格」，解决高楼遮挡问题。</li>
@@ -86,6 +86,7 @@
         <li><input type="checkbox" disabled /><span>真实走通「本地提交 1 次 Commit / 勾完今日待办 → 打开 <code>#/town</code> → 信用点真实入账 + 生产楼飘字 → 买楼 → 旋转 → 拆除 → 撤销」全流程。</span></li>
         <li><input type="checkbox" disabled /><span>性能实测：首次可交互 <code>&lt; 2s</code>、稳态 <code>60 FPS</code>、离开 <code>#/town</code> 后 <code>renderer.info.memory</code> 归零；手机视口优雅显示桌面端提示。</span></li>
         <li><input type="checkbox" disabled /><span><code>npm run build</code>（含 <code>i18n:check</code>、<code>hover:check</code>、<code>tsc --noEmit</code>）与前端单测全绿。</span></li>
+        <li><input type="checkbox" disabled /><span><strong>前端严格隔离验证</strong>：全部代码收口在 <code>frontend/src/features/town/</code>，主入口 bundle 零 Three.js 渗入（CI 检查非 <code>features/town/</code> 目录禁止 import <code>three</code> 或 <code>town</code> 内部子模块），关闭日历入口后首页零城建请求与状态。</span></li>
       </ul>
     </section>
 

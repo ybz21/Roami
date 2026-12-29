@@ -143,6 +143,7 @@
         <li><input type="checkbox" disabled /><span>Go 单测：默认 <code>seed</code> 地形 Golden Hash 稳定；地形×建筑白名单矩阵全覆盖；<code>baselineDay</code> 屏蔽历史 370 天提交；空待办不发钱；<code>operationId</code> 重放幂等；<code>version</code> 并发冲突返回 <code>409</code>；Undo 不回滚已结算收入。</span></li>
         <li><input type="checkbox" disabled /><span><code>go test ./internal/api/town/... ./internal/api ./internal/server</code> 全绿。</span></li>
         <li><input type="checkbox" disabled /><span>资产代理防 <code>../</code> 路径穿越测试通过；<code>gen-catalog.mjs</code> 产出 18 类 207 款完整目录并通过校验。</span></li>
+        <li><input type="checkbox" disabled /><span><strong>代码隔离与 CI 守卫</strong>：全部后端代码收口在 <code>internal/api/town/</code>，宿主仅 <code>wiring.go</code> 1 处挂载；在 <code>scripts/dev/quality/check.sh</code> 接入静态导入边界检查，确认注释挂载后主工程全量编译单测 100% 绿。</span></li>
       </ul>
     </section>
 

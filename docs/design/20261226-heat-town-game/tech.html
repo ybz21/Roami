@@ -66,7 +66,38 @@
     </nav>
 
     <h1>技术架构方案（v2.0 Phase 0 收敛定稿 · Desktop-First）</h1>
-    <p>本文档已逐条回应 <a href="./review.md" style="color:var(--accent)">review.md</a> 中的全部 P0 工程阻塞项，确立 <strong>Go 权威地形 + 单轨幂等账本 + 纯读 GET + 乐观锁并发 + 顶点色合批渲染预算</strong> 的可实施工程契约。<strong>Phase 1 仅支持桌面端</strong>，手机端访问 <code>#/town</code> 显示轻量提示，不加载 Three.js。</p>
+    <p>本文档已逐条回应 <a href="./review.md" style="color:var(--accent)">review.md</a> 中的全部 P0 工程阻塞项，确立 <strong>严格代码隔离 + Go 权威地形 + 单轨幂等账本 + 纯读 GET + 乐观锁并发 + 顶点色合批渲染预算</strong> 的可实施工程契约。<strong>Phase 1 仅支持桌面端</strong>，手机端访问 <code>#/town</code> 显示轻量提示，不加载 Three.js。</p>
+
+    <h2>0. 代码隔离与可插拔架构规范（最高优先级红线）</h2>
+    <p>Roami City 必须作为<strong>完全独立、低耦合、随时可插拔</strong>的子模块实现，严禁向 Roami 宿主核心（会话、终端、工作区、项目、Swarm、<code>agent-runtime</code>）反向渗透任何游戏状态、类型或依赖。</p>
+    <div class="grid2">
+      <div class="box">
+        <h3>0.1 目录与存储物理收口</h3>
+        <pre>internal/api/town/          # 后端唯一代码目录（地形/账本/存储/HTTP/资产代理）
+frontend/src/features/town/ # 前端唯一代码目录（Three.js/Worker/商店/API/Hook）
+scripts/town/               # 资产目录生成与烘焙离线脚本
+&lt;dataDir&gt;/town/             # 独立运行数据（town-state.json + assets/）</pre>
+        <ul>
+          <li><strong>后端唯一胶水点</strong>：仅允许在 <code>internal/api/wiring.go</code> 注入 <code>ActivitySource</code> 只读适配器并挂载 <code>/api/town/*</code> 路由；<strong>严禁任何其他 Go 包与 Python <code>agent-runtime/</code> import 或感知 <code>town</code></strong>。</li>
+          <li><strong>数据完全隔离</strong>：状态与资产缓存独立落盘在 <code>&lt;dataDir&gt;/town/</code>（若复用 SQLite 仅用独立 <code>town_*</code> 表前缀），删除该目录对 Roami 主业务零影响。</li>
+        </ul>
+      </div>
+      <div class="box">
+        <h3>0.2 前端分包、单向依赖与 CI 守卫</h3>
+        <ul>
+          <li><strong>前端唯一 2 处极薄入口</strong>：
+            <br/>1) 路由表 1 行 <code>React.lazy(() =&gt; import('./features/town/TownRoute'))</code> 独立 chunk，确保主入口 <strong>0 KB 包体增长</strong>，不进 <code>#/town</code> 零下载 Three.js；
+            <br/>2) 设置开启后，日历顶栏仅放 1 枚静态链接按钮，<strong>绝不把城建状态、定时器或轮询挂进首页或全局 Store</strong>。
+          </li>
+          <li><strong>单向只读依赖</strong>：仅允许 <code>features/town/</code> 单向读取宿主通用基础层（<code>tokens.css</code>、<code>icons.tsx</code>、<code>useLayout</code>、<code>useSessionOverview</code>、<code>view-state</code>），<strong>禁止宿主其他模块反向 import <code>features/town/*</code> 内部文件</strong>。</li>
+          <li><strong>CI 静态边界守卫（<code>scripts/dev/quality/check.sh</code>）</strong>：
+            <br/>• 禁止 <code>agent-runtime/</code> 及除 <code>wiring.go</code> 外的任何 Go 包 import <code>internal/api/town</code>；
+            <br/>• 禁止 <code>frontend/src/</code> 非 <code>features/town/</code> 目录直接 import <code>three</code> 或 <code>features/town/</code> 内部子模块（仅允许路由懒加载入口）。
+          </li>
+          <li><strong>可卸载性验收</strong>：注释 <code>wiring.go</code> 1 处挂载 + 路由表 1 行懒加载后，主工程前后端全量编译与单测须 100% 通过。</li>
+        </ul>
+      </div>
+    </div>
 
     <h2>1. 空间口径与 Go 权威地形系统</h2>
     <ul>
