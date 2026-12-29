@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -99,5 +101,124 @@ func TestGitFootprintsUpgradesLegacyArchiveWithoutChangingCounts(t *testing.T) {
 	next, err := s.Day(context.Background(), 12346, 12347)
 	if err != nil || len(next) != 0 {
 		t.Fatalf("day boundary=%v err=%v", next, err)
+	}
+}
+
+func TestGitFootprintsMigratesStep1LegacyDBToAddIsMergeAndDetectsMergeCommits(t *testing.T) {
+	dir := t.TempDir()
+	paths, err := storage.ResolvePaths(dir, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := paths.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate an existing DB that already ran Step 1 (no is_merge column yet).
+	oldDB, err := storage.OpenManaged(paths, storage.DatabaseDescriptor{
+		ID: "git-archive", Kind: "archive", Path: paths.ArchivePath(), Owner: "git-archive",
+	}, []storage.Step{{
+		Version: 1,
+		Name:    "git-archive",
+		SQL:     `CREATE TABLE IF NOT EXISTS git_commits (oid TEXT PRIMARY KEY, at INTEGER NOT NULL, repo TEXT NOT NULL DEFAULT '', subject TEXT NOT NULL DEFAULT '')`,
+	}}, storage.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := oldDB.DB.Exec(`INSERT INTO git_commits (oid, at, repo, subject) VALUES ('legacy-oid', 1700000000, '/old', 'Legacy commit')`); err != nil {
+		t.Fatal(err)
+	}
+	_ = oldDB.DB.Close()
+
+	// Re-open with NewGitFootprintStore: Step 2 must safely detect missing is_merge via PRAGMA table_info and ALTER TABLE.
+	s := NewGitFootprintStore(dir)
+	defer s.db.Close()
+	if s.err != nil {
+		t.Fatalf("NewGitFootprintStore migration failed: %v", s.err)
+	}
+	recs, err := s.CommitsSince(context.Background(), 0)
+	if err != nil || len(recs) != 1 || recs[0].OID != "legacy-oid" || recs[0].IsMerge {
+		t.Fatalf("migrated legacy record unexpected: %+v err=%v", recs, err)
+	}
+
+	// Build a real git repo with a merge commit (2 parents) and regular commits.
+	repoDir := t.TempDir()
+	runGit := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repoDir}, args...)...)
+		env := make([]string, 0, len(os.Environ())+4)
+		for _, kv := range os.Environ() {
+			if strings.HasPrefix(kv, "GIT_") {
+				continue
+			}
+			env = append(env, kv)
+		}
+		cmd.Env = append(env,
+			"GIT_AUTHOR_NAME=Tester",
+			"GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=Tester",
+			"GIT_COMMITTER_EMAIL=test@example.com",
+		)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
+		}
+		return strings.TrimSpace(string(out))
+	}
+	runGit("init", "-b", "main")
+	if err := os.WriteFile(filepath.Join(repoDir, "a.txt"), []byte("1\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", "a.txt")
+	runGit("commit", "-m", "initial")
+
+	runGit("checkout", "-b", "feature")
+	if err := os.WriteFile(filepath.Join(repoDir, "b.txt"), []byte("2\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", "b.txt")
+	runGit("commit", "-m", "feature work")
+
+	runGit("checkout", "main")
+	if err := os.WriteFile(filepath.Join(repoDir, "c.txt"), []byte("3\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", "c.txt")
+	runGit("commit", "-m", "main work")
+
+	runGit("merge", "--no-ff", "feature", "-m", "Merge feature")
+	mergeOID := runGit("rev-parse", "HEAD")
+
+	collected, err := CollectRepoCommits(context.Background(), repoDir)
+	if err != nil {
+		t.Fatalf("CollectRepoCommits: %v", err)
+	}
+	if len(collected) != 4 {
+		t.Fatalf("expected 4 commits, got %d", len(collected))
+	}
+	// Also test Import() merge auto-detection on worktree.ActivityCommit.
+	wtCommits := make([]worktree.ActivityCommit, 0, len(collected))
+	for _, c := range collected {
+		wtCommits = append(wtCommits, worktree.ActivityCommit{OID: c.OID, At: c.At, Repo: c.Repo, Subject: c.Subject})
+	}
+	if err := s.Import(context.Background(), wtCommits); err != nil {
+		t.Fatalf("Import: %v", err)
+	}
+	stored, err := s.CommitsSince(context.Background(), 0)
+	if err != nil {
+		t.Fatalf("CommitsSince: %v", err)
+	}
+	mergeCount := 0
+	for _, c := range stored {
+		if c.OID == mergeOID {
+			if !c.IsMerge {
+				t.Fatalf("expected merge commit %s to have IsMerge=true", mergeOID)
+			}
+			mergeCount++
+		} else if c.IsMerge {
+			t.Fatalf("expected non-merge commit %s to have IsMerge=false", c.OID)
+		}
+	}
+	if mergeCount != 1 {
+		t.Fatalf("expected 1 merge commit marked, got %d", mergeCount)
 	}
 }
