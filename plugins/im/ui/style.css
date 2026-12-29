@@ -515,6 +515,22 @@ code {
 .im-origin-badge svg { width: 12px; height: 12px; flex-shrink: 0; }
 .im-origin-badge.human { color: var(--text-dim); background: var(--sel-bg); border: 1px solid var(--border); }
 .im-origin-badge.agent { color: var(--accent); background: var(--accent-soft); border: 1px solid var(--accent-border); }
+.im-session-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  max-width: 180px;
+  padding: 2px var(--sp-2);
+  border-radius: var(--r-pill);
+  font-size: var(--fs-micro);
+  line-height: 1.4;
+  color: var(--text-dim);
+  background: var(--bg-container);
+  border: 1px solid var(--border-subtle);
+  white-space: nowrap;
+}
+.im-session-chip svg { width: 11px; height: 11px; flex-shrink: 0; color: var(--text-dimmer); }
+.im-session-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .im-bubble {
   padding: 9px 13px;
   border-radius: var(--r-sm);
@@ -1066,6 +1082,7 @@ code {
   display: inline-flex;
   align-items: center;
   gap: var(--sp-2);
+  flex-wrap: wrap;
   flex-shrink: 0;
 }
 .im-approval-time {
@@ -1113,6 +1130,7 @@ html[data-size="compact"] #chatCountMeta { display: none; }
 html[data-size="compact"] .im-head-right .im-btn { padding: 0 var(--sp-2); font-size: var(--fs-meta); }
 html[data-size="compact"] .im-msg-list { padding: var(--sp-3); }
 html[data-size="compact"] .im-bubble-row { max-width: 88%; }
+html[data-size="compact"] .im-session-chip { max-width: 120px; }
 html[data-size="compact"] .im-composer { padding: var(--sp-2) var(--sp-3) var(--sp-3); }
 html[data-size="compact"] .im-rail { width: 100%; max-width: none; border-right: 0; }
 html[data-size="compact"] .im-resizer { display: none; }

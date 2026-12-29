@@ -6,20 +6,77 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"time"
 
+	sessmeta "github.com/ybz21/Roami/internal/session/store"
 	"github.com/ybz21/Roami/pkg/plugin/rpc"
+	"github.com/ybz21/Roami/pkg/plugin/sdk"
 )
 
 // InitContext is what the host injects into a plugin at initialize
 // (docs/design/plugin/09 §5).
 type InitContext struct {
-	PluginID   string            `json:"pluginId"`
-	Actor      string            `json:"actor,omitempty"`
-	Workspace  string            `json:"workspace"`
-	StorageDir string            `json:"storageDir"`
-	Locale     string            `json:"locale"`
-	Config     map[string]string `json:"config"`
+	PluginID   string             `json:"pluginId"`
+	Actor      string             `json:"actor,omitempty"`
+	Workspace  string             `json:"workspace"`
+	StorageDir string             `json:"storageDir"`
+	Locale     string             `json:"locale"`
+	Config     map[string]string  `json:"config"`
+	Caller     *sdk.CallerContext `json:"caller,omitempty"`
+}
+
+var worktreeSessionRe = regexp.MustCompile(`(?:^|[/\\])\.worktrees[/\\](\d{4}-\d{4}-\d{4}-[0-9a-z]+)(?:$|[/\\])`)
+
+func sessionIDFromWorktreePath(workdir string) string {
+	m := worktreeSessionRe.FindStringSubmatch(workdir)
+	if len(m) < 2 {
+		return ""
+	}
+	return m[1]
+}
+
+// resolveCallerContext derives host-verified Agent/session provenance for CLI
+// invocations. Non-CLI actors (web:ui, scheduler, watcher, plugin sinks) return
+// nil so long-lived daemons never leak inherited process environment variables.
+func resolveCallerContext(env Env, actor, workdir string) *sdk.CallerContext {
+	if !strings.HasPrefix(actor, "cli:") {
+		return nil
+	}
+	caller := &sdk.CallerContext{
+		SessionID:  strings.TrimSpace(os.Getenv("ROAMI_SESSION")),
+		AgentKind:  strings.TrimSpace(os.Getenv("ROAMI_AGENT_KIND")),
+		CallerRole: strings.TrimSpace(os.Getenv("ROAMI_AGENT_CALLER_ROLE")),
+		SwarmID:    strings.TrimSpace(os.Getenv("ROAMI_SWARM_ID")),
+		MemberID:   strings.TrimSpace(os.Getenv("ROAMI_MEMBER_ID")),
+	}
+	meta := sessmeta.New(env.RT.HomeDir)
+	meta.DataDir = env.RT.DataDir
+	if caller.SessionID == "" {
+		if candidate := sessionIDFromWorktreePath(workdir); candidate != "" {
+			if row, ok := meta.Get(candidate); ok {
+				caller.SessionID = row.Session
+				caller.SessionLabel = strings.TrimSpace(row.DisplayLabel())
+				if kind := strings.TrimSpace(row.AgentKind); kind != "" {
+					caller.AgentKind = kind
+				}
+			}
+		}
+	} else if row, ok := meta.Get(caller.SessionID); ok {
+		caller.SessionLabel = strings.TrimSpace(row.DisplayLabel())
+		if kind := strings.TrimSpace(row.AgentKind); kind != "" {
+			caller.AgentKind = kind
+		}
+	}
+	if caller.AgentKind == "" && caller.CallerRole != "" {
+		caller.AgentKind = "home"
+	}
+	if caller.SessionID == "" && caller.SessionLabel == "" && caller.AgentKind == "" &&
+		caller.CallerRole == "" && caller.SwarmID == "" && caller.MemberID == "" {
+		return nil
+	}
+	return caller
 }
 
 // Hosted is a running plugin subprocess with its RPC connection.
@@ -104,6 +161,7 @@ func StartPlugin(env Env, store *Store, p RegisteredPlugin, actor, workdir strin
 		StorageDir: env.StorageDir(p.Manifest.ID),
 		Locale:     "zh-CN",
 		Config:     cfg,
+		Caller:     resolveCallerContext(env, actor, workdir),
 	}
 	if _, err := conn.Call("initialize", initCtx, 10*time.Second); err != nil {
 		h.Close()

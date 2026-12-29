@@ -25,6 +25,16 @@ type Plugin struct {
 	Events   map[string]EventHandler   // key = event type,如 "notification"
 }
 
+// CallerContext carries host-resolved attribution for the invoking Agent / session.
+type CallerContext struct {
+	SessionID    string `json:"sessionId,omitempty"`
+	SessionLabel string `json:"sessionLabel,omitempty"`
+	AgentKind    string `json:"agentKind,omitempty"`
+	CallerRole   string `json:"callerRole,omitempty"`
+	SwarmID      string `json:"swarmId,omitempty"`
+	MemberID     string `json:"memberId,omitempty"`
+}
+
 // Ctx is the plugin's view of the host (typed wrappers over roam/* calls).
 type Ctx struct {
 	PluginID   string
@@ -33,6 +43,7 @@ type Ctx struct {
 	StorageDir string
 	Locale     string
 	Config     map[string]string
+	Caller     *CallerContext
 
 	conn *rpc.Conn
 }
@@ -290,12 +301,13 @@ func Serve(activate func(ctx *Ctx) Plugin) {
 				StorageDir string            `json:"storageDir"`
 				Locale     string            `json:"locale"`
 				Config     map[string]string `json:"config"`
+				Caller     *CallerContext    `json:"caller,omitempty"`
 			}
 			if err := json.Unmarshal(params, &init); err != nil {
 				return nil, err
 			}
 			ctx.PluginID, ctx.Actor, ctx.Workspace, ctx.StorageDir = init.PluginID, init.Actor, init.Workspace, init.StorageDir
-			ctx.Locale, ctx.Config = init.Locale, init.Config
+			ctx.Locale, ctx.Config, ctx.Caller = init.Locale, init.Config, init.Caller
 			impl = activate(ctx)
 			names := make([]string, 0, len(impl.Commands))
 			for name := range impl.Commands {

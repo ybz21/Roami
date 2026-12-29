@@ -1195,11 +1195,127 @@ func TestOutboundOriginEdgeCasesAndReceiptHealing(t *testing.T) {
 
 	// Contradictory human + via_agent normalizes cleanly by clearing via_agent.
 	contradictory := normalizeOutboundOrigin(ConnectorMessage{
-		Direction:  "outbound",
-		SendOrigin: SendOriginHuman,
-		ViaAgent:   "stale",
+		Direction:         "outbound",
+		SendOrigin:        SendOriginHuman,
+		ViaAgent:          "stale",
+		AgentSessionID:    "2026-1229-1827-1b08",
+		AgentSessionLabel: "不应保留",
 	}, nil)
-	if contradictory.SendOrigin != SendOriginHuman || contradictory.ViaAgent != "" {
-		t.Fatalf("expected human origin to clear contradictory via_agent, got %+v", contradictory)
+	if contradictory.SendOrigin != SendOriginHuman || contradictory.ViaAgent != "" || contradictory.AgentSessionID != "" || contradictory.AgentSessionLabel != "" {
+		t.Fatalf("expected human origin to clear contradictory agent fields, got %+v", contradictory)
+	}
+}
+
+func TestCallerContextAgentAndSessionAttribution(t *testing.T) {
+	ctx := newTestCtx(t)
+	ctx.Actor = "web:ui"
+
+	fakeBin := filepath.Join(t.TempDir(), "lark-cli")
+	script := `#!/bin/sh
+ID="om_caller_default"
+PREV=""
+for arg in "$@"; do
+  if [ "$PREV" = "--idempotency-key" ]; then
+    ID="om_${arg}"
+  fi
+  PREV="$arg"
+done
+printf '{"message_id":"%s"}\n' "$ID"
+`
+	if err := os.WriteFile(fakeBin, []byte(script), 0o755); err != nil {
+		t.Fatalf("write fake lark-cli: %v", err)
+	}
+	t.Setenv("ROAMI_LARK_CLI", fakeBin)
+
+	accAny, err := accountsSave(ctx, map[string]string{
+		"id":          "acc_caller",
+		"platform":    "feishu",
+		"name":        "飞书·工作号",
+		"user_id":     "ou_me",
+		"send_policy": "whitelist",
+		"whitelist":   "oc_direct",
+		"connected":   "true",
+	})
+	if err != nil {
+		t.Fatalf("accountsSave: %v", err)
+	}
+	acc := accAny.(ConnectorAccount)
+
+	// 1. Direct send with host-injected CallerContext (Claude session).
+	callerCtx := &sdk.Ctx{
+		Actor:  "cli:ai",
+		Config: map[string]string{},
+		Caller: &sdk.CallerContext{
+			SessionID:    "2026-1229-1827-1b08",
+			SessionLabel: "PR5770冲突解决",
+			AgentKind:    "claude",
+		},
+	}
+	directAny, err := sendAsUser(callerCtx, map[string]string{
+		"account_id":      acc.ID,
+		"chat_id":         "oc_direct",
+		"chat_name":       "张永波",
+		"text":            "冲突已解完",
+		"idempotency_key": "caller_direct_1",
+	})
+	if err != nil {
+		t.Fatalf("sendAsUser direct with caller: %v", err)
+	}
+	direct := directAny.(SendReceipt)
+	if direct.ViaAgent != "claude" || direct.AgentSessionID != "2026-1229-1827-1b08" || direct.AgentSessionLabel != "PR5770冲突解决" {
+		t.Fatalf("unexpected direct caller attribution: %+v", direct)
+	}
+
+	// 2. Pending confirmation staged by Swarm Codex member -> confirmed by Web UI.
+	swarmCtx := &sdk.Ctx{
+		Actor:  "cli:ai",
+		Config: map[string]string{},
+		Caller: &sdk.CallerContext{
+			SessionID:    "2026-1229-1840-9abc",
+			SessionLabel: "自动Review跟进",
+			AgentKind:    "codex",
+			SwarmID:      "sw-1",
+			MemberID:     "reviewer",
+		},
+	}
+	stagedAny, err := sendAsUser(swarmCtx, map[string]string{
+		"account_id":      acc.ID,
+		"chat_id":         "oc_confirm",
+		"chat_name":       "林晓",
+		"text":            "Review 已通过",
+		"idempotency_key": "caller_cfm_1",
+	})
+	if err != nil {
+		t.Fatalf("sendAsUser staged with swarm caller: %v", err)
+	}
+	staged := stagedAny.(SendReceipt)
+	if staged.Status != "pending_confirmation" || staged.ViaAgent != "codex · reviewer" ||
+		staged.AgentSessionID != "2026-1229-1840-9abc" || staged.AgentSessionLabel != "自动Review跟进" {
+		t.Fatalf("unexpected staged swarm attribution: %+v", staged)
+	}
+
+	plistAny, _ := pendingList(ctx, nil)
+	pitems := plistAny.(map[string]any)["items"].([]PendingSendRecord)
+	cfmAny, err := confirmSend(ctx, map[string]string{
+		"confirm_id":    staged.ConfirmID,
+		"confirm_token": pitems[0].ConfirmToken,
+	})
+	if err != nil {
+		t.Fatalf("confirmSend: %v", err)
+	}
+	cfm := cfmAny.(SendReceipt)
+	if cfm.SendOrigin != SendOriginAgentApproved || cfm.ViaAgent != "codex · reviewer" ||
+		cfm.AgentSessionID != "2026-1229-1840-9abc" || cfm.AgentSessionLabel != "自动Review跟进" {
+		t.Fatalf("confirmSend did not preserve swarm caller attribution: %+v", cfm)
+	}
+
+	// Verify connectorQuery & messageList expose session ID and label.
+	qAny, err := connectorQuery(ctx, map[string]string{"account_id": acc.ID, "thread_id": "oc_confirm"})
+	if err != nil {
+		t.Fatalf("connectorQuery: %v", err)
+	}
+	qRes := qAny.(sdk.ConnectorQueryResponse)
+	if qRes.Count != 1 || qRes.Items[0].RawExt["agentSessionId"] != "2026-1229-1840-9abc" || qRes.Items[0].RawExt["agentSessionLabel"] != "自动Review跟进" {
+		t.Fatalf("connectorQuery missing session rawExt: %+v", qRes)
 	}
 }

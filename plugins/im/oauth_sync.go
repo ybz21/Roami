@@ -956,7 +956,9 @@ func mergeMessagesDedup(ctx *sdk.Ctx, incoming []ConnectorMessage) (int, error) 
 		if idx, exists := seenIdx[key]; exists {
 			prev := existing[idx]
 			healed := applyReceiptOrigin(prev, sendsByMsg)
-			if healed.Direction != prev.Direction || healed.SendOrigin != prev.SendOrigin || healed.ViaAgent != prev.ViaAgent {
+			if healed.Direction != prev.Direction || healed.SendOrigin != prev.SendOrigin ||
+				healed.ViaAgent != prev.ViaAgent || healed.AgentSessionID != prev.AgentSessionID ||
+				healed.AgentSessionLabel != prev.AgentSessionLabel {
 				existing[idx] = healed
 				dirty = true
 			}

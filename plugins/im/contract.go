@@ -52,6 +52,12 @@ func toConnectorItem(m ConnectorMessage, accountName string) sdk.ConnectorItem {
 	if m.ViaAgent != "" {
 		rawExt["viaAgent"] = m.ViaAgent
 	}
+	if m.AgentSessionID != "" {
+		rawExt["agentSessionId"] = m.AgentSessionID
+	}
+	if m.AgentSessionLabel != "" {
+		rawExt["agentSessionLabel"] = m.AgentSessionLabel
+	}
 	return sdk.ConnectorItem{
 		ItemUID: fmt.Sprintf("roam.im-bridge:%s:%s", m.AccountID, m.ID),
 		Source: sdk.ConnectorSource{

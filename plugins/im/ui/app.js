@@ -66,38 +66,73 @@
   const ORIGIN_ICONS = {
     human: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21a8 8 0 0 0-16 0"/><circle cx="12" cy="7" r="4"/></svg>',
     agent: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="8" width="16" height="11" rx="2"/><path d="M12 4v4"/><path d="M9 13h.01"/><path d="M15 13h.01"/><path d="M9 16h6"/></svg>',
+    session: '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>',
   }
   const GENERIC_AGENT_LABELS = new Set(['', 'agent', 'approved', 'true', '1'])
+  const AGENT_KIND_DISPLAY = {
+    claude: 'Claude',
+    codex: 'Codex',
+    antigravity: 'Antigravity',
+    gemini: 'Gemini',
+    native: 'Roami Agent',
+    roami: 'Roami Agent',
+    home: '首页智能体',
+    concierge: 'IM 管家',
+  }
+
+  function formatAgentDisplayName(rawAgent) {
+    const clean = String(rawAgent || '').trim()
+    if (!clean || GENERIC_AGENT_LABELS.has(clean.toLowerCase())) return ''
+    const parts = clean.split(' · ').map((part) => {
+      const key = part.trim().toLowerCase()
+      return AGENT_KIND_DISPLAY[key] || part.trim()
+    }).filter(Boolean)
+    return parts.join(' · ')
+  }
 
   function formatAgentBadgeLabel(rawAgent) {
-    const clean = String(rawAgent || '').trim()
-    if (!clean || GENERIC_AGENT_LABELS.has(clean.toLowerCase())) return 'Agent 代发'
-    return `Agent 代发 · ${clean}`
+    const display = formatAgentDisplayName(rawAgent)
+    return display ? `Agent 代发 · ${display}` : 'Agent 代发'
+  }
+
+  function formatSessionMeta(sessionId, sessionLabel) {
+    const id = String(sessionId || '').trim()
+    const label = String(sessionLabel || '').trim()
+    if (!id && !label) return null
+    const text = label || id
+    const title = label && id && label !== id
+      ? `来源会话：${label} (${id})`
+      : `来源会话：${text}`
+    return { id, label, text, title, key: (id || label).toLowerCase() }
   }
 
   function getOutboundOrigin(m) {
     if (!m || m.direction !== 'outbound') return null
     const rawOrigin = String(m.send_origin || '').trim().toLowerCase()
     const rawAgent = String(m.via_agent || '').trim()
-    const isAgent = rawOrigin === 'agent' || rawOrigin === 'agent_approved' || (rawOrigin === '' && !!rawAgent)
+    const session = formatSessionMeta(m.agent_session_id, m.agent_session_label)
+    const isAgent = rawOrigin === 'agent' || rawOrigin === 'agent_approved' || (rawOrigin === '' && (!!rawAgent || !!session))
     if (isAgent) {
       const approved = rawOrigin === 'agent_approved' || rawAgent.toLowerCase() === 'approved'
-      const agentName = GENERIC_AGENT_LABELS.has(rawAgent.toLowerCase()) ? '' : rawAgent
+      const agentName = formatAgentDisplayName(rawAgent)
       const namePart = agentName ? `（${agentName}）` : ''
+      const sessPart = session ? `，${session.title}` : ''
       return {
         kind: 'agent',
         approved,
         agentName,
-        label: formatAgentBadgeLabel(agentName),
-        shortLabel: 'Agent',
-        tooltip: approved ? `由 Agent${namePart} 起草并经你审批发送` : `由 Agent${namePart} 代发`,
-        groupKey: `agent:${agentName.toLowerCase()}`,
+        session,
+        label: formatAgentBadgeLabel(rawAgent),
+        shortLabel: agentName ? `Agent · ${agentName}` : 'Agent',
+        tooltip: (approved ? `由 Agent${namePart} 起草并经你审批发送` : `由 Agent${namePart} 代发`) + sessPart,
+        groupKey: `agent:${agentName.toLowerCase()}:${session ? session.key : ''}`,
       }
     }
     const viaUI = rawOrigin === 'human_ui'
     return {
       kind: 'human',
       viaUI,
+      session: null,
       label: '本人',
       shortLabel: '本人',
       tooltip: '由你本人发送',
@@ -340,6 +375,8 @@
       created_at_ms: nowMs,
       send_origin: rec?.send_origin || 'agent_approved',
       via_agent: rec?.via_agent || item.via_agent || 'agent',
+      agent_session_id: rec?.agent_session_id || item.agent_session_id || '',
+      agent_session_label: rec?.agent_session_label || item.agent_session_label || '',
     }
     if (Array.isArray(state.messagesByChat[chatKey])) {
       const exists = state.messagesByChat[chatKey].some((m) => {
@@ -420,6 +457,7 @@
       const head = document.createElement('div')
       head.className = 'im-approval-card-head'
       const agentBadgeLabel = formatAgentBadgeLabel(item.via_agent)
+      const sessionMeta = formatSessionMeta(item.agent_session_id, item.agent_session_label)
       head.innerHTML = `
         <div class="im-approval-route">
           <span class="im-approval-logo">${logo}</span>
@@ -429,6 +467,7 @@
         </div>
         <div class="im-approval-meta-right">
           <span class="im-origin-badge agent">${ORIGIN_ICONS.agent}<span>${esc(agentBadgeLabel)}</span></span>
+          ${sessionMeta ? `<span class="im-session-chip" title="${esc(sessionMeta.title)}">${ORIGIN_ICONS.session}<span>${esc(sessionMeta.text)}</span></span>` : ''}
           ${timeLabel ? `<time class="im-approval-time">${esc(timeLabel)}</time>` : ''}
         </div>
       `
@@ -1476,6 +1515,7 @@
           meta.innerHTML = `
             <span class="im-sender-name">我</span>
             <span class="im-origin-badge ${origin.kind}" title="${esc(origin.tooltip)}">${ORIGIN_ICONS[origin.kind]}<span>${esc(origin.label)}</span></span>
+            ${origin.session ? `<span class="im-session-chip" title="${esc(origin.session.title)}">${ORIGIN_ICONS.session}<span>${esc(origin.session.text)}</span></span>` : ''}
             <time>${esc(formatTime(m.created_at_ms))}</time>
           `
         } else {
