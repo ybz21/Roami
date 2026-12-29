@@ -3,12 +3,17 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useI18n } from '../../i18n'
 import { CloseIcon, InfoIcon, RotateCwIcon, WarnIcon } from '../../icons'
 import { useLayout } from '../../layout'
+import { useSessionOverview } from '../../session-overview'
 import { useThemeMode } from '../../theme'
 import { useViewState } from '../../view-state'
 import {
   applyTownLayout,
+  bindBuildingEntity,
+  bindDistrictProject,
   buyBuilding,
   demolishPlacement,
+  fetchReadonlyProjects,
+  fetchReadonlySwarms,
   fetchTownState,
   loadTownBootstrap,
   makeOperationId,
@@ -20,6 +25,9 @@ import {
   unlockDistrict,
   updatePlacement,
   updateRoads,
+  type BuildingBindingTargetKind,
+  type ReadonlyProjectSummary,
+  type ReadonlySwarmSummary,
 } from './api'
 import {
   demolishRefund,
@@ -34,6 +42,7 @@ import {
   districtUnlockCost,
   getDistrictBiome,
 } from './chunk-streamer'
+import { DistrictProjectionPlaque } from './EntityProjectionPanel'
 import LayoutModeBar, {
   applyLayoutDraftToState,
   buildLayoutApplyRequest,
@@ -48,9 +57,23 @@ import TownCatalogPanel, { type SidebarTab } from './TownCatalogPanel'
 import TownHud from './TownHud'
 import TownInspector from './TownInspector'
 import TownMinimap, { type TownMinimapHandle } from './TownMinimap'
-import { useTownSimulation } from './sim'
+import {
+  exportTownPostcard,
+  fromBackendBlueprint,
+  TownBlueprintPanel,
+  TownCodexModal,
+  type TownThemeFilterId,
+} from './extras'
+import {
+  useTownSimulation,
+  type HeatmapLayer,
+  type HeatmapSnapshot,
+  type SimSpeed,
+} from './sim'
 import { tileToWorldCenter, TownSceneController } from './town-scene'
 import {
+  CHUNK_SIZE,
+  CHUNKS_PER_AXIS,
   STARTER_CHUNK_X,
   STARTER_CHUNK_Z,
   type CameraSnapshot,
@@ -64,6 +87,83 @@ import {
   type TownToolMode,
 } from './types'
 import './town.css'
+
+function heatmapCellColor(layer: HeatmapLayer, value: number): string {
+  const ratio = Math.max(0, Math.min(1, value / 100))
+  if (ratio <= 0.01) return 'rgba(139, 148, 158, 0.12)'
+  if (layer === 'power') {
+    return ratio >= 0.55
+      ? `rgba(63, 185, 80, ${(0.25 + ratio * 0.65).toFixed(2)})`
+      : `rgba(210, 153, 34, ${(0.25 + ratio * 0.65).toFixed(2)})`
+  }
+  if (layer === 'water') {
+    return `rgba(88, 166, 255, ${(0.22 + ratio * 0.72).toFixed(2)})`
+  }
+  if (layer === 'livability') {
+    return ratio >= 0.5
+      ? `rgba(63, 185, 80, ${(0.2 + ratio * 0.7).toFixed(2)})`
+      : `rgba(210, 153, 34, ${(0.25 + (1 - ratio) * 0.5).toFixed(2)})`
+  }
+  // Traffic congestion: green -> amber -> danger red
+  if (ratio >= 0.7) return `rgba(248, 81, 73, ${(0.35 + ratio * 0.6).toFixed(2)})`
+  if (ratio >= 0.35) return `rgba(210, 153, 34, ${(0.3 + ratio * 0.6).toFixed(2)})`
+  return `rgba(63, 185, 80, ${(0.25 + ratio * 0.55).toFixed(2)})`
+}
+
+function TownHeatmapPreviewCanvas({
+  heatmap,
+  focusCx,
+  focusCz,
+}: {
+  heatmap: HeatmapSnapshot | null
+  focusCx: number
+  focusCz: number
+}) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const spanChunks = 3
+  const tileSpan = spanChunks * CHUNK_SIZE // 48 tiles
+
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+    ctx.clearRect(0, 0, tileSpan, tileSpan)
+
+    const minCx = Math.max(0, Math.min(CHUNKS_PER_AXIS - spanChunks, focusCx - 1))
+    const minCz = Math.max(0, Math.min(CHUNKS_PER_AXIS - spanChunks, focusCz - 1))
+    const originX = minCx * CHUNK_SIZE
+    const originZ = minCz * CHUNK_SIZE
+
+    if (heatmap && heatmap.layer !== 'none' && heatmap.data.length >= heatmap.size * heatmap.size) {
+      for (let dz = 0; dz < tileSpan; dz++) {
+        const tz = originZ + dz
+        for (let dx = 0; dx < tileSpan; dx++) {
+          const tx = originX + dx
+          const v = heatmap.data[tz * heatmap.size + tx] ?? 0
+          ctx.fillStyle = heatmapCellColor(heatmap.layer, v)
+          ctx.fillRect(dx, dz, 1, 1)
+        }
+      }
+    }
+
+    // Highlight active focus 16x16 district outline
+    const fx = (focusCx - minCx) * CHUNK_SIZE
+    const fz = (focusCz - minCz) * CHUNK_SIZE
+    ctx.strokeStyle = 'rgba(230, 237, 243, 0.85)'
+    ctx.lineWidth = 1
+    ctx.strokeRect(fx + 0.5, fz + 0.5, CHUNK_SIZE - 1, CHUNK_SIZE - 1)
+  }, [focusCx, focusCz, heatmap, tileSpan])
+
+  return (
+    <canvas
+      ref={canvasRef}
+      width={tileSpan}
+      height={tileSpan}
+      className="town-heatmap-canvas"
+    />
+  )
+}
 
 function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false
@@ -98,6 +198,9 @@ export default function TownWorkspace() {
 
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>('catalog')
+  const [codexOpen, setCodexOpen] = useState(false)
+  const [blueprintsOpen, setBlueprintsOpen] = useState(false)
+  const [activeThemeFilter, setActiveThemeFilter] = useState<TownThemeFilterId>('clear')
   const [highlightProd, setHighlightProd] = useState(false)
   const [selectedBuildingId, setSelectedBuildingId] = useState<string | null>(null)
   const [hoveredTile, setHoveredTile] = useState<{ x: number; z: number } | null>(null)
@@ -105,6 +208,11 @@ export default function TownWorkspace() {
   const [busy, setBusy] = useState(false)
   const [floatingCredits, setFloatingCredits] = useState<FloatingCredit[]>([])
   const [floatPositions, setFloatPositions] = useState<Record<string, { x: number; y: number; visible: boolean }>>({})
+  const [heatmapLayer, setHeatmapLayer] = useState<HeatmapLayer>('none')
+  const [projects, setProjects] = useState<ReadonlyProjectSummary[]>([])
+  const [swarms, setSwarms] = useState<ReadonlySwarmSummary[]>([])
+
+  const sessionOverview = useSessionOverview(!loading)
 
   const stageRef = useRef<HTMLDivElement | null>(null)
   const sceneRef = useRef<TownSceneController | null>(null)
@@ -193,12 +301,16 @@ export default function TownWorkspace() {
   )
 
   const triggerFloatingPopups = useCallback(
-    (events: Array<{ credits: number; source: string; buildingId?: string }>, currentState: TownState, currentTerrain: TerrainChunk) => {
+    (
+      events: Array<{ credits: number; reputation?: number; source: string; buildingId?: string }>,
+      currentState: TownState,
+      currentTerrain: TerrainChunk,
+    ) => {
       if (reducedMotion || !events.length) return
       const prodBuildings = currentState.placements.filter((b) => catalogMap.get(b.modelId)?.prod)
       const now = Date.now()
       const created: FloatingCredit[] = events
-        .filter((ev) => ev.credits > 0)
+        .filter((ev) => ev.credits > 0 || (ev.reputation ?? 0) > 0)
         .map((ev, idx) => {
           const target =
             (ev.buildingId && currentState.placements.find((p) => p.id === ev.buildingId))
@@ -207,12 +319,15 @@ export default function TownWorkspace() {
           const center = target
             ? tileToWorldCenter(target.x, target.z, currentTerrain)
             : { x: 0, z: 0 }
+          const text = ev.credits > 0
+            ? `+${ev.credits}`
+            : t('town.settleReputationUnit', { reputation: ev.reputation ?? 0 })
           return {
             id: `fc-${now}-${idx}`,
             worldX: center.x,
             worldY: 3.1,
             worldZ: center.z,
-            text: `+${ev.credits}`,
+            text,
             source: ev.source,
             createdAt: now,
           }
@@ -224,7 +339,7 @@ export default function TownWorkspace() {
         setFloatingCredits((prev) => prev.filter((item) => !ids.has(item.id)))
       }, 2700)
     },
-    [catalogMap, reducedMotion],
+    [catalogMap, reducedMotion, t],
   )
 
   const triggerFloatingPopupsRef = useRef(triggerFloatingPopups)
@@ -259,16 +374,71 @@ export default function TownWorkspace() {
         setLoading(false)
 
         if (!boot.previewMode) {
+          void Promise.all([
+            fetchReadonlyProjects(controller.signal),
+            fetchReadonlySwarms(controller.signal),
+          ]).then(([projList, swarmList]) => {
+            if (!active) return
+            setProjects(projList)
+            setSwarms(swarmList)
+          })
+
           try {
             const settled = await settleTown(controller.signal, boot.state.version)
             if (!active) return
             const nextState = settled.state || boot.state
             if (settled.state) setState(settled.state)
-            if (settled.deltaCredits > 0) {
-              message.success(tRef.current('town.settleToast', { credits: settled.deltaCredits }))
-              triggerFloatingPopupsRef.current(settled.events || [], nextState, boot.terrain)
-            } else if (settled.deltaCompute > 0) {
-              message.success(tRef.current('town.settleCompute', { compute: settled.deltaCompute }))
+
+            const events = settled.events || []
+            const prEvents = events.filter((ev) => ev.source === 'pr_merged' || ev.source === 'pr_reviewed')
+            const prReputation = prEvents.reduce((sum, ev) => sum + (ev.reputation ?? 0), 0)
+            const prCredits = prEvents.reduce((sum, ev) => sum + (ev.credits ?? 0), 0)
+
+            if (prEvents.length > 0 && (prReputation > 0 || settled.reputationAdded > 0)) {
+              const repTotal = prReputation > 0 ? prReputation : settled.reputationAdded
+              if (prCredits > 0) {
+                message.success(
+                  tRef.current('town.settlePrToast', {
+                    reputation: repTotal,
+                    credits: prCredits,
+                    count: prEvents.length,
+                  }),
+                )
+              } else {
+                message.success(
+                  tRef.current('town.settlePrRepOnlyToast', {
+                    reputation: repTotal,
+                    count: prEvents.length,
+                  }),
+                )
+              }
+            }
+
+            const remainingCredits = Math.max(0, settled.deltaCredits - prCredits)
+            const remainingReputation = Math.max(0, settled.reputationAdded - prReputation)
+            const summaryParts: string[] = []
+            if (remainingCredits > 0) {
+              summaryParts.push(tRef.current('town.settleCreditsUnit', { credits: remainingCredits }))
+            }
+            if (settled.deltaCompute > 0) {
+              summaryParts.push(tRef.current('town.settleCompute', { compute: settled.deltaCompute }))
+            }
+            if (remainingReputation > 0) {
+              summaryParts.push(tRef.current('town.settleReputationUnit', { reputation: remainingReputation }))
+            }
+
+            if (summaryParts.length > 0) {
+              if (remainingCredits > 0 && settled.deltaCompute === 0 && remainingReputation === 0 && prEvents.length === 0) {
+                message.success(tRef.current('town.settleToast', { credits: remainingCredits }))
+              } else if (remainingReputation > 0 && remainingCredits === 0 && settled.deltaCompute === 0 && prEvents.length === 0) {
+                message.success(tRef.current('town.settleReputation', { reputation: remainingReputation }))
+              } else {
+                message.success(tRef.current('town.settleFullToast', { summary: summaryParts.join(' · ') }))
+              }
+            }
+
+            if (settled.deltaCredits > 0 || settled.reputationAdded > 0) {
+              triggerFloatingPopupsRef.current(events, nextState, boot.terrain)
             }
           } catch {
             // Settle failure does not block exploring or building.
@@ -554,6 +724,101 @@ export default function TownWorkspace() {
   useEffect(() => {
     simulation.setFocusChunk(focusChunk.cx, focusChunk.cz)
   }, [focusChunk.cx, focusChunk.cz, simulation.setFocusChunk]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (heatmapLayer === 'none' || !simulation.ready) return
+    simulation.requestHeatmap(heatmapLayer)
+  }, [effectiveState?.version, heatmapLayer, simulation.ready, simulation.requestHeatmap]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const handleSelectHeatmap = useCallback(
+    (layer: HeatmapLayer) => {
+      setHeatmapLayer(layer)
+      simulation.requestHeatmap(layer)
+    },
+    [simulation.requestHeatmap], // eslint-disable-line react-hooks/exhaustive-deps
+  )
+
+  const handleSetSimSpeed = useCallback(
+    (speed: SimSpeed) => {
+      simulation.setSpeed(speed)
+      if (simulation.clock?.paused) {
+        simulation.resume()
+      }
+    },
+    [simulation.clock?.paused, simulation.resume, simulation.setSpeed], // eslint-disable-line react-hooks/exhaustive-deps
+  )
+
+  const handleToggleSimPause = useCallback(() => {
+    if (simulation.clock?.paused) {
+      simulation.resume()
+    } else {
+      simulation.pause()
+    }
+  }, [simulation.clock?.paused, simulation.pause, simulation.resume]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const navigateWithCameraSave = useCallback(
+    (hash: string) => {
+      if (sceneRef.current) {
+        setCameraSnap(sceneRef.current.getCameraSnapshot())
+      }
+      window.location.hash = hash
+    },
+    [setCameraSnap],
+  )
+
+  const handleBindDistrict = useCallback(
+    async (distId: string, projectId: string | null) => {
+      if (!state || busy) return
+      if (previewMode) {
+        message.info(t('town.previewReadOnly'))
+        return
+      }
+      setBusy(true)
+      try {
+        const next = await bindDistrictProject(distId, projectId, state.version)
+        setState(next)
+        if (projectId) {
+          const projName = projects.find((p) => p.key === projectId)?.name || projectId
+          message.success(t('town.entity.districtBindOk', { name: projName }))
+        } else {
+          message.success(t('town.entity.districtUnbindOk'))
+        }
+      } catch (err) {
+        handleApiError(err)
+      } finally {
+        setBusy(false)
+      }
+    },
+    [busy, handleApiError, previewMode, projects, state, t],
+  )
+
+  const handleBindBuilding = useCallback(
+    async (buildingId: string, targetKind: BuildingBindingTargetKind, targetId: string) => {
+      if (!state || busy) return
+      if (previewMode) {
+        message.info(t('town.previewReadOnly'))
+        return
+      }
+      setBusy(true)
+      try {
+        const next = await bindBuildingEntity(buildingId, targetKind, targetId, state.version)
+        setState(next)
+        if (targetId.trim()) {
+          const label = targetKind === 'swarm'
+            ? (swarms.find((s) => s.id === targetId)?.name || targetId)
+            : (projects.find((p) => p.key === targetId)?.name || targetId)
+          message.success(t('town.entity.buildingBindOk', { name: label }))
+        } else {
+          message.success(t('town.entity.buildingUnbindOk'))
+        }
+      } catch (err) {
+        handleApiError(err)
+      } finally {
+        setBusy(false)
+      }
+    },
+    [busy, handleApiError, previewMode, projects, state, swarms, t],
+  )
 
   useEffect(() => {
     if (!sceneRef.current || !activeChunks.length) return
@@ -983,6 +1248,34 @@ export default function TownWorkspace() {
           setSidebarOpen(true)
           setSidebarTab('inventory')
         }}
+        simClock={simulation.clock}
+        simMetrics={simulation.metrics}
+        heatmapLayer={heatmapLayer}
+        onSetSimSpeed={handleSetSimSpeed}
+        onToggleSimPause={handleToggleSimPause}
+        onSelectHeatmap={handleSelectHeatmap}
+        codexOpen={codexOpen}
+        onToggleCodex={() => setCodexOpen((v) => !v)}
+        blueprintsOpen={blueprintsOpen}
+        pendingBlueprintsCount={effectiveState.pendingBlueprints?.length ?? 0}
+        onToggleBlueprints={() => setBlueprintsOpen((v) => !v)}
+        onExportPostcard={() => {
+          const canvas = stageRef.current?.querySelector('canvas')
+          if (!canvas) return
+          const redactStrings = [
+            ...Object.values(effectiveState.districtBindings ?? {}),
+            ...Object.values(effectiveState.buildingBindings ?? {}),
+            ...projects.map((p) => p.name),
+            ...swarms.map((s) => s.name),
+          ].filter(Boolean)
+          void exportTownPostcard({
+            sourceCanvas: canvas,
+            cityName: 'Roami City',
+            cityLevel: effectiveState.cityLevel,
+            livability: simulation.metrics?.livability ?? 60,
+            redactStrings,
+          })
+        }}
       />
 
       {previewMode && (
@@ -1032,6 +1325,17 @@ export default function TownWorkspace() {
                 loaded: activeChunks.length,
               })}
             </span>
+            <DistrictProjectionPlaque
+              state={effectiveState}
+              focusCx={focusChunk.cx}
+              focusCz={focusChunk.cz}
+              projects={projects}
+              busy={busy}
+              previewMode={previewMode || layoutMode}
+              onBindDistrict={handleBindDistrict}
+              onNavigate={navigateWithCameraSave}
+              onFlyToDistrict={handleFlyToDistrict}
+            />
             {hoveredCell && (
               <span className="town-stage-pill">
                 {t('town.tileSelected', {
@@ -1042,6 +1346,79 @@ export default function TownWorkspace() {
               </span>
             )}
           </div>
+
+          {heatmapLayer !== 'none' && (
+            <div
+              className="town-heatmap-card"
+              role="region"
+              aria-label={t('town.sim.heatmapPanelTitle', {
+                layer: t(`town.sim.heatmap.${heatmapLayer}` as 'town.sim.heatmap.power'),
+              })}
+            >
+              <div className="town-heatmap-head">
+                <strong>
+                  {t('town.sim.heatmapPanelTitle', {
+                    layer: t(`town.sim.heatmap.${heatmapLayer}` as 'town.sim.heatmap.power'),
+                  })}
+                </strong>
+                <button
+                  type="button"
+                  className="town-btn town-btn-compact"
+                  aria-label={t('common.close')}
+                  onClick={() => handleSelectHeatmap('none')}
+                >
+                  <CloseIcon size={12} />
+                </button>
+              </div>
+              <TownHeatmapPreviewCanvas
+                heatmap={simulation.heatmap}
+                focusCx={focusChunk.cx}
+                focusCz={focusChunk.cz}
+              />
+              <div className="town-heatmap-legend">
+                <span>{t('town.sim.heatmapLow')}</span>
+                <span className={`town-heatmap-ramp ${heatmapLayer}`} aria-hidden="true" />
+                <span>{t('town.sim.heatmapHigh')}</span>
+              </div>
+              {simulation.metrics && (
+                <div className="town-heatmap-stats">
+                  {heatmapLayer === 'power' && (
+                    <>
+                      <span>{t('town.sim.heatmapSupplyDemand', { supply: simulation.metrics.powerSupply, demand: simulation.metrics.powerDemand })}</span>
+                      <span>{t('town.sim.heatmapCoverage', { pct: Math.round(simulation.metrics.powerCoverage * 100) })}</span>
+                    </>
+                  )}
+                  {heatmapLayer === 'water' && (
+                    <>
+                      <span>{t('town.sim.heatmapSupplyDemand', { supply: simulation.metrics.waterSupply, demand: simulation.metrics.waterDemand })}</span>
+                      <span>{t('town.sim.heatmapCoverage', { pct: Math.round(simulation.metrics.waterCoverage * 100) })}</span>
+                    </>
+                  )}
+                  {heatmapLayer === 'livability' && (
+                    <span>{t('town.sim.livability')}: {simulation.metrics.livability}%</span>
+                  )}
+                  {heatmapLayer === 'traffic' && (
+                    <span>
+                      {t('town.sim.heatmapTrafficSummary', {
+                        vehicles: simulation.macroStats?.activeVehicles ?? 0,
+                        pct: Math.round(simulation.metrics.congestion * 100),
+                      })}
+                    </span>
+                  )}
+                </div>
+              )}
+              {simulation.metrics && simulation.metrics.alerts.length > 0 && (
+                <div className="town-heatmap-alerts">
+                  {simulation.metrics.alerts.slice(0, 2).map((alert) => (
+                    <span key={alert.code} className="town-heatmap-alert-item">
+                      <InfoIcon size={12} />
+                      <span>{t(alert.messageKey as 'town.sim.alert.power_deficit', alert.params)}</span>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {layoutMode && (
             <LayoutModeBar
@@ -1073,10 +1450,39 @@ export default function TownWorkspace() {
 
           {renderModeBanner()}
 
+          {codexOpen && (
+            <TownCodexModal
+              open={codexOpen}
+              items={catalogItems}
+              state={effectiveState}
+              activeFilter={activeThemeFilter}
+              onSelectFilter={setActiveThemeFilter}
+              onClose={() => setCodexOpen(false)}
+            />
+          )}
+
+          {blueprintsOpen && (
+            <TownBlueprintPanel
+              blueprints={(effectiveState.pendingBlueprints ?? []).map(fromBackendBlueprint)}
+              stateVersion={effectiveState.version}
+              balance={effectiveState.balance}
+              catalogMap={catalogMap}
+              busy={busy}
+              previewMode={previewMode}
+              onApproved={(next) => setState(next)}
+              onRejected={(next) => setState(next)}
+              onClose={() => setBlueprintsOpen(false)}
+            />
+          )}
+
           {toolMode.kind === 'inspect' && selectedBuilding && (
             <TownInspector
               building={selectedBuilding}
               item={catalogMap.get(selectedBuilding.modelId)}
+              state={effectiveState}
+              projects={projects}
+              swarms={swarms}
+              sessions={sessionOverview.value}
               busy={busy}
               previewMode={previewMode && !layoutMode}
               onRelocate={() =>
@@ -1086,6 +1492,8 @@ export default function TownWorkspace() {
               onStash={() => void handleStashSelected()}
               onToggleLock={() => void handleToggleLockSelected()}
               onDemolish={() => void handleDemolishSelected()}
+              onBindBuilding={handleBindBuilding}
+              onNavigate={navigateWithCameraSave}
               onClose={() => setSelectedBuildingId(null)}
             />
           )}

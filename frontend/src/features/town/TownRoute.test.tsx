@@ -19,6 +19,10 @@ vi.mock('../../theme', () => ({
   useThemeMode: () => ({ mode: 'dark', setMode: vi.fn() }),
 }))
 
+vi.mock('../../session-overview', () => ({
+  useSessionOverview: () => ({ value: [], loaded: true, error: null, refresh: vi.fn(), closingNames: new Set() }),
+}))
+
 const mockDispose = vi.fn()
 const mockSetHighlightProduction = vi.fn()
 const mockFlyToDistrict = vi.fn()
@@ -137,6 +141,15 @@ describe('TownRoute desktop gate and workspace', () => {
     const discardBtn = screen.getByRole('button', { name: /放弃草稿|Discard Draft/ })
     fireEvent.click(discardBtn)
     expect(screen.queryByRole('region', { name: /规划整理草稿态|Layout Draft Mode/ })).toBeNull()
+
+    // Phase 4 Simulation HUD & Heatmap toggle
+    expect(screen.getByText(/Day 1/)).toBeTruthy()
+    const powerHeatmapBtn = screen.getByRole('button', { name: /^电力$|^Power$/ })
+    fireEvent.click(powerHeatmapBtn)
+    expect(screen.getByRole('region', { name: /热力图层 · 电力|Heatmap · Power/ })).toBeTruthy()
+    const offHeatmapBtn = screen.getByRole('button', { name: /^无$|^Off$/ })
+    fireEvent.click(offHeatmapBtn)
+    expect(screen.queryByRole('region', { name: /热力图层 · 电力|Heatmap · Power/ })).toBeNull()
 
     unmount()
     expect(mockDispose).toHaveBeenCalledTimes(1)

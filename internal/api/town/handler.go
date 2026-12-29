@@ -1,16 +1,26 @@
 package town
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/gin-gonic/gin"
+)
+
+const (
+	defaultVariantCacheMaxBytes = 200 * 1024 * 1024 // 200 MB LRU cap for variants/{detail,pbr,motion}
+	maxSingleVariantBytes       = 32 * 1024 * 1024  // 32 MB safety cap per fetched GLB
 )
 
 var (
@@ -26,21 +36,41 @@ var (
 		".svg":  true,
 		".json": true,
 	}
+	allowedAssetPrefixes = []string{
+		"models/",
+		"variants/detail/",
+		"variants/pbr/",
+		"variants/motion/",
+		"icons/",
+		"characters/",
+	}
+	variantAssetPrefixes = []string{
+		"variants/detail/",
+		"variants/pbr/",
+		"variants/motion/",
+	}
 )
 
 // Handler serves the /api/town/* HTTP endpoints.
 type Handler struct {
-	Store     *Store
-	Activity  ActivitySource
-	AssetsDir string
+	Store               *Store
+	Activity            ActivitySource
+	AssetsDir           string
+	VariantUpstream     string
+	VariantCacheMaxByte int64
+	HTTPClient          *http.Client
+	variantMu           sync.Mutex
 }
 
 // NewHandler creates a Handler backed by store, read-only activity source, and <dataDir>/town/assets.
 func NewHandler(store *Store, activity ActivitySource, dataDir string) *Handler {
 	return &Handler{
-		Store:     store,
-		Activity:  activity,
-		AssetsDir: filepath.Join(dataDir, "town", "assets"),
+		Store:               store,
+		Activity:            activity,
+		AssetsDir:           filepath.Join(dataDir, "town", "assets"),
+		VariantUpstream:     strings.TrimRight(strings.TrimSpace(os.Getenv("ROAMI_TOWN_ASSET_UPSTREAM")), "/"),
+		VariantCacheMaxByte: defaultVariantCacheMaxBytes,
+		HTTPClient:          &http.Client{Timeout: 15 * time.Second},
 	}
 }
 
@@ -52,6 +82,7 @@ func (h *Handler) Mount(apiGroup *gin.RouterGroup) {
 	t := apiGroup.Group("/town")
 	t.GET("/state", h.GetState)
 	t.GET("/catalog", h.GetCatalog)
+	t.GET("/telemetry", h.GetTelemetry)
 	t.POST("/settle", h.Settle)
 	t.GET("/chunks/:cx/:cz/terrain", h.GetChunkTerrain)
 	t.POST("/buy", h.Buy)
@@ -64,6 +95,9 @@ func (h *Handler) Mount(apiGroup *gin.RouterGroup) {
 	t.POST("/districts/unlock", h.UnlockDistrict)
 	t.PUT("/bindings/districts/:districtId", h.BindDistrict)
 	t.PUT("/bindings/buildings/:buildingId", h.BindBuilding)
+	t.POST("/blueprints", h.SubmitBlueprint)
+	t.POST("/blueprints/:id/approve", h.ApproveBlueprint)
+	t.POST("/blueprints/:id/reject", h.RejectBlueprint)
 	t.POST("/undo", h.Undo)
 	t.GET("/assets/*path", h.ServeAsset)
 }
@@ -312,6 +346,81 @@ func (h *Handler) BindBuilding(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"data": state})
 }
 
+// GetTelemetry returns a strictly read-only, prompt-injection-sanitized city health report.
+func (h *Handler) GetTelemetry(c *gin.Context) {
+	telemetry, err := h.Store.Telemetry()
+	if err != nil {
+		writeErr(c, err)
+		return
+	}
+	c.Header("ETag", fmt.Sprintf(`"v%d"`, telemetry.Version))
+	c.JSON(http.StatusOK, gin.H{"data": telemetry})
+}
+
+// SubmitBlueprint validates and queues a multi-op agent planner proposal.
+func (h *Handler) SubmitBlueprint(c *gin.Context) {
+	var req SubmitBlueprintRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		writeErr(c, apiErr(http.StatusBadRequest, "BAD_JSON", err.Error()))
+		return
+	}
+	state, bp, err := h.Store.SubmitBlueprint(req)
+	if err != nil {
+		writeErr(c, err)
+		return
+	}
+	c.Header("ETag", fmt.Sprintf(`"v%d"`, state.Version))
+	c.JSON(http.StatusCreated, gin.H{"data": gin.H{"state": state, "blueprint": bp}})
+}
+
+// ApproveBlueprint enforces least-privilege planner guard, re-validates against latest state,
+// captures an Undo snapshot, atomically executes all ops, and writes an audit record.
+func (h *Handler) ApproveBlueprint(c *gin.Context) {
+	// Least-privilege guard: planner credentials are strictly forbidden from approving blueprints.
+	if strings.EqualFold(strings.TrimSpace(c.GetHeader(HeaderTownRole)), TownRolePlanner) {
+		writeErr(c, apiErr(http.StatusForbidden, "FORBIDDEN_PLANNER_APPROVE", "planner credentials cannot approve blueprints"))
+		return
+	}
+	var req ApproveBlueprintRequest
+	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+		writeErr(c, apiErr(http.StatusBadRequest, "BAD_JSON", err.Error()))
+		return
+	}
+	if req.Version == nil {
+		req.Version = parseVersionHint(c)
+	}
+	state, bp, audit, err := h.Store.ApproveBlueprint(c.Param("id"), req.Version)
+	if err != nil {
+		writeErr(c, err)
+		return
+	}
+	c.Header("ETag", fmt.Sprintf(`"v%d"`, state.Version))
+	c.JSON(http.StatusOK, gin.H{"data": gin.H{"state": state, "blueprint": bp, "audit": audit}})
+}
+
+// RejectBlueprint removes a pending blueprint proposal and logs the rejection.
+func (h *Handler) RejectBlueprint(c *gin.Context) {
+	if strings.EqualFold(strings.TrimSpace(c.GetHeader(HeaderTownRole)), TownRolePlanner) {
+		writeErr(c, apiErr(http.StatusForbidden, "FORBIDDEN_PLANNER_APPROVE", "planner credentials cannot reject blueprints"))
+		return
+	}
+	var req RejectBlueprintRequest
+	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+		writeErr(c, apiErr(http.StatusBadRequest, "BAD_JSON", err.Error()))
+		return
+	}
+	if req.Version == nil {
+		req.Version = parseVersionHint(c)
+	}
+	state, audit, err := h.Store.RejectBlueprint(c.Param("id"), req.Version)
+	if err != nil {
+		writeErr(c, err)
+		return
+	}
+	c.Header("ETag", fmt.Sprintf(`"v%d"`, state.Version))
+	c.JSON(http.StatusOK, gin.H{"data": gin.H{"state": state, "rejectedId": c.Param("id"), "audit": audit}})
+}
+
 // Undo restores the previous layout/balance snapshot without rolling back SettledDays.
 func (h *Handler) Undo(c *gin.Context) {
 	var body struct {
@@ -332,6 +441,8 @@ func (h *Handler) Undo(c *gin.Context) {
 }
 
 // ServeAsset serves whitelisted static assets from <dataDir>/town/assets/ with strict path-traversal guards.
+// Supports base models/ as well as variants/{detail,pbr,motion}/* (with optional on-demand LRU proxy caching;
+// missing variants return 404 so the frontend silently degrades).
 func (h *Handler) ServeAsset(c *gin.Context) {
 	// Reject traversal patterns on both raw and parsed paths before Gin/filepath cleans them.
 	if strings.Contains(c.Request.URL.RawPath, "..") || strings.Contains(strings.ToLower(c.Request.URL.RawPath), "%2e") ||
@@ -342,6 +453,10 @@ func (h *Handler) ServeAsset(c *gin.Context) {
 	rel := strings.TrimPrefix(c.Param("path"), "/")
 	if rel == "" || strings.Contains(rel, "..") || strings.Contains(rel, "\\") || !validAssetPathRe.MatchString(rel) {
 		writeErr(c, apiErr(http.StatusBadRequest, "INVALID_ASSET_PATH", "invalid asset path"))
+		return
+	}
+	if !hasAllowedAssetPrefix(rel) {
+		writeErr(c, apiErr(http.StatusForbidden, "DISALLOWED_ASSET_PATH", "asset path prefix is not whitelisted"))
 		return
 	}
 	ext := strings.ToLower(filepath.Ext(rel))
@@ -361,16 +476,46 @@ func (h *Handler) ServeAsset(c *gin.Context) {
 		return
 	}
 
-	info, err := os.Stat(full)
-	if err != nil || info.IsDir() {
-		writeErr(c, apiErr(http.StatusNotFound, "ASSET_NOT_FOUND", "asset not found"))
+	// Verify symlink containment on AssetsDir and existing parent chain BEFORE any disk write or touch.
+	realBase, errBase := filepath.EvalSymlinks(baseAbs)
+	if errBase != nil {
+		writeErr(c, apiErr(http.StatusForbidden, "INVALID_ASSET_PATH", "cannot resolve assets root"))
 		return
 	}
+	checkDir := filepath.Dir(full)
+	for {
+		if _, stErr := os.Stat(checkDir); stErr == nil {
+			realDir, errDir := filepath.EvalSymlinks(checkDir)
+			if errDir != nil || (realDir != realBase && !strings.HasPrefix(realDir, realBase+string(filepath.Separator))) {
+				writeErr(c, apiErr(http.StatusForbidden, "INVALID_ASSET_PATH", "symlink escapes assets root"))
+				return
+			}
+			break
+		}
+		parent := filepath.Dir(checkDir)
+		if parent == checkDir {
+			break
+		}
+		checkDir = parent
+	}
 
-	// Verify symlinks cannot escape AssetsDir (fail-closed on any resolution error).
-	realBase, err1 := filepath.EvalSymlinks(baseAbs)
+	info, err := os.Stat(full)
+	if err != nil || info.IsDir() {
+		// On-demand proxy cache for variants/{detail,pbr,motion}/* when an upstream mirror is configured.
+		if isVariantAssetPath(rel) && h.VariantUpstream != "" {
+			if fetchedErr := h.fetchAndCacheVariant(baseAbs, full, rel); fetchedErr == nil {
+				info, err = os.Stat(full)
+			}
+		}
+		if err != nil || info == nil || info.IsDir() {
+			writeErr(c, apiErr(http.StatusNotFound, "ASSET_NOT_FOUND", "asset not found"))
+			return
+		}
+	}
+
+	// Verify final resolved file cannot escape AssetsDir (fail-closed on any resolution error).
 	realFull, err2 := filepath.EvalSymlinks(full)
-	if err1 != nil || err2 != nil {
+	if err2 != nil {
 		writeErr(c, apiErr(http.StatusForbidden, "INVALID_ASSET_PATH", "cannot resolve asset path"))
 		return
 	}
@@ -381,6 +526,109 @@ func (h *Handler) ServeAsset(c *gin.Context) {
 
 	c.Header("Cache-Control", "public, max-age=31536000, immutable")
 	c.File(full)
+}
+
+func hasAllowedAssetPrefix(rel string) bool {
+	for _, p := range allowedAssetPrefixes {
+		if strings.HasPrefix(rel, p) && len(rel) > len(p) {
+			return true
+		}
+	}
+	return false
+}
+
+func isVariantAssetPath(rel string) bool {
+	for _, p := range variantAssetPrefixes {
+		if strings.HasPrefix(rel, p) && len(rel) > len(p) {
+			return true
+		}
+	}
+	return false
+}
+
+func (h *Handler) fetchAndCacheVariant(baseAbs, full, rel string) error {
+	h.variantMu.Lock()
+	defer h.variantMu.Unlock()
+
+	if info, err := os.Stat(full); err == nil && !info.IsDir() {
+		return nil
+	}
+	client := h.HTTPClient
+	if client == nil {
+		client = &http.Client{Timeout: 15 * time.Second}
+	}
+	upstreamURL := strings.TrimRight(h.VariantUpstream, "/") + "/" + rel
+	resp, err := client.Get(upstreamURL)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("upstream status %d", resp.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxSingleVariantBytes+1))
+	if err != nil || len(data) == 0 || len(data) > maxSingleVariantBytes {
+		return errors.New("invalid variant payload size")
+	}
+	if strings.EqualFold(filepath.Ext(rel), ".glb") {
+		if len(data) < 12 || !bytes.Equal(data[:4], []byte("glTF")) {
+			return errors.New("invalid GLB magic header")
+		}
+	}
+
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		return err
+	}
+	tmp := full + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, full); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+
+	maxBytes := h.VariantCacheMaxByte
+	if maxBytes <= 0 {
+		maxBytes = defaultVariantCacheMaxBytes
+	}
+	enforceVariantLRUCache(filepath.Join(baseAbs, "variants"), maxBytes, full)
+	return nil
+}
+
+func enforceVariantLRUCache(variantsRoot string, maxBytes int64, keepPath string) {
+	type cachedFile struct {
+		path    string
+		size    int64
+		modTime time.Time
+	}
+	var files []cachedFile
+	var total int64
+	_ = filepath.Walk(variantsRoot, func(path string, info os.FileInfo, err error) error {
+		if err != nil || info == nil || info.IsDir() || strings.HasSuffix(path, ".tmp") {
+			return nil
+		}
+		files = append(files, cachedFile{path: path, size: info.Size(), modTime: info.ModTime()})
+		total += info.Size()
+		return nil
+	})
+	if total <= maxBytes {
+		return
+	}
+	sort.Slice(files, func(i, j int) bool {
+		return files[i].modTime.Before(files[j].modTime)
+	})
+	for _, f := range files {
+		if total <= maxBytes {
+			break
+		}
+		if f.path == keepPath {
+			continue
+		}
+		if err := os.Remove(f.path); err == nil {
+			total -= f.size
+		}
+	}
 }
 
 func parseVersionHint(c *gin.Context) *int64 {

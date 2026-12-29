@@ -80,6 +80,26 @@ export interface TownState {
   inventory: StashedBuilding[]
   districtBindings?: Record<string, string>
   buildingBindings?: Record<string, string>
+  pendingBlueprints?: Array<{
+    id: string
+    author?: string
+    planner?: string
+    summary: string
+    baseVersion: number
+    createdAt: number
+    expiresAt: number
+    estimatedCredits?: number
+    estimatedCompute?: number
+    ops?: Array<{
+      kind: string
+      modelId?: string
+      buildingId?: string
+      x?: number
+      z?: number
+      rot?: number
+      label?: string
+    }>
+  }>
   canUndo?: boolean
   updatedAt: number
 }
