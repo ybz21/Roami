@@ -63,6 +63,48 @@
     email: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none"><rect x="2.5" y="4.5" width="19" height="15" rx="3" fill="#2563EB" fill-opacity="0.16" stroke="#3B82F6" stroke-width="1.6"/><path d="M3.5 6.5 12 13l8.5-6.5" stroke="#EF4444" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     slack: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M6.2 14.2a1.8 1.8 0 1 1-1.8-1.8h1.8v1.8Zm.9 0a1.8 1.8 0 1 1 3.6 0v4.6a1.8 1.8 0 1 1-3.6 0v-4.6Z" fill="#E01E5A"/><path d="M9.8 6.2a1.8 1.8 0 1 1 1.8-1.8v1.8H9.8Zm0 .9a1.8 1.8 0 1 1 0 3.6H5.2a1.8 1.8 0 1 1 0-3.6h4.6Z" fill="#36C5F0"/><path d="M17.8 9.8a1.8 1.8 0 1 1 1.8 1.8h-1.8V9.8Zm-.9 0a1.8 1.8 0 1 1-3.6 0V5.2a1.8 1.8 0 1 1 3.6 0v4.6Z" fill="#2EB67D"/><path d="M14.2 17.8a1.8 1.8 0 1 1-1.8 1.8v-1.8h1.8Zm0-.9a1.8 1.8 0 1 1 0-3.6h4.6a1.8 1.8 0 1 1 0 3.6h-4.6Z" fill="#ECB22E"/></svg>',
   }
+  const ORIGIN_ICONS = {
+    human: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21a8 8 0 0 0-16 0"/><circle cx="12" cy="7" r="4"/></svg>',
+    agent: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="8" width="16" height="11" rx="2"/><path d="M12 4v4"/><path d="M9 13h.01"/><path d="M15 13h.01"/><path d="M9 16h6"/></svg>',
+  }
+  const GENERIC_AGENT_LABELS = new Set(['', 'agent', 'approved', 'true', '1'])
+
+  function formatAgentBadgeLabel(rawAgent) {
+    const clean = String(rawAgent || '').trim()
+    if (!clean || GENERIC_AGENT_LABELS.has(clean.toLowerCase())) return 'Agent 代发'
+    return `Agent 代发 · ${clean}`
+  }
+
+  function getOutboundOrigin(m) {
+    if (!m || m.direction !== 'outbound') return null
+    const rawOrigin = String(m.send_origin || '').trim().toLowerCase()
+    const rawAgent = String(m.via_agent || '').trim()
+    const isAgent = rawOrigin === 'agent' || rawOrigin === 'agent_approved' || (rawOrigin === '' && !!rawAgent)
+    if (isAgent) {
+      const approved = rawOrigin === 'agent_approved' || rawAgent.toLowerCase() === 'approved'
+      const agentName = GENERIC_AGENT_LABELS.has(rawAgent.toLowerCase()) ? '' : rawAgent
+      const namePart = agentName ? `（${agentName}）` : ''
+      return {
+        kind: 'agent',
+        approved,
+        agentName,
+        label: formatAgentBadgeLabel(agentName),
+        shortLabel: 'Agent',
+        tooltip: approved ? `由 Agent${namePart} 起草并经你审批发送` : `由 Agent${namePart} 代发`,
+        groupKey: `agent:${agentName.toLowerCase()}`,
+      }
+    }
+    const viaUI = rawOrigin === 'human_ui'
+    return {
+      kind: 'human',
+      viaUI,
+      label: '本人',
+      shortLabel: '本人',
+      tooltip: '由你本人发送',
+      groupKey: 'human',
+    }
+  }
+
   const ONBOARD_ITEMS = [
     { id: 'feishu', name: '飞书 (Feishu)', desc: '前往统一账号配置页绑定多公司飞书账号，支持同事消歧与机器人管家。', cta: '配置飞书' },
     { id: 'dingtalk', name: '钉钉 (DingTalk)', desc: '多组织 OAuth 接入，支持私聊/群聊收发与告警联动。', cta: '配置钉钉' },
@@ -284,8 +326,10 @@
   function optimisticallyAppendSentMessage(item, textToSend, rec) {
     const nowMs = Date.now()
     const chatKey = `${item.account_id}:${item.chat_id}`
+    const msgId = rec?.message_id || `opt-${nowMs}`
     const optimisticMsg = {
-      id: rec?.message_id || `opt-${nowMs}`,
+      id: msgId,
+      message_id: msgId,
       account_id: item.account_id,
       platform: item.platform,
       chat_id: item.chat_id,
@@ -294,10 +338,14 @@
       sender_name: '我',
       text: textToSend,
       created_at_ms: nowMs,
-      via_agent: 'approved',
+      send_origin: rec?.send_origin || 'agent_approved',
+      via_agent: rec?.via_agent || item.via_agent || 'agent',
     }
     if (Array.isArray(state.messagesByChat[chatKey])) {
-      const exists = state.messagesByChat[chatKey].some((m) => m.id && m.id === optimisticMsg.id)
+      const exists = state.messagesByChat[chatKey].some((m) => {
+        const existingId = m.message_id || m.id
+        return existingId && existingId === msgId
+      })
       if (!exists) {
         state.messagesByChat[chatKey] = [...state.messagesByChat[chatKey], optimisticMsg]
       }
@@ -371,6 +419,7 @@
 
       const head = document.createElement('div')
       head.className = 'im-approval-card-head'
+      const agentBadgeLabel = formatAgentBadgeLabel(item.via_agent)
       head.innerHTML = `
         <div class="im-approval-route">
           <span class="im-approval-logo">${logo}</span>
@@ -378,7 +427,10 @@
           <svg class="im-approval-arrow" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m13 5 7 7-7 7"/></svg>
           <span class="im-approval-target">${esc(targetName)}</span>
         </div>
-        ${timeLabel ? `<time class="im-approval-time">${esc(timeLabel)}</time>` : ''}
+        <div class="im-approval-meta-right">
+          <span class="im-origin-badge agent">${ORIGIN_ICONS.agent}<span>${esc(agentBadgeLabel)}</span></span>
+          ${timeLabel ? `<time class="im-approval-time">${esc(timeLabel)}</time>` : ''}
+        </div>
       `
 
       const textarea = document.createElement('textarea')
@@ -462,7 +514,11 @@
         try {
           const rec = await runCmd(
             'im-bridge.confirm-send',
-            { confirm_id: item.confirm_id, confirm_token: item.confirm_token, text: textToSend },
+            {
+              confirm_id: item.confirm_id,
+              confirm_token: item.confirm_token,
+              text: textToSend,
+            },
             { timeoutMs: 35000 },
           )
           if (state.missingSendScope && state.missingSendScope.accountId === item.account_id) {
@@ -1327,6 +1383,10 @@
       const btn = document.createElement('button')
       btn.type = 'button'
       btn.className = 'im-conv-row' + (state.selectedChatKey === key ? ' active' : '')
+      const lastOrigin = getOutboundOrigin(c.last_message)
+      const originPrefix = lastOrigin
+        ? `<span class="im-conv-origin ${lastOrigin.kind}">${esc(lastOrigin.shortLabel)}</span>`
+        : ''
       btn.innerHTML = `
         <span class="im-avatar-wrap">
           <span class="im-avatar" style="background:${avatarColor(title)}">${esc(initial)}</span>
@@ -1338,7 +1398,7 @@
             <time>${esc(formatTime(c.last_message?.created_at_ms))}</time>
           </div>
           <div class="im-conv-r2">
-            <span class="im-conv-sub">${esc(formatPreview(c.last_message?.text))}</span>
+            <span class="im-conv-sub">${originPrefix}${esc(formatPreview(c.last_message?.text))}</span>
             ${c.unread_count > 0 ? `<span class="im-unread-dot">${c.unread_count}</span>` : ''}
           </div>
         </div>
@@ -1354,7 +1414,7 @@
     document.getElementById('inboxSplit').classList.add('show-thread')
     document.getElementById('threadTitle').textContent = chat.name || chat.chat_id
     document.getElementById('threadMeta').textContent = `${platformName(chat.platform)} · ${accName} · ${chatTypeLabel(chat.chat_type, chat.platform)}`
-    document.getElementById('composerSource').textContent = `以 ${platformName(chat.platform)} · ${accName} 身份发送`
+    document.getElementById('composerSource').textContent = `以本人身份发送 · ${platformName(chat.platform)} · ${accName}`
     document.getElementById('composerBox').hidden = false
     document.getElementById('threadInfoBtn').hidden = false
     document.getElementById('ctxInfoTab').hidden = false
@@ -1385,30 +1445,45 @@
     el.innerHTML = ''
     let lastDateKey = ''
     let lastSenderKey = ''
+    let lastMsgMs = 0
     state.messages.forEach((m) => {
       const dateKey = m.created_at_ms ? new Date(m.created_at_ms).toDateString() : ''
       if (dateKey && dateKey !== lastDateKey) {
         lastDateKey = dateKey
         lastSenderKey = ''
+        lastMsgMs = 0
         const sep = document.createElement('div')
         sep.className = 'im-date-sep'
         sep.textContent = formatDateLabel(m.created_at_ms)
         el.appendChild(sep)
       }
-      const senderKey = `${m.direction}:${m.sender_id || m.sender_name || ''}`
-      const grouped = senderKey === lastSenderKey
+      const origin = getOutboundOrigin(m)
+      const senderKey = origin
+        ? `outbound:${origin.groupKey}`
+        : `inbound:${m.sender_id || m.sender_name || ''}`
+      const timeGapExceeded = lastMsgMs > 0 && m.created_at_ms > 0 && Math.abs(m.created_at_ms - lastMsgMs) > 5 * 60 * 1000
+      const grouped = senderKey === lastSenderKey && !timeGapExceeded
       lastSenderKey = senderKey
+      lastMsgMs = m.created_at_ms || lastMsgMs
 
       const row = document.createElement('div')
-      row.className = `im-bubble-row ${m.direction}${grouped ? ' grouped' : ''}`
+      row.className = `im-bubble-row ${m.direction}${origin ? ` origin-${origin.kind}` : ''}${grouped ? ' grouped' : ''}`
+      if (origin) row.dataset.sendOrigin = origin.kind
       if (!grouped) {
         const meta = document.createElement('div')
         meta.className = 'im-bubble-meta'
-        meta.innerHTML = `
-          <span>${esc(m.sender_name || (m.direction === 'outbound' ? '我' : '对方'))}</span>
-          <time>${esc(formatTime(m.created_at_ms))}</time>
-          ${m.via_agent ? '<span class="im-pill accent">Agent 代发</span>' : ''}
-        `
+        if (origin) {
+          meta.innerHTML = `
+            <span class="im-sender-name">我</span>
+            <span class="im-origin-badge ${origin.kind}" title="${esc(origin.tooltip)}">${ORIGIN_ICONS[origin.kind]}<span>${esc(origin.label)}</span></span>
+            <time>${esc(formatTime(m.created_at_ms))}</time>
+          `
+        } else {
+          meta.innerHTML = `
+            <span class="im-sender-name">${esc(m.sender_name || '对方')}</span>
+            <time>${esc(formatTime(m.created_at_ms))}</time>
+          `
+        }
         row.appendChild(meta)
       }
       const bubble = document.createElement('div')

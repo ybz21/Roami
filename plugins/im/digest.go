@@ -123,9 +123,14 @@ func digestBuild(ctx *sdk.Ctx, args map[string]string) (any, error) {
 
 	accounts, _ := loadAccounts(ctx)
 	accNames := map[string]string{}
+	selfByAcc := map[string]string{}
 	for _, a := range accounts {
 		accNames[a.ID] = a.Name
+		if a.UserID != "" {
+			selfByAcc[a.ID] = a.UserID
+		}
 	}
+	sendsByMsg := indexSendsByMsgID(ctx)
 
 	msgs, err := loadMessages(ctx)
 	if err != nil {
@@ -136,6 +141,10 @@ func digestBuild(ctx *sdk.Ctx, args map[string]string) (any, error) {
 	totalMsgs := 0
 	totalUnread := 0
 	for _, m := range msgs {
+		if selfID := selfByAcc[m.AccountID]; selfID != "" && m.SenderID == selfID {
+			m.Direction = "outbound"
+		}
+		m = normalizeOutboundOrigin(m, sendsByMsg)
 		if m.CreatedAtMs < cutoffMs {
 			continue
 		}

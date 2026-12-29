@@ -21,6 +21,14 @@ const (
 	storageMessagesKey = "connector_messages_v1"
 	storageSendsKey    = "connector_sends_v1"
 	storagePendingKey  = "connector_pending_sends_v1"
+
+	// SendOrigin identifies who actually initiated an outbound message:
+	// "human" (native IM client), "human_ui" (Roami IM workspace composer),
+	// "agent" (Agent direct send), "agent_approved" (Agent staged & user confirmed).
+	SendOriginHuman         = "human"
+	SendOriginHumanUI       = "human_ui"
+	SendOriginAgent         = "agent"
+	SendOriginAgentApproved = "agent_approved"
 )
 
 // ConnectorMessage is the normalized multi-platform IM/Email message record.
@@ -36,6 +44,7 @@ type ConnectorMessage struct {
 	Direction   string `json:"direction"` // inbound | outbound
 	Text        string `json:"text"`
 	ReadState   string `json:"read_state,omitempty"` // read | unread | unknown
+	SendOrigin  string `json:"send_origin,omitempty"`
 	ViaAgent    string `json:"via_agent,omitempty"`
 	CreatedAtMs int64  `json:"created_at_ms"`
 }
@@ -54,6 +63,115 @@ type SendReceipt struct {
 	ConfirmID      string `json:"confirm_id,omitempty"`
 	DeliveredAt    string `json:"delivered_at,omitempty"`
 	Transport      string `json:"transport,omitempty"`
+	SendOrigin     string `json:"send_origin,omitempty"`
+	ViaAgent       string `json:"via_agent,omitempty"`
+}
+
+func normalizeSendOriginValue(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case SendOriginHuman:
+		return SendOriginHuman
+	case SendOriginHumanUI:
+		return SendOriginHumanUI
+	case SendOriginAgent:
+		return SendOriginAgent
+	case SendOriginAgentApproved:
+		return SendOriginAgentApproved
+	default:
+		return ""
+	}
+}
+
+func resolveAgentLabel(raw string) string {
+	if v := strings.TrimSpace(raw); v != "" {
+		return v
+	}
+	return "agent"
+}
+
+func indexSendsByMsgID(ctx *sdk.Ctx) map[string]SendReceipt {
+	sends, err := loadJSONMap[SendReceipt](ctx, storageSendsKey)
+	if err != nil || len(sends) == 0 {
+		return nil
+	}
+	byMsg := make(map[string]SendReceipt, len(sends))
+	for _, rec := range sends {
+		if rec.AccountID == "" || rec.MessageID == "" {
+			continue
+		}
+		if rec.SendOrigin == "" && strings.TrimSpace(rec.ViaAgent) == "" {
+			continue
+		}
+		byMsg[rec.AccountID+":"+rec.MessageID] = rec
+	}
+	return byMsg
+}
+
+// applyReceiptOrigin enriches a stored message from an authoritative SendReceipt
+// match (by AccountID:MessageID) without eagerly writing inferred "human" into storage.
+func applyReceiptOrigin(m ConnectorMessage, sendsByMsg map[string]SendReceipt) ConnectorMessage {
+	if len(sendsByMsg) == 0 || m.ID == "" {
+		return m
+	}
+	rec, ok := sendsByMsg[m.AccountID+":"+m.ID]
+	if !ok {
+		return m
+	}
+	m.Direction = "outbound"
+	recOrigin := normalizeSendOriginValue(rec.SendOrigin)
+	recAgent := strings.TrimSpace(rec.ViaAgent)
+	if recOrigin == "" && recAgent != "" {
+		if strings.EqualFold(recAgent, "approved") {
+			recOrigin = SendOriginAgentApproved
+		} else {
+			recOrigin = SendOriginAgent
+		}
+	}
+	if recOrigin != "" && (m.SendOrigin == "" || m.SendOrigin == SendOriginHuman) {
+		m.SendOrigin = recOrigin
+	}
+	if m.SendOrigin == SendOriginAgent || m.SendOrigin == SendOriginAgentApproved {
+		if recAgent != "" && (m.ViaAgent == "" || strings.EqualFold(m.ViaAgent, "agent")) {
+			m.ViaAgent = recAgent
+		}
+		if m.ViaAgent == "" {
+			m.ViaAgent = "agent"
+		}
+	} else if m.SendOrigin == SendOriginHumanUI {
+		m.ViaAgent = ""
+	}
+	return m
+}
+
+func normalizeOutboundOrigin(m ConnectorMessage, sendsByMsg map[string]SendReceipt) ConnectorMessage {
+	m.SendOrigin = normalizeSendOriginValue(m.SendOrigin)
+	m.ViaAgent = strings.TrimSpace(m.ViaAgent)
+	m = applyReceiptOrigin(m, sendsByMsg)
+	if m.Direction != "outbound" {
+		m.SendOrigin = ""
+		m.ViaAgent = ""
+		return m
+	}
+	if m.SendOrigin == "" {
+		if m.ViaAgent != "" {
+			if strings.EqualFold(m.ViaAgent, "approved") {
+				m.SendOrigin = SendOriginAgentApproved
+			} else {
+				m.SendOrigin = SendOriginAgent
+			}
+		} else {
+			m.SendOrigin = SendOriginHuman
+		}
+	}
+	switch m.SendOrigin {
+	case SendOriginAgent, SendOriginAgentApproved:
+		if m.ViaAgent == "" {
+			m.ViaAgent = "agent"
+		}
+	case SendOriginHuman, SendOriginHumanUI:
+		m.ViaAgent = ""
+	}
+	return m
 }
 
 func loadMessages(ctx *sdk.Ctx) ([]ConnectorMessage, error) {
@@ -213,6 +331,7 @@ func workbenchBootstrap(ctx *sdk.Ctx, args map[string]string) (any, error) {
 			selfByAcc[a.ID] = a.UserID
 		}
 	}
+	sendsByMsg := indexSendsByMsgID(ctx)
 
 	type chatSummary struct {
 		AccountID   string           `json:"account_id"`
@@ -229,10 +348,11 @@ func workbenchBootstrap(ctx *sdk.Ctx, args map[string]string) (any, error) {
 	for _, m := range msgs {
 		key := m.AccountID + ":" + m.ChatID
 		selfID := selfByAcc[m.AccountID]
-		isSelf := m.Direction == "outbound" || (selfID != "" && m.SenderID == selfID)
-		if isSelf {
+		if selfID != "" && m.SenderID == selfID {
 			m.Direction = "outbound"
 		}
+		m = normalizeOutboundOrigin(m, sendsByMsg)
+		isSelf := m.Direction == "outbound"
 		msgsByChat[key] = append(msgsByChat[key], m)
 
 		cur, ok := byKey[key]
@@ -361,6 +481,7 @@ func chatList(ctx *sdk.Ctx, args map[string]string) (any, error) {
 			selfByAcc[a.ID] = a.UserID
 		}
 	}
+	sendsByMsg := indexSendsByMsgID(ctx)
 	byKey := map[string]*chatSummary{}
 	partnerName := map[string]string{}
 	for _, m := range msgs {
@@ -375,6 +496,7 @@ func chatList(ctx *sdk.Ctx, args map[string]string) (any, error) {
 		if selfID != "" && m.SenderID == selfID {
 			m.Direction = "outbound"
 		}
+		m = normalizeOutboundOrigin(m, sendsByMsg)
 		isSelf := m.Direction == "outbound"
 		if m.ChatType == "p2p" && !isSelf && strings.TrimSpace(m.SenderName) != "" {
 			partnerName[key] = strings.TrimSpace(m.SenderName)
@@ -447,6 +569,7 @@ func messageList(ctx *sdk.Ctx, args map[string]string) (any, error) {
 			selfByAcc[a.ID] = a.UserID
 		}
 	}
+	sendsByMsg := indexSendsByMsgID(ctx)
 	var out []ConnectorMessage
 	for _, m := range msgs {
 		if accountID != "" && m.AccountID != accountID {
@@ -458,6 +581,7 @@ func messageList(ctx *sdk.Ctx, args map[string]string) (any, error) {
 		if selfID := selfByAcc[m.AccountID]; selfID != "" && m.SenderID == selfID {
 			m.Direction = "outbound"
 		}
+		m = normalizeOutboundOrigin(m, sendsByMsg)
 		out = append(out, m)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAtMs < out[j].CreatedAtMs })
@@ -504,7 +628,7 @@ func messageIngest(ctx *sdk.Ctx, args map[string]string) (any, error) {
 	if readState == "" {
 		readState = "unread"
 	}
-	msg := ConnectorMessage{
+	msg := normalizeOutboundOrigin(ConnectorMessage{
 		ID:          randomHexID("msg"),
 		AccountID:   accountID,
 		Platform:    platform,
@@ -516,9 +640,10 @@ func messageIngest(ctx *sdk.Ctx, args map[string]string) (any, error) {
 		Direction:   dir,
 		Text:        text,
 		ReadState:   readState,
+		SendOrigin:  strings.TrimSpace(args["send_origin"]),
 		ViaAgent:    strings.TrimSpace(args["via_agent"]),
 		CreatedAtMs: time.Now().UnixMilli(),
-	}
+	}, nil)
 	list, err := loadMessages(ctx)
 	if err != nil {
 		return nil, err
@@ -611,13 +736,14 @@ func sendAsUser(ctx *sdk.Ctx, args map[string]string) (any, error) {
 
 	// 2. Always enforce host-side send_policy (Agent prompt/flags cannot bypass).
 	// Priority: RequireConfirm (always pending_confirmation) > Whitelist (when policy==whitelist) > policy default.
+	viaAgent := resolveAgentLabel(args["via_agent"])
 	chatName := strings.TrimSpace(args["chat_name"])
 	if chatName == "" {
 		chatName = inferChatName(ctx, acc.ID, chatID)
 	}
 	chatType := inferChatType(ctx, acc.ID, chatID, strings.TrimSpace(args["chat_type"]))
 	if inWhitelist(acc.RequireConfirm, chatID, chatName) {
-		return stagePendingSend(ctx, acc, chatID, chatName, text, idemKey)
+		return stagePendingSend(ctx, acc, chatID, chatName, text, idemKey, viaAgent)
 	}
 	policy := normalizePolicy(acc.SendPolicy)
 	switch policy {
@@ -631,16 +757,18 @@ func sendAsUser(ctx *sdk.Ctx, args map[string]string) (any, error) {
 			ChatID:         chatID,
 			ChatName:       chatName,
 			Text:           text,
+			SendOrigin:     SendOriginAgent,
+			ViaAgent:       viaAgent,
 		}, nil
 	case SendPolicyConfirm:
-		return stagePendingSend(ctx, acc, chatID, chatName, text, idemKey)
+		return stagePendingSend(ctx, acc, chatID, chatName, text, idemKey, viaAgent)
 	case SendPolicyWhitelist:
 		if !inWhitelist(acc.Whitelist, chatID, chatName) {
-			return stagePendingSend(ctx, acc, chatID, chatName, text, idemKey)
+			return stagePendingSend(ctx, acc, chatID, chatName, text, idemKey, viaAgent)
 		}
 	}
 
-	return executeSendAsUser(ctx, acc, chatID, chatName, chatType, text, idemKey, strings.TrimSpace(args["via_agent"]))
+	return executeSendAsUser(ctx, acc, chatID, chatName, chatType, text, idemKey, SendOriginAgent, viaAgent)
 }
 
 // requireWebActor blocks CLI/bash invocations from accessing user-only
@@ -680,7 +808,7 @@ func uiSend(ctx *sdk.Ctx, args map[string]string) (any, error) {
 	}
 	chatName := strings.TrimSpace(args["chat_name"])
 	chatType := inferChatType(ctx, acc.ID, chatID, strings.TrimSpace(args["chat_type"]))
-	return executeSendAsUser(ctx, acc, chatID, chatName, chatType, text, idemKey, "")
+	return executeSendAsUser(ctx, acc, chatID, chatName, chatType, text, idemKey, SendOriginHumanUI, "")
 }
 
 func inferChatType(ctx *sdk.Ctx, accountID, chatID, explicit string) string {
@@ -713,7 +841,7 @@ func inferChatName(ctx *sdk.Ctx, accountID, chatID string) string {
 	return ""
 }
 
-func executeSendAsUser(ctx *sdk.Ctx, acc ConnectorAccount, chatID, chatName, chatType, text, idemKey, viaAgent string) (SendReceipt, error) {
+func executeSendAsUser(ctx *sdk.Ctx, acc ConnectorAccount, chatID, chatName, chatType, text, idemKey, sendOrigin, viaAgent string) (SendReceipt, error) {
 	sends, err := loadJSONMap[SendReceipt](ctx, storageSendsKey)
 	if err != nil {
 		return SendReceipt{}, err
@@ -721,6 +849,19 @@ func executeSendAsUser(ctx *sdk.Ctx, acc ConnectorAccount, chatID, chatName, cha
 	dedupKey := acc.ID + ":" + idemKey
 	if existing, ok := sends[dedupKey]; ok {
 		return existing, nil
+	}
+
+	sendOrigin = normalizeSendOriginValue(sendOrigin)
+	viaAgent = strings.TrimSpace(viaAgent)
+	if sendOrigin == "" {
+		if viaAgent != "" {
+			sendOrigin = SendOriginAgent
+		} else {
+			sendOrigin = SendOriginHumanUI
+		}
+	}
+	if (sendOrigin == SendOriginAgent || sendOrigin == SendOriginAgentApproved) && viaAgent == "" {
+		viaAgent = "agent"
 	}
 
 	msgID, transport, err := deliverViaPlatformCLI(ctx, acc, chatID, chatName, chatType, text, idemKey)
@@ -740,27 +881,49 @@ func executeSendAsUser(ctx *sdk.Ctx, acc ConnectorAccount, chatID, chatName, cha
 		MessageID:      msgID,
 		DeliveredAt:    now.Format(time.RFC3339),
 		Transport:      transport,
+		SendOrigin:     sendOrigin,
+		ViaAgent:       viaAgent,
 	}
 	sends[dedupKey] = receipt
 	_ = saveJSONMap(ctx, storageSendsKey, sends)
 
 	// Record into local message history so the workspace reflects it immediately.
+	// Upsert by (account_id, message_id) so a concurrent sync never causes duplicates or drops origin metadata.
 	msgs, _ := loadMessages(ctx)
-	msgs = append(msgs, ConnectorMessage{
-		ID:          msgID,
-		AccountID:   acc.ID,
-		Platform:    acc.Platform,
-		ChatID:      chatID,
-		ChatName:    chatName,
-		ChatType:    chatType,
-		SenderID:    acc.UserID,
-		SenderName:  "我",
-		Direction:   "outbound",
-		Text:        text,
-		ReadState:   "read",
-		ViaAgent:    viaAgent,
-		CreatedAtMs: now.UnixMilli(),
-	})
+	updated := false
+	for i := range msgs {
+		if msgs[i].AccountID == acc.ID && msgs[i].ID == msgID {
+			msgs[i].Direction = "outbound"
+			msgs[i].SendOrigin = sendOrigin
+			msgs[i].ViaAgent = viaAgent
+			if msgs[i].ChatName == "" {
+				msgs[i].ChatName = chatName
+			}
+			if msgs[i].ChatType == "" {
+				msgs[i].ChatType = chatType
+			}
+			updated = true
+			break
+		}
+	}
+	if !updated {
+		msgs = append(msgs, ConnectorMessage{
+			ID:          msgID,
+			AccountID:   acc.ID,
+			Platform:    acc.Platform,
+			ChatID:      chatID,
+			ChatName:    chatName,
+			ChatType:    chatType,
+			SenderID:    acc.UserID,
+			SenderName:  "我",
+			Direction:   "outbound",
+			Text:        text,
+			ReadState:   "read",
+			SendOrigin:  sendOrigin,
+			ViaAgent:    viaAgent,
+			CreatedAtMs: now.UnixMilli(),
+		})
+	}
 	_ = saveMessages(ctx, msgs)
 	return receipt, nil
 }
@@ -773,11 +936,12 @@ type PendingSendRecord struct {
 	CreatedAt    string `json:"created_at"`
 }
 
-func stagePendingSend(ctx *sdk.Ctx, acc ConnectorAccount, chatID, chatName, text, idemKey string) (SendReceipt, error) {
+func stagePendingSend(ctx *sdk.Ctx, acc ConnectorAccount, chatID, chatName, text, idemKey, viaAgent string) (SendReceipt, error) {
 	pending, err := loadJSONMap[PendingSendRecord](ctx, storagePendingKey)
 	if err != nil {
 		return SendReceipt{}, err
 	}
+	viaAgent = resolveAgentLabel(viaAgent)
 	confirmID := randomHexID("cfm")
 	confirmToken := randomHexID("tok") + randomHexID("")
 	receipt := SendReceipt{
@@ -790,6 +954,8 @@ func stagePendingSend(ctx *sdk.Ctx, acc ConnectorAccount, chatID, chatName, text
 		ChatName:       chatName,
 		Text:           text,
 		ConfirmID:      confirmID,
+		SendOrigin:     SendOriginAgent,
+		ViaAgent:       viaAgent,
 	}
 	pending[confirmID] = PendingSendRecord{
 		SendReceipt:  receipt,
@@ -876,7 +1042,14 @@ func confirmSend(ctx *sdk.Ctx, args map[string]string) (any, error) {
 		return nil, err
 	}
 	chatType := inferChatType(ctx, acc.ID, item.ChatID, "")
-	receipt, err := executeSendAsUser(ctx, acc, item.ChatID, item.ChatName, chatType, text, item.IdempotencyKey, strings.TrimSpace(args["via_agent"]))
+	viaAgent := strings.TrimSpace(item.ViaAgent)
+	if viaAgent == "" {
+		viaAgent = strings.TrimSpace(args["via_agent"])
+	}
+	if viaAgent == "" {
+		viaAgent = "agent"
+	}
+	receipt, err := executeSendAsUser(ctx, acc, item.ChatID, item.ChatName, chatType, text, item.IdempotencyKey, SendOriginAgentApproved, viaAgent)
 	if err != nil {
 		return nil, err
 	}

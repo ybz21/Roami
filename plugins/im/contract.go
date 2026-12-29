@@ -42,8 +42,12 @@ func toConnectorItem(m ConnectorMessage, accountName string) sdk.ConnectorItem {
 	if readState == "" {
 		readState = "unknown"
 	}
+	m = normalizeOutboundOrigin(m, nil)
 	rawExt := map[string]any{
 		"chatType": m.ChatType,
+	}
+	if m.SendOrigin != "" {
+		rawExt["sendOrigin"] = m.SendOrigin
 	}
 	if m.ViaAgent != "" {
 		rawExt["viaAgent"] = m.ViaAgent
@@ -108,9 +112,14 @@ func connectorQuery(ctx *sdk.Ctx, args map[string]string) (any, error) {
 
 	accounts, _ := loadAccounts(ctx)
 	accNames := map[string]string{}
+	selfByAcc := map[string]string{}
 	for _, a := range accounts {
 		accNames[a.ID] = a.Name
+		if a.UserID != "" {
+			selfByAcc[a.ID] = a.UserID
+		}
 	}
+	sendsByMsg := indexSendsByMsgID(ctx)
 	msgs, err := loadMessages(ctx)
 	if err != nil {
 		return nil, err
@@ -118,6 +127,10 @@ func connectorQuery(ctx *sdk.Ctx, args map[string]string) (any, error) {
 
 	items := make([]sdk.ConnectorItem, 0, len(msgs))
 	for _, m := range msgs {
+		if selfID := selfByAcc[m.AccountID]; selfID != "" && m.SenderID == selfID {
+			m.Direction = "outbound"
+		}
+		m = normalizeOutboundOrigin(m, sendsByMsg)
 		if cutoffMs > 0 && m.CreatedAtMs < cutoffMs {
 			continue
 		}

@@ -941,21 +941,34 @@ func mergeMessagesDedup(ctx *sdk.Ctx, incoming []ConnectorMessage) (int, error) 
 	if err != nil {
 		return 0, err
 	}
-	seen := make(map[string]bool, len(existing))
-	for _, m := range existing {
-		seen[m.AccountID+":"+m.ID] = true
+	sendsByMsg := indexSendsByMsgID(ctx)
+	seenIdx := make(map[string]int, len(existing))
+	for i, m := range existing {
+		seenIdx[m.AccountID+":"+m.ID] = i
 	}
 	added := 0
+	dirty := false
 	for _, m := range incoming {
 		key := m.AccountID + ":" + m.ID
-		if m.ID == "" || seen[key] {
+		if m.ID == "" {
 			continue
 		}
-		seen[key] = true
+		if idx, exists := seenIdx[key]; exists {
+			prev := existing[idx]
+			healed := applyReceiptOrigin(prev, sendsByMsg)
+			if healed.Direction != prev.Direction || healed.SendOrigin != prev.SendOrigin || healed.ViaAgent != prev.ViaAgent {
+				existing[idx] = healed
+				dirty = true
+			}
+			continue
+		}
+		m = applyReceiptOrigin(m, sendsByMsg)
+		seenIdx[key] = len(existing)
 		existing = append(existing, m)
 		added++
+		dirty = true
 	}
-	if added > 0 {
+	if dirty {
 		if err := saveMessages(ctx, existing); err != nil {
 			return 0, err
 		}

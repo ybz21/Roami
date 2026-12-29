@@ -153,6 +153,7 @@ func Manifest() manifest.Manifest {
 							"chat_name":       map[string]any{"type": "string"},
 							"text":            map[string]any{"type": "string"},
 							"idempotency_key": map[string]any{"type": "string"},
+							"via_agent":       map[string]any{"type": "string", "description": "可选：发起代发的 Agent 名称或标识"},
 						},
 					},
 				},
