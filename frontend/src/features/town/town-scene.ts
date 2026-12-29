@@ -54,12 +54,12 @@ export interface TownSceneCallbacks {
 }
 
 const TERRAIN_COLORS: Record<TerrainKind, number> = {
-  grass: 0x67be6c,
-  forest: 0x459a58,
-  water: 0x38bdf8,
-  sand: 0xf1dca7,
-  hill: 0x82aa6c,
-  ramp: 0x99b87a,
+  grass: 0x9bd688,
+  forest: 0x88c87a,
+  water: 0x6fd0e8,
+  sand: 0xe9dcb2,
+  hill: 0x8fc97e,
+  ramp: 0xa0d28c,
 }
 
 const ROAD_COLORS: Record<RoadKind, number> = {
@@ -249,15 +249,15 @@ export class TownSceneController {
     this.fillLight = new THREE.DirectionalLight(0x9ec5ff, 0.48)
     this.fillLight.position.set(-24, 20, -20)
 
-    // Infinite bright coastal ocean horizon surrounding the 128x128 peninsula/archipelago.
+    // Infinite bright coastal ocean horizon matching the airy pastel prototype aesthetic.
     const oceanGeo = new THREE.PlaneGeometry(900, 900)
     oceanGeo.rotateX(-Math.PI / 2)
     const oceanMat = new THREE.MeshStandardMaterial({
-      color: 0x35b6e8,
-      emissive: 0x0b4f74,
-      emissiveIntensity: 0.18,
-      roughness: 0.2,
-      metalness: 0.16,
+      color: 0x52b6cf,
+      emissive: 0x165e78,
+      emissiveIntensity: 0.14,
+      roughness: 0.24,
+      metalness: 0.12,
     })
     this.oceanMesh = new THREE.Mesh(oceanGeo, oceanMat)
     this.oceanMesh.position.set(0, -0.34, 0)
@@ -367,13 +367,13 @@ export class TownSceneController {
   }
 
   public setThemeMode(theme: 'dark' | 'light') {
-    // 3D outdoor world canvas keeps bright coastal daylight atmosphere in both UI themes.
-    const bg = theme === 'light' ? 0xdbeafe : 0xbcdcf8
+    // 3D outdoor world canvas keeps bright airy coastal daylight sky in both UI themes.
+    const bg = 0xdbeafe
     this.scene.background = new THREE.Color(bg)
-    this.scene.fog = new THREE.FogExp2(bg, 0.0052)
-    this.ambientLight.intensity = theme === 'light' ? 0.36 : 0.3
-    this.hemiLight.intensity = theme === 'light' ? 0.98 : 0.9
-    this.sunLight.intensity = theme === 'light' ? 2.05 : 1.92
+    this.scene.fog = new THREE.FogExp2(bg, 0.0058)
+    this.ambientLight.intensity = theme === 'light' ? 0.38 : 0.35
+    this.hemiLight.intensity = 1.05
+    this.sunLight.intensity = 2.05
   }
 
   public setReducedMotion(reduced: boolean) {
@@ -416,17 +416,17 @@ export class TownSceneController {
       const isWater = kind === 'water'
       const isHill = kind === 'hill'
       const height = isWater ? 0.22 : isHill ? 1.8 : kind === 'ramp' ? 0.9 : 0.85
-      // Seamless water recessed 0.32 units below land so lake/sea shorelines have real 3D bank depth.
-      const span = isWater ? TILE_UNIT + 0.04 : TILE_UNIT - 0.02
+      // Seamless tiles (no dark checkerboard gaps) with water recessed 0.32 units below land for crisp 3D shoreline banks.
+      const span = isWater ? TILE_UNIT + 0.04 : TILE_UNIT + 0.01
       const geo = new THREE.BoxGeometry(span, height, span)
       const mat = new THREE.MeshStandardMaterial({
         color: TERRAIN_COLORS[kind],
-        emissive: isWater ? 0x0c5b82 : 0x000000,
-        emissiveIntensity: isWater ? 0.22 : 0,
-        roughness: isWater ? 0.16 : isHill ? 0.9 : 0.84,
-        metalness: isWater ? 0.18 : 0.02,
+        emissive: isWater ? 0x1a7294 : 0x000000,
+        emissiveIntensity: isWater ? 0.16 : 0,
+        roughness: isWater ? 0.2 : isHill ? 0.88 : 0.82,
+        metalness: isWater ? 0.14 : 0.02,
         transparent: isWater,
-        opacity: isWater ? 0.88 : 1,
+        opacity: isWater ? 0.9 : 1,
       })
       const inst = new THREE.InstancedMesh(geo, mat, cells.length)
       inst.receiveShadow = true
@@ -448,6 +448,48 @@ export class TownSceneController {
       })
       inst.instanceMatrix.needsUpdate = true
       this.terrainGroup.add(inst)
+
+      // Add low-poly pine trees on forest cells for lush prototype-style woodland borders (2 draw calls).
+      if (kind === 'forest' && cells.length > 0) {
+        const trunkGeo = new THREE.CylinderGeometry(0.11, 0.15, 0.55, 5)
+        const trunkMat = new THREE.MeshStandardMaterial({ color: 0x8b6748, roughness: 0.92, flatShading: true })
+        const crownGeo = new THREE.ConeGeometry(0.55, 1.45, 6)
+        const crownMat = new THREE.MeshStandardMaterial({ color: 0x4ca45a, roughness: 0.84, flatShading: true })
+        const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, cells.length)
+        const crownInst = new THREE.InstancedMesh(crownGeo, crownMat, cells.length)
+        crownInst.castShadow = true
+        crownInst.receiveShadow = true
+        trunkInst.name = 'terrain-forest-trunks'
+        crownInst.name = 'terrain-forest-crowns'
+
+        const treeColor = new THREE.Color()
+        cells.forEach((cell, idx) => {
+          const pos = tileToWorldCenterGlobal(cell.x, cell.z)
+          const hash = ((cell.x * 2654435761) ^ (cell.z * 2246822519)) >>> 0
+          const ox = ((hash % 40) - 20) / 100
+          const oz = (((hash >> 6) % 40) - 20) / 100
+          const s = 0.8 + ((hash >> 12) % 45) / 100
+
+          dummy.position.set(pos.x + ox, cell.elevation + 0.27 * s, pos.z + oz)
+          dummy.rotation.set(0, 0, 0)
+          dummy.scale.set(s, s, s)
+          dummy.updateMatrix()
+          trunkInst.setMatrixAt(idx, dummy.matrix)
+
+          dummy.position.set(pos.x + ox, cell.elevation + 1.05 * s, pos.z + oz)
+          dummy.rotation.set(0, ((hash % 6) * Math.PI) / 3, 0)
+          dummy.scale.set(s, s, s)
+          dummy.updateMatrix()
+          crownInst.setMatrixAt(idx, dummy.matrix)
+
+          treeColor.setHex(hash % 3 === 0 ? 0x5bb865 : hash % 3 === 1 ? 0x459d54 : 0x67c26c)
+          crownInst.setColorAt(idx, treeColor)
+        })
+        trunkInst.instanceMatrix.needsUpdate = true
+        crownInst.instanceMatrix.needsUpdate = true
+        if (crownInst.instanceColor) crownInst.instanceColor.needsUpdate = true
+        this.terrainGroup.add(trunkInst, crownInst)
+      }
 
       // Add low-poly 3D faceted mountain peaks on hill cells for genuine sculpted mountain silhouettes (1 draw call).
       if (isHill && cells.length > 0) {

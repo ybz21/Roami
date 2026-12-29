@@ -21,11 +21,11 @@ export const WORLD_ANCHOR_TILE_X = STARTER_CHUNK_X * CHUNK_SIZE + CHUNK_SIZE / 2
 export const WORLD_ANCHOR_TILE_Z = STARTER_CHUNK_Z * CHUNK_SIZE + CHUNK_SIZE / 2
 
 export const BIOME_SKIRT_COLORS: Record<DistrictBiome, { unlocked: number; locked: number; css: string }> = {
-  lake: { unlocked: 0x38b6e8, locked: 0x2b9bc8, css: '#38b6e8' },
-  coast: { unlocked: 0x35b6e8, locked: 0x2898c8, css: '#35b6e8' },
-  mountain: { unlocked: 0x82aa6c, locked: 0x5c7e54, css: '#82aa6c' },
-  forest: { unlocked: 0x459a58, locked: 0x367a48, css: '#459a58' },
-  plain: { unlocked: 0x67be6c, locked: 0x4e9658, css: '#67be6c' },
+  lake: { unlocked: 0x6fd0e8, locked: 0x52b6cf, css: '#6fd0e8' },
+  coast: { unlocked: 0x6fd0e8, locked: 0x52b6cf, css: '#6fd0e8' },
+  mountain: { unlocked: 0x8fc97e, locked: 0x7ab86c, css: '#8fc97e' },
+  forest: { unlocked: 0x88c87a, locked: 0x73b667, css: '#88c87a' },
+  plain: { unlocked: 0x9bd688, locked: 0x89c678, css: '#9bd688' },
 }
 
 export function districtId(cx: number, cz: number): string {
