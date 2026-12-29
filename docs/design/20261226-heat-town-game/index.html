@@ -132,32 +132,38 @@
     </div>
 
     <div class="section">
-      <h2>二、收敛后的分阶段路线图（Phase 1 仅桌面端 MVP）</h2>
+      <h2>二、6 阶段可独立交付路线图（桌面端优先，详见 <code>phases/</code> 目录）</h2>
       <div class="roadmap">
-        <div class="phase">
-          <h3>Phase 1 · 桌面端垂直切片 MVP</h3>
-          <ul>
-            <li>Go 后端：<code>/api/town/*</code> 纯读 state + 显式 settle + 幂等 buy/patch/delete/undo + Go 权威 <code>16×16</code> 起步区地形 + 11.3 MB 基础 GLB 本地缓存代理。</li>
-            <li>前端：<code>React.lazy</code> 独立路由 <code>#/town</code>（桌面端专用；手机端显示轻量提示），开放中心「云湖起步区」<code>16×16</code> + 精选 16 款 1×1 模型 + 4 栋生产大楼视觉回放。</li>
-            <li>仅接现有 <strong>Commit + 每日待办清零</strong> 两源，零复杂管网仿真，优先跑通稳态帧率与退出 <code>dispose()</code> 归零。</li>
-          </ul>
-        </div>
-        <div class="phase">
-          <h3>Phase 2 · 128×128 大世界与正向仿真</h3>
-          <ul>
-            <li>开放全图 <code>128×128</code>（64 个 <code>16×16</code> 片区）Chunk 流式加载 + 2D 战略大地图 + 多格奇观（港口/火车站/摩天轮/机场）。</li>
-            <li>上线 Web Worker 仿真（昼夜、水电绿化 BFS、正向税收与本地车流）+ Project/Session/Swarm 只读空间投影。</li>
-            <li>独立立项 GitHub PR 同步器并接入声望解锁体系。</li>
-          </ul>
-        </div>
-        <div class="phase">
-          <h3>Phase 3 · Agent 蓝图规划师与三阶 PBR</h3>
-          <ul>
-            <li>上线 <code>/api/town/telemetry</code> 与多槽位 <code>/api/town/blueprints</code>（3D 半透明预览 + 区域锁 + 审批复验 + 审计日志）。</li>
-            <li>按需拉取 <code>detail/</code>（33.8 MB）与 <code>pbr/</code>（90.4 MB）实现三阶模型进化与 173 款 <code>motion/</code> 动效（34 款静态降级）。</li>
-            <li>207 模型图鉴套装、年度城市明信片导出（脱敏）与后续移动端适配。</li>
-          </ul>
-        </div>
+        <a class="nav-card" href="./phases/phase-1-backend-and-assets.md">
+          <span class="badge ok">Phase 1 · 后端底座</span>
+          <h2>Go 权威地形、账本与本地资产</h2>
+          <p><code>/api/town/*</code> 纯读 state + 幂等 buy/undo、Go 128×128 地形 Golden Hash、11.3MB 基础 GLB 本地代理与顶点色烘焙。</p>
+        </a>
+        <a class="nav-card" href="./phases/phase-2-desktop-mvp-city.md">
+          <span class="badge ok">Phase 2 · 桌面 MVP</span>
+          <h2>云湖 16×16 桌面端 3D 城建</h2>
+          <p><code>#/town</code> 懒加载路由、InstancedMesh 渲染、16 款 1×1 商店、真实 Commit/待办飘字回放与退页 GPU 归零。</p>
+        </a>
+        <a class="nav-card" href="./phases/phase-3-world-streaming-districts.md">
+          <span class="badge">Phase 3 · 大世界</span>
+          <h2>128×128 流式加载与多格奇观</h2>
+          <p><code>3×3</code> 活跃 Chunk 流式切换、64 片区购地、三层缩放战略大地图、道路自动拼接与 2×2/3×3/4×4 多格地标。</p>
+        </a>
+        <a class="nav-card" href="./phases/phase-4-world-simulation.md">
+          <span class="badge">Phase 4 · 世界仿真</span>
+          <h2>Web Worker 正向仿真与车流</h2>
+          <p>1 游戏日=15 分钟、48h 离线闭式补算、水电绿化 BFS 正向增益（0.5×–1.5×）、热力图层与 A* 车流。</p>
+        </a>
+        <a class="nav-card" href="./phases/phase-5-roami-entity-projection.md">
+          <span class="badge warn">Phase 5 · 实体映射</span>
+          <h2>Project / 会话 / Swarm 与 PR 声望</h2>
+          <p>GitHub PR 同步与 <code>is_merge</code> 扩展、Project 绑定片区、Session 入驻生产楼与 Swarm 总部只读投影。</p>
+        </a>
+        <a class="nav-card" href="./phases/phase-6-agent-planner-pbr-collection.md">
+          <span class="badge warn">Phase 6 · 智能规划</span>
+          <h2>Agent 蓝图规划师与三阶 PBR</h2>
+          <p>最小权限规划师蓝图预览审批 + 区域锁、按需缓存 detail/pbr/motion 三阶进化、207 图鉴与脱敏明信片。</p>
+        </a>
       </div>
     </div>
   </div>

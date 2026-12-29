@@ -28,3 +28,14 @@
 - [技术架构方案（tech.html）](./tech.html)：Go 权威地形与白名单矩阵、顶点色合批与真实渲染预算、Web Worker 仿真协议、`/api/town/*` 幂等/并发/蓝图安全契约。
 - [视觉概念原型（prototype.html）](./prototype.html)：*注：本原型为 24×24 视觉与交互概念稿（已修复共享材质与多格占位 bug），不代表最终 `128×128` Chunk 流式性能架构与数值；开发与验收以 `product.html` / `tech.html` 为准。*
 - [设计 Review 归档（review.md）](./review.md)：本轮独立评审发现的 9 项 P0 与完整核查记录。
+
+## 分阶段实施文档（6 个可独立交付 Phase）
+
+每个 Phase 均可独立开会话/Swarm 执行并单独验收合并：
+
+1. [Phase 1：Go 后端核心底座、权威地形与本地资产管线](./phases/phase-1-backend-and-assets.md)
+2. [Phase 2：桌面端 3D 城建 MVP（云湖起步 16×16 片区）](./phases/phase-2-desktop-mvp-city.md)
+3. [Phase 3：128×128 山海大世界 Chunk 流式加载、64 片区扩张与多格奇观](./phases/phase-3-world-streaming-districts.md)
+4. [Phase 4：Web Worker 正向增益世界仿真与交通车流](./phases/phase-4-world-simulation.md)
+5. [Phase 5：Project / Session / Swarm 空间投影与 GitHub PR 声望系统](./phases/phase-5-roami-entity-projection.md)
+6. [Phase 6：Agent 蓝图规划师、三阶 PBR 进化与 207 图鉴终局](./phases/phase-6-agent-planner-pbr-collection.md)
