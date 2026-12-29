@@ -16,79 +16,67 @@ function hash2D(x: number, z: number): number {
 function cellTargetHeight(cell: TerrainCell | undefined, gx: number, gz: number): number {
   if (!cell) return -1.35
   const h = hash2D(gx, gz)
-  const micro = ((h % 100) / 100 - 0.5) * 0.06
   switch (cell.terrain) {
     case 'water':
-      return -1.15 - ((h >> 8) % 45) / 100
+      return -1.25
     case 'sand':
-      return -0.05 + micro * 0.4
+      // Gentle beach bank well above sea level (-0.46) so waves NEVER flood over sand.
+      return -0.08
     case 'hill': {
-      // Multi-tiered sculpted alpine ridges with organic peak variation.
-      const ridgeBoost = 1.35 + Math.max(0, cell.elevation - 0.6) * 1.65
-      const peakNoise = ((h >> 4) % 100) / 100 * 1.35
+      const ridgeBoost = 1.45 + Math.max(0, cell.elevation - 0.6) * 1.55
+      const peakNoise = (((h >> 4) % 100) / 100) * 1.1
       return ridgeBoost + peakNoise
     }
     case 'ramp':
-      return 0.42 + micro
+      return 0.42
     case 'forest':
-      return 0.04 + micro * 0.6
+      return 0.02
     case 'grass':
     default:
-      return 0.0 + micro * 0.25
+      return 0.0
   }
 }
 
-function chooseFacetColor(avgY: number, slopeY: number, hasSand: boolean, hasWater: boolean, hasForest: boolean, seed: number): THREE.Color {
+function smoothVertexColor(y: number, gx: number, gz: number, isSand: boolean, isForest: boolean): THREE.Color {
   const c = new THREE.Color()
-  const jitter = ((seed % 20) - 10) / 1000
+  // Low-frequency organic meadow variation (smooth across many tiles — ZERO checkerboard/triangle grid!).
+  const macro = Math.sin(gx * 0.14) * Math.cos(gz * 0.12) * 0.022
 
-  // Underwater sculpted sandy seabed (shines turquoise through translucent ocean shader).
-  if (avgY < -0.35 || (hasWater && avgY < -0.18)) {
-    c.setHex(avgY < -0.95 ? 0x3b8ca8 : 0x76ced6)
-    c.offsetHSL(0, 0, jitter)
+  if (y < -0.42) {
+    c.setHex(0x69c7d4)
     return c
   }
-
-  // Steep rocky cliff faces on hills/mountains (classic Dorfromantik/Islanders stratified stone).
-  if (avgY > 0.45 && slopeY < 0.78) {
-    c.setHex(avgY > 2.2 ? 0x8d9aa3 : 0x9e9585)
-    c.offsetHSL(0, 0, jitter * 1.4)
+  if (y > 2.8) {
+    c.setHex(0xd4dee4)
     return c
   }
-
-  // Sunlit alpine peaks & upper mountain meadows.
-  if (avgY > 2.95) {
-    c.setHex(0xd8e2e8)
-    c.offsetHSL(0, 0, jitter)
+  if (y > 1.25) {
+    c.setHex(0x74ad68)
+    c.offsetHSL(0, 0, macro)
     return c
   }
-  if (avgY > 1.1) {
-    c.setHex(seed % 2 === 0 ? 0x6cb064 : 0x78ba6b)
-    c.offsetHSL(0, 0, jitter * 1.3)
+  if (y > 0.35) {
+    c.setHex(0x88b874)
+    c.offsetHSL(0, 0, macro)
     return c
   }
-
-  // Warm golden coastal beaches.
-  if (hasSand || avgY < -0.015) {
-    c.setHex(seed % 2 === 0 ? 0xf2e1b6 : 0xe9d5a3)
-    c.offsetHSL(0, 0, jitter)
+  if (isSand || y < -0.05) {
+    c.setHex(0xefe0b6)
     return c
   }
-
-  // Sunlit spring meadow & rich woodland floor.
-  if (hasForest) {
-    c.setHex(seed % 2 === 0 ? 0x7dc26e : 0x71b865)
-  } else {
-    c.setHex(seed % 3 === 0 ? 0x96d682 : seed % 3 === 1 ? 0x8dce7a : 0x9edc88)
+  if (isForest) {
+    c.setHex(0x84c675)
+    c.offsetHSL(0, 0, macro)
+    return c
   }
-  c.offsetHSL(0, 0, jitter * 1.2)
+  c.setHex(0x96d583)
+  c.offsetHSL(0, 0, macro)
   return c
 }
 
 /**
- * Builds a continuous, flat-shaded low-poly heightfield mesh across the active 3x3 chunk window
- * with sculpted cliffs, sandy beaches, underwater lagoon seabed, animated shoreline foam,
- * multi-tier stylized pine woodlands, and coastal boulders.
+ * Builds a smooth, grid-free indexed coastal mainland terrain mesh (silky meadows, smooth golden beaches,
+ * sculpted northern mountains, zero triangle checkerboard, zero blotchy spots) plus multi-tier swaying pines.
  */
 export function buildSculptedTerrainGroup(
   chunks: TerrainChunk[],
@@ -115,10 +103,11 @@ export function buildSculptedTerrainGroup(
   const rows = maxZ - minZ
   if (cols <= 0 || rows <= 0 || cols > 96 || rows > 96) return refs
 
-  // Compute smooth corner heights by averaging the 4 adjacent tile target heights.
   const vxCount = cols + 1
   const vzCount = rows + 1
-  const heights = new Float32Array(vxCount * vzCount)
+  const vertTotal = vxCount * vzCount
+  const positions = new Float32Array(vertTotal * 3)
+  const colors = new Float32Array(vertTotal * 3)
 
   for (let iz = 0; iz < vzCount; iz++) {
     for (let ix = 0; ix < vxCount; ix++) {
@@ -126,189 +115,79 @@ export function buildSculptedTerrainGroup(
       const gz = minZ + iz
       let sum = 0
       let count = 0
-      let anyFlatLand = false
+      let anyFlat = false
       let anyHill = false
+      let sandVotes = 0
+      let forestVotes = 0
       for (const [dx, dz] of [[-1, -1], [0, -1], [-1, 0], [0, 0]] as const) {
         const cell = terrainMap.get(`${gx + dx},${gz + dz}`)
         if (cell) {
           sum += cellTargetHeight(cell, gx + dx, gz + dz)
           count++
-          if (cell.terrain === 'grass' || cell.terrain === 'forest') anyFlatLand = true
+          if (cell.terrain === 'grass' || cell.terrain === 'forest') anyFlat = true
           if (cell.terrain === 'hill') anyHill = true
+          if (cell.terrain === 'sand') sandVotes++
+          if (cell.terrain === 'forest') forestVotes++
         }
       }
       let h = count > 0 ? sum / count : -1.25
-      // Keep flat buildable grass interiors level at 0.0 so buildings and roads sit flush without gaps.
-      if (anyFlatLand && !anyHill && h > -0.18 && h < 0.14) {
-        h = Math.max(-0.02, Math.min(0.02, h * 0.25))
+      if (anyFlat && !anyHill && h > -0.15 && h < 0.12) {
+        h = 0.0
       }
-      heights[iz * vxCount + ix] = h
+
+      const corner = tileToWorldCenterGlobal(gx, gz)
+      const vi = iz * vxCount + ix
+      positions[vi * 3] = corner.x - TILE_UNIT / 2
+      positions[vi * 3 + 1] = h
+      positions[vi * 3 + 2] = corner.z - TILE_UNIT / 2
+
+      const col = smoothVertexColor(h, gx, gz, sandVotes >= 2, forestVotes >= 2)
+      colors[vi * 3] = col.r
+      colors[vi * 3 + 1] = col.g
+      colors[vi * 3 + 2] = col.b
     }
   }
 
-  // Emit non-indexed triangles for crisp, faceted low-poly lighting & per-triangle vertex colors.
-  const triCount = cols * rows * 2
-  const positions = new Float32Array(triCount * 9)
-  const colors = new Float32Array(triCount * 9)
-  let ptr = 0
-
-  const pA = new THREE.Vector3()
-  const pB = new THREE.Vector3()
-  const pC = new THREE.Vector3()
-  const e1 = new THREE.Vector3()
-  const e2 = new THREE.Vector3()
-  const norm = new THREE.Vector3()
-
-  const worldCorner = (gx: number, gz: number, y: number, out: THREE.Vector3) => {
-    const c = tileToWorldCenterGlobal(gx, gz)
-    out.set(c.x - TILE_UNIT / 2, y, c.z - TILE_UNIT / 2)
-  }
-
-  const pushTri = (
-    a: THREE.Vector3,
-    b: THREE.Vector3,
-    c: THREE.Vector3,
-    hasSand: boolean,
-    hasWater: boolean,
-    hasForest: boolean,
-    seed: number,
-  ) => {
-    e1.subVectors(b, a)
-    e2.subVectors(c, a)
-    norm.crossVectors(e1, e2).normalize()
-    const avgY = (a.y + b.y + c.y) / 3
-    const col = chooseFacetColor(avgY, Math.abs(norm.y), hasSand, hasWater, hasForest, seed)
-
-    positions[ptr] = a.x
-    positions[ptr + 1] = a.y
-    positions[ptr + 2] = a.z
-    positions[ptr + 3] = b.x
-    positions[ptr + 4] = b.y
-    positions[ptr + 5] = b.z
-    positions[ptr + 6] = c.x
-    positions[ptr + 7] = c.y
-    positions[ptr + 8] = c.z
-
-    for (let k = 0; k < 3; k++) {
-      colors[ptr + k * 3] = col.r
-      colors[ptr + k * 3 + 1] = col.g
-      colors[ptr + k * 3 + 2] = col.b
-    }
-    ptr += 9
-  }
-
-  const forestCells: TerrainCell[] = []
-  const shoreFoamTiles: Array<{ x: number; z: number; rot: number }> = []
-  const boulderSpots: Array<{ x: number; z: number; elev: number; seed: number }> = []
-
+  const indices: number[] = []
   for (let iz = 0; iz < rows; iz++) {
     for (let ix = 0; ix < cols; ix++) {
-      const gx = minX + ix
-      const gz = minZ + iz
-      const cell = terrainMap.get(`${gx},${gz}`)
-      const h00 = heights[iz * vxCount + ix]
-      const h10 = heights[iz * vxCount + ix + 1]
-      const h01 = heights[(iz + 1) * vxCount + ix]
-      const h11 = heights[(iz + 1) * vxCount + ix + 1]
-
-      const hasSand = cell?.terrain === 'sand'
-      const hasWater = !cell || cell.terrain === 'water'
-      const hasForest = cell?.terrain === 'forest'
-      const seed = hash2D(gx, gz)
-
-      // Alternate quad diagonal by parity for organic low-poly facet rhythm.
-      const v00 = new THREE.Vector3()
-      const v10 = new THREE.Vector3()
-      const v01 = new THREE.Vector3()
-      const v11 = new THREE.Vector3()
-      worldCorner(gx, gz, h00, v00)
-      worldCorner(gx + 1, gz, h10, v10)
-      worldCorner(gx, gz + 1, h01, v01)
-      worldCorner(gx + 1, gz + 1, h11, v11)
-
-      if ((gx + gz) % 2 === 0) {
-        pA.copy(v00); pB.copy(v01); pC.copy(v10)
-        pushTri(pA, pB, pC, hasSand, hasWater, hasForest, seed)
-        pA.copy(v10); pB.copy(v01); pC.copy(v11)
-        pushTri(pA, pB, pC, hasSand, hasWater, hasForest, seed ^ 0x55)
-      } else {
-        pA.copy(v00); pB.copy(v01); pC.copy(v11)
-        pushTri(pA, pB, pC, hasSand, hasWater, hasForest, seed)
-        pA.copy(v00); pB.copy(v11); pC.copy(v10)
-        pushTri(pA, pB, pC, hasSand, hasWater, hasForest, seed ^ 0x55)
-      }
-
-      if (cell) {
-        if (cell.terrain === 'forest') forestCells.push(cell)
-        // Collect coastal shoreline edges for animated white surf foam & decorative stones.
-        if (cell.terrain === 'water') {
-          const dirs = [
-            { dx: 0, dz: -1, rot: 0 },
-            { dx: 1, dz: 0, rot: Math.PI / 2 },
-            { dx: 0, dz: 1, rot: Math.PI },
-            { dx: -1, dz: 0, rot: -Math.PI / 2 },
-          ]
-          for (const d of dirs) {
-            const nb = terrainMap.get(`${gx + d.dx},${gz + d.dz}`)
-            if (nb && nb.terrain !== 'water') {
-              shoreFoamTiles.push({ x: gx, z: gz, rot: d.rot })
-              break
-            }
-          }
-        } else if ((cell.terrain === 'sand' || cell.terrain === 'hill') && seed % 7 === 0) {
-          boulderSpots.push({ x: gx, z: gz, elev: Math.max(0, (h00 + h10 + h01 + h11) * 0.25), seed })
-        }
-      }
+      const i00 = iz * vxCount + ix
+      const i10 = i00 + 1
+      const i01 = i00 + vxCount
+      const i11 = i01 + 1
+      indices.push(i00, i01, i10, i10, i01, i11)
     }
   }
 
   const terrainGeo = new THREE.BufferGeometry()
   terrainGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3))
   terrainGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3))
+  terrainGeo.setIndex(indices)
   terrainGeo.computeVertexNormals()
 
+  // Smooth shading eliminates all checkerboard/triangle-grid lines on flat meadows & beaches.
   const terrainMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
-    roughness: 0.86,
-    metalness: 0.02,
-    flatShading: true,
+    roughness: 0.88,
+    metalness: 0.01,
+    flatShading: false,
   })
   const terrainMesh = new THREE.Mesh(terrainGeo, terrainMat)
   terrainMesh.receiveShadow = true
   terrainMesh.castShadow = true
-  terrainMesh.name = 'sculpted-lowpoly-terrain'
+  terrainMesh.name = 'sculpted-smooth-terrain'
   targetGroup.add(terrainMesh)
 
-  const dummy = new THREE.Object3D()
-
-  // Stylized animated white shoreline surf foam hugging land-meets-water edges (1 draw call).
-  if (shoreFoamTiles.length > 0) {
-    const foamGeo = new THREE.PlaneGeometry(TILE_UNIT * 0.92, 0.34)
-    foamGeo.rotateX(-Math.PI / 2)
-    const foamMat = new THREE.MeshBasicMaterial({
-      color: 0xf4fcff,
-      transparent: true,
-      opacity: 0.56,
-      depthWrite: false,
-    })
-    const foamInst = new THREE.InstancedMesh(foamGeo, foamMat, shoreFoamTiles.length)
-    foamInst.renderOrder = 3
-    foamInst.name = 'shoreline-surf-foam'
-    shoreFoamTiles.forEach((f, idx) => {
-      const pos = tileToWorldCenterGlobal(f.x, f.z)
-      dummy.position.set(pos.x, -0.17, pos.z)
-      dummy.rotation.set(0, f.rot, 0)
-      dummy.scale.set(1, 1, 1)
-      dummy.updateMatrix()
-      foamInst.setMatrixAt(idx, dummy.matrix)
-    })
-    foamInst.instanceMatrix.needsUpdate = true
-    refs.shoreFoam = foamInst
-    targetGroup.add(foamInst)
+  // Collect forest cells for multi-tier stylized pine woodlands.
+  const forestCells: TerrainCell[] = []
+  for (const ch of chunks) {
+    for (const cell of ch.cells) {
+      if (cell.terrain === 'forest') forestCells.push(cell)
+    }
   }
 
-  // Stylized 3-tiered low-poly pine clusters on forest tiles (trunks + 2 layered crowns = 3 draw calls total).
   if (forestCells.length > 0) {
+    const dummy = new THREE.Object3D()
     const trunkGeo = new THREE.CylinderGeometry(0.09, 0.14, 0.55, 5)
     const trunkMat = new THREE.MeshStandardMaterial({ color: 0x7a573d, roughness: 0.94, flatShading: true })
     const lowerCrownGeo = new THREE.ConeGeometry(0.58, 1.05, 6)
@@ -363,32 +242,6 @@ export function buildSculptedTerrainGroup(
 
     refs.forestCrowns.push(lowerInst, upperInst)
     targetGroup.add(trunkInst, lowerInst, upperInst)
-  }
-
-  // Stylized coastal rocks & mountain boulders (1 draw call).
-  if (boulderSpots.length > 0) {
-    const rockGeo = new THREE.DodecahedronGeometry(0.38, 0)
-    const rockMat = new THREE.MeshStandardMaterial({ color: 0x9fa6ab, roughness: 0.9, flatShading: true })
-    const rockInst = new THREE.InstancedMesh(rockGeo, rockMat, boulderSpots.length)
-    rockInst.castShadow = true
-    rockInst.receiveShadow = true
-    rockInst.name = 'coastal-boulders'
-
-    boulderSpots.forEach((b, idx) => {
-      const pos = tileToWorldCenterGlobal(b.x, b.z)
-      const ox = ((b.seed % 60) - 30) / 100
-      const oz = (((b.seed >> 5) % 60) - 30) / 100
-      const sx = 0.7 + ((b.seed >> 10) % 60) / 100
-      const sy = 0.45 + ((b.seed >> 14) % 45) / 100
-      const sz = 0.7 + ((b.seed >> 18) % 60) / 100
-      dummy.position.set(pos.x + ox, b.elev + sy * 0.14, pos.z + oz)
-      dummy.rotation.set((b.seed % 5) * 0.2, (b.seed % 7) * 0.8, 0)
-      dummy.scale.set(sx, sy, sz)
-      dummy.updateMatrix()
-      rockInst.setMatrixAt(idx, dummy.matrix)
-    })
-    rockInst.instanceMatrix.needsUpdate = true
-    targetGroup.add(rockInst)
   }
 
   return refs
