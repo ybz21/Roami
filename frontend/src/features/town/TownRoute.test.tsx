@@ -111,7 +111,8 @@ describe('TownRoute desktop gate and workspace', () => {
     // Full 207-item catalog tab is rendered in preview fallback mode.
     expect(screen.getByRole('tab', { name: /207/ })).toBeTruthy()
 
-    const highlightBtn = screen.getByRole('button', { name: /高亮生产楼|Highlight Production/ })
+    fireEvent.click(screen.getByRole('button', { name: /更多|More/ }))
+    const highlightBtn = screen.getByRole('menuitemcheckbox', { name: /高亮生产楼|Highlight Production/ })
     fireEvent.click(highlightBtn)
     expect(mockSetHighlightProduction).toHaveBeenCalledWith(true)
 
@@ -142,13 +143,13 @@ describe('TownRoute desktop gate and workspace', () => {
     fireEvent.click(discardBtn)
     expect(screen.queryByRole('region', { name: /规划整理草稿态|Layout Draft Mode/ })).toBeNull()
 
-    // Phase 4 Simulation HUD & Heatmap toggle
+    // Phase 4 Simulation HUD & Heatmap toggle (compact popover inside bottom-left sim dock)
     expect(screen.getByText(/Day 1/)).toBeTruthy()
-    const powerHeatmapBtn = screen.getByRole('button', { name: /^电力$|^Power$/ })
-    fireEvent.click(powerHeatmapBtn)
+    fireEvent.click(screen.getByRole('button', { name: /热力图层|Heatmap/ }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /^电力$|^Power$/ }))
     expect(screen.getByRole('region', { name: /热力图层 · 电力|Heatmap · Power/ })).toBeTruthy()
-    const offHeatmapBtn = screen.getByRole('button', { name: /^无$|^Off$/ })
-    fireEvent.click(offHeatmapBtn)
+    fireEvent.click(screen.getByRole('button', { name: /^电力$|^Power$/ }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /^无$|^Off$/ }))
     expect(screen.queryByRole('region', { name: /热力图层 · 电力|Heatmap · Power/ })).toBeNull()
 
     unmount()

@@ -101,40 +101,35 @@ export default function TownCatalogPanel({
             </label>
 
             <div className="town-scope-row">
-              {(['all', 'unlocked', 'prod'] as const).map((next) => (
-                <button
-                  key={next}
-                  type="button"
-                  className={`town-chip-btn${scope === next ? ' active' : ''}`}
-                  onClick={() => setScope(next)}
-                >
-                  {next === 'all'
-                    ? t('town.filterAll')
-                    : next === 'unlocked'
-                      ? t('town.filterUnlocked')
-                      : t('town.filterProd')}
-                </button>
-              ))}
-            </div>
-
-            <div className="town-cat-strip">
-              <button
-                type="button"
-                className={`town-chip-btn${category === 'all' ? ' active' : ''}`}
-                onClick={() => setCategory('all')}
+              <div className="town-scope-pills">
+                {(['all', 'unlocked', 'prod'] as const).map((next) => (
+                  <button
+                    key={next}
+                    type="button"
+                    className={`town-chip-btn${scope === next ? ' active' : ''}`}
+                    onClick={() => setScope(next)}
+                  >
+                    {next === 'all'
+                      ? t('town.filterAll')
+                      : next === 'unlocked'
+                        ? t('town.filterUnlocked')
+                        : t('town.filterProd')}
+                  </button>
+                ))}
+              </div>
+              <select
+                className="town-cat-select"
+                value={category}
+                aria-label={t('town.catAll')}
+                onChange={(e) => setCategory(e.target.value)}
               >
-                {t('town.catAll')}
-              </button>
-              {CATEGORY_ORDER.map((cat) => (
-                <button
-                  key={cat}
-                  type="button"
-                  className={`town-chip-btn${category === cat ? ' active' : ''}`}
-                  onClick={() => setCategory(cat)}
-                >
-                  {t(`town.cat.${cat}`)}
-                </button>
-              ))}
+                <option value="all">{t('town.catAll')}</option>
+                {CATEGORY_ORDER.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {t(`town.cat.${cat}`)}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
 
