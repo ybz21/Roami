@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Phase 1：Go 后端核心底座、权威地形与本地资产管线 — Roami City</title>
+  <link rel="stylesheet" href="./phase.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <nav class="crumb">
+        <a href="../index.html">总览</a>
+        <span>/</span>
+        <a href="../product.html">产品与数值</a>
+        <span>/</span>
+        <a href="../tech.html">技术架构</a>
+        <span>/</span>
+        <a href="../prototype.html">3D 原型</a>
+      </nav>
+      <nav class="phase-pills" aria-label="阶段导航">
+        <a class="active" href="./phase-1-backend-and-assets.html">Phase 1</a>
+        <a href="./phase-2-desktop-mvp-city.html">Phase 2</a>
+        <a href="./phase-3-world-streaming-districts.html">Phase 3</a>
+        <a href="./phase-4-world-simulation.html">Phase 4</a>
+        <a href="./phase-5-roami-entity-projection.html">Phase 5</a>
+        <a href="./phase-6-agent-planner-pbr-collection.html">Phase 6</a>
+        <a href="./phase-7-ws-tunnel-visiting.html">Phase 7</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <div class="eyebrow">Roami City Roadmap · Phase 1 / 6</div>
+    <h1>Phase 1：Go 后端核心底座、权威地形与本地资产管线</h1>
+
+    <div class="meta-row">
+      <span class="chip ok">前置依赖：Phase 0 设计定稿（v2.0）</span>
+      <span class="chip">平台：后端（与桌面端契约对齐）</span>
+      <span class="chip accent">预计工期：3–5 天</span>
+    </div>
+
+    <div class="goal-box">
+      <div class="label">交付目标</div>
+      不依赖前端页面，交付完整可单测的 <code>/api/town/*</code> 后端账本、Go 权威地形生成器与本地 CC0 GLB 全量资产管线（18 大类 207 款模型）。
+    </div>
+
+    <section class="section">
+      <h2>1. 核心交付范围</h2>
+      <div class="card-grid">
+        <article class="card">
+          <h3>1.1 Go 权威 128×128 地形生成器</h3>
+          <ul>
+            <li>文件：<code>internal/api/town/terrain.go</code></li>
+            <li>按固定 <code>seed</code> 确定性生成 <code>128×128</code> 虚构山海大世界（<code>8×8 = 64</code> 个 <code>16×16</code> 片区），输出 <code>{terrain: grass|forest|water|sand|hill|ramp, elevation: 0|0.6, rampDir}</code>。</li>
+            <li>中心起步片区 <code>chunk_3_3</code>（云湖起步区，<code>x∈[48..63], z∈[48..63]</code>）保证 ≥ 70% 可建平地、带一角湖面与初始十字主干道。</li>
+            <li>地形合法性白名单校验器：<code>grass|forest</code>（常规建筑）、<code>hill</code> 白名单（<code>energia/torre_celular</code>、<code>energia/parque_eolico</code>）、<code>ramp</code>（<code>residencial/casa_encosta</code>）、<code>water</code>（<code>trapiche</code>、<code>porto</code>、<code>usina_mare</code>、<code>hidreletrica</code>、<code>jardim_flutuante</code>、<code>barco_pesca</code>、<code>ponte</code>）。</li>
+          </ul>
+        </article>
+
+        <article class="card">
+          <h3>1.2 跨模块只读端口与单轨幂等结算器</h3>
+          <ul>
+            <li>文件：<code>internal/api/town/ports.go</code> + <code>ledger.go</code></li>
+            <li>定义只读 <code>ActivitySource</code> 接口，在 <code>internal/api/wiring.go</code> 注入 <code>GitFootprintStore</code>、<code>DailyJournalStore</code>、<code>AIFootprintStore</code> 适配器（任一源异常优雅降级）。</li>
+            <li>首次开启记录 <code>baselineDay</code>（宿主本地时区 <code>time.Local</code>）并发放启动资金 <strong>300 信用点</strong>，<strong>绝不回溯 370 天历史老提交</strong>。</li>
+            <li>Commit：每个新唯一 OID <strong>+12 信用点</strong>（自然日上限 <code>240</code>）。</li>
+            <li>每日待办清零：当日 <code>total &gt;= 1 &amp;&amp; done === total</code> 一次性 <strong>+30 信用点</strong>（空待办不发、补签历史日不发）。</li>
+            <li>对话/任务：每轮 <strong>+6 算力</strong>（自然日上限 <code>120</code>）；<code>SettledDays</code> 滚动保留近 60 天。</li>
+          </ul>
+        </article>
+
+        <article class="card full">
+          <h3>1.3 状态持久化与 <code>/api/town/*</code> HTTP API</h3>
+          <ul>
+            <li>文件：<code>internal/api/town/store.go</code> + <code>handler.go</code>；原子写 <code>town-state.json</code>（含 <code>.bak</code> 备份）或复用 <code>internal/storage</code> SQLite，内置 <code>Version</code> 乐观锁与最近 1 份 Undo 快照。</li>
+          </ul>
+          <table class="api-table">
+            <thead>
+              <tr>
+                <th>接口</th>
+                <th>语义与并发约束</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>GET /api/town/state</code></td>
+                <td>纯只读（零写副作用），返回 <code>ETag / version</code></td>
+              </tr>
+              <tr>
+                <td><code>POST /api/town/settle</code></td>
+                <td>显式增量结算，返回本次新增明细供前端生产楼飘字回放</td>
+              </tr>
+              <tr>
+                <td><code>GET /api/town/chunks/:cx/:cz/terrain</code></td>
+                <td>按片区返回 Go 权威地形，<code>Cache-Control: immutable</code></td>
+              </tr>
+              <tr>
+                <td><code>POST /api/town/buy</code></td>
+                <td>必传 <code>operationId</code> + <code>version</code>，409 冲突检测，校验片区/地形/占位/等级/余额</td>
+              </tr>
+              <tr>
+                <td><code>PATCH /api/town/placements/:id</code></td>
+                <td>免费整栋搬迁 / 旋转 / 锁定（保留 Tier 2/3 与 <code>investedCredits</code>，重校占地与地形）</td>
+              </tr>
+              <tr>
+                <td><code>POST /api/town/placements/:id/stash</code><br/><code>POST /api/town/inventory/:id/place</code></td>
+                <td>城市收纳箱暂存与重新落子（零损耗、不丢升阶；锁定建筑禁止暂存）</td>
+              </tr>
+              <tr>
+                <td><code>POST /api/town/layout/apply</code></td>
+                <td>整理模式批量原子提交（搬迁 + 暂存 + 重摆一次生效，必传 <code>operationId</code> + <code>version</code>，自动拍 Undo 快照）</td>
+              </tr>
+              <tr>
+                <td><code>DELETE /api/town/placements/:id</code></td>
+                <td>拆除未锁定建筑，退还 <code>floor(0.5 * investedCredits)</code></td>
+              </tr>
+              <tr>
+                <td><code>POST /api/town/undo</code></td>
+                <td>回滚 <code>balance/placements/roads/locks</code>，<strong>绝不回滚 <code>settledDays</code></strong>；有后续手动写操作则 409 失效</td>
+              </tr>
+              <tr>
+                <td><code>PUT /api/town/roads</code></td>
+                <td>批量铺路/建桥，单次 ≤ 64 格</td>
+              </tr>
+            </tbody>
+          </table>
+        </article>
+
+        <article class="card full">
+          <h3>1.4 CC0 资产本地代理与 207 模型全量目录生成脚本</h3>
+          <ul>
+            <li><code>GET /api/town/assets/*path</code>：白名单防穿越，优先读 <code>&lt;dataDir&gt;/town-assets/</code> 本地预置的 <strong>11.3 MB</strong> 基础 GLB，响应 <code>Cache-Control: immutable</code>。</li>
+            <li><code>scripts/town/gen-catalog.mjs</code>：锁定 <code>kayquer/kit-cidade-lowpoly</code> 上游 commit SHA + 仓库 <code>NOTICE</code>，<strong>自动解析全部 18 大类 207 款模型</strong>（水务 18、能源 14、废弃物 6、公共服务 14、工业 14、公园 5、休闲 5、交通 3、住宅 27、商业 13、农业 8 及道路/地形/滨水/植被/车辆/家具/附件），实测每个 GLB 的 <code>Box3</code> 换算真实占地 <code>(w, h)</code>，合并中文名称与地形/属性覆盖表，可选执行构建期顶点色烘焙，输出全量 <code>town-catalog.json</code>（零手写硬编码）。</li>
+          </ul>
+        </article>
+      </div>
+    </section>
+
+    <section class="section">
+      <h2>2. 验收清单</h2>
+      <ul class="checklist">
+        <li><input type="checkbox" disabled /><span>Go 单测：默认 <code>seed</code> 地形 Golden Hash 稳定；地形×建筑白名单矩阵全覆盖；<code>baselineDay</code> 屏蔽历史 370 天提交；空待办不发钱；<code>operationId</code> 重放幂等；<code>version</code> 并发冲突返回 <code>409</code>；Undo 不回滚已结算收入。</span></li>
+        <li><input type="checkbox" disabled /><span><code>go test ./internal/api/town/... ./internal/api ./internal/server</code> 全绿。</span></li>
+        <li><input type="checkbox" disabled /><span>资产代理防 <code>../</code> 路径穿越测试通过；<code>gen-catalog.mjs</code> 产出 18 类 207 款完整目录并通过校验。</span></li>
+        <li><input type="checkbox" disabled /><span><strong>代码隔离与 CI 守卫</strong>：全部后端代码收口在 <code>internal/api/town/</code>，宿主仅 <code>wiring.go</code> 1 处挂载；在 <code>scripts/dev/quality/check.sh</code> 接入静态导入边界检查，确认注释挂载后主工程全量编译单测 100% 绿。</span></li>
+      </ul>
+    </section>
+
+    <nav class="pager">
+      <a href="../index.html">
+        <span class="dir">← 返回总览</span>
+        <strong>Roami City 设计总览</strong>
+      </a>
+      <a class="next" href="./phase-2-desktop-mvp-city.html">
+        <span class="dir">下一阶段 →</span>
+        <strong>Phase 2：桌面端 3D 城建 MVP</strong>
+      </a>
+    </nav>
+  </main>
+</body>
+</html>

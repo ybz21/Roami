@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Phase 7：反向 WebSocket 隧道与实时 3D 城市观光 — Roami City</title>
+  <link rel="stylesheet" href="./phase.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <nav class="crumb">
+        <a href="../index.html">总览</a>
+        <span>/</span>
+        <a href="../product.html">产品与数值</a>
+        <span>/</span>
+        <a href="../tech.html">技术架构</a>
+        <span>/</span>
+        <a href="../catalog.html">207 价格目录</a>
+        <span>/</span>
+        <a href="../prototype.html">3D 原型</a>
+      </nav>
+      <nav class="phase-pills" aria-label="阶段导航">
+        <a href="./phase-1-backend-and-assets.html">Phase 1</a>
+        <a href="./phase-2-desktop-mvp-city.html">Phase 2</a>
+        <a href="./phase-3-world-streaming-districts.html">Phase 3</a>
+        <a href="./phase-4-world-simulation.html">Phase 4</a>
+        <a href="./phase-5-roami-entity-projection.html">Phase 5</a>
+        <a href="./phase-6-agent-planner-pbr-collection.html">Phase 6</a>
+        <a class="active" href="./phase-7-ws-tunnel-visiting.html">Phase 7</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <div class="eyebrow">Roami City Roadmap · Phase 7 / 7 · 远期独立扩展</div>
+    <h1>Phase 7：反向 WebSocket 隧道与实时 3D 城市观光</h1>
+
+    <div class="meta-row">
+      <span class="chip purple">前置依赖：Phase 2–4（桌面 3D 渲染与仿真就绪）</span>
+      <span class="chip">平台：本机节点 + 轻量公网 WSS 网关 + 桌面访客页</span>
+      <span class="chip accent">预计工期：4–6 天</span>
+    </div>
+
+    <div class="goal-box">
+      <div class="label">交付目标</div>
+      <strong>数据不上传托管、纯本地优先</strong>：本机 Roami 节点主动向轻量公网网关发起 1 条出站 <code>WSS</code> 反向隧道长连接完成在线注册；访客浏览器通过 WebSocket 实时只读漫游别人的 128×128 3D 城市，支持实时围观新落子且彻底隔离本机私有数据与管理权限。
+    </div>
+
+    <section class="section">
+      <h2>1. 核心交付范围</h2>
+      <div class="card-grid">
+        <article class="card">
+          <h3>1.1 轻量公网名录与 WSS 转发网关（无持久化存档）</h3>
+          <ul>
+            <li>独立轻量 Go 服务（如 <code>roami-city-relay</code>），仅维护<strong>纯内存在线名录</strong>与 WebSocket 会话路由，<strong>不落盘、不存任何用户的城市数据库</strong>。</li>
+            <li>本机主动出站连 <code>wss://relay.../host/register</code>（穿透家庭/公司内网，无需公网 IP 与路由器映射）；节点关机或关闭开关即自动下线。</li>
+            <li><strong>单连接内存扇出</strong>：N 个访客同时连 <code>wss://relay.../visit/:cityId</code> 观光时，网关仅向本机拉取 1 份快照并在内存中广播增量 delta，本机仅消耗 1 份极低上行带宽。</li>
+          </ul>
+        </article>
+
+        <article class="card">
+          <h3>1.2 本机只读观光通道与强制脱敏（零信任隔离）</h3>
+          <ul>
+            <li>本机出站 WebSocket <strong>仅绑定独立的只读 <code>PublicCityFeed</code> 处理器</strong>，彻底物理隔离宿主 <code>/api/*</code>、终端、文件、会话与任何写操作（忽略/拒绝一切未知指令）。</li>
+            <li>通过 <code>ExportPublicSnapshot()</code> 在本机出站前强制剥离所有隐私字段：<strong>绝不传</strong> <code>DistrictBindings</code>（项目名）、<code>BuildingBindings</code>（会话/Swarm ID）、Commit/PR 内容、自定义敏感 <code>label</code> 与账本 <code>SettledDays</code>。</li>
+            <li>仅输出纯净城市结构：<code>{cityName, handle, seed, level, livability, unlockedDistricts, roads, placements(脱敏), worldClock}</code>（约 20–150 KB）。</li>
+          </ul>
+        </article>
+
+        <article class="card full">
+          <h3>1.3 反向 WebSocket 观光消息协议（极简只读）</h3>
+          <table class="api-table">
+            <thead>
+              <tr>
+                <th>方向</th>
+                <th>消息类型</th>
+                <th>语义与限流</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>本机 → 网关</td>
+                <td><code>host.hello</code> / <code>host.heartbeat</code></td>
+                <td>携带节点签名令牌、公开昵称、城市名、等级、访问策略（<code>public</code> / <code>invite</code>）与 30s 心跳</td>
+              </tr>
+              <tr>
+                <td>网关 → 本机</td>
+                <td><code>relay.snapshot_req</code></td>
+                <td>当有新访客进入且网关内存缓存过期（或版本号变化）时，向本机请求最新脱敏快照</td>
+              </tr>
+              <tr>
+                <td>本机 → 网关 → 访客</td>
+                <td><code>city.snapshot</code></td>
+                <td>返回脱敏后的完整城市几何结构；访客浏览器复用本地/CDN CC0 GLB 渲染 3D 城</td>
+              </tr>
+              <tr>
+                <td>本机 → 网关 → 访客</td>
+                <td><code>city.delta</code></td>
+                <td>本机落子 / 搬迁 / 拆除 / 解锁片区时主动推送轻量增量，访客可实时围观新建筑出现</td>
+              </tr>
+              <tr>
+                <td>访客 → 网关</td>
+                <td><code>visit.join</code> / <code>visit.react</code></td>
+                <td>凭 <code>cityId</code>（及可选邀请码）加入只读观光；可选发送轻量点赞/烟花表态（不落盘、限频）</td>
+              </tr>
+            </tbody>
+          </table>
+        </article>
+
+        <article class="card full">
+          <h3>1.4 访客 3D 只读观光模式与本机安全开关</h3>
+          <ul>
+            <li><strong>三档本机开关</strong>：默认 <strong>关闭</strong>；可随时切换为 <strong>仅凭邀请码访问</strong> 或 <strong>公开城市广场可见</strong>；支持配置单城最大同时访客数与一键断开。</li>
+            <li><strong>桌面端只读漫游（<code>#/town/visit/:cityId</code>）</strong>：复用现有 Three.js 场景、Chunk 流式与昼夜车流引擎，隐藏建造/商店/搬迁/账本 UI，仅保留 360° 飞跃、战略大地图、视角跳转与脱敏明信片拍照。</li>
+            <li><strong>Phase 1–6 零负担预留</strong>：Phase 1 的 <code>TownState</code> 天然区分「公开几何结构」与「本地隐私绑定/账本」，Phase 7 直接复用，零重构。</li>
+          </ul>
+        </article>
+      </div>
+    </section>
+
+    <section class="section">
+      <h2>2. 验收清单</h2>
+      <ul class="checklist">
+        <li><input type="checkbox" disabled /><span>隐私与安全审计：抓包验证 <code>city.snapshot</code> 与 <code>city.delta</code> 不包含任何项目名、会话 ID、PR/Commit 内容或本地路径；伪造写指令发往本机隧道全部被拒且断开。</span></li>
+        <li><input type="checkbox" disabled /><span>内网穿透与扇出压测：无公网 IP 环境下本机成功注册并接受 20 个并发访客同时 3D 漫游，本机上行仅 1 条出站 WSS 连接。</span></li>
+        <li><input type="checkbox" disabled /><span>实时围观与秒级下线：本机新建 1 栋大楼后访客端 2 秒内同步渲染；本机关闭观光开关后，在线名录立即移除且现有访客平滑断开。</span></li>
+      </ul>
+    </section>
+
+    <nav class="pager">
+      <a href="./phase-6-agent-planner-pbr-collection.html">
+        <span class="dir">← 上一阶段</span>
+        <strong>Phase 6：Agent 规划师、PBR 与 207 图鉴</strong>
+      </a>
+      <a class="next" href="../index.html">
+        <span class="dir">回到总览 →</span>
+        <strong>Roami City 设计总览</strong>
+      </a>
+    </nav>
+  </main>
+</body>
+</html>

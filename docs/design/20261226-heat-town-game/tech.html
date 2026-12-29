@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>技术架构方案 — Roami City 桌面端 3D 城建（v2.0 收敛定稿）</title>
+  <style>
+    :root {
+      --bg-base: #0d1117;
+      --bg-container: #161b22;
+      --border: #30363d;
+      --border-subtle: #21262d;
+      --text-bright: #e6edf3;
+      --text-dim: #8b949e;
+      --accent: #58a6ff;
+      --ok: #3fb950;
+      --warn: #d29922;
+      --r-sm: 10px;
+      --r-card: 14px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; background: var(--bg-base); color: var(--text-bright);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      line-height: 1.65;
+    }
+    .wrap { max-width: 1080px; margin: 0 auto; padding: 28px 24px 72px; }
+    .topbar { display: flex; gap: 16px; align-items: center; margin-bottom: 24px; font-size: 13px; }
+    .topbar a { color: var(--accent); text-decoration: none; }
+    .topbar a:hover { text-decoration: underline; }
+    h1 { font-size: 24px; margin: 0 0 8px; }
+    h2 { font-size: 18px; margin: 34px 0 12px; padding-top: 22px; border-top: 1px solid var(--border-subtle); }
+    h3 { font-size: 15px; margin: 18px 0 8px; color: var(--text-bright); }
+    p, li { font-size: 14px; color: var(--text-dim); }
+    strong { color: var(--text-bright); }
+    pre {
+      background: var(--bg-container); border: 1px solid var(--border-subtle);
+      border-radius: var(--r-sm); padding: 14px 16px; overflow-x: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12px; line-height: 1.55; color: var(--text-bright);
+    }
+    table { width: 100%; border-collapse: collapse; margin: 14px 0; font-size: 13px; }
+    th, td { text-align: left; padding: 9px 11px; border-bottom: 1px solid var(--border-subtle); vertical-align: top; }
+    th { color: var(--text-bright); background: var(--bg-container); font-weight: 600; }
+    td { color: var(--text-dim); }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;
+      background: rgba(110, 118, 129, 0.2); padding: 1px 5px; border-radius: 4px; color: var(--text-bright);
+    }
+    .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 14px 0; }
+    @media (max-width: 760px) { .grid2 { grid-template-columns: 1fr; } }
+    .box {
+      background: var(--bg-container); border: 1px solid var(--border-subtle);
+      border-radius: var(--r-card); padding: 16px 18px;
+    }
+    .box h3 { margin-top: 0; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <nav class="topbar">
+      <a href="./index.html">← 返回总览</a>
+      <a href="./product.html">产品与数值</a>
+      <a href="./prototype.html">视觉概念原型</a>
+      <a href="./review.md">Review 归档</a>
+    </nav>
+
+    <h1>技术架构方案（v2.0 Phase 0 收敛定稿 · Desktop-First）</h1>
+    <p>本文档已逐条回应 <a href="./review.md" style="color:var(--accent)">review.md</a> 中的全部 P0 工程阻塞项，确立 <strong>严格代码隔离 + Go 权威地形 + 单轨幂等账本 + 纯读 GET + 乐观锁并发 + 顶点色合批渲染预算</strong> 的可实施工程契约。<strong>Phase 1 仅支持桌面端</strong>，手机端访问 <code>#/town</code> 显示轻量提示，不加载 Three.js。</p>
+
+    <h2>0. 代码隔离与可插拔架构规范（最高优先级红线）</h2>
+    <p>Roami City 必须作为<strong>完全独立、低耦合、随时可插拔</strong>的子模块实现，严禁向 Roami 宿主核心（会话、终端、工作区、项目、Swarm、<code>agent-runtime</code>）反向渗透任何游戏状态、类型或依赖。</p>
+    <div class="grid2">
+      <div class="box">
+        <h3>0.1 目录与存储物理收口</h3>
+        <pre>internal/api/town/          # 后端唯一代码目录（地形/账本/存储/HTTP/资产代理）
+frontend/src/features/town/ # 前端唯一代码目录（Three.js/Worker/商店/API/Hook）
+scripts/town/               # 资产目录生成与烘焙离线脚本
+&lt;dataDir&gt;/town/             # 独立运行数据（town-state.json + assets/）</pre>
+        <ul>
+          <li><strong>后端唯一胶水点</strong>：仅允许在 <code>internal/api/wiring.go</code> 注入 <code>ActivitySource</code> 只读适配器并挂载 <code>/api/town/*</code> 路由；<strong>严禁任何其他 Go 包与 Python <code>agent-runtime/</code> import 或感知 <code>town</code></strong>。</li>
+          <li><strong>数据完全隔离</strong>：状态与资产缓存独立落盘在 <code>&lt;dataDir&gt;/town/</code>（若复用 SQLite 仅用独立 <code>town_*</code> 表前缀），删除该目录对 Roami 主业务零影响。</li>
+        </ul>
+      </div>
+      <div class="box">
+        <h3>0.2 前端分包、单向依赖与 CI 守卫</h3>
+        <ul>
+          <li><strong>前端唯一 2 处极薄入口</strong>：
+            <br/>1) 路由表 1 行 <code>React.lazy(() =&gt; import('./features/town/TownRoute'))</code> 独立 chunk，确保主入口 <strong>0 KB 包体增长</strong>，不进 <code>#/town</code> 零下载 Three.js；
+            <br/>2) 设置开启后，日历顶栏仅放 1 枚静态链接按钮，<strong>绝不把城建状态、定时器或轮询挂进首页或全局 Store</strong>。
+          </li>
+          <li><strong>单向只读依赖</strong>：仅允许 <code>features/town/</code> 单向读取宿主通用基础层（<code>tokens.css</code>、<code>icons.tsx</code>、<code>useLayout</code>、<code>useSessionOverview</code>、<code>view-state</code>），<strong>禁止宿主其他模块反向 import <code>features/town/*</code> 内部文件</strong>。</li>
+          <li><strong>CI 静态边界守卫（<code>scripts/dev/quality/check.sh</code>）</strong>：
+            <br/>• 禁止 <code>agent-runtime/</code> 及除 <code>wiring.go</code> 外的任何 Go 包 import <code>internal/api/town</code>；
+            <br/>• 禁止 <code>frontend/src/</code> 非 <code>features/town/</code> 目录直接 import <code>three</code> 或 <code>features/town/</code> 内部子模块（仅允许路由懒加载入口）。
+          </li>
+          <li><strong>可卸载性验收</strong>：注释 <code>wiring.go</code> 1 处挂载 + 路由表 1 行懒加载后，主工程前后端全量编译与单测须 100% 通过。</li>
+        </ul>
+      </div>
+    </div>
+
+    <h2>1. 空间口径与 Go 权威地形系统</h2>
+    <ul>
+      <li><strong>唯一空间常量</strong>：<code>WORLD_SIZE = 128</code>、<code>CHUNK_SIZE = 16</code>（全图 <code>8×8 = 64</code> 个 <code>16×16</code> 片区，彻底取消 8×8 子区）、<code>TILE_UNIT = 2</code>（1 格 = 2×2 世界单位，平地高程 <code>0</code>，山丘高程 <code>0.6</code>）。</li>
+      <li><strong>Go 后端唯一权威</strong>：地形由 Go 包 <code>internal/api/town/terrain.go</code> 按固定 <code>seed</code> 生成确定性 <code>128×128</code> 掩码表（每个格子含 <code>terrain: grass|forest|water|sand|hill|ramp</code>、<code>elevation</code>、<code>rampDir</code>），起步片区 <code>center_lake</code>（<code>x∈[56..71], z∈[56..71]</code>）保证至少 70% 为可建平地并含湖岸与初始十字路。</li>
+      <li><strong>Golden Hash 回归测试</strong>：对默认 <code>seed</code> 的地形字节流做 SHA-256 单元测试，确保重构不改变玩家世界地形；前端通过 <code>GET /api/town/chunks/:cx/:cz/terrain</code> 拉取同源地形，杜绝前后端算法漂移。</li>
+    </ul>
+
+    <h3>地形合法性白名单矩阵（服务端强校验）</h3>
+    <table>
+      <thead>
+        <tr><th>模型类别</th><th>合法地形</th><th>高程与邻接要求</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>常规建筑（1×1 ~ 4×4）</td><td><code>grass | forest</code></td><td>全部 <code>w×h</code> 格位于已解锁片区、同高程、无道路/建筑占用（旋转后交换 w/h）</td></tr>
+        <tr><td>山顶高空设施白名单</td><td><code>grass | forest | hill</code></td><td>仅限 <code>energia/torre_celular</code>、<code>energia/parque_eolico</code> 等白名单 ID，允许建在 <code>elevation=0.6</code> 台地</td></tr>
+        <tr><td>坡地建筑</td><td><code>ramp</code></td><td>仅限 <code>residencial/casa_encosta</code>，自动对齐 <code>rampDir</code></td></tr>
+        <tr><td>水面设施（1×1 ~ 3×3）</td><td><code>water</code></td><td>木码头（<code>trapiche</code>）、深水港（<code>porto</code> 2×2）、潮汐发电厂（<code>usina_mare</code> 2×2）、水力发电（<code>hidreletrica</code> 3×3）、浮动花园（<code>jardim_flutuante</code> 3×3）等全占地须为 <code>water</code>（港口/码头至少一边邻陆）；桥梁（<code>ponte</code>）两端接陆地道路</td></tr>
+        <tr><td>装饰家具 / 植被 / 附件</td><td><code>grass | sand | sidewalk</code></td><td><code>mobiliario / vegetacao / anexos</code> 全部纳入数据驱动目录，支持自由点缀街区</td></tr>
+      </tbody>
+    </table>
+
+    <h2>2. 资产管线与真实渲染预算（Desktop-First）</h2>
+    <div class="grid2">
+      <div class="box">
+        <h3>2.1 上游 CC0 资产实测体量与分发</h3>
+        <ul>
+          <li>实测 <code>kayquer/kit-cidade-lowpoly</code>（CC0 1.0，<strong>锁定上游 commit SHA + 仓库 <code>NOTICE</code></strong>）：
+            <br/>• <code>models/</code>（Tier 1）：207 个共 <strong>11.3 MB</strong> → 随安装包/本地磁盘预置至 <code>&lt;dataDir&gt;/town-assets/</code>，彻底消除国内访问 jsDelivr/GitHub 失败风险。
+            <br/>• <code>variants/detail/</code>（Tier 2）：207 个共 33.8 MB → Phase 3 按需代理缓存（LRU 上限 200 MB）。
+            <br/>• <code>variants/pbr/</code>（Tier 3）：207 个共 90.4 MB → Phase 3 按需代理缓存 + SHA-256 校验。
+            <br/>• <code>variants/motion/</code>：<strong>173/207</strong> 个（13.7 MB），缺失的 34 个静默降级为静态模型。
+          </li>
+          <li><strong>目录自动化脚本</strong>：编写 <code>scripts/town/gen-catalog.mjs</code> 实测每个 GLB 的真实 <code>Box3</code> 包围盒换算占地 <code>(w, h)</code>，并与中文覆盖表合并生成 <code>town-catalog.json</code>，CI 校验全部 modelId 存在。</li>
+        </ul>
+      </div>
+      <div class="box">
+        <h3>2.2 顶点色烘焙 + 诚实的 Draw Call 预算</h3>
+        <ul>
+          <li><strong>为什么不能直接按“每色一材质”实例化</strong>：上游单模型含 4–12 个材质，若直接按子 Mesh 分组，仅 6 种地形就会产生 24–72 Draw Call，再叠加阴影 Pass（×2）会直接突破预算。</li>
+          <li><strong>构建期顶点色烘焙（Vertex-Color Baking）</strong>：预处理脚本将每个 base GLB 的纯色材质烘焙为顶点色（单模型收敛为 <strong>1 个 Mesh + 1 个共享 PBR 材质</strong>），单个 <code>16×16</code> Chunk 的地形 InstancedMesh 严格 ≤ 6 次 Draw Call。</li>
+          <li><strong>桌面端（1080p）真实帧预算</strong>：Phase 1 单片区（16×16）主通道 + 阴影通道总计 <strong>≤ 60 Draw Calls</strong>，显存 ≤ 150 MB，稳跑 60 FPS；Phase 2（<code>3×3</code> 活跃 Chunk + 外环 2D 轮廓裙边防空洞）总计 ≤ 160 Draw Calls，方向光阴影盒动态紧跟 <code>controls.target</code>（±26 世界单位）。</li>
+          <li><strong>健壮性与清理</strong>：监听 <code>webglcontextlost/restored</code>、<code>document.visibilityState</code> 隐藏暂停渲染、路由卸载完整 <code>dispose()</code> 所有 Geometry/Material/Renderer，保证 <code>renderer.info.memory</code> 归零。</li>
+        </ul>
+      </div>
+    </div>
+
+    <h3>2.3 同作者（<code>kayquer</code>）CC0 1.0 生态复用清单与合规边界</h3>
+    <table>
+      <thead>
+        <tr><th>上游仓库</th><th>协议</th><th>复用内容与对应阶段</th><th>合规边界</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>kayquer/kit-cidade-lowpoly</code></td><td>CC0 1.0</td><td>主资产包：18 大类 207 款建筑/基建/路网/车辆 GLB（Phase 1–6 全程）</td><td>锁 commit SHA + 仓库 <code>NOTICE</code></td></tr>
+        <tr><td><code>kayquer/guardiao_da_agua_js</code></td><td>CC0 1.0（除 SFX）</td><td><code>assets/icons/svg/</code> 建筑与分类 SVG 图标（Phase 2 商店）；<code>RoadNetwork.js</code> / <code>BuildingEfficiency.js</code> / <code>SimulatedWeather.js</code> 仿真算法参考（Phase 4）</td><td><strong>严禁引入 <code>Sounds/SFX/</code>（付费版权音效）</strong>；仅复用 CC0 代码与 SVG</td></tr>
+        <tr><td><code>kayquer/low-poly-characters-rigged-animated</code></td><td>CC0 1.0</td><td>55 款带骨骼动画（<code>idle/walk/wave/cheer</code>）低模角色 GLB（Phase 5 街道行人 + 生产大楼/Swarm 巡逻成员）</td><td>按需加载，复用 <code>SkeletonUtils</code> 克隆</td></tr>
+        <tr><td><code>kayquer/cidade-br-raytracing</code></td><td>CC0 1.0</td><td>WebGL 雨天、水洼与反射材质 Shader 参考（Phase 6「细雨星夜」天气滤镜）</td><td>仅借鉴轻量屏幕/粗糙度反射思路，不引入全路径追踪开销</td></tr>
+        <tr><td><code>rally-cars</code> / <code>brazil-landmarks</code> / <code>flora-brasil</code> / <code>fauna-ameacada-brasil</code> / <code>nature-countryside</code> / <code>agribusiness-props</code></td><td>CC0 1.0 / MIT</td><td>可选远期扩展包（160 街车、40 地标奇观、395 植物、450 动物、65 自然铁路隧道、82 农机）</td><td>按 <code>catalog.json</code> 配置扩展，零代码改动即可热插拔</td></tr>
+      </tbody>
+    </table>
+
+    <h2>3. 后端存储、端口隔离与 API 契约（统一 <code>/api/town/*</code>）</h2>
+
+    <h3>3.1 跨模块只读端口（不直接伸手读其他模块存储）</h3>
+    <p>在 <code>internal/api/town/ports.go</code> 定义只读接口，在 <code>internal/api/wiring.go</code> 注入适配器，任意数据源异常时优雅降级（不影响开城与已有建造）：</p>
+    <pre>type ActivitySource interface {
+    CommitsSince(ctx context.Context, sinceUnix int64) ([]CommitFact, error) // 复用 GitFootprintStore
+    DailyTodosCleared(day string) (cleared bool, count int, err error)        // 复用 DailyJournalStore（须 count &gt;= 1）
+    AIDialogueCount(day string) (int, error)                                  // 复用 AIFootprintStore
+}</pre>
+
+    <h3>3.2 完整状态模型（<code>internal/api/town/store.go</code>）</h3>
+    <pre>// 持久化：优先复用 internal/storage SQLite（或带 .bak 备份的原子 JSON），保存 1 份可校验 Undo 快照
+type TownState struct {
+    SchemaVersion     int                    `json:"schemaVersion"`
+    Version           int64                  `json:"version"`           // 乐观锁版本号，写接口须带 If-Match / version
+    Seed              int64                  `json:"seed"`
+    MapSize           int                    `json:"mapSize"`           // 128
+    ChunkSize         int                    `json:"chunkSize"`         // 16
+    BaselineDay       string                 `json:"baselineDay"`       // 开启玩法当日 YYYY-MM-DD（不回溯历史 370 天）
+    CityLevel         int                    `json:"cityLevel"`         // 1..20
+    CityXP            int                    `json:"cityXp"`
+    UnlockedDistricts []string               `json:"unlockedDistricts"` // ['chunk_3_3']（16×16 片区 ID）
+    Balance           TownBalance            `json:"balance"`           // credits, compute, reputation(Phase 2)
+    SettledDays       map[string]DayQuota    `json:"settledDays"`       // 滚动保留近 60 天日配额与已结算集合
+    Roads             []RoadCell             `json:"roads"`
+    Placements        []BuildingInstance     `json:"placements"`        // {id, x, z, w, h, modelId, tier, rot, locked, investedCredits, label, builtAt}
+    Inventory         []StashedBuilding      `json:"inventory"`         // 城市收纳箱：暂存建筑，保留 modelId/tier/investedCredits/label，不计占地与产出
+    DistrictBindings  map[string]string      `json:"districtBindings"`  // districtId -&gt; projectId（纯本地隐私字段，Phase 7 观光快照强制剥离）
+    BuildingBindings  map[string]string      `json:"buildingBindings"`  // buildingId -&gt; projectId / swarmId（纯本地隐私字段，Phase 7 观光快照强制剥离）
+    PendingBlueprints []TownBlueprint        `json:"pendingBlueprints"` // Phase 3 多槽位蓝图（含 id, baseVersion, expiresAt）
+    UpdatedAt         int64                  `json:"updatedAt"`
+}</pre>
+
+    <h3>3.3 统一 API 契约（全部走现有 <code>/api/*</code> 鉴权与 Origin 中间件）</h3>
+    <table>
+      <thead>
+        <tr><th>接口</th><th>读写与幂等语义</th><th>并发 / 安全 / 回滚规则</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>GET /api/town/state</code></td><td><strong>纯只读（零写副作用）</strong>，返回 <code>ETag / version</code> 与基础状态（可选 <code>?chunks=3_3,3_4</code> 按需拉取）</td><td>可安全重试与缓存；绝不在 GET 里执行账本写入</td></tr>
+        <tr><td><code>POST /api/town/settle</code></td><td>显式触发一次增量结算（前端进入 <code>#/town</code> 时调用）</td><td>按宿主本地时区 + <code>baselineDay</code> 幂等入账，返回本次新增明细用于生产大楼飘字回放</td></tr>
+        <tr><td><code>GET /api/town/chunks/:cx/:cz/terrain</code></td><td>返回 Go 权威生成的该 <code>16×16</code> 片区地形掩码</td><td>带 <code>Cache-Control: immutable</code>（绑定 <code>seed</code>）</td></tr>
+        <tr><td><code>POST /api/town/buy</code></td><td>买楼落子（必传 <code>operationId</code> + <code>version</code>）</td><td>幂等去重；版本冲突返回 <code>409</code>；服务端全量校验片区解锁、地形白名单、<code>w×h</code> 占位、等级与余额；更新后清空过期 Undo</td></tr>
+        <tr><td><code>PATCH /api/town/placements/:id</code></td><td>免费整栋搬迁 / 旋转 / 锁定 <code>locked</code> / 升阶 <code>tier</code>（必传 <code>version</code>）</td><td>搬迁与旋转保留 Tier 与 <code>investedCredits</code> 并重新校验新位置占地与地形；升阶累加 <code>investedCredits</code></td></tr>
+        <tr><td><code>POST /api/town/placements/:id/stash</code><br/><code>POST /api/town/inventory/:id/place</code></td><td>城市收纳箱暂存与重新落子（必传 <code>version</code>）</td><td>暂存移除占地但完整保留 <code>modelId/tier/investedCredits/label</code>（锁定建筑返回 <code>403 LOCKED</code>）；重新落子免费并全量校验新格地形与占位</td></tr>
+        <tr><td><code>POST /api/town/layout/apply</code></td><td>整理模式批量原子提交（搬迁 + 暂存 + 重摆，必传 <code>operationId</code> + <code>version</code>）</td><td>服务端在克隆态上全量校验无重叠、合法地形、未触碰 <code>locked</code> 建筑后一次性提交，提交前自动拍 Undo 快照</td></tr>
+        <tr><td><code>DELETE /api/town/placements/:id</code></td><td>拆除未锁定建筑（必传 <code>version</code>）</td><td>退还 <code>floor(0.5 × investedCredits)</code>；锁定建筑返回 <code>403 LOCKED</code></td></tr>
+        <tr><td><code>POST /api/town/undo</code></td><td>恢复上一次建造/拆除/蓝图批复前的快照</td><td><strong>仅回滚 balance/placements/roads/locks，绝不回滚已结算收入 <code>settledDays</code></strong>；若快照后已产生新的手动写操作则失效返回 <code>409</code></td></tr>
+        <tr><td><code>PUT /api/town/roads</code></td><td>批量铺设/清除道路与桥梁（单次最多 64 格，必传 <code>version</code>）</td><td>校验陆地/桥梁合法性并扣信用点</td></tr>
+        <tr><td><code>POST /api/town/districts/unlock</code></td><td>购买相邻 <code>16×16</code> 片区（Phase 2）</td><td>校验邻接性、等级/声望门槛与指数递增地价</td></tr>
+        <tr><td><code>GET /api/town/telemetry</code></td><td>（Phase 3）只读输出城市体检报告</td><td>对用户自定义建筑 <code>label</code>/项目名做长度截断与转义，防 Prompt Injection</td></tr>
+        <tr><td><code>POST /api/town/blueprints</code></td><td>（Phase 3）Agent 规划师提交蓝图提案（带 <code>TTL=24h</code>）</td><td><strong>最小权限</strong>：规划师 CLI 凭据仅允许 <code>GET telemetry</code> 与 <code>POST blueprints</code>，禁止调用 <code>approve</code>；拒绝触碰 <code>locked</code> 建筑</td></tr>
+        <tr><td><code>POST /api/town/blueprints/:id/approve</code><br/><code>POST /api/town/blueprints/:id/reject</code></td><td>（Phase 3）用户审批或拒绝指定蓝图</td><td>批准时针对最新 <code>TownState</code> <strong>全量重校验</strong>（过期/余额不足/已被占则 <code>409</code>），批准前自动拍 Undo 快照并记审计日志</td></tr>
+        <tr><td><code>GET /api/town/assets/*path</code></td><td>提供本地预置或按需缓存的 CC0 GLB 资产</td><td>路径白名单防目录穿越；响应 <code>Cache-Control: immutable</code></td></tr>
+      </tbody>
+    </table>
+
+    <h2>4. 前端架构、路由接入与 Web Worker 仿真（Phase 2）</h2>
+    <ul>
+      <li><strong>路由与设计系统对齐</strong>：接入现有 hash 路由 <code>#/town</code>（<code>React.lazy</code> 独立分包）；生产 UI 全部使用 <code>frontend/src/styles/tokens.css</code>（支持深浅主题）与 <code>icons.tsx</code> SVG 图标，遵守 <code>prefers-reduced-motion</code>（减弱动效时关闭飘字与自动环绕）及快捷键输入焦点保护（<code>input/textarea</code> 聚焦时忽略 <code>R/M</code>）。</li>
+      <li><strong>桌面端专用拦截（Phase 1）</strong>：组件入口读取 <code>useLayout().phone</code>，手机端直接返回轻量提示页，不初始化 WebGL 与 Three.js。</li>
+      <li><strong>双向拾取</strong>：生产实现同时支持「点建筑 Mesh = 选楼」与「点地面网格 = 选空地」，解决高楼遮挡背后地块的问题；跳转至会话/项目前将当前相机坐标持久化到 <code>view-state</code> 以便返回无缝恢复。</li>
+      <li><strong>Web Worker 仿真（Phase 2）</strong>：通过 <code>sim-protocol.ts</code> 定义固定消息协议，1Hz 逻辑 Tick + 20Hz 车辆位置使用 <code>Float32Array</code> Transferable 传递；跨 Chunk 通勤采用宏观 OD 统计，本地 <code>3×3</code> 活跃 Chunk 仅渲染受上限约束（≤ 32 辆）的视觉车流。</li>
+    </ul>
+
+    <h2>5. Phase 1 桌面端验收清单</h2>
+    <ul>
+      <li><strong>后端单测</strong>：地形生成 Golden Hash、地形×建筑白名单矩阵、基线日不回溯历史、空待办不发钱、<code>operationId</code> 幂等、<code>version</code> 冲突 409、Undo 不回滚已结算收入。</li>
+      <li><strong>前端与渲染实测</strong>：桌面端 1280×720 与 1920×1080 实开无 HUD 重叠、首次进入可交互 &lt; 2s、稳态 60 FPS、<code>webglcontextlost</code> 恢复不黑屏、离开 <code>#/town</code> 后 <code>renderer.info.memory</code> 归零；手机视口优雅展示桌面端提示。</li>
+    </ul>
+  </div>
+</body>
+</html>

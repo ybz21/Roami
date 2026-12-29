@@ -148,6 +148,11 @@ export function buildSettings(deps: {
             options: [{ value: 'cozy', label: t('set.densityCozy') }, { value: 'compact', label: t('set.densityCompact') }],
           },
         },
+        {
+          id: 'townEntryEnabled', label: t('town.entrySetting'), desc: t('town.entrySettingHelp'), key: 'townEntryEnabled',
+          badge: 'exp', keywords: 'town city 3d 城建 城市 日历',
+          control: { kind: 'switch', get: () => prefs.townEntryEnabled === true, set: (on) => deps.setPrefs({ townEntryEnabled: on }) },
+        },
       ],
     },
     {

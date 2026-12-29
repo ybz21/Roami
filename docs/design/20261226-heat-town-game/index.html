@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Roami City 桌面端 3D 城建 — 设计总览（v2.0 收敛定稿）</title>
+  <style>
+    :root {
+      --bg-base: #0d1117;
+      --bg-container: #161b22;
+      --border: #30363d;
+      --border-subtle: #21262d;
+      --text-bright: #e6edf3;
+      --text-dim: #8b949e;
+      --accent: #58a6ff;
+      --accent-soft: rgba(88, 166, 255, 0.14);
+      --ok: #3fb950;
+      --ok-soft: rgba(63, 185, 80, 0.14);
+      --warn: #d29922;
+      --warn-soft: rgba(210, 153, 34, 0.14);
+      --purple: #bc8cff;
+      --r-sm: 10px;
+      --r-card: 14px;
+      --r-pill: 999px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; background: var(--bg-base); color: var(--text-bright);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      line-height: 1.65;
+    }
+    .wrap { max-width: 1080px; margin: 0 auto; padding: 32px 24px 64px; }
+    .eyebrow { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--accent); font-weight: 600; }
+    h1 { margin: 6px 0 10px; font-size: 26px; font-weight: 600; }
+    .lead { color: var(--text-dim); font-size: 14px; max-width: 820px; margin: 0 0 28px; }
+    .nav-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 16px; margin-bottom: 36px; }
+    .nav-card {
+      display: block; text-decoration: none; color: inherit;
+      background: var(--bg-container); border: 1px solid var(--border-subtle);
+      border-radius: var(--r-card); padding: 20px; transition: border-color 0.15s, transform 0.15s;
+    }
+    .nav-card:hover { border-color: var(--accent); transform: translateY(-2px); }
+    .nav-card.primary { border-color: rgba(88, 166, 255, 0.48); background: linear-gradient(180deg, rgba(88,166,255,0.09), var(--bg-container)); }
+    .badge {
+      display: inline-block; font-size: 11px; padding: 2px 10px; border-radius: var(--r-pill);
+      background: var(--accent-soft); color: var(--accent); margin-bottom: 10px; font-weight: 600;
+    }
+    .badge.ok { background: var(--ok-soft); color: var(--ok); }
+    .badge.warn { background: var(--warn-soft); color: var(--warn); }
+    .nav-card h2 { margin: 0 0 6px; font-size: 16px; }
+    .nav-card p { margin: 0; font-size: 13px; color: var(--text-dim); }
+    .section { border-top: 1px solid var(--border-subtle); padding-top: 28px; margin-top: 28px; }
+    .section h2 { font-size: 18px; margin: 0 0 14px; }
+    .pillars { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+    @media (max-width: 820px) { .pillars { grid-template-columns: 1fr 1fr; } }
+    .pillar {
+      background: var(--bg-container); border: 1px solid var(--border-subtle);
+      border-radius: var(--r-sm); padding: 14px;
+    }
+    .pillar .tag { font-size: 11px; font-weight: 600; margin-bottom: 4px; display: block; }
+    .pillar strong { display: block; font-size: 14px; margin-bottom: 4px; }
+    .pillar span { font-size: 12px; color: var(--text-dim); }
+    .roadmap { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+    @media (max-width: 760px) { .roadmap { grid-template-columns: 1fr; } }
+    .phase {
+      background: var(--bg-container); border: 1px solid var(--border-subtle);
+      border-radius: var(--r-card); padding: 16px 18px;
+    }
+    .phase h3 { margin: 0 0 8px; font-size: 15px; }
+    .phase ul { margin: 0; padding-left: 18px; font-size: 13px; color: var(--text-dim); }
+    .phase li { margin-bottom: 5px; }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; background: rgba(110,118,129,0.2); padding: 1px 5px; border-radius: 4px; color: var(--text-bright); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="eyebrow">Roami Design Proposal · v2.0 Phase 0 收敛定稿 · Desktop-First</div>
+    <h1>Roami City：128×128 虚构山海大世界与 207 款 CC0 模型的桌面端 3D 城建</h1>
+    <p class="lead">
+      将日常真实工作足迹（Git Commit、每日待办清零，以及后续阶段的 GitHub PR 与有效任务算力回馈）单轨结算为城建资金，
+      在 <code>128×128</code>（64 个 <code>16×16</code> 行政片区）的虚构沿海山海世界里建设、升级并观看 AI 智能体在生产大楼中工作的 3D 城市。
+      <strong>Phase 1 聚焦桌面端垂直切片</strong>，不打扰主工作流、零首屏包体增长。
+    </p>
+
+    <div class="nav-grid">
+      <a class="nav-card primary" href="./prototype.html">
+        <span class="badge ok">视觉概念稿</span>
+        <h2>3D 城建概念原型（prototype.html）</h2>
+        <p>直连 CC0 GLB 模型的 24×24 视觉与交互演示：360° 旋转、战略小地图飞跃、生产大楼高亮、商店购买与旋转。</p>
+      </a>
+      <a class="nav-card" href="./product.html">
+        <span class="badge">产品 + 完整数值附录</span>
+        <h2>产品与数值设计（product.html）</h2>
+        <p>单轨 2+1+1 经济、反刷基线日规则、64 片区 × 20 级成长、建筑数值表、公式表、3 份样例账本与 Non-Goals。</p>
+      </a>
+      <a class="nav-card" href="./tech.html">
+        <span class="badge warn">工程实现契约</span>
+        <h2>技术架构设计（tech.html）</h2>
+        <p>Go 权威地形、顶点色烘焙与真实 Draw Call 预算、Web Worker 仿真协议、/api/town/* 幂等并发与蓝图安全护栏。</p>
+      </a>
+      <a class="nav-card" href="./catalog.html">
+        <span class="badge ok">207 款全量价格目录</span>
+        <h2>全量建筑与价格目录（catalog.html）</h2>
+        <p>18 大类 207 款模型完整表：按 Lv.1–Lv.20 等级解锁、信用点/算力/声望定价、Tier2/3 升阶价与占地地形筛选。</p>
+      </a>
+      <a class="nav-card" href="./review.md">
+        <span class="badge">9 项 P0 已清零</span>
+        <h2>设计评审记录（review.md）</h2>
+        <p>独立设计 Review 核查到的上游资产实测体量、仓库代码现状与全部 P0/P1 问题清单。</p>
+      </a>
+    </div>
+
+    <div class="section">
+      <h2>一、四大核心支柱（v2.0 收敛定稿）</h2>
+      <div class="pillars">
+        <div class="pillar">
+          <span class="tag" style="color:var(--ok)">信用点 · 唯一通用资金</span>
+          <strong>单轨幂等结算</strong>
+          <span>Phase 1 仅接 Commit 与每日待办清零（开启当日为基线日），90% 建筑与铺路只花信用点。</span>
+        </div>
+        <div class="pillar">
+          <span class="tag" style="color:var(--accent)">算力 · 能源与规划</span>
+          <strong>驱动生产楼与 Agent</strong>
+          <span>支撑高阶设施运转与 Phase 3 的 Agent 蓝图规划师（不以“多烧 Token”换钱，严格日上限）。</span>
+        </div>
+        <div class="pillar">
+          <span class="tag" style="color:var(--warn)">声望 · 永久解锁门槛</span>
+          <strong>Phase 2 接入 PR 源</strong>
+          <span>Phase 1 先以城市等级 Lv 解锁；Phase 2 独立立项 GitHub PR 同步后引入只升不降的声望门槛。</span>
+        </div>
+        <div class="pillar">
+          <span class="tag" style="color:var(--purple)">宜居度 · 正向增益仿真</span>
+          <strong>只增不崩、零焦虑</strong>
+          <span>环境与管网达标带来最高 1.5× 正向加成，缺电/离线仅降速至 0.5× 并发体检告警，永不破产塌房。</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="section">
+      <h2>二、7 阶段可独立交付路线图（桌面端优先，详见 <code>phases/</code> 目录）</h2>
+      <div class="roadmap">
+        <a class="nav-card" href="./phases/phase-1-backend-and-assets.html">
+          <span class="badge ok">Phase 1 · 后端底座</span>
+          <h2>Go 权威地形、账本与本地资产</h2>
+          <p><code>/api/town/*</code> 纯读 state + 幂等 buy/undo、Go 128×128 地形 Golden Hash、11.3MB 基础 GLB 本地代理与顶点色烘焙。</p>
+        </a>
+        <a class="nav-card" href="./phases/phase-2-desktop-mvp-city.html">
+          <span class="badge ok">Phase 2 · 桌面 MVP</span>
+          <h2>云湖 16×16 桌面端 3D 城建</h2>
+          <p><code>#/town</code> 懒加载路由、InstancedMesh 渲染、<strong>全量 207 款配置驱动商店</strong>（按 Lv.1–20 解锁）、免费搬迁/收纳箱与退页 GPU 归零。</p>
+        </a>
+        <a class="nav-card" href="./phases/phase-3-world-streaming-districts.html">
+          <span class="badge">Phase 3 · 大世界</span>
+          <h2>128×128 流式加载与多格奇观</h2>
+          <p><code>3×3</code> 活跃 Chunk 流式切换、64 片区购地、三层缩放战略大地图、道路自动拼接与 2×2/3×3/4×4 多格地标。</p>
+        </a>
+        <a class="nav-card" href="./phases/phase-4-world-simulation.html">
+          <span class="badge">Phase 4 · 世界仿真</span>
+          <h2>Web Worker 正向仿真与车流</h2>
+          <p>1 游戏日=15 分钟、48h 离线闭式补算、水电绿化 BFS 正向增益（0.5×–1.5×）、热力图层与 A* 车流。</p>
+        </a>
+        <a class="nav-card" href="./phases/phase-5-roami-entity-projection.html">
+          <span class="badge warn">Phase 5 · 实体映射</span>
+          <h2>Project / 会话 / Swarm 与 PR 声望</h2>
+          <p>GitHub PR 同步与 <code>is_merge</code> 扩展、Project 绑定片区、Session 入驻生产楼与 Swarm 总部只读投影。</p>
+        </a>
+        <a class="nav-card" href="./phases/phase-6-agent-planner-pbr-collection.html">
+          <span class="badge warn">Phase 6 · 智能规划</span>
+          <h2>Agent 蓝图规划师与三阶 PBR</h2>
+          <p>最小权限规划师蓝图预览审批 + 区域锁、按需缓存 detail/pbr/motion 三阶进化、207 图鉴与脱敏明信片。</p>
+        </a>
+        <a class="nav-card" href="./phases/phase-7-ws-tunnel-visiting.html">
+          <span class="badge">Phase 7 · 远期观光</span>
+          <h2>反向 WebSocket 隧道与 3D 实时观光</h2>
+          <p>本机主动出站连轻量网关注册名录（数据不上传托管），访客经 WebSocket 只读 3D 漫游并实时围观建城。</p>
+        </a>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

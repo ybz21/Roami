@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Phase 2：桌面端 3D 城建 MVP（云湖起步 16×16 片区）— Roami City</title>
+  <link rel="stylesheet" href="./phase.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <nav class="crumb">
+        <a href="../index.html">总览</a>
+        <span>/</span>
+        <a href="../product.html">产品与数值</a>
+        <span>/</span>
+        <a href="../tech.html">技术架构</a>
+        <span>/</span>
+        <a href="../prototype.html">3D 原型</a>
+      </nav>
+      <nav class="phase-pills" aria-label="阶段导航">
+        <a href="./phase-1-backend-and-assets.html">Phase 1</a>
+        <a class="active" href="./phase-2-desktop-mvp-city.html">Phase 2</a>
+        <a href="./phase-3-world-streaming-districts.html">Phase 3</a>
+        <a href="./phase-4-world-simulation.html">Phase 4</a>
+        <a href="./phase-5-roami-entity-projection.html">Phase 5</a>
+        <a href="./phase-6-agent-planner-pbr-collection.html">Phase 6</a>
+        <a href="./phase-7-ws-tunnel-visiting.html">Phase 7</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <div class="eyebrow">Roami City Roadmap · Phase 2 / 6</div>
+    <h1>Phase 2：桌面端 3D 城建 MVP（云湖起步 16×16 片区）</h1>
+
+    <div class="meta-row">
+      <span class="chip ok">前置依赖：Phase 1（后端 /api/town/* 与本地基础 GLB 就绪）</span>
+      <span class="chip">平台：仅桌面端</span>
+      <span class="chip accent">预计工期：4–6 天</span>
+    </div>
+
+    <div class="goal-box">
+      <div class="label">交付目标</div>
+      上线立即可玩的桌面端 <code>#/town</code> 独立 3D 城建页，接通真实 Commit 与待办入账，稳跑 60 FPS 且零首屏包体增长。
+    </div>
+
+    <section class="section">
+      <h2>1. 核心交付范围</h2>
+      <div class="card-grid">
+        <article class="card">
+          <h3>1.1 路由接入与桌面端门禁</h3>
+          <ul>
+            <li>在现有 hash 路由接入 <code>#/town</code>，组件经 <code>React.lazy()</code> 独立分包（不污染主入口 chunk）。</li>
+            <li>入口读取 <code>useLayout().phone</code>：手机端返回简洁桌面端提示页，<strong>不加载 Three.js 与 WebGL</strong>。</li>
+            <li>首页「日历」入口：默认关闭（opt-in，在设置中开启后在日历顶栏显示一枚静态「3D 城市」入口按钮，零主动通知/弹窗）。</li>
+          </ul>
+        </article>
+
+        <article class="card">
+          <h3>1.2 Three.js 场景与顶点色 InstancedMesh 渲染</h3>
+          <ul>
+            <li>文件：<code>frontend/src/features/town/town-scene.ts</code></li>
+            <li>拉取起步片区 <code>chunk_3_3</code>（<code>16×16</code>）Go 权威地形，按烘焙后的单材质模型使用 <code>THREE.InstancedMesh</code> 批处理地形与道路（主通道 + 阴影通道总 Draw Call ≤ 60）。</li>
+            <li><code>OrbitControls</code> 平滑阻尼、俯仰角限位、<code>controls.target</code> 边界钳制；支持 <code>R</code> 键旋转朝向（输入框/IME 聚焦时自动忽略快捷键）。</li>
+            <li>双向射线拾取：同时支持「点击建筑 Mesh = 选楼」与「点击地面 = 选格」，解决高楼遮挡问题。</li>
+            <li>健壮性：<code>webglcontextlost/restored</code> 恢复、<code>document.visibilityState</code> 隐藏暂停 rAF、路由卸载完整 <code>dispose()</code> 所有几何体/材质/Renderer。</li>
+          </ul>
+        </article>
+
+        <article class="card full">
+          <h3>1.3 桌面端 UI 与全量 207 款配置驱动商店（严守 Roami UI 规范）</h3>
+          <ul>
+            <li>全部样式引用 <code>frontend/src/styles/tokens.css</code>（支持深浅主题），货币与状态图标全部使用 <code>frontend/src/icons.tsx</code> SVG 图标（不使用 emoji 符号），商店分类与建筑图标可复用 <code>kayquer/guardiao_da_agua_js/assets/icons/svg/</code>（CC0 1.0，绝不引入其 <code>Sounds/SFX/</code>），遵守 <code>prefers-reduced-motion</code> 与 <code>:where(html[data-pointer="fine"])</code> 悬停门禁。</li>
+            <li>直接读取全量 <a href="../catalog.html" style="color:var(--accent)"><code>catalog.json</code>（18 大类 207 款单元）</a>，一套通用 <code>w×h</code> 占地校验 + 地形白名单 + GLB 加载器全量支持所有单元，商店按玩家当前 <code>Lv.1–Lv.20</code> 逐级解锁展示（含分类筛选与搜索），支持购买落子、旋转 90°、<strong>免费整栋搬迁</strong>、<strong>城市收纳箱暂存重摆</strong>（零损耗、保留升阶）、拆除退 50% 与一步撤销（Undo）。</li>
+            <li><strong>生产大楼真实事件回放</strong>：进入 <code>#/town</code> 调用 <code>POST /api/town/settle</code>，把本次真实新增的 Commit/待办信用点在对应生产大楼上方以飘字回放（不二次加钱）；提供「高亮生产楼」开关（使用预创建统一半透明材质，绝不改共享原材质）。</li>
+          </ul>
+        </article>
+      </div>
+    </section>
+
+    <section class="section">
+      <h2>2. 验收清单</h2>
+      <ul class="checklist">
+        <li><input type="checkbox" disabled /><span>桌面端 <code>1280×720</code> 与 <code>1920×1080</code> 深浅主题实开核验：无 HUD 重叠、无文档滚动条、商店与底部控制条布局清爽。</span></li>
+        <li><input type="checkbox" disabled /><span>真实走通「本地提交 1 次 Commit / 勾完今日待办 → 打开 <code>#/town</code> → 信用点真实入账 + 生产楼飘字 → 买楼 → 旋转 → 拆除 → 撤销」全流程。</span></li>
+        <li><input type="checkbox" disabled /><span>性能实测：首次可交互 <code>&lt; 2s</code>、稳态 <code>60 FPS</code>、离开 <code>#/town</code> 后 <code>renderer.info.memory</code> 归零；手机视口优雅显示桌面端提示。</span></li>
+        <li><input type="checkbox" disabled /><span><code>npm run build</code>（含 <code>i18n:check</code>、<code>hover:check</code>、<code>tsc --noEmit</code>）与前端单测全绿。</span></li>
+        <li><input type="checkbox" disabled /><span><strong>前端严格隔离验证</strong>：全部代码收口在 <code>frontend/src/features/town/</code>，主入口 bundle 零 Three.js 渗入（CI 检查非 <code>features/town/</code> 目录禁止 import <code>three</code> 或 <code>town</code> 内部子模块），关闭日历入口后首页零城建请求与状态。</span></li>
+      </ul>
+    </section>
+
+    <nav class="pager">
+      <a href="./phase-1-backend-and-assets.html">
+        <span class="dir">← 上一阶段</span>
+        <strong>Phase 1：Go 后端底座与本地资产</strong>
+      </a>
+      <a class="next" href="./phase-3-world-streaming-districts.html">
+        <span class="dir">下一阶段 →</span>
+        <strong>Phase 3：128×128 大世界与多格奇观</strong>
+      </a>
+    </nav>
+  </main>
+</body>
+</html>

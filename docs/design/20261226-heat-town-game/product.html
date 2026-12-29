@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>产品与数值设计 — Roami City 桌面端 3D 城建（v2.0 收敛定稿）</title>
+  <style>
+    :root {
+      --bg-base: #0d1117;
+      --bg-container: #161b22;
+      --border: #30363d;
+      --border-subtle: #21262d;
+      --text-bright: #e6edf3;
+      --text-dim: #8b949e;
+      --accent: #58a6ff;
+      --ok: #3fb950;
+      --warn: #d29922;
+      --purple: #bc8cff;
+      --r-sm: 10px;
+      --r-card: 14px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; background: var(--bg-base); color: var(--text-bright);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      line-height: 1.65;
+    }
+    .wrap { max-width: 1080px; margin: 0 auto; padding: 28px 24px 72px; }
+    .topbar { display: flex; gap: 16px; align-items: center; margin-bottom: 24px; font-size: 13px; }
+    .topbar a { color: var(--accent); text-decoration: none; }
+    .topbar a:hover { text-decoration: underline; }
+    h1 { font-size: 24px; margin: 0 0 8px; }
+    h2 { font-size: 18px; margin: 34px 0 12px; padding-top: 22px; border-top: 1px solid var(--border-subtle); }
+    h3 { font-size: 15px; margin: 18px 0 8px; color: var(--text-bright); }
+    p, li { font-size: 14px; color: var(--text-dim); }
+    strong { color: var(--text-bright); }
+    table { width: 100%; border-collapse: collapse; margin: 14px 0; font-size: 13px; }
+    th, td { text-align: left; padding: 9px 11px; border-bottom: 1px solid var(--border-subtle); vertical-align: top; }
+    th { color: var(--text-bright); background: var(--bg-container); font-weight: 600; }
+    td { color: var(--text-dim); }
+    .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; margin: 16px 0; }
+    @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--bg-container); border: 1px solid var(--border-subtle);
+      border-radius: var(--r-card); padding: 16px;
+    }
+    .callout {
+      background: var(--bg-container); border-left: 3px solid var(--accent);
+      padding: 12px 16px; border-radius: 0 var(--r-sm) var(--r-sm) 0; margin: 16px 0;
+      font-size: 13px; color: var(--text-dim);
+    }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;
+      background: rgba(110, 118, 129, 0.2); padding: 1px 5px; border-radius: 4px; color: var(--text-bright);
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <nav class="topbar">
+      <a href="./index.html">← 返回总览</a>
+      <a href="./tech.html">技术架构</a>
+      <a href="./prototype.html">视觉概念原型</a>
+      <a href="./review.md">Review 归档</a>
+    </nav>
+
+    <h1>产品与数值设计方案（v2.0 Phase 0 收敛定稿）</h1>
+    <p>本文档定义 <strong>Roami City</strong> 的产品定位、单轨经济与反刷边界、虚构山海 <code>128×128</code> 大世界、20 级与 64 片区成长、数值附录及非目标。<strong>Phase 1 仅面向桌面端</strong>，不打扰主工作流，所有 UI 文案与图标在生产实现中走 Roami <code>tokens.css</code> + SVG 图标体系（不使用货币 emoji 作为唯一区分）。</p>
+
+    <h2>1. 入口、平台范围与术语表</h2>
+    <ul>
+      <li><strong>首期仅桌面端（Desktop-only）</strong>：通过独立懒加载路由 <code>#/town</code> 全屏进入。手机端（<code>useLayout().phone</code>）访问时展示简洁提示「3D 城建暂仅支持桌面端」，暂不做移动端 HUD 适配。</li>
+      <li><strong>不打扰极简首页</strong>：首页「日历」顶部默认不强制显示状态条；用户在设置中开启 Roami City 后，仅展示一枚轻量静态入口按钮，默认静音、不主动发通知/推送。</li>
+      <li><strong>全站唯一 3 个状态词</strong>（其余近义词如“繁荣度/满意度/宏观景气度”一律废弃）：
+        <ul>
+          <li><strong>城市等级（<code>Lv.1–20</code>）</strong>：唯一成长维度，由建城累计经验 XP 驱动，决定商店解锁与可购片区上限。</li>
+          <li><strong>宜居度（<code>0–100%</code>）</strong>：唯一城市环境状态，由绿化邻接、供电/供水覆盖与路网通畅度计算。</li>
+          <li><strong>活跃热力（<code>0.5×–1.5×</code>）</strong>：来自近期真实工作行为的临时景气乘数，只影响视觉活力与 Phase 2 正向税收加成。</li>
+        </ul>
+      </li>
+    </ul>
+
+    <h2>2. 单轨经济模型与反刷边界（2 消耗 + 1 门槛 + 1 状态）</h2>
+    <p>为彻底杜绝“同一笔 Commit 被账本、生产大楼、税收重复发钱”的三重发钱漏洞，确立<strong>唯一记账源原则</strong>：<strong>真实工作事件仅通过 Go 后端账本一次性幂等入账</strong>；生产大楼的 3D 飘字只是对最近已结算入账事件的<strong>视觉回放</strong>，绝不二次加钱。</p>
+
+    <table>
+      <thead>
+        <tr><th>通货 / 指标</th><th>落地阶段</th><th>唯一数据源与结算规则</th><th>防刷与反膨胀约束</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong style="color:var(--ok)">信用点（通用资金）</strong></td>
+          <td><strong>Phase 1</strong></td>
+          <td>1) <code>GitFootprintStore</code> 唯一 Commit OID：每笔 <code>+12</code>（Phase 1 统计全部唯一 OID；Phase 2 扩展 <code>is_merge</code> 后排除合并提交）<br/>2) <code>DailyJournalStore</code> 每日待办清零：<code>+30</code><br/>3) 首次开启玩法赠送启动资金 <code>300</code></td>
+          <td>• <strong>基线日锁定</strong>：仅结算开启玩法当日（<code>baselineDay</code>）之后的新记录，绝不回溯 370 天老仓库历史。<br/>• <strong>待办防空刷</strong>：须当日 <code>total ≥ 1</code> 且 <code>done === total</code>，补签历史日期不发。<br/>• <strong>时区与上限</strong>：按宿主本地时区（<code>time.Local</code>）自然日结算，Commit 单日上限 <code>240</code>（20 笔）。</td>
+        </tr>
+        <tr>
+          <td><strong style="color:var(--accent)">算力（能源与规划）</strong></td>
+          <td>Phase 1 基础 / Phase 3 规划</td>
+          <td>1) <code>AIFootprintStore</code> 有效对话/任务轮次：每轮 <code>+6</code><br/>2) <em>可选（默认关闭）</em>：Phase 3 才开放基于有效完成任务的算力回馈，<strong>不按“多烧 Token 换钱”计费</strong></td>
+          <td>• 单日上限 <code>120</code>。<br/>• 用于建造能源/科技类建筑、升阶 Tier 2/3 与 Phase 3 委托 Agent 蓝图规划。</td>
+        </tr>
+        <tr>
+          <td><strong style="color:var(--warn)">声望（只累计不消耗）</strong></td>
+          <td><strong>Phase 2</strong>（PR 同步独立立项后）</td>
+          <td>Phase 1 不依赖声望（按城市等级 Lv 解锁）；Phase 2 接入 GitHub PR 同步后，合并 PR <code>+15</code>、Review <code>+4</code>（按 <code>repo#num</code> 幂等去重）</td>
+          <td>• 作为高级地标与远区购地批文的永久里程碑门槛；同步奖励信用点（单日上限 120）。</td>
+        </tr>
+        <tr>
+          <td><strong style="color:var(--purple)">宜居度（环境状态）</strong></td>
+          <td>Phase 1 静态 / Phase 2 仿真</td>
+          <td>基础 <code>60%</code> + 绿地/生态建筑邻接加成（上限 +40%）- Phase 2 工业污染/缺电折减（下限 50%）</td>
+          <td>• 非货币、不可消费；影响 Phase 2 城市税收正向倍率（<code>0.5×–1.5×</code>）。</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="callout">
+      <strong>反通胀（Sinks）与无焦虑平衡：</strong>
+      无惩罚不等于没有经济深度——本方案通过 <strong>① 片区地价指数递增（64 片区越买越贵）</strong>、<strong>② 建筑三阶升阶大额消耗（Tier 2 / Tier 3）</strong> 与 <strong>③ 207 模型图鉴套装收集</strong> 消化中后期信用点，同时取消“连续活跃断签惩罚”，周末休息不掉任何资产。
+    </div>
+
+    <h2>3. 虚构山海 128×128 大世界与 20 级长线成长</h2>
+    <p><em>合规声明：世界地形与地名（「云湖」「北岭」「南湾」「东海港」「西麓」）均为程序生成的虚构沿海山水世界，不对应任何真实行政区划或测绘地图。</em></p>
+
+    <h3>3.1 单一空间口径（128×128 = 64 个 16×16 片区）</h3>
+    <ul>
+      <li>整张世界固定为 <strong><code>128×128</code> 格（16,384 格）</strong>，按 <strong><code>16×16</code> 格</strong> 均匀划分为 <strong><code>8×8 = 64</code> 个行政片区（District / Chunk）</strong>，彻底取消 8×8 嵌套子区。</li>
+      <li><strong>地貌分布</strong>：北侧「北岭」连绵山丘与原始森林（<code>morro / rampa / arvores_mata</code>）、中部「云湖」内陆湖泊与木栈桥小码头（<code>trapiche</code> + 水豚/白鹭/渔船）、南/东侧「南湾 / 东海港」开阔海岸、金色沙滩（<code>areia</code>）、跨海混凝土大桥（<code>ponte</code>）与深水港湾（<code>industrial/porto</code>）。</li>
+      <li><strong>Phase 1 起步切片</strong>：开局默认解锁中心「云湖起步区」1 个 <code>16×16</code> 片区（含 1 条十字主干道、一角湖面与木码头、大面积可建平地），Phase 2 开放其余 63 个片区相邻购地扩张。</li>
+    </ul>
+
+    <h3>3.2 20 级细粒度解锁（Lv.1–20）</h3>
+    <table>
+      <thead>
+        <tr><th>成长阶段</th><th>等级区间</th><th>累计 XP 门槛</th><th>核心解锁内容（207 款 CC0 模型分批上架）</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>A · 云湖起步镇</strong></td><td>Lv.1–4</td><td>0 / 120 / 280 / 500</td><td>基础柏油路/木桥、简易住宅、小卖部、林地、木码头、渔船、基础轿车（Phase 1 覆盖此段核心 16 模型）</td></tr>
+        <tr><td><strong>B · 现代滨水社区</strong></td><td>Lv.5–8</td><td>800 / 1,200 / 1,700 / 2,300</td><td>花园洋房、现代别墅、坡地洋房、转角商铺、社区超市、混凝土桥、光伏快充站、电动车</td></tr>
+        <tr><td><strong>C · 港湾工业与铁路</strong></td><td>Lv.9–12</td><td>3,000 / 3,900 / 5,000 / 6,300</td><td>深水集装箱码头（<code>porto</code>）、水务与垃圾回收、医院/学校、铁路网与火车站（<code>estacao_trem</code>）</td></tr>
+        <tr><td><strong>D · 科创大都会</strong></td><td>Lv.13–16</td><td>7,800 / 9,500 / 11,500 / 14,000</td><td>摩天写字楼、七层酒店、垂直森林、山顶算力塔、风力发电场、游乐园摩天轮、河滨线性公园</td></tr>
+        <tr><td><strong>E · 国际山海枢纽</strong></td><td>Lv.17–20</td><td>17,000 / 20,500 / 25,000 / 30,000</td><td>区域机场、城市体育场、旅游大公园、水电站、跨海大桥群与全图 207 模型图鉴毕业</td></tr>
+      </tbody>
+    </table>
+
+    <h3>3.3 建筑三阶美术进化与 173 款动效降级</h3>
+    <ul>
+      <li><strong>Tier 1（基础低模 · <code>models/</code>，共 11.3 MB）</strong>：购买即得。</li>
+      <li><strong>Tier 2（高精细节 · <code>variants/detail/</code>，共 33.8 MB）</strong>：升阶消耗原价 <code>1.5×</code> 信用点 + <code>20</code> 算力，建筑经验 XP 与宜居/产出展示权重 <code>+25%</code>。</li>
+      <li><strong>Tier 3（PBR 旗舰 · <code>variants/pbr/</code>，共 90.4 MB，Phase 3 按需拉取）</strong>：升阶消耗原价 <code>3×</code> 信用点 + <code>50</code> 算力，叠加 <code>variants/motion/</code> 动画（上游覆盖 <strong>173/207</strong> 款，其余 34 款自动静态降级，不报错）。</li>
+    </ul>
+
+    <h3>3.4 全量支持 18 大类 207 款模型覆盖清单（来自 <code>low-poly-city-kit</code>，100% 纳入）</h3>
+    <p>所有 18 大类 207 款单元本质上由同一份配置文件 <code>catalog.json</code> 驱动（统一通用 <code>w×h</code> 占地校验 + 地形白名单 + GLB 加载器，零硬编码子集），<strong>从 Phase 2 第一天起即 100% 支持全部 207 款单元</strong>，商店按玩家 <code>Lv.1–Lv.20</code> 逐级解锁展示。完整逐项定价与解锁等级表见 <a href="./catalog.html" style="color:var(--accent)"><strong>207 款全量建筑与价格目录（catalog.html）</strong></a>：</p>
+    <table>
+      <thead>
+        <tr><th>分类（共 18 类 / 207 款）</th><th>数量</th><th>代表模型与尺寸</th><th>玩法与仿真定位</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>住宅（Residencial）</strong></td><td>27</td><td>经济/简易/中产/高档住宅、坡地房、带泳池豪宅（1×1 / 2×2）</td><td>提供居住人口与基础税收</td></tr>
+        <tr><td><strong>商业（Comercial）</strong></td><td>13</td><td>街角店、超市、银行、写字楼、七层酒店、集市（2×2）、快充站</td><td>提供岗位、商业税收与生产大楼</td></tr>
+        <tr><td><strong>公共服务（Publicos）</strong></td><td>14</td><td>市政厅(2×2)、消防局、警察局、医院(2×2)、卫生站、学校(2×2)、大学(3×3)、图书馆、博物馆(3×3)、研究中心(2×2)、主教堂(2×2)、历史古迹(2×2)</td><td>安全/医疗/教育/科研片区正向加成与城市地标</td></tr>
+        <tr><td><strong>水务与卫生（Agua）</strong></td><td>18</td><td>水泵、高架水箱、水处理厂(2×2)、污水处理厂(2×2)、雨水花园(2×2)、<strong>浮动花园(3×3 水面)</strong>、水研究中心(3×3)、<strong>海水淡化厂(3×3)</strong>、再生水站(3×3)、地下大坝(2×2)</td><td>供水与治水网络，提升宜居度与抗污染能力</td></tr>
+        <tr><td><strong>能源与电信（Energia）</strong></td><td>14</td><td>燃煤/热电(2×2)、天然气站(2×2)、生物质(2×2)、太阳能电站(3×3)、风电场(2×2)、<strong>水力发电(3×3 水面)</strong>、<strong>潮汐发电(2×2 水面)</strong>、<strong>核电站(4×4)</strong>、变电站(2×2)、手机塔、输电塔</td><td>完整能源演进阶梯（火电→清洁能源→核电），驱动全城供电与算力</td></tr>
+        <tr><td><strong>废弃物（Residuos）</strong></td><td>6</td><td>可回收收集点(PEV)、堆肥场(2×2)、回收合作社(2×2)、废品场(2×2)、垃圾场(2×2)、填埋场(3×3)</td><td>环卫处理与循环回收，消除城市垃圾降速</td></tr>
+        <tr><td><strong>工业（Industrial）</strong></td><td>14</td><td>建筑工地(1×1/2×2)、工厂(2×2)、仓库、机械车间、锯木厂(2×2)、咖啡烘焙(2×2)、陶器/大理石作坊(2×2)、<strong>深水港口(2×2 水面)</strong></td><td>高岗位与贸易产出；建筑工地同步复用作多格奇观施工态</td></tr>
+        <tr><td><strong>农业与采矿（Agro）</strong></td><td>8</td><td>农舍、粮仓、奶牛棚、养禽场、渔场、苗圃、采石场、河沙场</td><td>城郊田园片区特色产业</td></tr>
+        <tr><td><strong>休闲与体育（Lazer）</strong></td><td>5</td><td>露营(2×2)、业余操场(2×2)、俱乐部(2×2)、游乐园(3×3)、体育场(4×4)</td><td>高宜居度与文旅地标</td></tr>
+        <tr><td><strong>公园（Parques）</strong></td><td>5</td><td>绿墙(1×1)、绿色屋顶(2×2)、生态公园(3×3)、线性公园(3×3)、旅游公园(4×4)</td><td>大半径绿化抵消污染、拉升宜居度</td></tr>
+        <tr><td><strong>交通（Transporte）</strong></td><td>3</td><td>长途汽车站(2×2)、火车站(2×2)、区域机场(4×4)</td><td>跨片区客运枢纽与顶级国际地标</td></tr>
+        <tr><td><strong>道路/地形/滨水/附件/家具/植被/车辆</strong></td><td>80</td><td>21 道路桥梁铁路、9 地形、滨水码头/船/水豚/白鹭、车库/泳池、路灯/长椅、本土树木、10 种车辆（轿车/电动车/货车/消防/救护/垃圾车等）</td><td>世界基底、自由造景装饰与真实动态车流</td></tr>
+      </tbody>
+    </table>
+
+    <h3>3.5 无痛城市更新：整栋搬迁、收纳箱暂存与规划整理模式</h3>
+    <ul>
+      <li><strong>新区扩张为主，老城不硬拆</strong>：起步「云湖起步区」仅占全图 <code>1/64</code>，后期解锁的汽车站（2×2）、火车站（2×2）、大学（3×3）、核电站（4×4）、国际机场（4×4）可直接建在新解锁片区，老城可完整保留为起步风貌街区。</li>
+      <li><strong>免费整栋搬迁（Move）</strong>：任意未锁定建筑可直接拖移至其他空地或新片区，<strong>零拆除损耗，完整保留 Tier 2/3 升阶状态与累计投入</strong>。</li>
+      <li><strong>城市收纳箱（Stash 暂存重摆）</strong>：老城需要腾出 <code>2×2 / 3×3</code> 空间放置汽车站/医院/市政厅时，可先将挡路的前期建筑一键收入「收纳箱」暂存（不扣钱、不丢升阶），腾地放好新设施后再免费摆回新区。</li>
+      <li><strong>规划整理模式（Layout Mode）</strong>：支持进入阵型草稿态，批量挪动/暂存/重摆后一次性原子保存；暂存与搬迁期间严守零惩罚原则（绝不触发抗议、掉级或破产），重新落子连路即刻恢复人口与加成。</li>
+      <li><strong>Agent 无损搬迁蓝图（Phase 6）</strong>：可直接让 Agent 城市规划师生成「老城腾地 + 挡路小宅迁往新区 + 新建汽车站」的组合提案，用户预览后一键批准。</li>
+    </ul>
+
+    <h2>4. 正向增益仿真（Phase 2）与生产大楼可视化</h2>
+    <ul>
+      <li><strong>时间与离线规则</strong>：Phase 2 启用 Web Worker 仿真，<strong>1 游戏日 = 15 分钟真实时间</strong>（避免 3 分钟一天导致早高峰一闪而过），支持 <code>1× / 2× / 4× / 暂停</code>。离线补算采用<strong>闭式公式</strong>（不迭代 tick），单次离线最多补算 <strong>48 小时</strong>。</li>
+      <li><strong>正向增益（绝不惩罚）</strong>：供电/供水/绿化/路网全部达标时，税收与城市活力达到 <code>1.5×</code>；缺电或拥堵时仅降至 <code>0.5×</code> 并发出体检提示，绝不破产、不掉人口、不拆房。</li>
+      <li><strong>生产大楼（纯事件回放层）</strong>：摩天写字楼、精品酒店、算力通信塔、光伏快充站作为「Agent 生产大楼」；默认全景只显示底部发光脉冲环，开启「高亮生产楼」或悬停时展开入驻 Agent 铭牌，真实账本入账时触发对应大楼飘字回放。</li>
+    </ul>
+
+    <h2>5. 与 Roami 核心实体（Project / Session / Swarm）的单向投影</h2>
+    <table>
+      <thead>
+        <tr><th>Roami 实体</th><th>3D 城市空间映射</th><th>容量与生命周期规则</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>Project</strong></td><td>绑定到指定 <code>16×16</code> 片区（<code>districtBindings</code>）</td><td>项目删除/归档时自动解除绑定但保留已建建筑；点片区标牌跳回 <code>#/projects/:id</code>。</td></tr>
+        <tr><td><strong>Session</strong></td><td>入驻对应项目片区内的生产大楼</td><td>每栋生产大楼展示容量最多 4 个并发会话（以楼层光点区分）；会话结束自动离岗。默认不弹窗抢通知，仅做点击跳转，跳转前将相机坐标写入 <code>view-state</code> 以便返回恢复。</td></tr>
+        <tr><td><strong>Swarm</strong></td><td>玩家建造的综合总部绑定活跃 Swarm（<code>buildingBindings</code>）</td><td>由玩家手动购买并绑定（避免自动生成占地冲突）；Swarm 结束后大楼保留为历史纪念碑。</td></tr>
+      </tbody>
+    </table>
+
+    <h2>6. 数值附录（Phase 1 实施基准）</h2>
+
+    <h3>6.1 新手 Lv.1–Lv.5 重点推荐样例（完整 207 款全量配置见 <a href="./catalog.html" style="color:var(--accent)">catalog.html</a> / <code>catalog.json</code>）</h3>
+    <table>
+      <thead>
+        <tr><th>Model ID（CC0 GLB）</th><th>中文名</th><th>合法地形</th><th>信用点</th><th>算力</th><th>解锁 Lv</th><th>建城 XP</th><th>人口 / 宜居</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>residencial/casa_simples</code></td><td>红瓦温馨小宅</td><td>grass / forest</td><td>30</td><td>0</td><td>Lv.1</td><td>+15</td><td>人口 +8</td></tr>
+        <tr><td><code>residencial/casa_simples_b</code></td><td>蓝墙温馨小宅</td><td>grass / forest</td><td>30</td><td>0</td><td>Lv.1</td><td>+15</td><td>人口 +8</td></tr>
+        <tr><td><code>comercial/loja_simples</code></td><td>街角便利小店</td><td>grass / forest</td><td>40</td><td>0</td><td>Lv.1</td><td>+20</td><td>岗位 +6</td></tr>
+        <tr><td><code>terreno/arvores_mata</code></td><td>城市小森林</td><td>grass</td><td>20</td><td>0</td><td>Lv.1</td><td>+10</td><td>宜居 +3%</td></tr>
+        <tr><td><code>beira_rio/trapiche</code></td><td>云湖木栈桥码头</td><td>water（邻陆）</td><td>45</td><td>0</td><td>Lv.1</td><td>+25</td><td>宜居 +3%</td></tr>
+        <tr><td><code>beira_rio/barco_pesca</code></td><td>湖畔机动渔船</td><td>water</td><td>35</td><td>0</td><td>Lv.1</td><td>+15</td><td>宜居 +2%</td></tr>
+        <tr><td><code>residencial/casa_media</code></td><td>中产花园洋房</td><td>grass / forest</td><td>60</td><td>0</td><td>Lv.2</td><td>+30</td><td>人口 +14</td></tr>
+        <tr><td><code>comercial/loja_esquina</code></td><td>薄荷绿转角商铺</td><td>grass / forest</td><td>65</td><td>0</td><td>Lv.2</td><td>+32</td><td>岗位 +10</td></tr>
+        <tr><td><code>comercial/posto_recarga</code></td><td>光伏快充站（生产楼）</td><td>grass / forest</td><td>70</td><td>10</td><td>Lv.2</td><td>+35</td><td>供电 +15MW</td></tr>
+        <tr><td><code>comercial/mercado</code></td><td>社区生鲜超市</td><td>grass / forest</td><td>80</td><td>0</td><td>Lv.3</td><td>+40</td><td>岗位 +14</td></tr>
+        <tr><td><code>residencial/casa_medio_alta</code></td><td>现代落地窗别墅</td><td>grass / forest</td><td>100</td><td>0</td><td>Lv.3</td><td>+50</td><td>人口 +20</td></tr>
+        <tr><td><code>energia/torre_celular</code></td><td>算力通信塔（生产楼）</td><td>grass / forest / <strong>hill</strong></td><td>90</td><td>15</td><td>Lv.3</td><td>+45</td><td>算力节点</td></tr>
+        <tr><td><code>parques/parede_verde</code></td><td>垂直森林大厦</td><td>grass / forest</td><td>110</td><td>10</td><td>Lv.4</td><td>+55</td><td>宜居 +6%</td></tr>
+        <tr><td><code>comercial/banco</code></td><td>古典穹顶银行</td><td>grass / forest</td><td>120</td><td>10</td><td>Lv.4</td><td>+60</td><td>岗位 +18</td></tr>
+        <tr><td><code>comercial/hotel</code></td><td>七层精品酒店（生产楼）</td><td>grass / forest</td><td>140</td><td>15</td><td>Lv.5</td><td>+75</td><td>人口 +24</td></tr>
+        <tr><td><code>comercial/escritorio</code></td><td>摩天玻璃写字楼（生产楼）</td><td>grass / forest</td><td>160</td><td>20</td><td>Lv.5</td><td>+90</td><td>岗位 +30</td></tr>
+      </tbody>
+    </table>
+
+    <h3>6.2 核心公式表</h3>
+    <ul>
+      <li><strong>道路/桥梁造价</strong>：柏油路 <code>5 信用点/格</code>；跨水混凝土桥 <code>20 信用点/格</code>。</li>
+      <li><strong>第 n 块新片区购地价（Phase 2，n = 2..64）</strong>：<code>cost(n) = round(100 × 1.15^(n - 2))</code>（前几片区 100 / 115 / 132 / 152，后期自然形成回收 Sink）。</li>
+      <li><strong>宜居度公式</strong>：<code>livability = clamp(60 + sum(ecoBonus) - pollutionPenalty, 50, 100)</code>。</li>
+      <li><strong>拆除退款公式</strong>：<code>refund = floor(0.5 × totalCreditsInvested)</code>（含已投入的 Tier 2/3 升阶信用点；算力不退）。</li>
+    </ul>
+
+    <h3>6.3 典型玩家样例账本</h3>
+    <table>
+      <thead>
+        <tr><th>场景</th><th>真实行为</th><th>当日结算入账</th><th>可完成的城建动作</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>新手 Day 1</strong></td><td>开启玩法 + 3 次 Commit + 2 条待办全清</td><td>启动 300 + 36 + 30 = <strong>366 信用点</strong></td><td>铺 10 格路（50）+ 建 3 栋小宅（90）+ 1 便利店（40）+ 1 木码头（45）+ 2 小森林（40）→ 立刻升至 Lv.2！</td></tr>
+        <tr><td><strong>中期活跃日</strong></td><td>10 次 Commit + 8 轮对话 + 待办全清</td><td><strong>+150 信用点 · +48 算力</strong></td><td>可买 1 栋摩天写字楼（160 信用点 / 20 算力），或解锁 1 块相邻新片区。</td></tr>
+        <tr><td><strong>休假 7 天回归</strong></td><td>7 天零提交、零待办</td><td>入账 0；Phase 2 离线税收按 48h 上限闭式补算少量结余</td><td>建筑完好无损、零人口流失、零破产；回归提交 1 次 Commit 立刻恢复满额活跃热力。</td></tr>
+      </tbody>
+    </table>
+
+    <h2>7. 非目标（Non-Goals · 明确不做）</h2>
+    <ul>
+      <li><strong>Phase 1 不做手机端适配</strong>（仅桌面端可用，手机端展示友好提示）。</li>
+      <li><strong>不做 PvP / 排行榜 / 玩家间交易 / 内购付费 / 中心化存档托管</strong>（远期 <a href="./phases/phase-7-ws-tunnel-visiting.html" style="color:var(--accent)">Phase 7</a> 可选支持基于本机反向 WebSocket 隧道的脱敏只读观光）。</li>
+      <li><strong>不做真实地理测绘地图</strong>（全部地貌与地名纯属虚构）。</li>
+      <li><strong>Phase 1–3 不承诺「多浮岛 / 256×256 超图 / UGC 上传模型」</strong>，避免 Scope 膨胀。</li>
+    </ul>
+  </div>
+</body>
+</html>

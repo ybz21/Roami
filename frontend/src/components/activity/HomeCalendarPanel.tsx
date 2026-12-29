@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../api'
 import { useI18n } from '../../i18n'
-import { CheckIcon, ChevronLeft, ChevronRight, CloseIcon, PlusIcon } from '../../icons'
+import { CheckIcon, ChevronLeft, ChevronRight, CityIcon, CloseIcon, PlusIcon } from '../../icons'
+import { useLayout } from '../../layout'
+import { usePreferences } from '../../preferences'
 import { usePageEffect } from '../../page-activity'
 import { activityCalendar, activityLevel, dayKey, monthCalendarCells, parseDayKey, type ActivityEvent } from './activity-calendar'
 import DayFootprints from './DayFootprints'
@@ -37,6 +39,8 @@ type JournalResponse = {
 
 export default function HomeCalendarPanel({ onDispatchTodo }: { onDispatchTodo?: (prompt: string) => void }) {
   const { t, locale } = useI18n()
+  const { phone } = useLayout()
+  const [prefs] = usePreferences()
   const [now] = useState(() => new Date())
   const todayKey = useMemo(() => dayKey(now), [now])
   const [selected, setSelected] = useState(todayKey)
@@ -236,9 +240,17 @@ export default function HomeCalendarPanel({ onDispatchTodo }: { onDispatchTodo?:
           )}
           {view === 'year' && <span className="home-calendar-month">{t('activity.year')}</span>}
         </div>
-        <div className="home-calendar-switch" role="tablist" aria-label={t('agent.calendar')}>
-          <button type="button" role="tab" aria-selected={view === 'month'} className={view === 'month' ? 'active' : ''} onClick={() => setView('month')}>{t('agent.calendar.month')}</button>
-          <button type="button" role="tab" aria-selected={view === 'year'} className={view === 'year' ? 'active' : ''} onClick={() => setView('year')}>{t('agent.calendar.year')}</button>
+        <div className="home-calendar-head-right">
+          {prefs.townEntryEnabled && !phone && (
+            <a href="#/town" className="tt-act home-calendar-town-btn" aria-label={t('town.shortTitle')}>
+              <CityIcon size={14} />
+              <span>{t('town.shortTitle')}</span>
+            </a>
+          )}
+          <div className="home-calendar-switch" role="tablist" aria-label={t('agent.calendar')}>
+            <button type="button" role="tab" aria-selected={view === 'month'} className={view === 'month' ? 'active' : ''} onClick={() => setView('month')}>{t('agent.calendar.month')}</button>
+            <button type="button" role="tab" aria-selected={view === 'year'} className={view === 'year' ? 'active' : ''} onClick={() => setView('year')}>{t('agent.calendar.year')}</button>
+          </div>
         </div>
       </div>
 

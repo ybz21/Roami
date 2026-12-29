@@ -22,6 +22,7 @@ import cron from './zh-CN/cron'
 import nodes from './zh-CN/nodes'
 import mirrors from './zh-CN/mirrors'
 import onboarding from './zh-CN/onboarding'
+import town from './zh-CN/town'
 
 const zhCN = {
   ...core,
@@ -48,6 +49,7 @@ const zhCN = {
   ...nodes,
   ...mirrors,
   ...onboarding,
+  ...town,
 }
 
 export default zhCN

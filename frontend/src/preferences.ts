@@ -19,6 +19,7 @@ export interface Preferences {
   opencodeCommand: string
   quickCommands: string[]
   showVoiceButton: boolean
+  townEntryEnabled: boolean // 实验性：在首页日历顶栏显示静态 3D 城市入口按钮，默认关
   keybindings: Partial<Record<string, string>> // 快捷键覆盖：动作 → 'Mod+Shift+KeyS' 这种串，默认表在 shell/keybindings.ts
   overviewTab: 'projects' | 'sessions' // 概览页 项目/会话 切换 tab，记住上次选择
   sessionViewMode?: 'chat' | 'terminal' // 通用会话渲染模式记忆：所有会话共用，无需逐个开关
@@ -100,6 +101,7 @@ const DEFAULTS: Preferences = {
   opencodeCommand: 'opencode',
   quickCommands: [],
   showVoiceButton: true,
+  townEntryEnabled: false,
   keybindings: {},
   overviewTab: 'projects',
   p2pEnabled: false, // 实验性：待真实跨网/Android/iOS 验收后再默认开
