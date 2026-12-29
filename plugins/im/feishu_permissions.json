@@ -1,0 +1,76 @@
+{
+  "groups": [
+    {
+      "id": "connection",
+      "name": "基础与会话",
+      "description": "保持连接并读取会话信息",
+      "tier": "advanced",
+      "items": [
+        { "scope": "offline_access", "name": "自动续期授权", "default": true },
+        { "scope": "im:chat:read", "name": "读取会话信息", "default": true },
+        { "scope": "im:chat.members:read", "name": "读取群成员", "default": false }
+      ]
+    },
+    {
+      "id": "messages_read",
+      "name": "消息读取",
+      "description": "同步私聊、群聊和搜索消息",
+      "tier": "basic",
+      "items": [
+        { "scope": "search:message", "name": "搜索消息", "default": true },
+        { "scope": "im:message:readonly", "name": "读取消息内容", "default": true },
+        { "scope": "im:message.p2p_msg:get_as_user", "name": "读取本人私聊", "default": true },
+        { "scope": "im:message.group_msg:get_as_user", "name": "读取本人群聊", "default": true }
+      ]
+    },
+    {
+      "id": "messages_send",
+      "name": "消息发送",
+      "description": "以本人身份在私聊和群聊发送消息",
+      "tier": "basic",
+      "items": [
+        { "scope": "im:message", "name": "消息收发基础权限", "default": false },
+        { "scope": "im:message.send_as_user", "name": "以本人身份发送消息", "default": false }
+      ]
+    },
+    {
+      "id": "contacts",
+      "name": "联系人",
+      "description": "查找联系人和读取基本资料（可选）",
+      "tier": "advanced",
+      "items": [
+        { "scope": "contact:user.basic_profile:readonly", "name": "读取联系人基本资料", "default": false },
+        { "scope": "contact:user:search", "name": "搜索联系人", "default": false }
+      ]
+    },
+    {
+      "id": "documents",
+      "name": "文档",
+      "description": "为后续消息处理读取文档（可选）",
+      "tier": "advanced",
+      "items": [
+        { "scope": "docx:document:readonly", "name": "读取云文档", "default": false },
+        { "scope": "docs:document.content:read", "name": "读取文档内容", "default": false },
+        { "scope": "drive:drive.metadata:readonly", "name": "读取云空间文件信息", "default": false }
+      ]
+    },
+    {
+      "id": "tasks",
+      "name": "任务",
+      "description": "为后续工作流读取与更新任务（可选）",
+      "tier": "advanced",
+      "items": [
+        { "scope": "task:task:read", "name": "读取任务", "default": false },
+        { "scope": "task:task:write", "name": "创建与更新任务", "default": false }
+      ]
+    }
+  ],
+  "default_scopes": [
+    "offline_access",
+    "im:chat:read",
+    "search:message",
+    "im:message:readonly",
+    "im:message.p2p_msg:get_as_user",
+    "im:message.group_msg:get_as_user"
+  ]
+}
