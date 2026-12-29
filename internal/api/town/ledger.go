@@ -2,18 +2,24 @@ package town
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"time"
 )
 
 const (
-	StarterCredits       = 300
-	CreditsPerCommit     = 12
-	DailyCommitCreditCap = 240
-	CreditsPerTodoClear  = 30
-	ComputePerDialogue   = 6
-	DailyComputeCap      = 120
-	SettledDaysRetention = 60
+	StarterCredits          = 300
+	CreditsPerCommit        = 12
+	DailyCommitCreditCap    = 240
+	CreditsPerTodoClear     = 30
+	ComputePerDialogue      = 6
+	DailyComputeCap         = 120
+	ReputationPerMergedPR   = 15
+	CreditsPerMergedPR      = 40
+	ReputationPerReviewedPR = 4
+	CreditsPerReviewedPR    = 15
+	DailyPRCreditCap        = 120
+	SettledDaysRetention    = 60
 )
 
 // DayQuota tracks settled credits/compute and deduplication keys for one local calendar day.
@@ -23,27 +29,31 @@ type DayQuota struct {
 	TodoCleared    bool     `json:"todoCleared,omitempty"`
 	DialogueCount  int      `json:"dialogueCount,omitempty"`
 	ComputeEarned  int      `json:"computeEarned"`
+	PRCredits      int      `json:"prCredits,omitempty"`
+	SettledPRs     []string `json:"settledPrs,omitempty"`
 }
 
 // SettleEvent describes one newly settled reward for frontend floating-text replay.
 type SettleEvent struct {
-	Kind    string `json:"kind"` // "commit" | "todo_clear" | "ai_dialogue"
-	Day     string `json:"day"`
-	Credits int    `json:"credits,omitempty"`
-	Compute int    `json:"compute,omitempty"`
-	Count   int    `json:"count,omitempty"`
-	Detail  string `json:"detail,omitempty"`
+	Kind       string `json:"kind"` // "commit" | "todo_clear" | "ai_dialogue" | "pr_merged" | "pr_reviewed"
+	Day        string `json:"day"`
+	Credits    int    `json:"credits,omitempty"`
+	Compute    int    `json:"compute,omitempty"`
+	Reputation int    `json:"reputation,omitempty"`
+	Count      int    `json:"count,omitempty"`
+	Detail     string `json:"detail,omitempty"`
 }
 
 // SettleResult is returned by POST /api/town/settle.
 type SettleResult struct {
-	Version      int64         `json:"version"`
-	BaselineDay  string        `json:"baselineDay"`
-	CreditsAdded int           `json:"creditsAdded"`
-	ComputeAdded int           `json:"computeAdded"`
-	Events       []SettleEvent `json:"events"`
-	Degraded     []string      `json:"degraded,omitempty"`
-	Balance      TownBalance   `json:"balance"`
+	Version         int64         `json:"version"`
+	BaselineDay     string        `json:"baselineDay"`
+	CreditsAdded    int           `json:"creditsAdded"`
+	ComputeAdded    int           `json:"computeAdded"`
+	ReputationAdded int           `json:"reputationAdded,omitempty"`
+	Events          []SettleEvent `json:"events"`
+	Degraded        []string      `json:"degraded,omitempty"`
+	Balance         TownBalance   `json:"balance"`
 }
 
 // SettleState applies incremental idempotent settlement from src into state using time.Local.
@@ -76,7 +86,7 @@ func SettleState(ctx context.Context, state *TownState, src ActivitySource, now 
 	}
 
 	if src != nil {
-		// 1. Commits: only commits on/after baselineDay, deduplicated by OID, capped at 240/day.
+		// 1. Commits: only non-merge commits on/after baselineDay, deduplicated by OID, capped at 240/day.
 		commits, err := src.CommitsSince(ctx, baselineStartUnix)
 		if err != nil {
 			res.Degraded = append(res.Degraded, "commits")
@@ -97,7 +107,7 @@ func SettleState(ctx context.Context, state *TownState, src ActivitySource, now 
 				return sorted[i].OID < sorted[j].OID
 			})
 			for _, c := range sorted {
-				if c.OID == "" || c.At < baselineStartUnix || seenOID[c.OID] {
+				if c.IsMerge || c.OID == "" || c.At < baselineStartUnix || seenOID[c.OID] {
 					continue
 				}
 				day := time.Unix(c.At, 0).In(time.Local).Format("2006-01-02")
@@ -192,6 +202,86 @@ func SettleState(ctx context.Context, state *TownState, src ActivitySource, now 
 				}
 			}
 		}
+
+		// 4. GitHub PR reputation & credits: merged (+15 rep, +40 credits) & reviewed (+4 rep, +15 credits),
+		// strictly on/after baselineDay, daily PR credit cap 120, reputation monotonic and uncapped.
+		prs, err := src.PRsSince(ctx, baselineStartUnix)
+		if err != nil {
+			res.Degraded = append(res.Degraded, "prs")
+		} else {
+			seenPR := make(map[string]bool)
+			for _, q := range state.SettledDays {
+				for _, key := range q.SettledPRs {
+					seenPR[key] = true
+				}
+			}
+			sortedPRs := make([]PRFact, len(prs))
+			copy(sortedPRs, prs)
+			sort.Slice(sortedPRs, func(i, j int) bool {
+				if sortedPRs[i].At != sortedPRs[j].At {
+					return sortedPRs[i].At < sortedPRs[j].At
+				}
+				if sortedPRs[i].Repo != sortedPRs[j].Repo {
+					return sortedPRs[i].Repo < sortedPRs[j].Repo
+				}
+				if sortedPRs[i].Number != sortedPRs[j].Number {
+					return sortedPRs[i].Number < sortedPRs[j].Number
+				}
+				return sortedPRs[i].Action < sortedPRs[j].Action
+			})
+			for _, p := range sortedPRs {
+				var kind string
+				var repReward, creditReward int
+				switch p.Action {
+				case "merged":
+					kind = "pr_merged"
+					repReward = ReputationPerMergedPR
+					creditReward = CreditsPerMergedPR
+				case "reviewed":
+					kind = "pr_reviewed"
+					repReward = ReputationPerReviewedPR
+					creditReward = CreditsPerReviewedPR
+				default:
+					continue
+				}
+				if p.Repo == "" || p.Number <= 0 || p.At < baselineStartUnix {
+					continue
+				}
+				key := fmt.Sprintf("%s#%d:%s", p.Repo, p.Number, p.Action)
+				if seenPR[key] {
+					continue
+				}
+				day := time.Unix(p.At, 0).In(time.Local).Format("2006-01-02")
+				if day < state.BaselineDay || day < cutoffDay || day > today {
+					continue
+				}
+				q := state.SettledDays[day]
+				q.SettledPRs = append(q.SettledPRs, key)
+				seenPR[key] = true
+				changed = true
+
+				creditGrant := 0
+				remaining := DailyPRCreditCap - q.PRCredits
+				if remaining > 0 {
+					creditGrant = creditReward
+					if creditGrant > remaining {
+						creditGrant = remaining
+					}
+					q.PRCredits += creditGrant
+					res.CreditsAdded += creditGrant
+				}
+				res.ReputationAdded += repReward
+				res.Events = append(res.Events, SettleEvent{
+					Kind:       kind,
+					Day:        day,
+					Credits:    creditGrant,
+					Reputation: repReward,
+					Count:      1,
+					Detail:     fmt.Sprintf("%s#%d", p.Repo, p.Number),
+				})
+				state.SettledDays[day] = q
+			}
+		}
 	}
 
 	// Prune SettledDays older than the 60-day retention window.
@@ -207,6 +297,9 @@ func SettleState(ctx context.Context, state *TownState, src ActivitySource, now 
 	}
 	if res.ComputeAdded > 0 {
 		state.Balance.Compute += res.ComputeAdded
+	}
+	if res.ReputationAdded > 0 {
+		state.Balance.Reputation += res.ReputationAdded
 	}
 	res.Balance = state.Balance
 	return res, changed

@@ -11,6 +11,8 @@ import (
 type fakeActivitySource struct {
 	commits    []CommitFact
 	commitsErr error
+	prs        []PRFact
+	prsErr     error
 	todoClear  map[string]struct {
 		cleared bool
 		count   int
@@ -25,6 +27,13 @@ func (f *fakeActivitySource) CommitsSince(_ context.Context, _ int64) ([]CommitF
 		return nil, f.commitsErr
 	}
 	return f.commits, nil
+}
+
+func (f *fakeActivitySource) PRsSince(_ context.Context, _ int64) ([]PRFact, error) {
+	if f.prsErr != nil {
+		return nil, f.prsErr
+	}
+	return f.prs, nil
 }
 
 func (f *fakeActivitySource) DailyTodosCleared(day string) (bool, int, error) {
@@ -167,5 +176,83 @@ func TestLedgerDegradesGracefullyAndPrunes60Days(t *testing.T) {
 	}
 	if _, exists := state.SettledDays[keepDay]; !exists {
 		t.Fatalf("expected day within 60 days (%s) to be retained", keepDay)
+	}
+}
+
+func TestLedgerFiltersMergeCommitsAndSettlesPRReputationWithBaselineAndCap(t *testing.T) {
+	now := time.Date(2026, 12, 29, 15, 0, 0, 0, time.Local)
+	store := NewStore(t.TempDir())
+	store.now = func() time.Time { return now }
+
+	src := &fakeActivitySource{
+		commits: []CommitFact{
+			{OID: "normal-1", At: now.Add(-10 * time.Minute).Unix(), IsMerge: false},
+			{OID: "merge-1", At: now.Add(-5 * time.Minute).Unix(), IsMerge: true},
+		},
+		prs: []PRFact{
+			// Historical PRs before baselineDay must be ignored.
+			{Repo: "org/repo", Number: 1, Action: "merged", At: now.AddDate(0, 0, -3).Unix()},
+			{Repo: "org/repo", Number: 2, Action: "reviewed", At: now.AddDate(0, 0, -1).Unix()},
+			// Authored PR awards 0.
+			{Repo: "org/repo", Number: 10, Action: "authored", At: now.Add(-40 * time.Minute).Unix()},
+			// 3 merged PRs (3 * 40 = 120 credits hitting daily cap, 3 * 15 = 45 rep)
+			// + 2 reviewed PRs (0 extra credits due to 120 cap, 2 * 4 = 8 rep -> total 53 rep).
+			{Repo: "org/repo", Number: 10, Action: "merged", At: now.Add(-30 * time.Minute).Unix()},
+			{Repo: "org/repo", Number: 11, Action: "merged", At: now.Add(-25 * time.Minute).Unix()},
+			{Repo: "org/repo", Number: 12, Action: "merged", At: now.Add(-20 * time.Minute).Unix()},
+			{Repo: "org/repo", Number: 13, Action: "reviewed", At: now.Add(-15 * time.Minute).Unix()},
+			{Repo: "org/repo", Number: 14, Action: "reviewed", At: now.Add(-10 * time.Minute).Unix()},
+		},
+	}
+
+	res, err := store.Settle(context.Background(), src)
+	if err != nil {
+		t.Fatalf("Settle: %v", err)
+	}
+	wantCredits := CreditsPerCommit + DailyPRCreditCap             // 12 (merge skipped) + 120 (PR cap)
+	wantRep := 3*ReputationPerMergedPR + 2*ReputationPerReviewedPR // 45 + 8 = 53
+	if res.CreditsAdded != wantCredits {
+		t.Fatalf("CreditsAdded = %d, want %d", res.CreditsAdded, wantCredits)
+	}
+	if res.ReputationAdded != wantRep {
+		t.Fatalf("ReputationAdded = %d, want %d", res.ReputationAdded, wantRep)
+	}
+	if res.Balance.Reputation != wantRep {
+		t.Fatalf("Balance.Reputation = %d, want %d", res.Balance.Reputation, wantRep)
+	}
+
+	// Re-settling must be idempotent.
+	res2, err := store.Settle(context.Background(), src)
+	if err != nil {
+		t.Fatalf("Settle #2: %v", err)
+	}
+	if res2.CreditsAdded != 0 || res2.ReputationAdded != 0 || len(res2.Events) != 0 {
+		t.Fatalf("re-settle not idempotent: %+v", res2)
+	}
+
+	// Verify Undo never rolls back settled reputation.
+	st, _ := store.Snapshot()
+	x, z := findFreeStarterTile(t, st, store.World())
+	v := st.Version
+	stAfterBuy, _, err := store.Buy(BuyRequest{
+		OperationID: "op-rep-undo",
+		Version:     &v,
+		ModelID:     "residencial/casa_simples",
+		X:           x,
+		Z:           z,
+	})
+	if err != nil {
+		t.Fatalf("Buy: %v", err)
+	}
+	src.prs = append(src.prs, PRFact{Repo: "org/repo", Number: 15, Action: "reviewed", At: now.Add(-1 * time.Minute).Unix()})
+	if _, err := store.Settle(context.Background(), src); err != nil {
+		t.Fatalf("Settle after buy: %v", err)
+	}
+	stAfterUndo, err := store.Undo(nil)
+	if err != nil {
+		t.Fatalf("Undo: %v", err)
+	}
+	if stAfterUndo.Balance.Reputation != stAfterBuy.Balance.Reputation+ReputationPerReviewedPR {
+		t.Fatalf("Undo rolled back reputation: got %d, want %d", stAfterUndo.Balance.Reputation, stAfterBuy.Balance.Reputation+ReputationPerReviewedPR)
 	}
 }
