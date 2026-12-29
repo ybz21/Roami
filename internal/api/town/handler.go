@@ -400,6 +400,10 @@ func (h *Handler) ApproveBlueprint(c *gin.Context) {
 
 // RejectBlueprint removes a pending blueprint proposal and logs the rejection.
 func (h *Handler) RejectBlueprint(c *gin.Context) {
+	if strings.EqualFold(strings.TrimSpace(c.GetHeader(HeaderTownRole)), TownRolePlanner) {
+		writeErr(c, apiErr(http.StatusForbidden, "FORBIDDEN_PLANNER_APPROVE", "planner credentials cannot reject blueprints"))
+		return
+	}
 	var req RejectBlueprintRequest
 	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
 		writeErr(c, apiErr(http.StatusBadRequest, "BAD_JSON", err.Error()))
@@ -472,6 +476,29 @@ func (h *Handler) ServeAsset(c *gin.Context) {
 		return
 	}
 
+	// Verify symlink containment on AssetsDir and existing parent chain BEFORE any disk write or touch.
+	realBase, errBase := filepath.EvalSymlinks(baseAbs)
+	if errBase != nil {
+		writeErr(c, apiErr(http.StatusForbidden, "INVALID_ASSET_PATH", "cannot resolve assets root"))
+		return
+	}
+	checkDir := filepath.Dir(full)
+	for {
+		if _, stErr := os.Stat(checkDir); stErr == nil {
+			realDir, errDir := filepath.EvalSymlinks(checkDir)
+			if errDir != nil || (realDir != realBase && !strings.HasPrefix(realDir, realBase+string(filepath.Separator))) {
+				writeErr(c, apiErr(http.StatusForbidden, "INVALID_ASSET_PATH", "symlink escapes assets root"))
+				return
+			}
+			break
+		}
+		parent := filepath.Dir(checkDir)
+		if parent == checkDir {
+			break
+		}
+		checkDir = parent
+	}
+
 	info, err := os.Stat(full)
 	if err != nil || info.IsDir() {
 		// On-demand proxy cache for variants/{detail,pbr,motion}/* when an upstream mirror is configured.
@@ -484,16 +511,11 @@ func (h *Handler) ServeAsset(c *gin.Context) {
 			writeErr(c, apiErr(http.StatusNotFound, "ASSET_NOT_FOUND", "asset not found"))
 			return
 		}
-	} else if isVariantAssetPath(rel) {
-		// Touch mtime for LRU recency on cached variant hits.
-		now := time.Now()
-		_ = os.Chtimes(full, now, now)
 	}
 
-	// Verify symlinks cannot escape AssetsDir (fail-closed on any resolution error).
-	realBase, err1 := filepath.EvalSymlinks(baseAbs)
+	// Verify final resolved file cannot escape AssetsDir (fail-closed on any resolution error).
 	realFull, err2 := filepath.EvalSymlinks(full)
-	if err1 != nil || err2 != nil {
+	if err2 != nil {
 		writeErr(c, apiErr(http.StatusForbidden, "INVALID_ASSET_PATH", "cannot resolve asset path"))
 		return
 	}

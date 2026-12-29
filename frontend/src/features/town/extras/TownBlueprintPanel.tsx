@@ -67,6 +67,33 @@ export interface TownBlueprintProposal {
   status?: 'pending' | 'approved' | 'rejected' | 'expired'
 }
 
+export function fromBackendBlueprint(raw: NonNullable<TownState['pendingBlueprints']>[number]): TownBlueprintProposal {
+  const ops: TownBlueprintOp[] = (raw.ops ?? []).map((op) => ({
+    kind: (op.kind === 'buy' || op.kind === 'move' || op.kind === 'stash' || op.kind === 'place_inventory' || op.kind === 'road'
+      ? op.kind
+      : 'buy') as TownBlueprintOpKind,
+    modelId: op.modelId,
+    buildingId: op.buildingId,
+    x: op.x,
+    z: op.z,
+    rot: (op.rot === 0 || op.rot === 1 || op.rot === 2 || op.rot === 3 ? op.rot : 0) as RotationQuarter,
+    label: op.label,
+  }))
+  return {
+    id: raw.id,
+    summary: raw.summary,
+    planner: raw.planner || raw.author,
+    baseVersion: raw.baseVersion,
+    createdAt: normalizeTimestampMs(raw.createdAt),
+    expiresAt: normalizeTimestampMs(raw.expiresAt),
+    budget: {
+      credits: raw.estimatedCredits ?? 0,
+      compute: raw.estimatedCompute ?? 0,
+    },
+    ops,
+  }
+}
+
 function unwrapBlueprintState(res: unknown): TownState {
   const payload =
     res && typeof res === 'object' && 'data' in res

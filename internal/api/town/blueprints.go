@@ -253,7 +253,10 @@ func (s *Store) RejectBlueprint(id string, version *int64) (TownState, Blueprint
 	pf.State.PendingBlueprints = append(pf.State.PendingBlueprints[:idx], pf.State.PendingBlueprints[idx+1:]...)
 	pf.State.Version++
 	pf.State.UpdatedAt = now
-	pf.Undo = nil
+	// Rejecting a pending blueprint does not mutate city layout; preserve active Undo snapshot.
+	if pf.Undo != nil && pf.Undo.ValidForVersion == beforeVer {
+		pf.Undo.ValidForVersion = pf.State.Version
+	}
 
 	auditEntry := BlueprintAuditEntry{
 		ID:            newAuditID(),

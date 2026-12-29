@@ -58,6 +58,13 @@ import TownHud from './TownHud'
 import TownInspector from './TownInspector'
 import TownMinimap, { type TownMinimapHandle } from './TownMinimap'
 import {
+  exportTownPostcard,
+  fromBackendBlueprint,
+  TownBlueprintPanel,
+  TownCodexModal,
+  type TownThemeFilterId,
+} from './extras'
+import {
   useTownSimulation,
   type HeatmapLayer,
   type HeatmapSnapshot,
@@ -191,6 +198,9 @@ export default function TownWorkspace() {
 
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>('catalog')
+  const [codexOpen, setCodexOpen] = useState(false)
+  const [blueprintsOpen, setBlueprintsOpen] = useState(false)
+  const [activeThemeFilter, setActiveThemeFilter] = useState<TownThemeFilterId>('clear')
   const [highlightProd, setHighlightProd] = useState(false)
   const [selectedBuildingId, setSelectedBuildingId] = useState<string | null>(null)
   const [hoveredTile, setHoveredTile] = useState<{ x: number; z: number } | null>(null)
@@ -1244,6 +1254,28 @@ export default function TownWorkspace() {
         onSetSimSpeed={handleSetSimSpeed}
         onToggleSimPause={handleToggleSimPause}
         onSelectHeatmap={handleSelectHeatmap}
+        codexOpen={codexOpen}
+        onToggleCodex={() => setCodexOpen((v) => !v)}
+        blueprintsOpen={blueprintsOpen}
+        pendingBlueprintsCount={effectiveState.pendingBlueprints?.length ?? 0}
+        onToggleBlueprints={() => setBlueprintsOpen((v) => !v)}
+        onExportPostcard={() => {
+          const canvas = stageRef.current?.querySelector('canvas')
+          if (!canvas) return
+          const redactStrings = [
+            ...Object.values(effectiveState.districtBindings ?? {}),
+            ...Object.values(effectiveState.buildingBindings ?? {}),
+            ...projects.map((p) => p.name),
+            ...swarms.map((s) => s.name),
+          ].filter(Boolean)
+          void exportTownPostcard({
+            sourceCanvas: canvas,
+            cityName: 'Roami City',
+            cityLevel: effectiveState.cityLevel,
+            livability: simulation.metrics?.livability ?? 60,
+            redactStrings,
+          })
+        }}
       />
 
       {previewMode && (
@@ -1417,6 +1449,31 @@ export default function TownWorkspace() {
           )}
 
           {renderModeBanner()}
+
+          {codexOpen && (
+            <TownCodexModal
+              open={codexOpen}
+              items={catalogItems}
+              state={effectiveState}
+              activeFilter={activeThemeFilter}
+              onSelectFilter={setActiveThemeFilter}
+              onClose={() => setCodexOpen(false)}
+            />
+          )}
+
+          {blueprintsOpen && (
+            <TownBlueprintPanel
+              blueprints={(effectiveState.pendingBlueprints ?? []).map(fromBackendBlueprint)}
+              stateVersion={effectiveState.version}
+              balance={effectiveState.balance}
+              catalogMap={catalogMap}
+              busy={busy}
+              previewMode={previewMode}
+              onApproved={(next) => setState(next)}
+              onRejected={(next) => setState(next)}
+              onClose={() => setBlueprintsOpen(false)}
+            />
+          )}
 
           {toolMode.kind === 'inspect' && selectedBuilding && (
             <TownInspector

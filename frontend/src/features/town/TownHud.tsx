@@ -53,6 +53,12 @@ export interface TownHudProps {
   onSetSimSpeed?: (speed: SimSpeed) => void
   onToggleSimPause?: () => void
   onSelectHeatmap?: (layer: HeatmapLayer) => void
+  codexOpen?: boolean
+  onToggleCodex?: () => void
+  blueprintsOpen?: boolean
+  pendingBlueprintsCount?: number
+  onToggleBlueprints?: () => void
+  onExportPostcard?: () => void
 }
 
 export default function TownHud({
@@ -76,6 +82,12 @@ export default function TownHud({
   onSetSimSpeed,
   onToggleSimPause,
   onSelectHeatmap,
+  codexOpen = false,
+  onToggleCodex,
+  blueprintsOpen = false,
+  pendingBlueprintsCount = 0,
+  onToggleBlueprints,
+  onExportPostcard,
 }: TownHudProps) {
   const { t } = useI18n()
 
@@ -175,6 +187,41 @@ export default function TownHud({
             <span>{t('town.undo')}</span>
           </button>
 
+          {onToggleCodex && (
+            <button
+              type="button"
+              className={`town-btn${codexOpen ? ' active' : ''}`}
+              aria-pressed={codexOpen}
+              onClick={onToggleCodex}
+            >
+              <SparkIcon size={14} />
+              <span>{t('town.tabCatalog')}</span>
+            </button>
+          )}
+
+          {onToggleBlueprints && (
+            <button
+              type="button"
+              className={`town-btn${blueprintsOpen ? ' active' : ''}`}
+              aria-pressed={blueprintsOpen}
+              onClick={onToggleBlueprints}
+            >
+              <TargetIcon size={14} />
+              <span>{pendingBlueprintsCount > 0 ? `${pendingBlueprintsCount}` : '0'}</span>
+            </button>
+          )}
+
+          {onExportPostcard && (
+            <button
+              type="button"
+              className="town-btn"
+              disabled={busy}
+              onClick={onExportPostcard}
+            >
+              <StarIcon size={14} />
+            </button>
+          )}
+
           <button
             type="button"
             className={`town-btn${catalogOpen ? ' active' : ''}`}
@@ -204,7 +251,7 @@ export default function TownHud({
               onClick={() => onToggleSimPause?.()}
             >
               {paused ? <PlayIcon size={11} /> : <PauseIcon size={11} />}
-              <span>{t('town.sim.pause')}</span>
+              <span>{paused ? t('town.sim.resume') : t('town.sim.pause')}</span>
             </button>
             {SIM_SPEEDS.map((spd) => {
               const isActive = !paused && activeSpeed === spd

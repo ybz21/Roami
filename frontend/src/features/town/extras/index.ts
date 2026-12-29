@@ -17,6 +17,7 @@ export {
   approveTownBlueprint,
   rejectTownBlueprint,
   formatBlueprintCountdown,
+  fromBackendBlueprint,
   normalizeTimestampMs,
   type BlueprintCountdown,
   type TownBlueprintBudget,
