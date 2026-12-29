@@ -114,46 +114,55 @@
       2）<strong>主动委托（智能体城市规划师）</strong>：把闲置模型额度直接派给「城市规划师」Agent，告诉它“帮我把东区建成一条带公园和轻轨的商业街”，它调用只读规划脚本与城建 API，消耗你的库存资源自动排布道路与建筑，并生成变更对比与航拍图。
     </div>
 
-    <h2>3. 基于 207 款 CC0 模型的 5 级商店解锁体系</h2>
-    <p>将 <code>kayquer/kit-cidade-lowpoly</code> 的 18 个分类梳理为 5 个成长阶段，避免一上来 207 个物品把玩家看晕，同时保持持久的收集目标：</p>
+    <h2>3. 长线无限成长体系：20 级解锁 + 三阶模型进化 + 207 图鉴 + 多浮岛</h2>
+    <p>如果只做 5 级，几周就毕业了。为了支撑数月甚至数年的长线游玩（并消化闲置 Token），采用 <strong>「4 层长线成长结构」</strong>，同时保持 3+1 经济简单不复杂：</p>
 
+    <h3>3.1 20 级细粒度城市成长（每次升级精准解锁 8–12 款，持续正反馈）</h3>
     <table>
       <thead>
-        <tr><th>城市等级</th><th>解锁条件</th><th>地图尺寸</th><th>商店新上架的代表模型（真实 GLB）</th></tr>
+        <tr><th>阶段与等级</th><th>解锁节奏与地图尺寸</th><th>核心解锁品类（来自 207 款 CC0 模型）</th></tr>
       </thead>
       <tbody>
         <tr>
-          <td><strong>Lv.1 拓荒街区</strong></td>
-          <td>初始默认</td>
-          <td>7 × 7</td>
-          <td>柏油直道/十字/斑马线、红瓦温馨小宅（<code>casa_simples</code>）、蓝墙小宅、街角小店、城市小森林、红车</td>
+          <td><strong>Phase A · 起步村镇（Lv.1–4）</strong></td>
+          <td><code>7×7 → 8×8</code>（每 1–2 天可升 1 级）</td>
+          <td>基础柏油路/土路、红瓦/蓝墙简易住宅、小卖部、农田/林地、基础轿车</td>
         </tr>
         <tr>
-          <td><strong>Lv.2 活力小镇</strong></td>
-          <td>繁荣度 ≥ 200</td>
-          <td>9 × 9</td>
-          <td>中产花园洋房（<code>casa_media</code>）、薄荷绿转角商铺（<code>loja_esquina</code>）、社区生鲜超市（<code>mercado</code>）、光伏快充站、白色电动车、路灯与长椅</td>
+          <td><strong>Phase B · 现代社区（Lv.5–8）</strong></td>
+          <td><code>9×9 → 10×10</code></td>
+          <td>中产洋房、现代别墅、转角商铺、社区超市、光伏快充站、公园、电动车与消防/救护车</td>
         </tr>
         <tr>
-          <td><strong>Lv.3 现代科创城</strong></td>
-          <td>繁荣度 ≥ 550</td>
-          <td>11 × 11</td>
-          <td>摩天玻璃写字楼（<code>escritorio</code>）、七层精品酒店（<code>hotel</code>）、古典银行（<code>banco</code>）、垂直森林大厦（<code>parede_verde</code>）、算力通信塔（<code>torre_celular</code>）、林荫大道</td>
+          <td><strong>Phase C · 基建与工业（Lv.9–12）</strong></td>
+          <td><code>11×11 → 12×12</code></td>
+          <td>水务供水、垃圾分类与回收站、工厂与物流仓、医院/学校、铁路网与 <code>2×2</code> 火车站</td>
         </tr>
         <tr>
-          <td><strong>Lv.4 生态大都会</strong></td>
-          <td>繁荣度 ≥ 1,200</td>
-          <td>13 × 13</td>
-          <td><code>2×2</code> 火车站（<code>estacao_trem</code>）与铁路网、<code>2×2</code> 风力发电场（<code>parque_eolico</code>，带旋转叶片）、<code>3×3</code> 游乐园摩天轮（<code>parque_diversoes</code>）、<code>3×3</code> 河滨线性公园、桥梁</td>
+          <td><strong>Phase D · 科创大都会（Lv.13–16）</strong></td>
+          <td><code>13×13 → 14×14</code></td>
+          <td>摩天写字楼、七层精品酒店、垂直森林、算力通信塔、<code>2×2</code> 风电场、<code>3×3</code> 游乐园摩天轮、河滨公园</td>
         </tr>
         <tr>
-          <td><strong>Lv.5 国际枢纽城</strong></td>
-          <td>繁荣度 ≥ 2,500</td>
-          <td>16 × 16</td>
-          <td><code>4×4</code> 区域机场（<code>aeroporto</code>）、<code>4×4</code> 城市体育场（<code>estadio</code>）、<code>4×4</code> 旅游大公园（<code>parque</code>）、自由切换晴/日落/星夜/细雨特效</td>
+          <td><strong>Phase E · 国际超级枢纽（Lv.17–20）</strong></td>
+          <td><code>15×15 → 16×16</code></td>
+          <td><code>4×4</code> 区域机场、<code>4×4</code> 城市体育场、<code>4×4</code> 旅游大公园、跨河大桥、水电站、多区高架</td>
         </tr>
       </tbody>
     </table>
+
+    <h3>3.2 建筑「三阶美术进化」（零成本复用仓库自带的 3 套官方变体！）</h3>
+    <ul>
+      <li><strong>Tier 1 · 简洁低模（<code>models/</code>）</strong>：购买即得的基础形态。</li>
+      <li><strong>Tier 2 · 高精细节版（<code>variants/detail/</code>）</strong>：花信用点升级建筑，模型切换为官方高细节版本，产出与繁荣度 +25%。</li>
+      <li><strong>Tier 3 · PBR 旗舰动态版（<code>variants/pbr/</code> + <code>variants/motion/</code>）</strong>：高阶升级切换为官方 PBR 质感 + 飘动旗帜/摇曳植被/水波动画，成为城市地标！</li>
+    </ul>
+
+    <h3>3.3 207 模型图鉴套装 + 多浮岛无限终局（Endgame）</h3>
+    <ul>
+      <li><strong>18 行业图鉴收集</strong>：每购入一款新模型点亮图鉴，集齐主题套装（如「零碳新能源」「热带植物园」「CBD 金融天际线」「轨道交通全套」）永久解锁城市增益与专属天气滤镜（樱花雨、霓虹雨夜、金秋夕阳）。</li>
+      <li><strong>多浮岛 / 卫星城无限扩张</strong>：主城满级铺满后，可解锁开辟 2 号/3 号卫星浮岛（如「科创 CBD 岛」「田园生态岛」「空港枢纽岛」），也可以每年开启一座年度新城，老城作为专属博物馆永久留存随时回访。</li>
+    </ul>
 
     <h2>4. 底层世界仿真系统（让整座城市真正“活”起来）</h2>
     <p>城市不只是静态 3D 摆件，底层运行一套轻量化、确定性的<strong>世界仿真引擎（World Simulation Engine）</strong>，完美发挥 <code>kit-cidade-lowpoly</code> 涵盖住宅、商业、工业、水务、能源、环保、交通全品类的优势：</p>
