@@ -17,6 +17,7 @@ import (
 	"github.com/ybz21/Roami/internal/api/settings"
 	"github.com/ybz21/Roami/internal/api/town"
 	"github.com/ybz21/Roami/internal/application"
+	"github.com/ybz21/Roami/internal/townrelay"
 )
 
 func (a *API) gitRoutes() *git.Handler {
@@ -75,11 +76,21 @@ func (a *API) settingsRoutes() *settings.Handler {
 }
 
 // MountTown attaches /api/town/* routes via a thin read-only adapter over host activity stores.
-func (a *API) MountTown(g *gin.RouterGroup, dataDir string) {
+func (a *API) MountTown(g *gin.RouterGroup, dataDir string) func() {
 	store := town.NewStore(dataDir)
 	prStore := activity.NewPRFootprintStore(dataDir)
 	adapter := townActivityAdapter{git: a.GitFootprints, pr: prStore, journal: a.Journal, ai: a.Footprints}
-	town.NewHandler(store, adapter, dataDir).Mount(g)
+	handler := town.NewHandler(store, adapter, dataDir)
+	handler.Mount(g)
+	handler.StartTunnel()
+	return handler.Close
+}
+
+// MountTownRelay optionally attaches the stateless in-memory /api/city-relay/* gateway routes.
+func (a *API) MountTownRelay(g *gin.RouterGroup) func() {
+	relay := townrelay.NewRelay(townrelay.Config{})
+	relay.Mount(g)
+	return relay.Close
 }
 
 type townActivityAdapter struct {

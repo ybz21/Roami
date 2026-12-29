@@ -123,6 +123,15 @@ func New(cfg Config) *gin.Engine {
 
 	// 公开端点（登录 / 首次设置 / 版本 / 证书 / 导航页）——与中心 共用
 	mountPublic(r, a, cfg)
+	if v := strings.ToLower(strings.TrimSpace(os.Getenv("ROAMI_TOWN_RELAY_ENABLED"))); v == "1" || v == "true" || v == "yes" {
+		stopRelay := h.MountTownRelay(r.Group("/api"))
+		if cfg.Lifecycle != nil {
+			go func() {
+				<-cfg.Lifecycle.Done()
+				stopRelay()
+			}()
+		}
+	}
 	modules.MountPublic(r, mountCtx)
 	// 插件静态 UI 资源（仅限 ui/ 下静态 HTML/CSS/JS，不含用户数据）：
 	// PluginWebview 使用 sandbox="allow-scripts allow-forms"（不给 allow-same-origin），
@@ -145,7 +154,13 @@ func New(cfg Config) *gin.Engine {
 	mountAgentRuntime(g, cfg)
 	cronapi.Mount(g, cronService)
 	swarmV2.mount(g)
-	h.MountTown(g, cfg.DataDir)
+	stopTown := h.MountTown(g, cfg.DataDir)
+	if cfg.Lifecycle != nil {
+		go func() {
+			<-cfg.Lifecycle.Done()
+			stopTown()
+		}()
+	}
 	modules.MountProtected(g, mountCtx)
 	go agentDeliveryLoop(context.Background(), cfg, h)
 	{

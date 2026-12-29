@@ -121,6 +121,7 @@ type TownState struct {
 	DistrictBindings  map[string]string   `json:"districtBindings"`
 	BuildingBindings  map[string]string   `json:"buildingBindings"`
 	PendingBlueprints []TownBlueprint     `json:"pendingBlueprints"`
+	VisitingConfig    VisitingConfig      `json:"visitingConfig"`
 	CanUndo           bool                `json:"canUndo"`
 	UpdatedAt         int64               `json:"updatedAt"`
 }
@@ -1026,6 +1027,7 @@ func (s *Store) defaultPersistedFile() persistedFile {
 			DistrictBindings:  map[string]string{},
 			BuildingBindings:  map[string]string{},
 			PendingBlueprints: []TownBlueprint{},
+			VisitingConfig:    DefaultVisitingConfig(),
 			UpdatedAt:         now.Unix(),
 		},
 	}
@@ -1121,6 +1123,7 @@ func normalizeState(st *TownState) {
 	if st.UnlockedDistricts == nil {
 		st.UnlockedDistricts = []string{StarterDistrictID}
 	}
+	normalizeVisitingConfig(&st.VisitingConfig)
 }
 
 func captureUndoSnapshot(st TownState) UndoSnapshot {
