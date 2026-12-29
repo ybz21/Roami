@@ -94,17 +94,14 @@
 │  读 GET /town/telemetry → 规划道路/建筑 → 提 POST /town/blueprint        │
 └─────────────────────────────────────────────────────────────────────────┘</pre>
 
-    <h2>2. 24×24 山水大世界地图与地形约束模型</h2>
-    <p>整张大地图（默认 <code>24×24 = 576</code> 格，后续可扩展 <code>32×32</code>）按 <code>8×8</code> 划分为 9 个特色片区，每个格子带有明确的地形与高程元数据，由确定性种子生成（支持多套预设地形：湖海半岛、双河峡谷、海湾群岛）：</p>
-    <pre>type TerrainKind = 'grass' | 'forest' | 'water' | 'sand' | 'hill' | 'ramp'
+    <h2>2. 深圳级 128×128 超大世界：Chunk 分块流式加载与稀疏存储</h2>
+    <p>要支撑 <strong><code>128×128</code>（16,384 格，64 个 <code>16×16</code> 行政片区，可扩展 <code>256×256</code>）</strong> 且在手机浏览器稳跑 60 FPS，绝不能一次性实例化全图所有瓦片，必须采用<strong>游戏引擎级 Chunk 流式架构</strong>：</p>
+    <pre>type ChunkCoord = `${number},${number}` // 8×8 = 64 个 Chunk，每个 Chunk = 16×16 格
 
-interface TileCell {
-  x: number; z: number            // 0..23
-  districtId: string              // 'center_lake' | 'east_harbor' | 'north_hills' | ...
-  terrain: TerrainKind
-  elevation: 0 | 0.6              // kit-cidade-lowpoly 标准：平地 0，山丘台地 0.6
-  rampDir?: 0 | 1 | 2 | 3         // 斜坡朝向（仅 terrain==='ramp'）
-}</pre>
+// 1. 地形完全由确定性种子 + 深圳山海地貌函数实时生成，不落盘 16,384 个空格！
+// 2. 后端只做「稀疏增量存储（Sparse Chunk）」：仅保存玩家解锁/修路/建楼的 Chunk，全城存档仅几十 KB。
+// 3. 前端 3D 视口永远只挂载相机焦点周围 3×3 个活跃 Chunk（9×256 格）；超出范围自动卸载高清 Mesh，
+//    保证 GPU 同一帧的 Draw Call 恒定 &lt; 25、显存恒定 &lt; 180 MB！</pre>
 
     <table>
       <thead>
@@ -142,14 +139,14 @@ interface TileCell {
         </ul>
       </div>
       <div class="box">
-        <h3>3.3 大地图全景 ↔ 局部片区聚焦（UI 交互与视距 LOD）</h3>
+        <h3>3.3 三层缩放体系 + 64 片区流式切换（街区 / 片区 / 全市战略图）</h3>
         <ul>
-          <li><strong>双态相机状态机（<code>local</code> / <code>overview</code>）</strong>：
-            <br/>• <strong>局部建造态（默认）</strong>：镜头近距聚焦在中心湖畔 <code>8×8</code> 起步区（视距 8–28），建筑、车流、水豚与生产飘字清晰可操作，四周山水自然延伸出地平线。
-            <br/>• <strong>大地图战略态（Overview）</strong>：一键平滑插值（<code>lerp</code>）拉高镜头至 <code>24×24</code> 全景，展示 3×3 九大片区边界与未解锁片区购地入口。
+          <li><strong>三层视角无缝切换</strong>：
+            <br/>• <strong>街区精建态（视距 8–32）</strong>：挂载相机周围 <code>3×3</code> Chunk 高清 GLB + 实时 3D 车流 + Agent 生产飘字，方向光阴影盒紧跟焦点（±22）保持锐利阴影。
+            <br/>• <strong>片区规划态（视距 32–90）</strong>：淡出微小物与飘字，显示当前行政片区边界、主干道/铁路网与电力/绿化热力层。
+            <br/>• <strong>全市战略大地图（按 <code>M</code> 全屏 2D/2.5D 矢量图）</strong>：瞬时展示整个 <code>128×128</code> 深圳级山海全景、64 个行政区、所有 Project 园区与 Swarm 总部；点击任意行政区 0.5s 触发 Chunk 流式预加载并平滑飞跃过去。
           </li>
-          <li><strong>2D 战略小地图（Mini-Map 双向联动）</strong>：左上角嵌入 <code>160×160</code> 离屏缓存 Canvas，实时绘制山/湖/海/路/建筑、3×3 片区格线与白色相机视野框；点击小地图任意坐标即平滑飞跃聚焦过去。</li>
-          <li><strong>阴影盒动态跟随 + 远距 LOD</strong>：局部态下 <code>sunLight.shadow.camera</code> 紧跟 <code>controls.target</code>（±18 范围）保持锐利软阴影；拉远到全景态自动淡出微小飘字与低优先级装饰细节，确保大地图不掉帧。</li>
+          <li><strong>分层仿真（零全图算力爆炸）</strong>：仅当前聚焦的 <code>3×3</code> 活跃 Chunk 跑 3D 车辆 A* 寻路；其余远区 Chunk 在 Web Worker 中以纯数学宏观方程按 Tick 结算人口、税收与供需（全城 64 片区总耗时 <code>&lt; 1ms/tick</code>）。</li>
         </ul>
       </div>
     </div>
@@ -177,9 +174,10 @@ interface TileCell {
 type TownState struct {
     Version           int                `json:"version"`
     Seed              int64              `json:"seed"`              // 地形确定性种子
-    MapSize           int                `json:"mapSize"`           // 默认 24 (24×24)
-    CityLevel         int                `json:"cityLevel"`         // 1..20
-    UnlockedDistricts []string           `json:"unlockedDistricts"` // 初始 ['center_lake']
+    MapSize           int                `json:"mapSize"`           // 默认 128 (128×128 = 16,384 格，64 个 16×16 Chunk)
+    ChunkSize         int                `json:"chunkSize"`         // 16
+    CityLevel         int                `json:"cityLevel"`         // 1..20+ 细粒度成长等级
+    UnlockedDistricts []string           `json:"unlockedDistricts"` // 已解锁的行政片区 ID（稀疏列表）
     Mood              string             `json:"mood"`              // auto | day | sunset | night
     Balance           TownBalance        `json:"balance"`           // credits(₵), compute(⚡), rep(★)
     SettledKeys       map[string]bool    `json:"settledKeys"`       // 幂等去重键

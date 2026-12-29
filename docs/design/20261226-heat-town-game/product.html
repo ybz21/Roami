@@ -114,15 +114,22 @@
       2）<strong>主动委托（智能体城市规划师）</strong>：把闲置模型额度直接派给「城市规划师」Agent，告诉它“帮我把东区建成一条带公园和轻轨的商业街”，它调用只读规划脚本与城建 API，消耗你的库存资源自动排布道路与建筑，并生成变更对比与航拍图。
     </div>
 
-    <h2>3. 大世界山水地图 + 20 级片区解锁 + 三阶进化 + 207 图鉴</h2>
-    <p>不再是光秃秃的平面小方块！从第一天起，玩家面对的就是一张完整的 <strong><code>24×24</code>（576 格，可扩展至 <code>32×32</code>）自然山水大地图</strong>，借鉴《城市：天际线》的经典片区扩张体验：</p>
+    <h2>3. 深圳级超大世界（128×128 · 16,384 格）+ 64 片区扩张 + 20 级解锁 + 三阶进化</h2>
+    <p>终局目标不是一座迷你小岛，而是一座<strong>对标深圳尺度的多中心山海大都市</strong>：默认世界尺寸为 <strong><code>128×128</code>（16,384 格，可无损扩展至 <code>256×256</code>）</strong>，按 <code>16×16</code> 划分为 <strong>64 个特色行政片区</strong>，由外海、山脉、湖库与东西大动脉自然串联，够你和 AI Agent 持续建设数年！</p>
 
-    <h3>3.1 起始大世界地形地貌（全部使用 <code>kit-cidade-lowpoly</code> 原生 CC0 地形与滨水模型）</h3>
+    <h3>3.1 深圳式「山海多中心」大世界地貌模板</h3>
     <ul>
-      <li><strong>北侧 · 山丘与森林</strong>：由 <code>terreno/morro</code>（山丘台地）、<code>terreno/rampa</code>（山坡）、<code>terreno/arvores_mata</code>（原始林）构成，后续可在半山腰建坡地洋房（<code>residencial/casa_encosta</code>）、山顶建风力发电场与算力通信塔。</li>
-      <li><strong>中部 · 初始湖畔城镇 + 木栈桥码头</strong>：围绕一片内陆湖泊（<code>terreno/agua</code> + <code>margem_*</code>）展开，岸边自带初始<strong>木质小码头（<code>beira_rio/trapiche</code>）</strong>、渔船（<code>barco_pesca</code>）、木舟（<code>canoa</code>），甚至有水豚（<code>capivara</code>）与白鹭（<code>garca</code>）点缀。</li>
-      <li><strong>南/东侧 · 开阔海湾、沙滩与深水港</strong>：带金色沙滩（<code>terreno/areia</code>）与跨河/跨海通道，解锁后可架设<strong>混凝土大桥（<code>ruas/ponte</code>）</strong>与 <strong><code>2×2</code> 现代化集装箱码头（<code>industrial/porto</code>）</strong>，货船入港直接带来高额信用点贸易收益。</li>
-      <li><strong>分片区购地扩张</strong>：整张大地图按 <code>8×8</code> 划分为 9 个特色片区（如「中心湖畔起步区」「东海深水港区」「北山观景台」「西岸生态林」「南湾空港平原」等），未解锁片区完整可见且保持自然山水风貌，随等级用信用点 <code>₵</code> + 声望 <code>★</code> 批文逐片解锁开发。</li>
+      <li><strong>南侧海岸线（深圳湾 / 大鹏湾 / 伶仃洋）</strong>：东西绵延的开阔海湾、金色沙滩（<code>areia</code>）、跨海大桥群（<code>ponte</code>）、西部<strong>宝安级 4×4 国际空港平原</strong>与东部<strong>盐田级 2×2 深水集装箱港区集群（<code>industrial/porto</code>）</strong>。</li>
+      <li><strong>北侧与城中山脉（梧桐山 / 塘朗山 / 莲花山）</strong>：由 <code>morro</code> 与 <code>rampa</code> 构成的连绵山脊与原始林（<code>arvores_mata</code>），适合建山顶算力通信塔、风电场与半山坡地别墅（<code>casa_encosta</code>）。</li>
+      <li><strong>城中湖库与河网（西丽湖 / 东湖水库）</strong>：多座内陆湖与入海河道，湖畔带木栈桥码头（<code>trapiche</code>）、渔船、木舟、水豚（<code>capivara</code>）与白鹭（<code>garca</code>）。</li>
+      <li><strong>多中心 CBD 组团（64 片区逐步解锁）</strong>：开局聚焦在中心湖畔 1 个起步片区，随成长逐片购地，逐步建成「科技园片区」「中心金融 CBD」「滨海深水港区」「山麓生态社区」「空港物流新城」等互为依托的城市组团，并用东西主干道与城际铁路贯通全市。</li>
+    </ul>
+
+    <h3>3.2 三层无缝视角（街区精建 ↔ 片区规划 ↔ 全市战略大地图）</h3>
+    <ul>
+      <li><strong>街区精建视角（近距）</strong>：看清每一栋 3D 建筑、行驶车辆、湖畔小动物与 Agent 生产大楼实时飘字，精准落子与旋转。</li>
+      <li><strong>片区规划视角（中距）</strong>：俯瞰完整 <code>16×16</code> 行政片区，规划主干道、跨海桥、地铁/铁路与水电覆盖。</li>
+      <li><strong>全市战略大地图（按 <code>M</code> 或点小地图展开）</strong>：全屏查看整个 <code>128×128</code> 深圳级山海全景、64 个行政区边界、所有 Project 绑定的园区与 Swarm 总部坐标；点选任意片区 0.5 秒平滑流式飞跃过去。</li>
     </ul>
 
     <h3>3.2 20 级细粒度城市成长（每次升级精准解锁 8–12 款，持续正反馈）</h3>
@@ -152,9 +159,9 @@
           <td>摩天写字楼、七层精品酒店、垂直森林、山顶算力通信塔、<code>2×2</code> 风电场、<code>3×3</code> 游乐园摩天轮、河滨线性公园</td>
         </tr>
         <tr>
-          <td><strong>Phase E · 国际超级枢纽（Lv.17–20）</strong></td>
-          <td>全图 9 大片区贯通（<code>24×24</code> 完整大城）</td>
-          <td><code>4×4</code> 区域机场、<code>4×4</code> 城市体育场、<code>4×4</code> 旅游大公园、水电站（<code>hidreletrica</code>）、跨海大桥群与多区高架</td>
+          <td><strong>Phase E · 国际超级枢纽（Lv.17–20+）</strong></td>
+          <td>贯通 64 个行政片区（<code>128×128</code> 深圳级多中心大都会）</td>
+          <td><code>4×4</code> 区域机场、<code>4×4</code> 城市体育场、<code>4×4</code> 旅游大公园、水电站（<code>hidreletrica</code>）、跨海大桥群与城际高速网</td>
         </tr>
       </tbody>
     </table>
