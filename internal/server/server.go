@@ -145,6 +145,7 @@ func New(cfg Config) *gin.Engine {
 	mountAgentRuntime(g, cfg)
 	cronapi.Mount(g, cronService)
 	swarmV2.mount(g)
+	h.MountTown(g, cfg.DataDir)
 	modules.MountProtected(g, mountCtx)
 	go agentDeliveryLoop(context.Background(), cfg, h)
 	{
