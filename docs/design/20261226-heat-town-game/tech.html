@@ -107,7 +107,29 @@ type TownState struct {
       </tbody>
     </table>
 
-    <h2>3. 前端模块与 Three.js 性能设计</h2>
+    <h2>3. 底层世界仿真引擎架构（Deterministic Tick + Web Worker）</h2>
+    <p>参考 <code>SlimCityGame</code> 与 <code>3d.city</code> 的成熟实践，将<strong>世界仿真逻辑</strong>与 <strong>Three.js 渲染线程</strong>彻底解耦，确保百栋建筑 + 实时车流下仍稳跑 60 FPS：</p>
+    <pre>frontend/src/components/town/
+├── sim/
+│   ├── world-clock.ts       # 游戏时钟（1x/2x/4x/暂停、昼夜相位 0..1、离线经过天数补算）
+│   ├── utility-network.ts   # 沿道路网 BFS 传播电力/供水/垃圾覆盖与污染半径计算
+│   ├── economy-rci.ts       # 人口、岗位、R/C/I 需求条、满意度与繁荣度确定性 Tick
+│   ├── traffic-router.ts    # 道路有向图 A* 寻路、通勤车流生成、路段拥堵热力统计
+│   ├── telemetry.ts         # 生成结构化《城市体检报告》（供 HUD 告警与 Agent 规划师读取）
+│   └── sim.worker.ts        # 独立 Web Worker（固定步长 1Hz 逻辑 Tick + 20Hz 车辆位置插值）
+├── town-catalog.ts          # 207 款 CC0 模型元数据（含能耗/水耗/岗位/污染/繁荣度参数）
+├── town-grid.ts             # 多格占用检测、道路/铁轨四邻自动拼接
+├── town-scene.ts            # Three.js 渲染层（只消费 Worker 快照，零业务逻辑）
+├── TownStage.tsx            # 3D 舞台 + 顶部资源/RCI/倍速 HUD + 数据图层切换（电/水/交通/环保）
+└── TownShopDrawer.tsx       # 分类商店 + 蓝图预览审批面板</pre>
+
+    <h3>仿真与后端/Agent 的数据契约</h3>
+    <ul>
+      <li><strong>确定性种子与轻量存档</strong>：后端只存建筑布局、道路网、资源余额与 <code>simClock</code>（当前游戏日 + 人口/满意度摘要），不存瞬时车辆坐标；重新打开页面时由仿真引擎按离线时长平滑补算一次收益并立刻恢复车流运转。</li>
+      <li><strong>Agent 体检与蓝图接口</strong>：新增 <code>GET /town/telemetry</code>（暴露当前供需缺口、拥堵点、空地列表与余额）与 <code>POST /town/blueprint</code>（Agent 提交建议施工方案，前端在 3D 场景以半透明高亮预览，用户点「批准施工」后才真正扣费落盘）。</li>
+    </ul>
+
+    <h2>4. 前端模块与 Three.js 性能设计</h2>
     <p>Roami 前端已安装 <code>three@0.180.0</code>。整个城建模块通过 <code>React.lazy()</code> 独立分包，不进入主入口 chunk：</p>
     <pre>frontend/src/components/town/
 ├── town-catalog.ts          # 精选/全量 207 款模型元数据、分类、占地尺寸、售价与繁荣度
