@@ -141,8 +141,6 @@ export class TownSceneController {
   private shoreFoam: THREE.InstancedMesh | null = null
   private cloudGroup = new THREE.Group()
   private cloudItems: Array<{ mesh: THREE.Group; speed: number; baseY: number; phase: number }> = []
-  private birdInst: THREE.InstancedMesh | null = null
-  private birdSpecs: Array<{ cx: number; cz: number; radius: number; y: number; speed: number; phase: number }> = []
   private carInst: THREE.InstancedMesh | null = null
   private carSpecs: Array<{ ax: number; az: number; bx: number; bz: number; speed: number; phase: number }> = []
   private animStartMs = performance.now()
@@ -257,7 +255,6 @@ export class TownSceneController {
       this.atmosphere.oceanMesh,
       this.cloudGroup,
     )
-    if (this.birdInst) this.scene.add(this.birdInst)
     this.scene.add(
       this.outerSkirtGroup,
       this.terrainGroup,
@@ -402,26 +399,6 @@ export class TownSceneController {
         speed: 0.55 + (i % 4) * 0.22,
         baseY,
         phase: i * 0.9,
-      })
-    }
-
-    // 2. Circling coastal sea birds gliding above the bay (1 draw call).
-    const birdGeo = new THREE.ConeGeometry(0.18, 0.55, 3)
-    birdGeo.rotateX(Math.PI / 2)
-    const birdMat = new THREE.MeshBasicMaterial({ color: 0xffffff })
-    this.protectedGeometries.add(birdGeo)
-    this.protectedMaterials.add(birdMat)
-    const birdCount = 10
-    this.birdInst = new THREE.InstancedMesh(birdGeo, birdMat, birdCount)
-    this.birdInst.name = 'coastal-seagulls'
-    for (let i = 0; i < birdCount; i++) {
-      this.birdSpecs.push({
-        cx: 10 + (i % 3) * 14,
-        cz: 12 + Math.floor(i / 3) * 11,
-        radius: 6 + (i % 4) * 3.5,
-        y: 6.5 + (i % 5) * 1.4,
-        speed: 0.32 + (i % 3) * 0.11,
-        phase: (i * Math.PI * 2) / birdCount,
       })
     }
   }
@@ -927,10 +904,6 @@ export class TownSceneController {
     this.clearGroup(this.overlayGroup)
     this.clearGroup(this.cloudGroup)
     this.cloudItems = []
-    if (this.birdInst) {
-      this.scene.remove(this.birdInst)
-      this.birdInst = null
-    }
     this.carInst = null
     this.forestCrowns = []
     this.shoreFoam = null
@@ -1276,25 +1249,7 @@ export class TownSceneController {
       entry.group.rotation.x = Math.cos(t * 1.15 + phase) * 0.025
     }
 
-    // 5. Circling coastal sea birds.
-    if (this.birdInst && this.birdSpecs.length > 0) {
-      const d = this.animDummy
-      for (let i = 0; i < this.birdSpecs.length; i++) {
-        const b = this.birdSpecs[i]
-        const ang = t * b.speed + b.phase
-        const x = b.cx + Math.cos(ang) * b.radius
-        const z = b.cz + Math.sin(ang) * b.radius
-        const y = b.y + Math.sin(t * 2.4 + b.phase) * 0.35
-        d.position.set(x, y, z)
-        d.rotation.set(0, -ang, Math.sin(t * 6.5 + b.phase) * 0.22)
-        d.scale.set(1, 1, 1)
-        d.updateMatrix()
-        this.birdInst.setMatrixAt(i, d.matrix)
-      }
-      this.birdInst.instanceMatrix.needsUpdate = true
-    }
-
-    // 6. Gliding colorful cars along asphalt streets.
+    // 5. Gliding colorful cars along asphalt streets.
     if (this.carInst && this.carSpecs.length > 0) {
       const d = this.animDummy
       for (let i = 0; i < this.carSpecs.length; i++) {
