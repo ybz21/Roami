@@ -60,6 +60,15 @@ function saveFeishuScopes(accountId: string | undefined, scopes: string[]) {
   }
 }
 
+function removeSavedFeishuScopes(accountId: string | undefined) {
+  if (!accountId) return
+  try {
+    window.localStorage.removeItem(`roami.feishu.${accountId}.permission-selection`)
+  } catch {
+    // Ignore storage cleanup errors.
+  }
+}
+
 type Props = {
   open: boolean
   pluginId: string
@@ -205,10 +214,6 @@ export default function ConnectorConfigDrawer({
       }
     } catch {
       if (seq !== permReqSeqRef.current) return
-      setPermGroups(FEISHU_DEFAULT_GROUPS)
-      if (!userTouchedScopesRef.current) {
-        setSelectedScopes(FEISHU_DEFAULT_SCOPES)
-      }
       setPermError(t('plugins.connector.permLoadFailed'))
     } finally {
       if (seq === permReqSeqRef.current) {
@@ -261,7 +266,7 @@ export default function ConnectorConfigDrawer({
     void startOauthStep(activeAccount.id, 'login', selectedScopes.join(' '))
   }
 
-  // Poll live OAuth status every 1.5s once oauth-start has returned and job is still starting/waiting_app/waiting
+  // Poll live OAuth status every 1.5s while tab is visible and job is starting/waiting_app/waiting
   const jobState = job?.state
   const jobStep = job?.step
   useEffect(() => {
@@ -270,7 +275,7 @@ export default function ConnectorConfigDrawer({
     let cancelled = false
     let inFlight = false
     const timer = window.setInterval(() => {
-      if (inFlight) return
+      if (inFlight || document.hidden) return
       inFlight = true
       void runPluginCmd('im-bridge.oauth-status', { account_id: activeAccount.id })
         .then((next: OAuthJobState) => {
@@ -429,6 +434,7 @@ export default function ConnectorConfigDrawer({
     setBusy(true)
     try {
       await runPluginCmd('im-bridge.accounts-remove', { id: accountId })
+      removeSavedFeishuScopes(accountId)
       message.success(t('plugins.connector.removed'))
       onChanged()
       if (platformAccounts.length <= 1) {
@@ -656,6 +662,15 @@ export default function ConnectorConfigDrawer({
                             setJob(null)
                             setMode('permissions')
                             void loadPermissions(acc.id)
+                            const seq = oauthReqSeqRef.current
+                            void runPluginCmd('im-bridge.oauth-status', { account_id: acc.id })
+                              .then((st: OAuthJobState) => {
+                                if (seq !== oauthReqSeqRef.current || !st) return
+                                if (st.state === 'waiting_app' || st.state === 'waiting' || st.state === 'starting') {
+                                  setJob(st)
+                                }
+                              })
+                              .catch(() => {})
                           }}
                         >
                           {t('plugins.connector.managePermissions')}

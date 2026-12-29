@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -205,11 +206,61 @@ func oauthRuntimeDir() string {
 	return filepath.Join(home, ".roami", "plugins", "roam.im-bridge", "oauth")
 }
 
+var (
+	oauthMu            sync.Mutex
+	oauthTransitioning = map[string]string{}
+)
+
 func saveOAuthJob(ctx *sdk.Ctx, job OAuthJob) {
+	oauthMu.Lock()
+	defer oauthMu.Unlock()
 	job.UpdatedAt = time.Now().Format(time.RFC3339)
 	jobs, _ := loadJSONMap[OAuthJob](ctx, storageOAuthJobsKey)
 	jobs[job.AccountID] = job
 	_ = saveJSONMap(ctx, storageOAuthJobsKey, jobs)
+}
+
+func saveOAuthJobIfCurrent(ctx *sdk.Ctx, job OAuthJob) (OAuthJob, bool) {
+	oauthMu.Lock()
+	defer oauthMu.Unlock()
+	jobs, _ := loadJSONMap[OAuthJob](ctx, storageOAuthJobsKey)
+	if cur, exists := jobs[job.AccountID]; exists && job.JobID != "" && cur.JobID != "" && cur.JobID != job.JobID {
+		return cur, false
+	}
+	job.UpdatedAt = time.Now().Format(time.RFC3339)
+	jobs[job.AccountID] = job
+	_ = saveJSONMap(ctx, storageOAuthJobsKey, jobs)
+	return job, true
+}
+
+func truncateRunes(s string, maxRunes int) string {
+	r := []rune(s)
+	if len(r) <= maxRunes {
+		return s
+	}
+	return string(r[:maxRunes])
+}
+
+func tailRunes(s string, maxRunes int) string {
+	r := []rune(s)
+	if len(r) <= maxRunes {
+		return s
+	}
+	return string(r[len(r)-maxRunes:])
+}
+
+func sanitizeOAuthErrText(raw string) string {
+	clean := strings.TrimSpace(ansiStripRe.ReplaceAllString(raw, ""))
+	if clean == "" {
+		return ""
+	}
+	lower := strings.ToLower(clean)
+	for _, secretKey := range []string{"device_code", "access_token", "refresh_token", "client_secret"} {
+		if strings.Contains(lower, secretKey) {
+			return "飞书返回异常，请重试"
+		}
+	}
+	return tailRunes(clean, 220)
 }
 
 func isPIDAlive(pid int) bool {
@@ -321,10 +372,22 @@ func newOAuthJobID() string {
 	return fmt.Sprintf("job_%d", time.Now().UnixNano())
 }
 
-func startFeishuUserLogin(ctx *sdk.Ctx, acc ConnectorAccount, bin, profile, jobID string, requestedScopes []string, logPath string) OAuthJob {
+func startFeishuUserLogin(ctx *sdk.Ctx, acc ConnectorAccount, bin, profile, jobID string, requestedScopes []string, logPath string, replace bool) OAuthJob {
 	if jobID == "" {
 		jobID = newOAuthJobID()
 	}
+	persist := func(job OAuthJob) OAuthJob {
+		if replace {
+			saveOAuthJob(ctx, job)
+			return job
+		}
+		saved, ok := saveOAuthJobIfCurrent(ctx, job)
+		if !ok && job.PID > 0 {
+			stopOAuthPID(job.PID)
+		}
+		return saved
+	}
+
 	startCtx, startCancel := context.WithTimeout(context.Background(), 20*time.Second)
 	cmd := exec.CommandContext(startCtx, bin, buildFeishuLoginArgs(profile, requestedScopes)...)
 	cmd.Env = sanitizedCLIEnv(acc)
@@ -349,21 +412,15 @@ func startFeishuUserLogin(ctx *sdk.Ctx, acc ConnectorAccount, bin, profile, jobI
 			errMsg = "飞书未返回有效授权地址，请重试"
 		case deviceCode != "" && runErr != nil:
 			// Never echo raw JSON stdout when device_code is present.
-			errMsg = runErr.Error()
+			errMsg = truncateRunes(runErr.Error(), 220)
 		default:
-			errMsg = strings.TrimSpace(stderr.String())
+			errMsg = sanitizeOAuthErrText(stderr.String())
 			if errMsg == "" {
-				errMsg = strings.TrimSpace(stdout.String())
-			}
-			if strings.Contains(errMsg, "device_code") {
-				errMsg = "飞书返回异常，请重试"
+				errMsg = sanitizeOAuthErrText(stdout.String())
 			}
 			if errMsg == "" && runErr != nil {
-				errMsg = runErr.Error()
+				errMsg = truncateRunes(runErr.Error(), 220)
 			}
-		}
-		if len(errMsg) > 220 {
-			errMsg = errMsg[:220]
 		}
 		job := OAuthJob{
 			JobID:           jobID,
@@ -375,8 +432,7 @@ func startFeishuUserLogin(ctx *sdk.Ctx, acc ConnectorAccount, bin, profile, jobI
 			RequestedScopes: requestedScopes,
 			Message:         fmt.Sprintf("获取飞书本人授权二维码失败（请确认已完成第 1 步配置应用）：%s", errMsg),
 		}
-		saveOAuthJob(ctx, job)
-		return job
+		return persist(job)
 	}
 
 	pid, err := spawnDetachedCLI(acc, bin, []string{"auth", "login", "--device-code", deviceCode, "--json", "--profile", profile}, logPath)
@@ -391,8 +447,7 @@ func startFeishuUserLogin(ctx *sdk.Ctx, acc ConnectorAccount, bin, profile, jobI
 			RequestedScopes: requestedScopes,
 			Message:         fmt.Sprintf("启动飞书授权监听进程失败：%v", err),
 		}
-		saveOAuthJob(ctx, job)
-		return job
+		return persist(job)
 	}
 
 	waitMsg := "请使用手机飞书扫码完成本人授权（二维码 2/2）"
@@ -412,8 +467,7 @@ func startFeishuUserLogin(ctx *sdk.Ctx, acc ConnectorAccount, bin, profile, jobI
 		RequestedScopes:  requestedScopes,
 		Message:          waitMsg,
 	}
-	saveOAuthJob(ctx, job)
-	return job
+	return persist(job)
 }
 
 // oauthStart initiates a detached asynchronous QR OAuth flow for Feishu (2-step:
@@ -456,8 +510,10 @@ func oauthStart(ctx *sdk.Ctx, args map[string]string) (any, error) {
 		return nil, fmt.Errorf("platform %q does not use CLI OAuth wizard", acc.Platform)
 	}
 
+	jobID := newOAuthJobID()
 	if bin == "" {
 		job := OAuthJob{
+			JobID:     jobID,
 			AccountID: acc.ID,
 			Platform:  acc.Platform,
 			Step:      step,
@@ -469,7 +525,10 @@ func oauthStart(ctx *sdk.Ctx, args map[string]string) (any, error) {
 	}
 
 	// Stop any previous detached OAuth child for this account.
+	oauthMu.Lock()
 	prevJobs, _ := loadJSONMap[OAuthJob](ctx, storageOAuthJobsKey)
+	delete(oauthTransitioning, acc.ID)
+	oauthMu.Unlock()
 	if prev, ok := prevJobs[acc.ID]; ok && prev.PID > 0 {
 		stopOAuthPID(prev.PID)
 	}
@@ -480,12 +539,16 @@ func oauthStart(ctx *sdk.Ctx, args map[string]string) (any, error) {
 	}
 	var requestedScopes []string
 	if acc.Platform == "feishu" && step == "login" {
-		requestedScopes = parseScopeList(args["scopes"])
+		rawScopes := strings.TrimSpace(args["scopes"])
+		if rawScopes != "" {
+			requestedScopes = parseScopeList(rawScopes)
+			if len(requestedScopes) == 0 {
+				return nil, fmt.Errorf("所选权限参数无效")
+			}
+		}
 	}
 	safeID := safeFileRe.ReplaceAllString(acc.ID, "_")
 	logPath := filepath.Join(oauthRuntimeDir(), fmt.Sprintf("%s_%s.log", safeID, step))
-
-	jobID := newOAuthJobID()
 
 	// Fast-path: if this step is already satisfied, skip re-spawning the CLI.
 	if ok, msg, userID := verifyPlatformAuth(acc, profile, step, requestedScopes); ok {
@@ -534,7 +597,7 @@ func oauthStart(ctx *sdk.Ctx, args map[string]string) (any, error) {
 			saveOAuthJob(ctx, job)
 			return job, nil
 		}
-		return startFeishuUserLogin(ctx, acc, bin, profile, jobID, requestedScopes, logPath), nil
+		return startFeishuUserLogin(ctx, acc, bin, profile, jobID, requestedScopes, logPath, true), nil
 	}
 
 	// Feishu Step 1 (config init --new) OR DingTalk Step 1 (dws auth login --device)
@@ -553,6 +616,7 @@ func oauthStart(ctx *sdk.Ctx, args map[string]string) (any, error) {
 	pid, err := spawnDetachedCLI(acc, bin, cliArgs, logPath)
 	if err != nil {
 		job := OAuthJob{
+			JobID:     jobID,
 			AccountID: acc.ID,
 			Platform:  acc.Platform,
 			Step:      step,
@@ -598,10 +662,7 @@ func oauthStart(ctx *sdk.Ctx, args map[string]string) (any, error) {
 		job.Message = waitMsg
 	} else if !isPIDAlive(pid) {
 		data, _ := os.ReadFile(logPath)
-		tail := strings.TrimSpace(ansiStripRe.ReplaceAllString(string(data), ""))
-		if len(tail) > 220 {
-			tail = tail[len(tail)-220:]
-		}
+		tail := sanitizeOAuthErrText(string(data))
 		job.State = "failed"
 		job.Message = fmt.Sprintf("获取授权二维码失败：%s", tail)
 	}
@@ -649,7 +710,18 @@ func verifyPlatformAuth(acc ConnectorAccount, profile, step string, requestedSco
 				grantedSet[s] = true
 			}
 			if len(requestedScopes) > 0 {
-				if len(grantedSet) == 0 || len(missingFeishuScopes(requestedScopes, grantedSet)) > 0 {
+				onlyOffline := true
+				for _, req := range requestedScopes {
+					if req != "offline_access" {
+						onlyOffline = false
+						break
+					}
+				}
+				if onlyOffline {
+					if !hasFeishuScope(grantedSet, "offline_access") {
+						return false, "", ""
+					}
+				} else if len(grantedSet) == 0 || len(missingFeishuScopes(requestedScopes, grantedSet)) > 0 {
 					return false, "", ""
 				}
 				if includesFeishuSendScope(requestedScopes) {
@@ -723,6 +795,13 @@ func oauthStatus(ctx *sdk.Ctx, args map[string]string) (any, error) {
 		return OAuthJob{AccountID: accountID, State: "idle"}, nil
 	}
 	if job.State == "waiting_app" {
+		oauthMu.Lock()
+		alreadyTransitioning := job.JobID != "" && oauthTransitioning[accountID] == job.JobID
+		oauthMu.Unlock()
+		if alreadyTransitioning {
+			job.Message = "应用权限已开通，正在获取本人授权二维码..."
+			return job, nil
+		}
 		accounts, _ := loadAccounts(ctx)
 		if acc, rerr := resolveTargetAccount(accounts, accountID, ""); rerr == nil && acc.Platform == "feishu" {
 			bin := findPlatformBinary("lark-cli", os.Getenv("ROAMI_LARK_CLI"))
@@ -735,31 +814,49 @@ func oauthStatus(ctx *sdk.Ctx, args map[string]string) (any, error) {
 					profile = acc.ID
 				}
 				if appID, brand, missing, known := checkFeishuAppMissingScopes(acc, bin, profile, job.RequestedScopes); known {
-					// Re-read persisted job to prevent stale poll overwrites or double-spawns.
-					latestJobs, _ := loadJSONMap[OAuthJob](ctx, storageOAuthJobsKey)
-					if latest, exists := latestJobs[accountID]; !exists || latest.JobID != job.JobID || latest.State != "waiting_app" {
-						if exists {
+					if len(missing) == 0 {
+						// Atomically claim transition ownership under oauthMu to prevent double-spawn
+						// without ever writing a PID=0 "starting" job to storage.
+						oauthMu.Lock()
+						latestJobs, _ := loadJSONMap[OAuthJob](ctx, storageOAuthJobsKey)
+						latest, exists := latestJobs[accountID]
+						if !exists {
+							oauthMu.Unlock()
+							return OAuthJob{AccountID: accountID, State: "idle"}, nil
+						}
+						if latest.JobID != job.JobID || latest.State != "waiting_app" {
+							oauthMu.Unlock()
 							return latest, nil
 						}
-						return OAuthJob{AccountID: accountID, State: "idle"}, nil
-					}
-					if len(missing) == 0 {
+						if oauthTransitioning[accountID] == job.JobID {
+							oauthMu.Unlock()
+							latest.Message = "应用权限已开通，正在获取本人授权二维码..."
+							return latest, nil
+						}
+						oauthTransitioning[accountID] = job.JobID
+						oauthMu.Unlock()
+						defer func() {
+							oauthMu.Lock()
+							if oauthTransitioning[accountID] == job.JobID {
+								delete(oauthTransitioning, accountID)
+							}
+							oauthMu.Unlock()
+						}()
+
 						logPath := job.LogFile
 						if logPath == "" {
 							safeID := safeFileRe.ReplaceAllString(acc.ID, "_")
 							logPath = filepath.Join(oauthRuntimeDir(), fmt.Sprintf("%s_login.log", safeID))
 						}
-						// Mark transitioning before launching lark-cli to prevent concurrent double-spawn.
-						job.State = "starting"
-						job.ApplicationURL = ""
-						job.AppMissingScopes = nil
-						job.Message = "应用权限已开通，正在获取本人授权二维码..."
-						saveOAuthJob(ctx, job)
-						return startFeishuUserLogin(ctx, acc, bin, profile, job.JobID, job.RequestedScopes, logPath), nil
+						return startFeishuUserLogin(ctx, acc, bin, profile, job.JobID, job.RequestedScopes, logPath, false), nil
 					}
-					job.AppMissingScopes = missing
-					job.ApplicationURL = feishuScopeApplyURL(brand, appID, missing)
-					saveOAuthJob(ctx, job)
+					nextAppURL := feishuScopeApplyURL(brand, appID, missing)
+					if nextAppURL != job.ApplicationURL || strings.Join(missing, ",") != strings.Join(job.AppMissingScopes, ",") {
+						job.AppMissingScopes = missing
+						job.ApplicationURL = nextAppURL
+						saved, _ := saveOAuthJobIfCurrent(ctx, job)
+						return saved, nil
+					}
 				}
 			}
 		}
@@ -816,17 +913,14 @@ func oauthStatus(ctx *sdk.Ctx, args map[string]string) (any, error) {
 					}
 					_ = saveAccounts(ctx, accounts)
 				}
-				saveOAuthJob(ctx, job)
-				return job, nil
+				saved, _ := saveOAuthJobIfCurrent(ctx, job)
+				return saved, nil
 			}
 		}
 		tail := ""
 		if job.LogFile != "" {
 			if data, rerr := os.ReadFile(job.LogFile); rerr == nil {
-				tail = strings.TrimSpace(ansiStripRe.ReplaceAllString(string(data), ""))
-				if len(tail) > 220 {
-					tail = tail[len(tail)-220:]
-				}
+				tail = sanitizeOAuthErrText(string(data))
 			}
 		}
 		job.State = "failed"
@@ -836,7 +930,8 @@ func oauthStatus(ctx *sdk.Ctx, args map[string]string) (any, error) {
 		} else {
 			job.Message = "授权进程已退出，请点击重新获取二维码"
 		}
-		saveOAuthJob(ctx, job)
+		saved, _ := saveOAuthJobIfCurrent(ctx, job)
+		return saved, nil
 	}
 	return job, nil
 }

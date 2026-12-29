@@ -101,7 +101,7 @@ html[data-pointer="coarse"] .tt-plugin-detail .ant-tabs-tab { min-height:var(--t
 .tt-connector-perm-bar-left { display:flex; align-items:center; gap:var(--sp-2); flex-wrap:wrap; min-width:0; }
 .tt-connector-perm-bar-left strong { font-size:var(--fs-sm); color:var(--text-bright); }
 .tt-connector-perm-summary { font-size:var(--fs-meta); color:var(--text-dim); }
-.tt-connector-perm-bar-right { display:flex; align-items:center; gap:var(--sp-1); flex-shrink:0; }
+.tt-connector-perm-bar-right { display:flex; align-items:center; gap:var(--sp-2); flex-shrink:0; }
 .tt-connector-perm-grid { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:var(--sp-2); }
 .tt-connector-perm-card { display:flex; flex-direction:column; gap:var(--sp-2); padding:var(--sp-3); border-radius:var(--r-sm); background:var(--bg-container); border:1px solid var(--border-subtle); min-width:0; }
 .tt-connector-perm-card.selected { border-color:var(--accent-border); }
@@ -120,7 +120,7 @@ html[data-pointer="coarse"] .tt-plugin-detail .ant-tabs-tab { min-height:var(--t
 .tt-connector-perm-scope-row { display:flex; align-items:flex-start; gap:var(--sp-2); font-size:var(--fs-meta); cursor:pointer; }
 .tt-connector-perm-scope-meta { display:flex; flex-direction:column; gap:2px; flex:1; min-width:0; }
 .tt-connector-perm-scope-name { font-size:var(--fs-meta); color:var(--text-bright); }
-.tt-connector-perm-scope-code { font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size:var(--fs-micro); color:var(--text-dim); overflow-wrap:anywhere; }
+.tt-connector-perm-scope-code { font-family:var(--mono); font-size:var(--fs-micro); color:var(--text-dim); overflow-wrap:anywhere; }
 .tt-connector-perm-scope-state { display:inline-flex; align-items:center; gap:var(--sp-1); font-size:var(--fs-micro); color:var(--text-dim); flex-shrink:0; white-space:nowrap; }
 .tt-connector-perm-scope-state.ok { color:var(--ok); }
 .tt-connector-perm-scope-state.warn { color:var(--warn); }
@@ -128,7 +128,7 @@ html[data-pointer="coarse"] .tt-plugin-detail .ant-tabs-tab { min-height:var(--t
 .tt-connector-perm-help { display:flex; flex-direction:column; gap:var(--sp-2); }
 .tt-connector-perm-help-body { display:flex; flex-direction:column; gap:var(--sp-2); padding:var(--sp-2) var(--sp-3); border-radius:var(--r-sm); background:var(--bg-container); border:1px solid var(--border-subtle); }
 .tt-connector-scope-tags { display:flex; flex-wrap:wrap; gap:var(--sp-1); }
-.tt-connector-scope-tag { font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size:var(--fs-micro); padding:2px 6px; border-radius:var(--r-xs); background:var(--bg-base); border:1px solid var(--border-subtle); color:var(--text-dim); overflow-wrap:anywhere; }
+.tt-connector-scope-tag { font-family:var(--mono); font-size:var(--fs-micro); padding:2px 6px; border-radius:var(--r-xs); background:var(--bg-base); border:1px solid var(--border-subtle); color:var(--text-dim); overflow-wrap:anywhere; }
 
 .tt-plugin-config-stack { display:flex; flex-direction:column; gap:var(--sp-5); }
 .tt-plugin-legacy-section { border-top:1px solid var(--border-subtle); padding-top:var(--sp-4); display:flex; flex-direction:column; gap:var(--sp-3); }

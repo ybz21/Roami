@@ -195,7 +195,7 @@ export default function FeishuPermissionPanel({
     [selectedItems],
   )
   const userMissingCount = useMemo(
-    () => selectedItems.filter(item => item.scope !== 'offline_access' && !item.granted).length,
+    () => selectedItems.filter(item => !item.granted).length,
     [selectedItems],
   )
 

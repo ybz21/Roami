@@ -117,9 +117,10 @@ func parseFeishuOAuthPermissions(accountID, profile string, statusRaw, scopesRaw
 	userAvail, _ := userObj["available"].(bool)
 	scopeStr, _ := userObj["scope"].(string)
 
-	grantedList := parseScopeList(scopeStr)
-	grantedSet := make(map[string]bool, len(grantedList))
+	var grantedList []string
+	grantedSet := make(map[string]bool)
 	if userAvail {
+		grantedList = parseScopeList(scopeStr)
 		for _, s := range grantedList {
 			grantedSet[s] = true
 		}
@@ -134,7 +135,7 @@ func parseFeishuOAuthPermissions(accountID, profile string, statusRaw, scopesRaw
 		grantedCount := 0
 		allAppEnabled := true
 		for _, ci := range cg.Items {
-			granted := userAvail && (hasFeishuScope(grantedSet, ci.Scope) || (ci.Scope == "offline_access" && len(grantedSet) > 0))
+			granted := userAvail && hasFeishuScope(grantedSet, ci.Scope)
 			if granted {
 				grantedCount++
 			}
@@ -202,15 +203,15 @@ func checkFeishuAppMissingScopes(acc ConnectorAccount, bin, profile string, requ
 		return "", brand, nil, false
 	}
 	scopesRaw, err := runFeishuCLIJSON(acc, bin, []string{"auth", "scopes", "--json", "--profile", profile}, 8*time.Second)
-	if err != nil && len(scopesRaw) == 0 {
+	if err != nil {
 		return appID, brand, nil, false
 	}
 	scopeAppID, appEnabledSet, ok := parseFeishuAppScopes(scopesRaw)
 	if !ok {
 		return appID, brand, nil, false
 	}
-	if scopeAppID != "" {
-		appID = scopeAppID
+	if scopeAppID != "" && scopeAppID != appID {
+		return appID, brand, nil, false
 	}
 	return appID, brand, missingFeishuScopes(requestedScopes, appEnabledSet), true
 }

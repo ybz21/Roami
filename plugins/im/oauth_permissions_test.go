@@ -124,7 +124,7 @@ func TestParseFeishuOAuthPermissions(t *testing.T) {
 		t.Fatalf("expected messages_send ready and messages_read not ready, got %+v", resSend.Groups)
 	}
 
-	// When user identity is unavailable, neither group is ready.
+	// When user identity is unavailable, neither group is ready and GrantedScopes is empty.
 	unavailRaw := []byte(`{
 		"appId": "cli_test_app",
 		"identities": {
@@ -137,6 +137,25 @@ func TestParseFeishuOAuthPermissions(t *testing.T) {
 	resUnavail := parseFeishuOAuthPermissions("acc_1", "prof_1", unavailRaw, nil)
 	if findGroup(t, resUnavail.Groups, "messages_read").Ready || findGroup(t, resUnavail.Groups, "messages_send").Ready {
 		t.Fatalf("expected both groups not ready when user unavailable, got %+v", resUnavail.Groups)
+	}
+	if len(resUnavail.GrantedScopes) != 0 {
+		t.Fatalf("expected empty GrantedScopes when user unavailable, got %v", resUnavail.GrantedScopes)
+	}
+
+	// offline_access must not be falsely marked granted when absent from user.scope.
+	noOfflineRaw := []byte(`{
+		"appId": "cli_test_app",
+		"identities": {
+			"user": {
+				"available": true,
+				"scope": "im:chat:read"
+			}
+		}
+	}`)
+	resNoOffline := parseFeishuOAuthPermissions("acc_1", "prof_1", noOfflineRaw, nil)
+	connNoOffline := findGroup(t, resNoOffline.Groups, "connection")
+	if connNoOffline.Scopes[0].Granted {
+		t.Fatalf("expected offline_access granted=false when absent from user.scope, got %+v", connNoOffline.Scopes[0])
 	}
 }
 
@@ -171,8 +190,10 @@ func TestOAuthPermissionsCommandAndCustomScopesFlow(t *testing.T) {
 	}
 
 	tmpDir := t.TempDir()
+	t.Setenv("HOME", tmpDir)
 	argsLog := filepath.Join(tmpDir, "lark_args.log")
 	appApprovedFlag := filepath.Join(tmpDir, "app_approved")
+	badVerifyURLFlag := filepath.Join(tmpDir, "bad_verify_url")
 	fakeCLI := filepath.Join(tmpDir, "fake-lark-cli.sh")
 	script := `#!/bin/sh
 echo "$*" >> "` + argsLog + `"
@@ -191,6 +212,10 @@ fi
 if [ "$1" = "auth" ] && [ "$2" = "login" ]; then
   for a in "$@"; do
     if [ "$a" = "--no-wait" ]; then
+      if [ -f "` + badVerifyURLFlag + `" ]; then
+        echo '{"device_code":"SECRET_DEVICE_CODE_XYZ","verification_url":"https://evil.example.com/phish"}'
+        exit 0
+      fi
       echo '{"device_code":"dev_123","verification_url":"https://open.feishu.cn/oauth/verify?code=123"}'
       exit 0
     fi
@@ -199,6 +224,12 @@ if [ "$1" = "auth" ] && [ "$2" = "login" ]; then
 fi
 exit 0
 `
+	stopAndWait := func(pid int) {
+		stopOAuthPID(pid)
+		for i := 0; i < 30 && isPIDAlive(pid); i++ {
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
 	if err := os.WriteFile(fakeCLI, []byte(script), 0o755); err != nil {
 		t.Fatalf("write fake CLI: %v", err)
 	}
@@ -289,7 +320,49 @@ exit 0
 	if jobTransition.State != "waiting" || jobTransition.AuthorizationURL == "" {
 		t.Fatalf("expected waiting_app -> waiting transition with authorization_url, got %+v", jobTransition)
 	}
-	stopOAuthPID(jobTransition.PID)
+	stopAndWait(jobTransition.PID)
+
+	// 4b. Invalid-only scopes string is rejected instead of broadening to defaults.
+	if _, err := oauthStart(ctx, map[string]string{
+		"account_id": acc.ID,
+		"step":       "login",
+		"scopes":     "!!! $$$",
+	}); err == nil {
+		t.Fatalf("expected invalid-only scopes to return an error")
+	}
+
+	// 4c. Requesting only offline_access when not granted does not silently fast-path to completed.
+	jobOfflineAny, err := oauthStart(ctx, map[string]string{
+		"account_id": acc.ID,
+		"step":       "login",
+		"scopes":     "offline_access",
+	})
+	if err != nil {
+		t.Fatalf("oauthStart offline_access: %v", err)
+	}
+	jobOffline := jobOfflineAny.(OAuthJob)
+	if jobOffline.State == "completed" {
+		t.Fatalf("expected ungranted offline_access-only request not to fast-path completed")
+	}
+	stopAndWait(jobOffline.PID)
+
+	// 4d. Unsafe verification_url must fail without leaking device_code into job.Message.
+	if err := os.WriteFile(badVerifyURLFlag, []byte("1"), 0o600); err != nil {
+		t.Fatalf("write badVerifyURLFlag: %v", err)
+	}
+	jobBadURLAny, err := oauthStart(ctx, map[string]string{
+		"account_id": acc.ID,
+		"step":       "login",
+		"scopes":     "im:message.send_as_user",
+	})
+	if err != nil {
+		t.Fatalf("oauthStart bad url: %v", err)
+	}
+	jobBadURL := jobBadURLAny.(OAuthJob)
+	if jobBadURL.State != "failed" || strings.Contains(jobBadURL.Message, "SECRET_DEVICE_CODE_XYZ") {
+		t.Fatalf("expected failed job without leaking device_code, got %+v", jobBadURL)
+	}
+	_ = os.Remove(badVerifyURLFlag)
 
 	// 5. oauth-start requesting send_as_user triggers lark-cli auth login --scope im:message.send_as_user.
 	jobSendAny, err := oauthStart(ctx, map[string]string{
@@ -304,11 +377,7 @@ exit 0
 	if jobSend.State != "waiting" || jobSend.AuthorizationURL == "" {
 		t.Fatalf("expected waiting job with authorization_url, got %+v", jobSend)
 	}
-	stopOAuthPID(jobSend.PID)
-	// Wait briefly for detached fake CLI shell to finish writing argsLog before TempDir cleanup.
-	for i := 0; i < 20 && isPIDAlive(jobSend.PID); i++ {
-		time.Sleep(10 * time.Millisecond)
-	}
+	stopAndWait(jobSend.PID)
 	loggedBytes, err := os.ReadFile(argsLog)
 	if err != nil {
 		t.Fatalf("read args log: %v", err)
