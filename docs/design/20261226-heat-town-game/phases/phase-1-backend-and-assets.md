@@ -33,7 +33,7 @@
 
 ### 1.4 CC0 资产本地代理与目录生成脚本
 - `GET /api/town/assets/*path`：白名单防穿越，优先读 `<dataDir>/town-assets/` 本地预置的 11.3 MB 基础 GLB，响应 `Cache-Control: immutable`。
-- `scripts/town/gen-catalog.mjs`：锁定 `kayquer/kit-cidade-lowpoly` 上游 commit SHA + 仓库 `NOTICE`，实测每个 GLB 的 `Box3` 换算真实占地 `(w, h)`，可选执行构建期顶点色烘焙（将 4–12 材质合并为单材质），输出 `town-catalog.json`。
+- `scripts/town/gen-catalog.mjs`：锁定 `kayquer/kit-cidade-lowpoly` 上游 commit SHA + 仓库 `NOTICE`，**自动解析全部 18 大类 207 款模型**（含水务 18、能源 14、废弃物 6、公共服务 14、工业 14、公园 5、休闲 5、交通 3、住宅 27、商业 13、农业 8 及道路/地形/滨水/植被/车辆/家具/附件），实测每个 GLB 的 `Box3` 换算真实占地 `(w, h)`，合并中文名称与地形/属性覆盖表，可选执行构建期顶点色烘焙，输出全量 `town-catalog.json`（零手写硬编码）。
 
 ## 2. 验收清单
 - [ ] Go 单测：默认 `seed` 地形 Golden Hash 稳定；地形×建筑白名单矩阵全覆盖；`baselineDay` 屏蔽历史 370 天提交；空待办不发钱；`operationId` 重放幂等；`version` 并发冲突返回 `409`；Undo 不回滚已结算收入。
