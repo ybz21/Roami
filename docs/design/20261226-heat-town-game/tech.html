@@ -140,6 +140,7 @@ type TownState struct {
     SettledDays       map[string]DayQuota    `json:"settledDays"`       // 滚动保留近 60 天日配额与已结算集合
     Roads             []RoadCell             `json:"roads"`
     Placements        []BuildingInstance     `json:"placements"`        // {id, x, z, w, h, modelId, tier, rot, locked, investedCredits, label, builtAt}
+    Inventory         []StashedBuilding      `json:"inventory"`         // 城市收纳箱：暂存建筑，保留 modelId/tier/investedCredits/label，不计占地与产出
     DistrictBindings  map[string]string      `json:"districtBindings"`  // districtId -&gt; projectId
     BuildingBindings  map[string]string      `json:"buildingBindings"`  // buildingId -&gt; projectId / swarmId
     PendingBlueprints []TownBlueprint        `json:"pendingBlueprints"` // Phase 3 多槽位蓝图（含 id, baseVersion, expiresAt）
@@ -156,7 +157,9 @@ type TownState struct {
         <tr><td><code>POST /api/town/settle</code></td><td>显式触发一次增量结算（前端进入 <code>#/town</code> 时调用）</td><td>按宿主本地时区 + <code>baselineDay</code> 幂等入账，返回本次新增明细用于生产大楼飘字回放</td></tr>
         <tr><td><code>GET /api/town/chunks/:cx/:cz/terrain</code></td><td>返回 Go 权威生成的该 <code>16×16</code> 片区地形掩码</td><td>带 <code>Cache-Control: immutable</code>（绑定 <code>seed</code>）</td></tr>
         <tr><td><code>POST /api/town/buy</code></td><td>买楼落子（必传 <code>operationId</code> + <code>version</code>）</td><td>幂等去重；版本冲突返回 <code>409</code>；服务端全量校验片区解锁、地形白名单、<code>w×h</code> 占位、等级与余额；更新后清空过期 Undo</td></tr>
-        <tr><td><code>PATCH /api/town/placements/:id</code></td><td>旋转 / 搬迁 / 锁定 <code>locked</code> / 升阶 <code>tier</code>（必传 <code>version</code>）</td><td>旋转时重新校验交换 <code>w/h</code> 后的占地合法性；升阶累加 <code>investedCredits</code></td></tr>
+        <tr><td><code>PATCH /api/town/placements/:id</code></td><td>免费整栋搬迁 / 旋转 / 锁定 <code>locked</code> / 升阶 <code>tier</code>（必传 <code>version</code>）</td><td>搬迁与旋转保留 Tier 与 <code>investedCredits</code> 并重新校验新位置占地与地形；升阶累加 <code>investedCredits</code></td></tr>
+        <tr><td><code>POST /api/town/placements/:id/stash</code><br/><code>POST /api/town/inventory/:id/place</code></td><td>城市收纳箱暂存与重新落子（必传 <code>version</code>）</td><td>暂存移除占地但完整保留 <code>modelId/tier/investedCredits/label</code>（锁定建筑返回 <code>403 LOCKED</code>）；重新落子免费并全量校验新格地形与占位</td></tr>
+        <tr><td><code>POST /api/town/layout/apply</code></td><td>整理模式批量原子提交（搬迁 + 暂存 + 重摆，必传 <code>operationId</code> + <code>version</code>）</td><td>服务端在克隆态上全量校验无重叠、合法地形、未触碰 <code>locked</code> 建筑后一次性提交，提交前自动拍 Undo 快照</td></tr>
         <tr><td><code>DELETE /api/town/placements/:id</code></td><td>拆除未锁定建筑（必传 <code>version</code>）</td><td>退还 <code>floor(0.5 × investedCredits)</code>；锁定建筑返回 <code>403 LOCKED</code></td></tr>
         <tr><td><code>POST /api/town/undo</code></td><td>恢复上一次建造/拆除/蓝图批复前的快照</td><td><strong>仅回滚 balance/placements/roads/locks，绝不回滚已结算收入 <code>settledDays</code></strong>；若快照后已产生新的手动写操作则失效返回 <code>409</code></td></tr>
         <tr><td><code>PUT /api/town/roads</code></td><td>批量铺设/清除道路与桥梁（单次最多 64 格，必传 <code>version</code>）</td><td>校验陆地/桥梁合法性并扣信用点</td></tr>

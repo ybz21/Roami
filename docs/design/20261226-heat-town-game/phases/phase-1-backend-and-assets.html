@@ -100,7 +100,15 @@
               </tr>
               <tr>
                 <td><code>PATCH /api/town/placements/:id</code></td>
-                <td>旋转 / 搬迁 / 锁定</td>
+                <td>免费整栋搬迁 / 旋转 / 锁定（保留 Tier 2/3 与 <code>investedCredits</code>，重校占地与地形）</td>
+              </tr>
+              <tr>
+                <td><code>POST /api/town/placements/:id/stash</code><br/><code>POST /api/town/inventory/:id/place</code></td>
+                <td>城市收纳箱暂存与重新落子（零损耗、不丢升阶；锁定建筑禁止暂存）</td>
+              </tr>
+              <tr>
+                <td><code>POST /api/town/layout/apply</code></td>
+                <td>整理模式批量原子提交（搬迁 + 暂存 + 重摆一次生效，必传 <code>operationId</code> + <code>version</code>，自动拍 Undo 快照）</td>
               </tr>
               <tr>
                 <td><code>DELETE /api/town/placements/:id</code></td>

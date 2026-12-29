@@ -51,7 +51,7 @@
           <h3>1.1 Agent 城市规划师与蓝图安全闭环</h3>
           <ul>
             <li><code>GET /api/town/telemetry</code>：输出当前供需瓶颈、缺电/拥堵点、可建空地与余额；对用户自定义 <code>label</code> 与项目名做长度截断与转义，防 Prompt Injection。</li>
-            <li><code>POST /api/town/blueprints</code>（多槽位、带 <code>id / baseVersion / TTL=24h</code>）：提供独立只读+提案权限的 <code>roami town</code> CLI/Skill（<strong>规划师凭据禁止调用 <code>approve</code></strong>），拒绝触碰任何 <code>locked</code> 建筑。</li>
+            <li><code>POST /api/town/blueprints</code>（多槽位、带 <code>id / baseVersion / TTL=24h</code>）：提供独立只读+提案权限的 <code>roami town</code> CLI/Skill（<strong>规划师凭据禁止调用 <code>approve</code></strong>），支持<strong>“无损搬迁 + 新建”组合蓝图</strong>（如腾出老城 2×2 放汽车站、把挡路小宅迁往新区，不拆不亏钱），并拒绝触碰任何 <code>locked</code> 建筑。</li>
             <li><code>POST /api/town/blueprints/:id/approve</code> &amp; <code>reject</code>：前端在 3D 场景以半透明高亮网格预览 Agent 蓝图及预算清单；用户批准时服务端针对最新 <code>TownState</code> <strong>全量重校验</strong>（过期/余额不足/已被占返回 <code>409</code>），批准前自动拍 Undo 快照并写入审计日志。</li>
             <li>（可选，默认关闭）基于「有效完成任务」的算力回馈开关，严格日封顶。</li>
           </ul>
