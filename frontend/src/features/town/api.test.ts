@@ -10,9 +10,14 @@ vi.mock('../../components/cluster/node-url', () => ({
 
 import {
   applyTownLayout,
+  bindBuildingEntity,
+  bindDistrictProject,
   buyBuilding,
   demolishPlacement,
+  fetchReadonlyProjects,
+  fetchReadonlySwarms,
   loadTownBootstrap,
+  parseBuildingBinding,
   placeFromInventory,
   settleTown,
   stashPlacement,
@@ -100,5 +105,74 @@ describe('town API client', () => {
       moves: [{ id: 'b-2', x: 52, z: 52, rot: 1 }],
       places: [{ id: 's-1', x: 53, z: 53, rot: 0 }],
     })
+
+    await bindDistrictProject('chunk_3_3', 'proj-1', 10)
+    expect(apiMock).toHaveBeenLastCalledWith('PUT', '/town/bindings/districts/chunk_3_3', {
+      version: 10,
+      projectId: 'proj-1',
+    })
+
+    await bindDistrictProject('chunk_3_3', null, 11)
+    expect(apiMock).toHaveBeenLastCalledWith('PUT', '/town/bindings/districts/chunk_3_3', {
+      version: 11,
+      projectId: '',
+    })
+
+    await bindBuildingEntity('b-1', 'swarm', 'sw-1', 12)
+    expect(apiMock).toHaveBeenLastCalledWith('PUT', '/town/bindings/buildings/b-1', {
+      version: 12,
+      targetKind: 'swarm',
+      targetId: 'sw-1',
+    })
+
+    await bindBuildingEntity('b-1', '', '', 13)
+    expect(apiMock).toHaveBeenLastCalledWith('PUT', '/town/bindings/buildings/b-1', {
+      version: 13,
+      targetKind: '',
+      targetId: '',
+    })
+  })
+
+  it('normalizes PR reputationAdded settle responses and refreshes state', async () => {
+    apiMock
+      .mockResolvedValueOnce({
+        data: {
+          version: 5,
+          creditsAdded: 55,
+          computeAdded: 0,
+          reputationAdded: 19,
+          events: [
+            { kind: 'pr_merged', credits: 40, reputation: 15, detail: 'ybz21/Roami#42' },
+            { kind: 'pr_reviewed', credits: 15, reputation: 4, detail: 'ybz21/Roami#43' },
+          ],
+        },
+      })
+      .mockResolvedValueOnce({ data: { version: 5, balance: { credits: 355, compute: 0, reputation: 19 } } })
+
+    const res = await settleTown(undefined, 4)
+    expect(res.settled).toBe(true)
+    expect(res.deltaCredits).toBe(55)
+    expect(res.deltaReputation).toBe(19)
+    expect(res.reputationAdded).toBe(19)
+    expect(res.events).toHaveLength(2)
+    expect(res.events[0]).toMatchObject({ source: 'pr_merged', credits: 40, reputation: 15, label: 'ybz21/Roami#42' })
+    expect(res.state?.version).toBe(5)
+  })
+
+  it('parses building bindings and gracefully loads read-only projects and swarms', async () => {
+    expect(parseBuildingBinding('swarm:sw-9')).toEqual({ targetKind: 'swarm', targetId: 'sw-9' })
+    expect(parseBuildingBinding('project:p-2')).toEqual({ targetKind: 'project', targetId: 'p-2' })
+    expect(parseBuildingBinding('invalid')).toBeNull()
+
+    apiMock.mockResolvedValueOnce({ data: { projects: [{ key: 'p-1', name: 'Roami' }] } })
+    expect(await fetchReadonlyProjects()).toEqual([{ key: 'p-1', name: 'Roami', dir: undefined, archived: false }])
+
+    apiMock
+      .mockResolvedValueOnce({ data: { swarms: [{ id: 'sw-1', name: 'Alpha', memberCount: 3, workingCount: 1 }] } })
+      .mockResolvedValueOnce({ data: [{ id: 'sw-1', name: 'Alpha Legacy' }, { id: 'sw-2', name: 'Beta', archived: true }] })
+    expect(await fetchReadonlySwarms()).toEqual([
+      { id: 'sw-1', name: 'Alpha', projectId: undefined, archived: false, memberCount: 3, workingCount: 1 },
+      { id: 'sw-2', name: 'Beta', projectId: undefined, archived: true, memberCount: undefined, workingCount: undefined },
+    ])
   })
 })
