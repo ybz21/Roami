@@ -6,6 +6,7 @@ import { useLayout } from '../../layout'
 import { useThemeMode } from '../../theme'
 import { useViewState } from '../../view-state'
 import {
+  applyTownLayout,
   buyBuilding,
   demolishPlacement,
   fetchTownState,
@@ -16,11 +17,11 @@ import {
   stashPlacement,
   TownApiError,
   undoTown,
+  unlockDistrict,
   updatePlacement,
   updateRoads,
 } from './api'
 import {
-  buildTerrainMap,
   demolishRefund,
   FALLBACK_CATALOG,
   formatModelName,
@@ -28,11 +29,29 @@ import {
   rotatedFootprint,
   validatePlacement,
 } from './catalog'
+import {
+  ChunkStreamer,
+  districtUnlockCost,
+  getDistrictBiome,
+} from './chunk-streamer'
+import LayoutModeBar, {
+  applyLayoutDraftToState,
+  buildLayoutApplyRequest,
+  draftMoveBuilding,
+  draftPlaceFromInventory,
+  draftStashBuilding,
+  EMPTY_LAYOUT_DRAFT,
+  hasLayoutDraftChanges,
+  type LayoutDraft,
+} from './LayoutModeBar'
 import TownCatalogPanel, { type SidebarTab } from './TownCatalogPanel'
 import TownHud from './TownHud'
 import TownInspector from './TownInspector'
+import TownMinimap, { type TownMinimapHandle } from './TownMinimap'
 import { tileToWorldCenter, TownSceneController } from './town-scene'
 import {
+  STARTER_CHUNK_X,
+  STARTER_CHUNK_Z,
   type CameraSnapshot,
   type CatalogItem,
   type FloatingCredit,
@@ -61,7 +80,17 @@ export default function TownWorkspace() {
   const [loadError, setLoadError] = useState<string | null>(null)
   const [state, setState] = useState<TownState | null>(null)
   const [catalogItems, setCatalogItems] = useState<CatalogItem[]>(FALLBACK_CATALOG.items)
-  const [terrain, setTerrain] = useState<TerrainChunk | null>(null)
+  const [terrainChunks, setTerrainChunks] = useState<TerrainChunk[]>([])
+  const [activeChunks, setActiveChunks] = useState<TerrainChunk[]>([])
+  const [focusChunk, setFocusChunk] = useState<{ cx: number; cz: number }>({
+    cx: STARTER_CHUNK_X,
+    cz: STARTER_CHUNK_Z,
+  })
+  const [zoomTier, setZoomTier] = useState<'street' | 'district'>('street')
+  const [mapOpen, setMapOpen] = useState(false)
+  const [layoutMode, setLayoutMode] = useState(false)
+  const [layoutDraft, setLayoutDraft] = useState<LayoutDraft>(EMPTY_LAYOUT_DRAFT)
+
   const [previewMode, setPreviewMode] = useState(false)
   const [webglError, setWebglError] = useState<string | null>(null)
   const [contextLost, setContextLost] = useState(false)
@@ -78,25 +107,55 @@ export default function TownWorkspace() {
 
   const stageRef = useRef<HTMLDivElement | null>(null)
   const sceneRef = useRef<TownSceneController | null>(null)
+  const minimapRef = useRef<TownMinimapHandle | null>(null)
+  const streamerRef = useRef<ChunkStreamer | null>(null)
+
+  const catalogMap = useMemo(() => indexCatalog(catalogItems), [catalogItems])
+
+  const effectiveState = useMemo(() => {
+    if (!state) return null
+    return layoutMode ? applyLayoutDraftToState(state, layoutDraft, catalogMap) : state
+  }, [catalogMap, layoutDraft, layoutMode, state])
+
+  const terrainMap = useMemo(() => {
+    const map = new Map<string, TerrainChunk['cells'][number]>()
+    for (const chunk of terrainChunks) {
+      for (const cell of chunk.cells) {
+        map.set(`${cell.x},${cell.z}`, cell)
+      }
+    }
+    return map
+  }, [terrainChunks])
+
   const stateRef = useRef<TownState | null>(null)
+  const effectiveStateRef = useRef<TownState | null>(null)
   const toolModeRef = useRef<TownToolMode>(toolMode)
   const floatingRef = useRef<FloatingCredit[]>(floatingCredits)
   const previewRef = useRef(previewMode)
   const cameraSnapRef = useRef(cameraSnap)
+  const layoutModeRef = useRef(layoutMode)
+  const mapOpenRef = useRef(mapOpen)
 
   stateRef.current = state
+  effectiveStateRef.current = effectiveState
   toolModeRef.current = toolMode
   floatingRef.current = floatingCredits
   previewRef.current = previewMode
   cameraSnapRef.current = cameraSnap
-
-  const catalogMap = useMemo(() => indexCatalog(catalogItems), [catalogItems])
-  const terrainMap = useMemo(() => buildTerrainMap(terrain), [terrain])
+  layoutModeRef.current = layoutMode
+  mapOpenRef.current = mapOpen
 
   const selectedBuilding = useMemo(
-    () => (state && selectedBuildingId ? state.placements.find((p) => p.id === selectedBuildingId) || null : null),
-    [state, selectedBuildingId],
+    () => (effectiveState && selectedBuildingId ? effectiveState.placements.find((p) => p.id === selectedBuildingId) || null : null),
+    [effectiveState, selectedBuildingId],
   )
+
+  const syncChunksFromStreamer = useCallback(() => {
+    const streamer = streamerRef.current
+    if (!streamer) return
+    setActiveChunks(streamer.getActiveChunks())
+    setTerrainChunks(streamer.getAllCachedChunks())
+  }, [])
 
   const refreshStateOnConflict = useCallback(async () => {
     try {
@@ -178,8 +237,19 @@ export default function TownWorkspace() {
         if (!active) return
         setState(boot.state)
         setCatalogItems(boot.catalog.items)
-        setTerrain(boot.terrain)
         setPreviewMode(boot.previewMode)
+
+        const streamer = new ChunkStreamer({
+          previewMode: boot.previewMode,
+          initialChunks: [boot.terrain],
+          onChunkLoaded: () => {
+            if (!active) return
+            syncChunksFromStreamer()
+          },
+        })
+        streamerRef.current = streamer
+        streamer.updateFocus(STARTER_CHUNK_X, STARTER_CHUNK_Z)
+        syncChunksFromStreamer()
         setLoading(false)
 
         if (!boot.previewMode) {
@@ -208,17 +278,64 @@ export default function TownWorkspace() {
     return () => {
       active = false
       controller.abort()
+      streamerRef.current?.dispose()
+      streamerRef.current = null
     }
-  }, [])
+  }, [syncChunksFromStreamer])
 
   const executeTileClick = useCallback(
     async (gx: number, gz: number) => {
-      const curState = stateRef.current
+      const baseState = stateRef.current
+      const curState = effectiveStateRef.current
       const mode = toolModeRef.current
-      if (!curState) return
+      if (!baseState || !curState) return
 
       if (mode.kind === 'inspect') {
         setSelectedBuildingId(null)
+        return
+      }
+
+      // Layout draft mode handles relocate & placeInventory locally without API calls.
+      if (layoutModeRef.current) {
+        if (mode.kind === 'relocate') {
+          const building = curState.placements.find((p) => p.id === mode.buildingId)
+          const item = building ? catalogMap.get(building.modelId) : undefined
+          if (!building || !item) return
+          const check = validatePlacement({
+            item,
+            x: gx,
+            z: gz,
+            rot: mode.rot,
+            terrainMap,
+            state: curState,
+            ignoreBuildingId: building.id,
+          })
+          if (!check.valid) {
+            message.warning(t('town.errInvalidPlacement'))
+            return
+          }
+          setLayoutDraft((prev) => draftMoveBuilding(prev, baseState, building.id, gx, gz, mode.rot))
+          setToolMode({ kind: 'inspect' })
+          setSelectedBuildingId(building.id)
+          message.success(t('town.layoutDraftMoved', { name: building.label || formatModelName(item, locale) }))
+          return
+        }
+
+        if (mode.kind === 'placeInventory') {
+          const item = catalogMap.get(mode.modelId)
+          if (!item) return
+          const check = validatePlacement({ item, x: gx, z: gz, rot: mode.rot, terrainMap, state: curState })
+          if (!check.valid) {
+            message.warning(t('town.errInvalidPlacement'))
+            return
+          }
+          setLayoutDraft((prev) => draftPlaceFromInventory(prev, baseState, mode.stashId, gx, gz, mode.rot))
+          setToolMode({ kind: 'inspect' })
+          message.success(t('town.layoutDraftPlaced', { name: formatModelName(item, locale) }))
+          return
+        }
+
+        message.info(t('town.layoutDisabledInDraft'))
         return
       }
 
@@ -232,8 +349,8 @@ export default function TownWorkspace() {
         try {
           const nextState = await updateRoads(
             mode.roadAction === 'erase'
-              ? { version: curState.version, remove: [{ x: gx, z: gz }] }
-              : { version: curState.version, add: [{ x: gx, z: gz, kind: mode.roadAction }] },
+              ? { version: baseState.version, remove: [{ x: gx, z: gz }] }
+              : { version: baseState.version, add: [{ x: gx, z: gz, kind: mode.roadAction }] },
           )
           setState(nextState)
           message.success(t('town.roadUpdatedOk'))
@@ -248,11 +365,11 @@ export default function TownWorkspace() {
       if (mode.kind === 'place') {
         const item = catalogMap.get(mode.modelId)
         if (!item) return
-        if (curState.balance.credits < item.credits || curState.balance.compute < item.compute) {
+        if (baseState.balance.credits < item.credits || baseState.balance.compute < item.compute) {
           message.warning(t('town.errInsufficientFunds'))
           return
         }
-        const check = validatePlacement({ item, x: gx, z: gz, rot: mode.rot, terrainMap, state: curState })
+        const check = validatePlacement({ item, x: gx, z: gz, rot: mode.rot, terrainMap, state: baseState })
         if (!check.valid) {
           message.warning(t('town.errInvalidPlacement'))
           return
@@ -261,7 +378,7 @@ export default function TownWorkspace() {
         try {
           const nextState = await buyBuilding({
             operationId: makeOperationId(),
-            version: curState.version,
+            version: baseState.version,
             modelId: item.modelId,
             x: gx,
             z: gz,
@@ -278,7 +395,7 @@ export default function TownWorkspace() {
       }
 
       if (mode.kind === 'relocate') {
-        const building = curState.placements.find((p) => p.id === mode.buildingId)
+        const building = baseState.placements.find((p) => p.id === mode.buildingId)
         const item = building ? catalogMap.get(building.modelId) : undefined
         if (!building || !item) return
         const check = validatePlacement({
@@ -287,7 +404,7 @@ export default function TownWorkspace() {
           z: gz,
           rot: mode.rot,
           terrainMap,
-          state: curState,
+          state: baseState,
           ignoreBuildingId: building.id,
         })
         if (!check.valid) {
@@ -297,7 +414,7 @@ export default function TownWorkspace() {
         setBusy(true)
         try {
           const nextState = await updatePlacement(building.id, {
-            version: curState.version,
+            version: baseState.version,
             x: gx,
             z: gz,
             rot: mode.rot,
@@ -317,7 +434,7 @@ export default function TownWorkspace() {
       if (mode.kind === 'placeInventory') {
         const item = catalogMap.get(mode.modelId)
         if (!item) return
-        const check = validatePlacement({ item, x: gx, z: gz, rot: mode.rot, terrainMap, state: curState })
+        const check = validatePlacement({ item, x: gx, z: gz, rot: mode.rot, terrainMap, state: baseState })
         if (!check.valid) {
           message.warning(t('town.errInvalidPlacement'))
           return
@@ -325,7 +442,7 @@ export default function TownWorkspace() {
         setBusy(true)
         try {
           const nextState = await placeFromInventory(mode.stashId, {
-            version: curState.version,
+            version: baseState.version,
             x: gx,
             z: gz,
             rot: mode.rot,
@@ -371,7 +488,20 @@ export default function TownWorkspace() {
             setContextLost(false)
             message.success(t('town.webglRestored'))
           },
+          onCameraChange: (vp) => {
+            setZoomTier(vp.zoomTier)
+            setFocusChunk((prev) => (prev.cx === vp.focusCx && prev.cz === vp.focusCz ? prev : { cx: vp.focusCx, cz: vp.focusCz }))
+            const streamer = streamerRef.current
+            if (streamer) {
+              const res = streamer.updateFocus(vp.focusCx, vp.focusCz)
+              if (res.added.length > 0 || res.removed.length > 0) {
+                syncChunksFromStreamer()
+              }
+            }
+          },
           onFrame: () => {
+            const vp = controller.getViewportBounds?.()
+            if (vp) minimapRef.current?.drawViewport(vp)
             if (!floatingRef.current.length) return
             const next: Record<string, { x: number; y: number; visible: boolean }> = {}
             for (const item of floatingRef.current) {
@@ -393,25 +523,35 @@ export default function TownWorkspace() {
       controller.dispose()
       sceneRef.current = null
     }
-  }, [loading, setCameraSnap, t]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [loading, setCameraSnap, syncChunksFromStreamer, t]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     sceneRef.current?.setThemeMode(themeMode)
   }, [themeMode])
 
   useEffect(() => {
+    sceneRef.current?.setReducedMotion?.(reducedMotion)
+  }, [reducedMotion, loading])
+
+  useEffect(() => {
     sceneRef.current?.setCatalog(catalogItems)
   }, [catalogItems, loading])
 
   useEffect(() => {
-    if (terrain) sceneRef.current?.setTerrain(terrain)
-  }, [terrain, loading])
+    if (!sceneRef.current || !activeChunks.length) return
+    const unlocked = state?.unlockedDistricts ?? ['chunk_3_3']
+    if (typeof sceneRef.current.setChunks === 'function') {
+      sceneRef.current.setChunks(activeChunks, focusChunk.cx, focusChunk.cz, unlocked)
+    } else {
+      sceneRef.current.setTerrain(activeChunks[0])
+    }
+  }, [activeChunks, focusChunk.cx, focusChunk.cz, loading, state?.unlockedDistricts])
 
   useEffect(() => {
-    if (!state || !sceneRef.current) return
-    sceneRef.current.setRoads(state.roads)
-    sceneRef.current.setPlacements(state.placements)
-  }, [state, loading])
+    if (!effectiveState || !sceneRef.current) return
+    sceneRef.current.setRoads(effectiveState.roads)
+    sceneRef.current.setPlacements(effectiveState.placements)
+  }, [effectiveState, loading])
 
   useEffect(() => {
     sceneRef.current?.setSelectedBuilding(selectedBuildingId)
@@ -425,7 +565,7 @@ export default function TownWorkspace() {
   // Sync placement footprint ghost preview.
   useEffect(() => {
     const scene = sceneRef.current
-    if (!scene || !state || !hoveredTile) {
+    if (!scene || !effectiveState || !hoveredTile) {
       scene?.setGhostPreview(null)
       return
     }
@@ -441,7 +581,7 @@ export default function TownWorkspace() {
         z: hoveredTile.z,
         rot: toolMode.rot,
         terrainMap,
-        state,
+        state: effectiveState,
       })
       scene.setGhostPreview({
         x: hoveredTile.x,
@@ -454,7 +594,7 @@ export default function TownWorkspace() {
       return
     }
     if (toolMode.kind === 'relocate') {
-      const b = state.placements.find((p) => p.id === toolMode.buildingId)
+      const b = effectiveState.placements.find((p) => p.id === toolMode.buildingId)
       const item = b ? catalogMap.get(b.modelId) : undefined
       if (!b || !item) {
         scene.setGhostPreview(null)
@@ -466,7 +606,7 @@ export default function TownWorkspace() {
         z: hoveredTile.z,
         rot: toolMode.rot,
         terrainMap,
-        state,
+        state: effectiveState,
         ignoreBuildingId: b.id,
       })
       scene.setGhostPreview({
@@ -480,7 +620,7 @@ export default function TownWorkspace() {
       return
     }
     scene.setGhostPreview(null)
-  }, [catalogMap, hoveredTile, state, terrainMap, toolMode])
+  }, [catalogMap, effectiveState, hoveredTile, terrainMap, toolMode])
 
   const rotateActiveTool = useCallback(() => {
     setToolMode((prev) => {
@@ -492,18 +632,24 @@ export default function TownWorkspace() {
     })
   }, [])
 
-  // Keyboard shortcuts: R to rotate 90°, Escape to cancel active tool. Ignored while typing/IME.
+  // Keyboard shortcuts: M toggles strategic map, R rotates 90°, Escape closes map / cancels active tool.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || isTypingTarget(e.target) || isTypingTarget(document.activeElement)) return
       if (e.metaKey || e.ctrlKey || e.altKey) return
-      if (e.key === 'r' || e.key === 'R') {
+      if (e.key === 'm' || e.key === 'M') {
+        e.preventDefault()
+        setMapOpen((prev) => !prev)
+      } else if (e.key === 'r' || e.key === 'R') {
         if (toolModeRef.current.kind === 'place' || toolModeRef.current.kind === 'relocate' || toolModeRef.current.kind === 'placeInventory') {
           e.preventDefault()
           rotateActiveTool()
         }
       } else if (e.key === 'Escape') {
-        if (toolModeRef.current.kind !== 'inspect') {
+        if (mapOpenRef.current) {
+          e.preventDefault()
+          setMapOpen(false)
+        } else if (toolModeRef.current.kind !== 'inspect') {
           e.preventDefault()
           setToolMode({ kind: 'inspect' })
         } else if (selectedBuildingId) {
@@ -515,8 +661,98 @@ export default function TownWorkspace() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [rotateActiveTool, selectedBuildingId])
 
+  const handleFlyToDistrict = useCallback(
+    (cx: number, cz: number) => {
+      setFocusChunk({ cx, cz })
+      streamerRef.current?.updateFocus(cx, cz)
+      syncChunksFromStreamer()
+      sceneRef.current?.flyToDistrict?.(cx, cz)
+    },
+    [syncChunksFromStreamer],
+  )
+
+  const handleUnlockDistrict = useCallback(
+    async (distId: string, cx: number, cz: number) => {
+      if (!state || busy) return
+      if (previewMode) {
+        message.info(t('town.previewReadOnly'))
+        return
+      }
+      const cost = districtUnlockCost(state.unlockedDistricts.length + 1)
+      if (state.balance.credits < cost) {
+        message.warning(t('town.districtNotEnoughCredits', { cost }))
+        return
+      }
+      setBusy(true)
+      try {
+        const next = await unlockDistrict({ version: state.version, districtId: distId })
+        setState(next)
+        void streamerRef.current?.ensureChunkLoaded(cx, cz)
+        const biomeName = t(`town.biome.${getDistrictBiome(cx, cz)}`)
+        message.success(t('town.districtUnlockOk', { name: `${biomeName} (${cx}, ${cz})` }))
+      } catch (err) {
+        handleApiError(err)
+      } finally {
+        setBusy(false)
+      }
+    },
+    [busy, handleApiError, previewMode, state, t],
+  )
+
+  const handleToggleLayoutMode = useCallback(() => {
+    if (layoutMode) {
+      setLayoutDraft(EMPTY_LAYOUT_DRAFT)
+      setLayoutMode(false)
+      setToolMode({ kind: 'inspect' })
+      if (hasLayoutDraftChanges(layoutDraft)) {
+        message.info(t('town.layoutDiscarded'))
+      }
+      return
+    }
+    setLayoutDraft(EMPTY_LAYOUT_DRAFT)
+    setLayoutMode(true)
+    setToolMode({ kind: 'inspect' })
+    setSidebarOpen(true)
+    setSidebarTab('inventory')
+  }, [layoutDraft, layoutMode, t])
+
+  const handleApplyLayout = useCallback(async () => {
+    if (!state || busy) return
+    if (!hasLayoutDraftChanges(layoutDraft)) {
+      message.info(t('town.layoutNoChanges'))
+      return
+    }
+    if (previewMode) {
+      message.info(t('town.previewReadOnly'))
+      return
+    }
+    setBusy(true)
+    try {
+      const req = buildLayoutApplyRequest(layoutDraft, state.version, makeOperationId())
+      const next = await applyTownLayout(req)
+      setState(next)
+      setLayoutDraft(EMPTY_LAYOUT_DRAFT)
+      setLayoutMode(false)
+      setToolMode({ kind: 'inspect' })
+      setSelectedBuildingId(null)
+      message.success(t('town.layoutAppliedOk'))
+    } catch (err) {
+      handleApiError(err)
+    } finally {
+      setBusy(false)
+    }
+  }, [busy, handleApiError, layoutDraft, previewMode, state, t])
+
+  const handleDiscardLayout = useCallback(() => {
+    setLayoutDraft(EMPTY_LAYOUT_DRAFT)
+    setLayoutMode(false)
+    setToolMode({ kind: 'inspect' })
+    setSelectedBuildingId(null)
+    message.info(t('town.layoutDiscarded'))
+  }, [t])
+
   const handleUndo = async () => {
-    if (!state || previewMode || busy) return
+    if (!state || previewMode || busy || layoutMode) return
     setBusy(true)
     try {
       const next = await undoTown(state.version)
@@ -531,14 +767,40 @@ export default function TownWorkspace() {
   }
 
   const handleRotateSelected = async () => {
-    if (!state || !selectedBuilding || previewMode || busy) return
+    if (!state || !effectiveState || !selectedBuilding || busy) return
     const nextRot = ((selectedBuilding.rot + 1) % 4) as RotationQuarter
+    const item = catalogMap.get(selectedBuilding.modelId)
+    const name = selectedBuilding.label || (item ? formatModelName(item, locale) : selectedBuilding.modelId)
+
+    if (layoutMode) {
+      if (item) {
+        const check = validatePlacement({
+          item,
+          x: selectedBuilding.x,
+          z: selectedBuilding.z,
+          rot: nextRot,
+          terrainMap,
+          state: effectiveState,
+          ignoreBuildingId: selectedBuilding.id,
+        })
+        if (!check.valid) {
+          message.warning(t('town.errInvalidPlacement'))
+          return
+        }
+      }
+      setLayoutDraft((prev) =>
+        draftMoveBuilding(prev, state, selectedBuilding.id, selectedBuilding.x, selectedBuilding.z, nextRot),
+      )
+      message.success(t('town.layoutDraftRotated', { name }))
+      return
+    }
+
+    if (previewMode) return
     setBusy(true)
     try {
       const next = await updatePlacement(selectedBuilding.id, { version: state.version, rot: nextRot })
       setState(next)
-      const item = catalogMap.get(selectedBuilding.modelId)
-      message.success(t('town.rotatedOk', { name: selectedBuilding.label || (item ? formatModelName(item, locale) : selectedBuilding.modelId) }))
+      message.success(t('town.rotatedOk', { name }))
     } catch (err) {
       handleApiError(err)
     } finally {
@@ -547,9 +809,20 @@ export default function TownWorkspace() {
   }
 
   const handleStashSelected = async () => {
-    if (!state || !selectedBuilding || previewMode || busy) return
+    if (!state || !selectedBuilding || busy) return
     const item = catalogMap.get(selectedBuilding.modelId)
     const name = selectedBuilding.label || (item ? formatModelName(item, locale) : selectedBuilding.modelId)
+
+    if (layoutMode) {
+      setLayoutDraft((prev) => draftStashBuilding(prev, state, selectedBuilding.id))
+      setSelectedBuildingId(null)
+      setSidebarOpen(true)
+      setSidebarTab('inventory')
+      message.success(t('town.layoutDraftStashed', { name }))
+      return
+    }
+
+    if (previewMode) return
     setBusy(true)
     try {
       const next = await stashPlacement(selectedBuilding.id, state.version)
@@ -564,7 +837,7 @@ export default function TownWorkspace() {
   }
 
   const handleToggleLockSelected = async () => {
-    if (!state || !selectedBuilding || previewMode || busy) return
+    if (!state || !selectedBuilding || previewMode || busy || layoutMode) return
     setBusy(true)
     try {
       const next = await updatePlacement(selectedBuilding.id, {
@@ -580,7 +853,7 @@ export default function TownWorkspace() {
   }
 
   const handleDemolishSelected = async () => {
-    if (!state || !selectedBuilding || previewMode || busy) return
+    if (!state || !selectedBuilding || previewMode || busy || layoutMode) return
     const item = catalogMap.get(selectedBuilding.modelId)
     const name = selectedBuilding.label || (item ? formatModelName(item, locale) : selectedBuilding.modelId)
     const refund = demolishRefund(selectedBuilding.investedCredits)
@@ -606,7 +879,7 @@ export default function TownWorkspace() {
     )
   }
 
-  if (!state) {
+  if (!state || !effectiveState) {
     return (
       <div className="town-phone-gate">
         <p>{t('town.errRequestFailed', { reason: loadError || 'UNKNOWN' })}</p>
@@ -618,6 +891,7 @@ export default function TownWorkspace() {
   }
 
   const hoveredCell = hoveredTile ? terrainMap.get(`${hoveredTile.x},${hoveredTile.z}`) : null
+  const activeBiome = t(`town.biome.${getDistrictBiome(focusChunk.cx, focusChunk.cz)}`)
 
   const renderModeBanner = () => {
     if (toolMode.kind === 'inspect') return null
@@ -636,7 +910,7 @@ export default function TownWorkspace() {
         canRotate = true
       }
     } else if (toolMode.kind === 'relocate') {
-      const b = state.placements.find((p) => p.id === toolMode.buildingId)
+      const b = effectiveState.placements.find((p) => p.id === toolMode.buildingId)
       const item = b ? catalogMap.get(b.modelId) : undefined
       text = t('town.modeRelocating', { name: b?.label || (item ? formatModelName(item, locale) : '') })
       canRotate = true
@@ -674,11 +948,15 @@ export default function TownWorkspace() {
   return (
     <div className="town-root">
       <TownHud
-        state={state}
+        state={effectiveState}
         highlightProd={highlightProd}
         onToggleHighlightProd={() => setHighlightProd((v) => !v)}
+        layoutMode={layoutMode}
+        onToggleLayoutMode={handleToggleLayoutMode}
+        mapOpen={mapOpen}
+        onToggleMap={() => setMapOpen((v) => !v)}
         onUndo={() => void handleUndo()}
-        canUndo={Boolean(state.canUndo)}
+        canUndo={Boolean(state.canUndo) && !layoutMode}
         busy={busy}
         previewMode={previewMode}
         catalogOpen={sidebarOpen}
@@ -712,8 +990,30 @@ export default function TownWorkspace() {
 
       <div className="town-body">
         <div className="town-stage-wrap" ref={stageRef}>
+          <TownMinimap
+            ref={minimapRef}
+            state={effectiveState}
+            terrainChunks={terrainChunks}
+            focusCx={focusChunk.cx}
+            focusCz={focusChunk.cz}
+            zoomTier={zoomTier}
+            mapOpen={mapOpen}
+            busy={busy}
+            previewMode={previewMode}
+            onToggleMap={setMapOpen}
+            onFlyToDistrict={handleFlyToDistrict}
+            onUnlockDistrict={(id, cx, cz) => void handleUnlockDistrict(id, cx, cz)}
+          />
+
           <div className="town-stage-status">
-            <span className="town-stage-pill">{t('town.chunkLabel')}</span>
+            <span className="town-stage-pill">
+              {t('town.chunkActiveLabel', {
+                biome: activeBiome,
+                cx: focusChunk.cx,
+                cz: focusChunk.cz,
+                loaded: activeChunks.length,
+              })}
+            </span>
             {hoveredCell && (
               <span className="town-stage-pill">
                 {t('town.tileSelected', {
@@ -724,6 +1024,16 @@ export default function TownWorkspace() {
               </span>
             )}
           </div>
+
+          {layoutMode && (
+            <LayoutModeBar
+              draft={layoutDraft}
+              busy={busy}
+              previewMode={previewMode}
+              onApply={() => void handleApplyLayout()}
+              onDiscard={handleDiscardLayout}
+            />
+          )}
 
           {!reducedMotion && floatingCredits.length > 0 && (
             <div className="town-float-layer" aria-hidden="true">
@@ -750,7 +1060,7 @@ export default function TownWorkspace() {
               building={selectedBuilding}
               item={catalogMap.get(selectedBuilding.modelId)}
               busy={busy}
-              previewMode={previewMode}
+              previewMode={previewMode && !layoutMode}
               onRelocate={() =>
                 setToolMode({ kind: 'relocate', buildingId: selectedBuilding.id, rot: selectedBuilding.rot })
               }
@@ -769,11 +1079,15 @@ export default function TownWorkspace() {
             onTabChange={setSidebarTab}
             items={catalogItems}
             catalogMap={catalogMap}
-            inventory={state.inventory}
-            cityLevel={state.cityLevel}
+            inventory={effectiveState.inventory}
+            cityLevel={effectiveState.cityLevel}
             toolMode={toolMode}
-            previewMode={previewMode}
+            previewMode={previewMode && !layoutMode}
             onSelectCatalogItem={(item) => {
+              if (layoutMode) {
+                message.info(t('town.layoutDisabledInDraft'))
+                return
+              }
               setSelectedBuildingId(null)
               setToolMode((prev) =>
                 prev.kind === 'place' && prev.modelId === item.modelId
@@ -786,6 +1100,10 @@ export default function TownWorkspace() {
               setToolMode({ kind: 'placeInventory', stashId: stash.id, modelId: stash.modelId, rot: 0 })
             }}
             onSelectRoadAction={(roadAction) => {
+              if (layoutMode) {
+                message.info(t('town.layoutDisabledInDraft'))
+                return
+              }
               setSelectedBuildingId(null)
               setToolMode((prev) =>
                 prev.kind === 'road' && prev.roadAction === roadAction
