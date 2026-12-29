@@ -65,6 +65,13 @@
   text-decoration: none;
 }
 
+.town-header {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  background: var(--bg-base);
+}
+
 .town-topbar {
   display: flex;
   align-items: center;
@@ -75,6 +82,126 @@
   border-bottom: 1px solid var(--border-subtle);
   background: var(--bg-base);
   flex-shrink: 0;
+}
+
+.town-simbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-3);
+  min-height: 36px;
+  padding: var(--sp-1) var(--sp-3);
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-base);
+  flex-shrink: 0;
+}
+
+.town-simbar-group {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.town-sim-clock {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: 2px var(--sp-2);
+  border-radius: var(--r-xs);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-container);
+  color: var(--text-bright);
+  font-size: var(--fs-meta);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.town-sim-clock svg {
+  color: var(--warn);
+}
+
+.town-sim-metric {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: 2px var(--sp-2);
+  border-radius: var(--r-xs);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-container);
+  color: var(--text-bright);
+  font-size: var(--fs-meta);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.town-sim-metric-label {
+  color: var(--text-dim);
+}
+
+.town-sim-metric.ok {
+  border-color: var(--ok-border);
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.town-sim-metric.warn {
+  border-color: var(--warn-border);
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.town-sim-heatmap-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  font-size: var(--fs-meta);
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+.town-segmented {
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--border);
+  background: var(--bg-container);
+  overflow: hidden;
+}
+
+.town-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-1);
+  height: 26px;
+  padding: 0 var(--sp-2);
+  border: 0;
+  border-right: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: var(--fs-meta);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.town-seg-btn:last-child {
+  border-right: 0;
+}
+
+.town-seg-btn.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+:where(html[data-pointer="fine"]) .town-seg-btn:not(.active):hover {
+  background: var(--list-hover);
+  color: var(--text-bright);
 }
 
 .town-topbar-left,
@@ -191,6 +318,18 @@
   color: var(--danger);
 }
 
+.town-btn.swarm {
+  border-color: var(--swarm-border);
+  background: var(--swarm-soft);
+  color: var(--swarm);
+}
+
+.town-btn-compact {
+  height: 26px;
+  padding: 0 var(--sp-2);
+  font-size: var(--fs-meta);
+}
+
 :where(html[data-pointer="fine"]) .town-btn:not(:disabled):hover {
   border-color: var(--accent-border);
   background: var(--bg-elevated);
@@ -293,8 +432,8 @@
   left: var(--sp-3);
   bottom: var(--sp-4);
   display: flex;
-  align-items: center;
-  flex-wrap: wrap;
+  flex-direction: column;
+  align-items: stretch;
   gap: var(--sp-2);
   padding: var(--sp-2) var(--sp-3);
   border-radius: var(--r-sm);
@@ -302,7 +441,23 @@
   background: var(--bg-elevated);
   box-shadow: var(--elevated-shadow);
   z-index: var(--z-fab);
-  max-width: calc(100% - var(--sp-5));
+  max-width: min(760px, calc(100% - var(--sp-5)));
+}
+
+.town-inspector-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.town-inspector-projection {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding-top: var(--sp-2);
+  border-top: 1px solid var(--border-subtle);
 }
 
 .town-inspector-meta {
@@ -938,4 +1093,422 @@
   align-items: center;
   gap: var(--sp-2);
   flex-shrink: 0;
+}
+
+/* ── Phase 5 Roami Entity Spatial Projection ── */
+.town-entity-plaque-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  pointer-events: auto;
+  width: fit-content;
+}
+
+.town-entity-plaque {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--r-xs);
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  box-shadow: var(--elevated-shadow);
+}
+
+.town-entity-plaque-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: 2px var(--sp-2);
+  border: 1px solid var(--accent-border);
+  border-radius: var(--r-xs);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font: inherit;
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  cursor: pointer;
+  max-width: 220px;
+}
+
+.town-entity-plaque-link.archived {
+  border-color: var(--warn-border);
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+:where(html[data-pointer="fine"]) .town-entity-plaque-link:hover {
+  border-color: var(--accent);
+  background: var(--bg-container);
+}
+
+.town-entity-plaque-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.town-entity-plaque-empty {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  font-size: var(--fs-meta);
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+.town-entity-popover {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  width: min(360px, 75vw);
+  padding: var(--sp-3);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  box-shadow: var(--elevated-shadow);
+  z-index: var(--z-fab);
+}
+
+.town-entity-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.town-entity-popover-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  font-size: var(--fs-sm);
+  color: var(--text-bright);
+}
+
+.town-entity-muted {
+  font-size: var(--fs-meta);
+  color: var(--text-dim);
+}
+
+.town-entity-note {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  font-size: var(--fs-meta);
+  color: var(--text-dim);
+  line-height: 1.4;
+}
+
+.town-entity-note.warn {
+  color: var(--warn);
+}
+
+.town-entity-form-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.town-select {
+  flex: 1;
+  min-width: 140px;
+  height: 26px;
+  padding: 0 var(--sp-2);
+  border-radius: var(--r-xs);
+  border: 1px solid var(--border);
+  background: var(--bg-container);
+  color: var(--text-bright);
+  font: inherit;
+  font-size: var(--fs-meta);
+}
+
+.town-select:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.town-entity-section-label {
+  font-size: var(--fs-micro);
+  font-weight: 600;
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.town-entity-district-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  max-height: 180px;
+  overflow-y: auto;
+  padding-top: var(--sp-2);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.town-entity-district-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--r-xs);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-container);
+}
+
+.town-entity-district-row.active {
+  border-color: var(--accent-border);
+}
+
+.town-entity-district-focus {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--text-bright);
+  font: inherit;
+  font-size: var(--fs-meta);
+  cursor: pointer;
+}
+
+:where(html[data-pointer="fine"]) .town-entity-district-focus:hover {
+  color: var(--accent);
+}
+
+.town-entity-inline-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  border: 0;
+  padding: 2px var(--sp-1);
+  border-radius: var(--r-xs);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font: inherit;
+  font-size: var(--fs-meta);
+  cursor: pointer;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:where(html[data-pointer="fine"]) .town-entity-inline-link:hover {
+  background: var(--bg-elevated);
+}
+
+.town-projection-block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+
+.town-projection-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.town-tag.swarm {
+  gap: var(--sp-1);
+  border-color: var(--swarm-border);
+  background: var(--swarm-soft);
+  color: var(--swarm);
+}
+
+.town-tag.monument {
+  gap: var(--sp-1);
+  border-color: var(--warn-border);
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.town-session-list {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+}
+
+.town-session-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  height: 26px;
+  padding: 0 var(--sp-2);
+  border-radius: var(--r-xs);
+  border: 1px solid var(--border);
+  background: var(--bg-container);
+  color: var(--text-bright);
+  font: inherit;
+  font-size: var(--fs-meta);
+  cursor: pointer;
+  max-width: 210px;
+}
+
+:where(html[data-pointer="fine"]) .town-session-pill:hover {
+  border-color: var(--accent-border);
+  background: var(--bg-base);
+}
+
+.town-session-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--r-pill);
+  flex-shrink: 0;
+  background: var(--text-dim);
+}
+
+.town-session-dot.running {
+  background: var(--ok);
+}
+
+.town-session-dot.waiting {
+  background: var(--warn);
+}
+
+.town-session-dot.idle {
+  background: var(--accent);
+}
+
+.town-session-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.town-session-state {
+  font-size: var(--fs-micro);
+  color: var(--text-dim);
+  flex-shrink: 0;
+}
+
+.town-bound-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--r-xs);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-container);
+}
+
+.town-bound-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: var(--fs-sm);
+  color: var(--text-bright);
+}
+
+.town-bound-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+/* ── Phase 4 Data Heatmap Overlay Card ── */
+.town-heatmap-card {
+  position: absolute;
+  right: var(--sp-3);
+  top: var(--sp-3);
+  width: 204px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-2);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  box-shadow: var(--elevated-shadow);
+  z-index: var(--z-sticky);
+}
+
+.town-heatmap-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  font-size: var(--fs-meta);
+  color: var(--text-bright);
+}
+
+.town-heatmap-canvas {
+  display: block;
+  width: 186px;
+  height: 186px;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-base);
+  image-rendering: pixelated;
+}
+
+.town-heatmap-legend {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-micro);
+  color: var(--text-dim);
+}
+
+.town-heatmap-ramp {
+  flex: 1;
+  height: 6px;
+  border-radius: var(--r-pill);
+  background: linear-gradient(90deg, var(--border-subtle), var(--accent));
+}
+
+.town-heatmap-ramp.power {
+  background: linear-gradient(90deg, var(--border-subtle), var(--warn), var(--ok));
+}
+
+.town-heatmap-ramp.water {
+  background: linear-gradient(90deg, var(--border-subtle), var(--accent));
+}
+
+.town-heatmap-ramp.livability {
+  background: linear-gradient(90deg, var(--warn), var(--ok));
+}
+
+.town-heatmap-ramp.traffic {
+  background: linear-gradient(90deg, var(--ok), var(--warn), var(--danger));
+}
+
+.town-heatmap-stats {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--fs-meta);
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.town-heatmap-alerts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding-top: var(--sp-1);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.town-heatmap-alert-item {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: var(--sp-1);
+  font-size: var(--fs-micro);
+  color: var(--warn);
+  line-height: 1.4;
+}
+
+.town-heatmap-alert-item svg {
+  flex-shrink: 0;
+  margin-top: 1px;
 }
