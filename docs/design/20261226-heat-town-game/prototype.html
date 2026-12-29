@@ -139,6 +139,34 @@
       opacity: 0; pointer-events: none; transition: opacity 0.2s, transform 0.2s; z-index: 20;
     }
     .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    /* 3D projected overlays for Agent Production Buildings */
+    #overlayLayer { position: fixed; inset: 0; pointer-events: none; z-index: 6; overflow: hidden; }
+    .prod-tag {
+      position: absolute; transform: translate(-50%, -100%);
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 4px 9px; border-radius: 999px;
+      background: rgba(13, 17, 23, 0.86); backdrop-filter: blur(8px);
+      border: 1px solid rgba(255,255,255,0.18);
+      font-size: 11px; color: #e6edf3; white-space: nowrap;
+      box-shadow: 0 4px 14px rgba(0,0,0,0.4);
+    }
+    .prod-tag .pulse {
+      width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0;
+      animation: prodPulse 1.6s infinite;
+    }
+    .prod-tag .agent-name { font-weight: 600; }
+    .prod-tag .rate { color: #8b949e; }
+    @keyframes prodPulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(1.35); }
+    }
+    .float-gain {
+      position: absolute; transform: translate(-50%, -50%);
+      font-size: 12px; font-weight: 700; white-space: nowrap;
+      text-shadow: 0 2px 8px rgba(0,0,0,0.75);
+      pointer-events: none;
+    }
   </style>
   <script type="importmap">
     {
@@ -151,6 +179,7 @@
 </head>
 <body>
   <canvas id="scene"></canvas>
+  <div id="overlayLayer"></div>
 
   <header class="hud-top">
     <div class="glass brand-bar">
@@ -192,6 +221,7 @@
       <button type="button" class="btn-ghost mood-btn active" data-mood="day">晴朗日光</button>
       <button type="button" class="btn-ghost mood-btn" data-mood="sunset">黄金日落</button>
       <button type="button" class="btn-ghost mood-btn" data-mood="night">星夜微光</button>
+      <button type="button" class="btn-ghost" id="toggleProdFocus">高亮生产楼</button>
       <button type="button" class="btn-ghost" id="toggleOrbit">自动环绕</button>
     </div>
   </footer>
@@ -218,13 +248,13 @@
       { id: 'comercial/mercado', name: '社区生鲜超市', cat: 'residential', desc: '便民社区商超，提升街区活力', heat: 45, pr: 2, commit: 10, token: 6, score: 28 },
 
       // Commercial Landmarks
-      { id: 'comercial/escritorio', name: '摩天玻璃写字楼', cat: 'commercial', desc: '烟熏玻璃幕墙 + 金色楼板阶梯塔楼', heat: 90, pr: 10, commit: 14, token: 12, score: 65 },
-      { id: 'comercial/hotel', name: '七层精品酒店', cat: 'commercial', desc: '奶油陶土色现代塔楼 + 宽景带状窗', heat: 80, pr: 8, commit: 12, token: 10, score: 55 },
+      { id: 'comercial/escritorio', name: '摩天玻璃写字楼', cat: 'commercial', desc: '烟熏玻璃幕墙 + 金色楼板阶梯塔楼', heat: 90, pr: 10, commit: 14, token: 12, score: 65, producer: { role: 'PR 交付总部', agent: 'Claude Code', color: '#e3b341', res: 'pr', gain: 2, label: '+2 PR 钢锭', height: 4.1 } },
+      { id: 'comercial/hotel', name: '七层精品酒店', cat: 'commercial', desc: '奶油陶土色现代塔楼 + 宽景带状窗', heat: 80, pr: 8, commit: 12, token: 10, score: 55, producer: { role: '代码锻造中心', agent: 'Codex', color: '#3fb950', res: 'commit', gain: 3, label: '+3 Commit 石材', height: 3.9 } },
       { id: 'comercial/banco', name: '古典穹顶银行', cat: 'commercial', desc: '石材柱廊 + 屋顶低穹顶地标', heat: 70, pr: 8, commit: 10, token: 6, score: 48 },
 
       // Energy & Eco
-      { id: 'comercial/posto_recarga', name: '光伏快充站', cat: 'eco', desc: '太阳能顶棚 + 电动车快充桩', heat: 40, pr: 2, commit: 6, token: 14, score: 32 },
-      { id: 'energia/torre_celular', name: '算力通信塔', cat: 'eco', desc: '红白钢架信号塔，把闲置 Token 化作覆盖全城的算力', heat: 50, pr: 4, commit: 6, token: 18, score: 40 },
+      { id: 'comercial/posto_recarga', name: '光伏快充站', cat: 'eco', desc: '太阳能顶棚 + 电动车快充桩', heat: 40, pr: 2, commit: 6, token: 14, score: 32, producer: { role: '光伏能源站', agent: '定时巡检', color: '#58a6ff', res: 'heat', gain: 4, label: '+4 热力', height: 1.9 } },
+      { id: 'energia/torre_celular', name: '算力通信塔', cat: 'eco', desc: '红白钢架信号塔，把闲置 Token 化作覆盖全城的算力', heat: 50, pr: 4, commit: 6, token: 18, score: 40, producer: { role: 'Token 算力塔', agent: '内置智能体', color: '#58a6ff', res: 'token', gain: 4, label: '+4 Token 能量', height: 3.4 } },
       { id: 'parques/parede_verde', name: '垂直森林大厦', cat: 'eco', desc: '外墙布满绿植模块的生态建筑', heat: 65, pr: 4, commit: 10, token: 14, score: 46 },
       { id: 'terreno/arvores_mata', name: '城市小森林', cat: 'eco', desc: '多种低多边形绿树与灌木林地', heat: 15, pr: 0, commit: 4, token: 4, score: 15, replacesTerrain: true },
     ];
@@ -239,6 +269,7 @@
       rotationStep: 0, // 0..3 => 0, 90, 180, 270 deg
       mood: 'day',
       autoRotate: false,
+      prodFocus: false,
       roads: new Set([
         '0,3','1,3','2,3','3,3','4,3','5,3','6,3',
         '3,0','3,1','3,2','3,4','3,5','3,6',
@@ -426,10 +457,21 @@
         if (placedMeshes.has(key)) continue;
         const p = gridToWorld(item.x, item.z);
         const m = await loadModel(item.modelId);
+        const meta = SHOP_CATALOG.find(c => c.id === item.modelId);
         m.position.set(p.x, 0, p.z);
         m.rotation.y = item.rot * (Math.PI / 2);
         m.userData.pop = 0.01;
+        m.userData.isProducer = Boolean(meta?.producer);
         m.scale.setScalar(0.01);
+        if (meta?.producer) {
+          const ring = new THREE.Mesh(
+            new THREE.RingGeometry(0.72, 0.92, 24),
+            new THREE.MeshBasicMaterial({ color: meta.producer.color, side: THREE.DoubleSide, transparent: true, opacity: 0.78 })
+          );
+          ring.rotation.x = -Math.PI / 2;
+          ring.position.y = 0.06;
+          m.add(ring);
+        }
         buildingGroup.add(m);
         placedMeshes.set(key, m);
       }
@@ -439,7 +481,65 @@
           placedMeshes.delete(k);
         }
       }
+      applyProdFocus();
+      rebuildProdTags();
     }
+
+    const overlayLayer = document.getElementById('overlayLayer');
+    const prodTagNodes = [];
+    const floatGains = [];
+
+    function applyProdFocus() {
+      for (const m of buildingGroup.children) {
+        const dim = state.prodFocus && !m.userData.isProducer;
+        m.traverse((obj) => {
+          if (obj.isMesh && obj.material) {
+            obj.material.transparent = dim || obj.material.opacity < 1;
+            obj.material.opacity = dim ? 0.28 : 1;
+          }
+        });
+      }
+    }
+
+    function rebuildProdTags() {
+      prodTagNodes.forEach(n => n.el.remove());
+      prodTagNodes.length = 0;
+      for (const item of state.placements) {
+        const meta = SHOP_CATALOG.find(c => c.id === item.modelId);
+        if (!meta?.producer) continue;
+        const p = gridToWorld(item.x, item.z);
+        const el = document.createElement('div');
+        el.className = 'prod-tag';
+        el.innerHTML = `<span class="pulse" style="background:${meta.producer.color}"></span><span class="agent-name">${meta.producer.agent}</span><span class="rate">· ${meta.producer.role}</span>`;
+        overlayLayer.appendChild(el);
+        prodTagNodes.push({ el, wx: p.x, wy: meta.producer.height, wz: p.z, prod: meta.producer });
+      }
+    }
+
+    function projectToScreen(wx, wy, wz) {
+      const v = new THREE.Vector3(wx, wy, wz).project(camera);
+      if (v.z > 1) return null;
+      return {
+        x: (v.x * 0.5 + 0.5) * window.innerWidth,
+        y: (-v.y * 0.5 + 0.5) * window.innerHeight,
+      };
+    }
+
+    // Periodic live production ticks from Agent Production Buildings!
+    setInterval(() => {
+      if (!prodTagNodes.length) return;
+      const pick = prodTagNodes[Math.floor(Math.random() * prodTagNodes.length)];
+      const pr = pick.prod;
+      state[pr.res] += pr.gain;
+      if (pr.res !== 'heat') state.heat += 2;
+      renderHud();
+      const el = document.createElement('div');
+      el.className = 'float-gain';
+      el.style.color = pr.color;
+      el.textContent = pr.label;
+      overlayLayer.appendChild(el);
+      floatGains.push({ el, wx: pick.wx, wy: pick.wy + 0.45, wz: pick.wz, life: 1 });
+    }, 2400);
 
     // Real CC0 vehicles driving along the cross roads
     const cars = [];
@@ -638,6 +738,12 @@
     document.getElementById('simCommit').onclick = () => { state.commit += 9; state.heat += 12; renderHud(); renderShop(); showToast('Commit 提交：石材 +9，热力 +12'); };
     document.getElementById('simToken').onclick = () => { state.token += 15; state.heat += 18; renderHud(); renderShop(); showToast('闲置 Token 转化：能量 +15，热力 +18'); };
     document.querySelectorAll('.mood-btn').forEach(b => b.onclick = () => applyMood(b.dataset.mood));
+    document.getElementById('toggleProdFocus').onclick = (e) => {
+      state.prodFocus = !state.prodFocus;
+      e.currentTarget.classList.toggle('active', state.prodFocus);
+      applyProdFocus();
+      showToast(state.prodFocus ? '已高亮所有 Agent 生产大楼' : '已恢复全景视图');
+    };
     document.getElementById('toggleOrbit').onclick = (e) => {
       state.autoRotate = !state.autoRotate;
       controls.autoRotate = state.autoRotate;
@@ -683,6 +789,27 @@
       }
       controls.update();
       renderer.render(scene, camera);
+
+      // Update 3D projected Agent production labels & rising resource gains
+      for (const n of prodTagNodes) {
+        const sc = projectToScreen(n.wx, n.wy, n.wz);
+        if (!sc) { n.el.style.display = 'none'; continue; }
+        n.el.style.display = 'inline-flex';
+        n.el.style.left = sc.x + 'px';
+        n.el.style.top = sc.y + 'px';
+      }
+      for (let i = floatGains.length - 1; i >= 0; i--) {
+        const fg = floatGains[i];
+        fg.wy += 0.018;
+        fg.life -= 0.014;
+        if (fg.life <= 0) { fg.el.remove(); floatGains.splice(i, 1); continue; }
+        const sc = projectToScreen(fg.wx, fg.wy, fg.wz);
+        if (sc) {
+          fg.el.style.left = sc.x + 'px';
+          fg.el.style.top = sc.y + 'px';
+          fg.el.style.opacity = String(fg.life);
+        }
+      }
     }
     animate();
   </script>

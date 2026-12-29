@@ -129,6 +129,12 @@ type TownState struct {
       <li><strong>Agent 体检与蓝图接口</strong>：新增 <code>GET /town/telemetry</code>（暴露当前供需缺口、拥堵点、空地列表与余额）与 <code>POST /town/blueprint</code>（Agent 提交建议施工方案，前端在 3D 场景以半透明高亮预览，用户点「批准施工」后才真正扣费落盘）。</li>
     </ul>
 
+    <h3>生产大楼（Agent Workplaces）与实时产出映射</h3>
+    <ul>
+      <li><strong>实时状态订阅</strong>：复用 Roami 现有的 <code>useSessionOverview</code> 与 <code>/activity/daily</code> 事实源，把活跃会话（Claude / Codex / 内置智能体 / Swarm）自动绑定到城内对应类型的生产大楼，不新增独立轮询。</li>
+      <li><strong>3D 标牌与飘字渲染</strong>：生产大楼顶部挂接轻量 3D 发光脉冲光环（<code>RingGeometry</code>）+ 屏幕空间投影标签（HTML Overlay，比 Canvas 贴图更清晰省内存），定时触发 <code>+PR / +Commit / +Token</code> 向上漂浮动画；开启「高亮生产楼」时将非生产建筑材质统一降透明度，一目了然。</li>
+    </ul>
+
     <h2>4. 前端模块与 Three.js 性能设计</h2>
     <p>Roami 前端已安装 <code>three@0.180.0</code>。整个城建模块通过 <code>React.lazy()</code> 独立分包，不进入主入口 chunk：</p>
     <pre>frontend/src/components/town/
