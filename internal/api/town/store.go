@@ -1022,7 +1022,7 @@ func (s *Store) defaultPersistedFile() persistedFile {
 			Balance:           TownBalance{Credits: StarterCredits},
 			SettledDays:       map[string]DayQuota{},
 			Roads:             StarterRoads(s.world),
-			Placements:        []BuildingInstance{},
+			Placements:        StarterPlacements(s.world, s.catalog, now.Unix()),
 			Inventory:         []StashedBuilding{},
 			DistrictBindings:  map[string]string{},
 			BuildingBindings:  map[string]string{},

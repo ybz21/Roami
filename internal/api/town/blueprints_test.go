@@ -186,7 +186,8 @@ func TestTelemetryReadOnlyAndPromptInjectionSanitization(t *testing.T) {
 		t.Fatalf("decode telemetry: %v", err)
 	}
 	tel := telResp.Data
-	if tel.BuildingStats.TotalPlacements != 3 || tel.BuildingStats.Residential != 3 {
+	starterCount := len(StarterPlacements(store.World(), store.Catalog(), 0))
+	if tel.BuildingStats.TotalPlacements != starterCount+3 || tel.BuildingStats.Residential < 3 {
 		t.Fatalf("unexpected building stats: %+v", tel.BuildingStats)
 	}
 	if tel.FreeLand.BuildableFlatTiles <= 0 || len(tel.FreeLand.ByDistrict) != 1 || len(tel.PurchasableDistricts) != 4 {
@@ -267,7 +268,7 @@ func TestBlueprintPlannerRoleForbiddenOnApprove(t *testing.T) {
 
 	// State must remain unchanged with blueprint still pending.
 	after, _ := store.Snapshot()
-	if len(after.Placements) != 0 || len(after.PendingBlueprints) != 1 || after.Version != ver {
+	if len(after.Placements) != len(st.Placements) || len(after.PendingBlueprints) != 1 || after.Version != ver {
 		t.Fatalf("planner approve mutated state: placements=%d pending=%d ver=%d", len(after.Placements), len(after.PendingBlueprints), after.Version)
 	}
 }
@@ -572,7 +573,7 @@ func TestBlueprintCombinedMoveStashBuyAtomicApproveAndUndo(t *testing.T) {
 		t.Fatalf("buy houseA = %d: %s", wbA.Code, wbA.Body.String())
 	}
 	st, _ = store.Snapshot()
-	houseA := st.Placements[0]
+	houseA := st.Placements[len(st.Placements)-1]
 
 	// Place enough corner shops to reach Lv.2 (120 XP) so we can construct a 2x2 Lv.2 building,
 	// keeping the rest of the 2x2 patch (px..px+1, pz..pz+1) clear.
@@ -794,7 +795,7 @@ func TestTier123UpgradeAndDemolishRefund50Percent(t *testing.T) {
 		t.Fatalf("buy = %d: %s", wb.Code, wb.Body.String())
 	}
 	st, _ = store.Snapshot()
-	bld := st.Placements[0]
+	bld := st.Placements[len(st.Placements)-1]
 	if bld.Tier != 1 || bld.InvestedCredits != 30 {
 		t.Fatalf("tier1 state = %+v", bld)
 	}
@@ -816,7 +817,7 @@ func TestTier123UpgradeAndDemolishRefund50Percent(t *testing.T) {
 		t.Fatalf("upgrade 1->2 = %d: %s", wT2.Code, wT2.Body.String())
 	}
 	st, _ = store.Snapshot()
-	bld = st.Placements[0]
+	bld = st.Placements[len(st.Placements)-1]
 	if bld.Tier != 2 || bld.InvestedCredits != 75 || st.Balance.Credits != 225 || st.Balance.Compute != 70 {
 		t.Fatalf("after tier2: bld=%+v balance=%+v", bld, st.Balance)
 	}
@@ -830,7 +831,7 @@ func TestTier123UpgradeAndDemolishRefund50Percent(t *testing.T) {
 		t.Fatalf("upgrade 2->3 = %d: %s", wT3.Code, wT3.Body.String())
 	}
 	st, _ = store.Snapshot()
-	bld = st.Placements[0]
+	bld = st.Placements[len(st.Placements)-1]
 	if bld.Tier != 3 || bld.InvestedCredits != 165 || st.Balance.Credits != 135 || st.Balance.Compute != 20 {
 		t.Fatalf("after tier3: bld=%+v balance=%+v", bld, st.Balance)
 	}

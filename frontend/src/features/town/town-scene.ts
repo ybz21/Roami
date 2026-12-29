@@ -54,12 +54,12 @@ export interface TownSceneCallbacks {
 }
 
 const TERRAIN_COLORS: Record<TerrainKind, number> = {
-  grass: 0x4f9d5a,
-  forest: 0x357a47,
-  water: 0x2f81c7,
-  sand: 0xd6c08a,
-  hill: 0x6c8c5e,
-  ramp: 0x869a68,
+  grass: 0x67be6c,
+  forest: 0x459a58,
+  water: 0x38bdf8,
+  sand: 0xf1dca7,
+  hill: 0x82aa6c,
+  ramp: 0x99b87a,
 }
 
 const ROAD_COLORS: Record<RoadKind, number> = {
@@ -135,8 +135,10 @@ export class TownSceneController {
   private camera: THREE.PerspectiveCamera
   private controls: OrbitControls
   private sunLight: THREE.DirectionalLight
+  private fillLight: THREE.DirectionalLight
   private hemiLight: THREE.HemisphereLight
   private ambientLight: THREE.AmbientLight
+  private oceanMesh: THREE.Mesh
   private loader = new GLTFLoader()
 
   private terrainGroup = new THREE.Group()
@@ -204,6 +206,8 @@ export class TownSceneController {
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping
+    this.renderer.toneMappingExposure = 1.06
     this.renderer.domElement.className = 'town-canvas'
     this.container.appendChild(this.renderer.domElement)
 
@@ -228,9 +232,9 @@ export class TownSceneController {
       this.controls.target.set(0, 0, 0)
     }
 
-    this.ambientLight = new THREE.AmbientLight(0xffffff, 0.55)
-    this.hemiLight = new THREE.HemisphereLight(0xdceeff, 0x3b4d3b, 0.65)
-    this.sunLight = new THREE.DirectionalLight(0xfff6e5, 1.35)
+    this.ambientLight = new THREE.AmbientLight(0xffffff, 0.32)
+    this.hemiLight = new THREE.HemisphereLight(0xffffff, 0x5c7a62, 0.95)
+    this.sunLight = new THREE.DirectionalLight(0xfff5e4, 2.0)
     this.sunLight.position.set(24, 38, 18)
     this.sunLight.castShadow = true
     this.sunLight.shadow.mapSize.set(1024, 1024)
@@ -242,7 +246,27 @@ export class TownSceneController {
     this.sunLight.shadow.camera.bottom = -26
     this.sunLight.shadow.bias = -0.0005
 
-    this.scene.add(this.ambientLight, this.hemiLight, this.sunLight, this.sunLight.target)
+    this.fillLight = new THREE.DirectionalLight(0x9ec5ff, 0.48)
+    this.fillLight.position.set(-24, 20, -20)
+
+    // Infinite bright coastal ocean horizon surrounding the 128x128 peninsula/archipelago.
+    const oceanGeo = new THREE.PlaneGeometry(900, 900)
+    oceanGeo.rotateX(-Math.PI / 2)
+    const oceanMat = new THREE.MeshStandardMaterial({
+      color: 0x35b6e8,
+      emissive: 0x0b4f74,
+      emissiveIntensity: 0.18,
+      roughness: 0.2,
+      metalness: 0.16,
+    })
+    this.oceanMesh = new THREE.Mesh(oceanGeo, oceanMat)
+    this.oceanMesh.position.set(0, -0.34, 0)
+    this.oceanMesh.receiveShadow = true
+    this.oceanMesh.name = 'infinite-ocean-plane'
+    this.protectedGeometries.add(oceanGeo)
+    this.protectedMaterials.add(oceanMat)
+
+    this.scene.add(this.ambientLight, this.hemiLight, this.sunLight, this.sunLight.target, this.fillLight, this.oceanMesh)
     this.scene.add(
       this.outerSkirtGroup,
       this.terrainGroup,
@@ -343,11 +367,13 @@ export class TownSceneController {
   }
 
   public setThemeMode(theme: 'dark' | 'light') {
-    const bg = theme === 'light' ? 0xe9eef5 : 0x0d1117
+    // 3D outdoor world canvas keeps bright coastal daylight atmosphere in both UI themes.
+    const bg = theme === 'light' ? 0xdbeafe : 0xbcdcf8
     this.scene.background = new THREE.Color(bg)
-    this.scene.fog = new THREE.Fog(bg, 68, 195)
-    this.ambientLight.intensity = theme === 'light' ? 0.72 : 0.52
-    this.sunLight.intensity = theme === 'light' ? 1.45 : 1.25
+    this.scene.fog = new THREE.FogExp2(bg, 0.0052)
+    this.ambientLight.intensity = theme === 'light' ? 0.36 : 0.3
+    this.hemiLight.intensity = theme === 'light' ? 0.98 : 0.9
+    this.sunLight.intensity = theme === 'light' ? 2.05 : 1.92
   }
 
   public setReducedMotion(reduced: boolean) {
@@ -387,28 +413,34 @@ export class TownSceneController {
     this.clearGroup(this.terrainGroup)
     const dummy = new THREE.Object3D()
     for (const [kind, cells] of buckets.entries()) {
-      const height = kind === 'water' ? 0.35 : kind === 'hill' ? 1.0 : kind === 'ramp' ? 0.7 : 0.45
-      const geo = new THREE.BoxGeometry(TILE_UNIT - 0.04, height, TILE_UNIT - 0.04)
+      const isWater = kind === 'water'
+      const isHill = kind === 'hill'
+      const height = isWater ? 0.22 : isHill ? 1.8 : kind === 'ramp' ? 0.9 : 0.85
+      // Seamless water recessed 0.32 units below land so lake/sea shorelines have real 3D bank depth.
+      const span = isWater ? TILE_UNIT + 0.04 : TILE_UNIT - 0.02
+      const geo = new THREE.BoxGeometry(span, height, span)
       const mat = new THREE.MeshStandardMaterial({
         color: TERRAIN_COLORS[kind],
-        roughness: kind === 'water' ? 0.22 : 0.88,
-        metalness: kind === 'water' ? 0.12 : 0.02,
-        transparent: kind === 'water',
-        opacity: kind === 'water' ? 0.86 : 1,
+        emissive: isWater ? 0x0c5b82 : 0x000000,
+        emissiveIntensity: isWater ? 0.22 : 0,
+        roughness: isWater ? 0.16 : isHill ? 0.9 : 0.84,
+        metalness: isWater ? 0.18 : 0.02,
+        transparent: isWater,
+        opacity: isWater ? 0.88 : 1,
       })
       const inst = new THREE.InstancedMesh(geo, mat, cells.length)
       inst.receiveShadow = true
-      inst.castShadow = kind === 'hill'
+      inst.castShadow = isHill
       inst.name = `terrain-${kind}`
 
       cells.forEach((cell, idx) => {
         const pos = tileToWorldCenterGlobal(cell.x, cell.z)
-        const baseY = cell.elevation - height / 2
+        const baseY = isWater ? -0.43 : cell.elevation - height / 2
         dummy.position.set(pos.x, baseY, pos.z)
         dummy.rotation.set(0, 0, 0)
         if (kind === 'ramp') {
           const dir = cell.rampDir || 0
-          dummy.rotation.set(dir === 2 ? -0.18 : 0, 0, dir === 1 ? 0.18 : 0)
+          dummy.rotation.set(dir === 2 ? -0.22 : 0, 0, dir === 1 ? 0.22 : 0)
         }
         dummy.scale.set(1, 1, 1)
         dummy.updateMatrix()
@@ -416,6 +448,44 @@ export class TownSceneController {
       })
       inst.instanceMatrix.needsUpdate = true
       this.terrainGroup.add(inst)
+
+      // Add low-poly 3D faceted mountain peaks on hill cells for genuine sculpted mountain silhouettes (1 draw call).
+      if (isHill && cells.length > 0) {
+        const peakGeo = new THREE.ConeGeometry(TILE_UNIT * 0.78, 2.4, 6)
+        const peakMat = new THREE.MeshStandardMaterial({
+          color: 0x6f9860,
+          roughness: 0.88,
+          metalness: 0.03,
+          flatShading: true,
+        })
+        const peakInst = new THREE.InstancedMesh(peakGeo, peakMat, cells.length)
+        peakInst.castShadow = true
+        peakInst.receiveShadow = true
+        peakInst.name = 'terrain-hill-peaks'
+
+        const peakColor = new THREE.Color()
+        cells.forEach((cell, idx) => {
+          const pos = tileToWorldCenterGlobal(cell.x, cell.z)
+          const hash = ((cell.x * 73856093) ^ (cell.z * 19349663)) >>> 0
+          const scaleXZ = 0.82 + (hash % 45) / 100
+          const scaleY = 0.75 + Math.max(0, cell.elevation - 0.6) * 0.85 + ((hash >> 8) % 55) / 100
+          const peakH = 2.4 * scaleY
+          dummy.position.set(pos.x, cell.elevation + peakH * 0.42, pos.z)
+          dummy.rotation.set(0, ((hash % 6) * Math.PI) / 3, 0)
+          dummy.scale.set(scaleXZ, scaleY, scaleXZ)
+          dummy.updateMatrix()
+          peakInst.setMatrixAt(idx, dummy.matrix)
+
+          // Taller peaks transition from lush hillside green to alpine slate-grey rock.
+          if (scaleY > 1.45) peakColor.setHex(0x8a9aa0)
+          else if (scaleY > 1.15) peakColor.setHex(0x6d8e62)
+          else peakColor.setHex(0x5d8a55)
+          peakInst.setColorAt(idx, peakColor)
+        })
+        peakInst.instanceMatrix.needsUpdate = true
+        if (peakInst.instanceColor) peakInst.instanceColor.needsUpdate = true
+        this.terrainGroup.add(peakInst)
+      }
     }
 
     this.rebuildOuterRingSkirt(focusCx, focusCz)
@@ -866,7 +936,7 @@ export class TownSceneController {
     const cx = start.x + ((w - 1) * TILE_UNIT) / 2
     const cz = start.z + ((h - 1) * TILE_UNIT) / 2
     const cell = this.terrainMap.get(`${b.x},${b.z}`)
-    const elev = cell ? cell.elevation : 0
+    const elev = cell ? (cell.terrain === 'water' ? -0.3 : cell.elevation) : 0
     group.position.set(cx, elev, cz)
     group.rotation.y = -(b.rot * Math.PI) / 2
   }
