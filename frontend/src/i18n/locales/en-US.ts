@@ -22,6 +22,7 @@ import cron from './en-US/cron'
 import nodes from './en-US/nodes'
 import mirrors from './en-US/mirrors'
 import onboarding from './en-US/onboarding'
+import town from './en-US/town'
 
 const enUS = {
   ...core,
@@ -48,6 +49,7 @@ const enUS = {
   ...nodes,
   ...mirrors,
   ...onboarding,
+  ...town,
 }
 
 export default enUS
