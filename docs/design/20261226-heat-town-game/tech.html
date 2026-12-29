@@ -147,7 +147,8 @@ type TownState struct {
 
     <h3>关键渲染与交互优化（Review 硬性约束）</h3>
     <ul>
-      <li><strong>地形与道路实例化（防手机端 OOM）</strong>：<code>kit-cidade-lowpoly</code> 采用“每色一材质”，重复度最高的草地、水面与道路块必须通过 <code>THREE.InstancedMesh</code> 批处理，将 256 格地形 Draw Call 压至 <code>&lt; 10</code>；建筑克隆共享只读 <code>material</code>，仅在「高亮生产楼」模式切换半透明材质。</li>
+      <li><strong><code>24×24</code> 大山水地图实例化（防手机端 OOM）</strong>：全图 576 格（甚至 <code>32×32</code> 1024 格）的山丘（<code>morro</code>）、斜坡（<code>rampa</code>）、海/湖水面（<code>agua</code>）、岸线（<code>margem_*</code>）、草地与道路全部通过 <code>THREE.InstancedMesh</code> 批处理，总 Draw Call 压至 <code>&lt; 15</code>；建筑克隆共享只读 <code>material</code>，仅在「高亮生产楼」模式切换半透明材质。</li>
+      <li><strong>高程与地形合法性校验</strong>：每个格子记录 <code>terrain</code>（<code>grass | water | coast | sand | hill | ramp</code>）与高度 <code>elevation</code>（0 或 0.6）。普通建筑只能建在平地或山顶台地；坡地洋房（<code>casa_encosta</code>）仅可建在 <code>ramp</code>；木码头（<code>trapiche</code>）与深水港（<code>porto</code>）仅可贴岸临水建造；桥梁（<code>ponte</code>）跨水连通两岸路网。</li>
       <li><strong>多格建筑对齐</strong>：<code>1×1</code> 建筑居中在 <code>(x*2, z*2)</code>；<code>2×2</code> 居中在 <code>((x+0.5)*2, (z+0.5)*2)</code>，所有模型 Y=0 贴地。</li>
       <li><strong>内置动画节点自动驱动</strong>：遍历 GLB 节点前缀 <code>pas_</code>（风车/摩天轮）与 <code>gira_</code> 自动旋转，零硬编码。</li>
       <li><strong>手机与低端 GPU 适配</strong>：通过 <code>useLayout()</code> 在紧凑屏自动限制 DPR <code>&lt;= 1.5</code>、阴影贴图 <code>1024×1024</code>；页面卸载时完整 <code>dispose()</code> 所有几何体/材质/Renderer。</li>

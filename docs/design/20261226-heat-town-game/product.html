@@ -114,39 +114,47 @@
       2）<strong>主动委托（智能体城市规划师）</strong>：把闲置模型额度直接派给「城市规划师」Agent，告诉它“帮我把东区建成一条带公园和轻轨的商业街”，它调用只读规划脚本与城建 API，消耗你的库存资源自动排布道路与建筑，并生成变更对比与航拍图。
     </div>
 
-    <h2>3. 长线无限成长体系：20 级解锁 + 三阶模型进化 + 207 图鉴 + 多浮岛</h2>
-    <p>如果只做 5 级，几周就毕业了。为了支撑数月甚至数年的长线游玩（并消化闲置 Token），采用 <strong>「4 层长线成长结构」</strong>，同时保持 3+1 经济简单不复杂：</p>
+    <h2>3. 大世界山水地图 + 20 级片区解锁 + 三阶进化 + 207 图鉴</h2>
+    <p>不再是光秃秃的平面小方块！从第一天起，玩家面对的就是一张完整的 <strong><code>24×24</code>（576 格，可扩展至 <code>32×32</code>）自然山水大地图</strong>，借鉴《城市：天际线》的经典片区扩张体验：</p>
 
-    <h3>3.1 20 级细粒度城市成长（每次升级精准解锁 8–12 款，持续正反馈）</h3>
+    <h3>3.1 起始大世界地形地貌（全部使用 <code>kit-cidade-lowpoly</code> 原生 CC0 地形与滨水模型）</h3>
+    <ul>
+      <li><strong>北侧 · 山丘与森林</strong>：由 <code>terreno/morro</code>（山丘台地）、<code>terreno/rampa</code>（山坡）、<code>terreno/arvores_mata</code>（原始林）构成，后续可在半山腰建坡地洋房（<code>residencial/casa_encosta</code>）、山顶建风力发电场与算力通信塔。</li>
+      <li><strong>中部 · 初始湖畔城镇 + 木栈桥码头</strong>：围绕一片内陆湖泊（<code>terreno/agua</code> + <code>margem_*</code>）展开，岸边自带初始<strong>木质小码头（<code>beira_rio/trapiche</code>）</strong>、渔船（<code>barco_pesca</code>）、木舟（<code>canoa</code>），甚至有水豚（<code>capivara</code>）与白鹭（<code>garca</code>）点缀。</li>
+      <li><strong>南/东侧 · 开阔海湾、沙滩与深水港</strong>：带金色沙滩（<code>terreno/areia</code>）与跨河/跨海通道，解锁后可架设<strong>混凝土大桥（<code>ruas/ponte</code>）</strong>与 <strong><code>2×2</code> 现代化集装箱码头（<code>industrial/porto</code>）</strong>，货船入港直接带来高额信用点贸易收益。</li>
+      <li><strong>分片区购地扩张</strong>：整张大地图按 <code>8×8</code> 划分为 9 个特色片区（如「中心湖畔起步区」「东海深水港区」「北山观景台」「西岸生态林」「南湾空港平原」等），未解锁片区完整可见且保持自然山水风貌，随等级用信用点 <code>₵</code> + 声望 <code>★</code> 批文逐片解锁开发。</li>
+    </ul>
+
+    <h3>3.2 20 级细粒度城市成长（每次升级精准解锁 8–12 款，持续正反馈）</h3>
     <table>
       <thead>
-        <tr><th>阶段与等级</th><th>解锁节奏与地图尺寸</th><th>核心解锁品类（来自 207 款 CC0 模型）</th></tr>
+        <tr><th>阶段与等级</th><th>片区扩张与解锁节奏</th><th>核心解锁品类（来自 207 款 CC0 模型）</th></tr>
       </thead>
       <tbody>
         <tr>
-          <td><strong>Phase A · 起步村镇（Lv.1–4）</strong></td>
-          <td><code>7×7 → 8×8</code>（每 1–2 天可升 1 级）</td>
-          <td>基础柏油路/土路、红瓦/蓝墙简易住宅、小卖部、农田/林地、基础轿车</td>
+          <td><strong>Phase A · 湖畔起步镇（Lv.1–4）</strong></td>
+          <td>开放中心湖畔 <code>8×8</code> 起步片区（含木码头）</td>
+          <td>基础柏油路/土路/木桥（<code>ponte_terra</code>）、红瓦/蓝墙简易住宅、小卖部、木码头、农田/林地、渔船与轿车</td>
         </tr>
         <tr>
-          <td><strong>Phase B · 现代社区（Lv.5–8）</strong></td>
-          <td><code>9×9 → 10×10</code></td>
-          <td>中产洋房、现代别墅、转角商铺、社区超市、光伏快充站、公园、电动车与消防/救护车</td>
+          <td><strong>Phase B · 现代滨水社区（Lv.5–8）</strong></td>
+          <td>解锁第 2–3 片区（跨湖/沿河扩张）</td>
+          <td>中产洋房、坡地别墅（<code>casa_encosta</code>）、转角商铺、社区超市、混凝土桥（<code>ponte</code>）、光伏快充站、公园与电动车</td>
         </tr>
         <tr>
-          <td><strong>Phase C · 基建与工业（Lv.9–12）</strong></td>
-          <td><code>11×11 → 12×12</code></td>
-          <td>水务供水、垃圾分类与回收站、工厂与物流仓、医院/学校、铁路网与 <code>2×2</code> 火车站</td>
+          <td><strong>Phase C · 港口工业与铁路（Lv.9–12）</strong></td>
+          <td>解锁第 4–5 片区（东海港区 / 工业走廊）</td>
+          <td><strong><code>2×2</code> 现代化深水码头（<code>industrial/porto</code>）</strong>、水务供水、垃圾分类回收站、工厂物流、医院/学校、铁路网与 <code>2×2</code> 火车站</td>
         </tr>
         <tr>
           <td><strong>Phase D · 科创大都会（Lv.13–16）</strong></td>
-          <td><code>13×13 → 14×14</code></td>
-          <td>摩天写字楼、七层精品酒店、垂直森林、算力通信塔、<code>2×2</code> 风电场、<code>3×3</code> 游乐园摩天轮、河滨公园</td>
+          <td>解锁第 6–7 片区（北山台地 / CBD 核心）</td>
+          <td>摩天写字楼、七层精品酒店、垂直森林、山顶算力通信塔、<code>2×2</code> 风电场、<code>3×3</code> 游乐园摩天轮、河滨线性公园</td>
         </tr>
         <tr>
           <td><strong>Phase E · 国际超级枢纽（Lv.17–20）</strong></td>
-          <td><code>15×15 → 16×16</code></td>
-          <td><code>4×4</code> 区域机场、<code>4×4</code> 城市体育场、<code>4×4</code> 旅游大公园、跨河大桥、水电站、多区高架</td>
+          <td>全图 9 大片区贯通（<code>24×24</code> 完整大城）</td>
+          <td><code>4×4</code> 区域机场、<code>4×4</code> 城市体育场、<code>4×4</code> 旅游大公园、水电站（<code>hidreletrica</code>）、跨海大桥群与多区高架</td>
         </tr>
       </tbody>
     </table>
