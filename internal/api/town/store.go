@@ -62,11 +62,44 @@ type StashedBuilding struct {
 	BuiltAt         int64  `json:"builtAt"`
 }
 
-// TownBlueprint is reserved for Phase 3/6 agent planner proposals.
+// BlueprintOp describes one atomic operation inside an agent blueprint proposal.
+// Supported kinds: "move" (lossless relocate/rotate), "stash" (move to inventory), "buy" (new building).
+type BlueprintOp struct {
+	Kind       string `json:"kind"`
+	BuildingID string `json:"buildingId,omitempty"`
+	ModelID    string `json:"modelId,omitempty"`
+	X          int    `json:"x,omitempty"`
+	Z          int    `json:"z,omitempty"`
+	Rot        int    `json:"rot,omitempty"`
+	Label      string `json:"label,omitempty"`
+}
+
+// TownBlueprint represents a pending multi-op layout proposal submitted by an agent planner.
 type TownBlueprint struct {
-	ID          string `json:"id"`
-	BaseVersion int64  `json:"baseVersion"`
-	ExpiresAt   int64  `json:"expiresAt"`
+	ID               string        `json:"id"`
+	Author           string        `json:"author,omitempty"`
+	Summary          string        `json:"summary,omitempty"`
+	BaseVersion      int64         `json:"baseVersion"`
+	CreatedAt        int64         `json:"createdAt"`
+	ExpiresAt        int64         `json:"expiresAt"`
+	Ops              []BlueprintOp `json:"ops"`
+	EstimatedCredits int           `json:"estimatedCredits"`
+	EstimatedCompute int           `json:"estimatedCompute"`
+}
+
+// BlueprintAuditEntry records an immutable audit event when a blueprint is approved or rejected.
+type BlueprintAuditEntry struct {
+	ID            string `json:"id"`
+	BlueprintID   string `json:"blueprintId"`
+	Action        string `json:"action"` // "approved" | "rejected"
+	Author        string `json:"author,omitempty"`
+	Summary       string `json:"summary,omitempty"`
+	OpsCount      int    `json:"opsCount"`
+	CreditsSpent  int    `json:"creditsSpent"`
+	ComputeSpent  int    `json:"computeSpent"`
+	BeforeVersion int64  `json:"beforeVersion"`
+	AfterVersion  int64  `json:"afterVersion"`
+	At            int64  `json:"at"`
 }
 
 // TownState is the canonical persisted state returned by GET /api/town/state.
@@ -110,9 +143,10 @@ type UndoSnapshot struct {
 }
 
 type persistedFile struct {
-	State      TownState     `json:"state"`
-	Undo       *UndoSnapshot `json:"undo,omitempty"`
-	AppliedOps []string      `json:"appliedOps,omitempty"`
+	State      TownState             `json:"state"`
+	Undo       *UndoSnapshot         `json:"undo,omitempty"`
+	AppliedOps []string              `json:"appliedOps,omitempty"`
+	AuditLog   []BlueprintAuditEntry `json:"auditLog,omitempty"`
 }
 
 // APIError is a structured domain error mapped directly to HTTP status + JSON body.
@@ -209,12 +243,13 @@ type UnlockDistrictRequest struct {
 
 // Store owns atomic JSON persistence, optimistic locking, idempotency, and Undo snapshots.
 type Store struct {
-	mu       sync.Mutex
-	filePath string
-	bakPath  string
-	world    *WorldTerrain
-	catalog  *Catalog
-	now      func() time.Time
+	mu           sync.Mutex
+	filePath     string
+	bakPath      string
+	auditLogPath string
+	world        *WorldTerrain
+	catalog      *Catalog
+	now          func() time.Time
 }
 
 // NewStore creates a town Store persisting under <dataDir>/town/town-state.json.
@@ -222,11 +257,12 @@ func NewStore(dataDir string) *Store {
 	cat, _ := DefaultCatalog()
 	townDir := filepath.Join(dataDir, "town")
 	return &Store{
-		filePath: filepath.Join(townDir, "town-state.json"),
-		bakPath:  filepath.Join(townDir, "town-state.json.bak"),
-		world:    GenerateWorld(DefaultSeed),
-		catalog:  cat,
-		now:      time.Now,
+		filePath:     filepath.Join(townDir, "town-state.json"),
+		bakPath:      filepath.Join(townDir, "town-state.json.bak"),
+		auditLogPath: filepath.Join(townDir, "blueprint-audit.jsonl"),
+		world:        GenerateWorld(DefaultSeed),
+		catalog:      cat,
+		now:          time.Now,
 	}
 }
 
@@ -436,11 +472,9 @@ func (s *Store) PatchPlacement(id string, req PatchPlacementRequest) (TownState,
 		if targetTier < 2 || targetTier > 3 || targetTier != b.Tier+1 {
 			return TownState{}, BuildingInstance{}, apiErr(http.StatusBadRequest, "INVALID_TIER", "tier can only upgrade sequentially (1->2->3)")
 		}
-		var cost TierCost
-		if targetTier == 2 {
-			cost = item.Tier2
-		} else {
-			cost = item.Tier3
+		cost, ok := tierUpgradeCost(item, targetTier)
+		if !ok {
+			return TownState{}, BuildingInstance{}, apiErr(http.StatusBadRequest, "INVALID_TIER", "unsupported target tier")
 		}
 		if pf.State.Balance.Credits < cost.Credits {
 			return TownState{}, BuildingInstance{}, apiErr(http.StatusBadRequest, "INSUFFICIENT_CREDITS", "not enough credits to upgrade")
@@ -1118,7 +1152,12 @@ func cloneState(st TownState) TownState {
 	out.Roads = append([]RoadCell{}, st.Roads...)
 	out.Placements = append([]BuildingInstance{}, st.Placements...)
 	out.Inventory = append([]StashedBuilding{}, st.Inventory...)
-	out.PendingBlueprints = append([]TownBlueprint{}, st.PendingBlueprints...)
+	out.PendingBlueprints = make([]TownBlueprint, len(st.PendingBlueprints))
+	for i, bp := range st.PendingBlueprints {
+		bpCopy := bp
+		bpCopy.Ops = append([]BlueprintOp{}, bp.Ops...)
+		out.PendingBlueprints[i] = bpCopy
+	}
 	out.SettledDays = make(map[string]DayQuota, len(st.SettledDays))
 	for k, v := range st.SettledDays {
 		vc := v
@@ -1236,6 +1275,23 @@ func appendAppliedOp(ops []string, opID string) []string {
 		ops = ops[len(ops)-maxAppliedOps:]
 	}
 	return ops
+}
+
+func tierUpgradeCost(item CatalogItem, targetTier int) (TierCost, bool) {
+	switch targetTier {
+	case 2:
+		if item.Tier2.Credits > 0 || item.Tier2.Compute > 0 {
+			return item.Tier2, true
+		}
+		return TierCost{Credits: int(math.Round(float64(item.Credits) * 1.5)), Compute: 20}, true
+	case 3:
+		if item.Tier3.Credits > 0 || item.Tier3.Compute > 0 {
+			return item.Tier3, true
+		}
+		return TierCost{Credits: item.Credits * 3, Compute: 50}, true
+	default:
+		return TierCost{}, false
+	}
 }
 
 func newBuildingID() string {
