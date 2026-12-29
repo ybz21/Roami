@@ -222,19 +222,27 @@
         await toast('success', '本人发信权限已补齐，可重新发送消息')
         return
       }
-      if (job?.authorization_url) {
-        state.missingSendScope.authUrl = job.authorization_url
+      const nextUrl = job?.authorization_url || job?.application_url
+      if (nextUrl) {
+        state.missingSendScope.authUrl = nextUrl
         state.missingSendScope.statusMsg = job.message || '请打开授权链接完成飞书发信授权，完成后自动生效'
         renderPendingBanner()
         let attempts = 0
+        let pollInFlight = false
         scopePollTimer = setInterval(async () => {
+          if (pollInFlight) return
           attempts += 1
           if (attempts > 60 || !state.missingSendScope || state.missingSendScope.accountId !== accountId) {
             clearScopePoll()
             return
           }
+          pollInFlight = true
           try {
-            const st = await runCmd('im-bridge.oauth-status', { account_id: accountId })
+            const st = await runCmd('im-bridge.oauth-status', { account_id: accountId }, { timeoutMs: 45000 })
+            if (!state.missingSendScope || state.missingSendScope.accountId !== accountId) {
+              clearScopePoll()
+              return
+            }
             if (st?.state === 'completed') {
               clearScopePoll()
               state.missingSendScope = null
@@ -242,12 +250,19 @@
               await toast('success', '本人发信权限已补齐，可重新发送消息')
             } else if (st?.state === 'failed') {
               clearScopePoll()
-              if (state.missingSendScope) {
-                state.missingSendScope.statusMsg = st.message || '授权未完成，请重试'
+              state.missingSendScope.statusMsg = st.message || '授权未完成，请重试'
+              renderPendingBanner()
+            } else if (st?.authorization_url || st?.application_url) {
+              const updatedUrl = st.authorization_url || st.application_url
+              if (updatedUrl !== state.missingSendScope.authUrl || st.message !== state.missingSendScope.statusMsg) {
+                state.missingSendScope.authUrl = updatedUrl
+                state.missingSendScope.statusMsg = st.message || state.missingSendScope.statusMsg
                 renderPendingBanner()
               }
             }
-          } catch {}
+          } catch {} finally {
+            pollInFlight = false
+          }
         }, 2000)
         return
       }
