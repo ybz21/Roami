@@ -71,7 +71,7 @@
         <article class="card full">
           <h3>1.3 桌面端 UI 与全量 207 款配置驱动商店（严守 Roami UI 规范）</h3>
           <ul>
-            <li>全部样式引用 <code>frontend/src/styles/tokens.css</code>（支持深浅主题），货币与状态图标全部使用 <code>frontend/src/icons.tsx</code> SVG 图标（不使用 emoji 符号），遵守 <code>prefers-reduced-motion</code> 与 <code>:where(html[data-pointer="fine"])</code> 悬停门禁。</li>
+            <li>全部样式引用 <code>frontend/src/styles/tokens.css</code>（支持深浅主题），货币与状态图标全部使用 <code>frontend/src/icons.tsx</code> SVG 图标（不使用 emoji 符号），商店分类与建筑图标可复用 <code>kayquer/guardiao_da_agua_js/assets/icons/svg/</code>（CC0 1.0，绝不引入其 <code>Sounds/SFX/</code>），遵守 <code>prefers-reduced-motion</code> 与 <code>:where(html[data-pointer="fine"])</code> 悬停门禁。</li>
             <li>直接读取全量 <a href="../catalog.html" style="color:var(--accent)"><code>catalog.json</code>（18 大类 207 款单元）</a>，一套通用 <code>w×h</code> 占地校验 + 地形白名单 + GLB 加载器全量支持所有单元，商店按玩家当前 <code>Lv.1–Lv.20</code> 逐级解锁展示（含分类筛选与搜索），支持购买落子、旋转 90°、<strong>免费整栋搬迁</strong>、<strong>城市收纳箱暂存重摆</strong>（零损耗、保留升阶）、拆除退 50% 与一步撤销（Undo）。</li>
             <li><strong>生产大楼真实事件回放</strong>：进入 <code>#/town</code> 调用 <code>POST /api/town/settle</code>，把本次真实新增的 Commit/待办信用点在对应生产大楼上方以飘字回放（不二次加钱）；提供「高亮生产楼」开关（使用预创建统一半透明材质，绝不改共享原材质）。</li>
           </ul>

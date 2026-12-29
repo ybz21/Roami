@@ -114,6 +114,20 @@
       </div>
     </div>
 
+    <h3>2.3 同作者（<code>kayquer</code>）CC0 1.0 生态复用清单与合规边界</h3>
+    <table>
+      <thead>
+        <tr><th>上游仓库</th><th>协议</th><th>复用内容与对应阶段</th><th>合规边界</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>kayquer/kit-cidade-lowpoly</code></td><td>CC0 1.0</td><td>主资产包：18 大类 207 款建筑/基建/路网/车辆 GLB（Phase 1–6 全程）</td><td>锁 commit SHA + 仓库 <code>NOTICE</code></td></tr>
+        <tr><td><code>kayquer/guardiao_da_agua_js</code></td><td>CC0 1.0（除 SFX）</td><td><code>assets/icons/svg/</code> 建筑与分类 SVG 图标（Phase 2 商店）；<code>RoadNetwork.js</code> / <code>BuildingEfficiency.js</code> / <code>SimulatedWeather.js</code> 仿真算法参考（Phase 4）</td><td><strong>严禁引入 <code>Sounds/SFX/</code>（付费版权音效）</strong>；仅复用 CC0 代码与 SVG</td></tr>
+        <tr><td><code>kayquer/low-poly-characters-rigged-animated</code></td><td>CC0 1.0</td><td>55 款带骨骼动画（<code>idle/walk/wave/cheer</code>）低模角色 GLB（Phase 5 街道行人 + 生产大楼/Swarm 巡逻成员）</td><td>按需加载，复用 <code>SkeletonUtils</code> 克隆</td></tr>
+        <tr><td><code>kayquer/cidade-br-raytracing</code></td><td>CC0 1.0</td><td>WebGL 雨天、水洼与反射材质 Shader 参考（Phase 6「细雨星夜」天气滤镜）</td><td>仅借鉴轻量屏幕/粗糙度反射思路，不引入全路径追踪开销</td></tr>
+        <tr><td><code>rally-cars</code> / <code>brazil-landmarks</code> / <code>flora-brasil</code> / <code>fauna-ameacada-brasil</code> / <code>nature-countryside</code> / <code>agribusiness-props</code></td><td>CC0 1.0 / MIT</td><td>可选远期扩展包（160 街车、40 地标奇观、395 植物、450 动物、65 自然铁路隧道、82 农机）</td><td>按 <code>catalog.json</code> 配置扩展，零代码改动即可热插拔</td></tr>
+      </tbody>
+    </table>
+
     <h2>3. 后端存储、端口隔离与 API 契约（统一 <code>/api/town/*</code>）</h2>
 
     <h3>3.1 跨模块只读端口（不直接伸手读其他模块存储）</h3>

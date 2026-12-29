@@ -64,7 +64,7 @@
             <li><strong>零反向侵入</strong>：所有绑定均存在 <code>town-state.json</code> 的 <code>DistrictBindings</code>（片区 ↔ Project）与 <code>BuildingBindings</code>（大楼 ↔ Project / Swarm），绝不向 <code>agent-runtime</code> 或 <code>sessmeta</code> 写任何城市字段。</li>
             <li><strong>Project → <code>16×16</code> 片区</strong>：片区标牌显示绑定项目名，项目归档/删除时自动解绑但保留建筑；点击片区标牌跳回 <code>#/projects/:id</code>。</li>
             <li><strong>Session → 生产大楼入驻状态</strong>：复用现有 <code>useSessionOverview()</code>，每栋生产大楼最多展示 4 个并发活跃会话（楼层光点 + 品牌色）；点击生产大楼可直达会话，跳转前保存相机坐标到 <code>view-state</code> 以便返回无缝恢复。</li>
-            <li><strong>Swarm → 综合总部</strong>：由玩家手动购买地标大楼后绑定活跃 Swarm，展示成员巡逻与点击跳回 Swarm 群聊；Swarm 结束后大楼保留为历史纪念碑。</li>
+            <li><strong>Swarm → 综合总部 + 活体巡逻小人</strong>：由玩家手动购买地标大楼后绑定活跃 Swarm，引入同作者 CC0 资产 <code>kayquer/low-poly-characters-rigged-animated</code>（55 款自带 <code>idle/walk/wave/cheer</code> 骨骼动画角色）展示成员巡逻与欢呼，支持点击跳回 Swarm 群聊；Swarm 结束后大楼保留为历史纪念碑。</li>
           </ul>
         </article>
       </div>
