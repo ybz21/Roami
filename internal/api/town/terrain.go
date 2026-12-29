@@ -32,10 +32,12 @@ const (
 	TerrainRamp   = "ramp"
 
 	RoadKindAsphalt = "road"
+	RoadKindDirt    = "dirt"
 	RoadKindBridge  = "bridge"
 	RoadKindClear   = "clear"
 
 	RoadCostAsphalt = 5
+	RoadCostDirt    = 4
 	RoadCostBridge  = 20
 )
 
@@ -467,6 +469,9 @@ func ValidateRoadCell(
 		return ErrDistrictLocked
 	}
 	if kind == RoadKindClear || kind == "" {
+		if owner, exists := occupied[[2]int{x, z}]; exists && owner != "" {
+			return ErrTileOccupied
+		}
 		return nil
 	}
 	if owner, exists := occupied[[2]int{x, z}]; exists && owner != "" {
@@ -477,7 +482,7 @@ func ValidateRoadCell(
 		return ErrOutOfBounds
 	}
 	switch kind {
-	case RoadKindAsphalt:
+	case RoadKindAsphalt, RoadKindDirt:
 		if cell.Terrain != TerrainGrass && cell.Terrain != TerrainForest && cell.Terrain != TerrainSand {
 			return ErrInvalidTerrain
 		}

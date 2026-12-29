@@ -273,13 +273,19 @@ def go_layer_violations(file, line, local_target, target):
         yield f"{location}: {source_pkg} cannot import {target}"
 
     # 8. Roami City (internal/api/town) is strictly isolated: only internal/api/wiring.go
-    # and internal/api/town itself may import internal/api/town.
+    # and internal/api/town itself may import internal/api/town, and town cannot import other internal/* packages.
     if (
         matches_go_package(local_target, "internal/api/town")
         and Path(file).as_posix() != "internal/api/wiring.go"
         and not matches_go_package(source_pkg, "internal/api/town")
     ):
         yield f"{location}: only internal/api/wiring.go may import {target}"
+    if (
+        matches_go_package(source_pkg, "internal/api/town")
+        and local_target.startswith("internal/")
+        and not matches_go_package(local_target, "internal/api/town")
+    ):
+        yield f"{location}: internal/api/town cannot import host package {target}"
 
 
 def local_go_package(target):
@@ -677,19 +683,37 @@ def ledger_source_violations(file, source):
         yield f"{file}:{line}: persistent goal ledger write to {match['table']} requires a storage or migration owner"
 
 
+TOWN_THREE_IMPORT_RE = re.compile(r"""(?:from\s+|import\s*\(\s*|import\s+)['"]three(?:/[^'"]*)?['"]""")
+TOWN_FEATURE_IMPORT_RE = re.compile(r"""(?:from\s+|import\s*\(\s*)['"][^'"]*features/town(?:/[^'"]*)?['"]""")
+TOWN_THREE_ALLOWED_FILES = {
+    "frontend/src/components/swarm/studio/studio-scene.ts",
+}
+
+
 def town_runtime_violations(files):
     for file in files:
-        if not file.as_posix().startswith("agent-runtime/"):
+        posix = file.as_posix()
+        if posix.startswith("agent-runtime/"):
+            try:
+                source = file.read_text(encoding="utf-8")
+            except UnicodeDecodeError:
+                continue
+            if "internal/api/town" in source:
+                for line, content in enumerate(source.splitlines(), 1):
+                    if "internal/api/town" in content:
+                        yield f"{file}:{line}: agent-runtime/ cannot reference internal/api/town"
             continue
-        try:
-            source = file.read_text(encoding="utf-8")
-        except UnicodeDecodeError:
-            continue
-        if "internal/api/town" not in source:
-            continue
-        for line, content in enumerate(source.splitlines(), 1):
-            if "internal/api/town" in content:
-                yield f"{file}:{line}: agent-runtime/ cannot reference internal/api/town"
+
+        if posix.startswith("frontend/src/") and file.suffix in {".ts", ".tsx"} and not posix.startswith("frontend/src/features/town/"):
+            try:
+                source = file.read_text(encoding="utf-8")
+            except UnicodeDecodeError:
+                continue
+            for line, content in enumerate(source.splitlines(), 1):
+                if posix not in TOWN_THREE_ALLOWED_FILES and TOWN_THREE_IMPORT_RE.search(content):
+                    yield f"{file}:{line}: only frontend/src/features/town/ may import three"
+                if posix != "frontend/src/app/AppRoutes.tsx" and TOWN_FEATURE_IMPORT_RE.search(content):
+                    yield f"{file}:{line}: only frontend/src/app/AppRoutes.tsx may lazy-import features/town"
 
 
 def main():

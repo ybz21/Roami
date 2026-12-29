@@ -142,6 +142,7 @@ export interface SettleEvent {
 
 export interface SettleResult {
   settled: boolean
+  version?: number
   deltaCredits: number
   deltaCompute: number
   events: SettleEvent[]

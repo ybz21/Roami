@@ -30,6 +30,7 @@ vi.mock('./town-scene', () => ({
     setRoads: vi.fn(),
     setPlacements: vi.fn(),
     setSelectedBuilding: vi.fn(),
+    setPickBuildings: vi.fn(),
     setHighlightProduction: mockSetHighlightProduction,
     setGhostPreview: vi.fn(),
     projectWorldToScreen: () => ({ x: 100, y: 100, visible: true }),

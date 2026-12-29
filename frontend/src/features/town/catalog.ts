@@ -99,10 +99,11 @@ export function filterCatalogItems(
 
 export function terrainAllowedForItem(item: CatalogItem, terrain: TerrainKind): boolean {
   const rule = item.terrain.toLowerCase()
-  if (rule.includes('任意')) return true
+  if (rule.includes('任意') || rule.includes('道路')) return true
   if (rule.includes('ramp')) return terrain === 'ramp'
   if (rule.includes('water')) return terrain === 'water'
   if (rule.includes('hill')) return terrain === 'grass' || terrain === 'forest' || terrain === 'hill'
+  if (rule.includes('grass / sand')) return terrain === 'grass' || terrain === 'sand'
   if (rule.includes('sand')) return terrain === 'grass' || terrain === 'forest' || terrain === 'sand'
   return terrain === 'grass' || terrain === 'forest'
 }
@@ -135,7 +136,7 @@ export function validatePlacement(params: {
     }
   }
   const roadSet = new Set(state.roads.map((r) => `${r.x},${r.z}`))
-  const allowRoad = item.category === 'ruas' || item.category === 'veiculos'
+  const needRoad = item.terrain.includes('道路')
 
   let baseElevation: number | null = null
   let touchesLand = false
@@ -153,7 +154,11 @@ export function validatePlacement(params: {
       }
       const key = `${gx},${gz}`
       if (occupied.has(key)) return { valid: false, reason: 'occupied' }
-      if (!allowRoad && roadSet.has(key)) return { valid: false, reason: 'occupied' }
+      if (needRoad) {
+        if (!roadSet.has(key)) return { valid: false, reason: 'terrain' }
+      } else if (roadSet.has(key)) {
+        return { valid: false, reason: 'occupied' }
+      }
 
       const cell = terrainMap.get(key)
       if (!cell) return { valid: false, reason: 'out_of_bounds' }

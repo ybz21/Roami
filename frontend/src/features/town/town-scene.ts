@@ -159,6 +159,7 @@ export class TownSceneController {
 
   private highlightProduction = false
   private selectedBuildingId: string | null = null
+  private pickBuildings = true
   private raycaster = new THREE.Raycaster()
   private pointer = new THREE.Vector2()
   private pointerDownPos: { x: number; y: number } | null = null
@@ -243,7 +244,9 @@ export class TownSceneController {
     this.prodRingGeo.rotateX(-Math.PI / 2)
     this.prodRingMat = new THREE.MeshBasicMaterial({ color: 0x3fb950, side: THREE.DoubleSide })
 
-    this.selectionGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1))
+    const tmpSelBox = new THREE.BoxGeometry(1, 1, 1)
+    this.selectionGeo = new THREE.EdgesGeometry(tmpSelBox)
+    tmpSelBox.dispose()
     this.selectionMat = new THREE.LineBasicMaterial({ color: 0x58a6ff })
 
     const ghostGeo = new THREE.BoxGeometry(1, 0.24, 1)
@@ -443,6 +446,10 @@ export class TownSceneController {
   public setSelectedBuilding(buildingId: string | null) {
     this.selectedBuildingId = buildingId
     this.updateSelectionVisual()
+  }
+
+  public setPickBuildings(enabled: boolean) {
+    this.pickBuildings = enabled
   }
 
   public setHighlightProduction(enabled: boolean) {
@@ -655,14 +662,32 @@ export class TownSceneController {
       this.loader.load(
         url,
         (gltf) => {
-          this.glbCache.set(modelId, gltf.scene)
           this.glbPending.delete(modelId)
+          if (this.disposed) {
+            disposeObject3D(gltf.scene)
+            resolve(null)
+            return
+          }
+          // Protect shared GLB geometries and materials so demolishing one instance never destroys cached GPU assets.
+          gltf.scene.traverse((obj) => {
+            const mesh = obj as THREE.Mesh
+            if (!mesh.isMesh) return
+            if (mesh.geometry) this.protectedGeometries.add(mesh.geometry)
+            if (Array.isArray(mesh.material)) {
+              for (const mat of mesh.material) this.protectedMaterials.add(mat)
+            } else if (mesh.material) {
+              this.protectedMaterials.add(mesh.material)
+            }
+          })
+          this.glbCache.set(modelId, gltf.scene)
           resolve(gltf.scene)
         },
         undefined,
         () => {
-          this.glbCache.set(modelId, null)
           this.glbPending.delete(modelId)
+          if (!this.disposed) {
+            this.glbCache.set(modelId, null)
+          }
           resolve(null)
         },
       )
@@ -733,19 +758,21 @@ export class TownSceneController {
     else this.callbacks.onHoverTile(null, null)
   }
 
-  /** Bidirectional raycast: hit building mesh first to select building, otherwise hit ground tile. */
+  /** Bidirectional raycast: hit building mesh first in inspect mode, otherwise pick ground tile directly. */
   private handleClick(e: PointerEvent) {
     if (!this.chunk) return
     this.updatePointer(e)
     this.raycaster.setFromCamera(this.pointer, this.camera)
 
-    const buildingHits = this.raycaster.intersectObjects(this.buildingGroup.children, true)
-    if (buildingHits.length > 0) {
-      let node: THREE.Object3D | null = buildingHits[0].object
-      while (node && !node.userData.buildingId) node = node.parent
-      if (node?.userData.buildingId) {
-        this.callbacks.onSelectBuilding(String(node.userData.buildingId))
-        return
+    if (this.pickBuildings) {
+      const buildingHits = this.raycaster.intersectObjects(this.buildingGroup.children, true)
+      if (buildingHits.length > 0) {
+        let node: THREE.Object3D | null = buildingHits[0].object
+        while (node && !node.userData.buildingId) node = node.parent
+        if (node?.userData.buildingId) {
+          this.callbacks.onSelectBuilding(String(node.userData.buildingId))
+          return
+        }
       }
     }
 

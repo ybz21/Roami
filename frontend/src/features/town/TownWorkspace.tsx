@@ -58,6 +58,7 @@ export default function TownWorkspace() {
 
   const [cameraSnap, setCameraSnap] = useViewState<CameraSnapshot | null>('town.camera', null, { policy: 'view' })
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [state, setState] = useState<TownState | null>(null)
   const [catalogItems, setCatalogItems] = useState<CatalogItem[]>(FALLBACK_CATALOG.items)
   const [terrain, setTerrain] = useState<TerrainChunk | null>(null)
@@ -114,7 +115,7 @@ export default function TownWorkspace() {
           void refreshStateOnConflict()
           return
         }
-        if (err.status === 403 || err.code === 'LOCKED') {
+        if (err.code === 'LOCKED') {
           message.warning(t('town.errLocked'))
           return
         }
@@ -161,6 +162,13 @@ export default function TownWorkspace() {
     [catalogMap, reducedMotion],
   )
 
+  const triggerFloatingPopupsRef = useRef(triggerFloatingPopups)
+  triggerFloatingPopupsRef.current = triggerFloatingPopups
+  const handleApiErrorRef = useRef(handleApiError)
+  handleApiErrorRef.current = handleApiError
+  const tRef = useRef(t)
+  tRef.current = t
+
   useEffect(() => {
     const controller = new AbortController()
     let active = true
@@ -176,13 +184,15 @@ export default function TownWorkspace() {
 
         if (!boot.previewMode) {
           try {
-            const settled = await settleTown(controller.signal)
+            const settled = await settleTown(controller.signal, boot.state.version)
             if (!active) return
             const nextState = settled.state || boot.state
             if (settled.state) setState(settled.state)
             if (settled.deltaCredits > 0) {
-              message.success(t('town.settleToast', { credits: settled.deltaCredits }))
-              triggerFloatingPopups(settled.events || [], nextState, boot.terrain)
+              message.success(tRef.current('town.settleToast', { credits: settled.deltaCredits }))
+              triggerFloatingPopupsRef.current(settled.events || [], nextState, boot.terrain)
+            } else if (settled.deltaCompute > 0) {
+              message.success(tRef.current('town.settleCompute', { compute: settled.deltaCompute }))
             }
           } catch {
             // Settle failure does not block exploring or building.
@@ -191,14 +201,15 @@ export default function TownWorkspace() {
       } catch (err) {
         if (!active || controller.signal.aborted) return
         setLoading(false)
-        handleApiError(err)
+        setLoadError(err instanceof Error ? err.message : String(err))
+        handleApiErrorRef.current(err)
       }
     })()
     return () => {
       active = false
       controller.abort()
     }
-  }, [handleApiError, t, triggerFloatingPopups])
+  }, [])
 
   const executeTileClick = useCallback(
     async (gx: number, gz: number) => {
@@ -404,7 +415,8 @@ export default function TownWorkspace() {
 
   useEffect(() => {
     sceneRef.current?.setSelectedBuilding(selectedBuildingId)
-  }, [selectedBuildingId])
+    sceneRef.current?.setPickBuildings(toolMode.kind === 'inspect')
+  }, [selectedBuildingId, toolMode.kind])
 
   useEffect(() => {
     sceneRef.current?.setHighlightProduction(highlightProd)
@@ -585,11 +597,22 @@ export default function TownWorkspace() {
     }
   }
 
-  if (loading || !state) {
+  if (loading) {
     return (
       <div className="town-phone-gate">
         <Spin size="large" />
         <p>{t('town.loading')}</p>
+      </div>
+    )
+  }
+
+  if (!state) {
+    return (
+      <div className="town-phone-gate">
+        <p>{t('town.errRequestFailed', { reason: loadError || 'UNKNOWN' })}</p>
+        <button type="button" className="town-btn" onClick={() => window.location.reload()}>
+          {t('town.backHome')}
+        </button>
       </div>
     )
   }

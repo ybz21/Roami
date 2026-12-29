@@ -18,7 +18,7 @@ let destroy: ReturnType<typeof vi.fn>
 beforeEach(() => {
   pending = []; width = 600; height = 900
   drawImage = vi.fn(); destroy = vi.fn().mockResolvedValue(undefined)
-  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage } as any)
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage } as unknown as ReturnType<HTMLCanvasElement['getContext']>)
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => width)
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(() => height)
   vi.stubGlobal('ResizeObserver', class {

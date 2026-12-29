@@ -105,6 +105,7 @@ function normalizeSettleResult(raw: unknown): SettleResult {
   }))
   return {
     settled: typeof data.settled === 'boolean' ? data.settled : (deltaCredits > 0 || deltaCompute > 0),
+    version: typeof (data as { version?: number }).version === 'number' ? (data as { version?: number }).version : undefined,
     deltaCredits,
     deltaCompute,
     events,
@@ -205,11 +206,12 @@ export async function loadTownBootstrap(signal?: AbortSignal): Promise<LoadTownB
   }
 }
 
-export async function settleTown(signal?: AbortSignal): Promise<SettleResult> {
+export async function settleTown(signal?: AbortSignal, knownVersion?: number): Promise<SettleResult> {
   try {
     const res = await api('POST', '/town/settle', {}, signal ? { signal } : undefined)
     const normalized = normalizeSettleResult(unwrap(res))
-    if (!normalized.state && (normalized.deltaCredits > 0 || normalized.deltaCompute > 0)) {
+    const versionChanged = typeof knownVersion === 'number' && typeof normalized.version === 'number' && normalized.version !== knownVersion
+    if (!normalized.state && (normalized.deltaCredits > 0 || normalized.deltaCompute > 0 || versionChanged)) {
       normalized.state = await fetchTownState(signal)
     }
     return normalized
@@ -265,12 +267,12 @@ export async function demolishPlacement(id: string, version: number): Promise<To
 
 export async function updateRoads(req: UpdateRoadsRequest): Promise<TownState> {
   try {
-    const cells: Array<{ x: number; z: number; kind: 'road' | 'bridge' | 'clear' }> = []
+    const cells: Array<{ x: number; z: number; kind: 'road' | 'dirt' | 'bridge' | 'clear' }> = []
     for (const cell of req.add ?? []) {
       cells.push({
         x: cell.x,
         z: cell.z,
-        kind: cell.kind === 'bridge' ? 'bridge' : 'road',
+        kind: cell.kind === 'bridge' ? 'bridge' : cell.kind === 'dirt' ? 'dirt' : 'road',
       })
     }
     for (const cell of req.remove ?? []) {

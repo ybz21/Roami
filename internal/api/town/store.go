@@ -88,6 +88,7 @@ type TownState struct {
 	DistrictBindings  map[string]string   `json:"districtBindings"`
 	BuildingBindings  map[string]string   `json:"buildingBindings"`
 	PendingBlueprints []TownBlueprint     `json:"pendingBlueprints"`
+	CanUndo           bool                `json:"canUndo"`
 	UpdatedAt         int64               `json:"updatedAt"`
 }
 
@@ -104,6 +105,7 @@ type UndoSnapshot struct {
 	Roads               []RoadCell         `json:"roads"`
 	Placements          []BuildingInstance `json:"placements"`
 	Inventory           []StashedBuilding  `json:"inventory"`
+	BuildingBindings    map[string]string  `json:"buildingBindings,omitempty"`
 }
 
 type persistedFile struct {
@@ -245,7 +247,9 @@ func (s *Store) Snapshot() (TownState, error) {
 	if err != nil {
 		return TownState{}, err
 	}
-	return cloneState(pf.State), nil
+	out := cloneState(pf.State)
+	out.CanUndo = pf.Undo != nil && pf.Undo.ValidForVersion == pf.State.Version
+	return out, nil
 }
 
 // Settle runs incremental activity settlement and persists only if state changed.
@@ -299,7 +303,7 @@ func (s *Store) Buy(req BuyRequest) (TownState, BuildingInstance, error) {
 		if len(pf.State.Placements) > 0 {
 			last = pf.State.Placements[len(pf.State.Placements)-1]
 		}
-		return cloneState(pf.State), last, nil
+		return exportState(pf), last, nil
 	}
 	if *req.Version != pf.State.Version {
 		return TownState{}, BuildingInstance{}, apiErr(http.StatusConflict, "VERSION_CONFLICT", fmt.Sprintf("expected version %d, got %d", pf.State.Version, *req.Version))
@@ -359,7 +363,7 @@ func (s *Store) Buy(req BuyRequest) (TownState, BuildingInstance, error) {
 	if err := s.saveLocked(pf); err != nil {
 		return TownState{}, BuildingInstance{}, err
 	}
-	return cloneState(pf.State), inst, nil
+	return exportState(pf), inst, nil
 }
 
 // PatchPlacement moves, rotates, locks/unlocks, labels, or upgrades an existing placement.
@@ -470,7 +474,7 @@ func (s *Store) PatchPlacement(id string, req PatchPlacementRequest) (TownState,
 	if err := s.saveLocked(pf); err != nil {
 		return TownState{}, BuildingInstance{}, err
 	}
-	return cloneState(pf.State), b, nil
+	return exportState(pf), b, nil
 }
 
 // DeletePlacement demolishes an unlocked building and refunds floor(0.5 * investedCredits).
@@ -518,7 +522,7 @@ func (s *Store) DeletePlacement(id string, version *int64) (TownState, int, erro
 	if err := s.saveLocked(pf); err != nil {
 		return TownState{}, 0, err
 	}
-	return cloneState(pf.State), refund, nil
+	return exportState(pf), refund, nil
 }
 
 // StashPlacement moves an unlocked building into the city inventory with zero loss.
@@ -570,7 +574,7 @@ func (s *Store) StashPlacement(id string, version *int64) (TownState, StashedBui
 	if err := s.saveLocked(pf); err != nil {
 		return TownState{}, StashedBuilding{}, err
 	}
-	return cloneState(pf.State), stashed, nil
+	return exportState(pf), stashed, nil
 }
 
 // PlaceInventory re-places a stashed building onto the map for free.
@@ -638,7 +642,7 @@ func (s *Store) PlaceInventory(id string, req PlaceInventoryRequest) (TownState,
 	if err := s.saveLocked(pf); err != nil {
 		return TownState{}, BuildingInstance{}, err
 	}
-	return cloneState(pf.State), placed, nil
+	return exportState(pf), placed, nil
 }
 
 // ApplyLayout atomically validates and commits batch stashes, moves, and inventory placements.
@@ -658,7 +662,9 @@ func (s *Store) ApplyLayout(req LayoutApplyRequest) (TownState, error) {
 		return TownState{}, err
 	}
 	if hasAppliedOp(pf.AppliedOps, req.OperationID) {
-		return cloneState(pf.State), nil
+		out := cloneState(pf.State)
+		out.CanUndo = pf.Undo != nil && pf.Undo.ValidForVersion == pf.State.Version
+		return out, nil
 	}
 	if *req.Version != pf.State.Version {
 		return TownState{}, apiErr(http.StatusConflict, "VERSION_CONFLICT", "version mismatch")
@@ -783,7 +789,9 @@ func (s *Store) ApplyLayout(req LayoutApplyRequest) (TownState, error) {
 	if err := s.saveLocked(pf); err != nil {
 		return TownState{}, err
 	}
-	return cloneState(pf.State), nil
+	out := cloneState(pf.State)
+	out.CanUndo = pf.Undo != nil && pf.Undo.ValidForVersion == pf.State.Version
+	return out, nil
 }
 
 // UpdateRoads batch-lays or clears up to 64 road/bridge tiles.
@@ -830,6 +838,8 @@ func (s *Store) UpdateRoads(req RoadsRequest) (TownState, int, error) {
 		}
 		if kind == RoadKindBridge {
 			totalCost += RoadCostBridge
+		} else if kind == RoadKindDirt {
+			totalCost += RoadCostDirt
 		} else {
 			totalCost += RoadCostAsphalt
 		}
@@ -849,7 +859,7 @@ func (s *Store) UpdateRoads(req RoadsRequest) (TownState, int, error) {
 	if err := s.saveLocked(pf); err != nil {
 		return TownState{}, 0, err
 	}
-	return cloneState(pf.State), totalCost, nil
+	return exportState(pf), totalCost, nil
 }
 
 // UnlockDistrict purchases an adjacent 16x16 district at exponential land cost.
@@ -906,7 +916,7 @@ func (s *Store) UnlockDistrict(req UnlockDistrictRequest) (TownState, int, error
 	if err := s.saveLocked(pf); err != nil {
 		return TownState{}, 0, err
 	}
-	return cloneState(pf.State), cost, nil
+	return exportState(pf), cost, nil
 }
 
 // Undo restores the previous layout/balance snapshot without rolling back SettledDays.
@@ -938,15 +948,24 @@ func (s *Store) Undo(version *int64) (TownState, error) {
 	pf.State.Roads = append([]RoadCell{}, snap.Roads...)
 	pf.State.Placements = append([]BuildingInstance{}, snap.Placements...)
 	pf.State.Inventory = append([]StashedBuilding{}, snap.Inventory...)
+	if snap.BuildingBindings != nil {
+		pf.State.BuildingBindings = make(map[string]string, len(snap.BuildingBindings))
+		for k, v := range snap.BuildingBindings {
+			pf.State.BuildingBindings[k] = v
+		}
+	}
 	// SettledDays is NEVER rolled back.
 	pf.State.Version++
 	pf.State.UpdatedAt = s.now().Unix()
 	pf.Undo = nil
+	pf.State.CanUndo = false
 
 	if err := s.saveLocked(pf); err != nil {
 		return TownState{}, err
 	}
-	return cloneState(pf.State), nil
+	out := cloneState(pf.State)
+	out.CanUndo = pf.Undo != nil && pf.Undo.ValidForVersion == pf.State.Version
+	return out, nil
 }
 
 func (s *Store) defaultPersistedFile() persistedFile {
@@ -1006,6 +1025,7 @@ func readPersistedFile(path string) (persistedFile, bool) {
 }
 
 func (s *Store) saveLocked(pf persistedFile) error {
+	pf.State.CanUndo = pf.Undo != nil && pf.Undo.ValidForVersion == pf.State.Version
 	dir := filepath.Dir(s.filePath)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
@@ -1068,6 +1088,10 @@ func normalizeState(st *TownState) {
 }
 
 func captureUndoSnapshot(st TownState) UndoSnapshot {
+	bindings := make(map[string]string, len(st.BuildingBindings))
+	for k, v := range st.BuildingBindings {
+		bindings[k] = v
+	}
 	return UndoSnapshot{
 		Balance:           st.Balance,
 		CityLevel:         st.CityLevel,
@@ -1076,7 +1100,14 @@ func captureUndoSnapshot(st TownState) UndoSnapshot {
 		Roads:             append([]RoadCell{}, st.Roads...),
 		Placements:        append([]BuildingInstance{}, st.Placements...),
 		Inventory:         append([]StashedBuilding{}, st.Inventory...),
+		BuildingBindings:  bindings,
 	}
+}
+
+func exportState(pf persistedFile) TownState {
+	out := cloneState(pf.State)
+	out.CanUndo = pf.Undo != nil && pf.Undo.ValidForVersion == pf.State.Version
+	return out
 }
 
 func cloneState(st TownState) TownState {
@@ -1113,7 +1144,9 @@ func normalizeRoadKind(kind string) string {
 		return RoadKindClear
 	case "bridge", "ponte":
 		return RoadKindBridge
-	case "road", "asphalt", "dirt":
+	case "dirt":
+		return RoadKindDirt
+	case "road", "asphalt":
 		return RoadKindAsphalt
 	default:
 		return kind

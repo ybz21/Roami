@@ -327,14 +327,16 @@ func (h *Handler) ServeAsset(c *gin.Context) {
 		return
 	}
 
-	// Verify symlinks cannot escape AssetsDir.
-	if realBase, err1 := filepath.EvalSymlinks(baseAbs); err1 == nil {
-		if realFull, err2 := filepath.EvalSymlinks(full); err2 == nil {
-			if realFull != realBase && !strings.HasPrefix(realFull, realBase+string(filepath.Separator)) {
-				writeErr(c, apiErr(http.StatusForbidden, "INVALID_ASSET_PATH", "symlink escapes assets root"))
-				return
-			}
-		}
+	// Verify symlinks cannot escape AssetsDir (fail-closed on any resolution error).
+	realBase, err1 := filepath.EvalSymlinks(baseAbs)
+	realFull, err2 := filepath.EvalSymlinks(full)
+	if err1 != nil || err2 != nil {
+		writeErr(c, apiErr(http.StatusForbidden, "INVALID_ASSET_PATH", "cannot resolve asset path"))
+		return
+	}
+	if realFull != realBase && !strings.HasPrefix(realFull, realBase+string(filepath.Separator)) {
+		writeErr(c, apiErr(http.StatusForbidden, "INVALID_ASSET_PATH", "symlink escapes assets root"))
+		return
 	}
 
 	c.Header("Cache-Control", "public, max-age=31536000, immutable")

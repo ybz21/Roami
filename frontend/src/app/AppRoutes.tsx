@@ -37,7 +37,7 @@ const NewSwarmV2Modal = lazyRetry(() => import('../components/swarm/NewSwarmV2Mo
 const HubPage = lazyRetry(() => import('../components/cluster/HubPage'))
 const AgentHomePage = lazyRetry(() => import('../components/agent/workspace/AgentHomePage'))
 const AgentChat = lazyRetry(() => import('../components/agent/chat/AgentChat'))
-const TownRoute = lazy(() => import('../features/town/TownRoute'))
+const TownRoute = lazyRetry(() => import('../features/town/TownRoute'))
 
 
 type RouteActions = {
