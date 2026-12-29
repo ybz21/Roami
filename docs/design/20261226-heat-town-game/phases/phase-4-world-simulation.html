@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Phase 4：Web Worker 正向增益世界仿真与交通车流 — Roami City</title>
+  <link rel="stylesheet" href="./phase.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <nav class="crumb">
+        <a href="../index.html">总览</a>
+        <span>/</span>
+        <a href="../product.html">产品与数值</a>
+        <span>/</span>
+        <a href="../tech.html">技术架构</a>
+        <span>/</span>
+        <a href="../prototype.html">3D 原型</a>
+      </nav>
+      <nav class="phase-pills" aria-label="阶段导航">
+        <a href="./phase-1-backend-and-assets.html">Phase 1</a>
+        <a href="./phase-2-desktop-mvp-city.html">Phase 2</a>
+        <a href="./phase-3-world-streaming-districts.html">Phase 3</a>
+        <a class="active" href="./phase-4-world-simulation.html">Phase 4</a>
+        <a href="./phase-5-roami-entity-projection.html">Phase 5</a>
+        <a href="./phase-6-agent-planner-pbr-collection.html">Phase 6</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <div class="eyebrow">Roami City Roadmap · Phase 4 / 6</div>
+    <h1>Phase 4：Web Worker 正向增益世界仿真与交通车流</h1>
+
+    <div class="meta-row">
+      <span class="chip ok">前置依赖：Phase 3（Chunk 流式与路网就绪）</span>
+      <span class="chip">平台：桌面端 Web Worker</span>
+      <span class="chip accent">预计工期：5–7 天</span>
+    </div>
+
+    <div class="goal-box">
+      <div class="label">交付目标</div>
+      让整座城市在独立 Web Worker 里真正“活”起来，提供昼夜循环、全品类水电绿化正向加成、A* 车流与数据热力层，同时严守零惩罚原则。
+    </div>
+
+    <section class="section">
+      <h2>1. 核心交付范围</h2>
+      <div class="card-grid">
+        <article class="card">
+          <h3>1.1 独立 Web Worker 与协议契约</h3>
+          <ul>
+            <li>文件：<code>sim/sim-protocol.ts</code> + <code>sim.worker.ts</code> + <code>world-clock.ts</code></li>
+            <li>确定性世界时钟：<strong>1 游戏日 = 15 分钟真实时间</strong>（<code>1× / 2× / 4× / 暂停</code>），Worker 为唯一时钟源；标签页隐藏时暂停仿真，恢复时按服务器/绝对时间差执行<strong>闭式离线补算（上限 48 小时，绝不逐 tick 迭代）</strong>。</li>
+            <li>1Hz 逻辑 Tick 输出城市指标摘要；20Hz 车辆位置通过 <strong><code>Float32Array</code> Transferable</strong> 零拷贝传回主线程插值渲染。</li>
+          </ul>
+        </article>
+
+        <article class="card">
+          <h3>1.2 分层车流寻路与内置节点动画</h3>
+          <ul>
+            <li>文件：<code>traffic-router.ts</code></li>
+            <li>仅在相机当前聚焦的 <code>3×3</code> 活跃 Chunk 内运行道路+桥梁 A* 寻路（上限 ≤ 32 辆真实 GLB 轿车/电动车/货车/垃圾车，路径缓存复用）；其余远区 Chunk 仅跑纯数学宏观 OD 与税收统计（全图 64 片区 <code>&lt; 1ms/tick</code>）。</li>
+            <li>自动识别 GLB 内置 <code>pas_</code>（风电场叶片、摩天轮转子）与 <code>gira_</code> 节点匀速旋转（转速随供电状态平滑调节）。</li>
+          </ul>
+        </article>
+
+        <article class="card full">
+          <h3>1.3 全品类基础设施 BFS 正向增益与宜居度仿真</h3>
+          <ul>
+            <li>文件：<code>utility-net.ts</code> + <code>economy-rci.ts</code></li>
+            <li><strong>能源 14 款</strong>：燃煤/热电 → 天然气/生物质 → 太阳能/风电/水电/潮汐 → 核电站（4×4）提供分级发电容量；清洁能源额外加宜居度。</li>
+            <li><strong>水务 18 款</strong>：水泵/水箱/水处理厂/污水处理厂/海水淡化厂/再生水站提供供水与治水覆盖，浮动花园与雨水花园额外加宜居度。</li>
+            <li><strong>废弃物 6 款 + 公共服务 14 款</strong>：收集点/堆肥/回收合作社/填埋场处理垃圾；消防/警察/医院/学校/大学/图书馆/博物馆提供安全、医疗与教育正向加成。</li>
+            <li><strong>公园 5 款 + 休闲 5 款</strong>：按半径抵消工业污染并拉升宜居度。</li>
+            <li><strong>正向增益公式（绝不破产塌房）</strong>：供电/绿化/岗位匹配全部达标时，城市内生玩法税收倍率达 <code>1.5×</code>；缺电/拥堵时仅降至 <code>0.5×</code> 并生成柔和体检提示（供 Phase 6 Agent 规划师诊断）。</li>
+            <li>桌面端提供一键切换 <strong>数据热力图层</strong>（电力覆盖 / 宜居绿化 / 交通拥堵）。</li>
+          </ul>
+        </article>
+      </div>
+    </section>
+
+    <section class="section">
+      <h2>2. 验收清单</h2>
+      <ul class="checklist">
+        <li><input type="checkbox" disabled /><span>Worker 确定性 Golden 测试：同输入脚本产生完全一致的状态 Hash。</span></li>
+        <li><input type="checkbox" disabled /><span>48 小时离线闭式补算单测 + 隐藏标签页不漂移测试通过。</span></li>
+        <li><input type="checkbox" disabled /><span>桌面端开启 <code>4×</code> 倍速 + 32 辆车流 + 电力热力图层，主线程稳跑 60 FPS。</span></li>
+      </ul>
+    </section>
+
+    <nav class="pager">
+      <a href="./phase-3-world-streaming-districts.html">
+        <span class="dir">← 上一阶段</span>
+        <strong>Phase 3：128×128 大世界与多格奇观</strong>
+      </a>
+      <a class="next" href="./phase-5-roami-entity-projection.html">
+        <span class="dir">下一阶段 →</span>
+        <strong>Phase 5：Roami 实体投影与 PR 声望</strong>
+      </a>
+    </nav>
+  </main>
+</body>
+</html>
