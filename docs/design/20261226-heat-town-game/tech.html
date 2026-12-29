@@ -69,26 +69,27 @@
 
     <h2>2. 后端设计与数据持久化（Go <code>internal/api/town/</code>）</h2>
 
-    <h3>2.1 幂等资源账本 + 城市布局快照</h3>
+    <h3>2.1 幂等资源账本 + 24×24 大世界布局快照</h3>
     <pre>// 落盘路径：&lt;dataDir&gt;/town-state.json（原子 tmp+rename 写入，后续可平滑迁 SQLite）
 type TownState struct {
-    Version     int                `json:"version"`
-    CityLevel   int                `json:"cityLevel"`   // 1..5，决定网格边长 7/9/11/13/16
-    GridSize    int                `json:"gridSize"`
-    Mood        string             `json:"mood"`        // auto | day | sunset | night
-    Balance     TownResources      `json:"balance"`     // heat, pr, commit, token
-    SettledKeys map[string]bool    `json:"settledKeys"` // 幂等去重：commit:&lt;oid&gt;, pr:&lt;repo&gt;#&lt;n&gt;, day:&lt;YYYY-MM-DD&gt;
-    Roads       []RoadCell         `json:"roads"`       // {x, z, kind: "asphalt"|"rail"|"avenue"}
-    Placements  []BuildingInstance `json:"placements"`  // {id, x, z, w, h, modelId, rot, builtAt}
-    UpdatedAt   int64              `json:"updatedAt"`
+    Version           int                `json:"version"`
+    CityLevel         int                `json:"cityLevel"`         // 1..20 细粒度成长等级
+    MapSize           int                `json:"mapSize"`           // 默认 24（24×24 = 576 格，按 8×8 分 9 大片区）
+    UnlockedDistricts []string           `json:"unlockedDistricts"` // 已购地解锁的片区 ID（初始含中心湖畔区）
+    Mood              string             `json:"mood"`              // auto | day | sunset | night
+    Balance           TownResources      `json:"balance"`           // credits(₵), compute(⚡), reputation(★ 只增不减)
+    SettledKeys       map[string]bool    `json:"settledKeys"`       // 幂等去重：commit:&lt;oid&gt;, pr:&lt;repo&gt;#&lt;n&gt;, day:&lt;YYYY-MM-DD&gt;
+    Roads             []RoadCell         `json:"roads"`             // {x, z, kind: "asphalt"|"rail"|"avenue"|"bridge"}
+    Placements        []BuildingInstance `json:"placements"`        // {id, x, z, w, h, modelId, tier(1..3), rot, locked, builtAt}
+    UpdatedAt         int64              `json:"updatedAt"`
 }</pre>
 
     <h3>2.2 真实数据结算器（只读复用既有事实源）</h3>
     <ul>
-      <li><strong>Git Commits</strong>：直接读取 <code>GitFootprintStore</code>，按 <code>commit:&lt;oid&gt;</code> 幂等结算 <code>Commit 石材 +3</code>、<code>热力 +4</code>（带单日软上限）。</li>
-      <li><strong>智能体对话与任务</strong>：直接读取 <code>AIFootprintStore</code>，按自然日增量结算 <code>Token 能量 +3</code>、<code>热力 +3</code>。</li>
-      <li><strong>每日待办清零</strong>：读取 <code>DailyJournalStore</code>，当日所有待办勾选完成时按 <code>todo-clear:&lt;day&gt;</code> 一次性结算 <code>热力 +15</code>。</li>
-      <li><strong>GitHub PR 与闲置 Token</strong>：Phase 2 接入轻量 GitHub PR 同步（按 <code>pr:&lt;repo&gt;#&lt;num&gt;</code> 去重）与网关 Token 用量汇总接口。</li>
+      <li><strong>Git Commits</strong>：直接读取 <code>GitFootprintStore</code>，按 <code>commit:&lt;oid&gt;</code> 幂等结算 <code>信用点 +12 ₵</code>（单日软上限 240 ₵）。</li>
+      <li><strong>智能体对话与任务</strong>：直接读取 <code>AIFootprintStore</code>，按自然日增量结算 <code>算力 +6 ⚡</code>（叠加闲置 Token 消耗每 100K +10 ⚡，单日软上限 160 ⚡）。</li>
+      <li><strong>每日待办清零</strong>：读取 <code>DailyJournalStore</code>，当日所有待办勾选完成时按 <code>todo-clear:&lt;day&gt;</code> 一次性结算 <code>信用点 +30 ₵</code>。</li>
+      <li><strong>GitHub PR 声望</strong>：Phase 2 接入轻量 GitHub PR 同步（按 <code>pr:&lt;repo&gt;#&lt;num&gt;</code> 去重），发起 +5 ★ / Review +4 ★ / 合并 +15 ★（永久累计不扣除，同时奖励 <code>+40 ₵</code>）。</li>
     </ul>
 
     <h3>2.3 HTTP API 契约</h3>
@@ -97,13 +98,13 @@ type TownState struct {
         <tr><th>接口</th><th>用途</th><th>校验要点</th></tr>
       </thead>
       <tbody>
-        <tr><td><code>GET /town/state</code></td><td>触发一次轻量增量结算并返回最新资源余额、繁荣度、道路与建筑布局</td><td>不开启后台轮询，进入页面时按需拉取</td></tr>
-        <tr><td><code>POST /town/buy</code></td><td>购买并放置新建筑 <code>{x, z, modelId, rot}</code></td><td>服务端校验解锁等级、余额充足、<code>w×h</code> 网格无冲突及未占主干道</td></tr>
-        <tr><td><code>PATCH /town/placements/:id</code></td><td>旋转或搬迁建筑 <code>{x?, z?, rot?}</code></td><td>零成本微调，校验目标格子空闲</td></tr>
-        <tr><td><code>DELETE /town/placements/:id</code></td><td>拆除建筑</td><td>原子退还 50% 热力与建材</td></tr>
-        <tr><td><code>PUT /town/roads</code></td><td>批量铺设或清除道路格 <code>{cells, action}</code></td><td>扣除少量石材，前端实时计算四邻自动拼接模型</td></tr>
-        <tr><td><code>POST /town/expand</code></td><td>达到繁荣度阈值后升级城市等级并扩充网格边长</td><td>扩展时自动将已有城市居中平移，保留原布局</td></tr>
-        <tr><td><code>GET /town/assets/*path</code></td><td>代理并本地缓存 <code>kit-cidade-lowpoly</code> CC0 <code>.glb</code> 文件</td><td>严格路径白名单校验防目录穿越，带 <code>Cache-Control: immutable</code></td></tr>
+        <tr><td><code>GET /town/state</code></td><td>触发一次轻量增量结算并返回最新 <code>₵ / ⚡ / ★</code> 余额、宜居度、片区与建筑布局</td><td>不开启后台轮询，进入页面时按需拉取</td></tr>
+        <tr><td><code>POST /town/buy</code></td><td>购买并放置新建筑 <code>{x, z, modelId, rot}</code></td><td>服务端校验等级与声望 <code>★</code> 门槛、余额充足、片区已解锁、地形合法且无冲突</td></tr>
+        <tr><td><code>PATCH /town/placements/:id</code></td><td>旋转、搬迁、锁定或升级建筑形态（Tier 1→2→3）</td><td>旋转/搬迁/锁定零成本；升阶校验信用点与算力</td></tr>
+        <tr><td><code>DELETE /town/placements/:id</code></td><td>拆除建筑</td><td>原子退还 50% 信用点 <code>₵</code></td></tr>
+        <tr><td><code>PUT /town/roads</code></td><td>批量铺设或清除道路/桥梁格 <code>{cells, action}</code></td><td>扣除少量信用点 <code>₵</code>，前端实时计算四邻自动拼接模型</td></tr>
+        <tr><td><code>POST /town/districts/unlock</code></td><td>消耗信用点 <code>₵</code>（并校验声望 <code>★</code> 批文）解锁相邻 <code>8×8</code> 新片区</td><td>原地解锁，不移动已有建筑坐标</td></tr>
+        <tr><td><code>GET /town/assets/*path</code></td><td>代理并本地缓存 <code>kit-cidade-lowpoly</code> CC0 <code>.glb</code> 文件（含 <code>detail/pbr/motion</code> 变体）</td><td>严格路径白名单校验防目录穿越，带 <code>Cache-Control: immutable</code></td></tr>
       </tbody>
     </table>
 

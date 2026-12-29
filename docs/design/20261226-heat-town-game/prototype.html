@@ -198,7 +198,7 @@
 
   <aside class="glass shop">
     <div class="shop-head">
-      <h3>热力城建商店（真实 GLB 模型）</h3>
+      <h3>城市建造商店（真实 GLB 模型）</h3>
       <button type="button" class="btn-ghost" id="rotateBtn" title="快捷键 R">旋转朝向 (R)</button>
     </div>
     <div class="shop-tabs" id="shopTabs">
@@ -650,7 +650,7 @@
 
       let topCard = '';
       if (isRoad) {
-        topCard = `<div class="tile-info"><div class="eyebrow">主干道 (${x + 1}, ${z + 1})</div><div class="title">城市柏油大道</div><p class="desc">点击道路两侧的绿地地块，即可用热力值与资源购买建筑落子。</p></div>`;
+        topCard = `<div class="tile-info"><div class="eyebrow">主干道 (${x + 1}, ${z + 1})</div><div class="title">城市柏油大道</div><p class="desc">点击道路两侧的绿地地块，即可用信用点 ₵ 与算力 ⚡ 购买建筑落子。</p></div>`;
       } else if (existing) {
         topCard = `
           <div class="tile-info">
@@ -659,7 +659,7 @@
             <p class="desc">${existingMeta ? existingMeta.desc : ''}</p>
             <div style="display:flex;gap:8px;margin-top:8px;">
               <button type="button" class="btn-ghost" id="rotPlacedBtn">旋转 90°</button>
-              <button type="button" class="btn-ghost" id="delPlacedBtn">拆除（退一半热力）</button>
+              <button type="button" class="btn-ghost" id="delPlacedBtn">拆除（退一半 ₵）</button>
             </div>
           </div>
         `;

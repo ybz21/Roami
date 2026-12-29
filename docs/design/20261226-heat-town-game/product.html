@@ -69,7 +69,7 @@
     <h2>1. 入口与首页关系（保持首页极简）</h2>
     <ul>
       <li><strong>不侵占主工作区</strong>：首页「任务 / 消息 / 记忆 / 日历」保持纯粹高效。</li>
-      <li><strong>轻量联动入口</strong>：在「日历」顶部提供一条可折叠的紧凑状态条（显示今日热力值、城市繁荣度与「进入 3D 城市」按钮）；也可通过独立路由 <code>#/town</code> 全屏进入，铺满整个可用画布。</li>
+      <li><strong>轻量联动入口</strong>：在「日历」顶部提供一条可折叠的紧凑状态条（显示当前信用点 <code>₵</code>、算力 <code>⚡</code>、城市繁荣度与「进入 3D 城市」按钮）；也可通过独立路由 <code>#/town</code> 全屏进入，铺满整个可用画布。</li>
       <li><strong>手机端支持</strong>：通过独立二级页打开全屏 3D 舞台，商店折叠为底部可拉起抽屉（<code>MobileSheet</code>），支持单指旋转、双指缩放、点击落子。</li>
     </ul>
 
@@ -110,7 +110,7 @@
 
     <div class="callout">
       <strong>「把闲置 Token 用在建城上」的两种爽玩方式：</strong><br/>
-      1）<strong>被动入账</strong>：你日常跑后台调研、代码审查、自动定时任务消耗的 Token，自动按比例折算为「热力值 + Token 能量」，每天上线就能直接去商店扫货盖楼。<br/>
+      1）<strong>被动入账</strong>：你日常跑后台调研、代码审查、自动定时任务消耗的 Token，自动按比例折算为<strong>算力 <code>⚡</code></strong>，为生产大楼与高阶设施供能。<br/>
       2）<strong>主动委托（智能体城市规划师）</strong>：把闲置模型额度直接派给「城市规划师」Agent，告诉它“帮我把东区建成一条带公园和轻轨的商业街”，它调用只读规划脚本与城建 API，消耗你的库存资源自动排布道路与建筑，并生成变更对比与航拍图。
     </div>
 
@@ -201,7 +201,7 @@
         </tr>
         <tr>
           <td><strong>热力宏观景气度</strong></td>
-          <td>你现实中的 PR / Commit / 对话热力值作为宏观景气 Buff，加速人口迁入与发电效率；低热力进入平稳慢速态，绝不破产塌房。</td>
+          <td>你现实中的 PR / Commit / 对话活跃度作为宏观景气 Buff，加速人口迁入与发电效率；长期离线进入平稳慢速态，绝不破产塌房。</td>
           <td>高热力时风车/摩天轮全速运转、车流旺盛；低热力切柔和晨雾休眠。</td>
         </tr>
       </tbody>
@@ -223,20 +223,20 @@
         <tr>
           <td><strong>PR 交付总部</strong>（摩天玻璃写字楼）</td>
           <td>Claude Code / Codex 审查与合并流</td>
-          <td>楼顶金色脉冲环 + 悬浮铭牌；合并 PR 时迸发金色钢锭飘字</td>
-          <td><strong style="color:var(--warn)">PR 钢锭</strong> + 热力值</td>
+          <td>楼顶金色脉冲环 + 悬浮铭牌；合并 PR 时迸发金色声望与信用点飘字</td>
+          <td><strong style="color:var(--warn)">声望 ★（永久累计）</strong> + <strong style="color:var(--ok)">信用点 ₵</strong></td>
         </tr>
         <tr>
           <td><strong>代码锻造工坊</strong>（精品塔楼 / 工业厂房）</td>
           <td>绑定本地 Git 项目的开发会话</td>
-          <td>楼顶翡翠绿脉冲环 + 蒸汽烟雾；有新 Commit 时冒出绿色石材飘字</td>
-          <td><strong style="color:var(--ok)">Commit 石材</strong> + 热力值</td>
+          <td>楼顶翡翠绿脉冲环 + 蒸汽烟雾；有新 Commit 时冒出绿色信用点飘字</td>
+          <td><strong style="color:var(--ok)">信用点 ₵</strong></td>
         </tr>
         <tr>
           <td><strong>算力研发塔</strong>（算力通信塔 / 光伏快充站）</td>
           <td>Main Agent 对话与闲置 Token 消耗</td>
-          <td>楼顶科技蓝能量环高速旋转 + 蓝色水晶飘字飞向资源栏</td>
-          <td><strong style="color:var(--accent)">Token 能量</strong> + 热力值</td>
+          <td>楼顶科技蓝能量环高速旋转 + 蓝色算力飘字飞向资源栏</td>
+          <td><strong style="color:var(--accent)">算力 ⚡</strong></td>
         </tr>
         <tr>
           <td><strong>蜂群指挥中心</strong>（多格综合总部）</td>
