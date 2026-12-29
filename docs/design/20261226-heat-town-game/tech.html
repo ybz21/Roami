@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>技术架构方案 — Roami City 热力 3D 城建</title>
+  <style>
+    :root {
+      --bg-base: #0d1117;
+      --bg-container: #161b22;
+      --border: #30363d;
+      --border-subtle: #21262d;
+      --text-bright: #e6edf3;
+      --text-dim: #8b949e;
+      --accent: #58a6ff;
+      --ok: #3fb950;
+      --warn: #d29922;
+      --r-sm: 10px;
+      --r-card: 14px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; background: var(--bg-base); color: var(--text-bright);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      line-height: 1.65;
+    }
+    .wrap { max-width: 1040px; margin: 0 auto; padding: 28px 24px 64px; }
+    .topbar { display: flex; gap: 16px; align-items: center; margin-bottom: 24px; font-size: 13px; }
+    .topbar a { color: var(--accent); text-decoration: none; }
+    .topbar a:hover { text-decoration: underline; }
+    h1 { font-size: 24px; margin: 0 0 8px; }
+    h2 { font-size: 18px; margin: 32px 0 12px; padding-top: 20px; border-top: 1px solid var(--border-subtle); }
+    h3 { font-size: 15px; margin: 18px 0 8px; }
+    p, li { font-size: 14px; color: var(--text-dim); }
+    strong { color: var(--text-bright); }
+    pre {
+      background: var(--bg-container); border: 1px solid var(--border-subtle);
+      border-radius: var(--r-sm); padding: 14px 16px; overflow-x: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12px; line-height: 1.55; color: var(--text-bright);
+    }
+    table { width: 100%; border-collapse: collapse; margin: 14px 0; font-size: 13px; }
+    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border-subtle); }
+    th { color: var(--text-bright); background: var(--bg-container); font-weight: 600; }
+    td { color: var(--text-dim); }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;
+      background: rgba(110, 118, 129, 0.2); padding: 1px 5px; border-radius: 4px; color: var(--text-bright);
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <nav class="topbar">
+      <a href="./index.html">← 返回总览</a>
+      <a href="./product.html">产品设计</a>
+      <a href="./prototype.html">打开 3D 原型 →</a>
+    </nav>
+
+    <h1>技术架构设计</h1>
+    <p>遵循 Roami 仓库的核心架构约束：<strong>零首屏包体增长（全懒加载）</strong>、<strong>CC0 资产独立缓存不膨胀 Go 二进制</strong>、<strong>幂等后端资源账本</strong>，以及<strong>不向 <code>agent-runtime</code> 渗透任何游戏状态</strong>。</p>
+
+    <h2>1. 3D 资产分发与离线缓存策略</h2>
+    <p><code>kayquer/kit-cidade-lowpoly</code> 的 207 个 <code>.glb</code> 单文件在 15–150 KB 之间，总计约 12–18 MB。为避免让 Roami 主二进制（当前约 92 MB）和 Git 仓库体积膨胀，采用两级策略：</p>
+    <ul>
+      <li><strong>Phase 1（轻量起步）</strong>：前端仅按需从静态缓存接口 <code>GET /api/town/assets/:cat/:id.glb</code> 加载用到的模型。后端首次请求时从上游拉取（或读取本机预下载目录 <code>&lt;dataDir&gt;/town-assets/models/</code>）并落盘缓存，后续 100% 本地秒开、局域网手机离线可用。</li>
+      <li><strong>模型清单</strong>：直接复用仓库的 <code>models/catalogo.json</code> 元数据（含三角形数、所属分类），在前端配合一份精简的 <code>town-catalog.ts</code> 映射中文名、占地尺寸（<code>1×1</code> / <code>2×2</code> / <code>3×3</code> / <code>4×4</code>）、解锁等级与售价。</li>
+    </ul>
+
+    <h2>2. 后端设计与数据持久化（Go <code>internal/api/town/</code>）</h2>
+
+    <h3>2.1 幂等资源账本 + 城市布局快照</h3>
+    <pre>// 落盘路径：&lt;dataDir&gt;/town-state.json（原子 tmp+rename 写入，后续可平滑迁 SQLite）
+type TownState struct {
+    Version     int                `json:"version"`
+    CityLevel   int                `json:"cityLevel"`   // 1..5，决定网格边长 7/9/11/13/16
+    GridSize    int                `json:"gridSize"`
+    Mood        string             `json:"mood"`        // auto | day | sunset | night
+    Balance     TownResources      `json:"balance"`     // heat, pr, commit, token
+    SettledKeys map[string]bool    `json:"settledKeys"` // 幂等去重：commit:&lt;oid&gt;, pr:&lt;repo&gt;#&lt;n&gt;, day:&lt;YYYY-MM-DD&gt;
+    Roads       []RoadCell         `json:"roads"`       // {x, z, kind: "asphalt"|"rail"|"avenue"}
+    Placements  []BuildingInstance `json:"placements"`  // {id, x, z, w, h, modelId, rot, builtAt}
+    UpdatedAt   int64              `json:"updatedAt"`
+}</pre>
+
+    <h3>2.2 真实数据结算器（只读复用既有事实源）</h3>
+    <ul>
+      <li><strong>Git Commits</strong>：直接读取 <code>GitFootprintStore</code>，按 <code>commit:&lt;oid&gt;</code> 幂等结算 <code>Commit 石材 +3</code>、<code>热力 +4</code>（带单日软上限）。</li>
+      <li><strong>智能体对话与任务</strong>：直接读取 <code>AIFootprintStore</code>，按自然日增量结算 <code>Token 能量 +3</code>、<code>热力 +3</code>。</li>
+      <li><strong>每日待办清零</strong>：读取 <code>DailyJournalStore</code>，当日所有待办勾选完成时按 <code>todo-clear:&lt;day&gt;</code> 一次性结算 <code>热力 +15</code>。</li>
+      <li><strong>GitHub PR 与闲置 Token</strong>：Phase 2 接入轻量 GitHub PR 同步（按 <code>pr:&lt;repo&gt;#&lt;num&gt;</code> 去重）与网关 Token 用量汇总接口。</li>
+    </ul>
+
+    <h3>2.3 HTTP API 契约</h3>
+    <table>
+      <thead>
+        <tr><th>接口</th><th>用途</th><th>校验要点</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>GET /town/state</code></td><td>触发一次轻量增量结算并返回最新资源余额、繁荣度、道路与建筑布局</td><td>不开启后台轮询，进入页面时按需拉取</td></tr>
+        <tr><td><code>POST /town/buy</code></td><td>购买并放置新建筑 <code>{x, z, modelId, rot}</code></td><td>服务端校验解锁等级、余额充足、<code>w×h</code> 网格无冲突及未占主干道</td></tr>
+        <tr><td><code>PATCH /town/placements/:id</code></td><td>旋转或搬迁建筑 <code>{x?, z?, rot?}</code></td><td>零成本微调，校验目标格子空闲</td></tr>
+        <tr><td><code>DELETE /town/placements/:id</code></td><td>拆除建筑</td><td>原子退还 50% 热力与建材</td></tr>
+        <tr><td><code>PUT /town/roads</code></td><td>批量铺设或清除道路格 <code>{cells, action}</code></td><td>扣除少量石材，前端实时计算四邻自动拼接模型</td></tr>
+        <tr><td><code>POST /town/expand</code></td><td>达到繁荣度阈值后升级城市等级并扩充网格边长</td><td>扩展时自动将已有城市居中平移，保留原布局</td></tr>
+        <tr><td><code>GET /town/assets/*path</code></td><td>代理并本地缓存 <code>kit-cidade-lowpoly</code> CC0 <code>.glb</code> 文件</td><td>严格路径白名单校验防目录穿越，带 <code>Cache-Control: immutable</code></td></tr>
+      </tbody>
+    </table>
+
+    <h2>3. 前端模块与 Three.js 性能设计</h2>
+    <p>Roami 前端已安装 <code>three@0.180.0</code>。整个城建模块通过 <code>React.lazy()</code> 独立分包，不进入主入口 chunk：</p>
+    <pre>frontend/src/components/town/
+├── town-catalog.ts          # 精选/全量 207 款模型元数据、分类、占地尺寸、售价与繁荣度
+├── town-grid.ts             # 纯逻辑：多格占用检测、道路四邻自动选型（直/弯/T/十字）、坐标映射
+├── town-scene.ts            # Three.js 场景管理器（WebGLRenderer、OrbitControls、GLTFLoader 缓存）
+├── TownStage.tsx            # 全画布 3D 舞台 + 顶部资源 HUD + 右侧/底部商店抽屉
+├── TownShopDrawer.tsx       # 分类商店（住宅/商业/能源生态/道路奇观），支持按 R 旋转与筛选
+└── town-stage.css           # 全设计令牌 + :where(html[data-pointer="fine"]) 悬停门禁</pre>
+
+    <h3>关键渲染与交互优化</h3>
+    <ul>
+      <li><strong>多格建筑对齐</strong>：<code>kit-cidade-lowpoly</code> 中 <code>1×1</code> 建筑居中在 <code>(x*2, z*2)</code>；<code>2×2</code> 建筑居中在四格交点 <code>((x+0.5)*2, (z+0.5)*2)</code>，所有模型 Y=0 贴地，零浮空穿模。</li>
+      <li><strong>内置动画节点自动驱动</strong>：加载 GLB 后遍历节点名，凡前缀匹配 <code>pas_</code>（风力涡轮、摩天轮转子）自动绕轴心匀速旋转，<code>gira_</code> 绕 Y 轴自转，无需为每个模型手写动画代码。</li>
+      <li><strong>手机与低端 GPU 适配</strong>：通过 <code>useLayout()</code> 判断紧凑屏——自动将 DPR 封顶在 <code>1.5</code>、阴影贴图降为 <code>1024×1024</code>、关闭抗锯齿超采样，保证 Android WebView 稳定 50–60 FPS；退出页面时显式 <code>dispose()</code> 所有 geometry/material/renderer，零 WebGL 上下文泄漏。</li>
+      <li><strong>Agent 规划师边界</strong>：Phase 3 的「智能体规划师」只通过公开 CLI/HTTP 接口读写 <code>/town/state</code> 与 <code>/town/buy</code>，以纯外部技能（Skill）方式提供，不耦合进 <code>agent-runtime</code> 内核。</li>
+    </ul>
+  </div>
+</body>
+</html>

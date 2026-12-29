@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>产品与数值设计 — Roami City 热力 3D 城建</title>
+  <style>
+    :root {
+      --bg-base: #0d1117;
+      --bg-container: #161b22;
+      --border: #30363d;
+      --border-subtle: #21262d;
+      --text-bright: #e6edf3;
+      --text-dim: #8b949e;
+      --accent: #58a6ff;
+      --ok: #3fb950;
+      --warn: #d29922;
+      --purple: #bc8cff;
+      --r-sm: 10px;
+      --r-card: 14px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; background: var(--bg-base); color: var(--text-bright);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      line-height: 1.65;
+    }
+    .wrap { max-width: 1040px; margin: 0 auto; padding: 28px 24px 64px; }
+    .topbar { display: flex; gap: 16px; align-items: center; margin-bottom: 24px; font-size: 13px; }
+    .topbar a { color: var(--accent); text-decoration: none; }
+    .topbar a:hover { text-decoration: underline; }
+    h1 { font-size: 24px; margin: 0 0 8px; }
+    h2 { font-size: 18px; margin: 32px 0 12px; padding-top: 20px; border-top: 1px solid var(--border-subtle); }
+    h3 { font-size: 15px; margin: 18px 0 8px; }
+    p, li { font-size: 14px; color: var(--text-dim); }
+    strong { color: var(--text-bright); }
+    table { width: 100%; border-collapse: collapse; margin: 14px 0; font-size: 13px; }
+    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border-subtle); vertical-align: top; }
+    th { color: var(--text-bright); background: var(--bg-container); font-weight: 600; }
+    td { color: var(--text-dim); }
+    .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; margin: 16px 0; }
+    @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--bg-container); border: 1px solid var(--border-subtle);
+      border-radius: var(--r-card); padding: 16px;
+    }
+    .callout {
+      background: var(--bg-container); border-left: 3px solid var(--accent);
+      padding: 12px 16px; border-radius: 0 var(--r-sm) var(--r-sm) 0; margin: 16px 0;
+      font-size: 13px; color: var(--text-dim);
+    }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;
+      background: rgba(110, 118, 129, 0.2); padding: 1px 5px; border-radius: 4px; color: var(--text-bright);
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <nav class="topbar">
+      <a href="./index.html">← 返回总览</a>
+      <a href="./tech.html">技术架构</a>
+      <a href="./prototype.html">打开 3D 原型 →</a>
+    </nav>
+
+    <h1>产品与数值设计方案</h1>
+    <p>本方案以 <strong>「真实开发热力驱动 + 闲置 Token 趣味消耗 + 207 款 CC0 精致模型收集建造」</strong> 为核心，既能当成每日工作的正向可视化看板，又能当成随时把闲置算力花出成就感的轻度 3D 城建沙盒。</p>
+
+    <h2>1. 入口与首页关系（保持首页极简）</h2>
+    <ul>
+      <li><strong>不侵占主工作区</strong>：首页「任务 / 消息 / 记忆 / 日历」保持纯粹高效。</li>
+      <li><strong>轻量联动入口</strong>：在「日历」顶部提供一条可折叠的紧凑状态条（显示今日热力值、城市繁荣度与「进入 3D 城市」按钮）；也可通过独立路由 <code>#/town</code> 全屏进入，铺满整个可用画布。</li>
+      <li><strong>手机端支持</strong>：通过独立二级页打开全屏 3D 舞台，商店折叠为底部可拉起抽屉（<code>MobileSheet</code>），支持单指旋转、双指缩放、点击落子。</li>
+    </ul>
+
+    <h2>2. 热力值与三类资源经济模型</h2>
+    <p>采用 <strong>「1 种通用热力货币 + 3 种行为专属建材」</strong> 的经典城建双层经济，既保证随便干点活都能买基础装饰，又让高价值里程碑（如合并 PR、持续用 Agent）能解锁地标奇观：</p>
+
+    <table>
+      <thead>
+        <tr><th>货币 / 资源</th><th>真实行为来源</th><th>单次产出与防刷软上限</th><th>主要消耗场景</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong style="color:var(--purple)">热力值（Heat）</strong></td>
+          <td>所有有效活动汇总 + 每日待办全清奖励</td>
+          <td>PR +20 · Commit +4 · 对话/任务 +3 · 待办清零 +15 · 闲置 Token 每 100K +6</td>
+          <td>所有商店购买的基础门槛、扩建城市地块上限</td>
+        </tr>
+        <tr>
+          <td><strong style="color:var(--warn)">PR 钢锭</strong></td>
+          <td>GitHub 发起 / Review / 合并 PR</td>
+          <td>发起 +4 · Review +3 · 合并 +10（按 <code>repo#number</code> 幂等去重）</td>
+          <td>商业地标（写字楼、酒店、银行）、多格奇观（机场、体育场、火车站）</td>
+        </tr>
+        <tr>
+          <td><strong style="color:var(--ok)">Commit 石材</strong></td>
+          <td>本地/已登记 Git 仓库提交</td>
+          <td>每次非合并 Commit +3（单日软上限 60，按 <code>oid</code> 去重）</td>
+          <td>住宅、街铺、道路与铁路铺设、社区配套设施</td>
+        </tr>
+        <tr>
+          <td><strong style="color:var(--accent)">会话 / Token 能量</strong></td>
+          <td>智能体对话、后台任务与闲置 Token 消耗</td>
+          <td>有效对话/任务 +3；网关记录的 Token 消耗每 100K +5（单日软上限 80）</td>
+          <td>光伏快充站、风力发电场、算力通信塔、垂直森林、智能体规划师委托</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="callout">
+      <strong>「把闲置 Token 用在建城上」的两种爽玩方式：</strong><br/>
+      1）<strong>被动入账</strong>：你日常跑后台调研、代码审查、自动定时任务消耗的 Token，自动按比例折算为「热力值 + Token 能量」，每天上线就能直接去商店扫货盖楼。<br/>
+      2）<strong>主动委托（智能体城市规划师）</strong>：把闲置模型额度直接派给「城市规划师」Agent，告诉它“帮我把东区建成一条带公园和轻轨的商业街”，它调用只读规划脚本与城建 API，消耗你的库存资源自动排布道路与建筑，并生成变更对比与航拍图。
+    </div>
+
+    <h2>3. 基于 207 款 CC0 模型的 5 级商店解锁体系</h2>
+    <p>将 <code>kayquer/kit-cidade-lowpoly</code> 的 18 个分类梳理为 5 个成长阶段，避免一上来 207 个物品把玩家看晕，同时保持持久的收集目标：</p>
+
+    <table>
+      <thead>
+        <tr><th>城市等级</th><th>解锁条件</th><th>地图尺寸</th><th>商店新上架的代表模型（真实 GLB）</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Lv.1 拓荒街区</strong></td>
+          <td>初始默认</td>
+          <td>7 × 7</td>
+          <td>柏油直道/十字/斑马线、红瓦温馨小宅（<code>casa_simples</code>）、蓝墙小宅、街角小店、城市小森林、红车</td>
+        </tr>
+        <tr>
+          <td><strong>Lv.2 活力小镇</strong></td>
+          <td>繁荣度 ≥ 200</td>
+          <td>9 × 9</td>
+          <td>中产花园洋房（<code>casa_media</code>）、薄荷绿转角商铺（<code>loja_esquina</code>）、社区生鲜超市（<code>mercado</code>）、光伏快充站、白色电动车、路灯与长椅</td>
+        </tr>
+        <tr>
+          <td><strong>Lv.3 现代科创城</strong></td>
+          <td>繁荣度 ≥ 550</td>
+          <td>11 × 11</td>
+          <td>摩天玻璃写字楼（<code>escritorio</code>）、七层精品酒店（<code>hotel</code>）、古典银行（<code>banco</code>）、垂直森林大厦（<code>parede_verde</code>）、算力通信塔（<code>torre_celular</code>）、林荫大道</td>
+        </tr>
+        <tr>
+          <td><strong>Lv.4 生态大都会</strong></td>
+          <td>繁荣度 ≥ 1,200</td>
+          <td>13 × 13</td>
+          <td><code>2×2</code> 火车站（<code>estacao_trem</code>）与铁路网、<code>2×2</code> 风力发电场（<code>parque_eolico</code>，带旋转叶片）、<code>3×3</code> 游乐园摩天轮（<code>parque_diversoes</code>）、<code>3×3</code> 河滨线性公园、桥梁</td>
+        </tr>
+        <tr>
+          <td><strong>Lv.5 国际枢纽城</strong></td>
+          <td>繁荣度 ≥ 2,500</td>
+          <td>16 × 16</td>
+          <td><code>4×4</code> 区域机场（<code>aeroporto</code>）、<code>4×4</code> 城市体育场（<code>estadio</code>）、<code>4×4</code> 旅游大公园（<code>parque</code>）、自由切换晴/日落/星夜/细雨特效</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2>4. 核心城建交互与防焦虑护栏</h2>
+    <div class="grid">
+      <div class="card">
+        <h3>顺手的城建操作</h3>
+        <ul>
+          <li><strong>自由 3D 视角</strong>：左键旋转、滚轮缩放、右键平移、一键「自动环绕」当桌面屏保看。</li>
+          <li><strong>智能道路拼接</strong>：点击/拖动画路时，系统根据四邻自动选用 <code>asfalto_reta</code> / <code>curva</code> / <code>t</code> / <code>cruzamento</code>，无需手动挑弯头。</li>
+          <li><strong>无损微调</strong>：已建建筑支持 <code>R</code> 键旋转 90°、免费搬迁到新空地、拆除返还 50% 热力与建材。</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>零焦虑热力呈现</h3>
+        <ul>
+          <li><strong>高热力（近 3 日日均活跃）</strong>：车流更密、风车与摩天轮顺畅转动、夜景模式下灯火璀璨。</li>
+          <li><strong>低热力（连续数日未活跃）</strong>：自动切为柔和「静谧晨雾」氛围，车流变缓。</li>
+          <li><strong>绝不惩罚</strong>：不扣钱、不拆房、建筑不会老化倒塌；回来提交一次代码或完成一次对话立刻恢复繁荣。</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
