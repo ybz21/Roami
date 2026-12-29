@@ -216,7 +216,7 @@ export class TownSceneController {
     if (initialCamera) {
       this.camera.position.set(...initialCamera.pos)
     } else {
-      this.camera.position.set(22, 24, 24)
+      this.camera.position.set(28, 25, 30)
     }
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement)
@@ -536,7 +536,8 @@ export class TownSceneController {
 
   private rebuildOuterRingSkirt(focusCx: number, focusCz: number) {
     this.clearGroup(this.outerSkirtGroup)
-    const outer = getOuterRingCoords(focusCx, focusCz)
+    // Only render land skirts for non-ocean outer chunks so the bright infinite ocean plane stretches cleanly to the horizon.
+    const outer = getOuterRingCoords(focusCx, focusCz).filter((coord) => getDistrictBiome(coord.cx, coord.cz) !== 'coast')
     if (!outer.length) return
 
     const chunkSpan = CHUNK_SIZE * TILE_UNIT
