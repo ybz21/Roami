@@ -141,8 +141,8 @@ type TownState struct {
     Roads             []RoadCell             `json:"roads"`
     Placements        []BuildingInstance     `json:"placements"`        // {id, x, z, w, h, modelId, tier, rot, locked, investedCredits, label, builtAt}
     Inventory         []StashedBuilding      `json:"inventory"`         // 城市收纳箱：暂存建筑，保留 modelId/tier/investedCredits/label，不计占地与产出
-    DistrictBindings  map[string]string      `json:"districtBindings"`  // districtId -&gt; projectId
-    BuildingBindings  map[string]string      `json:"buildingBindings"`  // buildingId -&gt; projectId / swarmId
+    DistrictBindings  map[string]string      `json:"districtBindings"`  // districtId -&gt; projectId（纯本地隐私字段，Phase 7 观光快照强制剥离）
+    BuildingBindings  map[string]string      `json:"buildingBindings"`  // buildingId -&gt; projectId / swarmId（纯本地隐私字段，Phase 7 观光快照强制剥离）
     PendingBlueprints []TownBlueprint        `json:"pendingBlueprints"` // Phase 3 多槽位蓝图（含 id, baseVersion, expiresAt）
     UpdatedAt         int64                  `json:"updatedAt"`
 }</pre>

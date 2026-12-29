@@ -40,3 +40,4 @@
 4. [Phase 4：Web Worker 正向增益世界仿真与交通车流](./phases/phase-4-world-simulation.html)
 5. [Phase 5：Project / Session / Swarm 空间投影与 GitHub PR 声望系统](./phases/phase-5-roami-entity-projection.html)
 6. [Phase 6：Agent 蓝图规划师、三阶 PBR 进化与 207 图鉴终局](./phases/phase-6-agent-planner-pbr-collection.html)
+7. [Phase 7：反向 WebSocket 隧道与实时 3D 城市观光（远期独立扩展）](./phases/phase-7-ws-tunnel-visiting.html)
