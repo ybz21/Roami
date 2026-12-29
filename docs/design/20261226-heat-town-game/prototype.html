@@ -167,8 +167,8 @@
 
   <header class="hud-top">
     <div class="glass brand-bar">
-      <span class="brand-title">Roami City · 山水大世界原型 (14×14)</span>
-      <span class="badge" id="cityScore">Lv.3 · 人口 148</span>
+      <span class="brand-title">Roami City · 24×24 山水大世界</span>
+      <span class="badge" id="cityScore">Lv.3 · 人口 184</span>
       <span class="sim-pill">仿真 <b id="simClock">Day 1 · 10:20</b></span>
     </div>
     <div class="glass res-bar">
@@ -196,10 +196,17 @@
 
   <footer class="hud-bottom">
     <div class="glass dock-group">
+      <span class="dock-label">聚焦片区</span>
+      <button type="button" class="btn-ghost focus-btn active" data-focus="center">中心湖畔</button>
+      <button type="button" class="btn-ghost focus-btn" data-focus="mountain">北山森林</button>
+      <button type="button" class="btn-ghost focus-btn" data-focus="harbor">东海深水港</button>
+      <button type="button" class="btn-ghost focus-btn" data-focus="overview">24×24 全景</button>
+    </div>
+    <div class="glass dock-group">
       <span class="dock-label">真实行为入账</span>
       <button type="button" class="btn-ghost" id="simCommit">+3 Commit (+36 ₵)</button>
       <button type="button" class="btn-ghost" id="simToken">闲置 Token (+20 ⚡)</button>
-      <button type="button" class="btn-ghost" id="simPr">+1 PR 合并 (+15 ★ / +40 ₵)</button>
+      <button type="button" class="btn-ghost" id="simPr">+1 PR (+15 ★/+40 ₵)</button>
     </div>
     <div class="glass dock-group">
       <span class="dock-label">世界控制</span>
@@ -219,28 +226,38 @@
     import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
     const MODEL_BASE = 'https://cdn.jsdelivr.net/gh/kayquer/kit-cidade-lowpoly@main/models/';
-    const GRID = 14; // 14x14 scenic peninsula: north mountains & forest, west inland lake, east/south sea & beach!
+    const GRID = 24; // Full 24x24 (576 tiles) scenic world! Camera starts focused on the central starter district.
     const TILE = 2;
     const OFFSET = ((GRID - 1) * TILE) / 2;
 
-    // 14x14 scenic terrain map legend:
+    // 24x24 scenic peninsula:
     // M = mountain hill (morro, y=0.6)   R = hill ramp (rampa)   F = dense forest (arvores_mata)
     // W = water (lake / river / sea)     S = sandy beach (areia) G = buildable grass (grama)
     const TERRAIN_LAYOUT = [
-      'MMMMFFGGGGGWWW',
-      'MMMRFFGGGGSWWW',
-      'MFRGGGGGGGSWWW',
-      'FFGGGGGGGGSWWW',
-      'FGGWWGGGGGGWWW',
-      'FGGWWGGGGGGWWW',
-      'FGGGGGGGGGGWWW',
-      'FGGGGGGGGGGWWW',
-      'GGGGGGGGGGSWWW',
-      'GGGGGGGGGGSWWW',
-      'GGGGGGGGGSSWWW',
-      'GGSSWWWWWWWWWW',
-      'WWWWWWWWWWWWWW',
-      'WWWWWWWWWWWWWW',
+      'MMMMMMMMMFFFFFFGGGGGGWWW',
+      'MMMMMMMMRFFFFFGGGGGGSWWW',
+      'MMMMMMMRRFFFFGGGGGGGSWWW',
+      'MMMMFFRRGGGGGGGGGGGGSWWW',
+      'MMMFFFGGGGGGGGGGGGGGSWWW',
+      'MMFFFGGGGGGGGGGGGGGGSWWW',
+      'MFFFGGGGGGGGGGGGGGGGSWWW',
+      'FFFGGGGGGGGGGGGGGGGGWWWW',
+      'FFGGGGWWGGGGGGGGGGGGWWWW',
+      'FFGGGWWWGGGGGGGGGGGGWWWW',
+      'FFGGGWWWGGGGGGGGGGGGWWWW',
+      'FFGGGGWWGGGGGGGGGGGGWWWW',
+      'FGGGGGGGGGGGGGGGGGGSWWWW',
+      'FGGGGGGGGGGGGGGGGGGSWWWW',
+      'FGGGGGGGGGGGGGGGGGGSWWWW',
+      'FGGGGGGGGGGGGGGGGGGSWWWW',
+      'GGGGGGGGGGGGGGGGGGSSWWWW',
+      'GGGGGGGGGGGGGGGGGSSWWWWW',
+      'GGGGGGGGGGGGGGGGSSWWWWWW',
+      'GGSSGGGGGGGGGGSSWWWWWWWW',
+      'WSSSWWWWWWWWWWWWWWWWWWWW',
+      'WWWWWWWWWWWWWWWWWWWWWWWW',
+      'WWWWWWWWWWWWWWWWWWWWWWWW',
+      'WWWWWWWWWWWWWWWWWWWWWWWW',
     ];
 
     const SHOP_CATALOG = [
@@ -264,12 +281,12 @@
       { id: 'beira_rio/barco_pesca', name: '滨海机动渔船', cat: 'waterfront', desc: '放置于湖泊或海面，带来渔业生机', credits: 35, compute: 0, reqRep: 0, pop: 2, ecoBonus: 2, terrain: 'water' },
     ];
 
-    // Cross roads + concrete bridge crossing the east harbor channel!
+    // Cross roads in central starter town (centered at 11,11) + bridges toward east harbor & south sea!
     const ROAD_CELLS = new Set([
-      '4,6','5,6','6,6','7,6','8,6','9,6','10,6','11,6',
-      '6,2','6,3','6,4','6,5','6,7','6,8','6,9','6,10','6,11',
+      '8,11','9,11','10,11','11,11','12,11','13,11','14,11','15,11','16,11','17,11','18,11','19,11','20,11',
+      '11,5','11,6','11,7','11,8','11,9','11,10','11,12','11,13','11,14','11,15','11,16','11,17','11,18','11,19','11,20',
     ]);
-    const BRIDGE_CELLS = new Set(['11,6', '6,11']);
+    const BRIDGE_CELLS = new Set(['20,11', '11,20']);
 
     const state = {
       credits: 420,
@@ -278,31 +295,31 @@
       simMinutes: 10 * 60 + 20,
       simDay: 1,
       shopCat: 'residential',
-      selected: { x: 5, z: 5 },
+      selected: { x: 10, z: 10 },
       rotationStep: 0,
       mood: 'day',
       autoRotate: false,
       prodFocus: false,
       placements: [
-        // Starter lakeside town around (6,6)
-        { x: 5, z: 5, modelId: 'comercial/escritorio', rot: 0 },
-        { x: 7, z: 5, modelId: 'comercial/hotel', rot: 3 },
-        { x: 5, z: 7, modelId: 'comercial/loja_esquina', rot: 1 },
-        { x: 7, z: 7, modelId: 'residencial/casa_medio_alta', rot: 2 },
-        { x: 4, z: 5, modelId: 'residencial/casa_media', rot: 0 },
-        { x: 8, z: 5, modelId: 'comercial/posto_recarga', rot: 0 },
-        { x: 4, z: 7, modelId: 'residencial/casa_simples', rot: 2 },
-        { x: 8, z: 7, modelId: 'parques/parede_verde', rot: 2 },
-        // Mountain-top compute tower!
-        { x: 1, z: 1, modelId: 'energia/torre_celular', rot: 0 },
+        // Central lakeside starter town around (11,11)
+        { x: 10, z: 10, modelId: 'comercial/escritorio', rot: 0 },
+        { x: 12, z: 10, modelId: 'comercial/hotel', rot: 3 },
+        { x: 10, z: 12, modelId: 'comercial/loja_esquina', rot: 1 },
+        { x: 12, z: 12, modelId: 'residencial/casa_medio_alta', rot: 2 },
+        { x: 9, z: 10, modelId: 'residencial/casa_media', rot: 0 },
+        { x: 13, z: 10, modelId: 'comercial/posto_recarga', rot: 0 },
+        { x: 9, z: 12, modelId: 'residencial/casa_simples', rot: 2 },
+        { x: 13, z: 12, modelId: 'parques/parede_verde', rot: 2 },
+        // Mountain-top compute tower overlooking the whole peninsula!
+        { x: 4, z: 2, modelId: 'energia/torre_celular', rot: 0 },
         // Lakeside wooden pier + fishing boat + canoe + capybara!
-        { x: 4, z: 4, modelId: 'beira_rio/trapiche', rot: 1 },
-        { x: 3, z: 5, modelId: 'beira_rio/barco_pesca', rot: 2 },
-        { x: 3, z: 4, modelId: 'beira_rio/canoa', rot: 0 },
-        { x: 2, z: 6, modelId: 'beira_rio/capivara', rot: 0 },
-        // Sea bay fishing boat + 2x2 Deep-water Container Harbor!
-        { x: 12, z: 8, modelId: 'beira_rio/barco_pesca', rot: 1 },
-        { x: 11, z: 9, modelId: 'industrial/porto', rot: 3, multi2x2: true },
+        { x: 8, z: 9, modelId: 'beira_rio/trapiche', rot: 1 },
+        { x: 7, z: 10, modelId: 'beira_rio/barco_pesca', rot: 2 },
+        { x: 7, z: 9, modelId: 'beira_rio/canoa', rot: 0 },
+        { x: 5, z: 12, modelId: 'beira_rio/capivara', rot: 0 },
+        // East sea bay fishing boats + 2x2 Deep-water Container Harbor!
+        { x: 21, z: 13, modelId: 'beira_rio/barco_pesca', rot: 1 },
+        { x: 20, z: 14, modelId: 'industrial/porto', rot: 3, multi2x2: true },
       ]
     };
 
@@ -336,16 +353,32 @@
     renderer.toneMappingExposure = 1.08;
 
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(38, window.innerWidth / window.innerHeight, 0.2, 260);
-    camera.position.set(22, 19, 23);
+    const camera = new THREE.PerspectiveCamera(38, window.innerWidth / window.innerHeight, 0.2, 320);
+    // Start focused snugly on the central lakeside starter town (while the 24x24 world stretches around!)
+    camera.position.set(13, 13.5, 14.5);
 
     const controls = new OrbitControls(camera, canvas);
     controls.enableDamping = true;
     controls.dampingFactor = 0.06;
     controls.maxPolarAngle = Math.PI / 2.22;
-    controls.minDistance = 10;
-    controls.maxDistance = 54;
-    controls.target.set(0, 0.5, 0);
+    controls.minDistance = 8;
+    controls.maxDistance = 86;
+    controls.target.set(-1, 0.5, -1);
+
+    // Smooth camera focus transition targets
+    let camLerp = null;
+    const FOCUS_PRESETS = {
+      center:   { pos: new THREE.Vector3(13, 13.5, 14.5), target: new THREE.Vector3(-1, 0.5, -1) },
+      mountain: { pos: new THREE.Vector3(-4, 15, -4),     target: new THREE.Vector3(-15, 0.8, -17) },
+      harbor:   { pos: new THREE.Vector3(28, 13, 20),     target: new THREE.Vector3(16, 0.4, 6) },
+      overview: { pos: new THREE.Vector3(38, 34, 40),     target: new THREE.Vector3(0, 0, 0) },
+    };
+    function focusCamera(key) {
+      const p = FOCUS_PRESETS[key];
+      if (!p) return;
+      camLerp = { pos: p.pos.clone(), target: p.target.clone(), t: 0 };
+      document.querySelectorAll('.focus-btn').forEach(b => b.classList.toggle('active', b.dataset.focus === key));
+    }
 
     const hemiLight = new THREE.HemisphereLight(0xffffff, 0x5c7a62, 0.92);
     scene.add(hemiLight);
@@ -356,7 +389,7 @@
     sunLight.shadow.mapSize.set(2048, 2048);
     sunLight.shadow.camera.near = 2;
     sunLight.shadow.camera.far = 90;
-    const sc = 22;
+    const sc = 36;
     sunLight.shadow.camera.left = -sc;
     sunLight.shadow.camera.right = sc;
     sunLight.shadow.camera.top = sc;
@@ -444,11 +477,11 @@
 
           if (BRIDGE_CELLS.has(key)) {
             modelId = 'ruas/ponte';
-            rotY = z === 6 ? Math.PI / 2 : 0;
+            rotY = z === 11 ? Math.PI / 2 : 0;
           } else if (ROAD_CELLS.has(key)) {
-            if (x === 6 && z === 6) modelId = 'ruas/asfalto_cruzamento';
-            else if (z === 6) { modelId = (x === 5 || x === 7) ? 'ruas/asfalto_faixa_pedestre' : 'ruas/asfalto_reta'; rotY = Math.PI / 2; }
-            else { modelId = (z === 5 || z === 7) ? 'ruas/asfalto_faixa_pedestre' : 'ruas/asfalto_reta'; rotY = 0; }
+            if (x === 11 && z === 11) modelId = 'ruas/asfalto_cruzamento';
+            else if (z === 11) { modelId = (x === 10 || x === 12) ? 'ruas/asfalto_faixa_pedestre' : 'ruas/asfalto_reta'; rotY = Math.PI / 2; }
+            else { modelId = (z === 10 || z === 12) ? 'ruas/asfalto_faixa_pedestre' : 'ruas/asfalto_reta'; rotY = 0; }
           } else if (code === 'M') modelId = 'terreno/morro';
           else if (code === 'R') { modelId = 'terreno/rampa'; rotY = Math.PI; }
           else if (code === 'F') { modelId = 'terreno/arvores_mata'; rotY = ((x + z) % 4) * (Math.PI / 2); }
@@ -540,14 +573,14 @@
       return { x: (v.x * 0.5 + 0.5) * window.innerWidth, y: (-v.y * 0.5 + 0.5) * window.innerHeight };
     }
 
-    // Driving vehicles across town and across the concrete bridges!
+    // Driving vehicles across central town and bridges!
     const cars = [];
     async function spawnVehicles() {
       const specs = [
-        { id: 'veiculos/carro', axis: 'x', dir: 1, t: -3, min: -4.5, max: 9.5, speed: 0.036 },
-        { id: 'veiculos/carro_eletrico', axis: 'x', dir: -1, t: 5, min: -4.5, max: 9.5, speed: 0.04 },
-        { id: 'veiculos/caminhao', axis: 'z', dir: 1, t: -4, min: -8.5, max: 9.5, speed: 0.028 },
-        { id: 'veiculos/carro_eletrico', axis: 'z', dir: -1, t: 4, min: -8.5, max: 9.5, speed: 0.038 },
+        { id: 'veiculos/carro', axis: 'x', dir: 1, t: -5, min: -7, max: 16, speed: 0.04 },
+        { id: 'veiculos/carro_eletrico', axis: 'x', dir: -1, t: 8, min: -7, max: 16, speed: 0.045 },
+        { id: 'veiculos/caminhao', axis: 'z', dir: 1, t: -10, min: -13, max: 16, speed: 0.032 },
+        { id: 'veiculos/carro_eletrico', axis: 'z', dir: -1, t: 6, min: -13, max: 16, speed: 0.042 },
       ];
       for (const sp of specs) {
         const m = await loadModel(sp.id);
@@ -721,6 +754,7 @@
     document.getElementById('simCommit').onclick = () => { state.credits += 36; renderHud(); renderShop(); showToast('Commit 入账：信用点 +36 ₵'); };
     document.getElementById('simToken').onclick = () => { state.compute += 20; renderHud(); renderShop(); showToast('闲置 Token 转化：算力 +20 ⚡'); };
     document.getElementById('simPr').onclick = () => { state.rep += 15; state.credits += 40; renderHud(); renderShop(); showToast('PR 合并：声望 +15 ★，信用点 +40 ₵'); };
+    document.querySelectorAll('.focus-btn').forEach(b => b.onclick = () => focusCamera(b.dataset.focus));
     document.querySelectorAll('.mood-btn').forEach(b => b.onclick = () => applyMood(b.dataset.mood));
     document.getElementById('toggleProdFocus').onclick = (e) => {
       state.prodFocus = !state.prodFocus;
@@ -762,8 +796,13 @@
         if (c.t > c.max) c.t = c.min;
         if (c.t < c.min) c.t = c.max;
         const lane = c.dir > 0 ? 0.32 : -0.32;
-        if (c.axis === 'x') c.mesh.position.set(c.t, 0.04, gridToWorld(0, 6).z + lane);
-        else c.mesh.position.set(gridToWorld(6, 0).x - lane, 0.04, c.t);
+        if (c.axis === 'x') c.mesh.position.set(c.t, 0.04, gridToWorld(0, 11).z + lane);
+        else c.mesh.position.set(gridToWorld(11, 0).x - lane, 0.04, c.t);
+      }
+      if (camLerp) {
+        camera.position.lerp(camLerp.pos, 0.08);
+        controls.target.lerp(camLerp.target, 0.08);
+        if (camera.position.distanceTo(camLerp.pos) < 0.15) camLerp = null;
       }
       controls.update();
       renderer.render(scene, camera);
