@@ -68,15 +68,20 @@
     agent: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="8" width="16" height="11" rx="2"/><path d="M12 4v4"/><path d="M9 13h.01"/><path d="M15 13h.01"/><path d="M9 16h6"/></svg>',
     session: '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>',
   }
-  const GENERIC_AGENT_LABELS = new Set(['', 'agent', 'approved', 'true', '1'])
+  const GENERIC_AGENT_LABELS = new Set(['', 'agent', 'approved', 'true', '1', 'human', 'human_ui', 'agent_approved'])
   const AGENT_KIND_DISPLAY = {
     claude: 'Claude',
     codex: 'Codex',
     antigravity: 'Antigravity',
     gemini: 'Gemini',
+    opencode: 'OpenCode',
+    mcode: 'MCode',
+    pi: 'Pi',
     native: 'Roami Agent',
     roami: 'Roami Agent',
     home: '首页智能体',
+    worker: '子任务',
+    research: '调研',
     concierge: 'IM 管家',
   }
 
@@ -90,9 +95,10 @@
     return parts.join(' · ')
   }
 
-  function formatAgentBadgeLabel(rawAgent) {
+  function formatAgentBadgeLabel(rawAgent, approved = false) {
     const display = formatAgentDisplayName(rawAgent)
-    return display ? `Agent 代发 · ${display}` : 'Agent 代发'
+    const base = display ? `Agent 代发 · ${display}` : 'Agent 代发'
+    return approved ? `${base} · 已审批` : base
   }
 
   function formatSessionMeta(sessionId, sessionLabel) {
@@ -100,11 +106,24 @@
     const label = String(sessionLabel || '').trim()
     if (!id && !label) return null
     const text = label || id
-    const title = label && id && label !== id
-      ? `来源会话：${label} (${id})`
-      : `来源会话：${text}`
-    return { id, label, text, title, key: (id || label).toLowerCase() }
+    const full = label && id && label !== id ? `${label} (${id})` : text
+    return { id, label, text, full, title: `来源会话：${full}`, key: (id || label).toLowerCase() }
   }
+
+  // A button so touch users can expand the truncated session name (no tooltip on coarse pointers).
+  function sessionChipHTML(session) {
+    return `<button type="button" class="im-session-chip" data-full="${esc(session.full)}" data-short="${esc(session.text)}" aria-expanded="false" aria-label="${esc(session.title)}" title="${esc(session.title)}">${ORIGIN_ICONS.session}<span>${esc(session.text)}</span></button>`
+  }
+
+  document.addEventListener('click', (ev) => {
+    const chip = ev.target instanceof Element ? ev.target.closest('.im-session-chip') : null
+    if (!chip) return
+    const expanded = chip.getAttribute('aria-expanded') === 'true'
+    chip.setAttribute('aria-expanded', expanded ? 'false' : 'true')
+    chip.classList.toggle('expanded', !expanded)
+    const span = chip.querySelector('span')
+    if (span) span.textContent = expanded ? chip.dataset.short || '' : chip.dataset.full || ''
+  })
 
   function getOutboundOrigin(m) {
     if (!m || m.direction !== 'outbound') return null
@@ -113,7 +132,8 @@
     const session = formatSessionMeta(m.agent_session_id, m.agent_session_label)
     const isAgent = rawOrigin === 'agent' || rawOrigin === 'agent_approved' || (rawOrigin === '' && (!!rawAgent || !!session))
     if (isAgent) {
-      const approved = rawOrigin === 'agent_approved' || rawAgent.toLowerCase() === 'approved'
+      // Legacy records without send_origin stored approvals as via_agent="approved".
+      const approved = rawOrigin === 'agent_approved' || (rawOrigin === '' && rawAgent.toLowerCase() === 'approved')
       const agentName = formatAgentDisplayName(rawAgent)
       const namePart = agentName ? `（${agentName}）` : ''
       const sessPart = session ? `，${session.title}` : ''
@@ -122,10 +142,10 @@
         approved,
         agentName,
         session,
-        label: formatAgentBadgeLabel(rawAgent),
+        label: formatAgentBadgeLabel(rawAgent, approved),
         shortLabel: agentName ? `Agent · ${agentName}` : 'Agent',
         tooltip: (approved ? `由 Agent${namePart} 起草并经你审批发送` : `由 Agent${namePart} 代发`) + sessPart,
-        groupKey: `agent:${agentName.toLowerCase()}:${session ? session.key : ''}`,
+        groupKey: `agent:${approved ? 'approved' : 'direct'}:${agentName.toLowerCase()}:${session ? session.key : ''}`,
       }
     }
     const viaUI = rawOrigin === 'human_ui'
@@ -482,7 +502,7 @@
         </div>
         <div class="im-approval-meta-right">
           <span class="im-origin-badge agent">${ORIGIN_ICONS.agent}<span>${esc(agentBadgeLabel)}</span></span>
-          ${sessionMeta ? `<span class="im-session-chip" title="${esc(sessionMeta.title)}">${ORIGIN_ICONS.session}<span>${esc(sessionMeta.text)}</span></span>` : ''}
+          ${sessionMeta ? sessionChipHTML(sessionMeta) : ''}
           ${timeLabel ? `<time class="im-approval-time">${esc(timeLabel)}</time>` : ''}
         </div>
       `
@@ -1515,10 +1535,11 @@
       const senderKey = origin
         ? `outbound:${origin.groupKey}`
         : `inbound:${m.sender_id || m.sender_name || ''}`
-      const timeGapExceeded = lastMsgMs > 0 && m.created_at_ms > 0 && Math.abs(m.created_at_ms - lastMsgMs) > 5 * 60 * 1000
+      const hasTime = m.created_at_ms > 0
+      const timeGapExceeded = !hasTime || (lastMsgMs > 0 && Math.abs(m.created_at_ms - lastMsgMs) > 5 * 60 * 1000)
       const grouped = senderKey === lastSenderKey && !timeGapExceeded
       lastSenderKey = senderKey
-      lastMsgMs = m.created_at_ms || lastMsgMs
+      lastMsgMs = hasTime ? m.created_at_ms : 0
 
       const row = document.createElement('div')
       row.className = `im-bubble-row ${m.direction}${origin ? ` origin-${origin.kind}` : ''}${grouped ? ' grouped' : ''}`
@@ -1530,7 +1551,7 @@
           meta.innerHTML = `
             <span class="im-sender-name">我</span>
             <span class="im-origin-badge ${origin.kind}" title="${esc(origin.tooltip)}">${ORIGIN_ICONS[origin.kind]}<span>${esc(origin.label)}</span></span>
-            ${origin.session ? `<span class="im-session-chip" title="${esc(origin.session.title)}">${ORIGIN_ICONS.session}<span>${esc(origin.session.text)}</span></span>` : ''}
+            ${origin.session ? sessionChipHTML(origin.session) : ''}
             <time>${esc(formatTime(m.created_at_ms))}</time>
           `
         } else {

@@ -347,6 +347,9 @@ func (a *Handler) lifecyclePrepareNativeSession(ctx context.Context, o life.Oper
 	if err = meta.SetHome(o.ResourceID, prepared.Path, repo.Root); err != nil {
 		return lifecycleSession{}, err
 	}
+	if o.Intent.Launch != nil && strings.TrimSpace(o.Intent.Launch.Agent) != "" {
+		_ = meta.SetAgentKind(o.ResourceID, strings.TrimSpace(o.Intent.Launch.Agent))
+	}
 	if projectID != "" {
 		_ = meta.SetProject(o.ResourceID, projectID)
 	}

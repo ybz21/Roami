@@ -37,46 +37,72 @@ func sessionIDFromWorktreePath(workdir string) string {
 	return m[1]
 }
 
-// resolveCallerContext derives host-verified Agent/session provenance for CLI
-// invocations. Non-CLI actors (web:ui, scheduler, watcher, plugin sinks) return
-// nil so long-lived daemons never leak inherited process environment variables.
-func resolveCallerContext(env Env, actor, workdir string) *sdk.CallerContext {
-	if !strings.HasPrefix(actor, "cli:") {
+// resolveCallerContext attributes a CLI-invoked connector command to the Agent and
+// session that ran it. It is best-effort provenance for display, not an identity
+// guarantee: CLI environment variables are caller-controlled within the same UID,
+// so sessmeta values take precedence over them. Non-CLI actors (web:ui, scheduler,
+// watcher, plugin sinks) and non-connector plugins get nil.
+func resolveCallerContext(env Env, p RegisteredPlugin, actor, workdir string) *sdk.CallerContext {
+	if !strings.HasPrefix(actor, "cli:") || p.Manifest.Category != "connector" {
 		return nil
 	}
 	caller := &sdk.CallerContext{
-		SessionID:  strings.TrimSpace(os.Getenv("ROAMI_SESSION")),
-		AgentKind:  strings.TrimSpace(os.Getenv("ROAMI_AGENT_KIND")),
-		CallerRole: strings.TrimSpace(os.Getenv("ROAMI_AGENT_CALLER_ROLE")),
-		SwarmID:    strings.TrimSpace(os.Getenv("ROAMI_SWARM_ID")),
-		MemberID:   strings.TrimSpace(os.Getenv("ROAMI_MEMBER_ID")),
+		SessionID:    callerField(os.Getenv("ROAMI_SESSION")),
+		SessionLabel: callerField(os.Getenv("ROAMI_SESSION_LABEL")),
+		AgentKind:    callerField(os.Getenv("ROAMI_AGENT_KIND")),
+		CallerRole:   callerField(os.Getenv("ROAMI_AGENT_CALLER_ROLE")),
+		SwarmID:      callerField(os.Getenv("ROAMI_SWARM_ID")),
+		MemberID:     callerField(os.Getenv("ROAMI_MEMBER_ID")),
 	}
-	meta := sessmeta.New(env.RT.HomeDir)
-	meta.DataDir = env.RT.DataDir
-	if caller.SessionID == "" {
-		if candidate := sessionIDFromWorktreePath(workdir); candidate != "" {
-			if row, ok := meta.Get(candidate); ok {
-				caller.SessionID = row.Session
-				caller.SessionLabel = strings.TrimSpace(row.DisplayLabel())
-				if kind := strings.TrimSpace(row.AgentKind); kind != "" {
-					caller.AgentKind = kind
-				}
+	candidate := caller.SessionID
+	if candidate == "" {
+		candidate = sessionIDFromWorktreePath(workdir)
+	}
+	// Skip the lookup when meta.db does not exist so read-only commands never create it.
+	if _, err := os.Stat(env.metaDBPath()); candidate != "" && err == nil {
+		meta := sessmeta.New(env.RT.HomeDir)
+		meta.DataDir = env.RT.DataDir
+		if row, ok := meta.Get(candidate); ok {
+			caller.SessionID = row.Session
+			if label := callerField(row.DisplayLabel()); label != "" {
+				caller.SessionLabel = label
+			}
+			if kind := callerField(row.AgentKind); kind != "" {
+				caller.AgentKind = kind
 			}
 		}
-	} else if row, ok := meta.Get(caller.SessionID); ok {
-		caller.SessionLabel = strings.TrimSpace(row.DisplayLabel())
-		if kind := strings.TrimSpace(row.AgentKind); kind != "" {
-			caller.AgentKind = kind
+	}
+	if caller.AgentKind == "" {
+		switch caller.CallerRole {
+		case "main":
+			caller.AgentKind = "home"
+		case "worker", "research":
+			caller.AgentKind = "native"
 		}
 	}
-	if caller.AgentKind == "" && caller.CallerRole != "" {
-		caller.AgentKind = "home"
-	}
-	if caller.SessionID == "" && caller.SessionLabel == "" && caller.AgentKind == "" &&
-		caller.CallerRole == "" && caller.SwarmID == "" && caller.MemberID == "" {
+	if *caller == (sdk.CallerContext{}) {
 		return nil
 	}
 	return caller
+}
+
+const maxCallerFieldRunes = 128
+
+// callerField trims, drops control characters and caps length of an attribution value.
+func callerField(raw string) string {
+	var b strings.Builder
+	n := 0
+	for _, r := range strings.TrimSpace(raw) {
+		if r < 0x20 || r == 0x7f {
+			continue
+		}
+		if n >= maxCallerFieldRunes {
+			break
+		}
+		b.WriteRune(r)
+		n++
+	}
+	return strings.TrimSpace(b.String())
 }
 
 // Hosted is a running plugin subprocess with its RPC connection.
@@ -161,7 +187,7 @@ func StartPlugin(env Env, store *Store, p RegisteredPlugin, actor, workdir strin
 		StorageDir: env.StorageDir(p.Manifest.ID),
 		Locale:     "zh-CN",
 		Config:     cfg,
-		Caller:     resolveCallerContext(env, actor, workdir),
+		Caller:     resolveCallerContext(env, p, actor, workdir),
 	}
 	if _, err := conn.Call("initialize", initCtx, 10*time.Second); err != nil {
 		h.Close()
