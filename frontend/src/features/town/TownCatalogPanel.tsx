@@ -62,7 +62,7 @@ function TownModelThumb({ modelId }: { modelId: string }) {
       {src ? (
         <img src={src} alt="" className="town-item-thumb-img" />
       ) : (
-        <CityIcon size={18} />
+        <CityIcon size={24} />
       )}
     </span>
   )
@@ -193,47 +193,64 @@ export default function TownCatalogPanel({
             {filtered.length === 0 ? (
               <div className="town-empty-note">{t('town.noMatches')}</div>
             ) : (
-              filtered.map((item) => {
-                const unlocked = isItemUnlocked(item, cityLevel)
-                const selected = toolMode.kind === 'place' && toolMode.modelId === item.modelId
-                return (
-                  <button
-                    key={item.modelId}
-                    type="button"
-                    className={`town-item-card${selected ? ' selected' : ''}${!unlocked ? ' locked' : ''}`}
-                    disabled={!unlocked}
-                    onClick={() => onSelectCatalogItem(item)}
-                  >
-                    <TownModelThumb modelId={item.modelId} />
-                    <div className="town-item-body">
-                      <div className="town-item-head">
-                        <span className="town-item-name">{formatModelName(item, locale)}</span>
-                        <span className="town-item-badges">
-                          {item.prod && <span className="town-tag prod">{t('town.prodTag')}</span>}
-                          {!unlocked && (
-                            <span className="town-tag locked">{t('town.unlockAt', { level: item.unlockLv })}</span>
-                          )}
-                        </span>
+              <div className="town-catalog-grid">
+                {filtered.map((item) => {
+                  const unlocked = isItemUnlocked(item, cityLevel)
+                  const selected = toolMode.kind === 'place' && toolMode.modelId === item.modelId
+                  const displayName = formatModelName(item, locale)
+                  const footprintLabel = item.footprint || `${item.w}x${item.h}`
+                  return (
+                    <button
+                      key={item.modelId}
+                      type="button"
+                      className={`town-item-card${selected ? ' selected' : ''}${!unlocked ? ' locked' : ''}`}
+                      disabled={!unlocked}
+                      title={unlocked ? displayName : `${displayName} · ${t('town.unlockAt', { level: item.unlockLv })}`}
+                      onClick={() => onSelectCatalogItem(item)}
+                    >
+                      <div className="town-item-stage">
+                        {item.prod && (
+                          <span className="town-card-corner town-card-corner-tl town-tag prod">
+                            {t('town.prodTag')}
+                          </span>
+                        )}
+                        {!unlocked ? (
+                          <span
+                            className="town-card-corner town-card-corner-tr town-tag locked"
+                            title={t('town.unlockAt', { level: item.unlockLv })}
+                          >
+                            {t('town.levelBadge', { level: item.unlockLv })}
+                          </span>
+                        ) : (
+                          <span
+                            className="town-card-corner town-card-corner-tr town-tag footprint"
+                            title={t('town.footprint', { w: item.w, h: item.h })}
+                          >
+                            {footprintLabel}
+                          </span>
+                        )}
+                        <TownModelThumb modelId={item.modelId} />
                       </div>
-                      <div className="town-item-meta">
-                        <span>{t('town.footprint', { w: item.w, h: item.h })}</span>
-                        <span className="town-item-cost">
-                          <span>
+
+                      <div className="town-item-info">
+                        <span className="town-item-name">{displayName}</span>
+                        <span className="town-item-cost-pill">
+                          <span className="town-item-cost-credits">
                             <CoinIcon size={12} />
-                            {item.credits}
+                            <span>{item.credits}</span>
                           </span>
                           {item.compute > 0 && (
-                            <span>
+                            <span className="town-item-cost-compute">
                               <CpuIcon size={12} />
-                              {item.compute}
+                              <span>{item.compute}</span>
                             </span>
                           )}
                         </span>
                       </div>
-                    </div>
-                  </button>
-                )
-              })
+                    </button>
+                  )
+                })}
+              </div>
             )}
           </div>
         </>
@@ -244,74 +261,94 @@ export default function TownCatalogPanel({
           {inventory.length === 0 ? (
             <div className="town-empty-note">{t('town.inventoryEmpty')}</div>
           ) : (
-            inventory.map((stash) => {
-              const item = catalogMap.get(stash.modelId)
-              const selected = toolMode.kind === 'placeInventory' && toolMode.stashId === stash.id
-              return (
-                <button
-                  key={stash.id}
-                  type="button"
-                  className={`town-item-card${selected ? ' selected' : ''}`}
-                  disabled={previewMode}
-                  onClick={() => onSelectInventoryItem(stash)}
-                >
-                  <TownModelThumb modelId={stash.modelId} />
-                  <div className="town-item-body">
-                    <div className="town-item-head">
-                      <span className="town-item-name">
-                        {stash.label || (item ? formatModelName(item, locale) : stash.modelId)}
+            <div className="town-catalog-grid">
+              {inventory.map((stash) => {
+                const item = catalogMap.get(stash.modelId)
+                const selected = toolMode.kind === 'placeInventory' && toolMode.stashId === stash.id
+                const displayName = stash.label || (item ? formatModelName(item, locale) : stash.modelId)
+                return (
+                  <button
+                    key={stash.id}
+                    type="button"
+                    className={`town-item-card${selected ? ' selected' : ''}`}
+                    disabled={previewMode}
+                    title={displayName}
+                    onClick={() => onSelectInventoryItem(stash)}
+                  >
+                    <div className="town-item-stage">
+                      <span className="town-card-corner town-card-corner-tl town-tag">
+                        {t('town.inventoryTier', { tier: stash.tier })}
                       </span>
-                      <span className="town-tag">{t('town.inventoryTier', { tier: stash.tier })}</span>
+                      {item && (
+                        <span
+                          className="town-card-corner town-card-corner-tr town-tag footprint"
+                          title={t('town.footprint', { w: item.w, h: item.h })}
+                        >
+                          {item.footprint || `${item.w}x${item.h}`}
+                        </span>
+                      )}
+                      <TownModelThumb modelId={stash.modelId} />
                     </div>
-                    <div className="town-item-meta">
-                      <span>{t('town.inspectorInvested', { credits: stash.investedCredits })}</span>
-                      <span className="town-tag prod">{t('town.inventoryPlace')}</span>
+
+                    <div className="town-item-info">
+                      <span className="town-item-name">{displayName}</span>
+                      <span className="town-item-cost-pill inventory">
+                        <span className="town-tag prod">{t('town.inventoryPlace')}</span>
+                      </span>
                     </div>
-                  </div>
-                </button>
-              )
-            })
+                  </button>
+                )
+              })}
+            </div>
           )}
         </div>
       )}
 
       {tab === 'roads' && (
-        <div>
+        <div className="town-roads-panel">
           <div className="town-road-grid">
             <button
               type="button"
-              className={`town-btn${toolMode.kind === 'road' && toolMode.roadAction === 'asphalt' ? ' active' : ''}`}
+              className={`town-road-card${toolMode.kind === 'road' && toolMode.roadAction === 'asphalt' ? ' active' : ''}`}
               disabled={previewMode}
               onClick={() => onSelectRoadAction('asphalt')}
             >
-              <RoadIcon size={14} />
+              <span className="town-road-card-icon" aria-hidden="true">
+                <RoadIcon size={20} />
+              </span>
               <span>{t('town.roadPaint')}</span>
             </button>
             <button
               type="button"
-              className={`town-btn${toolMode.kind === 'road' && toolMode.roadAction === 'dirt' ? ' active' : ''}`}
+              className={`town-road-card${toolMode.kind === 'road' && toolMode.roadAction === 'dirt' ? ' active' : ''}`}
               disabled={previewMode}
               onClick={() => onSelectRoadAction('dirt')}
             >
-              <RoadIcon size={14} />
+              <span className="town-road-card-icon" aria-hidden="true">
+                <RoadIcon size={20} />
+              </span>
               <span>{t('town.roadDirt')}</span>
             </button>
             <button
               type="button"
-              className={`town-btn${toolMode.kind === 'road' && toolMode.roadAction === 'bridge' ? ' active' : ''}`}
+              className={`town-road-card${toolMode.kind === 'road' && toolMode.roadAction === 'bridge' ? ' active' : ''}`}
               disabled={previewMode}
               onClick={() => onSelectRoadAction('bridge')}
             >
-              <RoadIcon size={14} />
+              <span className="town-road-card-icon" aria-hidden="true">
+                <RoadIcon size={20} />
+              </span>
               <span>{t('town.roadBridge')}</span>
             </button>
             <button
               type="button"
-              className={`town-btn danger${toolMode.kind === 'road' && toolMode.roadAction === 'erase' ? ' active' : ''}`}
+              className={`town-road-card danger${toolMode.kind === 'road' && toolMode.roadAction === 'erase' ? ' active' : ''}`}
               disabled={previewMode}
               onClick={() => onSelectRoadAction('erase')}
             >
-              <TrashIcon size={14} />
+              <span className="town-road-card-icon" aria-hidden="true">
+                <TrashIcon size={20} />
+              </span>
               <span>{t('town.roadErase')}</span>
             </button>
           </div>
