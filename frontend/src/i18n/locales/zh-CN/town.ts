@@ -122,6 +122,8 @@ export default {
   'town.terrain.hill': '高地',
   'town.terrain.ramp': '坡地',
   'town.toggleCatalog': '收起/展开商店',
+  'town.audioMute': '静音环境音与音效',
+  'town.audioUnmute': '开启环境音与音效',
   'town.zoomStreet': '街区精建',
   'town.zoomDistrict': '片区规划',
   'town.zoomMap': '全市战略大地图',

@@ -122,6 +122,8 @@ export default {
   'town.terrain.hill': 'Hill',
   'town.terrain.ramp': 'Ramp',
   'town.toggleCatalog': 'Toggle catalog',
+  'town.audioMute': 'Mute soundscape & SFX',
+  'town.audioUnmute': 'Enable soundscape & SFX',
   'town.zoomStreet': 'Street Build',
   'town.zoomDistrict': 'District Plan',
   'town.zoomMap': 'City Strategic Map',

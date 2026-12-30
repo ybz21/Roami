@@ -73,6 +73,7 @@ import {
   type HeatmapSnapshot,
 } from './sim'
 import type { CitizenSelection } from './scene-living-world'
+import { readPersistedAudioPrefs, TownAudioEngine } from './town-audio'
 import { tileToWorldCenter, TownSceneController } from './town-scene'
 import {
   CHUNK_SIZE,
@@ -219,6 +220,7 @@ export default function TownWorkspace() {
   const [floatingCredits, setFloatingCredits] = useState<FloatingCredit[]>([])
   const [floatPositions, setFloatPositions] = useState<Record<string, { x: number; y: number; visible: boolean }>>({})
   const [heatmapLayer, setHeatmapLayer] = useState<HeatmapLayer>('none')
+  const [audioMuted, setAudioMuted] = useState<boolean>(() => readPersistedAudioPrefs().muted)
   const [projects, setProjects] = useState<ReadonlyProjectSummary[]>([])
   const [swarms, setSwarms] = useState<ReadonlySwarmSummary[]>([])
 
@@ -228,6 +230,23 @@ export default function TownWorkspace() {
   const sceneRef = useRef<TownSceneController | null>(null)
   const minimapRef = useRef<TownMinimapHandle | null>(null)
   const streamerRef = useRef<ChunkStreamer | null>(null)
+  const audioRef = useRef<TownAudioEngine | null>(null)
+
+  useEffect(() => {
+    const engine = new TownAudioEngine()
+    audioRef.current = engine
+    setAudioMuted(engine.isMuted())
+    return () => {
+      engine.dispose()
+      audioRef.current = null
+    }
+  }, [])
+
+  const handleToggleAudio = useCallback(() => {
+    const engine = audioRef.current
+    if (!engine) return
+    setAudioMuted(engine.toggle())
+  }, [])
 
   const catalogMap = useMemo(() => indexCatalog(catalogItems), [catalogItems])
 
@@ -446,6 +465,7 @@ export default function TownWorkspace() {
 
             if (settled.deltaCredits > 0 || settled.reputationAdded > 0) {
               triggerFloatingPopupsRef.current(events, nextState, boot.terrain)
+              audioRef.current?.playReact(prEvents.length > 0 ? 'firework' : 'sparkle')
             }
           } catch {
             // Settle failure does not block exploring or building.
@@ -501,6 +521,7 @@ export default function TownWorkspace() {
           setLayoutDraft((prev) => draftMoveBuilding(prev, baseState, building.id, gx, gz, mode.rot))
           setToolMode({ kind: 'inspect' })
           setSelectedBuildingId(building.id)
+          audioRef.current?.playPlace()
           message.success(t('town.layoutDraftMoved', { name: building.label || formatModelName(item, locale) }))
           return
         }
@@ -515,6 +536,7 @@ export default function TownWorkspace() {
           }
           setLayoutDraft((prev) => draftPlaceFromInventory(prev, baseState, mode.stashId, gx, gz, mode.rot))
           setToolMode({ kind: 'inspect' })
+          audioRef.current?.playPlace()
           message.success(t('town.layoutDraftPlaced', { name: formatModelName(item, locale) }))
           return
         }
@@ -537,6 +559,11 @@ export default function TownWorkspace() {
               : { version: baseState.version, add: [{ x: gx, z: gz, kind: mode.roadAction }] },
           )
           setState(nextState)
+          if (mode.roadAction === 'erase') {
+            audioRef.current?.playDemolish()
+          } else {
+            audioRef.current?.playRoad()
+          }
           message.success(t('town.roadUpdatedOk'))
         } catch (err) {
           handleApiError(err)
@@ -569,6 +596,7 @@ export default function TownWorkspace() {
             rot: mode.rot,
           })
           setState(nextState)
+          audioRef.current?.playPlace()
           message.success(t('town.okBuilt', { name: formatModelName(item, locale) }))
         } catch (err) {
           handleApiError(err)
@@ -606,6 +634,7 @@ export default function TownWorkspace() {
           setState(nextState)
           setToolMode({ kind: 'inspect' })
           setSelectedBuildingId(building.id)
+          audioRef.current?.playPlace()
           message.success(t('town.okMoved', { name: building.label || formatModelName(item, locale) }))
         } catch (err) {
           handleApiError(err)
@@ -633,6 +662,7 @@ export default function TownWorkspace() {
           })
           setState(nextState)
           setToolMode({ kind: 'inspect' })
+          audioRef.current?.playPlace()
           message.success(t('town.okPlacedFromInventory', { name: formatModelName(item, locale) }))
         } catch (err) {
           handleApiError(err)
@@ -875,6 +905,7 @@ export default function TownWorkspace() {
   useEffect(() => {
     if (simulation.clock) {
       sceneRef.current?.setWorldHour?.(simulation.clock.hour)
+      audioRef.current?.setLocalHour(simulation.clock.hour)
       const clockDate = simulation.clock.lastRealMs > 0 ? new Date(simulation.clock.lastRealMs) : new Date()
       sceneRef.current?.setCalendarKind?.(classifyLocalCalendarDay(clockDate))
     }
@@ -1016,6 +1047,7 @@ export default function TownWorkspace() {
       try {
         const next = await unlockDistrict({ version: state.version, districtId: distId })
         setState(next)
+        audioRef.current?.playUnlock()
         await streamerRef.current?.ensureChunkLoaded(cx, cz)
         syncChunksFromStreamer()
         const biomeName = t(`town.biome.${getDistrictBiome(cx, cz)}`)
@@ -1068,6 +1100,7 @@ export default function TownWorkspace() {
       setLayoutMode(false)
       setToolMode({ kind: 'inspect' })
       setSelectedBuildingId(null)
+      audioRef.current?.playPlace()
       message.success(t('town.layoutAppliedOk'))
     } catch (err) {
       handleApiError(err)
@@ -1207,6 +1240,7 @@ export default function TownWorkspace() {
         tier: nextTier,
       })
       setState(next)
+      audioRef.current?.playUpgrade()
       message.success(t('town.okUpgraded', { name, tier: nextTier }))
     } catch (err) {
       handleApiError(err)
@@ -1225,6 +1259,7 @@ export default function TownWorkspace() {
       const next = await demolishPlacement(selectedBuilding.id, state.version)
       setState(next)
       setSelectedBuildingId(null)
+      audioRef.current?.playDemolish()
       message.success(t('town.okDemolished', { name, refund }))
     } catch (err) {
       handleApiError(err)
@@ -1386,6 +1421,8 @@ export default function TownWorkspace() {
         onOpenPlaza={() => setPlazaOpen(true)}
         visitingSettingsOpen={visitingSettingsOpen}
         onOpenVisitingSettings={() => setVisitingSettingsOpen(true)}
+        audioMuted={audioMuted}
+        onToggleAudio={handleToggleAudio}
       />
 
       {(previewMode || contextLost || webglError) && (
@@ -1660,7 +1697,10 @@ export default function TownWorkspace() {
           catalogMap={catalogMap}
           busy={busy}
           previewMode={previewMode}
-          onApproved={(next) => setState(next)}
+          onApproved={(next) => {
+            setState(next)
+            audioRef.current?.playPlace()
+          }}
           onRejected={(next) => setState(next)}
           onClose={() => setBlueprintsOpen(false)}
         />
