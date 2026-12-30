@@ -20,6 +20,7 @@ import {
   isProceduralBuildingModel,
 } from './scene-air-transit'
 import { LivingWorldController, type CitizenSelection } from './scene-living-world'
+import { SceneGameFeel } from './scene-game-feel'
 import type { CalendarDayKind } from './citizen-routine-dsl'
 import { buildSculptedTerrainGroup } from './scene-terrain'
 import { getLocalRealHour } from './sim/world-clock'
@@ -53,6 +54,7 @@ export interface GhostPreviewSpec {
 export interface TownSceneCallbacks {
   onSelectBuilding: (buildingId: string | null) => void
   onSelectCitizen?: (citizen: CitizenSelection | null) => void
+  onFollowCitizenChange?: (citizenId: string | null) => void
   onClickTile: (gx: number, gz: number) => void
   onHoverTile: (gx: number | null, gz: number | null) => void
   onContextLost?: () => void
@@ -149,6 +151,7 @@ export class TownSceneController {
   private cloudItems: Array<{ mesh: THREE.Group; speed: number; baseY: number; phase: number }> = []
   private livingWorld = new LivingWorldController()
   private airTransit = new AirTransitController()
+  private gameFeel: SceneGameFeel
   private roads: RoadCell[] = []
   private animStartMs = performance.now()
   private lastFrameMs = performance.now()
@@ -174,7 +177,8 @@ export class TownSceneController {
   private lastReportedFocus = ''
   private catalogMap = new Map<string, CatalogItem>()
   private placements: BuildingInstance[] = []
-  private buildingNodes = new Map<string, { group: THREE.Group; isProd: boolean; modelId: string }>()
+  private placementsInitialized = false
+  private buildingNodes = new Map<string, { group: THREE.Group; isProd: boolean; modelId: string; tier: number }>()
   private glbCache = new Map<string, THREE.Object3D | null>()
   private glbPending = new Map<string, Promise<THREE.Object3D | null>>()
 
@@ -200,7 +204,6 @@ export class TownSceneController {
   private selectedCitizenId: string | null = null
   private pickBuildings = true
   private reducedMotion = false
-  private flyGoal: { target: THREE.Vector3; cameraPos: THREE.Vector3 } | null = null
 
   private raycaster = new THREE.Raycaster()
   private pointer = new THREE.Vector2()
@@ -214,6 +217,7 @@ export class TownSceneController {
   private boundPointerDown: (e: PointerEvent) => void
   private boundPointerUp: (e: PointerEvent) => void
   private boundPointerMove: (e: PointerEvent) => void
+  private boundWheel: () => void
   private boundVisibilityChange: () => void
   private boundContextLost: (e: Event) => void
   private boundContextRestored: () => void
@@ -262,6 +266,12 @@ export class TownSceneController {
       this.shadowDirty = true
     })
 
+    this.gameFeel = new SceneGameFeel(this.camera, this.controls.target, {
+      onFollowChange: (entityId) => this.callbacks.onFollowCitizenChange?.(entityId),
+      minCameraDistance: this.controls.minDistance,
+      maxCameraDistance: this.controls.maxDistance,
+    })
+
     this.atmosphere = createAtmosphereRig()
     for (const g of this.atmosphere.geometries) this.protectedGeometries.add(g)
     for (const m of this.atmosphere.materials) this.protectedMaterials.add(m)
@@ -285,6 +295,7 @@ export class TownSceneController {
       this.buildingGroup,
       this.livingWorld.group,
       this.airTransit.group,
+      this.gameFeel.group,
       this.overlayGroup,
     )
 
@@ -340,8 +351,11 @@ export class TownSceneController {
     this.handleResize()
 
     this.boundPointerDown = (e) => {
-      this.flyGoal = null
-      if (e.button !== 0) return
+      this.gameFeel.cancelFlyTo()
+      if (e.button !== 0) {
+        this.gameFeel.handleUserInput('drag')
+        return
+      }
       this.pointerDownPos = { x: e.clientX, y: e.clientY }
     }
     this.boundPointerUp = (e) => {
@@ -351,7 +365,18 @@ export class TownSceneController {
       if (dist > 6) return
       this.handleClick(e)
     }
-    this.boundPointerMove = (e) => this.handlePointerMove(e)
+    this.boundPointerMove = (e) => {
+      if (this.pointerDownPos && this.gameFeel.isFollowing()) {
+        const dist = Math.hypot(e.clientX - this.pointerDownPos.x, e.clientY - this.pointerDownPos.y)
+        if (dist > 4) {
+          this.gameFeel.handleUserInput('drag')
+        }
+      }
+      this.handlePointerMove(e)
+    }
+    this.boundWheel = () => {
+      this.gameFeel.handleUserInput('wheel')
+    }
     this.boundVisibilityChange = () => {
       if (document.hidden) this.stopLoop()
       else if (!this.disposed && !this.contextLost) this.startLoop()
@@ -372,6 +397,7 @@ export class TownSceneController {
     dom.addEventListener('pointerdown', this.boundPointerDown)
     dom.addEventListener('pointerup', this.boundPointerUp)
     dom.addEventListener('pointermove', this.boundPointerMove)
+    dom.addEventListener('wheel', this.boundWheel, { passive: true })
     dom.addEventListener('webglcontextlost', this.boundContextLost)
     dom.addEventListener('webglcontextrestored', this.boundContextRestored)
     document.addEventListener('visibilitychange', this.boundVisibilityChange)
@@ -478,6 +504,7 @@ export class TownSceneController {
 
   public setReducedMotion(reduced: boolean) {
     this.reducedMotion = reduced
+    this.gameFeel.setReducedMotion(reduced)
   }
 
   public setCatalog(items: CatalogItem[]) {
@@ -670,6 +697,7 @@ export class TownSceneController {
 
     for (const [id, entry] of this.buildingNodes.entries()) {
       if (!nextIds.has(id)) {
+        this.gameFeel.cancelBuildingEffect(id)
         this.buildingGroup.remove(entry.group)
         disposeObject3D(entry.group, this.protectedMaterials, this.protectedGeometries)
         this.buildingNodes.delete(id)
@@ -681,18 +709,29 @@ export class TownSceneController {
       const isProd = Boolean(item?.prod)
       const existing = this.buildingNodes.get(b.id)
       if (!existing || existing.modelId !== b.modelId) {
+        const isNewPlacement = this.placementsInitialized && !existing
         if (existing) {
+          this.gameFeel.cancelBuildingEffect(b.id)
           this.buildingGroup.remove(existing.group)
           disposeObject3D(existing.group, this.protectedMaterials, this.protectedGeometries)
         }
         const group = this.createBuildingGroup(b, item, isProd)
         this.buildingGroup.add(group)
-        this.buildingNodes.set(b.id, { group, isProd, modelId: b.modelId })
+        this.buildingNodes.set(b.id, { group, isProd, modelId: b.modelId, tier: b.tier })
+        if (isNewPlacement) {
+          this.gameFeel.triggerPlacementPop(b.id, group, Math.max(b.w, b.h) * TILE_UNIT)
+        }
         void this.tryUpgradeWithGlb(b, group, item, isProd)
       } else {
+        const upgraded = this.placementsInitialized && b.tier > existing.tier
+        existing.tier = b.tier
         this.positionBuildingGroup(existing.group, b)
+        if (upgraded) {
+          this.gameFeel.triggerUpgradePulse(b.id, existing.group, Math.max(b.w, b.h) * TILE_UNIT)
+        }
       }
     }
+    this.placementsInitialized = true
 
     this.applyHighlightProduction()
     this.updateSelectionVisual()
@@ -734,44 +773,50 @@ export class TownSceneController {
     this.ghostMesh.position.set(cx, elev + 0.16, cz)
   }
 
+  /** Smoothly glides the camera to world coordinates (x, z) with optional distance. */
+  public flyTo(x: number, z: number, distance?: number) {
+    this.gameFeel.flyTo(x, z, distance)
+    if (this.reducedMotion) {
+      this.controls.update()
+      this.clampTarget()
+    }
+  }
+
   /** Smoothly glides the camera to the center of district (cx, cz). */
   public flyToDistrict(cx: number, cz: number) {
     const center = chunkWorldCenter(cx, cz)
-    const offset = this.camera.position.clone().sub(this.controls.target)
-    const desiredLen = THREE.MathUtils.clamp(offset.length(), 22, 48)
-    if (offset.lengthSq() < 1) offset.set(22, 24, 24)
-    offset.setLength(desiredLen)
-    const goalTarget = new THREE.Vector3(center.x, 0, center.z)
-    const goalCam = goalTarget.clone().add(offset)
-
+    this.gameFeel.flyTo(center.x, center.z, undefined, { minDistance: 22, maxDistance: 48 })
     if (this.reducedMotion) {
-      this.flyGoal = null
-      this.controls.target.copy(goalTarget)
-      this.camera.position.copy(goalCam)
       this.controls.update()
       this.clampTarget()
-      return
     }
-    this.flyGoal = { target: goalTarget, cameraPos: goalCam }
   }
 
   /** Smoothly glides the camera to a specific tile coordinate. */
   public flyToTile(gx: number, gz: number) {
     const pos = tileToWorldCenterGlobal(gx, gz)
-    const offset = this.camera.position.clone().sub(this.controls.target)
-    if (offset.lengthSq() < 1) offset.set(18, 20, 20)
-    const goalTarget = new THREE.Vector3(pos.x, 0, pos.z)
-    const goalCam = goalTarget.clone().add(offset)
-
+    this.gameFeel.flyTo(pos.x, pos.z)
     if (this.reducedMotion) {
-      this.flyGoal = null
-      this.controls.target.copy(goalTarget)
-      this.camera.position.copy(goalCam)
       this.controls.update()
       this.clampTarget()
-      return
     }
-    this.flyGoal = { target: goalTarget, cameraPos: goalCam }
+  }
+
+  /** Smoothly engages aerial sightseeing follow-cam on a citizen. */
+  public startFollowCitizen(citizenId: string): boolean {
+    return this.gameFeel.followEntity(citizenId, () => {
+      const sel = this.livingWorld.getCitizenById(citizenId)
+      return sel ? sel.worldPos : null
+    })
+  }
+
+  /** Smoothly releases follow-cam back to free orbit without jarring camera jumps. */
+  public stopFollow() {
+    this.gameFeel.stopFollow()
+  }
+
+  public getFollowedCitizenId(): string | null {
+    return this.gameFeel.getFollowedEntityId()
   }
 
   public getViewportBounds(): CameraViewportBounds {
@@ -842,6 +887,7 @@ export class TownSceneController {
     dom.removeEventListener('pointerdown', this.boundPointerDown)
     dom.removeEventListener('pointerup', this.boundPointerUp)
     dom.removeEventListener('pointermove', this.boundPointerMove)
+    dom.removeEventListener('wheel', this.boundWheel)
     dom.removeEventListener('webglcontextlost', this.boundContextLost)
     dom.removeEventListener('webglcontextrestored', this.boundContextRestored)
     document.removeEventListener('visibilitychange', this.boundVisibilityChange)
@@ -856,6 +902,7 @@ export class TownSceneController {
     this.clearGroup(this.cloudGroup)
     this.livingWorld.dispose()
     this.airTransit.dispose()
+    this.gameFeel.dispose()
     this.cloudItems = []
     this.forestCrowns = []
     this.shoreFoam = null
@@ -1235,20 +1282,6 @@ export class TownSceneController {
     )
   }
 
-  private stepFlyTo() {
-    if (!this.flyGoal) return
-    this.controls.target.lerp(this.flyGoal.target, 0.14)
-    this.camera.position.lerp(this.flyGoal.cameraPos, 0.14)
-    if (
-      this.controls.target.distanceTo(this.flyGoal.target) < 0.25
-      && this.camera.position.distanceTo(this.flyGoal.cameraPos) < 0.35
-    ) {
-      this.controls.target.copy(this.flyGoal.target)
-      this.camera.position.copy(this.flyGoal.cameraPos)
-      this.flyGoal = null
-    }
-  }
-
   private syncCameraTelemetry() {
     const vp = this.getViewportBounds()
     const focusKey = `${vp.focusCx}_${vp.focusCz}_${vp.zoomTier}`
@@ -1259,7 +1292,7 @@ export class TownSceneController {
     }
   }
 
-  private stepAmbientAnimation(nowMs: number) {
+  private stepAmbientAnimation(nowMs: number, dtSec: number) {
     if (this.reducedMotion) return
     const t = (nowMs - this.animStartMs) * 0.001
     this.atmosphere.oceanUniforms.uTime.value = t
@@ -1298,8 +1331,6 @@ export class TownSceneController {
     }
 
     // 5. Living citizens (24h work/stroll/sleep schedule), road traffic, and low-altitude eVTOL shuttles.
-    const dtSec = Math.min(0.08, Math.max(0.001, (nowMs - this.lastFrameMs) * 0.001))
-    this.lastFrameMs = nowMs
     this.livingWorld.step(dtSec)
     this.airTransit.step(dtSec)
     this.updateCitizenSelectionRing()
@@ -1313,13 +1344,19 @@ export class TownSceneController {
         return
       }
       this.rafId = window.requestAnimationFrame(tick)
-      // Cap steady idle rendering to ~30 FPS (60 FPS while orbiting/flying) to keep CPU & GPU cool.
-      const minInterval = this.interacting || this.flyGoal ? 16 : 33
+      // Cap steady idle rendering to ~30 FPS (60 FPS while orbiting/flying/following/animating) to keep CPU & GPU cool.
+      const feelActive = this.gameFeel.isActive()
+      const minInterval = this.interacting || feelActive ? 16 : 33
       if (nowMs - this.lastRenderMs < minInterval) return
       this.lastRenderMs = nowMs
 
-      this.stepAmbientAnimation(nowMs)
-      this.stepFlyTo()
+      const dtSec = Math.min(0.08, Math.max(0.001, (nowMs - this.lastFrameMs) * 0.001))
+      this.lastFrameMs = nowMs
+
+      this.stepAmbientAnimation(nowMs, dtSec)
+      if (this.gameFeel.isActive()) {
+        this.gameFeel.step(dtSec)
+      }
       this.controls.update()
       this.clampTarget()
       this.syncCameraTelemetry()

@@ -280,6 +280,8 @@ export default {
   'town.citizen.indoors.dine': '正在店内用餐',
   'town.citizen.indoors.shop': '正在店内购物',
   'town.citizen.indoors.commute_home': '已回到家中',
+  'town.citizen.follow': '跟随视角',
+  'town.citizen.following': '跟随中',
   'town.citizen.routineJsonShow': '查看日程 JSON',
   'town.citizen.routineJsonHide': '收起日程 JSON',
   'town.citizen.copyJson': '复制 JSON',

@@ -10,6 +10,7 @@ import {
   CopyIcon,
   Disclosure,
   HomeIcon,
+  TargetIcon,
   UserIcon,
 } from '../../icons'
 import { formatModelName } from './catalog'
@@ -25,6 +26,8 @@ export interface CitizenInspectorProps {
   selection: CitizenSelection
   placements: readonly BuildingInstance[]
   catalogMap: ReadonlyMap<string, CatalogItem>
+  following?: boolean
+  onToggleFollow?: () => void
   onClose: () => void
 }
 
@@ -85,6 +88,8 @@ export default function CitizenInspector({
   selection,
   placements,
   catalogMap,
+  following = false,
+  onToggleFollow,
   onClose,
 }: CitizenInspectorProps) {
   const { t, locale } = useI18n()
@@ -150,14 +155,27 @@ export default function CitizenInspector({
           </span>
         </div>
 
-        <button
-          type="button"
-          className="town-btn town-btn-compact"
-          aria-label={t('common.close')}
-          onClick={onClose}
-        >
-          <CloseIcon size={13} />
-        </button>
+        <div className="town-citizen-actions">
+          {onToggleFollow && (
+            <button
+              type="button"
+              className={`town-btn town-btn-compact${following ? ' active' : ''}`}
+              aria-pressed={following}
+              onClick={onToggleFollow}
+            >
+              <TargetIcon size={12} />
+              <span>{following ? t('town.citizen.following') : t('town.citizen.follow')}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            className="town-btn town-btn-compact"
+            aria-label={t('common.close')}
+            onClick={onClose}
+          >
+            <CloseIcon size={13} />
+          </button>
+        </div>
       </div>
 
       <div className="town-citizen-status">
