@@ -1,7 +1,20 @@
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { townAssetUrl } from './api'
-import { tileToWorldCenterGlobal } from './chunk-streamer'
+import { tileToWorldCenterGlobal, worldToTileGlobal } from './chunk-streamer'
+import {
+  buildCitizenProfile,
+  classifyLocalCalendarDay,
+  createTripSnapshot,
+  findActiveRoutineSlot,
+  isIndoorAction,
+  rollRoutineDestination,
+  type CalendarDayKind,
+  type CitizenProfileJSON,
+  type CitizenTripSnapshot,
+  type ResolvedRoutineDestination,
+  type TilePoint,
+} from './citizen-routine-dsl'
 import { getLocalRealHour } from './sim/world-clock'
 import type { BuildingInstance, RoadCell } from './types'
 
@@ -10,7 +23,10 @@ const MAX_VEHICLES = 24
 const ROAD_SURFACE_Y = 0.085
 const SIDEWALK_Y = 0.075
 const LANE_OFFSET = 0.21
-const SIDEWALK_OFFSET = 0.43
+export const SIDEWALK_OFFSET = 0.43
+const ROUTINE_EVAL_INTERVAL_SEC = 2.0
+const CITIZEN_PICK_RADIUS = 0.44
+export const ROAD_PATH_CACHE_LIMIT = 512
 
 const VEHICLE_MODEL_IDS = [
   'veiculos/carro',
@@ -30,7 +46,7 @@ const SHIRT_PALETTE = [
 const SKIN_PALETTE = [0xf7d7c4, 0xf1c29b, 0xd99b6c, 0xa86b42, 0xfde2d2]
 const FALLBACK_CAR_PALETTE = [0xe85d5d, 0x3b82f6, 0xfacc15, 0xf8fafc, 0x22c55e, 0xf97316]
 
-interface RoadNode {
+export interface RoadGraphNode {
   x: number
   z: number
   wx: number
@@ -38,27 +54,333 @@ interface RoadNode {
   neighbors: number[]
 }
 
-interface Point2D {
+export interface Point2D {
   x: number
   z: number
 }
 
-type CitizenPhase = 'sleeping' | 'commute_work' | 'working' | 'stroll' | 'commute_home'
+/** Lightweight binary min-heap for A* open-set priority queue (zero object allocation per push). */
+class MinScoreHeap {
+  private nodes: number[] = []
+  private scores: number[] = []
+
+  public get size(): number {
+    return this.nodes.length
+  }
+
+  public push(node: number, score: number) {
+    let idx = this.nodes.length
+    this.nodes.push(node)
+    this.scores.push(score)
+    while (idx > 0) {
+      const parent = (idx - 1) >> 1
+      if (this.scores[parent] <= score) break
+      this.nodes[idx] = this.nodes[parent]
+      this.scores[idx] = this.scores[parent]
+      idx = parent
+    }
+    this.nodes[idx] = node
+    this.scores[idx] = score
+  }
+
+  public pop(): number {
+    const top = this.nodes[0]
+    const lastNode = this.nodes.pop()!
+    const lastScore = this.scores.pop()!
+    const len = this.nodes.length
+    if (len > 0) {
+      let idx = 0
+      while (true) {
+        const left = (idx << 1) + 1
+        const right = left + 1
+        let smallest = idx
+        let smallestScore = lastScore
+
+        if (left < len && this.scores[left] < smallestScore) {
+          smallest = left
+          smallestScore = this.scores[left]
+        }
+        if (right < len && this.scores[right] < smallestScore) {
+          smallest = right
+        }
+        if (smallest === idx) break
+        this.nodes[idx] = this.nodes[smallest]
+        this.scores[idx] = this.scores[smallest]
+        idx = smallest
+      }
+      this.nodes[idx] = lastNode
+      this.scores[idx] = lastScore
+    }
+    return top
+  }
+}
+
+/** Builds a 4-neighbor road adjacency graph from RoadCell tiles. */
+export function buildRoadGraphNodes(roads: readonly RoadCell[]): RoadGraphNode[] {
+  const byKey = new Map<string, number>()
+  const nodes: RoadGraphNode[] = []
+
+  for (const r of roads) {
+    const key = `${r.x},${r.z}`
+    if (byKey.has(key)) continue
+    const wp = tileToWorldCenterGlobal(r.x, r.z)
+    byKey.set(key, nodes.length)
+    nodes.push({ x: r.x, z: r.z, wx: wp.x, wz: wp.z, neighbors: [] })
+  }
+
+  const dirs = [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+  ] as const
+  for (let i = 0; i < nodes.length; i++) {
+    const n = nodes[i]
+    for (const [dx, dz] of dirs) {
+      const nb = byKey.get(`${n.x + dx},${n.z + dz}`)
+      if (nb !== undefined) n.neighbors.push(nb)
+    }
+  }
+  return nodes
+}
+
+/**
+ * Pure Manhattan-heuristic A* shortest path on the road adjacency graph.
+ * Returns ordered road-node indices [startIdx, ..., endIdx], or null when disconnected.
+ */
+export function computeRoadPathAStar(
+  nodes: readonly RoadGraphNode[],
+  startIdx: number,
+  endIdx: number,
+): number[] | null {
+  const count = nodes.length
+  if (startIdx < 0 || endIdx < 0 || startIdx >= count || endIdx >= count) return null
+  if (startIdx === endIdx) return [startIdx]
+
+  const INF = 0x3fffffff
+  const gScore = new Int32Array(count)
+  gScore.fill(INF)
+  const cameFrom = new Int32Array(count)
+  cameFrom.fill(-1)
+  const closed = new Uint8Array(count)
+
+  const goal = nodes[endIdx]
+  const start = nodes[startIdx]
+  const heap = new MinScoreHeap()
+
+  gScore[startIdx] = 0
+  heap.push(startIdx, Math.abs(start.x - goal.x) + Math.abs(start.z - goal.z))
+
+  while (heap.size > 0) {
+    const current = heap.pop()
+    if (closed[current]) continue
+    if (current === endIdx) {
+      const path: number[] = []
+      let cur = endIdx
+      while (cur !== -1) {
+        path.push(cur)
+        cur = cameFrom[cur]
+      }
+      path.reverse()
+      return path
+    }
+    closed[current] = 1
+    const nextG = gScore[current] + 1
+    const neighbors = nodes[current].neighbors
+
+    for (let i = 0; i < neighbors.length; i++) {
+      const nb = neighbors[i]
+      if (closed[nb]) continue
+      if (nextG < gScore[nb]) {
+        gScore[nb] = nextG
+        cameFrom[nb] = current
+        const nbNode = nodes[nb]
+        const h = Math.abs(nbNode.x - goal.x) + Math.abs(nbNode.z - goal.z)
+        heap.push(nb, nextG + h)
+      }
+    }
+  }
+
+  return null
+}
+
+/** Converts an A* road-node sequence into sidewalk waypoints with ±0.43 lateral curb offset and clean 90° turns. */
+export function buildSidewalkWaypointsFromNodes(
+  nodes: readonly RoadGraphNode[],
+  nodePath: readonly number[],
+  sideSign: 1 | -1,
+  destDoor?: Point2D,
+): Point2D[] {
+  if (nodePath.length === 0) return destDoor ? [destDoor] : []
+  const waypoints: Point2D[] = []
+
+  if (nodePath.length === 1) {
+    const n = nodes[nodePath[0]]
+    waypoints.push({
+      x: n.wx + sideSign * SIDEWALK_OFFSET,
+      z: n.wz + sideSign * SIDEWALK_OFFSET,
+    })
+  } else {
+    const last = nodePath.length - 1
+    for (let i = 0; i <= last; i++) {
+      const cur = nodes[nodePath[i]]
+      let ox = 0
+      let oz = 0
+      if (i === 0) {
+        const next = nodes[nodePath[1]]
+        const dx = Math.sign(next.x - cur.x)
+        const dz = Math.sign(next.z - cur.z)
+        ox = -dz * sideSign * SIDEWALK_OFFSET
+        oz = dx * sideSign * SIDEWALK_OFFSET
+      } else if (i === last) {
+        const prev = nodes[nodePath[last - 1]]
+        const dx = Math.sign(cur.x - prev.x)
+        const dz = Math.sign(cur.z - prev.z)
+        ox = -dz * sideSign * SIDEWALK_OFFSET
+        oz = dx * sideSign * SIDEWALK_OFFSET
+      } else {
+        const prev = nodes[nodePath[i - 1]]
+        const next = nodes[nodePath[i + 1]]
+        const inX = Math.sign(cur.x - prev.x)
+        const inZ = Math.sign(cur.z - prev.z)
+        const outX = Math.sign(next.x - cur.x)
+        const outZ = Math.sign(next.z - cur.z)
+        if (inX === outX && inZ === outZ) {
+          ox = -inZ * sideSign * SIDEWALK_OFFSET
+          oz = inX * sideSign * SIDEWALK_OFFSET
+        } else if (inX * outX + inZ * outZ === 0) {
+          // Exact sidewalk curb corner intersection inside the road tile.
+          ox = (-inZ - outZ) * sideSign * SIDEWALK_OFFSET
+          oz = (inX + outX) * sideSign * SIDEWALK_OFFSET
+        } else {
+          ox = -outZ * sideSign * SIDEWALK_OFFSET
+          oz = outX * sideSign * SIDEWALK_OFFSET
+        }
+      }
+      waypoints.push({ x: cur.wx + ox, z: cur.wz + oz })
+    }
+  }
+
+  if (destDoor) {
+    const endNode = nodes[nodePath[nodePath.length - 1]]
+    const doorDist = Math.hypot(destDoor.x - endNode.wx, destDoor.z - endNode.wz)
+    // Only step off the sidewalk onto the building entrance when the building actually fronts this road tile.
+    if (doorDist > 0.2 && doorDist <= 3.6) {
+      waypoints.push(destDoor)
+    }
+  }
+
+  return waypoints
+}
+
+/**
+ * Road-network A* pathfinder with nearest-road snapping and a bounded LRU cache (default 512 entries).
+ * Cache is cleared automatically whenever the road graph changes.
+ */
+export class RoadPathfinder {
+  private nodes: RoadGraphNode[] = []
+  private cache = new Map<string, number[] | null>()
+  private readonly maxCacheSize: number
+
+  constructor(maxCacheSize = ROAD_PATH_CACHE_LIMIT) {
+    this.maxCacheSize = Math.max(1, maxCacheSize)
+  }
+
+  public setGraph(nodes: RoadGraphNode[]) {
+    this.nodes = nodes
+    this.cache.clear()
+  }
+
+  public getCacheSize(): number {
+    return this.cache.size
+  }
+
+  public findNearestNodeIndex(wx: number, wz: number): number {
+    let bestIdx = -1
+    let bestDistSq = Infinity
+    for (let i = 0; i < this.nodes.length; i++) {
+      const n = this.nodes[i]
+      const dx = n.wx - wx
+      const dz = n.wz - wz
+      const dSq = dx * dx + dz * dz
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq
+        bestIdx = i
+      }
+    }
+    return bestIdx
+  }
+
+  public findNodePath(startIdx: number, endIdx: number): number[] | null {
+    if (this.nodes.length === 0 || startIdx < 0 || endIdx < 0) return null
+    const key = `${startIdx}_${endIdx}`
+    if (this.cache.has(key)) {
+      const cached = this.cache.get(key) ?? null
+      // Refresh LRU recency.
+      this.cache.delete(key)
+      this.cache.set(key, cached)
+      return cached
+    }
+
+    const computed = computeRoadPathAStar(this.nodes, startIdx, endIdx)
+    if (this.cache.size >= this.maxCacheSize) {
+      const oldestKey = this.cache.keys().next().value
+      if (oldestKey !== undefined) this.cache.delete(oldestKey)
+    }
+    this.cache.set(key, computed)
+    return computed
+  }
+
+  public planSidewalkRoute(
+    fromX: number,
+    fromZ: number,
+    destDoor: Point2D,
+    sideSign: 1 | -1,
+  ): { waypoints: Point2D[]; nodePath: number[] | null } {
+    if (this.nodes.length === 0) {
+      return { waypoints: [destDoor], nodePath: null }
+    }
+    const startIdx = this.findNearestNodeIndex(fromX, fromZ)
+    const endIdx = this.findNearestNodeIndex(destDoor.x, destDoor.z)
+    const nodePath = this.findNodePath(startIdx, endIdx)
+    if (!nodePath) {
+      // Graceful fallback when start and destination lie on disconnected road components.
+      return { waypoints: [destDoor], nodePath: null }
+    }
+    return {
+      waypoints: buildSidewalkWaypointsFromNodes(this.nodes, nodePath, sideSign, destDoor),
+      nodePath,
+    }
+  }
+}
+
+export interface CitizenSelection {
+  profile: CitizenProfileJSON
+  trip: CitizenTripSnapshot
+  worldPos: { x: number; y: number; z: number }
+  indoors: boolean
+}
+
+export interface CitizenRayHit {
+  selection: CitizenSelection
+  distance: number
+}
 
 interface CitizenAgent {
-  home: Point2D
-  work: Point2D
+  profile: CitizenProfileJSON
+  trip: CitizenTripSnapshot
+  slotKey: string
+  drawCounter: number
+  sideSign: 1 | -1
   x: number
   z: number
-  targetX: number
-  targetZ: number
+  waypoints: Point2D[]
+  waypointIdx: number
   heading: number
   speed: number
   stridePhase: number
-  phase: CitizenPhase
-  timer: number
-  nightOwl: boolean
-  isWorker: boolean
+  dwellTimer: number
+  indoors: boolean
   visible: boolean
 }
 
@@ -153,7 +475,8 @@ function normalizeVehicleTemplate(raw: THREE.Object3D, modelId: string): THREE.G
 
 /**
  * Self-contained living-world engine:
- * - Population-scaled low-poly citizens with a 24h daily schedule (morning commute, daytime office/strolling, night sleep).
+ * - Population-scaled low-poly citizens driven by CitizenProfileJSON + CalendarDayKind + worldHour (<=90, 4 InstancedMeshes, 0 castShadow),
+ *   walking strictly along A* road-network sidewalk sequences with 512-entry LRU path caching.
  * - Real 3D GLB vehicles following a right-hand dual-lane road graph with intersection turns, traffic light pauses, IDM car-following, and night headlights.
  */
 export class LivingWorldController {
@@ -165,19 +488,22 @@ export class LivingWorldController {
   private vehicleTemplates = new Map<string, THREE.Group>()
   private templatesLoading = false
 
-  private roadNodes: RoadNode[] = []
+  private roadNodes: RoadGraphNode[] = []
+  private roadTilePoints: TilePoint[] = []
   private sidewalkPoints: Point2D[] = []
-  private homes: Point2D[] = []
-  private workplaces: Point2D[] = []
+  private roadPathfinder = new RoadPathfinder(ROAD_PATH_CACHE_LIMIT)
+  private placements: BuildingInstance[] = []
 
   private citizens: CitizenAgent[] = []
   private vehicles: VehicleAgent[] = []
   private population = 0
   private worldHour = getLocalRealHour()
+  private calendarKind: CalendarDayKind = classifyLocalCalendarDay()
+  private routineEvalAccum = 0
   private lightTimer = 0
   private disposed = false
 
-  // Shared citizen InstancedMeshes (4 draw calls for all 180 animated citizens).
+  // Shared citizen InstancedMeshes (4 draw calls for up to 90 animated citizens, castShadow disabled).
   private headInst: THREE.InstancedMesh | null = null
   private torsoInst: THREE.InstancedMesh | null = null
   private leftLegInst: THREE.InstancedMesh | null = null
@@ -188,6 +514,8 @@ export class LivingWorldController {
   private headlightGeo = new THREE.BoxGeometry(0.24, 0.05, 0.06)
   private headlightMat = new THREE.MeshBasicMaterial({ color: 0xfff3b0 })
   private dummy = new THREE.Object3D()
+  private pickPoint = new THREE.Vector3()
+  private pickClosest = new THREE.Vector3()
   private rand = seededRandom(20261230)
 
   constructor() {
@@ -240,7 +568,23 @@ export class LivingWorldController {
   }
 
   public setWorldHour(hour: number) {
+    if (!Number.isFinite(hour)) return
     this.worldHour = ((hour % 24) + 24) % 24
+  }
+
+  public setCalendarKind(kind: CalendarDayKind) {
+    if (this.calendarKind === kind) return
+    this.calendarKind = kind
+    // Trigger re-evaluation on the next routine tick.
+    this.routineEvalAccum = ROUTINE_EVAL_INTERVAL_SEC
+  }
+
+  public getCalendarKind(): CalendarDayKind {
+    return this.calendarKind
+  }
+
+  public getRoadPathCacheSize(): number {
+    return this.roadPathfinder.getCacheSize()
   }
 
   public setPopulation(population: number) {
@@ -251,102 +595,77 @@ export class LivingWorldController {
   }
 
   public syncWorld(roads: RoadCell[], placements: BuildingInstance[]) {
+    this.placements = placements
     this.buildRoadGraph(roads)
-    this.indexBuildings(placements)
     this.rebuildVehicles()
     this.rebuildCitizens()
   }
 
   private buildRoadGraph(roads: RoadCell[]) {
-    const byKey = new Map<string, number>()
-    const nodes: RoadNode[] = []
+    const nodes = buildRoadGraphNodes(roads)
+    const tilePoints: TilePoint[] = []
     const sidewalks: Point2D[] = []
 
-    for (const r of roads) {
-      const key = `${r.x},${r.z}`
-      if (byKey.has(key)) continue
-      const wp = tileToWorldCenterGlobal(r.x, r.z)
-      byKey.set(key, nodes.length)
-      nodes.push({ x: r.x, z: r.z, wx: wp.x, wz: wp.z, neighbors: [] })
-      // Add sidewalk stroll anchors along both sides of each road tile.
-      sidewalks.push({ x: wp.x + SIDEWALK_OFFSET, z: wp.z + SIDEWALK_OFFSET })
-      sidewalks.push({ x: wp.x - SIDEWALK_OFFSET, z: wp.z - SIDEWALK_OFFSET })
-    }
-
-    const dirs = [
-      [1, 0],
-      [-1, 0],
-      [0, 1],
-      [0, -1],
-    ]
-    for (let i = 0; i < nodes.length; i++) {
-      const n = nodes[i]
-      for (const [dx, dz] of dirs) {
-        const nb = byKey.get(`${n.x + dx},${n.z + dz}`)
-        if (nb !== undefined) n.neighbors.push(nb)
-      }
+    for (const n of nodes) {
+      tilePoints.push({ x: n.x, z: n.z })
+      sidewalks.push({ x: n.wx + SIDEWALK_OFFSET, z: n.wz + SIDEWALK_OFFSET })
+      sidewalks.push({ x: n.wx - SIDEWALK_OFFSET, z: n.wz - SIDEWALK_OFFSET })
     }
 
     this.roadNodes = nodes
+    this.roadTilePoints = tilePoints
     this.sidewalkPoints = sidewalks
-  }
-
-  private indexBuildings(placements: BuildingInstance[]) {
-    const homes: Point2D[] = []
-    const workplaces: Point2D[] = []
-
-    for (const b of placements) {
-      const cx = b.x + (b.w - 1) / 2
-      const cz = b.z + (b.h - 1) / 2
-      const wp = tileToWorldCenterGlobal(cx, cz)
-      // Doorstep point slightly offset so citizens emerge right outside the facade.
-      const door: Point2D = { x: wp.x + 0.38, z: wp.z + 0.38 }
-
-      if (b.modelId.startsWith('residencial/')) {
-        homes.push(door)
-      } else if (
-        b.modelId.startsWith('comercial/')
-        || b.modelId.startsWith('publicos/')
-        || b.modelId.startsWith('industrial/')
-        || b.modelId.startsWith('lazer/')
-        || b.modelId.startsWith('transporte/')
-      ) {
-        workplaces.push(door)
-      }
-    }
-
-    this.homes = homes
-    this.workplaces = workplaces
+    // Road graph changed: update pathfinder graph and flush cached A* paths.
+    this.roadPathfinder.setGraph(nodes)
   }
 
   private computeTargetCitizenCount(): number {
-    if (this.sidewalkPoints.length === 0 && this.homes.length === 0 && this.workplaces.length === 0) {
+    if (this.sidewalkPoints.length === 0 && this.placements.length === 0) {
       return 0
     }
     if (this.population <= 0) {
-      const base = Math.max(8, (this.homes.length + this.workplaces.length) * 3)
+      const base = Math.max(8, this.placements.length * 3)
       return Math.min(36, base)
     }
     // Smooth sub-linear scaling so small towns feel lively and metropolises stay 60 FPS.
     return Math.min(MAX_CITIZENS, Math.max(12, Math.round(10 + Math.sqrt(this.population) * 1.45)))
   }
 
-  private pickPoint(list: Point2D[], fallback: Point2D): Point2D {
-    if (list.length === 0) return fallback
-    return list[Math.floor(this.rand() * list.length)]
+  private tileToDoorWorld(tileX: number, tileZ: number, hasBuilding: boolean): Point2D {
+    const wp = tileToWorldCenterGlobal(tileX, tileZ)
+    const offset = hasBuilding ? 0.38 : SIDEWALK_OFFSET
+    return { x: wp.x + offset, z: wp.z + offset }
   }
 
-  private pickStrollTarget(nearX: number, nearZ: number): Point2D {
-    const pool = this.sidewalkPoints.length > 0 ? this.sidewalkPoints : [...this.workplaces, ...this.homes]
-    if (pool.length === 0) return { x: nearX, z: nearZ }
-
-    // Prefer a point within 4..16 units so citizens walk naturally through their neighborhood.
-    for (let attempt = 0; attempt < 10; attempt++) {
-      const p = pool[Math.floor(this.rand() * pool.length)]
-      const dist = Math.hypot(p.x - nearX, p.z - nearZ)
-      if (dist >= 2.5 && dist <= 18) return p
+  private assignTripFromResolved(
+    agent: CitizenAgent,
+    resolved: ResolvedRoutineDestination,
+    originTile: TilePoint,
+  ) {
+    const destWorld = this.tileToDoorWorld(resolved.x, resolved.z, Boolean(resolved.buildingId))
+    agent.trip = createTripSnapshot({
+      fromX: originTile.x,
+      fromZ: originTile.z,
+      resolved,
+      calendarKind: this.calendarKind,
+      startedAtHour: this.worldHour,
+    })
+    agent.slotKey = `${this.calendarKind}:${resolved.slotIndex}`
+    // Compute A* road-network path once on trip transition (zero per-frame pathfinding cost).
+    const planned = this.roadPathfinder.planSidewalkRoute(agent.x, agent.z, destWorld, agent.sideSign)
+    agent.waypoints = planned.waypoints
+    agent.waypointIdx = 0
+    agent.indoors = false
+    agent.visible = true
+    const first = agent.waypoints[0]
+    if (first && Math.hypot(first.x - agent.x, first.z - agent.z) > 0.05) {
+      agent.heading = Math.atan2(first.x - agent.x, first.z - agent.z)
     }
-    return pool[Math.floor(this.rand() * pool.length)]
+  }
+
+  private currentTileFor(x: number, z: number, fallback: TilePoint): TilePoint {
+    const tile = worldToTileGlobal(x, z)
+    return tile ? { x: tile.gx, z: tile.gz } : fallback
   }
 
   private clearCitizenMeshes() {
@@ -366,12 +685,12 @@ export class LivingWorldController {
   private rebuildCitizens() {
     this.clearCitizenMeshes()
     this.citizens = []
+    this.routineEvalAccum = 0
 
     const count = this.computeTargetCitizenCount()
     if (count <= 0) return
 
     this.rand = seededRandom(20261230 + count * 17)
-    const fallbackCenter: Point2D = this.sidewalkPoints[0] ?? this.homes[0] ?? this.workplaces[0] ?? { x: 0, z: 0 }
 
     const headGeo = new THREE.SphereGeometry(0.085, 7, 6)
     const torsoGeo = new THREE.BoxGeometry(0.16, 0.2, 0.11)
@@ -394,46 +713,97 @@ export class LivingWorldController {
     this.leftLegInst.name = 'citizen-left-legs'
     this.rightLegInst.name = 'citizen-right-legs'
 
+    for (const inst of [this.headInst, this.torsoInst, this.leftLegInst, this.rightLegInst]) {
+      inst.castShadow = false
+      inst.receiveShadow = false
+    }
+
     const col = new THREE.Color()
-    const isNight = this.worldHour >= 21.5 || this.worldHour < 6.0
 
     for (let i = 0; i < count; i++) {
-      const home = this.pickPoint(this.homes, this.pickPoint(this.sidewalkPoints, fallbackCenter))
-      const work = this.pickPoint(this.workplaces, this.pickPoint(this.sidewalkPoints, fallbackCenter))
-      const nightOwl = i % 18 === 0
-      const isWorker = this.workplaces.length > 0 && i % 3 !== 0
+      const profile = buildCitizenProfile({
+        index: i,
+        placements: this.placements,
+        sidewalkFallbackTiles: this.roadTilePoints,
+        seed: 20261230,
+      })
 
-      // Start citizens in realistic positions matching current time of day.
-      let startX = home.x
-      let startZ = home.z
-      let phase: CitizenPhase = 'stroll'
-      if (isNight && !nightOwl) {
-        phase = 'sleeping'
-      } else if (this.sidewalkPoints.length > 0) {
-        const sp = this.sidewalkPoints[Math.floor(this.rand() * this.sidewalkPoints.length)]
-        startX = sp.x
-        startZ = sp.z
-        phase = isWorker && this.worldHour >= 9 && this.worldHour < 17.5 && this.rand() < 0.35
-          ? 'commute_work'
-          : 'stroll'
+      const sideSign: 1 | -1 = i % 2 === 0 ? 1 : -1
+      const homeWorld = this.tileToDoorWorld(profile.home.x, profile.home.z, Boolean(profile.home.buildingId))
+      const resolved = rollRoutineDestination({
+        profile,
+        calendarKind: this.calendarKind,
+        worldHour: this.worldHour,
+        placements: this.placements,
+        sidewalkFallbackTiles: this.roadTilePoints,
+        originTile: { x: profile.home.x, z: profile.home.z },
+        drawSeed: 0,
+      })
+
+      const destWorld = this.tileToDoorWorld(resolved.x, resolved.z, Boolean(resolved.buildingId))
+      const isSleepingNow = resolved.action === 'sleep' && Boolean(profile.home.buildingId)
+
+      let startX = homeWorld.x
+      let startZ = homeWorld.z
+      let indoors = false
+      let dwellTimer = 2 + this.rand() * 5
+      let waypoints: Point2D[] = [destWorld]
+      let waypointIdx = 0
+
+      if (isSleepingNow) {
+        indoors = true
+        dwellTimer = 10 + this.rand() * 12
+      } else if (resolved.action === 'work' && Boolean(resolved.buildingId) && this.rand() < 0.45) {
+        // Part of the workforce is already inside offices; the rest are actively walking streets.
+        startX = destWorld.x
+        startZ = destWorld.z
+        indoors = true
+        dwellTimer = 6 + this.rand() * 10
+      } else {
+        // Plan an A* sidewalk route from home (or a road node) to the rolled destination and spawn along it.
+        const seedOrigin = this.sidewalkPoints.length > 0 && this.rand() < 0.55
+          ? this.sidewalkPoints[Math.floor(this.rand() * this.sidewalkPoints.length)]
+          : homeWorld
+        const planned = this.roadPathfinder.planSidewalkRoute(seedOrigin.x, seedOrigin.z, destWorld, sideSign)
+        waypoints = planned.waypoints
+        if (waypoints.length >= 2) {
+          const spawnIdx = Math.floor(this.rand() * Math.max(1, waypoints.length - 1))
+          startX = waypoints[spawnIdx].x
+          startZ = waypoints[spawnIdx].z
+          waypointIdx = Math.min(waypoints.length - 1, spawnIdx + 1)
+        } else {
+          startX = seedOrigin.x
+          startZ = seedOrigin.z
+          waypointIdx = 0
+        }
       }
 
-      const target = phase === 'commute_work' ? work : this.pickStrollTarget(startX, startZ)
+      const startTile = this.currentTileFor(startX, startZ, { x: profile.home.x, z: profile.home.z })
+      const firstWp = waypoints[waypointIdx] ?? destWorld
+      const trip = createTripSnapshot({
+        fromX: startTile.x,
+        fromZ: startTile.z,
+        resolved,
+        calendarKind: this.calendarKind,
+        startedAtHour: this.worldHour,
+      })
+
       this.citizens.push({
-        home,
-        work,
+        profile,
+        trip,
+        slotKey: `${this.calendarKind}:${resolved.slotIndex}`,
+        drawCounter: 0,
+        sideSign,
         x: startX,
         z: startZ,
-        targetX: target.x,
-        targetZ: target.z,
-        heading: Math.atan2(target.x - startX, target.z - startZ),
+        waypoints,
+        waypointIdx,
+        heading: Math.atan2(firstWp.x - startX, firstWp.z - startZ),
         speed: 0.30 + this.rand() * 0.18,
         stridePhase: this.rand() * Math.PI * 2,
-        phase,
-        timer: 1 + this.rand() * 6,
-        nightOwl,
-        isWorker,
-        visible: phase !== 'sleeping',
+        dwellTimer,
+        indoors,
+        visible: !indoors,
       })
 
       col.setHex(SKIN_PALETTE[i % SKIN_PALETTE.length])
@@ -530,109 +900,108 @@ export class LivingWorldController {
 
   private stepCitizens(dt: number) {
     if (!this.citizens.length) return
-    const h = this.worldHour
-    const isNight = h >= 21.5 || h < 6.0
-    const isMorningCommute = h >= 6.0 && h < 9.0
-    const isWorkDay = h >= 9.0 && h < 17.5
-    const isEveningCommute = h >= 17.5 && h < 21.5
+
+    this.routineEvalAccum += dt
+    const evaluateRoutine = this.routineEvalAccum >= ROUTINE_EVAL_INTERVAL_SEC
+    if (evaluateRoutine) {
+      this.routineEvalAccum -= ROUTINE_EVAL_INTERVAL_SEC
+      if (this.routineEvalAccum > ROUTINE_EVAL_INTERVAL_SEC) {
+        this.routineEvalAccum = 0
+      }
+    }
 
     for (let i = 0; i < this.citizens.length; i++) {
       const c = this.citizens[i]
 
-      // 1. Daily schedule transitions
-      if (isNight && !c.nightOwl) {
-        if (c.phase !== 'sleeping' && c.phase !== 'commute_home') {
-          c.phase = 'commute_home'
-          c.targetX = c.home.x
-          c.targetZ = c.home.z
-          c.visible = true
-        }
-      } else if (isMorningCommute) {
-        if (c.phase === 'sleeping') {
-          c.phase = c.isWorker ? 'commute_work' : 'stroll'
-          c.x = c.home.x
-          c.z = c.home.z
-          const tgt = c.isWorker ? c.work : this.pickStrollTarget(c.x, c.z)
-          c.targetX = tgt.x
-          c.targetZ = tgt.z
-          c.visible = true
-        }
-      } else if (isWorkDay) {
-        if (c.phase === 'sleeping') {
-          c.phase = c.isWorker ? 'commute_work' : 'stroll'
-          c.x = c.home.x
-          c.z = c.home.z
-          const tgt = c.isWorker ? c.work : this.pickStrollTarget(c.x, c.z)
-          c.targetX = tgt.x
-          c.targetZ = tgt.z
-          c.visible = true
-        }
-      } else if (isEveningCommute) {
-        if (c.phase === 'working') {
-          c.phase = 'commute_home'
-          c.x = c.work.x
-          c.z = c.work.z
-          c.targetX = c.home.x
-          c.targetZ = c.home.z
-          c.visible = true
+      // 1. Low-frequency (every 2s) routine slot evaluation against CitizenProfileJSON.
+      if (evaluateRoutine) {
+        const { slotIndex } = findActiveRoutineSlot(c.profile, this.calendarKind, this.worldHour)
+        const nextSlotKey = `${this.calendarKind}:${slotIndex}`
+        const slotChanged = nextSlotKey !== c.slotKey
+
+        if (slotChanged) {
+          c.drawCounter += 1
+          const originTile = this.currentTileFor(c.x, c.z, { x: c.profile.home.x, z: c.profile.home.z })
+          const resolved = rollRoutineDestination({
+            profile: c.profile,
+            calendarKind: this.calendarKind,
+            worldHour: this.worldHour,
+            placements: this.placements,
+            sidewalkFallbackTiles: this.roadTilePoints,
+            originTile,
+            drawSeed: c.drawCounter,
+          })
+          this.assignTripFromResolved(c, resolved, originTile)
+          c.dwellTimer = 4 + this.rand() * 8
         }
       }
 
-      // 2. Indoors states (sleeping at night or briefly working inside office)
-      if (c.phase === 'sleeping') {
+      // 2. Indoors dwell (sleeping at home, working in office, dining/shopping inside building).
+      if (c.indoors) {
         c.visible = false
-        continue
-      }
-      if (c.phase === 'working') {
-        c.visible = false
-        c.timer -= dt
-        if (c.timer <= 0) {
-          // Step out of the office for a daytime coffee/errand stroll!
-          c.phase = 'stroll'
-          c.x = c.work.x
-          c.z = c.work.z
-          const tgt = this.pickStrollTarget(c.x, c.z)
-          c.targetX = tgt.x
-          c.targetZ = tgt.z
-          c.timer = 6 + this.rand() * 10
-          c.visible = true
+        // Sleeping citizens remain indoors until the routine slot transitions out of sleep.
+        if (c.trip.action === 'sleep') continue
+
+        c.dwellTimer -= dt
+        if (c.dwellTimer <= 0 && evaluateRoutine) {
+          c.drawCounter += 1
+          const originTile = this.currentTileFor(c.x, c.z, { x: c.trip.toX, z: c.trip.toZ })
+          const resolved = rollRoutineDestination({
+            profile: c.profile,
+            calendarKind: this.calendarKind,
+            worldHour: this.worldHour,
+            placements: this.placements,
+            sidewalkFallbackTiles: this.roadTilePoints,
+            originTile,
+            drawSeed: c.drawCounter,
+          })
+          this.assignTripFromResolved(c, resolved, originTile)
+          c.dwellTimer = 4 + this.rand() * 7
         }
         continue
       }
 
-      // 3. Outdoor walking movement
+      // 3. Outdoor movement strictly along precomputed A* road-network sidewalk waypoints.
       c.visible = true
-      const dx = c.targetX - c.x
-      const dz = c.targetZ - c.z
+      const target = c.waypoints[c.waypointIdx]
+      if (!target) {
+        c.dwellTimer -= dt
+        if (c.dwellTimer <= 0 && evaluateRoutine) {
+          c.drawCounter += 1
+          const originTile = this.currentTileFor(c.x, c.z, { x: c.trip.toX, z: c.trip.toZ })
+          const resolved = rollRoutineDestination({
+            profile: c.profile,
+            calendarKind: this.calendarKind,
+            worldHour: this.worldHour,
+            placements: this.placements,
+            sidewalkFallbackTiles: this.roadTilePoints,
+            originTile,
+            drawSeed: c.drawCounter,
+          })
+          this.assignTripFromResolved(c, resolved, originTile)
+          c.dwellTimer = 3 + this.rand() * 6
+        }
+        continue
+      }
+
+      const dx = target.x - c.x
+      const dz = target.z - c.z
       const dist = Math.hypot(dx, dz)
 
-      if (dist < 0.28) {
-        if (c.phase === 'commute_home' && isNight && !c.nightOwl) {
-          c.phase = 'sleeping'
-          c.visible = false
+      if (dist < 0.22) {
+        if (c.waypointIdx < c.waypoints.length - 1) {
+          c.waypointIdx += 1
           continue
         }
-        if (c.phase === 'commute_work' && isWorkDay) {
-          // Enter the office building for 6..15 seconds of work
-          c.phase = 'working'
-          c.timer = 6 + this.rand() * 9
+        // Reached final destination!
+        if (isIndoorAction(c.trip.action) && Boolean(c.trip.destBuildingId)) {
+          c.indoors = true
           c.visible = false
-          continue
-        }
-        // Pause briefly at shops/parks, then pick next destination
-        c.timer -= dt
-        if (c.timer <= 0) {
-          if (c.isWorker && isWorkDay && this.rand() < 0.35) {
-            c.phase = 'commute_work'
-            c.targetX = c.work.x
-            c.targetZ = c.work.z
-          } else {
-            c.phase = 'stroll'
-            const next = this.pickStrollTarget(c.x, c.z)
-            c.targetX = next.x
-            c.targetZ = next.z
-          }
-          c.timer = 1.5 + this.rand() * 3.5
+          c.dwellTimer = c.trip.action === 'work' ? 8 + this.rand() * 10 : 5 + this.rand() * 7
+        } else {
+          // Outdoor destination (plaza/waterfront/park/stroll): linger briefly then re-roll on next 2s check.
+          c.waypointIdx = c.waypoints.length
+          c.dwellTimer = 3 + this.rand() * 5
         }
         continue
       }
@@ -640,11 +1009,72 @@ export class LivingWorldController {
       const stepDist = Math.min(dist, c.speed * dt)
       c.x += (dx / dist) * stepDist
       c.z += (dz / dist) * stepDist
-      c.heading = lerpAngle(c.heading, Math.atan2(dx, dz), dt * 5.5)
+      c.heading = lerpAngle(c.heading, Math.atan2(dx, dz), dt * 6.0)
       c.stridePhase += dt * c.speed * 7.5
     }
 
     this.flushCitizenMatrices()
+  }
+
+  private toSelection(c: CitizenAgent): CitizenSelection {
+    return {
+      profile: c.profile,
+      trip: { ...c.trip },
+      worldPos: { x: c.x, y: SIDEWALK_Y + 0.24, z: c.z },
+      indoors: c.indoors,
+    }
+  }
+
+  /** Lightweight ray-sphere picking across visible citizens (<= 90 pure-math point checks, zero allocation). */
+  public pickCitizenHitAtRay(ray: THREE.Ray, radius = CITIZEN_PICK_RADIUS): CitizenRayHit | null {
+    const radiusSq = radius * radius
+    let bestIdx = -1
+    let bestOriginDistSq = Infinity
+
+    for (let i = 0; i < this.citizens.length; i++) {
+      const c = this.citizens[i]
+      if (!c.visible) continue
+      this.pickPoint.set(c.x, SIDEWALK_Y + 0.24, c.z)
+      const distSq = ray.distanceSqToPoint(this.pickPoint)
+      if (distSq > radiusSq) continue
+
+      // Ignore citizens behind the ray origin.
+      ray.closestPointToPoint(this.pickPoint, this.pickClosest)
+      const forwardDot =
+        (this.pickClosest.x - ray.origin.x) * ray.direction.x
+        + (this.pickClosest.y - ray.origin.y) * ray.direction.y
+        + (this.pickClosest.z - ray.origin.z) * ray.direction.z
+      if (forwardDot < 0) continue
+
+      const originDistSq = ray.origin.distanceToSquared(this.pickPoint)
+      if (originDistSq < bestOriginDistSq) {
+        bestOriginDistSq = originDistSq
+        bestIdx = i
+      }
+    }
+
+    if (bestIdx < 0) return null
+    return {
+      selection: this.toSelection(this.citizens[bestIdx]),
+      distance: Math.sqrt(bestOriginDistSq),
+    }
+  }
+
+  public pickCitizenAtRay(ray: THREE.Ray, radius = CITIZEN_PICK_RADIUS): CitizenSelection | null {
+    return this.pickCitizenHitAtRay(ray, radius)?.selection ?? null
+  }
+
+  public getCitizenById(id: string): CitizenSelection | null {
+    for (let i = 0; i < this.citizens.length; i++) {
+      if (this.citizens[i].profile.id === id) {
+        return this.toSelection(this.citizens[i])
+      }
+    }
+    return null
+  }
+
+  public getCitizenCount(): number {
+    return this.citizens.length
   }
 
   private flushCitizenMatrices() {

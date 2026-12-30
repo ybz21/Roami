@@ -42,6 +42,8 @@ import {
   districtUnlockCost,
   getDistrictBiome,
 } from './chunk-streamer'
+import { classifyLocalCalendarDay } from './citizen-routine-dsl'
+import CitizenInspector from './CitizenInspector'
 import { DistrictProjectionPlaque } from './EntityProjectionPanel'
 import LayoutModeBar, {
   applyLayoutDraftToState,
@@ -71,6 +73,7 @@ import {
   type HeatmapSnapshot,
   type SimSpeed,
 } from './sim'
+import type { CitizenSelection } from './scene-living-world'
 import { tileToWorldCenter, TownSceneController } from './town-scene'
 import {
   CHUNK_SIZE,
@@ -206,6 +209,7 @@ export default function TownWorkspace() {
   const [activeThemeFilter, setActiveThemeFilter] = useState<TownThemeFilterId>('clear')
   const [highlightProd, setHighlightProd] = useState(false)
   const [selectedBuildingId, setSelectedBuildingId] = useState<string | null>(null)
+  const [selectedCitizen, setSelectedCitizen] = useState<CitizenSelection | null>(null)
   const [hoveredTile, setHoveredTile] = useState<{ x: number; z: number } | null>(null)
   const [toolMode, setToolMode] = useState<TownToolMode>({ kind: 'inspect' })
   const [busy, setBusy] = useState(false)
@@ -471,6 +475,7 @@ export default function TownWorkspace() {
 
       if (mode.kind === 'inspect') {
         setSelectedBuildingId(null)
+        setSelectedCitizen(null)
         return
       }
 
@@ -654,6 +659,13 @@ export default function TownWorkspace() {
           onSelectBuilding: (id) => {
             if (toolModeRef.current.kind === 'inspect') {
               setSelectedBuildingId(id)
+              if (id) setSelectedCitizen(null)
+            }
+          },
+          onSelectCitizen: (citizen) => {
+            if (toolModeRef.current.kind === 'inspect') {
+              setSelectedCitizen(citizen)
+              if (citizen) setSelectedBuildingId(null)
             }
           },
           onClickTile: (gx, gz) => {
@@ -846,12 +858,28 @@ export default function TownWorkspace() {
   }, [selectedBuildingId, toolMode.kind])
 
   useEffect(() => {
+    sceneRef.current?.setSelectedCitizen?.(selectedCitizen?.profile.id ?? null)
+  }, [selectedCitizen?.profile.id])
+
+  useEffect(() => {
+    if (!selectedCitizen) return
+    const citizenId = selectedCitizen.profile.id
+    const timer = window.setInterval(() => {
+      const fresh = sceneRef.current?.getCitizenById?.(citizenId)
+      if (fresh) setSelectedCitizen(fresh)
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [selectedCitizen?.profile.id]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
     sceneRef.current?.setHighlightProduction(highlightProd)
   }, [highlightProd])
 
   useEffect(() => {
     if (simulation.clock) {
       sceneRef.current?.setWorldHour?.(simulation.clock.hour)
+      const clockDate = simulation.clock.lastRealMs > 0 ? new Date(simulation.clock.lastRealMs) : new Date()
+      sceneRef.current?.setCalendarKind?.(classifyLocalCalendarDay(clockDate))
     }
   }, [simulation.clock, loading])
 
@@ -953,12 +981,14 @@ export default function TownWorkspace() {
           setToolMode({ kind: 'inspect' })
         } else if (selectedBuildingId) {
           setSelectedBuildingId(null)
+        } else if (selectedCitizen) {
+          setSelectedCitizen(null)
         }
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [rotateActiveTool, selectedBuildingId])
+  }, [rotateActiveTool, selectedBuildingId, selectedCitizen])
 
   const handleFlyToDistrict = useCallback(
     (cx: number, cz: number) => {
@@ -1367,7 +1397,7 @@ export default function TownWorkspace() {
             </div>
           )}
 
-          {!selectedBuilding && !layoutMode && (
+          {!selectedBuilding && !selectedCitizen && !layoutMode && (
             <TownSimDock
               simClock={simulation.clock}
               simMetrics={simulation.metrics}
@@ -1541,6 +1571,15 @@ export default function TownWorkspace() {
               onBindBuilding={handleBindBuilding}
               onNavigate={navigateWithCameraSave}
               onClose={() => setSelectedBuildingId(null)}
+            />
+          )}
+
+          {toolMode.kind === 'inspect' && !selectedBuilding && selectedCitizen && (
+            <CitizenInspector
+              selection={selectedCitizen}
+              placements={effectiveState.placements}
+              catalogMap={catalogMap}
+              onClose={() => setSelectedCitizen(null)}
             />
           )}
         </div>
