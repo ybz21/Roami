@@ -19,7 +19,8 @@ import {
   buildProceduralBuildingModel,
   isProceduralBuildingModel,
 } from './scene-air-transit'
-import { LivingWorldController } from './scene-living-world'
+import { LivingWorldController, type CitizenSelection } from './scene-living-world'
+import type { CalendarDayKind } from './citizen-routine-dsl'
 import { buildSculptedTerrainGroup } from './scene-terrain'
 import { getLocalRealHour } from './sim/world-clock'
 import {
@@ -51,6 +52,7 @@ export interface GhostPreviewSpec {
 
 export interface TownSceneCallbacks {
   onSelectBuilding: (buildingId: string | null) => void
+  onSelectCitizen?: (citizen: CitizenSelection | null) => void
   onClickTile: (gx: number, gz: number) => void
   onHoverTile: (gx: number | null, gz: number | null) => void
   onContextLost?: () => void
@@ -183,6 +185,9 @@ export class TownSceneController {
   private selectionGeo: THREE.EdgesGeometry
   private selectionMat: THREE.LineBasicMaterial
   private selectionBox: THREE.LineSegments | null = null
+  private citizenSelectionRingGeo: THREE.RingGeometry
+  private citizenSelectionRingMat: THREE.MeshBasicMaterial
+  private citizenSelectionRing: THREE.Mesh
   private ghostMesh: THREE.Mesh
   private ghostValidMat: THREE.MeshBasicMaterial
   private ghostInvalidMat: THREE.MeshBasicMaterial
@@ -192,6 +197,7 @@ export class TownSceneController {
 
   private highlightProduction = false
   private selectedBuildingId: string | null = null
+  private selectedCitizenId: string | null = null
   private pickBuildings = true
   private reducedMotion = false
   private flyGoal: { target: THREE.Vector3; cameraPos: THREE.Vector3 } | null = null
@@ -309,6 +315,13 @@ export class TownSceneController {
     tmpSelBox.dispose()
     this.selectionMat = new THREE.LineBasicMaterial({ color: 0x58a6ff })
 
+    this.citizenSelectionRingGeo = new THREE.RingGeometry(0.24, 0.34, 20)
+    this.citizenSelectionRingGeo.rotateX(-Math.PI / 2)
+    this.citizenSelectionRingMat = new THREE.MeshBasicMaterial({ color: 0x58a6ff, side: THREE.DoubleSide })
+    this.citizenSelectionRing = new THREE.Mesh(this.citizenSelectionRingGeo, this.citizenSelectionRingMat)
+    this.citizenSelectionRing.visible = false
+    this.overlayGroup.add(this.citizenSelectionRing)
+
     const ghostGeo = new THREE.BoxGeometry(1, 0.24, 1)
     this.ghostValidMat = new THREE.MeshBasicMaterial({ color: 0x3fb950, transparent: true, opacity: 0.45, depthWrite: false })
     this.ghostInvalidMat = new THREE.MeshBasicMaterial({ color: 0xf85149, transparent: true, opacity: 0.5, depthWrite: false })
@@ -316,10 +329,10 @@ export class TownSceneController {
     this.ghostMesh.visible = false
     this.overlayGroup.add(this.ghostMesh)
 
-    for (const m of [this.dimmedMaterial, this.prodRingMat, this.selectionMat, this.ghostValidMat, this.ghostInvalidMat, pickMat]) {
+    for (const m of [this.dimmedMaterial, this.prodRingMat, this.selectionMat, this.citizenSelectionRingMat, this.ghostValidMat, this.ghostInvalidMat, pickMat]) {
       this.protectedMaterials.add(m)
     }
-    for (const g of [this.prodRingGeo, this.selectionGeo, ghostGeo, pickGeo]) {
+    for (const g of [this.prodRingGeo, this.selectionGeo, this.citizenSelectionRingGeo, ghostGeo, pickGeo]) {
       this.protectedGeometries.add(g)
     }
 
@@ -396,6 +409,33 @@ export class TownSceneController {
   public setPopulation(population: number) {
     if (!Number.isFinite(population)) return
     this.livingWorld.setPopulation(population)
+  }
+
+  public setCalendarKind(kind: CalendarDayKind) {
+    this.livingWorld.setCalendarKind(kind)
+  }
+
+  public setSelectedCitizen(citizenId: string | null) {
+    this.selectedCitizenId = citizenId
+    this.updateCitizenSelectionRing()
+  }
+
+  public getCitizenById(citizenId: string): CitizenSelection | null {
+    return this.livingWorld.getCitizenById(citizenId)
+  }
+
+  private updateCitizenSelectionRing() {
+    if (!this.selectedCitizenId) {
+      this.citizenSelectionRing.visible = false
+      return
+    }
+    const sel = this.livingWorld.getCitizenById(this.selectedCitizenId)
+    if (!sel || sel.indoors) {
+      this.citizenSelectionRing.visible = false
+      return
+    }
+    this.citizenSelectionRing.visible = true
+    this.citizenSelectionRing.position.set(sel.worldPos.x, 0.11, sel.worldPos.z)
   }
 
   private initAmbientLife() {
@@ -1122,17 +1162,24 @@ export class TownSceneController {
     else this.callbacks.onHoverTile(null, null)
   }
 
-  /** Bidirectional raycast: hit building mesh first in inspect mode, otherwise pick ground tile directly. */
+  /** Bidirectional raycast: pick visible citizens or buildings in inspect mode, otherwise ground tile. */
   private handleClick(e: PointerEvent) {
     this.updatePointer(e)
     this.raycaster.setFromCamera(this.pointer, this.camera)
 
     if (this.pickBuildings) {
+      const citizenHit = this.livingWorld.pickCitizenHitAtRay(this.raycaster.ray)
       const buildingHits = this.raycaster.intersectObjects(this.buildingGroup.children, true)
+      if (citizenHit && (!buildingHits.length || citizenHit.distance <= buildingHits[0].distance + 1.0)) {
+        this.callbacks.onSelectBuilding(null)
+        this.callbacks.onSelectCitizen?.(citizenHit.selection)
+        return
+      }
       if (buildingHits.length > 0) {
         let node: THREE.Object3D | null = buildingHits[0].object
         while (node && !node.userData.buildingId) node = node.parent
         if (node?.userData.buildingId) {
+          this.callbacks.onSelectCitizen?.(null)
           this.callbacks.onSelectBuilding(String(node.userData.buildingId))
           return
         }
@@ -1143,10 +1190,12 @@ export class TownSceneController {
     if (groundHits.length > 0) {
       const tile = worldToTileGlobal(groundHits[0].point.x, groundHits[0].point.z)
       if (tile) {
+        this.callbacks.onSelectCitizen?.(null)
         this.callbacks.onClickTile(tile.gx, tile.gz)
         return
       }
     }
+    this.callbacks.onSelectCitizen?.(null)
     this.callbacks.onSelectBuilding(null)
   }
 
@@ -1243,6 +1292,7 @@ export class TownSceneController {
     this.lastFrameMs = nowMs
     this.livingWorld.step(dtSec)
     this.airTransit.step(dtSec)
+    this.updateCitizenSelectionRing()
   }
 
   private startLoop() {

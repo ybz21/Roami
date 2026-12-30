@@ -4,6 +4,7 @@ import { BackLink } from '../../components/BackButton'
 import { useI18n } from '../../i18n'
 import {
   AppsIcon,
+  CalendarIcon,
   CheckIcon,
   CityIcon,
   ClockIcon,
@@ -25,6 +26,7 @@ import {
   UndoIcon,
   UserIcon,
 } from '../../icons'
+import { classifyLocalCalendarDay } from './citizen-routine-dsl'
 import { useExtrasCopy } from './extras'
 import {
   createRealtimeWorldClock,
@@ -351,9 +353,10 @@ export function TownSimDock({
   const isNightPhase = effectiveClock.phase === 'dusk' || effectiveClock.phase === 'night'
   const paused = Boolean(effectiveClock.paused)
   const activeSpeed: SimSpeed = effectiveClock.speed
-  const tzInfo = getLocalTimeZoneInfo(
-    effectiveClock.lastRealMs > 0 ? new Date(effectiveClock.lastRealMs) : new Date(),
-  )
+  const clockDate = effectiveClock.lastRealMs > 0 ? new Date(effectiveClock.lastRealMs) : new Date()
+  const tzInfo = getLocalTimeZoneInfo(clockDate)
+  const calendarKind = classifyLocalCalendarDay(clockDate)
+  const calendarLabel = t(`town.calendar.${calendarKind}` as 'town.calendar.weekday')
   const clockLabel = isRealtime
     ? t('town.sim.clockRealtime', { time: timeText, tz: tzInfo.offsetLabel })
     : t('town.sim.clockDayTime', { day, time: timeText })
@@ -375,6 +378,10 @@ export function TownSimDock({
         {isNightPhase ? <MoonIcon size={13} /> : <SunIcon size={13} />}
         <ClockIcon size={13} />
         <strong>{clockLabel}</strong>
+      </span>
+      <span className={`town-calendar-pill ${calendarKind}`} title={calendarLabel}>
+        <CalendarIcon size={11} />
+        <span>{calendarLabel}</span>
       </span>
 
       <div className="town-segmented" role="group" aria-label={t('town.sim.speedControl')}>
