@@ -1,0 +1,3922 @@
+<!doctype html>
+<html lang="zh-CN" data-pointer="fine">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2322e5ff' stroke-width='2'%3E%3Cpath d='M3 20h18M5 20V10l5-3v13M10 20V5l5-2v17M15 20v-8l4 2v6'/%3E%3C/svg%3E" />
+  <title>Roami World · 智能体市长（Agent Mayor）3D 交互原型</title>
+  <style>
+    :root {
+      --bg-base: #0d1117;
+      --glass-bg: rgba(16, 22, 33, 0.78);
+      --glass-bg-strong: rgba(14, 20, 31, 0.88);
+      --glass-surface: rgba(255, 255, 255, 0.055);
+      --glass-surface-hover: rgba(255, 255, 255, 0.105);
+      --glass-border: rgba(230, 240, 255, 0.15);
+      --glass-border-subtle: rgba(230, 240, 255, 0.09);
+      --glass-sheen: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+      --glass-shadow: 0 14px 36px rgba(6, 13, 24, 0.42);
+      --glass-blur: blur(18px) saturate(145%);
+
+      --text-bright: #f0f6fc;
+      --text-secondary: #c2ccd8;
+      --text-dim: #8b9bb0;
+
+      --accent: #58a6ff;
+      --accent-solid: #1f6feb;
+      --accent-soft: rgba(88, 166, 255, 0.16);
+      --accent-border: rgba(88, 166, 255, 0.44);
+
+      --cyan: #22e5ff;
+      --cyan-soft: rgba(34, 229, 255, 0.15);
+      --cyan-border: rgba(34, 229, 255, 0.45);
+
+      --ok: #3fb950;
+      --ok-solid: #238636;
+      --ok-soft: rgba(63, 185, 80, 0.17);
+      --ok-border: rgba(63, 185, 80, 0.46);
+
+      --warn: #e3b341;
+      --warn-soft: rgba(227, 179, 65, 0.18);
+      --warn-border: rgba(227, 179, 65, 0.48);
+
+      --danger: #f85149;
+      --danger-soft: rgba(248, 81, 73, 0.18);
+      --danger-border: rgba(248, 81, 73, 0.52);
+
+      --r-xs: 6px;
+      --r-sm: 10px;
+      --r-card: 14px;
+      --r-pill: 999px;
+
+      --sp-1: 4px;
+      --sp-2: 8px;
+      --sp-3: 12px;
+      --sp-4: 16px;
+      --sp-5: 20px;
+
+      --fs-micro: 11px;
+      --fs-meta: 12px;
+      --fs-sm: 13px;
+      --fs-body: 14px;
+      --fs-lg: 15px;
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #87c8f2;
+      color: var(--text-bright);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-size: var(--fs-sm);
+      -webkit-font-smoothing: antialiased;
+      user-select: none;
+    }
+
+    button {
+      font: inherit;
+      color: inherit;
+      background: none;
+      border: none;
+      padding: 0;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+    button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    button:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .icon {
+      width: 15px;
+      height: 15px;
+      flex-shrink: 0;
+      stroke: currentColor;
+      stroke-width: 1.8;
+      fill: none;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    .icon-xs { width: 12px; height: 12px; }
+    .icon-sm { width: 14px; height: 14px; }
+    .icon-lg { width: 18px; height: 18px; }
+
+    /* ── Full-bleed 3D / 2.5D Stage ── */
+    #stage {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: linear-gradient(180deg, #5daae8 0%, #9fd7fa 52%, #dff2ff 100%);
+    }
+    #scene3d, #scene2d {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      cursor: grab;
+    }
+    #scene3d:active, #scene2d:active { cursor: grabbing; }
+    #scene2d { display: none; }
+
+    #worldLabels {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 5;
+      overflow: hidden;
+    }
+
+    .world-tag {
+      position: absolute;
+      transform: translate(-50%, -100%);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 9px;
+      border-radius: var(--r-pill);
+      background: rgba(11, 20, 33, 0.78);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border: 1px solid var(--cyan-border);
+      color: #c8f9ff;
+      font-size: var(--fs-micro);
+      font-weight: 600;
+      white-space: nowrap;
+      box-shadow: 0 6px 18px rgba(0, 212, 255, 0.22);
+      transition: opacity 0.25s ease;
+    }
+    .world-tag.built {
+      border-color: var(--ok-border);
+      color: #c8f7d0;
+      box-shadow: 0 6px 18px rgba(63, 185, 80, 0.24);
+    }
+    .world-tag-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--cyan);
+      box-shadow: 0 0 8px var(--cyan);
+    }
+    .world-tag.built .world-tag-dot {
+      background: var(--ok);
+      box-shadow: 0 0 8px var(--ok);
+    }
+
+    /* ── Glass Surfaces ── */
+    .hud-capsule {
+      pointer-events: auto;
+      display: inline-flex;
+      align-items: center;
+      gap: var(--sp-2);
+      min-height: 40px;
+      padding: 4px 10px;
+      border-radius: var(--r-pill);
+      border: 1px solid var(--glass-border);
+      background: var(--glass-bg);
+      backdrop-filter: var(--glass-blur);
+      -webkit-backdrop-filter: var(--glass-blur);
+      box-shadow: var(--glass-shadow), var(--glass-sheen);
+    }
+
+    .hud-panel {
+      pointer-events: auto;
+      border-radius: var(--r-card);
+      border: 1px solid var(--glass-border);
+      background: var(--glass-bg-strong);
+      backdrop-filter: var(--glass-blur);
+      -webkit-backdrop-filter: var(--glass-blur);
+      box-shadow: var(--glass-shadow), var(--glass-sheen);
+    }
+
+    /* ── Top Minimal Frosted HUD ── */
+    .hud-top {
+      position: fixed;
+      top: 14px;
+      left: 14px;
+      right: 424px;
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      align-items: center;
+      gap: 10px;
+      pointer-events: none;
+      z-index: 12;
+      transition: right 0.22s ease;
+    }
+    .brand-capsule { justify-self: start; }
+    .wallet-capsule { justify-self: center; }
+    body.studio-collapsed .hud-top {
+      right: 72px;
+    }
+
+    .brand-capsule {
+      padding: 4px 12px 4px 6px;
+      gap: 8px;
+    }
+    .brand-emblem {
+      width: 28px;
+      height: 28px;
+      border-radius: var(--r-pill);
+      background: linear-gradient(135deg, rgba(34, 229, 255, 0.26), rgba(88, 166, 255, 0.26));
+      border: 1px solid var(--cyan-border);
+      color: var(--cyan);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+    .brand-title {
+      font-size: var(--fs-body);
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      white-space: nowrap;
+    }
+    .brand-sep {
+      width: 1px;
+      height: 14px;
+      background: var(--glass-border);
+    }
+    .brand-tag {
+      font-size: var(--fs-meta);
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+    .level-pill {
+      padding: 2px 8px;
+      border-radius: var(--r-pill);
+      background: linear-gradient(135deg, var(--accent-solid), var(--accent));
+      color: #ffffff;
+      font-size: var(--fs-micro);
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    /* Center Dual Wallet Capsule */
+    .wallet-capsule {
+      padding: 4px 6px;
+      gap: 6px;
+    }
+    .wallet-chip {
+      height: 30px;
+      padding: 0 10px 0 5px;
+      border-radius: var(--r-pill);
+      border: 1px solid var(--glass-border-subtle);
+      background: var(--glass-surface);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: var(--fs-meta);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      transition: border-color 0.25s, background 0.25s;
+    }
+    .wallet-chip.pulse-spend {
+      border-color: var(--warn-border);
+      background: var(--warn-soft);
+    }
+    .wallet-chip.pulse-refund {
+      border-color: var(--ok-border);
+      background: var(--ok-soft);
+    }
+    .wallet-icon {
+      width: 22px;
+      height: 22px;
+      border-radius: var(--r-pill);
+      display: grid;
+      place-items: center;
+    }
+    .wallet-chip.credits .wallet-icon {
+      background: var(--warn-soft);
+      color: var(--warn);
+    }
+    .wallet-chip.reputation .wallet-icon {
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .wallet-label {
+      color: var(--text-dim);
+      font-size: var(--fs-meta);
+    }
+    .wallet-val {
+      font-size: var(--fs-sm);
+      font-weight: 700;
+      color: var(--text-bright);
+    }
+    .wallet-delta {
+      font-size: var(--fs-micro);
+      font-weight: 700;
+      padding: 1px 6px;
+      border-radius: var(--r-pill);
+      opacity: 0;
+      transition: opacity 0.25s;
+    }
+    .wallet-delta.show { opacity: 1; }
+    .wallet-delta.neg { background: var(--warn-soft); color: var(--warn); }
+    .wallet-delta.pos { background: var(--ok-soft); color: var(--ok); }
+
+    /* Camera quick reset pill */
+    .cam-btn {
+      width: 30px;
+      height: 30px;
+      border-radius: var(--r-pill);
+      color: var(--text-secondary);
+      transition: background 0.15s, color 0.15s;
+    }
+    :where(html[data-pointer="fine"]) .cam-btn:hover {
+      background: var(--glass-surface-hover);
+      color: var(--text-bright);
+    }
+
+    /* ── Bottom-Left Real-Time Clock & 4 Infrastructure Bar ── */
+    .hud-bottom-left {
+      position: fixed;
+      left: 14px;
+      bottom: 14px;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 8px;
+      pointer-events: none;
+      z-index: 12;
+      max-width: calc(100vw - 440px);
+    }
+
+    .status-toast {
+      pointer-events: auto;
+      display: none;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 12px;
+      border-radius: var(--r-pill);
+      background: var(--glass-bg-strong);
+      backdrop-filter: var(--glass-blur);
+      border: 1px solid var(--cyan-border);
+      box-shadow: var(--glass-shadow);
+      font-size: var(--fs-meta);
+      color: var(--text-bright);
+      animation: fadeSlideUp 0.22s ease;
+    }
+    .status-toast.visible { display: inline-flex; }
+    .status-toast.ok { border-color: var(--ok-border); }
+    .status-toast.warn { border-color: var(--warn-border); }
+    @keyframes fadeSlideUp {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .sim-dock {
+      padding: 5px 10px;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .sim-clock {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: var(--fs-meta);
+      color: var(--text-bright);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .sim-clock .icon { color: var(--warn); }
+    .sim-tz {
+      font-size: var(--fs-micro);
+      color: var(--text-dim);
+      font-weight: 500;
+    }
+    .sim-divider {
+      width: 1px;
+      height: 18px;
+      background: var(--glass-border);
+    }
+
+    .utility-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .utility-pair {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px;
+      border-radius: var(--r-pill);
+      border: 1px solid var(--glass-border);
+      background: rgba(255, 255, 255, 0.04);
+      gap: 2px;
+      transition: border-color 0.25s, background 0.25s;
+    }
+    .utility-pair.shortage {
+      border-color: var(--danger-border);
+      background: rgba(248, 81, 73, 0.12);
+    }
+    .utility-pair.tight {
+      border-color: var(--warn-border);
+      background: rgba(227, 179, 65, 0.12);
+    }
+    .utility-pair.ok {
+      border-color: var(--ok-border);
+      background: rgba(63, 185, 80, 0.10);
+    }
+    .utility-pair-sep {
+      width: 1px;
+      height: 14px;
+      background: var(--glass-border);
+    }
+
+    .util-chip {
+      height: 26px;
+      padding: 0 8px;
+      border-radius: var(--r-pill);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: var(--fs-micro);
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      border: 1px solid transparent;
+      transition: background 0.28s, color 0.28s, border-color 0.28s;
+    }
+    .util-chip.solo {
+      border-color: var(--glass-border-subtle);
+      background: rgba(255, 255, 255, 0.04);
+    }
+    .util-chip.ok {
+      color: #8ee59b;
+    }
+    .util-chip.solo.ok {
+      border-color: var(--ok-border);
+      background: var(--ok-soft);
+    }
+    .util-chip.tight {
+      color: #f6cf6b;
+    }
+    .util-chip.solo.tight {
+      border-color: var(--warn-border);
+      background: var(--warn-soft);
+    }
+    .util-chip.shortage {
+      color: #ff9c96;
+      animation: utilPulse 1.7s ease-in-out infinite;
+    }
+    .util-chip.solo.shortage {
+      border-color: var(--danger-border);
+      background: var(--danger-soft);
+    }
+    @keyframes utilPulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.72; }
+    }
+    .util-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+    .util-chip.ok .util-dot { background: var(--ok); }
+    .util-chip.tight .util-dot { background: var(--warn); }
+    .util-chip.shortage .util-dot { background: var(--danger); }
+
+    .sim-engine-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: var(--fs-micro);
+      color: var(--text-dim);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .live-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--ok);
+    }
+
+    /* ── Right Floating Frosted Glass: AI Mayor Studio ── */
+    .studio-dock {
+      position: fixed;
+      top: 14px;
+      right: 14px;
+      bottom: 14px;
+      width: 396px;
+      max-width: calc(100vw - 28px);
+      display: flex;
+      flex-direction: column;
+      z-index: 15;
+      overflow: hidden;
+      transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s;
+    }
+    body.studio-collapsed .studio-dock {
+      transform: translateX(calc(100% + 20px));
+      opacity: 0;
+      pointer-events: none;
+    }
+    .studio-reopen-btn {
+      position: fixed;
+      top: 14px;
+      right: 14px;
+      z-index: 16;
+      height: 40px;
+      padding: 0 14px;
+      border-radius: var(--r-pill);
+      border: 1px solid var(--cyan-border);
+      background: var(--glass-bg-strong);
+      backdrop-filter: var(--glass-blur);
+      color: var(--cyan);
+      font-size: var(--fs-meta);
+      font-weight: 600;
+      box-shadow: var(--glass-shadow);
+      display: none;
+    }
+    body.studio-collapsed .studio-reopen-btn {
+      display: inline-flex;
+    }
+
+    .studio-header {
+      padding: 13px 15px 11px;
+      border-bottom: 1px solid var(--glass-border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+    .studio-title-wrap {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-width: 0;
+    }
+    .studio-avatar {
+      width: 30px;
+      height: 30px;
+      border-radius: var(--r-sm);
+      background: linear-gradient(135deg, rgba(34, 229, 255, 0.22), rgba(88, 166, 255, 0.28));
+      border: 1px solid var(--cyan-border);
+      color: var(--cyan);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+    .studio-title {
+      margin: 0;
+      font-size: var(--fs-lg);
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+    .studio-subtitle {
+      font-size: var(--fs-micro);
+      color: var(--text-dim);
+      margin-top: 1px;
+    }
+    .studio-header-right {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .state-badge {
+      padding: 3px 8px;
+      border-radius: var(--r-pill);
+      font-size: var(--fs-micro);
+      font-weight: 600;
+      background: var(--glass-surface);
+      border: 1px solid var(--glass-border);
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+    .state-badge.scanning {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      color: var(--accent);
+    }
+    .state-badge.blueprint {
+      background: var(--cyan-soft);
+      border-color: var(--cyan-border);
+      color: var(--cyan);
+    }
+    .state-badge.built {
+      background: var(--ok-soft);
+      border-color: var(--ok-border);
+      color: var(--ok);
+    }
+
+    .studio-body {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 12px 14px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      scrollbar-width: thin;
+      scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+    }
+    .studio-body::-webkit-scrollbar { width: 5px; }
+    .studio-body::-webkit-scrollbar-thumb {
+      background: rgba(255, 255, 255, 0.16);
+      border-radius: 99px;
+    }
+
+    .section-block {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .section-label {
+      font-size: var(--fs-micro);
+      font-weight: 700;
+      color: var(--text-dim);
+      letter-spacing: 0.03em;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .section-meta {
+      font-size: var(--fs-micro);
+      color: var(--text-dim);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* ① Aesthetic Style Selector */
+    .style-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+    }
+    .style-card {
+      padding: 8px 8px 9px;
+      border-radius: var(--r-sm);
+      border: 1px solid var(--glass-border-subtle);
+      background: var(--glass-surface);
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      text-align: left;
+      gap: 4px;
+      transition: border-color 0.16s, background 0.16s, transform 0.12s;
+    }
+    :where(html[data-pointer="fine"]) .style-card:hover {
+      border-color: var(--glass-border);
+      background: var(--glass-surface-hover);
+    }
+    .style-card.active {
+      border-color: var(--cyan-border);
+      background: linear-gradient(180deg, rgba(34, 229, 255, 0.14), rgba(34, 229, 255, 0.05));
+      box-shadow: inset 0 1px 0 rgba(34, 229, 255, 0.28);
+    }
+    .style-card-top {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      color: var(--text-dim);
+    }
+    .style-card.active .style-card-top { color: var(--cyan); }
+    .style-name {
+      font-size: var(--fs-meta);
+      font-weight: 700;
+      color: var(--text-bright);
+      line-height: 1.25;
+    }
+    .style-brief {
+      font-size: 10.5px;
+      color: var(--text-dim);
+      line-height: 1.3;
+    }
+
+    /* ② Governance Mode Guardrail */
+    .mode-switch {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 4px;
+      padding: 3px;
+      border-radius: var(--r-sm);
+      background: rgba(0, 0, 0, 0.25);
+      border: 1px solid var(--glass-border-subtle);
+    }
+    .mode-tab {
+      height: 30px;
+      border-radius: 7px;
+      font-size: var(--fs-meta);
+      font-weight: 600;
+      color: var(--text-dim);
+      transition: background 0.15s, color 0.15s;
+    }
+    :where(html[data-pointer="fine"]) .mode-tab:hover { color: var(--text-bright); }
+    .mode-tab.active {
+      background: var(--accent-soft);
+      color: var(--accent);
+      border: 1px solid var(--accent-border);
+    }
+    .mode-tab.active.auto-mode {
+      background: var(--ok-soft);
+      color: #8ee59b;
+      border-color: var(--ok-border);
+    }
+
+    .guardrail-box {
+      padding: 9px 11px;
+      border-radius: var(--r-sm);
+      border: 1px solid var(--glass-border-subtle);
+      background: rgba(255, 255, 255, 0.035);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .guardrail-note {
+      font-size: var(--fs-micro);
+      color: var(--text-secondary);
+      line-height: 1.45;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .guardrail-note .icon { color: var(--accent); }
+    .slider-row {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .slider-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: var(--fs-micro);
+      color: var(--text-secondary);
+    }
+    .slider-head strong {
+      color: var(--warn);
+      font-variant-numeric: tabular-nums;
+    }
+    input[type="range"].budget-slider {
+      width: 100%;
+      accent-color: var(--accent);
+      height: 5px;
+      cursor: pointer;
+    }
+    .cron-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-top: 6px;
+      border-top: 1px solid var(--glass-border-subtle);
+      font-size: var(--fs-micro);
+      color: var(--text-secondary);
+    }
+    .toggle-pill {
+      width: 34px;
+      height: 19px;
+      border-radius: var(--r-pill);
+      background: rgba(255, 255, 255, 0.16);
+      position: relative;
+      transition: background 0.18s;
+      flex-shrink: 0;
+    }
+    .toggle-pill::after {
+      content: "";
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 15px;
+      height: 15px;
+      border-radius: 50%;
+      background: #ffffff;
+      transition: transform 0.18s;
+    }
+    .toggle-pill.on { background: var(--ok-solid); }
+    .toggle-pill.on::after { transform: translateX(15px); }
+
+    /* Primary Patrol CTA */
+    .btn-patrol {
+      width: 100%;
+      height: 40px;
+      border-radius: var(--r-sm);
+      background: linear-gradient(135deg, #1b78f2 0%, #0ea5c6 100%);
+      border: 1px solid rgba(114, 224, 255, 0.45);
+      color: #ffffff;
+      font-size: var(--fs-sm);
+      font-weight: 700;
+      box-shadow: 0 6px 20px rgba(14, 165, 198, 0.32);
+      transition: filter 0.16s, transform 0.12s;
+    }
+    :where(html[data-pointer="fine"]) .btn-patrol:hover:not(:disabled) {
+      filter: brightness(1.1);
+      transform: translateY(-1px);
+    }
+    .btn-patrol.running {
+      background: linear-gradient(135deg, #1f5299 0%, #156d82 100%);
+    }
+
+    /* ③ CLI Protocol Trace List */
+    .trace-list {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .trace-item {
+      border-radius: var(--r-sm);
+      border: 1px solid var(--glass-border-subtle);
+      background: rgba(8, 13, 21, 0.56);
+      overflow: hidden;
+      transition: border-color 0.2s, background 0.2s;
+    }
+    .trace-item.running {
+      border-color: var(--accent-border);
+      background: rgba(31, 111, 235, 0.12);
+    }
+    .trace-item.done {
+      border-color: rgba(63, 185, 80, 0.32);
+    }
+    .trace-head {
+      width: 100%;
+      padding: 7px 9px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      text-align: left;
+    }
+    :where(html[data-pointer="fine"]) .trace-head:hover {
+      background: rgba(255, 255, 255, 0.04);
+    }
+    .trace-left {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+    }
+    .trace-status-icon {
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--text-dim);
+      font-size: 10px;
+      font-weight: 700;
+    }
+    .trace-item.running .trace-status-icon {
+      background: var(--accent-soft);
+      color: var(--accent);
+      animation: spinSlow 1.1s linear infinite;
+    }
+    .trace-item.done .trace-status-icon {
+      background: var(--ok-soft);
+      color: var(--ok);
+    }
+    @keyframes spinSlow {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+    .trace-cmd-wrap {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
+    .trace-cmd {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-bright);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .trace-summary {
+      font-size: 10.5px;
+      color: var(--text-dim);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .trace-right {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 10.5px;
+      color: var(--text-dim);
+      flex-shrink: 0;
+      font-variant-numeric: tabular-nums;
+    }
+    .trace-chevron {
+      transition: transform 0.16s;
+    }
+    .trace-item.open .trace-chevron {
+      transform: rotate(90deg);
+    }
+    .trace-payload {
+      display: none;
+      margin: 0;
+      padding: 8px 10px;
+      border-top: 1px solid var(--glass-border-subtle);
+      background: rgba(5, 8, 14, 0.72);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
+      font-size: 10.5px;
+      line-height: 1.45;
+      color: #a5d6ff;
+      white-space: pre-wrap;
+      word-break: break-word;
+      max-height: 165px;
+      overflow-y: auto;
+      user-select: text;
+    }
+    .trace-item.open .trace-payload {
+      display: block;
+    }
+
+    /* Blueprint Proposal Summary Card */
+    .proposal-card {
+      padding: 11px 12px;
+      border-radius: var(--r-sm);
+      border: 1px solid var(--cyan-border);
+      background: linear-gradient(180deg, rgba(34, 229, 255, 0.11), rgba(14, 24, 38, 0.74));
+      display: none;
+      flex-direction: column;
+      gap: 9px;
+      animation: fadeSlideUp 0.22s ease;
+    }
+    .proposal-card.visible { display: flex; }
+    .proposal-card.guardrail-warn {
+      border-color: var(--warn-border);
+      background: linear-gradient(180deg, rgba(227, 179, 65, 0.12), rgba(18, 22, 32, 0.78));
+    }
+    .proposal-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .proposal-title {
+      font-size: var(--fs-sm);
+      font-weight: 700;
+      color: #c8f9ff;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .proposal-cost {
+      padding: 2px 8px;
+      border-radius: var(--r-pill);
+      background: var(--warn-soft);
+      border: 1px solid var(--warn-border);
+      color: var(--warn);
+      font-size: var(--fs-micro);
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+    .proposal-critique {
+      margin: 0;
+      font-size: var(--fs-meta);
+      color: var(--text-secondary);
+      line-height: 1.5;
+    }
+    .guardrail-banner {
+      display: none;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 8px;
+      border-radius: var(--r-xs);
+      background: var(--warn-soft);
+      border: 1px solid var(--warn-border);
+      color: #f6cf6b;
+      font-size: var(--fs-micro);
+      line-height: 1.4;
+    }
+    .guardrail-banner.show { display: flex; }
+
+    .delta-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+    }
+    .delta-box {
+      padding: 6px 8px;
+      border-radius: var(--r-xs);
+      background: rgba(8, 14, 24, 0.58);
+      border: 1px solid var(--glass-border-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .delta-label {
+      font-size: 10.5px;
+      color: var(--text-dim);
+    }
+    .delta-vals {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: var(--fs-meta);
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+    .val-low { color: #ff9c96; }
+    .val-tight { color: #f6cf6b; }
+    .val-ok { color: #8ee59b; }
+
+    .ops-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+    .op-chip {
+      padding: 3px 7px;
+      border-radius: var(--r-pill);
+      background: rgba(34, 229, 255, 0.11);
+      border: 1px solid rgba(34, 229, 255, 0.28);
+      color: #ccf7ff;
+      font-size: 10.5px;
+      font-weight: 500;
+    }
+
+    .proposal-actions {
+      display: grid;
+      grid-template-columns: 1.35fr 1fr;
+      gap: 7px;
+    }
+    .btn-approve {
+      height: 36px;
+      border-radius: var(--r-sm);
+      background: var(--ok-solid);
+      border: 1px solid rgba(111, 227, 130, 0.45);
+      color: #ffffff;
+      font-size: var(--fs-meta);
+      font-weight: 700;
+      transition: filter 0.15s, transform 0.12s;
+    }
+    :where(html[data-pointer="fine"]) .btn-approve:hover:not(:disabled) {
+      filter: brightness(1.12);
+      transform: translateY(-1px);
+    }
+    .btn-secondary {
+      height: 36px;
+      border-radius: var(--r-sm);
+      background: var(--glass-surface);
+      border: 1px solid var(--glass-border);
+      color: var(--text-bright);
+      font-size: var(--fs-meta);
+      font-weight: 600;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    :where(html[data-pointer="fine"]) .btn-secondary:hover:not(:disabled) {
+      background: var(--glass-surface-hover);
+      border-color: var(--cyan-border);
+    }
+    .btn-reject-row {
+      display: flex;
+      justify-content: flex-end;
+    }
+    .btn-ghost-sm {
+      height: 24px;
+      padding: 0 8px;
+      border-radius: var(--r-xs);
+      font-size: var(--fs-micro);
+      color: var(--text-dim);
+      border: 1px solid transparent;
+    }
+    :where(html[data-pointer="fine"]) .btn-ghost-sm:hover {
+      color: var(--text-bright);
+      border-color: var(--glass-border);
+      background: var(--glass-surface);
+    }
+
+    /* Audit Log & One-Click Undo */
+    .audit-section {
+      border-top: 1px solid var(--glass-border-subtle);
+      padding-top: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .btn-undo-highlight {
+      height: 26px;
+      padding: 0 10px;
+      border-radius: var(--r-pill);
+      background: var(--glass-surface);
+      border: 1px solid var(--glass-border);
+      color: var(--text-dim);
+      font-size: var(--fs-micro);
+      font-weight: 700;
+      transition: all 0.2s;
+    }
+    .btn-undo-highlight.active {
+      background: var(--warn-soft);
+      border-color: var(--warn-border);
+      color: #ffd670;
+      box-shadow: 0 0 14px rgba(227, 179, 65, 0.22);
+    }
+    :where(html[data-pointer="fine"]) .btn-undo-highlight.active:hover {
+      background: rgba(227, 179, 65, 0.28);
+    }
+
+    .audit-list {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .audit-empty {
+      padding: 10px;
+      border-radius: var(--r-sm);
+      border: 1px dashed var(--glass-border-subtle);
+      color: var(--text-dim);
+      font-size: var(--fs-micro);
+      text-align: center;
+    }
+    .audit-entry {
+      padding: 8px 10px;
+      border-radius: var(--r-sm);
+      border: 1px solid var(--glass-border-subtle);
+      background: rgba(8, 13, 22, 0.62);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .audit-entry.commit { border-left: 3px solid var(--ok); }
+    .audit-entry.rollback { border-left: 3px solid var(--warn); opacity: 0.85; }
+    .audit-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: var(--fs-micro);
+    }
+    .audit-badge {
+      padding: 1px 6px;
+      border-radius: var(--r-pill);
+      font-size: 10px;
+      font-weight: 700;
+    }
+    .audit-badge.commit { background: var(--ok-soft); color: #8ee59b; }
+    .audit-badge.auto { background: var(--cyan-soft); color: var(--cyan); }
+    .audit-badge.rollback { background: var(--warn-soft); color: var(--warn); }
+    .audit-time {
+      color: var(--text-dim);
+      font-variant-numeric: tabular-nums;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .audit-desc {
+      font-size: var(--fs-meta);
+      color: var(--text-bright);
+      font-weight: 600;
+    }
+    .audit-hash {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 10px;
+      color: var(--text-dim);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    @media (max-width: 1080px) {
+      .hud-top { right: 14px; flex-wrap: wrap; }
+      .studio-dock { top: 64px; width: 356px; }
+    }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <canvas id="scene3d"></canvas>
+    <canvas id="scene2d"></canvas>
+  </div>
+  <div id="worldLabels" aria-hidden="true"></div>
+
+  <!-- Top Minimal Frosted Glass Capsules -->
+  <header class="hud-top">
+    <div class="hud-capsule brand-capsule">
+      <span class="brand-emblem" aria-hidden="true">
+        <svg class="icon" viewBox="0 0 24 24">
+          <path d="M3 20h18" />
+          <path d="M5 20V10l5-3v13" />
+          <path d="M10 20V5l5-2v17" />
+          <path d="M15 20v-8l4 2v6" />
+        </svg>
+      </span>
+      <span class="brand-title">Roami World</span>
+      <span class="brand-sep" aria-hidden="true"></span>
+      <span class="brand-tag">智能体市长原型</span>
+      <span class="level-pill">Lv.8 南湾起步区</span>
+      <button type="button" class="cam-btn" id="btnResetCam" title="重置视角" aria-label="重置视角">
+        <svg class="icon icon-sm" viewBox="0 0 24 24">
+          <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+          <path d="M3 3v5h5" />
+        </svg>
+      </button>
+    </div>
+
+    <div class="hud-capsule wallet-capsule" aria-label="城市双钱包">
+      <div class="wallet-chip credits" id="chipCredits">
+        <span class="wallet-icon" aria-hidden="true">
+          <svg class="icon icon-sm" viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="8" />
+            <path d="M12 8v8" />
+            <path d="M9.5 10.5c0-1 1.1-1.5 2.5-1.5s2.5.5 2.5 1.5-1.1 1.5-2.5 1.5-2.5.5-2.5 1.5 1.1 1.5 2.5 1.5 2.5-.5 2.5-1.5" />
+          </svg>
+        </span>
+        <span class="wallet-label">资金</span>
+        <strong class="wallet-val" id="valCredits">1,480</strong>
+        <span class="wallet-delta" id="deltaCredits"></span>
+      </div>
+
+      <div class="wallet-chip reputation" id="chipReputation">
+        <span class="wallet-icon" aria-hidden="true">
+          <svg class="icon icon-sm" viewBox="0 0 24 24">
+            <polygon points="12 3 14.9 8.9 21.4 9.8 16.7 14.4 17.8 20.8 12 17.8 6.2 20.8 7.3 14.4 2.6 9.8 9.1 8.9 12 3" />
+          </svg>
+        </span>
+        <span class="wallet-label">声望</span>
+        <strong class="wallet-val" id="valReputation">320</strong>
+        <span class="wallet-delta" id="deltaReputation"></span>
+      </div>
+    </div>
+  </header>
+
+  <!-- Bottom-Left Real-Time Clock & 4 Infrastructure Bars -->
+  <div class="hud-bottom-left">
+    <div class="status-toast" id="statusToast" role="status" aria-live="polite">
+      <svg class="icon icon-sm" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9" />
+        <path d="M9 12l2 2 4-4" />
+      </svg>
+      <span id="statusToastText"></span>
+    </div>
+
+    <div class="hud-capsule sim-dock" role="region" aria-label="城市实时状态与基建">
+      <span class="sim-clock">
+        <svg class="icon icon-sm" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="4" />
+          <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+        </svg>
+        <strong id="clockTime">--:--</strong>
+        <span class="sim-tz" id="clockTz">UTC+8</span>
+      </span>
+
+      <span class="sim-divider" aria-hidden="true"></span>
+
+      <div class="utility-group" aria-label="电力算力通信供水状态">
+        <!-- Grouped [电力 · 算力] -->
+        <div class="utility-pair shortage" id="pairPowerCompute" title="电力与算力成组供需监测">
+          <span class="util-chip ok" id="utilPower">
+            <svg class="icon icon-xs" viewBox="0 0 24 24">
+              <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+            </svg>
+            <span>电力</span>
+            <strong id="pctPower">108%</strong>
+            <span class="util-dot"></span>
+          </span>
+          <span class="utility-pair-sep" aria-hidden="true"></span>
+          <span class="util-chip shortage" id="utilCompute">
+            <svg class="icon icon-xs" viewBox="0 0 24 24">
+              <rect x="6" y="6" width="12" height="12" rx="2" />
+              <path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4" />
+            </svg>
+            <span>算力</span>
+            <strong id="pctCompute">68%</strong>
+            <span class="util-dot"></span>
+          </span>
+        </div>
+
+        <!-- 通信 -->
+        <span class="util-chip solo tight" id="utilComms" title="低空与滨海通信基站覆盖">
+          <svg class="icon icon-xs" viewBox="0 0 24 24">
+            <path d="M12 20v-8" />
+            <circle cx="12" cy="10" r="2" />
+            <path d="M8.5 13.5a5 5 0 0 1 0-7" />
+            <path d="M15.5 6.5a5 5 0 0 1 0 7" />
+            <path d="M5.5 16.5a9 9 0 0 1 0-13" />
+            <path d="M18.5 3.5a9 9 0 0 1 0 13" />
+          </svg>
+          <span>通信</span>
+          <strong id="pctComms">74%</strong>
+          <span class="util-dot"></span>
+        </span>
+
+        <!-- 供水 -->
+        <span class="util-chip solo ok" id="utilWater" title="淡水净化与管网水压">
+          <svg class="icon icon-xs" viewBox="0 0 24 24">
+            <path d="M12 3s6 6.8 6 11a6 6 0 1 1-12 0c0-4.2 6-11 6-11z" />
+          </svg>
+          <span>供水</span>
+          <strong id="pctWater">104%</strong>
+          <span class="util-dot"></span>
+        </span>
+      </div>
+
+      <span class="sim-divider" aria-hidden="true"></span>
+
+      <span class="sim-engine-badge" id="engineBadge">
+        <span class="live-dot"></span>
+        <span id="engineText">3D · 30 FPS</span>
+      </span>
+    </div>
+  </div>
+
+  <!-- Studio Reopen Pill (when collapsed) -->
+  <button type="button" class="studio-reopen-btn" id="btnReopenStudio">
+    <svg class="icon icon-sm" viewBox="0 0 24 24">
+      <path d="M12 3l2.2 4.8L19 10l-4.8 2.2L12 17l-2.2-4.8L5 10l4.8-2.2L12 3z" />
+    </svg>
+    <span>AI 市长工作室</span>
+  </button>
+
+  <!-- Right Floating Frosted Glass: AI Mayor Studio -->
+  <aside class="hud-panel studio-dock" aria-label="AI 市长工作室">
+    <div class="studio-header">
+      <div class="studio-title-wrap">
+        <span class="studio-avatar" aria-hidden="true">
+          <svg class="icon" viewBox="0 0 24 24">
+            <path d="M12 3l2.2 4.8L19 10l-4.8 2.2L12 17l-2.2-4.8L5 10l4.8-2.2L12 3z" />
+            <path d="M5 19h14" />
+          </svg>
+        </span>
+        <div>
+          <h1 class="studio-title">AI 市长工作室</h1>
+          <div class="studio-subtitle">标准 CLI 协议 · 多模态审美 · 安全护栏</div>
+        </div>
+      </div>
+      <div class="studio-header-right">
+        <span class="state-badge" id="mayorStateBadge">待命巡城</span>
+        <button type="button" class="cam-btn" id="btnCollapseStudio" title="收起工作室" aria-label="收起工作室">
+          <svg class="icon icon-sm" viewBox="0 0 24 24">
+            <path d="M9 6l6 6-6 6" />
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="studio-body">
+      <!-- ① Aesthetic Style Switch -->
+      <section class="section-block">
+        <div class="section-head">
+          <span class="section-label">
+            <svg class="icon icon-xs" viewBox="0 0 24 24">
+              <circle cx="12" cy="12" r="9" />
+              <path d="M12 3v18M3 12h18" />
+            </svg>
+            市长审美流派
+          </span>
+          <span class="section-meta" id="styleMetaHint">3 选 1 实时生效</span>
+        </div>
+
+        <div class="style-grid" id="styleGrid">
+          <button type="button" class="style-card active" data-style="solarpunk">
+            <span class="style-card-top">
+              <svg class="icon icon-sm" viewBox="0 0 24 24">
+                <circle cx="12" cy="12" r="4" />
+                <path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3" />
+              </svg>
+            </span>
+            <span class="style-name">太阳朋克海湾</span>
+            <span class="style-brief">海景留白、风铃木、法拉第海岬</span>
+          </button>
+
+          <button type="button" class="style-card" data-style="cyberport">
+            <span class="style-card-top">
+              <svg class="icon icon-sm" viewBox="0 0 24 24">
+                <path d="M6 21V7l6-4 6 4v14" />
+                <path d="M10 11h4M10 15h4M12 3v4" />
+              </svg>
+            </span>
+            <span class="style-name">赛博算力港</span>
+            <span class="style-brief">摩天楼、AI 算力中心、低空枢纽</span>
+          </button>
+
+          <button type="button" class="style-card" data-style="balanced">
+            <span class="style-card-top">
+              <svg class="icon icon-sm" viewBox="0 0 24 24">
+                <path d="M12 3v18" />
+                <path d="M5 8h14" />
+                <path d="M7 8l-2 5h4l-2-5zM17 8l-2 5h4l-2-5z" />
+              </svg>
+            </span>
+            <span class="style-name">稳健均衡发展</span>
+            <span class="style-brief">补齐四项短板，兼顾绿地天际线</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- ② Governance Guardrails -->
+      <section class="section-block">
+        <div class="section-head">
+          <span class="section-label">
+            <svg class="icon icon-xs" viewBox="0 0 24 24">
+              <path d="M12 3l7 3v6c0 4.5-3 7.8-7 9-4-1.2-7-4.5-7-9V6l7-3z" />
+            </svg>
+            治理模式护栏
+          </span>
+          <span class="section-meta" id="guardrailMeta">默认人工审批</span>
+        </div>
+
+        <div class="mode-switch" role="tablist" aria-label="治理模式">
+          <button type="button" class="mode-tab active" data-mode="blueprint" role="tab" aria-selected="true">
+            蓝图提案模式
+          </button>
+          <button type="button" class="mode-tab" data-mode="delegated" role="tab" aria-selected="false">
+            授权托管模式
+          </button>
+        </div>
+
+        <div class="guardrail-box" id="guardrailBlueprintBox">
+          <div class="guardrail-note">
+            <svg class="icon icon-sm" viewBox="0 0 24 24">
+              <path d="M12 3l7 3v6c0 4.5-3 7.8-7 9-4-1.2-7-4.5-7-9V6l7-3z" />
+              <path d="M9 12l2 2 4-4" />
+            </svg>
+            <span>只生成 3D 青色蓝图虚影，绝不直接扣款；须人类市长点击批准后原子施工。</span>
+          </div>
+        </div>
+
+        <div class="guardrail-box" id="guardrailDelegatedBox" style="display:none;">
+          <div class="slider-row">
+            <div class="slider-head">
+              <span>每日自动预算上限</span>
+              <span><strong id="budgetCapVal">500</strong> 资金/天（余 <strong id="budgetRemVal">500</strong>）</span>
+            </div>
+            <input type="range" class="budget-slider" id="budgetSlider" min="240" max="800" step="20" value="500" />
+          </div>
+          <div class="cron-row">
+            <span>每日 19:00 定时巡城（预算内自动施工）</span>
+            <button type="button" class="toggle-pill on" id="btnCronToggle" role="switch" aria-checked="true" aria-label="每日 19:00 定时巡城"></button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ③ One-Click Standard Protocol Patrol -->
+      <section class="section-block">
+        <button type="button" class="btn-patrol" id="btnRunPatrol">
+          <svg class="icon" viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="8" />
+            <polygon points="10 8 16 12 10 16 10 8" />
+          </svg>
+          <span id="patrolBtnText">AI 市长巡城规划</span>
+        </button>
+
+        <div class="section-head" style="margin-top:2px;">
+          <span class="section-label">
+            <svg class="icon icon-xs" viewBox="0 0 24 24">
+              <polyline points="4 17 10 11 4 5" />
+              <line x1="12" y1="19" x2="20" y2="19" />
+            </svg>
+            标准 CLI 协议轨迹（点击展开 JSON）
+          </span>
+          <span class="section-meta" id="traceProgress">0 / 4</span>
+        </div>
+
+        <div class="trace-list" id="traceList"></div>
+      </section>
+
+      <!-- Proposal Preview Card -->
+      <section class="proposal-card" id="proposalCard" aria-live="polite">
+        <div class="proposal-head">
+          <span class="proposal-title">
+            <svg class="icon icon-sm" viewBox="0 0 24 24">
+              <polygon points="12 2 22 8.5 12 15 2 8.5 12 2" />
+              <polyline points="2 15.5 12 22 22 15.5" />
+            </svg>
+            <span id="proposalTitle">蓝图提案就绪</span>
+          </span>
+          <span class="proposal-cost" id="proposalCost">预估 420 资金</span>
+        </div>
+
+        <div class="guardrail-banner" id="guardrailBanner">
+          <svg class="icon icon-sm" viewBox="0 0 24 24">
+            <path d="M12 3l9 16H3L12 3z" />
+            <path d="M12 9v4M12 16h.01" />
+          </svg>
+          <span id="guardrailBannerText"></span>
+        </div>
+
+        <p class="proposal-critique" id="proposalCritique"></p>
+
+        <div class="delta-grid" id="proposalDeltas"></div>
+
+        <div class="ops-chips" id="proposalOps"></div>
+
+        <div class="proposal-actions">
+          <button type="button" class="btn-approve" id="btnApproveBlueprint">
+            <svg class="icon icon-sm" viewBox="0 0 24 24">
+              <polyline points="20 6 9 17 4 12" />
+            </svg>
+            <span>批准蓝图施工</span>
+          </button>
+          <button type="button" class="btn-secondary" id="btnSwitchStyle">
+            <svg class="icon icon-sm" viewBox="0 0 24 24">
+              <path d="M21 12a9 9 0 0 0-9-9 9.7 9.7 0 0 0-6.7 2.7L3 8" />
+              <path d="M3 3v5h5" />
+              <path d="M3 12a9 9 0 0 0 9 9 9.7 9.7 0 0 0 6.7-2.7L21 16" />
+            </svg>
+            <span>换个审美方案</span>
+          </button>
+        </div>
+        <div class="btn-reject-row">
+          <button type="button" class="btn-ghost-sm" id="btnRejectBlueprint">驳回重画</button>
+        </div>
+      </section>
+
+      <!-- Immutable Audit Log & One-Click Rollback -->
+      <section class="audit-section">
+        <div class="section-head">
+          <span class="section-label">
+            <svg class="icon icon-xs" viewBox="0 0 24 24">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+              <polyline points="14 2 14 8 20 8" />
+              <line x1="8" y1="13" x2="16" y2="13" />
+              <line x1="8" y1="17" x2="13" y2="17" />
+            </svg>
+            不可篡改审计日志
+          </span>
+          <button type="button" class="btn-undo-highlight" id="btnUndoAudit" disabled>
+            <svg class="icon icon-xs" viewBox="0 0 24 24">
+              <path d="M9 14L4 9l5-5" />
+              <path d="M20 20v-7a4 4 0 0 0-4-4H4" />
+            </svg>
+            <span>一键撤销</span>
+          </button>
+        </div>
+
+        <div class="audit-list" id="auditList">
+          <div class="audit-empty">尚无施工记录。批准蓝图或托管自动落地后，将写入可追溯哈希回执。</div>
+        </div>
+      </section>
+    </div>
+  </aside>
+
+  <script type="module">
+    // =========================================================================
+    // 1. CITY STATE & AESTHETIC BLUEPRINT CATALOG (ZERO EMOJI, REAL CLI SCHEMA)
+    // =========================================================================
+    const GRID_SIZE = 16;
+    const TILE = 2;
+
+    const INITIAL_STATE = {
+      credits: 1480,
+      reputation: 320,
+      utilities: {
+        power: { supply: 108, demand: 100 },
+        compute: { supply: 68, demand: 100 },
+        comms: { supply: 74, demand: 100 },
+        water: { supply: 104, demand: 100 },
+      },
+      greenRatio: 14.2,
+    };
+
+    const STYLE_ORDER = ['solarpunk', 'cyberport', 'balanced'];
+
+    const STYLES = {
+      solarpunk: {
+        id: 'solarpunk',
+        name: '太阳朋克慢造海湾',
+        shortName: '太阳朋克海湾',
+        cost: 420,
+        repGain: 18,
+        greenGain: 9.4,
+        cameraTarget: { x: 3.4, y: 0.9, z: 3.4, yaw: 0.60, pitch: 0.56, dist: 30.8 },
+        visionComment: '南岸天际线偏平、绿地占比 14.2%，海湾首排具备极佳观景视野；建议优先补齐算力与通信缺口，同时保留海景呼吸感，在法拉第海岬建灯塔式生态算力站，沿南岸栽种黄花风铃木林荫带并延伸亲水木栈桥。',
+        designSummary: '保留南岸海景通廊，以法拉第海岬算力灯塔 + 黄花风铃木林荫带 + 滨海观景廊与生态微基站组合，一次性补齐算力与通信短板并抬升滨海绿视率。',
+        deltas: { power: 6, compute: 44, comms: 34, water: 0 },
+        buildings: [
+          {
+            id: 'sp_lighthouse',
+            kind: 'faraday_lighthouse',
+            label: '法拉第海岬算力灯塔',
+            gx: 13, gz: 12, w: 1, d: 1, labelY: 6.4,
+            cost: 190,
+            role: '+34% 算力 · +10% 通信',
+          },
+          {
+            id: 'sp_grove',
+            kind: 'trumpet_grove',
+            label: '黄花风铃木林荫带',
+            gx: 5.5, gz: 10, w: 2, d: 1, labelY: 2.1,
+            cost: 80,
+            role: '+9% 绿地 · 微气候降温',
+          },
+          {
+            id: 'sp_promenade',
+            kind: 'coastal_promenade',
+            label: '海景留白步道与微基站',
+            gx: 9.5, gz: 10, w: 2, d: 1, labelY: 3.3,
+            cost: 85,
+            role: '+24% 通信 · 观景留白',
+          },
+          {
+            id: 'sp_pier',
+            kind: 'bay_boardwalk',
+            label: '东湾亲水木栈桥',
+            gx: 9, gz: 12.6, w: 1, d: 2, labelY: 1.7,
+            cost: 65,
+            role: '+10% 海洋液冷算力 · +6% 光伏',
+          },
+        ],
+      },
+      cyberport: {
+        id: 'cyberport',
+        name: '赛博灯塔算力港',
+        shortName: '赛博算力港',
+        cost: 540,
+        repGain: 28,
+        greenGain: 1.2,
+        cameraTarget: { x: 3.2, y: 2.0, z: -0.2, yaw: 0.70, pitch: 0.52, dist: 30.0 },
+        visionComment: '中北 CBD 天际线轮廓高度不足、算力密度滞后于生产区增长；建议在核心走廊直接立起光子矩阵 AI 算力中心、星穹双子摩天楼与高频通信尖塔，并扩建低空航路副起降坪。',
+        designSummary: '高密度垂直天际线策略：以光子矩阵 AI 算力中心为锚点，搭配双子 CBD 塔楼、全息通信尖塔与低空副起降坪，大幅拉升算力与通信冗余。',
+        deltas: { power: 10, compute: 56, comms: 42, water: 0 },
+        buildings: [
+          {
+            id: 'cp_compute',
+            kind: 'ai_compute_core',
+            label: '光子矩阵 AI 算力中心',
+            gx: 6, gz: 7, w: 1, d: 1, labelY: 6.2,
+            cost: 200,
+            role: '+48% 算力 · 液冷灯塔',
+          },
+          {
+            id: 'cp_sky',
+            kind: 'cyber_skyscraper',
+            label: '星穹双子 CBD 摩天楼',
+            gx: 9, gz: 2, w: 1, d: 1, labelY: 7.5,
+            cost: 150,
+            role: '发光天际线 · +28 声望潜力',
+          },
+          {
+            id: 'cp_vertiport',
+            kind: 'vertiport_annex',
+            label: '低空枢纽扩建起降坪',
+            gx: 13, gz: 6, w: 1, d: 1, labelY: 2.8,
+            cost: 105,
+            role: '+10% 电力 · +8% 边缘算力',
+          },
+          {
+            id: 'cp_comms',
+            kind: 'cyber_comms_spire',
+            label: '全息高频通信尖塔',
+            gx: 7, gz: 5, w: 1, d: 1, labelY: 5.8,
+            cost: 85,
+            role: '+42% 通信 · 全城覆盖',
+          },
+        ],
+      },
+      balanced: {
+        id: 'balanced',
+        name: '稳健均衡发展',
+        shortName: '稳健均衡发展',
+        cost: 360,
+        repGain: 16,
+        greenGain: 5.8,
+        cameraTarget: { x: 2.6, y: 1.0, z: 2.2, yaw: 0.64, pitch: 0.56, dist: 30.2 },
+        visionComment: '当前算力（68%）触发严重紧缺、通信（74%）接近警戒线，资金充裕。建议以最低单位造价优先补齐算力与通信基建，同时预留光伏电力冗余并补建社区黄花风铃木口袋公园。',
+        designSummary: '高性价比均衡方案：模块化绿色算力站 + 低噪全景通信塔精准清零短缺，附带双面光伏补电阵与社区风铃木公园，资金结余最充裕。',
+        deltas: { power: 16, compute: 40, comms: 34, water: 0 },
+        buildings: [
+          {
+            id: 'bl_compute',
+            kind: 'modular_compute',
+            label: '模块化绿色算力站',
+            gx: 4, gz: 7, w: 1, d: 1, labelY: 3.1,
+            cost: 145,
+            role: '+40% 算力 · 低能耗',
+          },
+          {
+            id: 'bl_comms',
+            kind: 'comms_tower',
+            label: '低噪全景通信信号塔',
+            gx: 11, gz: 10, w: 1, d: 1, labelY: 5.0,
+            cost: 95,
+            role: '+34% 通信 · 滨海无缝',
+          },
+          {
+            id: 'bl_solar',
+            kind: 'solar_expansion',
+            label: '高效双面光伏补电阵',
+            gx: 13, gz: 5, w: 1, d: 1, labelY: 1.6,
+            cost: 70,
+            role: '+16% 电力冗余',
+          },
+          {
+            id: 'bl_park',
+            kind: 'pocket_park',
+            label: '风铃木社区口袋公园',
+            gx: 4, gz: 5, w: 1, d: 1, labelY: 2.1,
+            cost: 50,
+            role: '+5.8% 绿地 · 宜居加成',
+          },
+        ],
+      },
+    };
+
+    const appState = {
+      credits: INITIAL_STATE.credits,
+      reputation: INITIAL_STATE.reputation,
+      utilities: structuredClone(INITIAL_STATE.utilities),
+      greenRatio: INITIAL_STATE.greenRatio,
+      styleId: 'solarpunk',
+      mode: 'blueprint', // 'blueprint' | 'delegated'
+      dailyBudgetCap: 500,
+      dailyBudgetUsed: 0,
+      cronEnabled: true,
+      phase: 'idle', // 'idle' | 'scanning' | 'blueprint' | 'built'
+      activeProposal: null,
+      committedStack: [],
+      auditLog: [],
+      traceSteps: [],
+      openTraceIndex: -1,
+      proposalSeq: 1042,
+      guardrailIntercepted: false,
+    };
+
+    // =========================================================================
+    // 2. DOM REFERENCES & HELPERS
+    // =========================================================================
+    const el = {
+      scene3d: document.getElementById('scene3d'),
+      scene2d: document.getElementById('scene2d'),
+      worldLabels: document.getElementById('worldLabels'),
+      valCredits: document.getElementById('valCredits'),
+      valReputation: document.getElementById('valReputation'),
+      deltaCredits: document.getElementById('deltaCredits'),
+      deltaReputation: document.getElementById('deltaReputation'),
+      chipCredits: document.getElementById('chipCredits'),
+      chipReputation: document.getElementById('chipReputation'),
+      clockTime: document.getElementById('clockTime'),
+      clockTz: document.getElementById('clockTz'),
+      pairPowerCompute: document.getElementById('pairPowerCompute'),
+      utilPower: document.getElementById('utilPower'),
+      utilCompute: document.getElementById('utilCompute'),
+      utilComms: document.getElementById('utilComms'),
+      utilWater: document.getElementById('utilWater'),
+      pctPower: document.getElementById('pctPower'),
+      pctCompute: document.getElementById('pctCompute'),
+      pctComms: document.getElementById('pctComms'),
+      pctWater: document.getElementById('pctWater'),
+      engineText: document.getElementById('engineText'),
+      statusToast: document.getElementById('statusToast'),
+      statusToastText: document.getElementById('statusToastText'),
+      mayorStateBadge: document.getElementById('mayorStateBadge'),
+      styleGrid: document.getElementById('styleGrid'),
+      guardrailMeta: document.getElementById('guardrailMeta'),
+      guardrailBlueprintBox: document.getElementById('guardrailBlueprintBox'),
+      guardrailDelegatedBox: document.getElementById('guardrailDelegatedBox'),
+      budgetSlider: document.getElementById('budgetSlider'),
+      budgetCapVal: document.getElementById('budgetCapVal'),
+      budgetRemVal: document.getElementById('budgetRemVal'),
+      btnCronToggle: document.getElementById('btnCronToggle'),
+      btnRunPatrol: document.getElementById('btnRunPatrol'),
+      patrolBtnText: document.getElementById('patrolBtnText'),
+      traceProgress: document.getElementById('traceProgress'),
+      traceList: document.getElementById('traceList'),
+      proposalCard: document.getElementById('proposalCard'),
+      proposalTitle: document.getElementById('proposalTitle'),
+      proposalCost: document.getElementById('proposalCost'),
+      guardrailBanner: document.getElementById('guardrailBanner'),
+      guardrailBannerText: document.getElementById('guardrailBannerText'),
+      proposalCritique: document.getElementById('proposalCritique'),
+      proposalDeltas: document.getElementById('proposalDeltas'),
+      proposalOps: document.getElementById('proposalOps'),
+      btnApproveBlueprint: document.getElementById('btnApproveBlueprint'),
+      btnSwitchStyle: document.getElementById('btnSwitchStyle'),
+      btnRejectBlueprint: document.getElementById('btnRejectBlueprint'),
+      btnUndoAudit: document.getElementById('btnUndoAudit'),
+      auditList: document.getElementById('auditList'),
+      btnResetCam: document.getElementById('btnResetCam'),
+      btnCollapseStudio: document.getElementById('btnCollapseStudio'),
+      btnReopenStudio: document.getElementById('btnReopenStudio'),
+    };
+
+    const SVG_ARROW_RIGHT = '<svg class="icon icon-xs" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg>';
+    const SVG_CHECK = '<svg class="icon icon-xs" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>';
+    const SVG_SPINNER = '<svg class="icon icon-xs" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.2-8.5"/></svg>';
+    const SVG_CHEVRON = '<svg class="icon icon-xs trace-chevron" viewBox="0 0 24 24"><polyline points="9 6 15 12 9 18"/></svg>';
+
+    function gridToWorld(gx, gz) {
+      return { x: (gx - 7.5) * TILE, z: (gz - 7.5) * TILE };
+    }
+
+    function utilRatio(u) {
+      return Math.round((u.supply / Math.max(1, u.demand)) * 100);
+    }
+
+    function utilStatus(pct) {
+      if (pct < 70) return 'shortage';
+      if (pct < 100) return 'tight';
+      return 'ok';
+    }
+
+    function shortHash(seedText) {
+      let h = 2166136261;
+      for (let i = 0; i < seedText.length; i++) {
+        h ^= seedText.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+      }
+      const hex1 = (h >>> 0).toString(16).padStart(8, '0');
+      const hex2 = (Math.imul(h ^ 0x9e3779b9, 2246822519) >>> 0).toString(16).padStart(8, '0');
+      return `sha256:${hex1}${hex2.slice(0, 4)}`;
+    }
+
+    function formatClockNow() {
+      const d = new Date();
+      const hh = String(d.getHours()).padStart(2, '0');
+      const mm = String(d.getMinutes()).padStart(2, '0');
+      const ss = String(d.getSeconds()).padStart(2, '0');
+      return `${hh}:${mm}:${ss}`;
+    }
+
+    let toastTimer = null;
+    function showToast(msg, tone = 'info') {
+      el.statusToastText.textContent = msg;
+      el.statusToast.className = `status-toast visible ${tone}`;
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        el.statusToast.classList.remove('visible');
+      }, 4200);
+    }
+
+    function updateClock() {
+      const now = new Date();
+      const hh = String(now.getHours()).padStart(2, '0');
+      const mm = String(now.getMinutes()).padStart(2, '0');
+      el.clockTime.textContent = `${hh}:${mm}`;
+      const offMin = -now.getTimezoneOffset();
+      const sign = offMin >= 0 ? '+' : '-';
+      const hrs = Math.floor(Math.abs(offMin) / 60);
+      el.clockTz.textContent = `UTC${sign}${hrs}`;
+    }
+    updateClock();
+    setInterval(updateClock, 15000);
+
+    // Animated wallet counter
+    let displayCredits = appState.credits;
+    let displayRep = appState.reputation;
+    function animateWallet(creditsDelta = 0, repDelta = 0) {
+      const startC = displayCredits;
+      const targetC = appState.credits;
+      const startR = displayRep;
+      const targetR = appState.reputation;
+      const t0 = performance.now();
+      const dur = 480;
+
+      if (creditsDelta !== 0) {
+        el.deltaCredits.textContent = creditsDelta > 0 ? `+${creditsDelta}` : `${creditsDelta}`;
+        el.deltaCredits.className = `wallet-delta show ${creditsDelta > 0 ? 'pos' : 'neg'}`;
+        el.chipCredits.classList.remove('pulse-spend', 'pulse-refund');
+        el.chipCredits.classList.add(creditsDelta > 0 ? 'pulse-refund' : 'pulse-spend');
+        setTimeout(() => {
+          el.deltaCredits.classList.remove('show');
+          el.chipCredits.classList.remove('pulse-spend', 'pulse-refund');
+        }, 2400);
+      }
+      if (repDelta !== 0) {
+        el.deltaReputation.textContent = repDelta > 0 ? `+${repDelta}` : `${repDelta}`;
+        el.deltaReputation.className = `wallet-delta show ${repDelta > 0 ? 'pos' : 'neg'}`;
+        setTimeout(() => el.deltaReputation.classList.remove('show'), 2400);
+      }
+
+      function step(now) {
+        const p = Math.max(0, Math.min(1, (now - t0) / dur));
+        const e = 1 - Math.pow(1 - p, 3);
+        displayCredits = Math.round(startC + (targetC - startC) * e);
+        displayRep = Math.round(startR + (targetR - startR) * e);
+        el.valCredits.textContent = displayCredits.toLocaleString('en-US');
+        el.valReputation.textContent = displayRep.toLocaleString('en-US');
+        if (p < 1) requestAnimationFrame(step);
+      }
+      requestAnimationFrame(step);
+    }
+
+    function renderUtilitiesHUD() {
+      const pPct = utilRatio(appState.utilities.power);
+      const cPct = utilRatio(appState.utilities.compute);
+      const mPct = utilRatio(appState.utilities.comms);
+      const wPct = utilRatio(appState.utilities.water);
+
+      const pSt = utilStatus(pPct);
+      const cSt = utilStatus(cPct);
+      const mSt = utilStatus(mPct);
+      const wSt = utilStatus(wPct);
+
+      el.pctPower.textContent = `${pPct}%`;
+      el.pctCompute.textContent = `${cPct}%`;
+      el.pctComms.textContent = `${mPct}%`;
+      el.pctWater.textContent = `${wPct}%`;
+
+      el.utilPower.className = `util-chip ${pSt}`;
+      el.utilCompute.className = `util-chip ${cSt}`;
+      el.utilComms.className = `util-chip solo ${mSt}`;
+      el.utilWater.className = `util-chip solo ${wSt}`;
+
+      const pairSt = (pSt === 'shortage' || cSt === 'shortage')
+        ? 'shortage'
+        : (pSt === 'tight' || cSt === 'tight')
+          ? 'tight'
+          : 'ok';
+      el.pairPowerCompute.className = `utility-pair ${pairSt}`;
+
+      if (worldEngine) {
+        worldEngine.setUtilityVisualStatus({ computePct: cPct, commsPct: mPct });
+      }
+    }
+
+    function renderGuardrailsHUD() {
+      const remaining = Math.max(0, appState.dailyBudgetCap - appState.dailyBudgetUsed);
+      el.budgetCapVal.textContent = String(appState.dailyBudgetCap);
+      el.budgetRemVal.textContent = String(remaining);
+      el.guardrailBlueprintBox.style.display = appState.mode === 'blueprint' ? 'flex' : 'none';
+      el.guardrailDelegatedBox.style.display = appState.mode === 'delegated' ? 'flex' : 'none';
+      el.guardrailMeta.textContent = appState.mode === 'blueprint'
+        ? '默认人工审批'
+        : `托管上限 ${appState.dailyBudgetCap}/天`;
+
+      document.querySelectorAll('.mode-tab').forEach((btn) => {
+        const active = btn.dataset.mode === appState.mode;
+        btn.classList.toggle('active', active);
+        btn.classList.toggle('auto-mode', active && appState.mode === 'delegated');
+        btn.setAttribute('aria-selected', String(active));
+      });
+    }
+
+    function renderStateBadge() {
+      const badge = el.mayorStateBadge;
+      if (appState.phase === 'scanning') {
+        badge.className = 'state-badge scanning';
+        badge.textContent = '巡城诊断中';
+      } else if (appState.phase === 'blueprint') {
+        badge.className = 'state-badge blueprint';
+        badge.textContent = '蓝图待批准';
+      } else if (appState.phase === 'built') {
+        badge.className = 'state-badge built';
+        badge.textContent = '规划已落地';
+      } else {
+        badge.className = 'state-badge';
+        badge.textContent = '待命巡城';
+      }
+    }
+
+    // =========================================================================
+    // 3. STANDARD CLI PROTOCOL PAYLOAD BUILDER (4 STEPS)
+    // =========================================================================
+    function buildProtocolSteps(style) {
+      const pPct = utilRatio(appState.utilities.power);
+      const cPct = utilRatio(appState.utilities.compute);
+      const mPct = utilRatio(appState.utilities.comms);
+      const wPct = utilRatio(appState.utilities.water);
+      const propId = `bp_${style.id}_${appState.proposalSeq}`;
+      const remBudget = Math.max(0, appState.dailyBudgetCap - appState.dailyBudgetUsed);
+
+      return [
+        {
+          cmd: 'roami town state --json',
+          summary: `诊断缺口：算力 ${cPct}%（紧缺），通信 ${mPct}%（偏紧），资金 ${appState.credits}`,
+          latency: '42ms',
+          payload: {
+            ok: true,
+            district: 'south_bay_chunk_3_3',
+            wallet: { credits: appState.credits, reputation: appState.reputation },
+            utilities: {
+              power: { ratio: +(pPct / 100).toFixed(2), status: utilStatus(pPct) },
+              compute: { ratio: +(cPct / 100).toFixed(2), status: utilStatus(cPct) },
+              comms: { ratio: +(mPct / 100).toFixed(2), status: utilStatus(mPct) },
+              water: { ratio: +(wPct / 100).toFixed(2), status: utilStatus(wPct) },
+            },
+            alerts: [
+              ...(cPct < 100 ? [{ code: 'COMPUTE_SHORTAGE', ratio: +(cPct / 100).toFixed(2) }] : []),
+              ...(mPct < 100 ? [{ code: 'COMMS_TIGHT', ratio: +(mPct / 100).toFixed(2) }] : []),
+            ],
+          },
+        },
+        {
+          cmd: 'roami town map --cx 3 --cz 3 --json',
+          summary: `扫描 16x16 地形 · 发现 ${style.buildings.length} 处适配空地 · 绿地 ${appState.greenRatio.toFixed(1)}%`,
+          latency: '58ms',
+          payload: {
+            chunk: { cx: 3, cz: 3, size: '16x16', biome: 'sunlit_coastal_bay' },
+            land_metrics: {
+              green_ratio_pct: +appState.greenRatio.toFixed(1),
+              coastal_frontage_open_tiles: 9,
+              road_connected_plots: 14,
+            },
+            candidate_parcels: style.buildings.map((b) => ({
+              gx: b.gx,
+              gz: b.gz,
+              footprint: `${b.w}x${b.d}`,
+              zone: b.gz >= 10 ? 'coastal_prime' : 'urban_core',
+              road_adjacent: true,
+            })),
+          },
+        },
+        {
+          cmd: 'roami town snapshot',
+          summary: `多模态审美评语（${style.shortName}）：天际线与海景呼吸感评估完成`,
+          latency: '186ms',
+          payload: {
+            viewport: '1280x720@coastal_se',
+            aesthetic_school: style.id,
+            vision_scores: {
+              skyline_rhythm: style.id === 'cyberport' ? 0.62 : 0.74,
+              coastal_openness: 0.86,
+              green_ratio_pct: +appState.greenRatio.toFixed(1),
+            },
+            critique: style.visionComment,
+          },
+        },
+        {
+          cmd: 'roami town propose',
+          summary: `提交原子蓝图 ${propId} · ${style.buildings.length} 座设施 · 预估 ${style.cost} 资金`,
+          latency: '74ms',
+          payload: {
+            proposal_id: propId,
+            atomic: true,
+            aesthetic_school: style.id,
+            mode: appState.mode,
+            estimated_cost: style.cost,
+            guardrail_check: {
+              credits_sufficient: appState.credits >= style.cost,
+              daily_auto_cap: appState.dailyBudgetCap,
+              daily_remaining: remBudget,
+              auto_executable: appState.mode === 'delegated' && style.cost <= remBudget && appState.credits >= style.cost,
+            },
+            ops: style.buildings.map((b) => ({
+              action: 'place_building',
+              kind: b.kind,
+              name: b.label,
+              tile: [b.gx, b.gz],
+              cost: b.cost,
+            })),
+            projected_utilities: {
+              power_pct: pPct + style.deltas.power,
+              compute_pct: cPct + style.deltas.compute,
+              comms_pct: mPct + style.deltas.comms,
+              water_pct: wPct + style.deltas.water,
+            },
+          },
+        },
+      ];
+    }
+
+    function renderTraceList() {
+      if (!appState.traceSteps.length) {
+        const defaults = [
+          'roami town state --json',
+          'roami town map --cx 3 --cz 3 --json',
+          'roami town snapshot',
+          'roami town propose',
+        ];
+        el.traceProgress.textContent = '0 / 4';
+        el.traceList.innerHTML = defaults.map((cmd, idx) => `
+          <div class="trace-item">
+            <div class="trace-head" style="cursor:default;opacity:0.65;">
+              <div class="trace-left">
+                <span class="trace-status-icon">${idx + 1}</span>
+                <div class="trace-cmd-wrap">
+                  <span class="trace-cmd">${cmd}</span>
+                  <span class="trace-summary">等待 AI 市长发起巡城调用</span>
+                </div>
+              </div>
+              <span class="trace-right">待执行</span>
+            </div>
+          </div>
+        `).join('');
+        return;
+      }
+
+      const doneCount = appState.traceSteps.filter((s) => s.status === 'done').length;
+      el.traceProgress.textContent = `${doneCount} / ${appState.traceSteps.length}`;
+
+      el.traceList.innerHTML = appState.traceSteps.map((step, idx) => {
+        const isOpen = appState.openTraceIndex === idx;
+        const iconHtml = step.status === 'done'
+          ? SVG_CHECK
+          : step.status === 'running'
+            ? SVG_SPINNER
+            : String(idx + 1);
+        const statusText = step.status === 'done'
+          ? step.latency
+          : step.status === 'running'
+            ? '调用中'
+            : '排队中';
+        const clickable = step.status === 'done';
+
+        return `
+          <div class="trace-item ${step.status} ${isOpen ? 'open' : ''}">
+            <button type="button" class="trace-head" data-trace-idx="${idx}" ${clickable ? '' : 'disabled'}>
+              <div class="trace-left">
+                <span class="trace-status-icon">${iconHtml}</span>
+                <div class="trace-cmd-wrap">
+                  <span class="trace-cmd">${step.cmd}</span>
+                  <span class="trace-summary">${step.status === 'pending' ? '等待上一步输出...' : step.summary}</span>
+                </div>
+              </div>
+              <span class="trace-right">
+                <span>${statusText}</span>
+                ${clickable ? SVG_CHEVRON : ''}
+              </span>
+            </button>
+            <pre class="trace-payload">${clickable ? escapeHtml(JSON.stringify(step.payload, null, 2)) : ''}</pre>
+          </div>
+        `;
+      }).join('');
+
+      el.traceList.querySelectorAll('[data-trace-idx]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const idx = Number(btn.dataset.traceIdx);
+          appState.openTraceIndex = appState.openTraceIndex === idx ? -1 : idx;
+          renderTraceList();
+        });
+      });
+    }
+
+    function escapeHtml(str) {
+      return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+
+    function renderProposalCard() {
+      const prop = appState.activeProposal;
+      if (!prop || appState.phase !== 'blueprint') {
+        el.proposalCard.classList.remove('visible');
+        return;
+      }
+
+      const style = STYLES[prop.styleId];
+      const pNow = utilRatio(appState.utilities.power);
+      const cNow = utilRatio(appState.utilities.compute);
+      const mNow = utilRatio(appState.utilities.comms);
+      const gNow = appState.greenRatio;
+
+      const cAfter = cNow + style.deltas.compute;
+      const mAfter = mNow + style.deltas.comms;
+      const pAfter = pNow + style.deltas.power;
+      const gAfter = +(gNow + style.greenGain).toFixed(1);
+
+      el.proposalTitle.textContent = `${style.shortName} · 蓝图虚影`;
+      el.proposalCost.textContent = `预估 ${style.cost} 资金`;
+      el.proposalCritique.textContent = style.designSummary;
+
+      if (appState.guardrailIntercepted) {
+        const rem = Math.max(0, appState.dailyBudgetCap - appState.dailyBudgetUsed);
+        el.proposalCard.classList.add('guardrail-warn');
+        el.guardrailBanner.classList.add('show');
+        el.guardrailBannerText.textContent = `护栏拦截：方案预估 ${style.cost} 资金超出本日自动余额（${rem}），已自动降级为蓝图提案等待人工审批。`;
+      } else {
+        el.proposalCard.classList.remove('guardrail-warn');
+        el.guardrailBanner.classList.remove('show');
+      }
+
+      const cCls = cNow < 70 ? 'val-low' : (cNow < 100 ? 'val-tight' : 'val-ok');
+      const mCls = mNow < 70 ? 'val-low' : (mNow < 100 ? 'val-tight' : 'val-ok');
+
+      el.proposalDeltas.innerHTML = `
+        <div class="delta-box">
+          <span class="delta-label">算力供需</span>
+          <span class="delta-vals"><span class="${cCls}">${cNow}%</span> ${SVG_ARROW_RIGHT} <span class="val-ok">${cAfter}%</span></span>
+        </div>
+        <div class="delta-box">
+          <span class="delta-label">通信覆盖</span>
+          <span class="delta-vals"><span class="${mCls}">${mNow}%</span> ${SVG_ARROW_RIGHT} <span class="val-ok">${mAfter}%</span></span>
+        </div>
+        <div class="delta-box">
+          <span class="delta-label">电力冗余</span>
+          <span class="delta-vals"><span>${pNow}%</span> ${SVG_ARROW_RIGHT} <span class="val-ok">${pAfter}%</span></span>
+        </div>
+        <div class="delta-box">
+          <span class="delta-label">滨海绿地占比</span>
+          <span class="delta-vals"><span>${gNow.toFixed(1)}%</span> ${SVG_ARROW_RIGHT} <span class="val-ok">${gAfter}%</span></span>
+        </div>
+      `;
+
+      el.proposalOps.innerHTML = style.buildings.map((b) =>
+        `<span class="op-chip" title="${b.role}">${b.label}</span>`
+      ).join('');
+
+      el.btnApproveBlueprint.disabled = appState.credits < style.cost;
+      el.proposalCard.classList.add('visible');
+    }
+
+    function renderAuditLog() {
+      const canUndo = appState.committedStack.length > 0;
+      el.btnUndoAudit.disabled = !canUndo;
+      el.btnUndoAudit.classList.toggle('active', canUndo);
+
+      if (!appState.auditLog.length) {
+        el.auditList.innerHTML = '<div class="audit-empty">尚无施工记录。批准蓝图或托管自动落地后，将写入可追溯哈希回执。</div>';
+        return;
+      }
+
+      el.auditList.innerHTML = appState.auditLog.slice(0, 6).map((item) => `
+        <div class="audit-entry ${item.type}">
+          <div class="audit-top">
+            <span class="audit-badge ${item.badgeKind}">${item.badgeText}</span>
+            <span class="audit-time">${item.time}</span>
+          </div>
+          <div class="audit-desc">${item.title}</div>
+          <div class="audit-hash">
+            <span>${item.hash}</span>
+            <span>${item.costText}</span>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    // =========================================================================
+    // 4. MAYOR PROTOCOL ACTIONS (PATROL, APPROVE, SWITCH, REJECT, UNDO)
+    // =========================================================================
+    let patrolRunId = 0;
+
+    async function runPatrolSequence(autoTrigger = false) {
+      if (appState.phase === 'scanning') return;
+      const runId = ++patrolRunId;
+      const style = STYLES[appState.styleId];
+
+      appState.phase = 'scanning';
+      appState.guardrailIntercepted = false;
+      appState.activeProposal = null;
+      appState.openTraceIndex = -1;
+      el.proposalCard.classList.remove('visible');
+      el.btnRunPatrol.disabled = true;
+      el.btnRunPatrol.classList.add('running');
+      el.patrolBtnText.textContent = 'AI 市长正在巡城分析...';
+      renderStateBadge();
+
+      if (worldEngine) {
+        worldEngine.clearBlueprintGhosts();
+      }
+
+      const steps = buildProtocolSteps(style).map((s) => ({ ...s, status: 'pending' }));
+      appState.traceSteps = steps;
+      renderTraceList();
+
+      const delays = [360, 420, 480, 420];
+      for (let i = 0; i < steps.length; i++) {
+        if (runId !== patrolRunId) return;
+        steps[i].status = 'running';
+        renderTraceList();
+        await new Promise((r) => setTimeout(r, delays[i]));
+        if (runId !== patrolRunId) return;
+        steps[i].status = 'done';
+        if (i === 2) {
+          // Open vision critique momentarily or keep concise
+          appState.openTraceIndex = 2;
+        }
+        renderTraceList();
+      }
+
+      appState.proposalSeq += 1;
+      const proposal = {
+        id: steps[3].payload.proposal_id,
+        styleId: style.id,
+        cost: style.cost,
+        repGain: style.repGain,
+        greenGain: style.greenGain,
+        deltas: { ...style.deltas },
+        buildings: style.buildings.map((b) => ({ ...b })),
+      };
+      appState.activeProposal = proposal;
+
+      // Show 3D cyan blueprint ghosts & fly camera to planned zone
+      if (worldEngine) {
+        worldEngine.showBlueprintGhosts(proposal.buildings);
+        worldEngine.flyCameraTo(style.cameraTarget);
+      }
+
+      el.btnRunPatrol.disabled = false;
+      el.btnRunPatrol.classList.remove('running');
+      el.patrolBtnText.textContent = '重新巡城规划';
+
+      // Check delegated governance mode + budget guardrail
+      const remBudget = Math.max(0, appState.dailyBudgetCap - appState.dailyBudgetUsed);
+      if (appState.mode === 'delegated') {
+        if (proposal.cost <= remBudget && appState.credits >= proposal.cost) {
+          appState.phase = 'blueprint';
+          renderStateBadge();
+          showToast(`托管预算校验通过（${proposal.cost} / ${remBudget}），蓝图预览后自动施工...`, 'info');
+          await new Promise((r) => setTimeout(r, 750));
+          if (runId !== patrolRunId) return;
+          commitActiveProposal('delegated');
+          return;
+        } else {
+          appState.guardrailIntercepted = true;
+          appState.phase = 'blueprint';
+          renderStateBadge();
+          renderProposalCard();
+          showToast(`护栏生效：超出每日自动预算（余 ${remBudget}），已切换为人工审批蓝图`, 'warn');
+          return;
+        }
+      }
+
+      appState.phase = 'blueprint';
+      appState.openTraceIndex = -1; // Keep proposal action buttons immediately visible; click any CLI step to inspect JSON
+      renderTraceList();
+      renderStateBadge();
+      renderProposalCard();
+      showToast(`3D 青色蓝图已生成（${style.shortName}），等待人类市长批准施工`, 'info');
+    }
+
+    function commitActiveProposal(execSource = 'manual') {
+      const prop = appState.activeProposal;
+      if (!prop) return;
+      if (appState.credits < prop.cost) {
+        showToast('资金不足，无法批准该蓝图', 'warn');
+        return;
+      }
+
+      const style = STYLES[prop.styleId];
+      const snapshotBefore = {
+        credits: appState.credits,
+        reputation: appState.reputation,
+        utilities: structuredClone(appState.utilities),
+        greenRatio: appState.greenRatio,
+        dailyBudgetUsed: appState.dailyBudgetUsed,
+      };
+
+      appState.credits -= prop.cost;
+      appState.reputation += prop.repGain;
+      appState.utilities.power.supply += prop.deltas.power;
+      appState.utilities.compute.supply += prop.deltas.compute;
+      appState.utilities.comms.supply += prop.deltas.comms;
+      appState.utilities.water.supply += prop.deltas.water;
+      appState.greenRatio = +(appState.greenRatio + prop.greenGain).toFixed(1);
+      if (execSource === 'delegated') {
+        appState.dailyBudgetUsed += prop.cost;
+      }
+
+      const commitId = `${prop.id}_exec_${Date.now()}`;
+      const builtIds = prop.buildings.map((b) => `${commitId}_${b.id}`);
+      const buildingsWithRuntimeId = prop.buildings.map((b, idx) => ({
+        ...b,
+        runtimeId: builtIds[idx],
+      }));
+
+      if (worldEngine) {
+        worldEngine.clearBlueprintGhosts();
+        worldEngine.commitRealBuildings(buildingsWithRuntimeId);
+      }
+
+      appState.committedStack.push({
+        commitId,
+        proposalId: prop.id,
+        styleId: prop.styleId,
+        styleName: style.shortName,
+        cost: prop.cost,
+        repGain: prop.repGain,
+        builtIds,
+        execSource,
+        snapshotBefore,
+      });
+
+      const receiptHash = shortHash(`${commitId}|${prop.cost}|${appState.credits}`);
+      appState.auditLog.unshift({
+        type: 'commit',
+        badgeKind: execSource === 'delegated' ? 'auto' : 'commit',
+        badgeText: execSource === 'delegated' ? '托管自动落地' : '蓝图批准施工',
+        time: formatClockNow(),
+        title: `${style.shortName} · 落成 ${prop.buildings.length} 座新设施`,
+        hash: receiptHash,
+        costText: `-${prop.cost} 资金 / +${prop.repGain} 声望`,
+      });
+
+      appState.activeProposal = null;
+      appState.phase = 'built';
+      appState.guardrailIntercepted = false;
+
+      animateWallet(-prop.cost, prop.repGain);
+      renderUtilitiesHUD();
+      renderGuardrailsHUD();
+      renderStateBadge();
+      renderProposalCard();
+      renderAuditLog();
+
+      showToast(`施工落成！算力与通信已全部转绿，回执 ${receiptHash.slice(0, 16)} 已归档`, 'ok');
+    }
+
+    function switchAestheticAndRedraw() {
+      const idx = STYLE_ORDER.indexOf(appState.styleId);
+      const nextId = STYLE_ORDER[(idx + 1) % STYLE_ORDER.length];
+      selectStyle(nextId, true);
+    }
+
+    function selectStyle(styleId, redrawImmediately = false) {
+      if (!STYLES[styleId]) return;
+      appState.styleId = styleId;
+      document.querySelectorAll('.style-card').forEach((card) => {
+        card.classList.toggle('active', card.dataset.style === styleId);
+      });
+
+      if (redrawImmediately || appState.phase === 'blueprint') {
+        const style = STYLES[styleId];
+        appState.proposalSeq += 1;
+        const steps = buildProtocolSteps(style).map((s) => ({ ...s, status: 'done' }));
+        appState.traceSteps = steps;
+        appState.guardrailIntercepted = false;
+
+        const proposal = {
+          id: steps[3].payload.proposal_id,
+          styleId: style.id,
+          cost: style.cost,
+          repGain: style.repGain,
+          greenGain: style.greenGain,
+          deltas: { ...style.deltas },
+          buildings: style.buildings.map((b) => ({ ...b })),
+        };
+        appState.activeProposal = proposal;
+        appState.phase = 'blueprint';
+
+        if (worldEngine) {
+          worldEngine.showBlueprintGhosts(proposal.buildings);
+          worldEngine.flyCameraTo(style.cameraTarget);
+        }
+
+        renderTraceList();
+        renderStateBadge();
+        renderProposalCard();
+        showToast(`已切换为「${style.shortName}」并重绘 3D 蓝图虚影`, 'info');
+      }
+    }
+
+    function rejectCurrentBlueprint() {
+      if (worldEngine) {
+        worldEngine.clearBlueprintGhosts();
+        worldEngine.resetCamera();
+      }
+      appState.activeProposal = null;
+      appState.guardrailIntercepted = false;
+      appState.phase = appState.committedStack.length ? 'built' : 'idle';
+      renderStateBadge();
+      renderProposalCard();
+      showToast('已驳回当前蓝图，未扣减任何资金', 'info');
+    }
+
+    function undoLastCommit() {
+      const last = appState.committedStack.pop();
+      if (!last) return;
+
+      const prevCredits = appState.credits;
+      const prevRep = appState.reputation;
+
+      appState.credits = last.snapshotBefore.credits;
+      appState.reputation = last.snapshotBefore.reputation;
+      appState.utilities = structuredClone(last.snapshotBefore.utilities);
+      appState.greenRatio = last.snapshotBefore.greenRatio;
+      appState.dailyBudgetUsed = last.snapshotBefore.dailyBudgetUsed;
+
+      if (worldEngine) {
+        worldEngine.removeCommittedBuildings(last.builtIds);
+      }
+
+      const rollbackHash = shortHash(`rollback|${last.commitId}|${Date.now()}`);
+      appState.auditLog.unshift({
+        type: 'rollback',
+        badgeKind: 'rollback',
+        badgeText: '一键完整回滚',
+        time: formatClockNow(),
+        title: `撤销「${last.styleName}」施工并退回资金`,
+        hash: rollbackHash,
+        costText: `+${last.cost} 资金恢复`,
+      });
+
+      appState.phase = appState.committedStack.length ? 'built' : 'idle';
+      animateWallet(appState.credits - prevCredits, appState.reputation - prevRep);
+      renderUtilitiesHUD();
+      renderGuardrailsHUD();
+      renderStateBadge();
+      renderAuditLog();
+      showToast(`已完整回滚「${last.styleName}」，退还 ${last.cost} 资金并恢复地块`, 'warn');
+    }
+
+    // Bind UI Controls
+    el.styleGrid.querySelectorAll('.style-card').forEach((card) => {
+      card.addEventListener('click', () => selectStyle(card.dataset.style, appState.phase === 'blueprint'));
+    });
+
+    document.querySelectorAll('.mode-tab').forEach((tab) => {
+      tab.addEventListener('click', () => {
+        appState.mode = tab.dataset.mode;
+        renderGuardrailsHUD();
+        if (appState.phase === 'blueprint') {
+          appState.guardrailIntercepted = false;
+          renderProposalCard();
+        }
+      });
+    });
+
+    el.budgetSlider.addEventListener('input', () => {
+      appState.dailyBudgetCap = Number(el.budgetSlider.value);
+      renderGuardrailsHUD();
+    });
+
+    el.btnCronToggle.addEventListener('click', () => {
+      appState.cronEnabled = !appState.cronEnabled;
+      el.btnCronToggle.classList.toggle('on', appState.cronEnabled);
+      el.btnCronToggle.setAttribute('aria-checked', String(appState.cronEnabled));
+      showToast(appState.cronEnabled ? '已开启每日 19:00 定时巡城' : '已暂停每日 19:00 定时巡城', 'info');
+    });
+
+    el.btnRunPatrol.addEventListener('click', () => runPatrolSequence(false));
+    el.btnApproveBlueprint.addEventListener('click', () => commitActiveProposal('manual'));
+    el.btnSwitchStyle.addEventListener('click', switchAestheticAndRedraw);
+    el.btnRejectBlueprint.addEventListener('click', rejectCurrentBlueprint);
+    el.btnUndoAudit.addEventListener('click', undoLastCommit);
+
+    el.btnResetCam.addEventListener('click', () => {
+      if (worldEngine) worldEngine.resetCamera();
+    });
+    el.btnCollapseStudio.addEventListener('click', () => document.body.classList.add('studio-collapsed'));
+    el.btnReopenStudio.addEventListener('click', () => document.body.classList.remove('studio-collapsed'));
+
+    // =========================================================================
+    // 5. SHARED CITY DESCRIPTION FOR BOTH 3D (THREE.JS) AND 2.5D FALLBACK
+    // =========================================================================
+    const BASE_BUILDINGS = [
+      // Sunlit Coastal Residential (West)
+      { kind: 'res_villa', gx: 1, gz: 1, h: 1.9, color: '#f4efe6', roof: '#d97757' },
+      { kind: 'res_apt', gx: 2, gz: 1, h: 2.5, color: '#f6f2ea', roof: '#e28f68' },
+      { kind: 'res_apt', gx: 1, gz: 2, h: 2.3, color: '#eef3f7', roof: '#d67456' },
+      { kind: 'res_villa', gx: 2, gz: 2, h: 1.8, color: '#faf6ee', roof: '#e79d70' },
+      { kind: 'res_apt', gx: 1, gz: 6, h: 2.7, color: '#f5f1e8', roof: '#d97b59' },
+      { kind: 'res_apt', gx: 2, gz: 6, h: 2.4, color: '#eff4f8', roof: '#de8763' },
+      { kind: 'res_villa', gx: 1, gz: 7, h: 2.0, color: '#f7f3eb', roof: '#e29468' },
+      { kind: 'res_apt', gx: 2, gz: 7, h: 2.6, color: '#edf3f7', roof: '#cf7052' },
+
+      // CBD Glass Office District (North-Center)
+      { kind: 'cbd_hq', gx: 5.5, gz: 1.5, w: 2, d: 2, h: 5.6, color: '#d7ebfa', roof: '#4e8cc9' },
+      { kind: 'cbd_tower', gx: 10, gz: 1, h: 4.5, color: '#d9eefc', roof: '#3f7fc2' },
+      { kind: 'cbd_mid', gx: 11, gz: 2, h: 3.1, color: '#e6f1fa', roof: '#5a94cc' },
+      { kind: 'cbd_compute_watch', gx: 5, gz: 6, h: 3.4, color: '#dcebf7', roof: '#5d8dc4' },
+      { kind: 'cbd_mid', gx: 6, gz: 6, h: 2.8, color: '#e9f2f9', roof: '#649bd1' },
+
+      // Solar Power Station (Northeast)
+      { kind: 'solar_plant', gx: 13.5, gz: 1.5, w: 2, d: 2, h: 1.0, color: '#1e4a8a', roof: '#3b82f6' },
+
+      // Water Purification Facility (Far West)
+      { kind: 'water_plant', gx: 0.3, gz: 5.5, w: 1, d: 2, h: 1.5, color: '#e6f4fa', roof: '#38bdf8' },
+
+      // Low-Altitude eVTOL Vertiport Hub (East-Center)
+      { kind: 'vertiport', gx: 10.5, gz: 6.5, w: 2, d: 2, h: 1.4, color: '#eef5fb', roof: '#22d3ee' },
+    ];
+
+    const BASE_TREES = [
+      { gx: 1.0, gz: 10.2, s: 1.05 },
+      { gx: 2.1, gz: 10.1, s: 0.92 },
+      { gx: 7.0, gz: 10.2, s: 1.08 },
+      { gx: 4.2, gz: 2.9, s: 0.88 },
+      { gx: 7.1, gz: 2.8, s: 0.95 },
+      { gx: 9.2, gz: 5.2, s: 0.92 },
+      { gx: 0.6, gz: 3.2, s: 0.86 },
+      { gx: 12.6, gz: 10.1, s: 0.96 },
+      { gx: 13.8, gz: 10.3, s: 0.88 },
+    ];
+
+    // Leisurely traffic loops on the road grid (gz=4, gz=9, gx=3, gx=8, gx=12)
+    const CAR_ROUTES = [
+      { color: '#ffffff', speed: 0.085, pts: [[3, 9], [12, 9], [12, 4], [3, 4]] },
+      { color: '#38bdf8', speed: 0.072, pts: [[8, 9], [3, 9], [3, 1], [8, 1]] },
+      { color: '#fbbf24', speed: 0.068, pts: [[12, 4], [1, 4], [1, 9], [12, 9]] },
+      { color: '#f472b6', speed: 0.078, pts: [[8, 4], [12, 4], [12, 9], [8, 9]] },
+      { color: '#34d399', speed: 0.064, pts: [[3, 1], [3, 9], [8, 9], [8, 1]] },
+    ];
+
+    const PEDESTRIAN_PATHS = [
+      { shirt: '#38bdf8', pts: [[1.2, 10.8], [11.5, 10.8]] },
+      { shirt: '#f97316', pts: [[4.0, 11.2], [4.0, 14.1]] },
+      { shirt: '#a855f7', pts: [[3.6, 8.3], [7.4, 8.3]] },
+      { shirt: '#10b981', pts: [[8.6, 5.0], [8.6, 8.5]] },
+      { shirt: '#ef4444', pts: [[6.8, 10.7], [2.4, 10.7]] },
+      { shirt: '#eab308', pts: [[10.0, 8.4], [11.5, 8.4]] },
+    ];
+
+    // =========================================================================
+    // 6. DYNAMIC THREE.JS LOADER (LOCAL FIRST -> CDN -> 2.5D FALLBACK)
+    // =========================================================================
+    async function loadThreeWithTimeout(url, timeoutMs = 2800) {
+      return Promise.race([
+        import(url),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), timeoutMs)),
+      ]);
+    }
+
+    async function acquireThree() {
+      const inWorktree = location.pathname.includes('/.worktrees/');
+      const candidates = inWorktree
+        ? [
+            '../../../../../frontend/node_modules/three/build/three.module.js',
+            '../../../frontend/node_modules/three/build/three.module.js',
+            'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js',
+            'https://unpkg.com/three@0.170.0/build/three.module.js',
+          ]
+        : [
+            '../../../frontend/node_modules/three/build/three.module.js',
+            'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js',
+            'https://unpkg.com/three@0.170.0/build/three.module.js',
+          ];
+      for (const url of candidates) {
+        try {
+          const mod = await loadThreeWithTimeout(url, 2600);
+          if (mod && mod.WebGLRenderer && mod.Scene) return mod;
+        } catch (_) {
+          // Try next candidate
+        }
+      }
+      return null;
+    }
+
+    // =========================================================================
+    // 7. THREE.JS 3D SUNLIT COASTAL CITY ENGINE (30 FPS CAP, DPR <= 1.5)
+    // =========================================================================
+    class ThreeCityEngine {
+      constructor(THREE, canvas) {
+        this.THREE = THREE;
+        this.canvas = canvas;
+        this.renderer = new THREE.WebGLRenderer({
+          canvas,
+          antialias: true,
+          powerPreference: 'high-performance',
+        });
+        this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+        this.renderer.setSize(window.innerWidth, window.innerHeight);
+        this.renderer.shadowMap.enabled = true;
+        this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        this.renderer.toneMappingExposure = 1.08;
+
+        this.scene = new THREE.Scene();
+        this.scene.background = new THREE.Color(0x9fd8fb);
+        this.scene.fog = new THREE.FogExp2(0xc4e8fd, 0.0085);
+
+        this.camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.5, 220);
+
+        // Camera spherical orbit state (offset slightly right so city sits nicely left of Studio panel)
+        this.defaultCam = { x: 4.0, y: 0.8, z: 1.8, yaw: 0.64, pitch: 0.55, dist: 31.5 };
+        this.cam = { ...this.defaultCam };
+        this.camFly = null;
+
+        // Animated actors & dynamic groups
+        this.trees = [];
+        this.cars = [];
+        this.pedestrians = [];
+        this.evtolGroup = null;
+        this.sailboatGroup = null;
+        this.oceanMesh = null;
+        this.oceanBaseY = [];
+        this.computeBeacon = null;
+        this.commsBeacon = null;
+
+        this.blueprintGroup = new THREE.Group();
+        this.scene.add(this.blueprintGroup);
+        this.blueprintItems = [];
+
+        this.committedGroup = new THREE.Group();
+        this.scene.add(this.committedGroup);
+        this.committedMeshes = new Map(); // runtimeId -> { group, anim, targetY, labelData }
+        this.pulseRings = [];
+        this.activeLabelAnchors = [];
+
+        this.setupLights();
+        this.buildSkyAndOcean();
+        this.buildTerrainAndRoads();
+        this.buildBaseBuildings();
+        this.buildBaseTrees();
+        this.buildPierAndBoat();
+        this.buildTrafficAndPedestrians();
+        this.buildShortageBeacons();
+        this.bindPointerControls();
+        this.updateCameraTransform();
+      }
+
+      setupLights() {
+        const { THREE } = this;
+        const hemi = new THREE.HemisphereLight(0xdff4ff, 0x6c9a78, 0.92);
+        this.scene.add(hemi);
+
+        const sun = new THREE.DirectionalLight(0xfff6e5, 1.42);
+        sun.position.set(26, 38, 20);
+        sun.castShadow = true;
+        sun.shadow.mapSize.set(1536, 1536);
+        sun.shadow.camera.left = -26;
+        sun.shadow.camera.right = 26;
+        sun.shadow.camera.top = 26;
+        sun.shadow.camera.bottom = -26;
+        sun.shadow.bias = -0.0006;
+        this.scene.add(sun);
+
+        const fill = new THREE.DirectionalLight(0x7fd4ff, 0.36);
+        fill.position.set(-22, 14, -18);
+        this.scene.add(fill);
+      }
+
+      buildSkyAndOcean() {
+        const { THREE } = this;
+        // Bright sunlit coastal sky dome
+        const skyGeo = new THREE.SphereGeometry(130, 24, 16);
+        const skyCanvas = document.createElement('canvas');
+        skyCanvas.width = 4;
+        skyCanvas.height = 128;
+        const ctx = skyCanvas.getContext('2d');
+        const grad = ctx.createLinearGradient(0, 0, 0, 128);
+        grad.addColorStop(0.0, '#3a8ee0');
+        grad.addColorStop(0.38, '#78c3f6');
+        grad.addColorStop(0.55, '#c8ecff');
+        grad.addColorStop(0.75, '#e8f6ff');
+        grad.addColorStop(1.0, '#9bd6f4');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, 4, 128);
+        const skyTex = new THREE.CanvasTexture(skyCanvas);
+        const skyMat = new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false });
+        this.scene.add(new THREE.Mesh(skyGeo, skyMat));
+
+        // Sparkling turquoise coastal ocean
+        const oceanGeo = new THREE.PlaneGeometry(180, 180, 36, 36);
+        oceanGeo.rotateX(-Math.PI / 2);
+        const pos = oceanGeo.attributes.position;
+        for (let i = 0; i < pos.count; i++) {
+          this.oceanBaseY.push(pos.getY(i));
+        }
+        const oceanMat = new THREE.MeshStandardMaterial({
+          color: 0x24a8cf,
+          roughness: 0.22,
+          metalness: 0.14,
+          flatShading: true,
+        });
+        this.oceanMesh = new THREE.Mesh(oceanGeo, oceanMat);
+        this.oceanMesh.position.y = -0.38;
+        this.oceanMesh.receiveShadow = true;
+        this.scene.add(this.oceanMesh);
+
+        // Shallow turquoise sandbar glow near coast
+        const shallow = new THREE.Mesh(
+          new THREE.PlaneGeometry(36, 12),
+          new THREE.MeshBasicMaterial({ color: 0x5be0ea, transparent: true, opacity: 0.34 })
+        );
+        shallow.rotation.x = -Math.PI / 2;
+        shallow.position.set(0, -0.32, 12.5);
+        this.scene.add(shallow);
+      }
+
+      buildTerrainAndRoads() {
+        const { THREE } = this;
+        // Main coastal land slab (gx: 0..14.5, gz: 0..11.4)
+        const landBase = new THREE.Mesh(
+          new THREE.BoxGeometry(31.2, 1.0, 23.6),
+          new THREE.MeshStandardMaterial({ color: 0x8ad17c, roughness: 0.86 })
+        );
+        landBase.position.set(-0.4, -0.5, -3.7);
+        landBase.receiveShadow = true;
+        this.scene.add(landBase);
+
+        // Warm stone seawall rim along south coast
+        const seawall = new THREE.Mesh(
+          new THREE.BoxGeometry(31.4, 0.72, 1.5),
+          new THREE.MeshStandardMaterial({ color: 0xe9e2d2, roughness: 0.72 })
+        );
+        seawall.position.set(-0.4, -0.22, 8.2);
+        seawall.receiveShadow = true;
+        seawall.castShadow = true;
+        this.scene.add(seawall);
+
+        // Sunlit sandy beach edge
+        const beach = new THREE.Mesh(
+          new THREE.BoxGeometry(27.0, 0.36, 2.0),
+          new THREE.MeshStandardMaterial({ color: 0xf6e3b4, roughness: 0.9 })
+        );
+        beach.position.set(-2.0, -0.34, 9.4);
+        beach.receiveShadow = true;
+        this.scene.add(beach);
+
+        // Faraday Headland (法拉第海岬) jutting into the southeastern bay
+        const headlandMat = new THREE.MeshStandardMaterial({ color: 0x87cb7d, roughness: 0.84 });
+        const rockMat = new THREE.MeshStandardMaterial({ color: 0xbcb6a8, roughness: 0.88, flatShading: true });
+        const capeCenter = gridToWorld(13.0, 12.1);
+        const capeBase = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 4.3, 1.05, 8), rockMat);
+        capeBase.position.set(capeCenter.x, -0.35, capeCenter.z);
+        capeBase.receiveShadow = true;
+        capeBase.castShadow = true;
+        this.scene.add(capeBase);
+
+        const capeTop = new THREE.Mesh(new THREE.CylinderGeometry(3.0, 3.3, 0.28, 8), headlandMat);
+        capeTop.position.set(capeCenter.x, 0.16, capeCenter.z);
+        capeTop.receiveShadow = true;
+        this.scene.add(capeTop);
+
+        // Causeway connecting mainland to Faraday Headland
+        const causeway = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.65, 4.2), new THREE.MeshStandardMaterial({ color: 0xe6dfd0, roughness: 0.75 }));
+        causeway.position.set(capeCenter.x - 0.5, -0.18, capeCenter.z - 2.6);
+        causeway.receiveShadow = true;
+        this.scene.add(causeway);
+
+        // Urban concrete plaza pads under CBD & Vertiport
+        const plazaMat = new THREE.MeshStandardMaterial({ color: 0xdce4ec, roughness: 0.82 });
+        const addPad = (gx, gz, w, d) => {
+          const p = gridToWorld(gx, gz);
+          const m = new THREE.Mesh(new THREE.BoxGeometry(w * TILE, 0.08, d * TILE), plazaMat);
+          m.position.set(p.x, 0.04, p.z);
+          m.receiveShadow = true;
+          this.scene.add(m);
+        };
+        addPad(5.5, 1.5, 3.4, 3.0);
+        addPad(10.5, 1.5, 3.2, 2.8);
+        addPad(5.5, 6.5, 3.2, 2.8);
+        addPad(10.5, 6.5, 3.0, 2.8);
+        addPad(13.5, 1.5, 2.8, 2.8);
+
+        // Coastal Promenade strip (gz = 10.6)
+        const prom = new THREE.Mesh(
+          new THREE.BoxGeometry(29.0, 0.1, 1.8),
+          new THREE.MeshStandardMaterial({ color: 0xede6d8, roughness: 0.76 })
+        );
+        prom.position.set(-0.6, 0.05, gridToWorld(0, 10.8).z);
+        prom.receiveShadow = true;
+        this.scene.add(prom);
+
+        // Asphalt Roads + Crisp Dashed Markings
+        const roadMat = new THREE.MeshStandardMaterial({ color: 0x3b4554, roughness: 0.85 });
+        const dashMat = new THREE.MeshBasicMaterial({ color: 0xf4f7fb });
+
+        const addRoadStrip = (x1, z1, x2, z2) => {
+          const a = gridToWorld(x1, z1);
+          const b = gridToWorld(x2, z2);
+          const dx = Math.abs(b.x - a.x);
+          const dz = Math.abs(b.z - a.z);
+          const horiz = dx >= dz;
+          const len = (horiz ? dx : dz) + 1.5;
+          const mesh = new THREE.Mesh(
+            new THREE.BoxGeometry(horiz ? len : 1.55, 0.09, horiz ? 1.55 : len),
+            roadMat
+          );
+          mesh.position.set((a.x + b.x) / 2, 0.05, (a.z + b.z) / 2);
+          mesh.receiveShadow = true;
+          this.scene.add(mesh);
+
+          // Center dashes
+          const steps = Math.floor(len / 1.5);
+          for (let i = 0; i < steps; i++) {
+            const offset = -len / 2 + 0.75 + i * 1.5;
+            const dash = new THREE.Mesh(
+              new THREE.BoxGeometry(horiz ? 0.65 : 0.1, 0.02, horiz ? 0.1 : 0.65),
+              dashMat
+            );
+            dash.position.set(
+              (a.x + b.x) / 2 + (horiz ? offset : 0),
+              0.105,
+              (a.z + b.z) / 2 + (horiz ? 0 : offset)
+            );
+            this.scene.add(dash);
+          }
+        };
+
+        addRoadStrip(0.5, 4, 13.0, 4);
+        addRoadStrip(0.5, 9, 13.0, 9);
+        addRoadStrip(3, 0.5, 3, 9.8);
+        addRoadStrip(8, 0.5, 8, 9.8);
+        addRoadStrip(12, 4, 12, 9.8);
+      }
+
+      createMaterial(color, opts = {}) {
+        const { THREE } = this;
+        if (opts.ghost) {
+          return new THREE.MeshStandardMaterial({
+            color: 0x00c8f0,
+            emissive: 0x00b4e6,
+            emissiveIntensity: 0.92,
+            transparent: true,
+            opacity: 0.44,
+            roughness: 0.18,
+            depthWrite: false,
+          });
+        }
+        return new THREE.MeshStandardMaterial({
+          color,
+          roughness: opts.roughness ?? 0.62,
+          metalness: opts.metalness ?? 0.08,
+          emissive: opts.emissive ?? 0x000000,
+          emissiveIntensity: opts.emissiveIntensity ?? 0,
+          flatShading: opts.flatShading ?? false,
+        });
+      }
+
+      addGhostWireframes(group) {
+        const { THREE } = this;
+        const lineMat = new THREE.LineBasicMaterial({
+          color: 0x99faff,
+          transparent: true,
+          opacity: 0.85,
+        });
+        const meshes = [];
+        group.traverse((obj) => {
+          if (obj.isMesh) meshes.push(obj);
+        });
+        meshes.forEach((m) => {
+          const edges = new THREE.EdgesGeometry(m.geometry, 24);
+          const line = new THREE.LineSegments(edges, lineMat);
+          line.position.copy(m.position);
+          line.rotation.copy(m.rotation);
+          line.scale.copy(m.scale);
+          m.parent.add(line);
+        });
+      }
+
+      createGoldenTree(scale = 1, ghost = false) {
+        const { THREE } = this;
+        const g = new THREE.Group();
+        const trunk = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.08 * scale, 0.13 * scale, 0.85 * scale, 6),
+          this.createMaterial(0x7c5838, { ghost, roughness: 0.9 })
+        );
+        trunk.position.y = 0.42 * scale;
+        trunk.castShadow = !ghost;
+        g.add(trunk);
+
+        const blossomColors = [0xf7c948, 0xffd859, 0xf2b729];
+        const offsets = [
+          [0, 1.05, 0, 0.56],
+          [-0.28, 0.9, 0.18, 0.38],
+          [0.26, 0.92, -0.16, 0.40],
+          [0.12, 1.24, 0.14, 0.34],
+        ];
+        offsets.forEach(([x, y, z, r], i) => {
+          const crown = new THREE.Mesh(
+            new THREE.IcosahedronGeometry(r * scale, 1),
+            this.createMaterial(blossomColors[i % blossomColors.length], { ghost, roughness: 0.72, flatShading: true })
+          );
+          crown.position.set(x * scale, y * scale, z * scale);
+          crown.castShadow = !ghost;
+          g.add(crown);
+        });
+        return g;
+      }
+
+      buildBaseBuildings() {
+        const { THREE } = this;
+        for (const b of BASE_BUILDINGS) {
+          const p = gridToWorld(b.gx, b.gz);
+          const g = new THREE.Group();
+          g.position.set(p.x, 0.08, p.z);
+
+          if (b.kind === 'res_villa' || b.kind === 'res_apt') {
+            const w = 1.42;
+            const d = 1.38;
+            const body = new THREE.Mesh(new THREE.BoxGeometry(w, b.h, d), this.createMaterial(b.color));
+            body.position.y = b.h / 2;
+            body.castShadow = true;
+            body.receiveShadow = true;
+            g.add(body);
+
+            // Warm Mediterranean pitched or terrace roof
+            const roof = new THREE.Mesh(
+              new THREE.BoxGeometry(w + 0.14, 0.22, d + 0.14),
+              this.createMaterial(b.roof, { roughness: 0.74 })
+            );
+            roof.position.y = b.h + 0.11;
+            roof.castShadow = true;
+            g.add(roof);
+
+            // Window bands
+            const winMat = this.createMaterial(0x7cc8f0, { roughness: 0.25, metalness: 0.25 });
+            const floors = Math.max(2, Math.floor(b.h / 0.75));
+            for (let f = 0; f < floors; f++) {
+              const band = new THREE.Mesh(new THREE.BoxGeometry(w + 0.03, 0.26, d * 0.72), winMat);
+              band.position.y = 0.45 + f * 0.68;
+              g.add(band);
+            }
+          } else if (b.kind.startsWith('cbd_')) {
+            const w = (b.w || 1) * 1.55;
+            const d = (b.d || 1) * 1.55;
+            const body = new THREE.Mesh(
+              new THREE.BoxGeometry(w, b.h, d),
+              this.createMaterial(b.color, { roughness: 0.28, metalness: 0.22 })
+            );
+            body.position.y = b.h / 2;
+            body.castShadow = true;
+            body.receiveShadow = true;
+            g.add(body);
+
+            // Vertical glass fins & rooftop crown
+            const glassMat = this.createMaterial(0x64b5f6, { roughness: 0.18, metalness: 0.35 });
+            const core = new THREE.Mesh(new THREE.BoxGeometry(w * 0.86, b.h * 0.92, d + 0.04), glassMat);
+            core.position.y = b.h * 0.5;
+            g.add(core);
+
+            const crown = new THREE.Mesh(new THREE.BoxGeometry(w * 0.62, 0.42, d * 0.62), this.createMaterial(b.roof, { metalness: 0.3 }));
+            crown.position.y = b.h + 0.21;
+            crown.castShadow = true;
+            g.add(crown);
+          } else if (b.kind === 'solar_plant') {
+            // Photovoltaic array rows + clean inverter station
+            const panelMat = this.createMaterial(0x1d4f91, { roughness: 0.25, metalness: 0.45 });
+            const frameMat = this.createMaterial(0xdbe5ee, { roughness: 0.5 });
+            for (let rx = -1; rx <= 1; rx++) {
+              for (let rz = -1; rz <= 1; rz++) {
+                if (rx === 1 && rz === -1) continue;
+                const panel = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.08, 0.72), panelMat);
+                panel.position.set(rx * 1.15, 0.48, rz * 1.05);
+                panel.rotation.x = 0.34;
+                panel.castShadow = true;
+                g.add(panel);
+                const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 0.45, 6), frameMat);
+                leg.position.set(rx * 1.15, 0.22, rz * 1.05);
+                g.add(leg);
+              }
+            }
+            const inv = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.85, 0.95), frameMat);
+            inv.position.set(1.15, 0.42, -1.05);
+            inv.castShadow = true;
+            g.add(inv);
+          } else if (b.kind === 'water_plant') {
+            const tankMat = this.createMaterial(0xebf4fa, { roughness: 0.4 });
+            const waterRingMat = this.createMaterial(0x38bdf8, { emissive: 0x0ea5e9, emissiveIntensity: 0.25 });
+            for (const dz of [-0.95, 0.95]) {
+              const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.78, 1.35, 16), tankMat);
+              tank.position.set(0, 0.68, dz);
+              tank.castShadow = true;
+              g.add(tank);
+              const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.66, 0.66, 0.14, 16), waterRingMat);
+              cap.position.set(0, 1.38, dz);
+              g.add(cap);
+            }
+          } else if (b.kind === 'vertiport') {
+            // Elevated futuristic low-altitude eVTOL Vertiport Hub
+            const lounge = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.85, 2.8), this.createMaterial(0xf0f6fc, { roughness: 0.35 }));
+            lounge.position.y = 0.42;
+            lounge.castShadow = true;
+            g.add(lounge);
+
+            const deck = new THREE.Mesh(new THREE.CylinderGeometry(1.65, 1.75, 0.24, 24), this.createMaterial(0x3b495c, { roughness: 0.5 }));
+            deck.position.y = 1.02;
+            deck.castShadow = true;
+            g.add(deck);
+
+            const ring = new THREE.Mesh(
+              new THREE.TorusGeometry(1.22, 0.07, 8, 32),
+              this.createMaterial(0x22e5ff, { emissive: 0x00d4ff, emissiveIntensity: 0.7 })
+            );
+            ring.rotation.x = Math.PI / 2;
+            ring.position.y = 1.16;
+            g.add(ring);
+
+            // Animated hovering eVTOL air-taxi
+            const evtol = new THREE.Group();
+            const fus = new THREE.Mesh(new THREE.CapsuleGeometry(0.24, 0.62, 6, 12), this.createMaterial(0xffffff, { roughness: 0.25 }));
+            fus.rotation.z = Math.PI / 2;
+            evtol.add(fus);
+            const canopy = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.22, 0.36), this.createMaterial(0x22d3ee, { roughness: 0.15 }));
+            canopy.position.set(0.1, 0.14, 0);
+            evtol.add(canopy);
+            const wing = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.06, 1.5), this.createMaterial(0xe2eef8));
+            evtol.add(wing);
+            for (const rz of [-0.72, 0.72]) {
+              const rotor = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.24, 0.24, 0.03, 12),
+                new THREE.MeshBasicMaterial({ color: 0x7ef9ff, transparent: true, opacity: 0.65 })
+              );
+              rotor.position.set(0, 0.08, rz);
+              evtol.add(rotor);
+            }
+            evtol.position.set(p.x, 3.6, p.z);
+            this.scene.add(evtol);
+            this.evtolGroup = { mesh: evtol, cx: p.x, cz: p.z };
+          }
+
+          this.scene.add(g);
+        }
+      }
+
+      buildBaseTrees() {
+        for (const t of BASE_TREES) {
+          const p = gridToWorld(t.gx, t.gz);
+          const tree = this.createGoldenTree(t.s, false);
+          tree.position.set(p.x, 0.08, p.z);
+          this.scene.add(tree);
+          this.trees.push({ mesh: tree, phase: Math.random() * Math.PI * 2 });
+        }
+      }
+
+      buildPierAndBoat() {
+        const { THREE } = this;
+        const woodMat = this.createMaterial(0xc6925e, { roughness: 0.82 });
+        const postMat = this.createMaterial(0x8a6139, { roughness: 0.9 });
+        const pStart = gridToWorld(4, 11.4);
+        const pier = new THREE.Group();
+        pier.position.set(pStart.x, 0, pStart.z);
+
+        const deck = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.16, 6.2), woodMat);
+        deck.position.set(0, 0.12, 2.7);
+        deck.castShadow = true;
+        deck.receiveShadow = true;
+        pier.add(deck);
+
+        for (let z = 0.2; z <= 5.4; z += 1.3) {
+          for (const x of [-0.72, 0.72]) {
+            const post = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 0.9, 6), postMat);
+            post.position.set(x, -0.15, z);
+            pier.add(post);
+          }
+        }
+        // Timber end-pavilion
+        const pavRoof = new THREE.Mesh(new THREE.ConeGeometry(1.35, 0.65, 4), this.createMaterial(0xe6aa5c));
+        pavRoof.rotation.y = Math.PI / 4;
+        pavRoof.position.set(0, 1.45, 5.2);
+        pavRoof.castShadow = true;
+        pier.add(pavRoof);
+        for (const [x, z] of [[-0.65, 4.6], [0.65, 4.6], [-0.65, 5.75], [0.65, 5.75]]) {
+          const col = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 1.1, 6), postMat);
+          col.position.set(x, 0.68, z);
+          pier.add(col);
+        }
+        this.scene.add(pier);
+
+        // Leisurely white sailboat bobbing in the sunlit bay
+        const boat = new THREE.Group();
+        const hull = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.28, 1.85), this.createMaterial(0xffffff, { roughness: 0.35 }));
+        hull.position.y = 0.05;
+        boat.add(hull);
+        const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.04, 1.75, 6), postMat);
+        mast.position.y = 0.95;
+        boat.add(mast);
+        const sailShape = new THREE.ConeGeometry(0.58, 1.45, 3);
+        const sail = new THREE.Mesh(sailShape, this.createMaterial(0xfffdf5, { roughness: 0.6 }));
+        sail.position.set(0, 1.0, 0.16);
+        sail.scale.set(0.2, 1, 1);
+        boat.add(sail);
+        const bp = gridToWorld(7.0, 13.8);
+        boat.position.set(bp.x, -0.25, bp.z);
+        boat.rotation.y = 0.45;
+        this.scene.add(boat);
+        this.sailboatGroup = { mesh: boat, baseX: bp.x, baseZ: bp.z };
+      }
+
+      buildTrafficAndPedestrians() {
+        const { THREE } = this;
+        // Autonomous pastel & cyan coastal cars
+        for (let i = 0; i < CAR_ROUTES.length; i++) {
+          const r = CAR_ROUTES[i];
+          const car = new THREE.Group();
+          const body = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.22, 0.86), this.createMaterial(r.color, { roughness: 0.32 }));
+          body.position.y = 0.16;
+          body.castShadow = true;
+          car.add(body);
+          const cabin = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.18, 0.44), this.createMaterial(0x28384c, { roughness: 0.2 }));
+          cabin.position.set(0, 0.32, -0.04);
+          car.add(cabin);
+          this.scene.add(car);
+          this.cars.push({
+            mesh: car,
+            pts: r.pts.map(([gx, gz]) => gridToWorld(gx, gz)),
+            speed: r.speed,
+            t: i * 0.21,
+          });
+        }
+
+        // Strolling low-poly citizens
+        for (let i = 0; i < PEDESTRIAN_PATHS.length; i++) {
+          const p = PEDESTRIAN_PATHS[i];
+          const person = new THREE.Group();
+          const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.34, 8), this.createMaterial(p.shirt));
+          torso.position.y = 0.28;
+          torso.castShadow = true;
+          person.add(torso);
+          const head = new THREE.Mesh(new THREE.SphereGeometry(0.10, 8, 8), this.createMaterial(0xf5d0b5));
+          head.position.y = 0.54;
+          person.add(head);
+          this.scene.add(person);
+          this.pedestrians.push({
+            mesh: person,
+            a: gridToWorld(p.pts[0][0], p.pts[0][1]),
+            b: gridToWorld(p.pts[1][0], p.pts[1][1]),
+            t: i * 0.18,
+            dir: i % 2 === 0 ? 1 : -1,
+            speed: 0.045 + (i % 3) * 0.012,
+          });
+        }
+      }
+
+      buildShortageBeacons() {
+        const { THREE } = this;
+        // Subtle pulsing ground alert ring near compute-hungry CBD & comms-tight East coast
+        const makeRing = (gx, gz, color) => {
+          const p = gridToWorld(gx, gz);
+          const ring = new THREE.Mesh(
+            new THREE.RingGeometry(1.15, 1.42, 32),
+            new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.72, side: THREE.DoubleSide })
+          );
+          ring.rotation.x = -Math.PI / 2;
+          ring.position.set(p.x, 0.15, p.z);
+          this.scene.add(ring);
+          return ring;
+        };
+        this.computeBeacon = makeRing(5, 6, 0xf85149);
+        this.commsBeacon = makeRing(10.5, 6.5, 0xe3b341);
+      }
+
+      setUtilityVisualStatus({ computePct, commsPct }) {
+        if (this.computeBeacon) this.computeBeacon.visible = computePct < 95;
+        if (this.commsBeacon) this.commsBeacon.visible = commsPct < 95;
+      }
+
+      // Build distinct architectural 3D models for every AI Mayor proposal building
+      buildProposalModel(spec, ghost = false) {
+        const { THREE } = this;
+        const g = new THREE.Group();
+        const k = spec.kind;
+
+        if (k === 'faraday_lighthouse') {
+          // Sculpted coastal lighthouse + clean cyan edge compute core on Faraday Headland
+          const plinth = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.38, 0.55, 12), this.createMaterial(0xf3efe6, { ghost }));
+          plinth.position.y = 0.28;
+          g.add(plinth);
+          const tower = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.92, 4.2, 12), this.createMaterial(0xfaf8f2, { ghost }));
+          tower.position.y = 2.6;
+          g.add(tower);
+          const goldBand = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.76, 0.5, 12), this.createMaterial(0xf5c445, { ghost }));
+          goldBand.position.y = 3.2;
+          g.add(goldBand);
+          const prism = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.58, 0.58, 0.85, 8),
+            this.createMaterial(0x22e5ff, { ghost, emissive: 0x00d4ff, emissiveIntensity: 0.9 })
+          );
+          prism.position.y = 5.1;
+          g.add(prism);
+          const cap = new THREE.Mesh(new THREE.ConeGeometry(0.76, 0.8, 12), this.createMaterial(0x3a648f, { ghost }));
+          cap.position.y = 5.9;
+          g.add(cap);
+        } else if (k === 'trumpet_grove') {
+          // Double-row golden trumpet trees + curved timber deck
+          const base = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.14, 1.7), this.createMaterial(0x74c66b, { ghost }));
+          base.position.y = 0.07;
+          g.add(base);
+          const walk = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.18, 0.55), this.createMaterial(0xdca86c, { ghost }));
+          walk.position.y = 0.11;
+          g.add(walk);
+          const spots = [[-1.35, -0.45], [-0.45, 0.48], [0.45, -0.45], [1.35, 0.45], [0, -0.1]];
+          spots.forEach(([x, z], i) => {
+            const tr = this.createGoldenTree(0.95 + (i % 2) * 0.18, ghost);
+            tr.position.set(x, 0.14, z);
+            g.add(tr);
+          });
+        } else if (k === 'coastal_promenade') {
+          // Sleek scenic boardwalk canopy + camouflaged marine comms mast
+          const deck = new THREE.Mesh(new THREE.BoxGeometry(3.5, 0.18, 1.65), this.createMaterial(0xd9a268, { ghost }));
+          deck.position.y = 0.09;
+          g.add(deck);
+          const arch = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.14, 1.25), this.createMaterial(0xf7f4ec, { ghost }));
+          arch.position.set(-0.35, 1.45, 0);
+          g.add(arch);
+          for (const x of [-1.35, 0.65]) {
+            const p = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 1.35, 8), this.createMaterial(0xc08a52, { ghost }));
+            p.position.set(x, 0.78, 0);
+            g.add(p);
+          }
+          // Sleek architectural 5G pole
+          const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.11, 3.2, 8), this.createMaterial(0xf0f6fc, { ghost }));
+          mast.position.set(1.3, 1.65, 0);
+          g.add(mast);
+          const ring = new THREE.Mesh(
+            new THREE.TorusGeometry(0.32, 0.05, 8, 16),
+            this.createMaterial(0x22e5ff, { ghost, emissive: 0x00d4ff, emissiveIntensity: 0.8 })
+          );
+          ring.rotation.x = Math.PI / 2;
+          ring.position.set(1.3, 2.95, 0);
+          g.add(ring);
+        } else if (k === 'bay_boardwalk') {
+          // Wooden pier extending into east bay with floating marine compute buoy
+          const pier = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.16, 4.2), this.createMaterial(0xcf975e, { ghost }));
+          pier.position.set(0, 0.16, 0);
+          g.add(pier);
+          const node = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.65, 0.95, 8), this.createMaterial(0xeaf5fc, { ghost }));
+          node.position.set(0, 0.62, 1.55);
+          g.add(node);
+          const halo = new THREE.Mesh(
+            new THREE.TorusGeometry(0.62, 0.06, 8, 24),
+            this.createMaterial(0x22e5ff, { ghost, emissive: 0x00d4ff, emissiveIntensity: 0.85 })
+          );
+          halo.rotation.x = Math.PI / 2;
+          halo.position.set(0, 1.15, 1.55);
+          g.add(halo);
+        } else if (k === 'ai_compute_core') {
+          // Cyberport Photonic Matrix AI Compute Center
+          const base = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.5, 1.75), this.createMaterial(0x233044, { ghost }));
+          base.position.y = 0.25;
+          g.add(base);
+          const tower = new THREE.Mesh(new THREE.BoxGeometry(1.38, 4.6, 1.38), this.createMaterial(0x1b2940, { ghost, metalness: 0.45, roughness: 0.25 }));
+          tower.position.y = 2.8;
+          g.add(tower);
+          for (let y = 1.1; y <= 4.7; y += 0.72) {
+            const strip = new THREE.Mesh(
+              new THREE.BoxGeometry(1.46, 0.14, 1.46),
+              this.createMaterial(0x22e5ff, { ghost, emissive: 0x00d8ff, emissiveIntensity: 0.95 })
+            );
+            strip.position.y = y;
+            g.add(strip);
+          }
+          const topCore = new THREE.Mesh(
+            new THREE.OctahedronGeometry(0.56, 0),
+            this.createMaterial(0x60f7ff, { ghost, emissive: 0x22e5ff, emissiveIntensity: 1.0 })
+          );
+          topCore.position.y = 5.65;
+          g.add(topCore);
+        } else if (k === 'cyber_skyscraper') {
+          // Twin luminous CBD skyscrapers with skybridge
+          const t1 = new THREE.Mesh(new THREE.BoxGeometry(0.74, 6.4, 1.3), this.createMaterial(0x30588c, { ghost, metalness: 0.42, roughness: 0.2 }));
+          t1.position.set(-0.46, 3.2, 0);
+          g.add(t1);
+          const t2 = new THREE.Mesh(new THREE.BoxGeometry(0.74, 5.4, 1.3), this.createMaterial(0x3e6ea8, { ghost, metalness: 0.42, roughness: 0.2 }));
+          t2.position.set(0.46, 2.7, 0);
+          g.add(t2);
+          const bridge = new THREE.Mesh(
+            new THREE.BoxGeometry(1.0, 0.34, 0.62),
+            this.createMaterial(0x7beeff, { ghost, emissive: 0x22d3ee, emissiveIntensity: 0.6 })
+          );
+          bridge.position.set(0, 3.9, 0);
+          g.add(bridge);
+          const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.08, 1.6, 6), this.createMaterial(0xc8f4ff, { ghost }));
+          spire.position.set(-0.46, 7.2, 0);
+          g.add(spire);
+        } else if (k === 'vertiport_annex') {
+          // Elevated Cyber Vertiport Annex
+          const col = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.72, 1.8, 8), this.createMaterial(0x2d3c52, { ghost }));
+          col.position.y = 0.9;
+          g.add(col);
+          const pad = new THREE.Mesh(new THREE.CylinderGeometry(1.18, 1.18, 0.24, 20), this.createMaterial(0x475970, { ghost }));
+          pad.position.y = 1.92;
+          g.add(pad);
+          const ring = new THREE.Mesh(
+            new THREE.TorusGeometry(0.92, 0.07, 8, 24),
+            this.createMaterial(0x22e5ff, { ghost, emissive: 0x00d8ff, emissiveIntensity: 0.9 })
+          );
+          ring.rotation.x = Math.PI / 2;
+          ring.position.y = 2.06;
+          g.add(ring);
+        } else if (k === 'cyber_comms_spire' || k === 'comms_tower') {
+          const isCyber = k === 'cyber_comms_spire';
+          const base = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.86, 0.7, 8), this.createMaterial(isCyber ? 0x22324a : 0xedf4fa, { ghost }));
+          base.position.y = 0.35;
+          g.add(base);
+          const mast = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.11, 0.34, isCyber ? 5.2 : 4.2, 8),
+            this.createMaterial(isCyber ? 0x3b6399 : 0xf4f8fc, { ghost })
+          );
+          mast.position.y = isCyber ? 3.2 : 2.7;
+          g.add(mast);
+          const ringHeights = isCyber ? [3.6, 4.4, 5.1] : [3.2, 3.9];
+          ringHeights.forEach((ry, i) => {
+            const r = new THREE.Mesh(
+              new THREE.TorusGeometry(0.45 - i * 0.09, 0.055, 8, 20),
+              this.createMaterial(0x22e5ff, { ghost, emissive: 0x00d8ff, emissiveIntensity: 0.88 })
+            );
+            r.rotation.x = Math.PI / 2;
+            r.position.y = ry;
+            g.add(r);
+          });
+        } else if (k === 'modular_compute') {
+          const hall = new THREE.Mesh(new THREE.BoxGeometry(1.62, 2.2, 1.52), this.createMaterial(0xf0f6fc, { ghost }));
+          hall.position.y = 1.1;
+          g.add(hall);
+          const accent = new THREE.Mesh(
+            new THREE.BoxGeometry(1.68, 0.24, 1.58),
+            this.createMaterial(0x3fb950, { ghost, emissive: 0x238636, emissiveIntensity: 0.55 })
+          );
+          accent.position.y = 1.75;
+          g.add(accent);
+          const cool1 = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.45, 12), this.createMaterial(0x22d3ee, { ghost }));
+          cool1.position.set(-0.38, 2.4, 0);
+          g.add(cool1);
+          const cool2 = cool1.clone();
+          cool2.position.set(0.38, 2.4, 0);
+          g.add(cool2);
+        } else if (k === 'solar_expansion') {
+          const panelMat = this.createMaterial(0x1f58a8, { ghost, metalness: 0.4, roughness: 0.25 });
+          for (const dx of [-0.45, 0.45]) {
+            for (const dz of [-0.42, 0.42]) {
+              const p = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.08, 0.62), panelMat);
+              p.position.set(dx, 0.52, dz);
+              p.rotation.x = 0.36;
+              g.add(p);
+            }
+          }
+        } else if (k === 'pocket_park') {
+          const lawn = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.14, 1.75), this.createMaterial(0x74c66b, { ghost }));
+          lawn.position.y = 0.07;
+          g.add(lawn);
+          const t1 = this.createGoldenTree(1.05, ghost);
+          t1.position.set(-0.36, 0.12, -0.25);
+          g.add(t1);
+          const t2 = this.createGoldenTree(0.86, ghost);
+          t2.position.set(0.42, 0.12, 0.32);
+          g.add(t2);
+        }
+
+        if (ghost) {
+          this.addGhostWireframes(g);
+        } else {
+          g.traverse((obj) => {
+            if (obj.isMesh) {
+              obj.castShadow = true;
+              obj.receiveShadow = true;
+            }
+          });
+        }
+        return g;
+      }
+
+      showBlueprintGhosts(buildings) {
+        const { THREE } = this;
+        this.clearBlueprintGhosts();
+        this.activeLabelAnchors = [];
+
+        for (const b of buildings) {
+          const p = gridToWorld(b.gx, b.gz);
+          const baseY = b.kind === 'faraday_lighthouse' ? 0.3 : (b.kind === 'bay_boardwalk' ? -0.15 : 0.08);
+
+          const wrap = new THREE.Group();
+          wrap.position.set(p.x, baseY, p.z);
+
+          const ghostModel = this.buildProposalModel(b, true);
+          wrap.add(ghostModel);
+
+          // Glowing cyan holographic footprint pad
+          const padW = (b.w || 1) * TILE * 0.96;
+          const padD = (b.d || 1) * TILE * 0.96;
+          const pad = new THREE.Mesh(
+            new THREE.PlaneGeometry(padW, padD),
+            new THREE.MeshBasicMaterial({
+              color: 0x22e5ff,
+              transparent: true,
+              opacity: 0.24,
+              side: THREE.DoubleSide,
+              depthWrite: false,
+            })
+          );
+          pad.rotation.x = -Math.PI / 2;
+          pad.position.y = 0.05;
+          wrap.add(pad);
+
+          // Sweeping horizontal hologram scan ring
+          const scanRing = new THREE.Mesh(
+            new THREE.RingGeometry(Math.max(padW, padD) * 0.42, Math.max(padW, padD) * 0.52, 28),
+            new THREE.MeshBasicMaterial({ color: 0x7ef9ff, transparent: true, opacity: 0.72, side: THREE.DoubleSide })
+          );
+          scanRing.rotation.x = -Math.PI / 2;
+          scanRing.position.y = 0.4;
+          wrap.add(scanRing);
+
+          this.blueprintGroup.add(wrap);
+          this.blueprintItems.push({ wrap, ghostModel, scanRing, baseY, phase: Math.random() * 6 });
+
+          this.activeLabelAnchors.push({
+            text: b.label,
+            x: p.x,
+            y: baseY + (b.labelY || 3.4),
+            z: p.z,
+            built: false,
+          });
+        }
+      }
+
+      clearBlueprintGhosts() {
+        while (this.blueprintGroup.children.length) {
+          this.blueprintGroup.remove(this.blueprintGroup.children[0]);
+        }
+        this.blueprintItems = [];
+        this.activeLabelAnchors = this.activeLabelAnchors.filter((a) => a.built);
+      }
+
+      commitRealBuildings(buildings) {
+        const { THREE } = this;
+        // Keep only latest built tags cleanly
+        this.activeLabelAnchors = [];
+
+        for (const b of buildings) {
+          const p = gridToWorld(b.gx, b.gz);
+          const targetY = b.kind === 'faraday_lighthouse' ? 0.3 : (b.kind === 'bay_boardwalk' ? -0.15 : 0.08);
+          const model = this.buildProposalModel(b, false);
+          model.position.set(p.x, targetY + 3.2, p.z);
+          model.scale.set(0.6, 0.25, 0.6);
+          this.committedGroup.add(model);
+
+          // Expanding landing confirmation ring
+          const ring = new THREE.Mesh(
+            new THREE.RingGeometry(0.6, 0.95, 28),
+            new THREE.MeshBasicMaterial({ color: 0x3fb950, transparent: true, opacity: 0.9, side: THREE.DoubleSide })
+          );
+          ring.rotation.x = -Math.PI / 2;
+          ring.position.set(p.x, targetY + 0.14, p.z);
+          this.scene.add(ring);
+          this.pulseRings.push({ mesh: ring, age: 0 });
+
+          const anchor = {
+            runtimeId: b.runtimeId,
+            text: `${b.label} · 已落成`,
+            x: p.x,
+            y: targetY + (b.labelY || 3.6) + 0.3,
+            z: p.z,
+            built: true,
+          };
+          this.activeLabelAnchors.push(anchor);
+
+          this.committedMeshes.set(b.runtimeId, {
+            group: model,
+            targetY,
+            anim: 0,
+            anchor,
+          });
+        }
+      }
+
+      removeCommittedBuildings(runtimeIds) {
+        const idSet = new Set(runtimeIds);
+        for (const id of runtimeIds) {
+          const rec = this.committedMeshes.get(id);
+          if (rec) {
+            this.committedGroup.remove(rec.group);
+            this.committedMeshes.delete(id);
+          }
+        }
+        this.activeLabelAnchors = this.activeLabelAnchors.filter((a) => !idSet.has(a.runtimeId));
+      }
+
+      flyCameraTo(target) {
+        this.camFly = {
+          from: { ...this.cam },
+          to: { ...target },
+          t: 0,
+          dur: 0.85,
+        };
+      }
+
+      resetCamera() {
+        this.flyCameraTo(this.defaultCam);
+      }
+
+      updateCameraTransform() {
+        const { x, y, z, yaw, pitch, dist } = this.cam;
+        const cp = Math.cos(pitch);
+        const cx = x + Math.sin(yaw) * cp * dist;
+        const cy = y + Math.sin(pitch) * dist;
+        const cz = z + Math.cos(yaw) * cp * dist;
+        this.camera.position.set(cx, cy, cz);
+        this.camera.lookAt(x, y, z);
+      }
+
+      bindPointerControls() {
+        let dragging = false;
+        let mode = 'orbit';
+        let lx = 0;
+        let ly = 0;
+
+        this.canvas.addEventListener('pointerdown', (e) => {
+          dragging = true;
+          mode = (e.button === 2 || e.shiftKey) ? 'pan' : 'orbit';
+          lx = e.clientX;
+          ly = e.clientY;
+          this.camFly = null;
+          this.canvas.setPointerCapture(e.pointerId);
+        });
+        this.canvas.addEventListener('pointermove', (e) => {
+          if (!dragging) return;
+          const dx = e.clientX - lx;
+          const dy = e.clientY - ly;
+          lx = e.clientX;
+          ly = e.clientY;
+          if (mode === 'orbit') {
+            this.cam.yaw -= dx * 0.0065;
+            this.cam.pitch = Math.max(0.24, Math.min(1.25, this.cam.pitch + dy * 0.0055));
+          } else {
+            const panScale = this.cam.dist * 0.0014;
+            const sy = Math.sin(this.cam.yaw);
+            const cy = Math.cos(this.cam.yaw);
+            this.cam.x -= (dx * cy + dy * sy) * panScale;
+            this.cam.z -= (-dx * sy + dy * cy) * panScale;
+            this.cam.x = Math.max(-14, Math.min(16, this.cam.x));
+            this.cam.z = Math.max(-12, Math.min(16, this.cam.z));
+          }
+          this.updateCameraTransform();
+        });
+        const stopDrag = () => { dragging = false; };
+        this.canvas.addEventListener('pointerup', stopDrag);
+        this.canvas.addEventListener('pointercancel', stopDrag);
+        this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+        this.canvas.addEventListener('wheel', (e) => {
+          e.preventDefault();
+          this.camFly = null;
+          this.cam.dist = Math.max(15, Math.min(48, this.cam.dist + e.deltaY * 0.018));
+          this.updateCameraTransform();
+        }, { passive: false });
+      }
+
+      resize() {
+        this.camera.aspect = window.innerWidth / window.innerHeight;
+        this.camera.updateProjectionMatrix();
+        this.renderer.setSize(window.innerWidth, window.innerHeight);
+      }
+
+      update(dt, elapsed) {
+        const { THREE } = this;
+
+        // Smooth camera flight
+        if (this.camFly) {
+          this.camFly.t = Math.min(1, this.camFly.t + dt / this.camFly.dur);
+          const p = this.camFly.t;
+          const e = p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
+          for (const k of ['x', 'y', 'z', 'yaw', 'pitch', 'dist']) {
+            this.cam[k] = this.camFly.from[k] + (this.camFly.to[k] - this.camFly.from[k]) * e;
+          }
+          this.updateCameraTransform();
+          if (p >= 1) this.camFly = null;
+        }
+
+        // Gentle ocean ripples
+        if (this.oceanMesh) {
+          const pos = this.oceanMesh.geometry.attributes.position;
+          for (let i = 0; i < pos.count; i++) {
+            const vx = pos.getX(i);
+            const vz = pos.getZ(i);
+            pos.setY(i, Math.sin(vx * 0.25 + elapsed * 1.3) * 0.06 + Math.cos(vz * 0.28 + elapsed * 1.0) * 0.05);
+          }
+          pos.needsUpdate = true;
+        }
+
+        // Gentle sailboat bob
+        if (this.sailboatGroup) {
+          this.sailboatGroup.mesh.position.y = -0.24 + Math.sin(elapsed * 1.6) * 0.05;
+          this.sailboatGroup.mesh.rotation.z = Math.sin(elapsed * 1.2) * 0.04;
+        }
+
+        // Hovering autonomous eVTOL gently circling above vertiport
+        if (this.evtolGroup) {
+          const a = elapsed * 0.55;
+          const r = 1.9;
+          const nx = this.evtolGroup.cx + Math.cos(a) * r;
+          const nz = this.evtolGroup.cz + Math.sin(a) * r;
+          this.evtolGroup.mesh.position.set(nx, 3.6 + Math.sin(elapsed * 2.1) * 0.16, nz);
+          this.evtolGroup.mesh.rotation.y = -a;
+        }
+
+        // Golden trumpet trees gentle breeze sway
+        for (const t of this.trees) {
+          t.mesh.rotation.z = Math.sin(elapsed * 1.1 + t.phase) * 0.025;
+        }
+
+        // Leisurely traffic cars
+        for (const c of this.cars) {
+          c.t = (c.t + dt * c.speed) % 1;
+          const segCount = c.pts.length;
+          const scaled = c.t * segCount;
+          const idx = Math.floor(scaled);
+          const frac = scaled - idx;
+          const a = c.pts[idx];
+          const b = c.pts[(idx + 1) % segCount];
+          c.mesh.position.set(a.x + (b.x - a.x) * frac, 0.1, a.z + (b.z - a.z) * frac);
+          c.mesh.rotation.y = Math.atan2(b.x - a.x, b.z - a.z);
+        }
+
+        // Strolling pedestrians
+        for (const p of this.pedestrians) {
+          p.t += dt * p.speed * p.dir;
+          if (p.t >= 1) { p.t = 1; p.dir = -1; }
+          if (p.t <= 0) { p.t = 0; p.dir = 1; }
+          const x = p.a.x + (p.b.x - p.a.x) * p.t;
+          const z = p.a.z + (p.b.z - p.a.z) * p.t;
+          p.mesh.position.set(x, 0.1 + Math.abs(Math.sin(elapsed * 6.5 + p.t * 10)) * 0.04, z);
+        }
+
+        // Shortage beacon pulse
+        if (this.computeBeacon && this.computeBeacon.visible) {
+          const s = 1 + Math.sin(elapsed * 3.4) * 0.14;
+          this.computeBeacon.scale.set(s, s, 1);
+        }
+        if (this.commsBeacon && this.commsBeacon.visible) {
+          const s = 1 + Math.sin(elapsed * 2.8 + 1.2) * 0.12;
+          this.commsBeacon.scale.set(s, s, 1);
+        }
+
+        // Blueprint hologram floating & scan ring animation
+        for (const item of this.blueprintItems) {
+          item.ghostModel.position.y = Math.sin(elapsed * 2.4 + item.phase) * 0.12 + 0.14;
+          const scanH = ((elapsed * 1.3 + item.phase) % 2.8);
+          item.scanRing.position.y = 0.25 + scanH;
+          item.scanRing.material.opacity = Math.max(0.1, 0.78 - scanH * 0.25);
+        }
+
+        // Elastic drop-in landing animation for newly approved buildings
+        for (const rec of this.committedMeshes.values()) {
+          if (rec.anim < 1) {
+            rec.anim = Math.min(1, rec.anim + dt * 2.1);
+            const t = rec.anim;
+            // Elastic overshoot bounce
+            const bounce = t === 1 ? 1 : 1 - Math.pow(2, -9 * t) * Math.cos(t * Math.PI * 3.2);
+            rec.group.position.y = rec.targetY + (1 - Math.min(1, t * 1.35)) * 3.2;
+            const sx = 0.65 + 0.35 * bounce;
+            const sy = Math.max(0.25, bounce);
+            rec.group.scale.set(sx, sy, sx);
+          }
+        }
+
+        // Expanding confirmation rings
+        for (let i = this.pulseRings.length - 1; i >= 0; i--) {
+          const pr = this.pulseRings[i];
+          pr.age += dt * 1.4;
+          const s = 1 + pr.age * 3.2;
+          pr.mesh.scale.set(s, s, 1);
+          pr.mesh.material.opacity = Math.max(0, 0.85 * (1 - pr.age));
+          if (pr.age >= 1) {
+            this.scene.remove(pr.mesh);
+            this.pulseRings.splice(i, 1);
+          }
+        }
+
+        this.renderer.render(this.scene, this.camera);
+        this.projectWorldLabels();
+      }
+
+      projectWorldLabels() {
+        const { THREE } = this;
+        const anchors = this.activeLabelAnchors;
+        if (!anchors.length) {
+          if (el.worldLabels.childElementCount > 0) el.worldLabels.innerHTML = '';
+          return;
+        }
+        const w = window.innerWidth;
+        const h = window.innerHeight;
+        const v = new THREE.Vector3();
+        let html = '';
+        for (const a of anchors) {
+          v.set(a.x, a.y, a.z).project(this.camera);
+          if (v.z > 1) continue;
+          const sx = (v.x * 0.5 + 0.5) * w;
+          const sy = (-v.y * 0.5 + 0.5) * h;
+          // Keep labels out of right studio panel
+          if (sx < 40 || sx > w - 425 || sy < 70 || sy > h - 80) continue;
+          html += `<div class="world-tag ${a.built ? 'built' : ''}" style="left:${sx.toFixed(1)}px;top:${sy.toFixed(1)}px;"><span class="world-tag-dot"></span><span>${a.text}</span></div>`;
+        }
+        el.worldLabels.innerHTML = html;
+      }
+    }
+
+    // =========================================================================
+    // 8. GRACEFUL 2.5D ISOMETRIC CANVAS FALLBACK (IF OFFLINE / NO WEBGL)
+    // =========================================================================
+    class Canvas25DFallbackEngine {
+      constructor(canvas) {
+        this.canvas = canvas;
+        this.ctx = canvas.getContext('2d');
+        this.dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+        this.ghosts = [];
+        this.committed = new Map();
+        this.shortage = { computePct: 68, commsPct: 74 };
+        this.resize();
+      }
+      resize() {
+        this.w = window.innerWidth;
+        this.h = window.innerHeight;
+        this.canvas.width = Math.round(this.w * this.dpr);
+        this.canvas.height = Math.round(this.h * this.dpr);
+        this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+      }
+      iso(gx, gz, h = 0) {
+        const cx = (this.w - 380) * 0.52;
+        const cy = this.h * 0.25;
+        const scale = Math.min(this.w * 0.025, this.h * 0.036);
+        const x = cx + (gx - gz) * scale * 1.1;
+        const y = cy + (gx + gz) * scale * 0.56 - h * scale * 0.72;
+        return { x, y, s: scale };
+      }
+      drawBox(gx, gz, w, d, h, topCol, leftCol, rightCol, alpha = 1, strokeCol = null) {
+        const ctx = this.ctx;
+        const p0 = this.iso(gx - w / 2, gz - d / 2, 0);
+        const p1 = this.iso(gx + w / 2, gz - d / 2, 0);
+        const p2 = this.iso(gx + w / 2, gz + d / 2, 0);
+        const p3 = this.iso(gx - w / 2, gz + d / 2, 0);
+        const t0 = this.iso(gx - w / 2, gz - d / 2, h);
+        const t1 = this.iso(gx + w / 2, gz - d / 2, h);
+        const t2 = this.iso(gx + w / 2, gz + d / 2, h);
+        const t3 = this.iso(gx - w / 2, gz + d / 2, h);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        // Left face
+        ctx.beginPath();
+        ctx.moveTo(p3.x, p3.y); ctx.lineTo(p2.x, p2.y); ctx.lineTo(t2.x, t2.y); ctx.lineTo(t3.x, t3.y);
+        ctx.closePath(); ctx.fillStyle = leftCol; ctx.fill();
+        if (strokeCol) { ctx.strokeStyle = strokeCol; ctx.lineWidth = 1.2; ctx.stroke(); }
+        // Right face
+        ctx.beginPath();
+        ctx.moveTo(p2.x, p2.y); ctx.lineTo(p1.x, p1.y); ctx.lineTo(t1.x, t1.y); ctx.lineTo(t2.x, t2.y);
+        ctx.closePath(); ctx.fillStyle = rightCol; ctx.fill();
+        if (strokeCol) { ctx.strokeStyle = strokeCol; ctx.stroke(); }
+        // Top face
+        ctx.beginPath();
+        ctx.moveTo(t0.x, t0.y); ctx.lineTo(t1.x, t1.y); ctx.lineTo(t2.x, t2.y); ctx.lineTo(t3.x, t3.y);
+        ctx.closePath(); ctx.fillStyle = topCol; ctx.fill();
+        if (strokeCol) { ctx.strokeStyle = strokeCol; ctx.stroke(); }
+        ctx.restore();
+      }
+      setUtilityVisualStatus(s) { this.shortage = s; }
+      showBlueprintGhosts(b) { this.ghosts = b; }
+      clearBlueprintGhosts() { this.ghosts = []; }
+      commitRealBuildings(b) { b.forEach((x) => this.committed.set(x.runtimeId, x)); }
+      removeCommittedBuildings(ids) { ids.forEach((id) => this.committed.delete(id)); }
+      flyCameraTo() {}
+      resetCamera() {}
+      update(dt, elapsed) {
+        const ctx = this.ctx;
+        const grad = ctx.createLinearGradient(0, 0, 0, this.h);
+        grad.addColorStop(0, '#5baae8');
+        grad.addColorStop(0.55, '#9cd6f9');
+        grad.addColorStop(1, '#26a8ce');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, this.w, this.h);
+
+        // Land & Headland
+        this.drawBox(7, 5.5, 14.5, 11.2, 0.35, '#8ad17c', '#6fb163', '#5c9852');
+        this.drawBox(13, 12.1, 3.0, 2.5, 0.42, '#87cb7d', '#9c9689', '#837e72');
+        // Roads
+        this.drawBox(7, 4, 13.5, 0.9, 0.4, '#475364', '#38414e', '#323a46');
+        this.drawBox(7, 9, 13.5, 0.9, 0.4, '#475364', '#38414e', '#323a46');
+        // Base buildings
+        for (const b of BASE_BUILDINGS) {
+          this.drawBox(b.gx, b.gz, b.w || 0.9, b.d || 0.9, b.h * 0.65, b.roof, b.color, '#c8d6e3');
+        }
+        // Committed real buildings
+        for (const b of this.committed.values()) {
+          this.drawBox(b.gx, b.gz, b.w || 0.95, b.d || 0.95, 2.2, '#3fb950', '#e6f5ff', '#b8d7eb');
+        }
+        // Cyan blueprint ghosts
+        const bob = Math.sin(elapsed * 2.5) * 0.12;
+        for (const b of this.ghosts) {
+          this.drawBox(b.gx, b.gz, b.w || 0.95, b.d || 0.95, 2.4 + bob, 'rgba(34,229,255,0.55)', 'rgba(34,229,255,0.35)', 'rgba(0,180,230,0.45)', 0.9, '#99faff');
+        }
+      }
+    }
+
+    // =========================================================================
+    // 9. BOOTSTRAP ENGINE & 30 FPS CAPPED RENDER LOOP
+    // =========================================================================
+    let worldEngine = null;
+
+    async function initWorld() {
+      const THREE = await acquireThree();
+      let used3D = false;
+
+      if (THREE) {
+        try {
+          worldEngine = new ThreeCityEngine(THREE, el.scene3d);
+          used3D = true;
+          el.engineText.textContent = '3D · 30 FPS';
+        } catch (_) {
+          used3D = false;
+        }
+      }
+
+      if (!used3D) {
+        el.scene3d.style.display = 'none';
+        el.scene2d.style.display = 'block';
+        worldEngine = new Canvas25DFallbackEngine(el.scene2d);
+        el.engineText.textContent = '2.5D 离线降级';
+      }
+
+      renderUtilitiesHUD();
+      renderGuardrailsHUD();
+      renderTraceList();
+      renderStateBadge();
+      renderAuditLog();
+
+      window.addEventListener('resize', () => worldEngine && worldEngine.resize());
+
+      // Strict 30 FPS cap (33.33ms budget)
+      const FRAME_MS = 1000 / 30;
+      let lastRender = 0;
+      let startTime = performance.now();
+
+      function tick(now) {
+        requestAnimationFrame(tick);
+        if (document.hidden) return;
+        const deltaMs = now - lastRender;
+        if (deltaMs < FRAME_MS - 1) return;
+        lastRender = now;
+        const dt = Math.min(0.08, deltaMs / 1000);
+        const elapsed = (now - startTime) / 1000;
+        worldEngine.update(dt, elapsed);
+      }
+      requestAnimationFrame(tick);
+    }
+
+    initWorld();
+  </script>
+</body>
+</html>
