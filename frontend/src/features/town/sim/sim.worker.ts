@@ -9,11 +9,9 @@ interface DedicatedWorkerScopeLike {
 const workerSelf = self as unknown as DedicatedWorkerScopeLike
 
 const LOGIC_TICK_MS = 1000 // 1Hz logic summary
-const TRAFFIC_FRAME_MS = 50 // 20Hz vehicle interpolation frame
 
 let engine: TownSimEngine | null = null
 let logicTimer: ReturnType<typeof setInterval> | null = null
-let trafficTimer: ReturnType<typeof setInterval> | null = null
 let activeHeatmapLayer: HeatmapLayer = 'none'
 
 function emitHeatmap(layer: HeatmapLayer): void {
@@ -33,10 +31,6 @@ function stopLoops(): void {
     clearInterval(logicTimer)
     logicTimer = null
   }
-  if (trafficTimer !== null) {
-    clearInterval(trafficTimer)
-    trafficTimer = null
-  }
 }
 
 function startLoops(): void {
@@ -48,22 +42,6 @@ function startLoops(): void {
     const summary = engine.stepLogic(LOGIC_TICK_MS)
     workerSelf.postMessage({ type: 'tickSummary', ...summary })
   }, LOGIC_TICK_MS)
-
-  trafficTimer = setInterval(() => {
-    if (!engine) return
-    const clock = engine.getClock()
-    if (clock.paused) return
-    const frame = engine.stepTrafficFrame(TRAFFIC_FRAME_MS)
-    const msg: SimEvent = {
-      type: 'trafficFrame',
-      timestampMs: frame.timestampMs,
-      count: frame.count,
-      stride: frame.stride,
-      buffer: frame.buffer,
-    }
-    // Zero-copy Transferable transfer of Float32Array backing buffer
-    workerSelf.postMessage(msg, [frame.buffer.buffer])
-  }, TRAFFIC_FRAME_MS)
 }
 
 workerSelf.onmessage = (event: MessageEvent<SimCommand>) => {

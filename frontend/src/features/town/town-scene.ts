@@ -143,6 +143,10 @@ export class TownSceneController {
   private roads: RoadCell[] = []
   private animStartMs = performance.now()
   private lastFrameMs = performance.now()
+  private lastRenderMs = 0
+  private lastShadowMs = 0
+  private shadowDirty = true
+  private interacting = false
   private worldHour = 9.5
   private loader = new GLTFLoader()
 
@@ -205,10 +209,12 @@ export class TownSceneController {
     this.container = container
     this.callbacks = callbacks
 
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'default' })
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5))
     this.renderer.shadowMap.enabled = true
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
+    this.renderer.shadowMap.type = THREE.PCFShadowMap
+    this.renderer.shadowMap.autoUpdate = false
+    this.renderer.shadowMap.needsUpdate = true
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
     this.renderer.toneMappingExposure = 1.06
@@ -235,6 +241,13 @@ export class TownSceneController {
     } else {
       this.controls.target.set(0, 0, 4)
     }
+    this.controls.addEventListener('start', () => {
+      this.interacting = true
+    })
+    this.controls.addEventListener('end', () => {
+      this.interacting = false
+      this.shadowDirty = true
+    })
 
     this.atmosphere = createAtmosphereRig()
     for (const g of this.atmosphere.geometries) this.protectedGeometries.add(g)
@@ -360,6 +373,7 @@ export class TownSceneController {
     this.worldHour = ((hour % 24) + 24) % 24
     applyAtmosphereHour(this.atmosphere, this.scene, this.worldHour)
     this.livingWorld.setWorldHour(this.worldHour)
+    this.shadowDirty = true
   }
 
   /** Scales active visible low-poly citizens to the current simulated city population. */
@@ -626,6 +640,7 @@ export class TownSceneController {
     this.applyHighlightProduction()
     this.updateSelectionVisual()
     this.livingWorld.syncWorld(this.roads, this.placements)
+    this.shadowDirty = true
   }
 
   public setSelectedBuilding(buildingId: string | null) {
@@ -1140,11 +1155,21 @@ export class TownSceneController {
         return
       }
       this.rafId = window.requestAnimationFrame(tick)
+      // Cap steady idle rendering to ~30 FPS (60 FPS while orbiting/flying) to keep CPU & GPU cool.
+      const minInterval = this.interacting || this.flyGoal ? 16 : 33
+      if (nowMs - this.lastRenderMs < minInterval) return
+      this.lastRenderMs = nowMs
+
       this.stepAmbientAnimation(nowMs)
       this.stepFlyTo()
       this.controls.update()
       this.clampTarget()
       this.syncCameraTelemetry()
+      if (this.shadowDirty && nowMs - this.lastShadowMs >= 400) {
+        this.renderer.shadowMap.needsUpdate = true
+        this.shadowDirty = false
+        this.lastShadowMs = nowMs
+      }
       this.renderer.render(this.scene, this.camera)
       this.callbacks.onFrame?.()
     }
