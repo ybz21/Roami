@@ -25,6 +25,7 @@ import { LivingWorldController, type CitizenSelection } from './scene-living-wor
 import { SceneGameFeel } from './scene-game-feel'
 import type { CalendarDayKind } from './citizen-routine-dsl'
 import { buildSculptedTerrainGroup } from './scene-terrain'
+import type { CitySignals } from './sim/citizen-utility-ai'
 import { getLocalRealHour } from './sim/world-clock'
 import {
   CHUNK_SIZE,
@@ -432,6 +433,15 @@ export class TownSceneController {
 
   public setCalendarKind(kind: CalendarDayKind) {
     this.livingWorld.setCalendarKind(kind)
+  }
+
+  public setDayOfWeek(dayOfWeek: number) {
+    this.livingWorld.setDayOfWeek(dayOfWeek)
+  }
+
+  /** Feeds live city utility supply/demand ratios and livability into citizen Utility AI. */
+  public setCitySignals(signals: Partial<CitySignals>) {
+    this.livingWorld.setCitySignals(signals)
   }
 
   public setSelectedCitizen(citizenId: string | null) {

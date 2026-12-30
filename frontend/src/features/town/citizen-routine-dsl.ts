@@ -1,4 +1,13 @@
 import { WORLD_SIZE, type BuildingInstance } from './types'
+import {
+  evaluateCitizenUtility,
+  type CitizenThoughtKey,
+  type CitizenUtilityDecision,
+  type CitizenUtilityIntent,
+  type CitySignals,
+  type LocalizedThought,
+  type NearbyAvailability,
+} from './sim/citizen-utility-ai'
 
 export type CalendarDayKind = 'weekday' | 'weekend' | 'holiday'
 
@@ -79,6 +88,11 @@ export interface CitizenTripSnapshot {
   destModelId?: string
   calendarKind: CalendarDayKind
   startedAtHour: number
+  intent?: CitizenUtilityIntent
+  thoughtKey?: CitizenThoughtKey
+  thought?: LocalizedThought
+  intentScore?: number
+  cityReactive?: boolean
 }
 
 export interface ResolvedRoutineDestination {
@@ -90,6 +104,11 @@ export interface ResolvedRoutineDestination {
   slotIndex: number
   slotFrom: number
   slotTo: number
+  intent?: CitizenUtilityIntent
+  thoughtKey?: CitizenThoughtKey
+  thought?: LocalizedThought
+  intentScore?: number
+  cityReactive?: boolean
 }
 
 export interface TilePoint {
@@ -839,6 +858,70 @@ const CATEGORY_MATCHERS: Record<string, (modelId: string) => boolean> = {
     || m === 'parques/parque'
     || m === 'parques/ecoparque'
     || m === 'lazer/parque_diversoes',
+  backup_hub: (m) =>
+    m === 'publicos/prefeitura'
+    || m === 'publicos/hospital'
+    || m === 'publicos/centro_tecnologia'
+    || m === 'publicos/biblioteca'
+    || m === 'transporte/skyport_hub'
+    || m === 'transporte/estacao_trem'
+    || m.startsWith('energia/')
+    || m.startsWith('agua/'),
+}
+
+/** Precomputes town-wide destination category availability once per layout sync (O(1) per citizen tick). */
+export function computeNearbyAvailability(placements: readonly BuildingInstance[]): NearbyAvailability {
+  let waterfront = false
+  let cafe = false
+  let plaza = false
+  let backupHub = false
+  for (let i = 0; i < placements.length; i++) {
+    const m = placements[i].modelId
+    if (!waterfront && CATEGORY_MATCHERS.waterfront(m)) waterfront = true
+    if (!cafe && (CATEGORY_MATCHERS.cafe_shop(m) || CATEGORY_MATCHERS.restaurant(m))) cafe = true
+    if (!plaza && (CATEGORY_MATCHERS.plaza(m) || CATEGORY_MATCHERS.leisure(m))) plaza = true
+    if (!backupHub && CATEGORY_MATCHERS.backup_hub(m)) backupHub = true
+    if (waterfront && cafe && plaza && backupHub) break
+  }
+  return { waterfront, cafe, plaza, backupHub }
+}
+
+function choiceForUtilityIntent(
+  intent: CitizenUtilityIntent,
+  effectiveHour: number,
+  hasWork: boolean,
+  unitRoll: number,
+): RoutineChoice {
+  switch (intent) {
+    case 'rest':
+      return { weight: 1, action: 'sleep', dest: { type: 'home' } }
+    case 'commute_home':
+      return { weight: 1, action: 'commute_home', dest: { type: 'home' } }
+    case 'work':
+      if (!hasWork) {
+        return { weight: 1, action: 'coffee_errand', dest: { type: 'category', match: 'cafe_shop', radius: 24 } }
+      }
+      return {
+        weight: 1,
+        action: effectiveHour >= 7.0 && effectiveHour < 9.2 ? 'commute_work' : 'work',
+        dest: { type: 'work' },
+      }
+    case 'waterfront_stroll':
+      return { weight: 1, action: 'waterfront', dest: { type: 'category', match: 'waterfront', radius: 42 } }
+    case 'cafe_social': {
+      const mealWindow =
+        (effectiveHour >= 11.5 && effectiveHour < 13.8)
+        || (effectiveHour >= 17.5 && effectiveHour < 20.5)
+      if (mealWindow && unitRoll < 0.55) {
+        return { weight: 1, action: 'dine', dest: { type: 'category', match: 'restaurant', radius: 28 } }
+      }
+      return { weight: 1, action: 'coffee_errand', dest: { type: 'category', match: 'cafe_shop', radius: 28 } }
+    }
+    case 'plaza_gather':
+      return { weight: 1, action: 'plaza', dest: { type: 'category', match: 'plaza', radius: 40 } }
+    case 'seek_backup_hub':
+      return { weight: 1, action: 'plaza', dest: { type: 'category', match: 'backup_hub', radius: 48 } }
+  }
 }
 
 export function matchesBuildingCategory(modelId: string, match: string): boolean {
@@ -872,11 +955,19 @@ export interface RollRoutineDestinationParams {
   originTile?: TilePoint
   /** Optional deterministic draw seed (e.g. day/cycle index or custom string). */
   drawSeed?: string | number
+  /** Optional live city utility ratios & livability; enables Utility AI decision curves. */
+  citySignals?: CitySignals
+  /** Optional precomputed town category availability (avoids scanning placements per citizen). */
+  nearbyAvailability?: NearbyAvailability
+  /** Optional active intent for Utility AI hysteresis/inertia. */
+  currentIntent?: CitizenUtilityIntent | null
+  /** Optional local day-of-week (0 = Sun .. 5 = Fri .. 6 = Sat) for Friday evening surge. */
+  dayOfWeek?: number
 }
 
 /**
- * Deterministically picks a weighted choice for the citizen's active RoutineSlot
- * and resolves its DestSpec into real 128x128 map tile coordinates { x, z, buildingId?, modelId? }.
+ * Deterministically picks a weighted choice (or Utility AI intent when citySignals are provided)
+ * for the citizen's active RoutineSlot and resolves its DestSpec into real 128x128 map tile coordinates.
  */
 export function rollRoutineDestination(params: RollRoutineDestinationParams): ResolvedRoutineDestination {
   const {
@@ -887,17 +978,57 @@ export function rollRoutineDestination(params: RollRoutineDestinationParams): Re
     sidewalkFallbackTiles = [],
     originTile,
     drawSeed = 0,
+    citySignals,
+    nearbyAvailability,
+    currentIntent,
+    dayOfWeek,
   } = params
 
   const { slot, slotIndex } = findActiveRoutineSlot(profile, calendarKind, worldHour)
   const choiceRoll = hashStringToUnit(`${profile.id}:${calendarKind}:${slotIndex}:${drawSeed}:choice`)
-  const choice = pickWeightedChoice(slot.choices, choiceRoll)
   const destRoll = hashStringToUnit(`${profile.id}:${calendarKind}:${slotIndex}:${drawSeed}:dest`)
+
+  let utilityDecision: CitizenUtilityDecision | null = null
+  let choice: RoutineChoice
+
+  if (citySignals) {
+    const effectiveHour = applyCitizenJitter(worldHour, profile.jitterMinutes)
+    const nearby = nearbyAvailability ?? computeNearbyAvailability(placements)
+    const numericSeed = Math.floor(
+      hashStringToUnit(`${profile.id}:${calendarKind}:${slotIndex}:${drawSeed}:utility`) * 0x7fffffff,
+    )
+    utilityDecision = evaluateCitizenUtility({
+      role: profile.role,
+      hasWork: profile.work !== null,
+      hour: effectiveHour,
+      dayType: calendarKind,
+      dayOfWeek,
+      city: citySignals,
+      nearby,
+      currentIntent,
+      seed: numericSeed,
+    })
+    choice = choiceForUtilityIntent(utilityDecision.intent, effectiveHour, profile.work !== null, choiceRoll)
+  } else {
+    choice = pickWeightedChoice(slot.choices, choiceRoll)
+  }
 
   const refX = originTile ? originTile.x : profile.home.x
   const refZ = originTile ? originTile.z : profile.home.z
 
-  const resolveAnchor = (anchor: CitizenAnchor): ResolvedRoutineDestination => ({
+  const attachUtility = (base: ResolvedRoutineDestination): ResolvedRoutineDestination => {
+    if (!utilityDecision) return base
+    return {
+      ...base,
+      intent: utilityDecision.intent,
+      thoughtKey: utilityDecision.thoughtKey,
+      thought: utilityDecision.thought,
+      intentScore: Number(utilityDecision.score.toFixed(3)),
+      cityReactive: utilityDecision.cityReactive,
+    }
+  }
+
+  const resolveAnchor = (anchor: CitizenAnchor): ResolvedRoutineDestination => attachUtility({
     x: clampTileCoord(anchor.x),
     z: clampTileCoord(anchor.z),
     buildingId: anchor.buildingId ?? undefined,
@@ -918,14 +1049,14 @@ export function rollRoutineDestination(params: RollRoutineDestinationParams): Re
   }
 
   if (choice.dest.type === 'point') {
-    return {
+    return attachUtility({
       x: clampTileCoord(choice.dest.x),
       z: clampTileCoord(choice.dest.z),
       action: choice.action,
       slotIndex,
       slotFrom: slot.from,
       slotTo: slot.to,
-    }
+    })
   }
 
   // Category resolution: prefer matching buildings within radius, then anywhere in town, then sidewalk/home fallback.
@@ -940,7 +1071,7 @@ export function rollRoutineDestination(params: RollRoutineDestinationParams): Re
   if (pool.length > 0) {
     const picked = pool[Math.floor(destRoll * pool.length)]
     const center = buildingCenterTile(picked)
-    return {
+    return attachUtility({
       x: center.x,
       z: center.z,
       buildingId: picked.id,
@@ -949,7 +1080,7 @@ export function rollRoutineDestination(params: RollRoutineDestinationParams): Re
       slotIndex,
       slotFrom: slot.from,
       slotTo: slot.to,
-    }
+    })
   }
 
   // Graceful fallback when no building of the target category exists yet.
@@ -960,14 +1091,14 @@ export function rollRoutineDestination(params: RollRoutineDestinationParams): Re
     })
     const tilePool = nearby.length > 0 ? nearby : sidewalkFallbackTiles
     const pickedTile = tilePool[Math.floor(destRoll * tilePool.length)]
-    return {
+    return attachUtility({
       x: clampTileCoord(pickedTile.x),
       z: clampTileCoord(pickedTile.z),
       action: choice.action,
       slotIndex,
       slotFrom: slot.from,
       slotTo: slot.to,
-    }
+    })
   }
 
   return resolveAnchor(profile.home)
@@ -980,7 +1111,7 @@ export function createTripSnapshot(params: {
   calendarKind: CalendarDayKind
   startedAtHour: number
 }): CitizenTripSnapshot {
-  return {
+  const snapshot: CitizenTripSnapshot = {
     fromX: clampTileCoord(params.fromX),
     fromZ: clampTileCoord(params.fromZ),
     toX: clampTileCoord(params.resolved.x),
@@ -991,4 +1122,10 @@ export function createTripSnapshot(params: {
     calendarKind: params.calendarKind,
     startedAtHour: Number(normalizeHour(params.startedAtHour).toFixed(2)),
   }
+  if (params.resolved.intent !== undefined) snapshot.intent = params.resolved.intent
+  if (params.resolved.thoughtKey !== undefined) snapshot.thoughtKey = params.resolved.thoughtKey
+  if (params.resolved.thought !== undefined) snapshot.thought = params.resolved.thought
+  if (params.resolved.intentScore !== undefined) snapshot.intentScore = params.resolved.intentScore
+  if (params.resolved.cityReactive !== undefined) snapshot.cityReactive = params.resolved.cityReactive
+  return snapshot
 }
