@@ -215,7 +215,7 @@ const ZH_COPY: TownVisitingCopy = {
   visitReconnectAction: '重新连接',
   visitWebglError: '当前浏览器无法初始化 3D WebGL 视图。',
   visitWebglLost: 'WebGL 上下文已丢失，正在尝试恢复…',
-  visitDesktopOnlyTitle: '请在桌面端体验 3D 城市观光',
+  visitDesktopOnlyTitle: '请在桌面端体验 Roami World 观光',
   visitDesktopOnlyDesc: '3D 实时只读漫游需要桌面浏览器 WebGL 视口。',
   visitLiveActivityHeading: '实时动态',
 }
@@ -344,7 +344,7 @@ const EN_COPY: TownVisitingCopy = {
   visitReconnectAction: 'Reconnect',
   visitWebglError: 'Unable to initialize 3D WebGL view in this browser.',
   visitWebglLost: 'WebGL context lost; attempting recovery...',
-  visitDesktopOnlyTitle: 'Open on Desktop for 3D City Visiting',
+  visitDesktopOnlyTitle: 'Open on Desktop for Roami World Visiting',
   visitDesktopOnlyDesc: 'Real-time 3D read-only roaming requires a desktop WebGL viewport.',
   visitLiveActivityHeading: 'Live Updates',
 }
