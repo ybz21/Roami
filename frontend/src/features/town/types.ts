@@ -25,11 +25,18 @@ export interface TownBalance {
 }
 
 export interface DayQuota {
+  commitCredits?: number
+  settledCommits?: string[]
+  todoCleared?: boolean
+  dialogueCount?: number
+  dialogueCredits?: number
+  computeEarned?: number
+  prCredits?: number
+  settledPrs?: string[]
   commits?: number
   todosCleared?: boolean
   dialogues?: number
   creditsEarned?: number
-  computeEarned?: number
 }
 
 export interface RoadCell {

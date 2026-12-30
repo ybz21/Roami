@@ -68,10 +68,17 @@ function TownModelThumb({ modelId }: { modelId: string }) {
 }
 
 export type SidebarTab = 'catalog' | 'inventory' | 'roads'
+export type CatalogScope = 'all' | 'unlocked' | 'prod'
 
 export interface TownCatalogPanelProps {
   tab: SidebarTab
   onTabChange: (tab: SidebarTab) => void
+  category?: string
+  onCategoryChange?: (category: string) => void
+  scope?: CatalogScope
+  onScopeChange?: (scope: CatalogScope) => void
+  query?: string
+  onQueryChange?: (query: string) => void
   items: CatalogItem[]
   catalogMap: Map<string, CatalogItem>
   inventory: StashedBuilding[]
@@ -86,6 +93,12 @@ export interface TownCatalogPanelProps {
 export default function TownCatalogPanel({
   tab,
   onTabChange,
+  category: controlledCategory,
+  onCategoryChange,
+  scope: controlledScope,
+  onScopeChange,
+  query: controlledQuery,
+  onQueryChange,
   items,
   catalogMap,
   inventory,
@@ -97,9 +110,16 @@ export default function TownCatalogPanel({
   onSelectRoadAction,
 }: TownCatalogPanelProps) {
   const { t, locale } = useI18n()
-  const [query, setQuery] = useState('')
-  const [category, setCategory] = useState<string>('all')
-  const [scope, setScope] = useState<'all' | 'unlocked' | 'prod'>('all')
+  const [internalQuery, setInternalQuery] = useState('')
+  const [internalCategory, setInternalCategory] = useState<string>('all')
+  const [internalScope, setInternalScope] = useState<CatalogScope>('all')
+
+  const query = controlledQuery ?? internalQuery
+  const setQuery = onQueryChange ?? setInternalQuery
+  const category = controlledCategory ?? internalCategory
+  const setCategory = onCategoryChange ?? setInternalCategory
+  const scope = controlledScope ?? internalScope
+  const setScope = onScopeChange ?? setInternalScope
 
   const filtered = useMemo(
     () => filterCatalogItems(items, { category, query, scope, cityLevel }),

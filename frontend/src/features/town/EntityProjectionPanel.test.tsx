@@ -247,6 +247,7 @@ describe('TownHud Phase 4 simulation bar', () => {
     }
     const onSelectHeatmap = vi.fn()
 
+    const onSelectUtility = vi.fn()
     render(
       <I18nProvider>
         <TownHud
@@ -270,6 +271,7 @@ describe('TownHud Phase 4 simulation bar', () => {
           simMetrics={metrics}
           heatmapLayer="power"
           onSelectHeatmap={onSelectHeatmap}
+          onSelectUtility={onSelectUtility}
         />
       </I18nProvider>,
     )
@@ -281,10 +283,23 @@ describe('TownHud Phase 4 simulation bar', () => {
 
     const pair = document.querySelector('.town-utility-pair')
     expect(pair).toBeTruthy()
-    expect(pair?.querySelector('[data-utility="power"]')?.getAttribute('data-status')).toBe('ok')
-    expect(pair?.querySelector('[data-utility="computeGrid"]')?.getAttribute('data-status')).toBe('ok')
-    expect(document.querySelector('[data-utility="comms"]')?.getAttribute('data-status')).toBe('ok')
-    expect(document.querySelector('[data-utility="water"]')?.getAttribute('data-status')).toBe('ok')
+    const powerBtn = pair?.querySelector('button[data-utility="power"]')
+    const computeBtn = pair?.querySelector('button[data-utility="computeGrid"]')
+    const commsBtn = document.querySelector('button[data-utility="comms"]')
+    const waterBtn = document.querySelector('button[data-utility="water"]')
+    expect(powerBtn?.getAttribute('data-status')).toBe('ok')
+    expect(computeBtn?.getAttribute('data-status')).toBe('ok')
+    expect(commsBtn?.getAttribute('data-status')).toBe('ok')
+    expect(waterBtn?.getAttribute('data-status')).toBe('ok')
+
+    fireEvent.click(powerBtn!)
+    fireEvent.click(computeBtn!)
+    fireEvent.click(commsBtn!)
+    fireEvent.click(waterBtn!)
+    expect(onSelectUtility).toHaveBeenNthCalledWith(1, 'power')
+    expect(onSelectUtility).toHaveBeenNthCalledWith(2, 'computeGrid')
+    expect(onSelectUtility).toHaveBeenNthCalledWith(3, 'comms')
+    expect(onSelectUtility).toHaveBeenNthCalledWith(4, 'water')
 
     // Real-time dock exposes no manual pause or speed-multiplier controls.
     expect(screen.queryByRole('button', { name: '1×' })).toBeNull()
@@ -292,7 +307,7 @@ describe('TownHud Phase 4 simulation bar', () => {
     expect(screen.queryByRole('button', { name: '4×' })).toBeNull()
     expect(screen.queryByRole('button', { name: /暂停|Pause/ })).toBeNull()
 
-    fireEvent.click(screen.getByRole('button', { name: /电力|Power/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^电力$|^Power$/ }))
     fireEvent.click(screen.getByRole('menuitemradio', { name: /交通|Traffic/ }))
     expect(onSelectHeatmap).toHaveBeenCalledWith('traffic')
   })

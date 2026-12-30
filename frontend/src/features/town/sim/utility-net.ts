@@ -39,10 +39,10 @@ export interface InfrastructureSpec {
  */
 export const INFRASTRUCTURE_SPECS: Record<string, InfrastructureSpec> = {
   // === Energia (15) ===
-  'energia/torre_celular': { powerSupply: 5, powerRadius: 8, powerRelay: true, commsSupply: 35 },
-  'energia/compute_center': { computeSupply: 65, commsSupply: 20, powerDemand: 18 },
+  'energia/torre_celular': { powerSupply: 5, powerRadius: 10, powerRelay: true, commsSupply: 120, computeSupply: 60 },
+  'energia/compute_center': { computeSupply: 240, commsSupply: 40, powerDemand: 18 },
   'energia/torre_transmissao': { powerSupply: 0, powerRadius: 12, powerRelay: true },
-  'energia/subestacao': { powerSupply: 15, powerRadius: 16, powerRelay: true, powerRadiusBoost: 8 },
+  'energia/subestacao': { powerSupply: 200, powerRadius: 18, powerRelay: true, powerRadiusBoost: 8 },
   'energia/termeletrica': { powerSupply: 90, powerRadius: 20, pollution: 14, pollutionRadius: 8 },
   'energia/usina_carvao': { powerSupply: 90, powerRadius: 20, pollution: 20, pollutionRadius: 10 },
   'energia/biodigestor': { powerSupply: 90, powerRadius: 18, pollution: 4, pollutionRadius: 5 },
@@ -94,7 +94,7 @@ export const INFRASTRUCTURE_SPECS: Record<string, InfrastructureSpec> = {
   // === Agua (18) ===
   'agua/bomba_agua': { waterSupply: 35, waterRadius: 12 },
   'agua/caixa_dagua': { waterSupply: 40, waterRadius: 14 },
-  'agua/poco_artesiano': { waterSupply: 35, waterRadius: 12 },
+  'agua/poco_artesiano': { waterSupply: 150, waterRadius: 16 },
   'agua/estacao_elevatoria': { waterSupply: 45, waterRadius: 16, waterRelay: true },
   'agua/estacao_filtragem': { waterSupply: 50, waterRadius: 14, livabilityBoost: 1, livabilityRadius: 8 },
   'agua/estacao_monitoramento': { waterSupply: 25, waterRadius: 12, livabilityBoost: 2, livabilityRadius: 8 },

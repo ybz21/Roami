@@ -200,8 +200,20 @@ func TestCatalogIntegrityAndFormulas(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected energia/compute_center in catalog")
 	}
-	if computeCenter.Category != "energia" || computeCenter.W != 2 || computeCenter.H != 2 || computeCenter.UnlockLv != 4 || computeCenter.Credits != 320 || computeCenter.Compute != 0 || computeCenter.Reputation != 0 || computeCenter.XP != 120 {
+	if computeCenter.Category != "energia" || computeCenter.W != 2 || computeCenter.H != 2 || computeCenter.UnlockLv != 2 || computeCenter.Credits != 90 || computeCenter.Compute != 0 || computeCenter.Reputation != 0 || computeCenter.XP != 120 {
 		t.Fatalf("unexpected compute_center catalog entry: %+v", computeCenter)
+	}
+	substation, ok := cat.ByID("energia/subestacao")
+	if !ok || substation.UnlockLv != 1 || substation.Credits != 45 {
+		t.Fatalf("unexpected subestacao catalog entry: %+v (ok=%v)", substation, ok)
+	}
+	well, ok := cat.ByID("agua/poco_artesiano")
+	if !ok || well.UnlockLv != 1 || well.Credits != 40 {
+		t.Fatalf("unexpected poco_artesiano catalog entry: %+v (ok=%v)", well, ok)
+	}
+	cellTower, ok := cat.ByID("energia/torre_celular")
+	if !ok || cellTower.UnlockLv != 1 || cellTower.Credits != 50 {
+		t.Fatalf("unexpected torre_celular catalog entry: %+v (ok=%v)", cellTower, ok)
 	}
 	skyport, ok := cat.ByID("transporte/skyport_hub")
 	if !ok {
