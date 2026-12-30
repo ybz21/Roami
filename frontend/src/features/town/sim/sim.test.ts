@@ -332,15 +332,15 @@ describe('Roami City Phase 4: Full-Category Infrastructure BFS & Positive-Gain E
     expect(shortageMetrics.alerts.some((a) => a.code === 'compute_deficit')).toBe(true)
     expect(shortageMetrics.alerts.some((a) => a.code === 'comms_deficit')).toBe(true)
 
-    // Adding AI Compute Center (+65 compute, +20 comms, 18 power demand) + Cell Tower (+35 comms) + Solar + Water + Tech Center restores all 4 grids.
+    // Adding AI Compute Center (+240 compute, +40 comms, 18 power demand) + Cell Tower (+120 comms, +60 compute) + Solar + Water + Tech Center restores all 4 grids.
     const suppliedSnap = makeSnapshot({
       roads: makeCrossRoads(48, 48),
       placements: [
         ...demandSnap.placements,
         makeBuilding('sol1', 'energia/usina_solar', 56, 49, 3, 3), // 220 power
         makeBuilding('wat1', 'agua/eta', 56, 53, 2, 2), // 120 water
-        makeBuilding('cc1', 'energia/compute_center', 54, 49, 2, 2), // +65 compute, +20 comms, 18 power demand
-        makeBuilding('cell1', 'energia/torre_celular', 54, 54, 1, 1), // +35 comms, +5 power
+        makeBuilding('cc1', 'energia/compute_center', 54, 49, 2, 2), // +240 compute, +40 comms, 18 power demand
+        makeBuilding('cell1', 'energia/torre_celular', 54, 54, 1, 1), // +120 comms, +60 compute, +5 power
         makeBuilding('tech1', 'publicos/centro_tecnologia', 55, 54, 1, 1), // +25 compute, +15 comms
       ],
     })
@@ -351,14 +351,41 @@ describe('Roami City Phase 4: Full-Category Infrastructure BFS & Positive-Gain E
     })
     expect(okMetrics.utilities.power.status).toBe('ok')
     expect(okMetrics.utilities.water.status).toBe('ok')
-    expect(okMetrics.computeSupply).toBe(90) // 65 + 25
+    expect(okMetrics.computeSupply).toBe(325) // 240 + 60 + 25
     expect(okMetrics.computeDemand).toBe(66)
     expect(okMetrics.utilities.computeGrid.status).toBe('ok')
-    expect(okMetrics.commsSupply).toBe(85) // 15 (skyport) + 20 (compute_center) + 35 (cell) + 15 (tech)
+    expect(okMetrics.commsSupply).toBe(190) // 15 (skyport) + 40 (compute_center) + 120 (cell) + 15 (tech)
     expect(okMetrics.commsDemand).toBe(46)
     expect(okMetrics.utilities.comms.status).toBe('ok')
     expect(okMetrics.alerts.some((a) => a.code === 'compute_deficit')).toBe(false)
     expect(okMetrics.alerts.some((a) => a.code === 'comms_deficit')).toBe(false)
+
+    // Starter Lv.1-2 utility combo (1x subestacao + 1x poco_artesiano + 1x torre_celular + 1x compute_center)
+    // immediately resolves all 4 shortages on a Lv.2 starter city with ~117 power demand.
+    const starterLv2Snap = makeSnapshot({
+      cityLevel: 2,
+      roads: makeCrossRoads(48, 48),
+      placements: [
+        makeBuilding('h1', 'residencial/casa_simples', 49, 54, 1, 1),
+        makeBuilding('h2', 'residencial/casa_simples', 50, 54, 1, 1),
+        makeBuilding('s1', 'comercial/loja_simples', 51, 54, 1, 1),
+        makeBuilding('o1', 'comercial/escritorio', 52, 54, 1, 1),
+        makeBuilding('f1', 'industrial/fabrica', 49, 56, 2, 2),
+        makeBuilding('sub1', 'energia/subestacao', 56, 49, 2, 2),
+        makeBuilding('well1', 'agua/poco_artesiano', 56, 54, 1, 1),
+        makeBuilding('cell1', 'energia/torre_celular', 54, 54, 1, 1),
+        makeBuilding('cc1', 'energia/compute_center', 54, 49, 2, 2),
+      ],
+    })
+    const starterLv2Metrics = computeCityEconomy({
+      snapshot: starterLv2Snap,
+      utility: computeUtilityNetwork(starterLv2Snap),
+      rawCongestion: 0,
+    })
+    expect(starterLv2Metrics.utilities.power.status).toBe('ok')
+    expect(starterLv2Metrics.utilities.water.status).toBe('ok')
+    expect(starterLv2Metrics.utilities.comms.status).toBe('ok')
+    expect(starterLv2Metrics.utilities.computeGrid.status).toBe('ok')
 
     // Verify AI Compute Center consumes 18 power on its own and suffers proportional compute derating when power.ratio < 0.7.
     const ccOnlyNoPower = computeUtilityNetwork(
@@ -368,13 +395,13 @@ describe('Roami City Phase 4: Full-Category Infrastructure BFS & Positive-Gain E
     )
     expect(ccOnlyNoPower.powerDemand).toBe(18)
     expect(ccOnlyNoPower.powerSupply).toBe(0)
-    expect(ccOnlyNoPower.computeSupply).toBe(0) // power ratio 0 < 0.7 -> 65 * 0 = 0
-    expect(ccOnlyNoPower.commsSupply).toBe(20)
+    expect(ccOnlyNoPower.computeSupply).toBe(0) // power ratio 0 < 0.7 -> 240 * 0 = 0
+    expect(ccOnlyNoPower.commsSupply).toBe(40)
 
-    // Severe power shortage (power.ratio = 90 / 180 = 0.5 < 0.7): compute_center (65) derates to ~33 while pesquisa (30) is unaffected.
+    // Severe power shortage (power.ratio = 90 / 158 = 0.5696 < 0.7): compute_center (240) derates proportionally while pesquisa (30) is unaffected.
     const deratedSnap = makeSnapshot({
       placements: [
-        makeBuilding('cc1', 'energia/compute_center', 50, 50, 2, 2), // +65 compute (derated), +20 comms, 18 power
+        makeBuilding('cc1', 'energia/compute_center', 50, 50, 2, 2), // +240 compute (derated), +40 comms, 18 power
         makeBuilding('res1', 'publicos/centro_pesquisa', 53, 50, 2, 2), // +30 compute, +10 comms, 28 power
         makeBuilding('coal1', 'energia/usina_carvao', 56, 50, 2, 2), // +90 power
         // Extra factories to push total power demand well above 90 / 0.7 (~129): 2x 2x2 factories = 112 power -> total 18+28+112=158, ratio=90/158=0.5696
@@ -385,13 +412,13 @@ describe('Roami City Phase 4: Full-Category Infrastructure BFS & Positive-Gain E
     const deratedUtil = computeUtilityNetwork(deratedSnap)
     const expectedRatio = deratedUtil.powerSupply / deratedUtil.powerDemand
     expect(expectedRatio).toBeLessThan(0.7)
-    expect(deratedUtil.computeSupply).toBe(Math.round(30 + 65 * expectedRatio))
-    expect(deratedUtil.commsSupply).toBe(30) // 20 + 10
+    expect(deratedUtil.computeSupply).toBe(Math.round(30 + 240 * expectedRatio))
+    expect(deratedUtil.commsSupply).toBe(50) // 40 + 10
 
-    // When power.ratio >= 0.7 (tight but not shortage), AI Compute Center keeps full 65 compute output.
+    // When power.ratio >= 0.7 (tight but not shortage), AI Compute Center keeps full 240 compute output.
     const tightPowerSnap = makeSnapshot({
       placements: [
-        makeBuilding('cc1', 'energia/compute_center', 50, 50, 2, 2), // 18 power, +65 compute
+        makeBuilding('cc1', 'energia/compute_center', 50, 50, 2, 2), // 18 power, +240 compute
         makeBuilding('coal1', 'energia/usina_carvao', 56, 50, 2, 2), // 90 power
         makeBuilding('f1', 'industrial/fabrica', 48, 54, 2, 2), // 56 power
         makeBuilding('f2', 'industrial/oficina', 51, 54, 1, 2), // 28 power -> total 102, ratio = 90/102 = 0.882 >= 0.7
@@ -400,7 +427,7 @@ describe('Roami City Phase 4: Full-Category Infrastructure BFS & Positive-Gain E
     const tightPowerUtil = computeUtilityNetwork(tightPowerSnap)
     expect(tightPowerUtil.powerSupply / tightPowerUtil.powerDemand).toBeGreaterThanOrEqual(0.7)
     expect(tightPowerUtil.powerSupply / tightPowerUtil.powerDemand).toBeLessThan(1)
-    expect(tightPowerUtil.computeSupply).toBe(65)
+    expect(tightPowerUtil.computeSupply).toBe(240)
 
     // Prefeitura starter supply: +12 comms, +10 compute (plus 5% civic efficiency boost on power/compute/comms).
     const prefUtil = computeUtilityNetwork(

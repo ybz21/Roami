@@ -128,11 +128,23 @@ describe('TownRoute desktop gate and workspace', () => {
     // 4 utilities: Power + Compute paired inside .town-utility-pair, followed by Comms and Water.
     const pair = document.querySelector('.town-utility-pair')
     expect(pair).toBeTruthy()
-    expect(pair?.querySelector('[data-utility="power"]')).toBeTruthy()
-    expect(pair?.querySelector('[data-utility="computeGrid"]')).toBeTruthy()
+    const powerUtilityBtn = pair?.querySelector('button[data-utility="power"]')
+    const computeUtilityBtn = pair?.querySelector('button[data-utility="computeGrid"]')
+    const commsUtilityBtn = document.querySelector('button[data-utility="comms"]')
+    const waterUtilityBtn = document.querySelector('button[data-utility="water"]')
+    expect(powerUtilityBtn).toBeTruthy()
+    expect(computeUtilityBtn).toBeTruthy()
     expect(pair?.querySelector('.town-utility-pair-sep')).toBeTruthy()
-    expect(document.querySelector('[data-utility="comms"]')).toBeTruthy()
-    expect(document.querySelector('[data-utility="water"]')).toBeTruthy()
+    expect(commsUtilityBtn).toBeTruthy()
+    expect(waterUtilityBtn).toBeTruthy()
+
+    // Clicking utility status buttons jumps the build shop directly to the corresponding category.
+    fireEvent.click(waterUtilityBtn!)
+    const catSelect = document.querySelector('.town-cat-select') as HTMLSelectElement | null
+    expect(catSelect?.value).toBe('agua')
+    fireEvent.click(powerUtilityBtn!)
+    expect(catSelect?.value).toBe('energia')
+    fireEvent.change(catSelect!, { target: { value: 'all' } })
 
     fireEvent.click(screen.getByRole('button', { name: /更多|More/ }))
     const highlightBtn = screen.getByRole('menuitemcheckbox', { name: /高亮生产楼|Highlight Production/ })

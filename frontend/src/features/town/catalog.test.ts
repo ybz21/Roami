@@ -23,7 +23,8 @@ describe('town catalog and placement rules', () => {
       expect(cats.has(cat)).toBe(true)
     }
 
-    const computeCenter = indexCatalog(FALLBACK_CATALOG.items).get('energia/compute_center')
+    const map = indexCatalog(FALLBACK_CATALOG.items)
+    const computeCenter = map.get('energia/compute_center')
     expect(computeCenter).toBeDefined()
     expect(computeCenter).toMatchObject({
       modelId: 'energia/compute_center',
@@ -33,17 +34,29 @@ describe('town catalog and placement rules', () => {
       w: 2,
       h: 2,
       terrain: 'grass / forest',
-      unlockLv: 4,
-      credits: 320,
+      unlockLv: 2,
+      credits: 90,
       compute: 0,
       reputation: 0,
       xp: 120,
-      effect: '城市算力 +65 · 通信 +20 · 耗电 18',
+      effect: '城市算力 +240 · 通信 +40 · 耗电 18',
     })
     expect(formatModelName(computeCenter!, 'zh-CN')).toBe('AI 算力中心')
     expect(formatModelName(computeCenter!, 'en-US')).toBe('AI Compute Center')
-    expect(isItemUnlocked(computeCenter!, 3)).toBe(false)
-    expect(isItemUnlocked(computeCenter!, 4)).toBe(true)
+    expect(isItemUnlocked(computeCenter!, 1)).toBe(false)
+    expect(isItemUnlocked(computeCenter!, 2)).toBe(true)
+
+    const substation = map.get('energia/subestacao')
+    expect(substation).toMatchObject({ unlockLv: 1, credits: 45 })
+    expect(isItemUnlocked(substation!, 1)).toBe(true)
+
+    const well = map.get('agua/poco_artesiano')
+    expect(well).toMatchObject({ unlockLv: 1, credits: 40 })
+    expect(isItemUnlocked(well!, 1)).toBe(true)
+
+    const cellTower = map.get('energia/torre_celular')
+    expect(cellTower).toMatchObject({ unlockLv: 1, credits: 50 })
+    expect(isItemUnlocked(cellTower!, 1)).toBe(true)
 
     const skyport = indexCatalog(FALLBACK_CATALOG.items).get('transporte/skyport_hub')
     expect(skyport).toBeDefined()

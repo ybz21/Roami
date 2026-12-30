@@ -2159,20 +2159,20 @@
       "w": 1,
       "h": 1,
       "terrain": "grass / forest / hill",
-      "unlockLv": 3,
-      "credits": 90,
+      "unlockLv": 1,
+      "credits": 50,
       "compute": 15,
       "reputation": 0,
       "xp": 45,
       "tier2": {
-        "credits": 135,
+        "credits": 75,
         "compute": 20
       },
       "tier3": {
-        "credits": 270,
+        "credits": 150,
         "compute": 50
       },
-      "effect": "算力节点 · 生产大楼",
+      "effect": "通信 +120 · 边缘算力 +60 · 生产大楼",
       "mvp": true,
       "prod": true,
       "water": false,
@@ -2246,20 +2246,20 @@
       "w": 1,
       "h": 1,
       "terrain": "grass / forest",
-      "unlockLv": 3,
-      "credits": 65,
+      "unlockLv": 1,
+      "credits": 40,
       "compute": 0,
       "reputation": 0,
       "xp": 32,
       "tier2": {
-        "credits": 98,
+        "credits": 60,
         "compute": 20
       },
       "tier3": {
-        "credits": 195,
+        "credits": 120,
         "compute": 50
       },
-      "effect": "基础供水与水质监测",
+      "effect": "供水 +150 · 基础供水与水质监测",
       "mvp": false,
       "prod": false,
       "water": false,
@@ -3058,20 +3058,20 @@
       "w": 2,
       "h": 2,
       "terrain": "grass / forest",
-      "unlockLv": 4,
-      "credits": 320,
+      "unlockLv": 2,
+      "credits": 90,
       "compute": 0,
       "reputation": 0,
       "xp": 120,
       "tier2": {
-        "credits": 480,
+        "credits": 135,
         "compute": 20
       },
       "tier3": {
-        "credits": 960,
+        "credits": 270,
         "compute": 50
       },
-      "effect": "城市算力 +65 · 通信 +20 · 耗电 18",
+      "effect": "城市算力 +240 · 通信 +40 · 耗电 18",
       "mvp": false,
       "prod": false,
       "water": false,
@@ -3290,20 +3290,20 @@
       "w": 2,
       "h": 2,
       "terrain": "grass / forest",
-      "unlockLv": 5,
-      "credits": 240,
+      "unlockLv": 1,
+      "credits": 45,
       "compute": 15,
       "reputation": 0,
       "xp": 120,
       "tier2": {
-        "credits": 360,
+        "credits": 68,
         "compute": 20
       },
       "tier3": {
-        "credits": 720,
+        "credits": 135,
         "compute": 50
       },
-      "effect": "扩展供电半径 +8 格",
+      "effect": "电力 +200 · 扩展供电半径 +8 格",
       "mvp": false,
       "prod": false,
       "water": false,

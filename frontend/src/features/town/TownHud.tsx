@@ -41,6 +41,20 @@ import { useVisitingCopy } from './visiting'
 
 const HEATMAP_LAYERS: readonly HeatmapLayer[] = ['none', 'power', 'water', 'livability', 'traffic']
 
+const DAILY_COMMIT_CAP = 1200
+const DAILY_DIALOGUE_CAP = 600
+const DAILY_PR_CAP = 800
+const TODO_CLEAR_REWARD = 30
+
+function formatLocalDayKey(date = new Date()): string {
+  const y = date.getFullYear()
+  const m = String(date.getMonth() + 1).padStart(2, '0')
+  const d = String(date.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+export type TownUtilityKind = 'power' | 'computeGrid' | 'comms' | 'water'
+
 export function formatSimClockTime(hour: number): string {
   const safe = Number.isFinite(hour) ? (((hour % 24) + 24) % 24) : 8.4
   const totalMinutes = Math.floor(safe * 60 + 1e-3) % (24 * 60)
@@ -130,6 +144,72 @@ export default function TownHud({
     fn?.()
   }
 
+  const todayKey = formatLocalDayKey()
+  const todayQuota = state.settledDays?.[todayKey]
+  const todayCommitCount = todayQuota?.settledCommits?.length ?? todayQuota?.commits ?? 0
+  const todayCommitCredits = todayQuota?.commitCredits ?? 0
+  const todayDialogueCount = todayQuota?.dialogueCount ?? todayQuota?.dialogues ?? 0
+  const todayDialogueCredits = todayQuota?.dialogueCredits ?? 0
+  const todayPrCount = todayQuota?.settledPrs?.length ?? 0
+  const todayPrCredits = todayQuota?.prCredits ?? 0
+  const todayTodoCleared = Boolean(todayQuota?.todoCleared ?? todayQuota?.todosCleared)
+  const hasTodaySettlement = Boolean(
+    todayQuota && (
+      todayCommitCount > 0 ||
+      todayCommitCredits > 0 ||
+      todayDialogueCount > 0 ||
+      todayDialogueCredits > 0 ||
+      todayPrCount > 0 ||
+      todayPrCredits > 0 ||
+      todayTodoCleared
+    ),
+  )
+
+  const creditsTooltip = (
+    <div className="town-funds-tooltip">
+      <div>{t('town.creditsHint')}</div>
+      {hasTodaySettlement ? (
+        <div className="town-funds-tooltip-breakdown">
+          <div className="town-funds-tooltip-title">{t('town.creditsTodayTitle', { day: todayKey })}</div>
+          <div>
+            {t('town.creditsTodayCommits', {
+              count: todayCommitCount,
+              credits: todayCommitCredits,
+              cap: DAILY_COMMIT_CAP,
+            })}
+          </div>
+          <div>
+            {t('town.creditsTodayDialogues', {
+              count: todayDialogueCount,
+              credits: todayDialogueCredits,
+              cap: DAILY_DIALOGUE_CAP,
+            })}
+          </div>
+          <div>
+            {t('town.creditsTodayPrs', {
+              count: todayPrCount,
+              credits: todayPrCredits,
+              cap: DAILY_PR_CAP,
+            })}
+          </div>
+          {todayTodoCleared && (
+            <div>{t('town.creditsTodayTodo', { credits: TODO_CLEAR_REWARD })}</div>
+          )}
+        </div>
+      ) : (
+        <div className="town-funds-tooltip-breakdown">
+          <div>
+            {t('town.creditsDailyCaps', {
+              commitCap: DAILY_COMMIT_CAP,
+              dialogueCap: DAILY_DIALOGUE_CAP,
+              prCap: DAILY_PR_CAP,
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+
   return (
     <header className="town-header">
       <div className="town-topbar">
@@ -147,7 +227,7 @@ export default function TownHud({
         </div>
 
         <div className="town-hud-capsule town-topbar-center" aria-label={t('town.title')}>
-          <Tooltip title={t('town.creditsHint')} placement="bottom">
+          <Tooltip title={creditsTooltip} placement="bottom">
             <span className="town-resource-chip credits">
               <span className="town-resource-icon" aria-hidden="true">
                 <CoinIcon size={14} />
@@ -316,6 +396,7 @@ export interface TownSimDockProps {
   simMetrics?: CityMetrics | null
   heatmapLayer?: HeatmapLayer
   onSelectHeatmap?: (layer: HeatmapLayer) => void
+  onSelectUtility?: (utility: TownUtilityKind) => void
 }
 
 /** Compact floating bottom-left real-time clock & city status dock so the 3D city gets full vertical canvas height. */
@@ -324,6 +405,7 @@ export function TownSimDock({
   simMetrics = null,
   heatmapLayer = 'none',
   onSelectHeatmap,
+  onSelectUtility,
 }: TownSimDockProps) {
   const { t } = useI18n()
   const [layerOpen, setLayerOpen] = useState(false)
@@ -420,18 +502,21 @@ export function TownSimDock({
             demand: entry.data.demand,
             remedy: entry.remedy,
           })
-    const tip = entry.extraNote ? `${baseTip}${entry.extraNote}` : baseTip
+    const tipBody = entry.extraNote ? `${baseTip}${entry.extraNote}` : baseTip
+    const tip = `${tipBody}${t('town.sim.utility.clickToShop')}`
     return (
       <Tooltip key={entry.key} title={tip} placement="top">
-        <span
+        <button
+          type="button"
           className={`town-sim-utility${paired ? ' town-sim-utility-paired' : ''} ${entry.data.status}`}
           data-utility={entry.key}
           data-status={entry.data.status}
           aria-label={tip}
+          onClick={() => onSelectUtility?.(entry.key)}
         >
           {entry.icon}
           <span className="town-sim-utility-dot" aria-hidden="true" />
-        </span>
+        </button>
       </Tooltip>
     )
   }

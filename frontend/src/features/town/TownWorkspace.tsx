@@ -55,8 +55,8 @@ import LayoutModeBar, {
   hasLayoutDraftChanges,
   type LayoutDraft,
 } from './LayoutModeBar'
-import TownCatalogPanel, { type SidebarTab } from './TownCatalogPanel'
-import TownHud, { TownSimDock } from './TownHud'
+import TownCatalogPanel, { type CatalogScope, type SidebarTab } from './TownCatalogPanel'
+import TownHud, { TownSimDock, type TownUtilityKind } from './TownHud'
 import TownInspector from './TownInspector'
 import TownMinimap, { type TownMinimapHandle } from './TownMinimap'
 import {
@@ -201,6 +201,9 @@ export default function TownWorkspace() {
 
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>('catalog')
+  const [catalogCategory, setCatalogCategory] = useState<string>('all')
+  const [catalogScope, setCatalogScope] = useState<CatalogScope>('all')
+  const [catalogQuery, setCatalogQuery] = useState('')
   const [codexOpen, setCodexOpen] = useState(false)
   const [blueprintsOpen, setBlueprintsOpen] = useState(false)
   const [plazaOpen, setPlazaOpen] = useState(false)
@@ -752,6 +755,14 @@ export default function TownWorkspace() {
     },
     [simulation.requestHeatmap], // eslint-disable-line react-hooks/exhaustive-deps
   )
+
+  const handleSelectUtility = useCallback((utility: TownUtilityKind) => {
+    setSidebarOpen(true)
+    setSidebarTab('catalog')
+    setCatalogCategory(utility === 'water' ? 'agua' : 'energia')
+    setCatalogScope('all')
+    setCatalogQuery('')
+  }, [])
 
   const navigateWithCameraSave = useCallback(
     (hash: string) => {
@@ -1447,6 +1458,7 @@ export default function TownWorkspace() {
           simMetrics={simulation.metrics}
           heatmapLayer={heatmapLayer}
           onSelectHeatmap={handleSelectHeatmap}
+          onSelectUtility={handleSelectUtility}
         />
       )}
 
@@ -1583,6 +1595,12 @@ export default function TownWorkspace() {
         <TownCatalogPanel
           tab={sidebarTab}
           onTabChange={setSidebarTab}
+          category={catalogCategory}
+          onCategoryChange={setCatalogCategory}
+          scope={catalogScope}
+          onScopeChange={setCatalogScope}
+          query={catalogQuery}
+          onQueryChange={setCatalogQuery}
           items={catalogItems}
           catalogMap={catalogMap}
           inventory={effectiveState.inventory}
