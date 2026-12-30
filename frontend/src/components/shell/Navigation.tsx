@@ -70,8 +70,15 @@ function NavigationInner({
   return (
     <div className={`tt-nav${rail ? ' rail' : ''}`}>
       <div className="tt-nav-brand">
-        <img src="/logo-mark.svg" width={26} height={26} alt="" aria-hidden />
-        {!rail && <strong className="wd">Roami</strong>}
+        <button
+          type="button"
+          className="tt-nav-brand-logo"
+          aria-label={t('town.shortTitle')}
+          onDoubleClick={() => onGo('town')}
+        >
+          <img src="/logo-mark.svg" width={26} height={26} alt="" aria-hidden />
+          {!rail && <strong className="wd">Roami</strong>}
+        </button>
         <div className="tt-nav-brand-actions">
           {!rail && fullscreen && <button type="button" className="tt-nav-icon tt-nav-fullscreen" onClick={fullscreen.toggle}
             title={t(fullscreen.active ? 'common.exitFullscreen' : 'common.fullscreen')}
