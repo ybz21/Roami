@@ -209,6 +209,7 @@ export default function TownWorkspace() {
   const [highlightProd, setHighlightProd] = useState(false)
   const [selectedBuildingId, setSelectedBuildingId] = useState<string | null>(null)
   const [selectedCitizen, setSelectedCitizen] = useState<CitizenSelection | null>(null)
+  const [followedCitizenId, setFollowedCitizenId] = useState<string | null>(null)
   const [hoveredTile, setHoveredTile] = useState<{ x: number; z: number } | null>(null)
   const [toolMode, setToolMode] = useState<TownToolMode>({ kind: 'inspect' })
   const [busy, setBusy] = useState(false)
@@ -664,6 +665,9 @@ export default function TownWorkspace() {
               if (citizen) setSelectedBuildingId(null)
             }
           },
+          onFollowCitizenChange: (citizenId) => {
+            setFollowedCitizenId(citizenId)
+          },
           onClickTile: (gx, gz) => {
             void executeTileClickRef.current(gx, gz)
           },
@@ -836,8 +840,12 @@ export default function TownWorkspace() {
   }, [selectedBuildingId, toolMode.kind])
 
   useEffect(() => {
-    sceneRef.current?.setSelectedCitizen?.(selectedCitizen?.profile.id ?? null)
-  }, [selectedCitizen?.profile.id])
+    const id = selectedCitizen?.profile.id ?? null
+    sceneRef.current?.setSelectedCitizen?.(id)
+    if (followedCitizenId && followedCitizenId !== id) {
+      sceneRef.current?.stopFollow?.()
+    }
+  }, [followedCitizenId, selectedCitizen?.profile.id])
 
   useEffect(() => {
     if (!selectedCitizen) return
@@ -957,6 +965,9 @@ export default function TownWorkspace() {
         } else if (toolModeRef.current.kind !== 'inspect') {
           e.preventDefault()
           setToolMode({ kind: 'inspect' })
+        } else if (followedCitizenId) {
+          e.preventDefault()
+          sceneRef.current?.stopFollow?.()
         } else if (selectedBuildingId) {
           setSelectedBuildingId(null)
         } else if (selectedCitizen) {
@@ -966,7 +977,7 @@ export default function TownWorkspace() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [rotateActiveTool, selectedBuildingId, selectedCitizen])
+  }, [followedCitizenId, rotateActiveTool, selectedBuildingId, selectedCitizen])
 
   const handleFlyToDistrict = useCallback(
     (cx: number, cz: number) => {
@@ -1553,7 +1564,18 @@ export default function TownWorkspace() {
           selection={selectedCitizen}
           placements={effectiveState.placements}
           catalogMap={catalogMap}
-          onClose={() => setSelectedCitizen(null)}
+          following={followedCitizenId === selectedCitizen.profile.id}
+          onToggleFollow={() => {
+            if (followedCitizenId === selectedCitizen.profile.id) {
+              sceneRef.current?.stopFollow?.()
+            } else {
+              sceneRef.current?.startFollowCitizen?.(selectedCitizen.profile.id)
+            }
+          }}
+          onClose={() => {
+            sceneRef.current?.stopFollow?.()
+            setSelectedCitizen(null)
+          }}
         />
       )}
 

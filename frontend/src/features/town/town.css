@@ -2176,6 +2176,13 @@
   gap: var(--sp-2);
 }
 
+.town-citizen-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  flex-shrink: 0;
+}
+
 .town-citizen-identity {
   display: flex;
   align-items: center;

@@ -280,6 +280,8 @@ export default {
   'town.citizen.indoors.dine': 'Dining inside',
   'town.citizen.indoors.shop': 'Shopping inside',
   'town.citizen.indoors.commute_home': 'At home',
+  'town.citizen.follow': 'Follow',
+  'town.citizen.following': 'Following',
   'town.citizen.routineJsonShow': 'Routine JSON',
   'town.citizen.routineJsonHide': 'Hide Routine JSON',
   'town.citizen.copyJson': 'Copy JSON',
