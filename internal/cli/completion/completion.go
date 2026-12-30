@@ -15,7 +15,7 @@ import (
 // Script completes only the public Roami command vocabulary.
 const Script = `_roami_complete() {
     local cur="${COMP_WORDS[COMP_CWORD]}" prev="${COMP_WORDS[COMP_CWORD-1]}"
-    local words="session swarm okr chrome adb speech project model agent db server auth plugin cron skill help version completion"
+    local words="session swarm okr world chrome adb speech project model agent db server auth plugin cron skill help version completion"
     case "${COMP_WORDS[1]}" in
         session)
             words="ls new attach detach kill rename processes process-stop pause resume reclaim compact memory-status memory-setup-script send keys capture fork children parent swarm env info nw lw kw sp split kp db help"
@@ -64,7 +64,20 @@ const Script = `_roami_complete() {
         speech) words="transcribe help"
             if (( COMP_CWORD > 2 )); then words="--file --file-root --expected-file-sha256 --server --json --help"; fi ;;
         skill) words="ls show install help"
-            if (( COMP_CWORD > 2 )); then words="roami --target --dir --json --help"; fi ;;
+            if (( COMP_CWORD > 2 )); then words="roami roami-world-mayor --target --dir --json --help"; fi ;;
+        world)
+            words="state catalog map buy road unlock propose blueprints approve reject undo help"
+            if (( COMP_CWORD > 2 )); then
+                case "${COMP_WORDS[2]}" in
+                    state|blueprints|undo) words="--server --json --help" ;;
+                    catalog) words="--category --unlocked --search --server --json --help" ;;
+                    map) words="--cx --cz --chunk --server --json --help" ;;
+                    buy) words="--x --z --rot --label --op-id --server --json --help" ;;
+                    road) words="--cells --from --to --kind --op-id --server --json --help" ;;
+                    unlock|approve|reject) words="--server --json --help" ;;
+                    propose) words="--summary --ops --author --ttl --server --json --help" ;;
+                esac
+            fi ;;
         model) words="list"
             if (( COMP_CWORD > 2 )); then words="--json --all --refresh --free --capability --help"; fi ;;
         agent) words="setup init serve status conversations new send history report notify execution" ;;

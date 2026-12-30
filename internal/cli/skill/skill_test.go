@@ -53,27 +53,36 @@ func TestInstallDefaultDetectedAndIdempotent(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &first); err != nil {
 		t.Fatalf("decode json: %v\n%s", err, out.String())
 	}
-	gotTargets := map[string]string{}
+	gotTargets := map[string]map[string]string{}
 	for _, entry := range first.Installed {
-		if entry.Skill != "roami" || entry.Status != "installed" {
+		if entry.Status != "installed" {
 			t.Fatalf("unexpected entry: %+v", entry)
 		}
-		gotTargets[entry.Target] = entry.Path
+		if gotTargets[entry.Target] == nil {
+			gotTargets[entry.Target] = map[string]string{}
+		}
+		gotTargets[entry.Target][entry.Skill] = entry.Path
 	}
 	for _, want := range []string{"local", "claude", "codex", "antigravity", "opencode"} {
-		path, ok := gotTargets[want]
+		skillsByTarget, ok := gotTargets[want]
 		if !ok {
 			t.Fatalf("missing detected target %q in %+v", want, gotTargets)
 		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatalf("read installed %s: %v", path, err)
+		for _, item := range catalog {
+			path, ok := skillsByTarget[item.Name]
+			if !ok {
+				t.Fatalf("missing skill %q for target %q in %+v", item.Name, want, skillsByTarget)
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("read installed %s: %v", path, err)
+			}
+			wantBytes, _ := builtinFS.ReadFile(item.File)
+			if !bytes.Equal(data, wantBytes) {
+				t.Fatalf("content mismatch at %s", path)
+			}
 		}
-		wantBytes, _ := builtinFS.ReadFile("builtin/roami/SKILL.md")
-		if !bytes.Equal(data, wantBytes) {
-			t.Fatalf("content mismatch at %s", path)
-		}
-		swarmRef := filepath.Join(filepath.Dir(path), "references", "swarm.md")
+		swarmRef := filepath.Join(filepath.Dir(skillsByTarget["roami"]), "references", "swarm.md")
 		if _, err := os.Stat(swarmRef); err != nil {
 			t.Fatalf("missing installed reference %s: %v", swarmRef, err)
 		}
@@ -104,12 +113,12 @@ func TestInstallDefaultDetectedAndIdempotent(t *testing.T) {
 	}
 
 	// Modify one installed file and verify update status.
-	claudeFile := gotTargets["claude"]
+	claudeFile := gotTargets["claude"]["roami"]
 	if err := os.WriteFile(claudeFile, []byte("old"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	out.Reset()
-	if code := RunWithEnv([]string{"install", "--target", "claude", "--json"}, env); code != 0 {
+	if code := RunWithEnv([]string{"install", "--target", "claude", "--json", "roami"}, env); code != 0 {
 		t.Fatalf("update failed: %s", errBuf.String())
 	}
 	var third struct {
@@ -148,12 +157,14 @@ func TestInstallAllTargetsRespectsEnvOverrides(t *testing.T) {
 	}
 	for _, wantPath := range []string{
 		filepath.Join(home, ".agents", "skills", "roami", "SKILL.md"),
+		filepath.Join(home, ".agents", "skills", "roami-world-mayor", "SKILL.md"),
 		filepath.Join(home, "custom-claude", "skills", "roami", "SKILL.md"),
 		filepath.Join(home, "custom-codex", "skills", "roami", "SKILL.md"),
 		filepath.Join(home, ".gemini", "config", "skills", "roami", "SKILL.md"),
 		filepath.Join(home, "custom-xdg", "opencode", "skills", "roami", "SKILL.md"),
 		filepath.Join(home, "custom-pi", "skills", "roami", "SKILL.md"),
 		filepath.Join(home, "custom-minimax", "skills", "roami", "SKILL.md"),
+		filepath.Join(home, "custom-minimax", "skills", "roami-world-mayor", "SKILL.md"),
 	} {
 		if _, err := os.Stat(wantPath); err != nil {
 			t.Fatalf("missing expected installed file %s: %v", wantPath, err)
@@ -183,6 +194,14 @@ func TestInstallCustomDirShowAndList(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "roami session fork") || !strings.Contains(out.String(), "$ROAMI_SESSION") || !strings.Contains(out.String(), "references/swarm.md") {
 		t.Fatalf("show output missing fork or swarm reference")
+	}
+
+	out.Reset()
+	if code := RunWithEnv([]string{"show", "roami-world-mayor"}, env); code != 0 {
+		t.Fatalf("show roami-world-mayor failed: %s", errBuf.String())
+	}
+	if !strings.Contains(out.String(), "roami world propose") || !strings.Contains(out.String(), "energia/compute_center") || !strings.Contains(out.String(), "transporte/skyport_hub") {
+		t.Fatalf("show roami-world-mayor missing expected guidance")
 	}
 
 	out.Reset()

@@ -2,7 +2,7 @@
 
 | 归属 | 入口 | 使用方式 |
 | --- | --- | --- |
-| 核心宿主与团队 | [roami](roami/SKILL.md)、[swarm](swarm/SKILL.md)、[okr-dashboard](okr-dashboard/SKILL.md) | Roami CLI 使用、会话派活、Swarm v2 团队搭建与协作、OKR 数据看板读写 |
+| 核心宿主与团队 | [roami](roami/SKILL.md)、[swarm](swarm/SKILL.md)、[okr-dashboard](okr-dashboard/SKILL.md)、[roami-world-mayor](roami-world-mayor/SKILL.md) | Roami CLI 使用、会话派活、Swarm v2 团队搭建与协作、OKR 数据看板读写、Roami World 3D 城市 AI 市长审美规划 |
 | 仓库研发 | [babysit-pr](dev/babysit-pr/SKILL.md)、[dev-roles](dev/dev-roles/SKILL.md) | Roami 仓库的 PR 评审与研发分工 |
 | OKR 扩展 | [okr-development](../internal/okr/skills/okr-development/SKILL.md) | 随产品 wheel 提供，项目模板由 [Go 嵌入包](../internal/okr/skills/okr_template.go) 共用 |
 

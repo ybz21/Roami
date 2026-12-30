@@ -20,7 +20,7 @@ import (
 	clihelp "github.com/ybz21/Roami/internal/cli/help"
 )
 
-//go:embed builtin/roami/SKILL.md builtin/roami/references/*.md
+//go:embed builtin/roami/SKILL.md builtin/roami/references/*.md builtin/roami-world-mayor/SKILL.md
 var builtinFS embed.FS
 
 type builtinSkill struct {
@@ -33,6 +33,7 @@ type builtinSkill struct {
 
 var catalog = []builtinSkill{
 	{Name: "roami", Dir: "builtin/roami", File: "builtin/roami/SKILL.md", Summary: "Roami CLI 完整使用、会话派活（fork 子会话 vs new 平级）与团队协作编排指南", DefaultItem: true},
+	{Name: "roami-world-mayor", Dir: "builtin/roami-world-mayor", File: "builtin/roami-world-mayor/SKILL.md", Summary: "Roami World 3D 城市 AI 市长审美规划与 roami world CLI 操作指南", DefaultItem: true},
 }
 
 type targetSpec struct {
@@ -340,13 +341,25 @@ func runList(args []string, env Environment) int {
 	_ = w.Flush()
 	fmt.Fprintln(env.Out)
 	tw := tabwriter.NewWriter(env.Out, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "目标\t已检测到\troami\t目录")
+	headers := make([]string, 0, len(catalog)+3)
+	headers = append(headers, "目标", "已检测到")
+	for _, item := range catalog {
+		headers = append(headers, item.Name)
+	}
+	headers = append(headers, "目录")
+	fmt.Fprintln(tw, strings.Join(headers, "\t"))
 	for _, t := range targets {
 		det := "否"
 		if t.Detected {
 			det = "是"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", t.ID, det, t.Skills["roami"], t.Path)
+		cols := make([]string, 0, len(catalog)+3)
+		cols = append(cols, t.ID, det)
+		for _, item := range catalog {
+			cols = append(cols, t.Skills[item.Name])
+		}
+		cols = append(cols, t.Path)
+		fmt.Fprintln(tw, strings.Join(cols, "\t"))
 	}
 	_ = tw.Flush()
 	return 0
@@ -461,7 +474,16 @@ func runInstall(args []string, env Environment) int {
 
 func selectSkills(names []string) ([]builtinSkill, error) {
 	if len(names) == 0 {
-		return []builtinSkill{catalog[0]}, nil
+		out := make([]builtinSkill, 0, len(catalog))
+		for _, item := range catalog {
+			if item.DefaultItem {
+				out = append(out, item)
+			}
+		}
+		if len(out) == 0 && len(catalog) > 0 {
+			out = append(out, catalog[0])
+		}
+		return out, nil
 	}
 	seen := map[string]bool{}
 	out := make([]builtinSkill, 0, len(names))
