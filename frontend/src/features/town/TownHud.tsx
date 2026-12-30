@@ -26,6 +26,8 @@ import {
   TargetIcon,
   UndoIcon,
   UserIcon,
+  VolumeOffIcon,
+  VolumeOnIcon,
 } from '../../icons'
 import { classifyLocalCalendarDay } from './citizen-routine-dsl'
 import { useExtrasCopy } from './extras'
@@ -88,6 +90,8 @@ export interface TownHudProps {
   onOpenPlaza?: () => void
   visitingSettingsOpen?: boolean
   onOpenVisitingSettings?: () => void
+  audioMuted?: boolean
+  onToggleAudio?: () => void
 }
 
 export default function TownHud({
@@ -114,6 +118,8 @@ export default function TownHud({
   onOpenPlaza,
   visitingSettingsOpen = false,
   onOpenVisitingSettings,
+  audioMuted = true,
+  onToggleAudio,
 }: TownHudProps) {
   const { t } = useI18n()
   const extrasCopy = useExtrasCopy()
@@ -279,6 +285,20 @@ export default function TownHud({
             <GlobeIcon size={14} />
             <span>{t('town.minimapTitle')}</span>
           </button>
+
+          {onToggleAudio && (
+            <Tooltip title={audioMuted ? t('town.audioUnmute') : t('town.audioMute')} placement="bottom">
+              <button
+                type="button"
+                className={`town-btn town-hud-btn icon-only${!audioMuted ? ' active' : ''}`}
+                aria-label={audioMuted ? t('town.audioUnmute') : t('town.audioMute')}
+                aria-pressed={!audioMuted}
+                onClick={onToggleAudio}
+              >
+                {audioMuted ? <VolumeOffIcon size={15} /> : <VolumeOnIcon size={15} />}
+              </button>
+            </Tooltip>
+          )}
 
           <div className="town-more-wrap" ref={moreRef}>
             <button

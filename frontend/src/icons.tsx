@@ -307,3 +307,7 @@ export const SignalTowerIcon = ({ size = 15 }: P) => line(
 )
 export const SparkIcon = ({ size = 15 }: P) => line(<path d="m12 3 2.2 6.2L20.5 12l-6.3 2.8L12 21l-2.2-6.2L3.5 12l6.3-2.8Z" />, size)
 export const RoadIcon = ({ size = 15 }: P) => line(<><path d="M6 20 9 4M18 20 15 4M12 7v2M12 12v2M12 17v2" /></>, size)
+export const VolumeOnIcon = ({ size = 15 }: P) => line(
+  <><path d="M11 5 6 9H3v6h3l5 4Z" /><path d="M15.5 8.5a5 5 0 0 1 0 7" /><path d="M18.5 5.5a9 9 0 0 1 0 13" /></>, size)
+export const VolumeOffIcon = ({ size = 15 }: P) => line(
+  <><path d="M11 5 6 9H3v6h3l5 4Z" /><path d="m22 9-6 6" /><path d="m16 9 6 6" /></>, size)
