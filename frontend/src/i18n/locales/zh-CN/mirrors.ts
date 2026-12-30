@@ -177,6 +177,8 @@ export default {
   'browser.moveToAgent': "移到智能体组",
   'browser.moveToHuman': "移到人工组",
   'browser.sleeping': "休眠",
+  'browser.closeSleeping': "关闭休眠 ({count})",
+  'browser.closeSleepingTabs': "关闭休眠标签",
   'browser.tabBusy': "页面正在使用，请在操作结束后重试。",
   'browser.handoffToUser': "人工接管当前页",
   'browser.returnToAgent': "交还智能体",

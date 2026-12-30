@@ -124,11 +124,13 @@ function start() {
   if (started || typeof window === 'undefined') return
   started = true
   applyDom(state)
-  for (const q of Object.values(QUERIES)) {
-    const mql = window.matchMedia(q)
-    // Safari < 14 只有 addListener；两者都没有就跳过（测试桩、老 WebView）
-    if (mql.addEventListener) mql.addEventListener('change', publish)
-    else if (typeof mql.addListener === 'function') mql.addListener(publish)
+  if (typeof window.matchMedia === 'function') {
+    for (const q of Object.values(QUERIES)) {
+      const mql = window.matchMedia(q)
+      // Safari < 14 只有 addListener；两者都没有就跳过（测试桩、老 WebView）
+      if (mql.addEventListener) mql.addEventListener('change', publish)
+      else if (typeof mql.addListener === 'function') mql.addListener(publish)
+    }
   }
   window.addEventListener('resize', publish)
   window.addEventListener('orientationchange', publish)
