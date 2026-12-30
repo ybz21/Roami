@@ -64,6 +64,7 @@ export function isDistrictUnlocked(x: number, z: number, unlockedDistricts: stri
 }
 
 const MODEL_NAME_EN_OVERRIDES: Record<string, string> = {
+  'energia/compute_center': 'AI Compute Center',
   'transporte/skyport_hub': 'Skyport Transit Hub',
 }
 

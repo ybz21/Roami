@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Tooltip } from 'antd'
 import { BackLink } from '../../components/BackButton'
 import { useI18n } from '../../i18n'
@@ -18,8 +18,7 @@ import {
   MoonIcon,
   MoreIcon,
   PanelRightIcon,
-  PauseIcon,
-  PlayIcon,
+  SignalTowerIcon,
   SparkIcon,
   StarIcon,
   SunIcon,
@@ -35,13 +34,11 @@ import {
   getLocalTimeZoneInfo,
   type CityMetrics,
   type HeatmapLayer,
-  type SimSpeed,
   type WorldClockState,
 } from './sim'
 import type { TownState } from './types'
 import { useVisitingCopy } from './visiting'
 
-const SIM_SPEEDS: readonly SimSpeed[] = [1, 2, 4]
 const HEATMAP_LAYERS: readonly HeatmapLayer[] = ['none', 'power', 'water', 'livability', 'traffic']
 
 export function formatSimClockTime(hour: number): string {
@@ -318,18 +315,14 @@ export interface TownSimDockProps {
   simClock?: WorldClockState | null
   simMetrics?: CityMetrics | null
   heatmapLayer?: HeatmapLayer
-  onSetSimSpeed?: (speed: SimSpeed) => void
-  onToggleSimPause?: () => void
   onSelectHeatmap?: (layer: HeatmapLayer) => void
 }
 
-/** Compact floating bottom-left simulation dock so the 3D city gets full vertical canvas height. */
+/** Compact floating bottom-left real-time clock & city status dock so the 3D city gets full vertical canvas height. */
 export function TownSimDock({
   simClock = null,
   simMetrics = null,
   heatmapLayer = 'none',
-  onSetSimSpeed,
-  onToggleSimPause,
   onSelectHeatmap,
 }: TownSimDockProps) {
   const { t } = useI18n()
@@ -348,24 +341,16 @@ export function TownSimDock({
   }, [layerOpen])
 
   const effectiveClock = simClock ?? createRealtimeWorldClock(new Date())
-  const isRealtime = Boolean(effectiveClock.realtime)
-  const day = effectiveClock.day
   const timeText = formatSimClockTime(effectiveClock.hour)
   const isNightPhase = effectiveClock.phase === 'dusk' || effectiveClock.phase === 'night'
-  const paused = Boolean(effectiveClock.paused)
-  const activeSpeed: SimSpeed = effectiveClock.speed
   const clockDate = effectiveClock.lastRealMs > 0 ? new Date(effectiveClock.lastRealMs) : new Date()
   const tzInfo = getLocalTimeZoneInfo(clockDate)
   const calendarKind = classifyLocalCalendarDay(clockDate)
   const calendarLabel = t(`town.calendar.${calendarKind}` as 'town.calendar.weekday')
-  const clockLabel = isRealtime
-    ? t('town.sim.clockRealtime', { time: timeText, tz: tzInfo.offsetLabel })
-    : t('town.sim.clockDayTime', { day, time: timeText })
-  const clockTitle = isRealtime
-    ? (tzInfo.ianaTimeZone
-        ? t('town.sim.clockRealtimeTitle', { timeZone: tzInfo.ianaTimeZone, offset: tzInfo.offsetLabel })
-        : t('town.sim.clockRealtimeTitleFallback', { offset: tzInfo.offsetLabel }))
-    : t('town.sim.clockPreviewTitle', { speed: activeSpeed })
+  const clockLabel = t('town.sim.clockRealtime', { time: timeText, tz: tzInfo.offsetLabel })
+  const clockTitle = tzInfo.ianaTimeZone
+    ? t('town.sim.clockRealtimeTitle', { timeZone: tzInfo.ianaTimeZone, offset: tzInfo.offsetLabel })
+    : t('town.sim.clockRealtimeTitleFallback', { offset: tzInfo.offsetLabel })
 
   const population = simMetrics?.population ?? 0
   const livability = simMetrics?.livability ?? 50
@@ -373,47 +358,86 @@ export function TownSimDock({
   const livabilityTone = livability >= 70 ? 'ok' : livability < 50 ? 'warn' : ''
   const prosperityTone = prosperity >= 1.1 ? 'ok' : prosperity < 0.9 ? 'warn' : ''
 
-  const utilityEntries = [
-    {
-      key: 'power' as const,
-      icon: <BoltIcon size={12} />,
-      data: simMetrics?.utilities?.power ?? {
-        supply: simMetrics?.powerSupply ?? 0,
-        demand: simMetrics?.powerDemand ?? 0,
-        ratio: 1,
-        status: 'ok' as const,
-      },
-      name: t('town.sim.utility.power'),
-      remedy: t('town.sim.utility.remedy.power'),
+  const powerData = simMetrics?.utilities?.power ?? {
+    supply: simMetrics?.powerSupply ?? 0,
+    demand: simMetrics?.powerDemand ?? 0,
+    ratio: 1,
+    status: 'ok' as const,
+  }
+  const computeData = simMetrics?.utilities?.computeGrid ?? {
+    supply: simMetrics?.computeSupply ?? 0,
+    demand: simMetrics?.computeDemand ?? 0,
+    ratio: 1,
+    status: 'ok' as const,
+  }
+  const commsData = simMetrics?.utilities?.comms ?? {
+    supply: simMetrics?.commsSupply ?? 0,
+    demand: simMetrics?.commsDemand ?? 0,
+    ratio: 1,
+    status: 'ok' as const,
+  }
+  const waterData = simMetrics?.utilities?.water ?? {
+    supply: simMetrics?.waterSupply ?? 0,
+    demand: simMetrics?.waterDemand ?? 0,
+    ratio: 1,
+    status: 'ok' as const,
+  }
+
+  const pairStatus =
+    powerData.status === 'shortage' || computeData.status === 'shortage'
+      ? 'shortage'
+      : powerData.status === 'tight' || computeData.status === 'tight'
+        ? 'tight'
+        : 'ok'
+
+  const renderUtilityBadge = (
+    entry: {
+      key: 'power' | 'computeGrid' | 'comms' | 'water'
+      icon: ReactNode
+      data: typeof powerData
+      name: string
+      remedy: string
+      extraNote?: string
     },
-    {
-      key: 'water' as const,
-      icon: <DropletIcon size={12} />,
-      data: simMetrics?.utilities?.water ?? {
-        supply: simMetrics?.waterSupply ?? 0,
-        demand: simMetrics?.waterDemand ?? 0,
-        ratio: 1,
-        status: 'ok' as const,
-      },
-      name: t('town.sim.utility.water'),
-      remedy: t('town.sim.utility.remedy.water'),
-    },
-    {
-      key: 'computeGrid' as const,
-      icon: <CpuIcon size={12} />,
-      data: simMetrics?.utilities?.computeGrid ?? {
-        supply: simMetrics?.computeSupply ?? 0,
-        demand: simMetrics?.computeDemand ?? 0,
-        ratio: 1,
-        status: 'ok' as const,
-      },
-      name: t('town.sim.utility.computeGrid'),
-      remedy: t('town.sim.utility.remedy.computeGrid'),
-    },
-  ]
+    paired = false,
+  ) => {
+    const statusLabel = t(`town.sim.utility.status.${entry.data.status}` as 'town.sim.utility.status.ok')
+    const pct = Math.min(99, Math.max(0, Math.round(entry.data.ratio * 100)))
+    const baseTip =
+      entry.data.status === 'ok'
+        ? t('town.sim.utility.tipOk', {
+            name: entry.name,
+            status: statusLabel,
+            supply: entry.data.supply,
+            demand: entry.data.demand,
+            remedy: entry.remedy,
+          })
+        : t('town.sim.utility.tipLow', {
+            name: entry.name,
+            status: statusLabel,
+            pct,
+            supply: entry.data.supply,
+            demand: entry.data.demand,
+            remedy: entry.remedy,
+          })
+    const tip = entry.extraNote ? `${baseTip}${entry.extraNote}` : baseTip
+    return (
+      <Tooltip key={entry.key} title={tip} placement="top">
+        <span
+          className={`town-sim-utility${paired ? ' town-sim-utility-paired' : ''} ${entry.data.status}`}
+          data-utility={entry.key}
+          data-status={entry.data.status}
+          aria-label={tip}
+        >
+          {entry.icon}
+          <span className="town-sim-utility-dot" aria-hidden="true" />
+        </span>
+      </Tooltip>
+    )
+  }
 
   return (
-    <div className="town-sim-dock" role="region" aria-label={t('town.sim.speedControl')}>
+    <div className="town-sim-dock" role="region" aria-label={t('town.sim.dockLabel')}>
       <span className="town-sim-clock" aria-live="off" title={clockTitle}>
         {isNightPhase ? <MoonIcon size={13} /> : <SunIcon size={13} />}
         <ClockIcon size={13} />
@@ -424,70 +448,53 @@ export function TownSimDock({
         <span>{calendarLabel}</span>
       </span>
 
-      <div className="town-segmented" role="group" aria-label={t('town.sim.speedControl')}>
-        <button
-          type="button"
-          className={`town-seg-btn${paused ? ' active' : ''}`}
-          aria-pressed={paused}
-          aria-label={paused ? t('town.sim.resume') : t('town.sim.pause')}
-          onClick={() => onToggleSimPause?.()}
-        >
-          {paused ? <PlayIcon size={11} /> : <PauseIcon size={11} />}
-        </button>
-        {SIM_SPEEDS.map((spd) => {
-          const isActive = !paused && activeSpeed === spd
-          const key = spd === 1 ? 'town.sim.speed1x' : spd === 2 ? 'town.sim.speed2x' : 'town.sim.speed4x'
-          return (
-            <button
-              key={spd}
-              type="button"
-              className={`town-seg-btn${isActive ? ' active' : ''}`}
-              aria-pressed={isActive}
-              title={spd === 1 ? t('town.sim.speed1xTitle') : undefined}
-              onClick={() => onSetSimSpeed?.(spd)}
-            >
-              {t(key)}
-            </button>
-          )
-        })}
-      </div>
-
       <span className="town-sim-divider" aria-hidden="true" />
 
       <div className="town-sim-utilities" role="group" aria-label={t('town.sim.utility.groupLabel')}>
-        {utilityEntries.map((entry) => {
-          const statusLabel = t(`town.sim.utility.status.${entry.data.status}` as 'town.sim.utility.status.ok')
-          const pct = Math.min(99, Math.max(0, Math.round(entry.data.ratio * 100)))
-          const tip =
-            entry.data.status === 'ok'
-              ? t('town.sim.utility.tipOk', {
-                  name: entry.name,
-                  status: statusLabel,
-                  supply: entry.data.supply,
-                  demand: entry.data.demand,
-                  remedy: entry.remedy,
-                })
-              : t('town.sim.utility.tipLow', {
-                  name: entry.name,
-                  status: statusLabel,
-                  pct,
-                  supply: entry.data.supply,
-                  demand: entry.data.demand,
-                  remedy: entry.remedy,
-                })
-          return (
-            <Tooltip key={entry.key} title={tip} placement="top">
-              <span
-                className={`town-sim-utility ${entry.data.status}`}
-                data-utility={entry.key}
-                data-status={entry.data.status}
-                aria-label={tip}
-              >
-                {entry.icon}
-                <span className="town-sim-utility-dot" aria-hidden="true" />
-              </span>
-            </Tooltip>
-          )
+        <div
+          className={`town-utility-pair ${pairStatus}`}
+          role="group"
+          aria-label={t('town.sim.utility.powerComputePairLabel')}
+        >
+          {renderUtilityBadge(
+            {
+              key: 'power',
+              icon: <BoltIcon size={12} />,
+              data: powerData,
+              name: t('town.sim.utility.power'),
+              remedy: t('town.sim.utility.remedy.power'),
+            },
+            true,
+          )}
+          <span className="town-utility-pair-sep" aria-hidden="true" />
+          {renderUtilityBadge(
+            {
+              key: 'computeGrid',
+              icon: <CpuIcon size={12} />,
+              data: computeData,
+              name: t('town.sim.utility.computeGrid'),
+              remedy: t('town.sim.utility.remedy.computeGrid'),
+              extraNote:
+                powerData.status === 'shortage' && computeData.demand > 0
+                  ? t('town.sim.utility.powerDeratedNote')
+                  : undefined,
+            },
+            true,
+          )}
+        </div>
+        {renderUtilityBadge({
+          key: 'comms',
+          icon: <SignalTowerIcon size={12} />,
+          data: commsData,
+          name: t('town.sim.utility.comms'),
+          remedy: t('town.sim.utility.remedy.comms'),
+        })}
+        {renderUtilityBadge({
+          key: 'water',
+          icon: <DropletIcon size={12} />,
+          data: waterData,
+          name: t('town.sim.utility.water'),
+          remedy: t('town.sim.utility.remedy.water'),
         })}
       </div>
 

@@ -71,7 +71,6 @@ import {
   useTownSimulation,
   type HeatmapLayer,
   type HeatmapSnapshot,
-  type SimSpeed,
 } from './sim'
 import type { CitizenSelection } from './scene-living-world'
 import { tileToWorldCenter, TownSceneController } from './town-scene'
@@ -749,24 +748,6 @@ export default function TownWorkspace() {
     },
     [simulation.requestHeatmap], // eslint-disable-line react-hooks/exhaustive-deps
   )
-
-  const handleSetSimSpeed = useCallback(
-    (speed: SimSpeed) => {
-      simulation.setSpeed(speed)
-      if (simulation.clock?.paused) {
-        simulation.resume()
-      }
-    },
-    [simulation.clock?.paused, simulation.resume, simulation.setSpeed], // eslint-disable-line react-hooks/exhaustive-deps
-  )
-
-  const handleToggleSimPause = useCallback(() => {
-    if (simulation.clock?.paused) {
-      simulation.resume()
-    } else {
-      simulation.pause()
-    }
-  }, [simulation.clock?.paused, simulation.pause, simulation.resume]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const navigateWithCameraSave = useCallback(
     (hash: string) => {
@@ -1454,8 +1435,6 @@ export default function TownWorkspace() {
           simClock={simulation.clock}
           simMetrics={simulation.metrics}
           heatmapLayer={heatmapLayer}
-          onSetSimSpeed={handleSetSimSpeed}
-          onToggleSimPause={handleToggleSimPause}
           onSelectHeatmap={handleSelectHeatmap}
         />
       )}

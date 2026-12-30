@@ -1,7 +1,7 @@
 {
   "version": "2.0",
   "upstream": "kayquer/kit-cidade-lowpoly (CC0 1.0)",
-  "totalModels": 208,
+  "totalModels": 209,
   "totalCategories": 18,
   "items": [
     {
@@ -3048,6 +3048,35 @@
       "water": false,
       "tris": 320,
       "kb": 22
+    },
+    {
+      "modelId": "energia/compute_center",
+      "category": "energia",
+      "categoryZh": "能源与电信",
+      "nameZh": "AI 算力中心",
+      "footprint": "2×2",
+      "w": 2,
+      "h": 2,
+      "terrain": "grass / forest",
+      "unlockLv": 4,
+      "credits": 320,
+      "compute": 0,
+      "reputation": 0,
+      "xp": 120,
+      "tier2": {
+        "credits": 480,
+        "compute": 20
+      },
+      "tier3": {
+        "credits": 960,
+        "compute": 50
+      },
+      "effect": "城市算力 +65 · 通信 +20 · 耗电 18",
+      "mvp": false,
+      "prod": false,
+      "water": false,
+      "tris": 680,
+      "kb": 0
     },
     {
       "modelId": "residencial/palafitas",

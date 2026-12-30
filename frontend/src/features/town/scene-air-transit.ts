@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { rotatedFootprint } from './catalog'
 import { tileToWorldCenterGlobal } from './chunk-streamer'
+import { buildComputeCenterModel, COMPUTE_CENTER_MODEL_ID } from './scene-compute-center'
 import { TILE_UNIT, type BuildingInstance } from './types'
 
 /** Low-altitude eVTOL air transit unlocks once the city reaches Lv.6. */
@@ -113,15 +114,17 @@ function lerpAngle(current: number, target: number, alpha: number): number {
 }
 
 export function isProceduralBuildingModel(modelId: string): boolean {
-  return modelId === SKYPORT_MODEL_ID
+  return modelId === SKYPORT_MODEL_ID || modelId === COMPUTE_CENTER_MODEL_ID
 }
 
 /**
- * Builds the procedural 3D model for a registered procedural building (e.g. transporte/skyport_hub),
+ * Builds the procedural 3D model for a registered procedural building
+ * (e.g. transporte/skyport_hub, energia/compute_center),
  * reusable across both the live 3D scene and the offscreen thumbnail renderer with zero GLB fetches.
  */
 export function buildProceduralBuildingModel(modelId: string): THREE.Group | null {
   if (modelId === SKYPORT_MODEL_ID) return buildSkyportHubModel()
+  if (modelId === COMPUTE_CENTER_MODEL_ID) return buildComputeCenterModel()
   return null
 }
 

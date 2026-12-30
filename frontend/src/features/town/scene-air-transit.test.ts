@@ -13,6 +13,7 @@ import {
   MAX_AIR_TRANSIT_SHUTTLES,
   SKYPORT_MODEL_ID,
 } from './scene-air-transit'
+import { buildComputeCenterModel, COMPUTE_CENTER_MODEL_ID } from './scene-compute-center'
 import type { BuildingInstance } from './types'
 
 function makeBuilding(id: string, modelId: string, x: number, z: number, w = 2, h = 2): BuildingInstance {
@@ -78,6 +79,42 @@ describe('low-altitude air transit engine and procedural Skyport hub', () => {
     expect(size.x).toBeLessThanOrEqual(4.0)
     expect(size.z).toBeLessThanOrEqual(4.0)
     expect(size.y).toBeGreaterThan(2.2)
+  })
+
+  it('builds procedural AI Compute Center 3D model with night glow tags and castShadow disabled', () => {
+    expect(isProceduralBuildingModel(COMPUTE_CENTER_MODEL_ID)).toBe(true)
+    const viaFactory = buildProceduralBuildingModel(COMPUTE_CENTER_MODEL_ID)
+    expect(viaFactory).not.toBeNull()
+
+    const model = buildComputeCenterModel()
+    expect(model.userData.disableCastShadow).toBe(true)
+
+    let meshCount = 0
+    let rackGlowCount = 0
+    let coolingGlowCount = 0
+    let antennaGlowCount = 0
+    model.traverse((obj) => {
+      const mesh = obj as THREE.Mesh
+      if (mesh.isMesh) {
+        meshCount++
+        expect(mesh.castShadow).toBe(false)
+      }
+      if (obj.userData.computeNightGlow === 'rack') rackGlowCount++
+      if (obj.userData.computeNightGlow === 'cooling') coolingGlowCount++
+      if (obj.userData.computeNightGlow === 'antenna') antennaGlowCount++
+    })
+
+    expect(meshCount).toBeGreaterThan(25)
+    expect(rackGlowCount).toBeGreaterThan(10)
+    expect(coolingGlowCount).toBeGreaterThanOrEqual(2)
+    expect(antennaGlowCount).toBeGreaterThanOrEqual(3)
+
+    const box = new THREE.Box3().setFromObject(model)
+    const size = new THREE.Vector3()
+    box.getSize(size)
+    expect(size.x).toBeLessThanOrEqual(4.0)
+    expect(size.z).toBeLessThanOrEqual(4.0)
+    expect(size.y).toBeGreaterThan(2.4)
   })
 
   it('discovers primary skyport hubs plus existing metropolis secondary vertiport nodes', () => {

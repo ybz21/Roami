@@ -15,13 +15,35 @@ import {
 } from './catalog'
 
 describe('town catalog and placement rules', () => {
-  it('loads all 208 items across 18 categories including Skyport Transit Hub', () => {
-    expect(FALLBACK_CATALOG.items).toHaveLength(208)
+  it('loads all 209 items across 18 categories including AI Compute Center and Skyport Transit Hub', () => {
+    expect(FALLBACK_CATALOG.items).toHaveLength(209)
     const cats = new Set(FALLBACK_CATALOG.items.map((item) => item.category))
     expect(cats.size).toBe(18)
     for (const cat of CATEGORY_ORDER) {
       expect(cats.has(cat)).toBe(true)
     }
+
+    const computeCenter = indexCatalog(FALLBACK_CATALOG.items).get('energia/compute_center')
+    expect(computeCenter).toBeDefined()
+    expect(computeCenter).toMatchObject({
+      modelId: 'energia/compute_center',
+      category: 'energia',
+      nameZh: 'AI 算力中心',
+      footprint: '2×2',
+      w: 2,
+      h: 2,
+      terrain: 'grass / forest',
+      unlockLv: 4,
+      credits: 320,
+      compute: 0,
+      reputation: 0,
+      xp: 120,
+      effect: '城市算力 +65 · 通信 +20 · 耗电 18',
+    })
+    expect(formatModelName(computeCenter!, 'zh-CN')).toBe('AI 算力中心')
+    expect(formatModelName(computeCenter!, 'en-US')).toBe('AI Compute Center')
+    expect(isItemUnlocked(computeCenter!, 3)).toBe(false)
+    expect(isItemUnlocked(computeCenter!, 4)).toBe(true)
 
     const skyport = indexCatalog(FALLBACK_CATALOG.items).get('transporte/skyport_hub')
     expect(skyport).toBeDefined()

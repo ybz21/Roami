@@ -8,6 +8,7 @@ import {
 
 export interface InfrastructureSpec {
   powerSupply?: number
+  powerDemand?: number
   powerRadius?: number
   powerRelay?: boolean
   powerRadiusBoost?: number
@@ -16,6 +17,7 @@ export interface InfrastructureSpec {
   waterRelay?: boolean
   waterEfficiencyBonus?: number
   computeSupply?: number
+  commsSupply?: number
   wasteCapacity?: number
   livabilityBoost?: number
   livabilityRadius?: number
@@ -28,7 +30,7 @@ export interface InfrastructureSpec {
 
 /**
  * Full-category infrastructure specifications matching catalog.json:
- * - energia (14) + comercial/posto_recarga
+ * - energia (15) + comercial/posto_recarga + transporte/skyport_hub
  * - agua (18)
  * - residuos (6)
  * - publicos (14)
@@ -36,8 +38,9 @@ export interface InfrastructureSpec {
  * - lazer (5)
  */
 export const INFRASTRUCTURE_SPECS: Record<string, InfrastructureSpec> = {
-  // === Energia (14) ===
-  'energia/torre_celular': { powerSupply: 5, powerRadius: 8, powerRelay: true, computeSupply: 35 },
+  // === Energia (15) ===
+  'energia/torre_celular': { powerSupply: 5, powerRadius: 8, powerRelay: true, commsSupply: 35 },
+  'energia/compute_center': { computeSupply: 65, commsSupply: 20, powerDemand: 18 },
   'energia/torre_transmissao': { powerSupply: 0, powerRadius: 12, powerRelay: true },
   'energia/subestacao': { powerSupply: 15, powerRadius: 16, powerRelay: true, powerRadiusBoost: 8 },
   'energia/termeletrica': { powerSupply: 90, powerRadius: 20, pollution: 14, pollutionRadius: 8 },
@@ -63,7 +66,6 @@ export const INFRASTRUCTURE_SPECS: Record<string, InfrastructureSpec> = {
   'energia/usina_solar': {
     powerSupply: 220,
     powerRadius: 28,
-    computeSupply: 40,
     cleanEnergy: true,
     livabilityBoost: 5,
     livabilityRadius: 14,
@@ -84,6 +86,9 @@ export const INFRASTRUCTURE_SPECS: Record<string, InfrastructureSpec> = {
     powerSupply: 15,
     powerRadius: 10,
     cleanEnergy: true,
+  },
+  'transporte/skyport_hub': {
+    commsSupply: 15,
   },
 
   // === Agua (18) ===
@@ -130,7 +135,7 @@ export const INFRASTRUCTURE_SPECS: Record<string, InfrastructureSpec> = {
   'agua/centro_pesquisa_agua': {
     waterSupply: 80,
     waterRadius: 20,
-    computeSupply: 40,
+    computeSupply: 20,
     waterEfficiencyBonus: 0.2,
     livabilityBoost: 3,
     livabilityRadius: 12,
@@ -162,14 +167,14 @@ export const INFRASTRUCTURE_SPECS: Record<string, InfrastructureSpec> = {
   'publicos/biblioteca': { livabilityBoost: 4, livabilityRadius: 14 },
   'publicos/cemiterio': { livabilityBoost: 5, livabilityRadius: 16 },
   'publicos/escola': { livabilityBoost: 6, livabilityRadius: 18 },
-  'publicos/prefeitura': { livabilityBoost: 6, livabilityRadius: 24, civicEfficiencyBonus: 0.1, computeSupply: 45 },
+  'publicos/prefeitura': { livabilityBoost: 6, livabilityRadius: 24, civicEfficiencyBonus: 0.1, computeSupply: 10, commsSupply: 12 },
   'publicos/igreja_matriz': { livabilityBoost: 5, livabilityRadius: 18 },
   'publicos/monumento': { livabilityBoost: 5, livabilityRadius: 18 },
   'publicos/hospital': { livabilityBoost: 8, livabilityRadius: 22 },
-  'publicos/centro_tecnologia': { livabilityBoost: 3, livabilityRadius: 14, computeSupply: 80 },
-  'publicos/centro_pesquisa': { livabilityBoost: 4, livabilityRadius: 18, computeSupply: 150 },
+  'publicos/centro_tecnologia': { livabilityBoost: 3, livabilityRadius: 14, computeSupply: 25, commsSupply: 15 },
+  'publicos/centro_pesquisa': { livabilityBoost: 4, livabilityRadius: 18, computeSupply: 30, commsSupply: 10 },
   'publicos/museu': { livabilityBoost: 12, livabilityRadius: 26 },
-  'publicos/universidade': { livabilityBoost: 10, livabilityRadius: 28, civicEfficiencyBonus: 0.05, computeSupply: 240 },
+  'publicos/universidade': { livabilityBoost: 10, livabilityRadius: 28, civicEfficiencyBonus: 0.05, computeSupply: 45, commsSupply: 12 },
 
   // === Parques (5) ===
   'parques/parede_verde': { livabilityBoost: 6, livabilityRadius: 10, pollutionMitigation: 10 },
@@ -198,6 +203,8 @@ export interface UtilityNetworkResult {
   waterDemand: number
   computeSupply: number
   computeDemand: number
+  commsSupply: number
+  commsDemand: number
   wasteCapacity: number
   wasteDemand: number
   poweredBuildingRatio: number
@@ -234,34 +241,83 @@ export function getInfrastructureSpec(modelId: string): InfrastructureSpec {
 }
 
 const COMPUTE_DEMAND_BY_MODEL: Record<string, number> = {
-  'comercial/escritorio': 28,
-  'comercial/banco': 18,
-  'comercial/hotel': 12,
-  'comercial/shopping': 20,
-  'comercial/galeria_salas': 10,
-  'comercial/predio_misto': 10,
-  'comercial/posto_recarga': 8,
-  'transporte/skyport_hub': 35,
-  'transporte/estacao_trem': 16,
-  'transporte/aeroporto': 45,
-  'publicos/hospital': 14,
+  'comercial/escritorio': 18,
+  'comercial/banco': 14,
+  'comercial/hotel': 8,
+  'comercial/shopping': 14,
+  'comercial/galeria_salas': 8,
+  'comercial/predio_misto': 8,
+  'comercial/posto_recarga': 6,
+  'transporte/skyport_hub': 22,
+  'transporte/estacao_trem': 12,
+  'transporte/aeroporto': 32,
+  'publicos/hospital': 10,
 }
+
+const COMMS_DEMAND_BY_MODEL: Record<string, number> = {
+  'comercial/escritorio': 12,
+  'comercial/banco': 10,
+  'comercial/shopping': 12,
+  'comercial/hotel': 8,
+  'comercial/galeria_salas': 7,
+  'comercial/predio_misto': 7,
+  'transporte/skyport_hub': 10,
+  'transporte/estacao_trem': 8,
+  'transporte/aeroporto': 18,
+  'publicos/hospital': 8,
+}
+
+const COMMS_PRODUCER_EXEMPT_MODELS = new Set([
+  'publicos/prefeitura',
+  'publicos/centro_tecnologia',
+  'publicos/centro_pesquisa',
+  'publicos/universidade',
+  'energia/torre_celular',
+  'energia/compute_center',
+])
 
 function buildingComputeDemand(b: SimBuildingInput, area: number, scale: number): number {
   const explicit = COMPUTE_DEMAND_BY_MODEL[b.modelId]
   if (explicit !== undefined) return Math.round(explicit * scale)
   const cat = b.modelId.split('/')[0]
+  if (cat === 'residencial') return Math.round(area * 2 * scale)
+  if (cat === 'comercial') return Math.round(area * 4 * scale)
   if (cat === 'industrial' && !b.modelId.includes('canteiro_obras')) {
     return Math.round(area * 5 * scale)
   }
   return 0
 }
 
-function buildingDemand(b: SimBuildingInput): { power: number; water: number; waste: number; compute: number; needsRoad: boolean } {
+function buildingCommsDemand(b: SimBuildingInput, area: number, scale: number): number {
+  const explicit = COMMS_DEMAND_BY_MODEL[b.modelId]
+  if (explicit !== undefined) return Math.round(explicit * scale)
+  if (COMMS_PRODUCER_EXEMPT_MODELS.has(b.modelId)) return 0
+  const cat = b.modelId.split('/')[0]
+  if (cat === 'residencial') return Math.round(area * 3 * scale)
+  if (cat === 'comercial') return Math.round(area * 5 * scale)
+  if (cat === 'industrial' && !b.modelId.includes('canteiro_obras')) {
+    return Math.round(area * 4 * scale)
+  }
+  if (cat === 'publicos' || cat === 'lazer' || cat === 'transporte') {
+    return Math.round(area * 3 * scale)
+  }
+  return 0
+}
+
+function buildingDemand(b: SimBuildingInput): {
+  power: number
+  water: number
+  waste: number
+  compute: number
+  comms: number
+  needsRoad: boolean
+} {
   const cat = b.modelId.split('/')[0]
   const area = Math.max(1, b.w * b.h)
   const scale = tierScale(b.tier)
+  const spec = getInfrastructureSpec(b.modelId)
   const compute = buildingComputeDemand(b, area, scale)
+  const comms = buildingCommsDemand(b, area, scale)
 
   if (
     cat === 'vegetacao' ||
@@ -272,21 +328,22 @@ function buildingDemand(b: SimBuildingInput): { power: number; water: number; wa
     cat === 'veiculos' ||
     cat === 'ruas'
   ) {
-    return { power: 0, water: 0, waste: 0, compute: 0, needsRoad: false }
+    return { power: 0, water: 0, waste: 0, compute: 0, comms: 0, needsRoad: false }
   }
 
   if (cat === 'parques') {
-    return { power: 0, water: Math.round(area * 2), waste: 0, compute: 0, needsRoad: false }
+    return { power: 0, water: Math.round(area * 2), waste: 0, compute: 0, comms: 0, needsRoad: false }
   }
 
   if (cat === 'energia') {
-    return { power: 0, water: Math.round(area * 2), waste: Math.round(area * 2), compute: 0, needsRoad: false }
+    const power = spec.powerDemand ? Math.round(spec.powerDemand * scale) : 0
+    return { power, water: Math.round(area * 2), waste: Math.round(area * 2), compute: 0, comms: 0, needsRoad: false }
   }
   if (cat === 'agua') {
-    return { power: Math.round(area * 3), water: 0, waste: Math.round(area * 1), compute: 0, needsRoad: false }
+    return { power: Math.round(area * 3), water: 0, waste: Math.round(area * 1), compute: 0, comms: 0, needsRoad: false }
   }
   if (cat === 'residuos') {
-    return { power: Math.round(area * 3), water: Math.round(area * 2), waste: 0, compute: 0, needsRoad: true }
+    return { power: Math.round(area * 3), water: Math.round(area * 2), waste: 0, compute: 0, comms: 0, needsRoad: true }
   }
   if (cat === 'residencial') {
     return {
@@ -294,6 +351,7 @@ function buildingDemand(b: SimBuildingInput): { power: number; water: number; wa
       water: Math.round(area * 6 * scale),
       waste: Math.round(area * 5 * scale),
       compute,
+      comms,
       needsRoad: true,
     }
   }
@@ -303,6 +361,7 @@ function buildingDemand(b: SimBuildingInput): { power: number; water: number; wa
       water: Math.round(area * 7 * scale),
       waste: Math.round(area * 6 * scale),
       compute,
+      comms,
       needsRoad: true,
     }
   }
@@ -312,6 +371,7 @@ function buildingDemand(b: SimBuildingInput): { power: number; water: number; wa
       water: Math.round(area * 10 * scale),
       waste: Math.round(area * 12 * scale),
       compute,
+      comms,
       needsRoad: true,
     }
   }
@@ -321,6 +381,7 @@ function buildingDemand(b: SimBuildingInput): { power: number; water: number; wa
       water: Math.round(area * 6 * scale),
       waste: Math.round(area * 5 * scale),
       compute,
+      comms,
       needsRoad: true,
     }
   }
@@ -330,10 +391,11 @@ function buildingDemand(b: SimBuildingInput): { power: number; water: number; wa
       water: Math.round(area * 9 * scale),
       waste: Math.round(area * 4 * scale),
       compute,
+      comms: 0,
       needsRoad: true,
     }
   }
-  return { power: Math.round(area * 4), water: Math.round(area * 4), waste: Math.round(area * 3), compute, needsRoad: false }
+  return { power: Math.round(area * 4), water: Math.round(area * 4), waste: Math.round(area * 3), compute, comms, needsRoad: false }
 }
 
 interface BfsSeed {
@@ -479,11 +541,14 @@ export function computeUtilityNetwork(snapshot: SimWorldSnapshot): UtilityNetwor
   let civicEfficiencyBonus = 0
   let rawPowerSupply = 0
   let rawWaterSupply = 0
-  let rawComputeSupply = 0
+  let rawComputeCenterSupply = 0
+  let rawOtherComputeSupply = 0
+  let rawCommsSupply = 0
   let wasteCapacity = 0
   let powerDemand = 0
   let waterDemand = 0
   let computeDemand = 0
+  let commsDemand = 0
   let wasteDemand = 0
 
   const powerSeeds: BfsSeed[] = []
@@ -512,7 +577,15 @@ export function computeUtilityNetwork(snapshot: SimWorldSnapshot): UtilityNetwor
 
     if (spec.powerSupply) rawPowerSupply += Math.round(spec.powerSupply * scale)
     if (spec.waterSupply) rawWaterSupply += Math.round(spec.waterSupply * scale)
-    if (spec.computeSupply) rawComputeSupply += Math.round(spec.computeSupply * scale)
+    if (spec.computeSupply) {
+      const scaledCompute = Math.round(spec.computeSupply * scale)
+      if (b.modelId === 'energia/compute_center') {
+        rawComputeCenterSupply += scaledCompute
+      } else {
+        rawOtherComputeSupply += scaledCompute
+      }
+    }
+    if (spec.commsSupply) rawCommsSupply += Math.round(spec.commsSupply * scale)
     if (spec.wasteCapacity) wasteCapacity += Math.round(spec.wasteCapacity * scale)
     if (spec.waterEfficiencyBonus) waterEfficiencyBonus = Math.min(0.4, waterEfficiencyBonus + spec.waterEfficiencyBonus)
     if (spec.civicEfficiencyBonus) civicEfficiencyBonus = Math.min(0.25, civicEfficiencyBonus + spec.civicEfficiencyBonus)
@@ -552,13 +625,18 @@ export function computeUtilityNetwork(snapshot: SimWorldSnapshot): UtilityNetwor
     powerDemand += dem.power
     waterDemand += dem.water
     computeDemand += dem.compute
+    commsDemand += dem.comms
     wasteDemand += dem.waste
   }
 
-  // Apply water research / loss-control positive efficiency bonus
+  // Apply water research / loss-control positive efficiency bonus & power-compute coupling
   const powerSupply = Math.round(rawPowerSupply * (1 + civicEfficiencyBonus * 0.5))
   const waterSupply = Math.round(rawWaterSupply * (1 + waterEfficiencyBonus))
-  const computeSupply = Math.round(rawComputeSupply * (1 + civicEfficiencyBonus * 0.5))
+  const powerRatio = powerDemand === 0 ? 1 : powerSupply / powerDemand
+  const computePowerFactor = powerDemand > 0 && powerRatio < 0.7 ? Math.max(0, powerRatio) : 1
+  const effectiveRawComputeSupply = rawOtherComputeSupply + rawComputeCenterSupply * computePowerFactor
+  const computeSupply = Math.round(effectiveRawComputeSupply * (1 + civicEfficiencyBonus * 0.5))
+  const commsSupply = Math.round(rawCommsSupply * (1 + civicEfficiencyBonus * 0.5))
 
   const powerGrid = propagateUtilityBfs(size, roadMask, powerSeeds, powerRelays)
   const waterGrid = propagateUtilityBfs(size, roadMask, waterSeeds, waterRelays)
@@ -686,6 +764,15 @@ export function computeUtilityNetwork(snapshot: SimWorldSnapshot): UtilityNetwor
     })
   }
 
+  if (commsDemand > 0 && commsSupply < commsDemand) {
+    alerts.push({
+      code: 'comms_deficit',
+      severity: 'hint',
+      messageKey: 'town.sim.alert.comms_deficit',
+      params: { supply: commsSupply, demand: commsDemand },
+    })
+  }
+
   if (wasteDemand > 0 && wasteCapacity < wasteDemand) {
     alerts.push({
       code: 'waste_deficit',
@@ -725,6 +812,8 @@ export function computeUtilityNetwork(snapshot: SimWorldSnapshot): UtilityNetwor
     waterDemand,
     computeSupply,
     computeDemand,
+    commsSupply,
+    commsDemand,
     wasteCapacity,
     wasteDemand,
     poweredBuildingRatio,

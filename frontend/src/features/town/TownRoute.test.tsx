@@ -114,8 +114,8 @@ describe('TownRoute desktop gate and workspace', () => {
       expect(TownSceneController).toHaveBeenCalledTimes(1)
     })
 
-    // Full 208-item catalog tab is rendered in preview fallback mode.
-    expect(screen.getByRole('tab', { name: /208/ })).toBeTruthy()
+    // Full 209-item catalog tab is rendered in preview fallback mode.
+    expect(screen.getByRole('tab', { name: /209/ })).toBeTruthy()
     expect(mockSetCityLevel).toHaveBeenCalledWith(4)
 
     // Plan A wallet: only 2 topbar chips (Funds + Reputation), zero wallet Compute chip or catalog compute price.
@@ -125,10 +125,14 @@ describe('TownRoute desktop gate and workspace', () => {
     expect(document.querySelector('.town-resource-chip.compute')).toBeNull()
     expect(document.querySelector('.town-item-cost-compute')).toBeNull()
 
-    // Plan A utilities: 3 compact SVG status micro-badges in TownSimDock (power, water, computeGrid).
-    expect(document.querySelector('[data-utility="power"]')).toBeTruthy()
+    // 4 utilities: Power + Compute paired inside .town-utility-pair, followed by Comms and Water.
+    const pair = document.querySelector('.town-utility-pair')
+    expect(pair).toBeTruthy()
+    expect(pair?.querySelector('[data-utility="power"]')).toBeTruthy()
+    expect(pair?.querySelector('[data-utility="computeGrid"]')).toBeTruthy()
+    expect(pair?.querySelector('.town-utility-pair-sep')).toBeTruthy()
+    expect(document.querySelector('[data-utility="comms"]')).toBeTruthy()
     expect(document.querySelector('[data-utility="water"]')).toBeTruthy()
-    expect(document.querySelector('[data-utility="computeGrid"]')).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: /更多|More/ }))
     const highlightBtn = screen.getByRole('menuitemcheckbox', { name: /高亮生产楼|Highlight Production/ })
@@ -162,13 +166,13 @@ describe('TownRoute desktop gate and workspace', () => {
     fireEvent.click(discardBtn)
     expect(screen.queryByRole('region', { name: /规划整理草稿态|Layout Draft Mode/ })).toBeNull()
 
-    // Phase 4 Simulation HUD & Heatmap toggle (default 1× shows local real-time + UTC offset; 2× switches to Day preview)
+    // Real-time local clock HUD & Heatmap toggle (strictly 1:1 local real-time, no manual pause/speed buttons).
     expect(screen.getByText(/^\d{2}:\d{2}\s+UTC([+-]\d+(?::\d{2})?)?$/)).toBeTruthy()
     expect(mockSetWorldHour).toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: '2×' }))
-    expect(screen.getByText(/Day 1/)).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: '1×' }))
-    expect(screen.getByText(/^\d{2}:\d{2}\s+UTC([+-]\d+(?::\d{2})?)?$/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '1×' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '2×' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '4×' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /暂停|Pause/ })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: /热力图层|Heatmap/ }))
     fireEvent.click(screen.getByRole('menuitemradio', { name: /^电力$|^Power$/ }))
     expect(screen.getByRole('region', { name: /热力图层 · 电力|Heatmap · Power/ })).toBeTruthy()

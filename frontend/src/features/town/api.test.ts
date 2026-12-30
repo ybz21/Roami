@@ -41,7 +41,7 @@ describe('town API client', () => {
     apiMock.mockRejectedValue(Object.assign(new Error('HTTP 404'), { status: 404 }))
     const boot = await loadTownBootstrap()
     expect(boot.previewMode).toBe(true)
-    expect(boot.catalog.items).toHaveLength(208)
+    expect(boot.catalog.items).toHaveLength(209)
     expect(boot.terrain.cells).toHaveLength(256)
     expect(boot.state.unlockedDistricts).toContain('chunk_3_3')
   })

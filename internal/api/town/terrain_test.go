@@ -193,8 +193,15 @@ func TestCatalogIntegrityAndFormulas(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DefaultCatalog: %v", err)
 	}
-	if len(cat.Items) != 208 {
-		t.Fatalf("catalog items = %d, want 208", len(cat.Items))
+	if len(cat.Items) != 209 {
+		t.Fatalf("catalog items = %d, want 209", len(cat.Items))
+	}
+	computeCenter, ok := cat.ByID("energia/compute_center")
+	if !ok {
+		t.Fatalf("expected energia/compute_center in catalog")
+	}
+	if computeCenter.Category != "energia" || computeCenter.W != 2 || computeCenter.H != 2 || computeCenter.UnlockLv != 4 || computeCenter.Credits != 320 || computeCenter.Compute != 0 || computeCenter.Reputation != 0 || computeCenter.XP != 120 {
+		t.Fatalf("unexpected compute_center catalog entry: %+v", computeCenter)
 	}
 	skyport, ok := cat.ByID("transporte/skyport_hub")
 	if !ok {

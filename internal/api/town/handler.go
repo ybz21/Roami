@@ -147,7 +147,7 @@ func (h *Handler) GetState(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"data": state})
 }
 
-// GetCatalog returns the full 18-category, 208-model catalog.
+// GetCatalog returns the full 18-category, 209-model catalog.
 func (h *Handler) GetCatalog(c *gin.Context) {
 	cat := h.Store.Catalog()
 	if cat == nil {
