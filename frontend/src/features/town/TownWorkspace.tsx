@@ -1279,7 +1279,39 @@ export default function TownWorkspace() {
   }
 
   return (
-    <div className="town-root">
+    <div
+      className="town-root town-page"
+      data-sidebar={sidebarOpen ? 'open' : 'closed'}
+    >
+      <div
+        className="town-stage-wrap"
+        ref={stageRef}
+        onContextMenu={(e) => {
+          if (toolMode.kind !== 'inspect') {
+            e.preventDefault()
+            setToolMode({ kind: 'inspect' })
+          }
+        }}
+      >
+        {!reducedMotion && floatingCredits.length > 0 && (
+          <div className="town-float-layer" aria-hidden="true">
+            {floatingCredits.map((fc) => {
+              const pos = floatPositions[fc.id]
+              if (!pos || !pos.visible) return null
+              return (
+                <span
+                  key={fc.id}
+                  className="town-float-credit"
+                  style={{ left: `${pos.x}px`, top: `${pos.y}px` }}
+                >
+                  {fc.text}
+                </span>
+              )
+            })}
+          </div>
+        )}
+      </div>
+
       <TownHud
         state={effectiveState}
         highlightProd={highlightProd}
@@ -1326,305 +1358,281 @@ export default function TownWorkspace() {
         onOpenVisitingSettings={() => setVisitingSettingsOpen(true)}
       />
 
-      {previewMode && (
-        <div className="town-banner" role="status">
-          <InfoIcon size={14} />
-          <span>{t('town.previewBanner')}</span>
+      {(previewMode || contextLost || webglError) && (
+        <div className="town-banner-stack">
+          {previewMode && (
+            <div className="town-banner" role="status">
+              <InfoIcon size={14} />
+              <span>{t('town.previewBanner')}</span>
+            </div>
+          )}
+
+          {contextLost && (
+            <div className="town-banner error" role="alert">
+              <WarnIcon size={14} />
+              <span>{t('town.webglLost')}</span>
+            </div>
+          )}
+
+          {webglError && (
+            <div className="town-banner error" role="alert">
+              <WarnIcon size={14} />
+              <span>{webglError}</span>
+            </div>
+          )}
         </div>
       )}
 
-      {contextLost && (
-        <div className="town-banner error" role="alert">
-          <WarnIcon size={14} />
-          <span>{t('town.webglLost')}</span>
-        </div>
-      )}
+      <TownMinimap
+        ref={minimapRef}
+        state={effectiveState}
+        terrainChunks={terrainChunks}
+        focusCx={focusChunk.cx}
+        focusCz={focusChunk.cz}
+        zoomTier={zoomTier}
+        mapOpen={mapOpen}
+        busy={busy}
+        previewMode={previewMode}
+        onToggleMap={setMapOpen}
+        onFlyToDistrict={handleFlyToDistrict}
+        onUnlockDistrict={(id, cx, cz) => void handleUnlockDistrict(id, cx, cz)}
+      />
 
-      {webglError && (
-        <div className="town-banner error" role="alert">
-          <WarnIcon size={14} />
-          <span>{webglError}</span>
-        </div>
-      )}
-
-      <div className="town-body">
-        <div
-          className="town-stage-wrap"
-          ref={stageRef}
-          onContextMenu={(e) => {
-            if (toolMode.kind !== 'inspect') {
-              e.preventDefault()
-              setToolMode({ kind: 'inspect' })
-            }
-          }}
-        >
-          <TownMinimap
-            ref={minimapRef}
+      {mapOpen && (
+        <div className="town-stage-status">
+          <span className="town-stage-pill">
+            {t('town.chunkActiveLabel', {
+              biome: activeBiome,
+              cx: focusChunk.cx,
+              cz: focusChunk.cz,
+              loaded: activeChunks.length,
+            })}
+          </span>
+          <DistrictProjectionPlaque
             state={effectiveState}
-            terrainChunks={terrainChunks}
             focusCx={focusChunk.cx}
             focusCz={focusChunk.cz}
-            zoomTier={zoomTier}
-            mapOpen={mapOpen}
+            projects={projects}
             busy={busy}
-            previewMode={previewMode}
-            onToggleMap={setMapOpen}
+            previewMode={previewMode || layoutMode}
+            onBindDistrict={handleBindDistrict}
+            onNavigate={navigateWithCameraSave}
             onFlyToDistrict={handleFlyToDistrict}
-            onUnlockDistrict={(id, cx, cz) => void handleUnlockDistrict(id, cx, cz)}
           />
+        </div>
+      )}
 
-          {mapOpen && (
-            <div className="town-stage-status">
-              <span className="town-stage-pill">
-                {t('town.chunkActiveLabel', {
-                  biome: activeBiome,
-                  cx: focusChunk.cx,
-                  cz: focusChunk.cz,
-                  loaded: activeChunks.length,
-                })}
-              </span>
-              <DistrictProjectionPlaque
-                state={effectiveState}
-                focusCx={focusChunk.cx}
-                focusCz={focusChunk.cz}
-                projects={projects}
-                busy={busy}
-                previewMode={previewMode || layoutMode}
-                onBindDistrict={handleBindDistrict}
-                onNavigate={navigateWithCameraSave}
-                onFlyToDistrict={handleFlyToDistrict}
-              />
-            </div>
-          )}
+      {!selectedBuilding && !selectedCitizen && !layoutMode && (
+        <TownSimDock
+          simClock={simulation.clock}
+          simMetrics={simulation.metrics}
+          heatmapLayer={heatmapLayer}
+          onSetSimSpeed={handleSetSimSpeed}
+          onToggleSimPause={handleToggleSimPause}
+          onSelectHeatmap={handleSelectHeatmap}
+        />
+      )}
 
-          {!selectedBuilding && !selectedCitizen && !layoutMode && (
-            <TownSimDock
-              simClock={simulation.clock}
-              simMetrics={simulation.metrics}
-              heatmapLayer={heatmapLayer}
-              onSetSimSpeed={handleSetSimSpeed}
-              onToggleSimPause={handleToggleSimPause}
-              onSelectHeatmap={handleSelectHeatmap}
-            />
-          )}
-
-          {heatmapLayer !== 'none' && (
-            <div
-              className="town-heatmap-card"
-              role="region"
-              aria-label={t('town.sim.heatmapPanelTitle', {
+      {heatmapLayer !== 'none' && (
+        <div
+          className="town-heatmap-card"
+          role="region"
+          aria-label={t('town.sim.heatmapPanelTitle', {
+            layer: t(`town.sim.heatmap.${heatmapLayer}` as 'town.sim.heatmap.power'),
+          })}
+        >
+          <div className="town-heatmap-head">
+            <strong>
+              {t('town.sim.heatmapPanelTitle', {
                 layer: t(`town.sim.heatmap.${heatmapLayer}` as 'town.sim.heatmap.power'),
               })}
+            </strong>
+            <button
+              type="button"
+              className="town-btn town-btn-compact"
+              aria-label={t('common.close')}
+              onClick={() => handleSelectHeatmap('none')}
             >
-              <div className="town-heatmap-head">
-                <strong>
-                  {t('town.sim.heatmapPanelTitle', {
-                    layer: t(`town.sim.heatmap.${heatmapLayer}` as 'town.sim.heatmap.power'),
+              <CloseIcon size={12} />
+            </button>
+          </div>
+          <TownHeatmapPreviewCanvas
+            heatmap={simulation.heatmap}
+            focusCx={focusChunk.cx}
+            focusCz={focusChunk.cz}
+          />
+          <div className="town-heatmap-legend">
+            <span>{t('town.sim.heatmapLow')}</span>
+            <span className={`town-heatmap-ramp ${heatmapLayer}`} aria-hidden="true" />
+            <span>{t('town.sim.heatmapHigh')}</span>
+          </div>
+          {simulation.metrics && (
+            <div className="town-heatmap-stats">
+              {heatmapLayer === 'power' && (
+                <>
+                  <span>{t('town.sim.heatmapSupplyDemand', { supply: simulation.metrics.powerSupply, demand: simulation.metrics.powerDemand })}</span>
+                  <span>{t('town.sim.heatmapCoverage', { pct: Math.round(simulation.metrics.powerCoverage * 100) })}</span>
+                </>
+              )}
+              {heatmapLayer === 'water' && (
+                <>
+                  <span>{t('town.sim.heatmapSupplyDemand', { supply: simulation.metrics.waterSupply, demand: simulation.metrics.waterDemand })}</span>
+                  <span>{t('town.sim.heatmapCoverage', { pct: Math.round(simulation.metrics.waterCoverage * 100) })}</span>
+                </>
+              )}
+              {heatmapLayer === 'livability' && (
+                <span>{t('town.sim.livability')}: {simulation.metrics.livability}%</span>
+              )}
+              {heatmapLayer === 'traffic' && (
+                <span>
+                  {t('town.sim.heatmapTrafficSummary', {
+                    vehicles: simulation.macroStats?.activeVehicles ?? 0,
+                    pct: Math.round(simulation.metrics.congestion * 100),
                   })}
-                </strong>
-                <button
-                  type="button"
-                  className="town-btn town-btn-compact"
-                  aria-label={t('common.close')}
-                  onClick={() => handleSelectHeatmap('none')}
-                >
-                  <CloseIcon size={12} />
-                </button>
-              </div>
-              <TownHeatmapPreviewCanvas
-                heatmap={simulation.heatmap}
-                focusCx={focusChunk.cx}
-                focusCz={focusChunk.cz}
-              />
-              <div className="town-heatmap-legend">
-                <span>{t('town.sim.heatmapLow')}</span>
-                <span className={`town-heatmap-ramp ${heatmapLayer}`} aria-hidden="true" />
-                <span>{t('town.sim.heatmapHigh')}</span>
-              </div>
-              {simulation.metrics && (
-                <div className="town-heatmap-stats">
-                  {heatmapLayer === 'power' && (
-                    <>
-                      <span>{t('town.sim.heatmapSupplyDemand', { supply: simulation.metrics.powerSupply, demand: simulation.metrics.powerDemand })}</span>
-                      <span>{t('town.sim.heatmapCoverage', { pct: Math.round(simulation.metrics.powerCoverage * 100) })}</span>
-                    </>
-                  )}
-                  {heatmapLayer === 'water' && (
-                    <>
-                      <span>{t('town.sim.heatmapSupplyDemand', { supply: simulation.metrics.waterSupply, demand: simulation.metrics.waterDemand })}</span>
-                      <span>{t('town.sim.heatmapCoverage', { pct: Math.round(simulation.metrics.waterCoverage * 100) })}</span>
-                    </>
-                  )}
-                  {heatmapLayer === 'livability' && (
-                    <span>{t('town.sim.livability')}: {simulation.metrics.livability}%</span>
-                  )}
-                  {heatmapLayer === 'traffic' && (
-                    <span>
-                      {t('town.sim.heatmapTrafficSummary', {
-                        vehicles: simulation.macroStats?.activeVehicles ?? 0,
-                        pct: Math.round(simulation.metrics.congestion * 100),
-                      })}
-                    </span>
-                  )}
-                </div>
-              )}
-              {simulation.metrics && simulation.metrics.alerts.length > 0 && (
-                <div className="town-heatmap-alerts">
-                  {simulation.metrics.alerts.slice(0, 2).map((alert) => (
-                    <span key={alert.code} className="town-heatmap-alert-item">
-                      <InfoIcon size={12} />
-                      <span>{t(alert.messageKey as 'town.sim.alert.power_deficit', alert.params)}</span>
-                    </span>
-                  ))}
-                </div>
+                </span>
               )}
             </div>
           )}
-
-          {layoutMode && (
-            <LayoutModeBar
-              draft={layoutDraft}
-              busy={busy}
-              previewMode={previewMode}
-              onApply={() => void handleApplyLayout()}
-              onDiscard={handleDiscardLayout}
-            />
-          )}
-
-          {!reducedMotion && floatingCredits.length > 0 && (
-            <div className="town-float-layer" aria-hidden="true">
-              {floatingCredits.map((fc) => {
-                const pos = floatPositions[fc.id]
-                if (!pos || !pos.visible) return null
-                return (
-                  <span
-                    key={fc.id}
-                    className="town-float-credit"
-                    style={{ left: `${pos.x}px`, top: `${pos.y}px` }}
-                  >
-                    {fc.text}
-                  </span>
-                )
-              })}
+          {simulation.metrics && simulation.metrics.alerts.length > 0 && (
+            <div className="town-heatmap-alerts">
+              {simulation.metrics.alerts.slice(0, 2).map((alert) => (
+                <span key={alert.code} className="town-heatmap-alert-item">
+                  <InfoIcon size={12} />
+                  <span>{t(alert.messageKey as 'town.sim.alert.power_deficit', alert.params)}</span>
+                </span>
+              ))}
             </div>
-          )}
-
-          {renderModeBanner()}
-
-          {codexOpen && (
-            <TownCodexModal
-              open={codexOpen}
-              items={catalogItems}
-              state={effectiveState}
-              activeFilter={activeThemeFilter}
-              onSelectFilter={setActiveThemeFilter}
-              onClose={() => setCodexOpen(false)}
-            />
-          )}
-
-          {blueprintsOpen && (
-            <TownBlueprintPanel
-              blueprints={(effectiveState.pendingBlueprints ?? []).map(fromBackendBlueprint)}
-              stateVersion={effectiveState.version}
-              balance={effectiveState.balance}
-              catalogMap={catalogMap}
-              busy={busy}
-              previewMode={previewMode}
-              onApproved={(next) => setState(next)}
-              onRejected={(next) => setState(next)}
-              onClose={() => setBlueprintsOpen(false)}
-            />
-          )}
-
-          <CityPlazaModal
-            open={plazaOpen}
-            onClose={() => setPlazaOpen(false)}
-            onEnterCity={(cityId, inviteCode) => {
-              setPlazaOpen(false)
-              const q = inviteCode ? `?invite=${encodeURIComponent(inviteCode)}` : ''
-              window.location.hash = `#/town/visit/${encodeURIComponent(cityId)}${q}`
-            }}
-          />
-
-          <VisitingSettingsModal
-            open={visitingSettingsOpen}
-            onClose={() => setVisitingSettingsOpen(false)}
-          />
-
-          {toolMode.kind === 'inspect' && selectedBuilding && (
-            <TownInspector
-              building={selectedBuilding}
-              item={catalogMap.get(selectedBuilding.modelId)}
-              state={effectiveState}
-              projects={projects}
-              swarms={swarms}
-              sessions={sessionOverview.value}
-              busy={busy}
-              previewMode={previewMode && !layoutMode}
-              onRelocate={() =>
-                setToolMode({ kind: 'relocate', buildingId: selectedBuilding.id, rot: selectedBuilding.rot })
-              }
-              onRotate={() => void handleRotateSelected()}
-              onStash={() => void handleStashSelected()}
-              onToggleLock={() => void handleToggleLockSelected()}
-              onDemolish={() => void handleDemolishSelected()}
-              onBindBuilding={handleBindBuilding}
-              onNavigate={navigateWithCameraSave}
-              onClose={() => setSelectedBuildingId(null)}
-            />
-          )}
-
-          {toolMode.kind === 'inspect' && !selectedBuilding && selectedCitizen && (
-            <CitizenInspector
-              selection={selectedCitizen}
-              placements={effectiveState.placements}
-              catalogMap={catalogMap}
-              onClose={() => setSelectedCitizen(null)}
-            />
           )}
         </div>
+      )}
 
-        {sidebarOpen && (
-          <TownCatalogPanel
-            tab={sidebarTab}
-            onTabChange={setSidebarTab}
-            items={catalogItems}
-            catalogMap={catalogMap}
-            inventory={effectiveState.inventory}
-            cityLevel={effectiveState.cityLevel}
-            toolMode={toolMode}
-            previewMode={previewMode && !layoutMode}
-            onSelectCatalogItem={(item) => {
-              if (layoutMode) {
-                message.info(t('town.layoutDisabledInDraft'))
-                return
-              }
-              setSelectedBuildingId(null)
-              setToolMode((prev) =>
-                prev.kind === 'place' && prev.modelId === item.modelId
-                  ? { kind: 'inspect' }
-                  : { kind: 'place', modelId: item.modelId, rot: 0 },
-              )
-            }}
-            onSelectInventoryItem={(stash: StashedBuilding) => {
-              setSelectedBuildingId(null)
-              setToolMode({ kind: 'placeInventory', stashId: stash.id, modelId: stash.modelId, rot: 0 })
-            }}
-            onSelectRoadAction={(roadAction) => {
-              if (layoutMode) {
-                message.info(t('town.layoutDisabledInDraft'))
-                return
-              }
-              setSelectedBuildingId(null)
-              setToolMode((prev) =>
-                prev.kind === 'road' && prev.roadAction === roadAction
-                  ? { kind: 'inspect' }
-                  : { kind: 'road', roadAction },
-              )
-            }}
-          />
-        )}
-      </div>
+      {layoutMode && (
+        <LayoutModeBar
+          draft={layoutDraft}
+          busy={busy}
+          previewMode={previewMode}
+          onApply={() => void handleApplyLayout()}
+          onDiscard={handleDiscardLayout}
+        />
+      )}
+
+      {renderModeBanner()}
+
+      {toolMode.kind === 'inspect' && selectedBuilding && (
+        <TownInspector
+          building={selectedBuilding}
+          item={catalogMap.get(selectedBuilding.modelId)}
+          state={effectiveState}
+          projects={projects}
+          swarms={swarms}
+          sessions={sessionOverview.value}
+          busy={busy}
+          previewMode={previewMode && !layoutMode}
+          onRelocate={() =>
+            setToolMode({ kind: 'relocate', buildingId: selectedBuilding.id, rot: selectedBuilding.rot })
+          }
+          onRotate={() => void handleRotateSelected()}
+          onStash={() => void handleStashSelected()}
+          onToggleLock={() => void handleToggleLockSelected()}
+          onDemolish={() => void handleDemolishSelected()}
+          onBindBuilding={handleBindBuilding}
+          onNavigate={navigateWithCameraSave}
+          onClose={() => setSelectedBuildingId(null)}
+        />
+      )}
+
+      {toolMode.kind === 'inspect' && !selectedBuilding && selectedCitizen && (
+        <CitizenInspector
+          selection={selectedCitizen}
+          placements={effectiveState.placements}
+          catalogMap={catalogMap}
+          onClose={() => setSelectedCitizen(null)}
+        />
+      )}
+
+      {sidebarOpen && (
+        <TownCatalogPanel
+          tab={sidebarTab}
+          onTabChange={setSidebarTab}
+          items={catalogItems}
+          catalogMap={catalogMap}
+          inventory={effectiveState.inventory}
+          cityLevel={effectiveState.cityLevel}
+          toolMode={toolMode}
+          previewMode={previewMode && !layoutMode}
+          onSelectCatalogItem={(item) => {
+            if (layoutMode) {
+              message.info(t('town.layoutDisabledInDraft'))
+              return
+            }
+            setSelectedBuildingId(null)
+            setSelectedCitizen(null)
+            setToolMode((prev) =>
+              prev.kind === 'place' && prev.modelId === item.modelId
+                ? { kind: 'inspect' }
+                : { kind: 'place', modelId: item.modelId, rot: 0 },
+            )
+          }}
+          onSelectInventoryItem={(stash: StashedBuilding) => {
+            setSelectedBuildingId(null)
+            setSelectedCitizen(null)
+            setToolMode({ kind: 'placeInventory', stashId: stash.id, modelId: stash.modelId, rot: 0 })
+          }}
+          onSelectRoadAction={(roadAction) => {
+            if (layoutMode) {
+              message.info(t('town.layoutDisabledInDraft'))
+              return
+            }
+            setSelectedBuildingId(null)
+            setSelectedCitizen(null)
+            setToolMode((prev) =>
+              prev.kind === 'road' && prev.roadAction === roadAction
+                ? { kind: 'inspect' }
+                : { kind: 'road', roadAction },
+            )
+          }}
+        />
+      )}
+
+      {codexOpen && (
+        <TownCodexModal
+          open={codexOpen}
+          items={catalogItems}
+          state={effectiveState}
+          activeFilter={activeThemeFilter}
+          onSelectFilter={setActiveThemeFilter}
+          onClose={() => setCodexOpen(false)}
+        />
+      )}
+
+      {blueprintsOpen && (
+        <TownBlueprintPanel
+          blueprints={(effectiveState.pendingBlueprints ?? []).map(fromBackendBlueprint)}
+          stateVersion={effectiveState.version}
+          balance={effectiveState.balance}
+          catalogMap={catalogMap}
+          busy={busy}
+          previewMode={previewMode}
+          onApproved={(next) => setState(next)}
+          onRejected={(next) => setState(next)}
+          onClose={() => setBlueprintsOpen(false)}
+        />
+      )}
+
+      <CityPlazaModal
+        open={plazaOpen}
+        onClose={() => setPlazaOpen(false)}
+        onEnterCity={(cityId, inviteCode) => {
+          setPlazaOpen(false)
+          const q = inviteCode ? `?invite=${encodeURIComponent(inviteCode)}` : ''
+          window.location.hash = `#/town/visit/${encodeURIComponent(cityId)}${q}`
+        }}
+      />
+
+      <VisitingSettingsModal
+        open={visitingSettingsOpen}
+        onClose={() => setVisitingSettingsOpen(false)}
+      />
     </div>
   )
 }

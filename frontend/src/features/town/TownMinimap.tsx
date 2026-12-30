@@ -220,19 +220,21 @@ const TownMinimap = forwardRef<TownMinimapHandle, TownMinimapProps>(function Tow
             <FullscreenIcon size={13} />
           </button>
         </div>
-        <button
-          type="button"
-          className="town-minimap-canvas-btn"
-          aria-label={t('town.minimapTitle')}
-          onClick={() => onToggleMap(true)}
-        >
-          <canvas
-            ref={visibleCanvasRef}
-            width={WORLD_SIZE}
-            height={WORLD_SIZE}
-            className="town-minimap-canvas"
-          />
-        </button>
+        <div className="town-minimap-canvas-frame">
+          <button
+            type="button"
+            className="town-minimap-canvas-btn"
+            aria-label={t('town.minimapTitle')}
+            onClick={() => onToggleMap(true)}
+          >
+            <canvas
+              ref={visibleCanvasRef}
+              width={WORLD_SIZE}
+              height={WORLD_SIZE}
+              className="town-minimap-canvas"
+            />
+          </button>
+        </div>
       </div>
 
       {mapOpen && (

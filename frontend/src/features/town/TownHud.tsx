@@ -134,10 +134,12 @@ export default function TownHud({
   return (
     <header className="town-header">
       <div className="town-topbar">
-        <div className="town-topbar-left">
-          <BackLink href="#/home" label={t('town.backHome')} />
+        <div className="town-hud-capsule town-topbar-left">
+          <BackLink href="#/home" label={t('town.backHome')} className="town-hud-back" />
           <div className="town-title-group">
-            <CityIcon size={16} />
+            <span className="town-title-emblem" aria-hidden="true">
+              <CityIcon size={15} />
+            </span>
             <h1 className="town-title">{t('town.shortTitle')}</h1>
             <span className="town-level-pill" title={t('town.xpProgress', { xp: state.cityXp })}>
               {t('town.levelBadge', { level: state.cityLevel })}
@@ -145,34 +147,40 @@ export default function TownHud({
           </div>
         </div>
 
-        <div className="town-topbar-center" aria-label={t('town.title')}>
+        <div className="town-hud-capsule town-topbar-center" aria-label={t('town.title')}>
           <Tooltip title={t('town.creditsHint')} placement="bottom">
             <span className="town-resource-chip credits">
-              <CoinIcon size={14} />
+              <span className="town-resource-icon" aria-hidden="true">
+                <CoinIcon size={14} />
+              </span>
               <span className="town-resource-chip-label">{t('town.credits')}</span>
               <strong>{state.balance.credits}</strong>
             </span>
           </Tooltip>
           <Tooltip title={t('town.computeHint')} placement="bottom">
             <span className="town-resource-chip compute">
-              <CpuIcon size={14} />
+              <span className="town-resource-icon" aria-hidden="true">
+                <CpuIcon size={14} />
+              </span>
               <span className="town-resource-chip-label">{t('town.compute')}</span>
               <strong>{state.balance.compute}</strong>
             </span>
           </Tooltip>
           <Tooltip title={t('town.reputationHint')} placement="bottom">
             <span className="town-resource-chip reputation">
-              <StarIcon size={14} />
+              <span className="town-resource-icon" aria-hidden="true">
+                <StarIcon size={14} />
+              </span>
               <span className="town-resource-chip-label">{t('town.reputation')}</span>
               <strong>{state.balance.reputation}</strong>
             </span>
           </Tooltip>
         </div>
 
-        <div className="town-topbar-right">
+        <div className="town-hud-capsule town-topbar-right">
           <button
             type="button"
-            className="town-btn"
+            className="town-btn town-hud-btn"
             disabled={busy || previewMode || !canUndo}
             onClick={onUndo}
             aria-label={t('town.undo')}
@@ -183,7 +191,7 @@ export default function TownHud({
 
           <button
             type="button"
-            className={`town-btn${layoutMode ? ' active' : ''}`}
+            className={`town-btn town-hud-btn${layoutMode ? ' active' : ''}`}
             aria-pressed={layoutMode}
             disabled={busy}
             onClick={onToggleLayoutMode}
@@ -194,7 +202,7 @@ export default function TownHud({
 
           <button
             type="button"
-            className={`town-btn${mapOpen ? ' active' : ''}`}
+            className={`town-btn town-hud-btn${mapOpen ? ' active' : ''}`}
             aria-pressed={mapOpen}
             onClick={onToggleMap}
           >
@@ -205,7 +213,7 @@ export default function TownHud({
           <div className="town-more-wrap" ref={moreRef}>
             <button
               type="button"
-              className={`town-btn${moreOpen || codexOpen || blueprintsOpen || plazaOpen || visitingSettingsOpen ? ' active' : ''}`}
+              className={`town-btn town-hud-btn icon-only${moreOpen || codexOpen || blueprintsOpen || plazaOpen || visitingSettingsOpen ? ' active' : ''}`}
               aria-haspopup="menu"
               aria-expanded={moreOpen}
               aria-label={t('common.more')}
@@ -300,12 +308,12 @@ export default function TownHud({
 
           <button
             type="button"
-            className={`town-btn${catalogOpen ? ' active' : ''}`}
+            className={`town-btn town-hud-btn icon-only${catalogOpen ? ' active' : ''}`}
             aria-label={t('town.toggleCatalog')}
             aria-pressed={catalogOpen}
             onClick={onToggleCatalog}
           >
-            <PanelRightIcon size={14} />
+            <PanelRightIcon size={15} />
           </button>
         </div>
       </div>
