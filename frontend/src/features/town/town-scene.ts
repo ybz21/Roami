@@ -16,6 +16,7 @@ import { computeRoadAutoTiles, ROAD_MASK_E, ROAD_MASK_N, ROAD_MASK_S, ROAD_MASK_
 import { applyAtmosphereHour, createAtmosphereRig, type AtmosphereRig } from './scene-atmosphere'
 import { LivingWorldController } from './scene-living-world'
 import { buildSculptedTerrainGroup } from './scene-terrain'
+import { getLocalRealHour } from './sim/world-clock'
 import {
   CHUNK_SIZE,
   STARTER_CHUNK_X,
@@ -147,7 +148,7 @@ export class TownSceneController {
   private lastShadowMs = 0
   private shadowDirty = true
   private interacting = false
-  private worldHour = 9.5
+  private worldHour = getLocalRealHour()
   private loader = new GLTFLoader()
 
   private terrainGroup = new THREE.Group()

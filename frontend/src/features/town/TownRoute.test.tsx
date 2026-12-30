@@ -26,6 +26,7 @@ vi.mock('../../session-overview', () => ({
 const mockDispose = vi.fn()
 const mockSetHighlightProduction = vi.fn()
 const mockFlyToDistrict = vi.fn()
+const mockSetWorldHour = vi.fn()
 vi.mock('./town-scene', () => ({
   tileToWorldCenter: () => ({ x: 0, z: 0 }),
   TownSceneController: vi.fn().mockImplementation(() => ({
@@ -39,6 +40,7 @@ vi.mock('./town-scene', () => ({
     setSelectedBuilding: vi.fn(),
     setPickBuildings: vi.fn(),
     setHighlightProduction: mockSetHighlightProduction,
+    setWorldHour: mockSetWorldHour,
     setGhostPreview: vi.fn(),
     flyToDistrict: mockFlyToDistrict,
     getViewportBounds: () => ({
@@ -73,6 +75,7 @@ describe('TownRoute desktop gate and workspace', () => {
     mockPhone = false
     mockDispose.mockClear()
     mockSetHighlightProduction.mockClear()
+    mockSetWorldHour.mockClear()
     vi.mocked(TownSceneController).mockClear()
   })
 
@@ -143,8 +146,13 @@ describe('TownRoute desktop gate and workspace', () => {
     fireEvent.click(discardBtn)
     expect(screen.queryByRole('region', { name: /规划整理草稿态|Layout Draft Mode/ })).toBeNull()
 
-    // Phase 4 Simulation HUD & Heatmap toggle (compact popover inside bottom-left sim dock)
+    // Phase 4 Simulation HUD & Heatmap toggle (default 1× shows local real-time + UTC offset; 2× switches to Day preview)
+    expect(screen.getByText(/^\d{2}:\d{2}\s+UTC([+-]\d+(?::\d{2})?)?$/)).toBeTruthy()
+    expect(mockSetWorldHour).toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '2×' }))
     expect(screen.getByText(/Day 1/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '1×' }))
+    expect(screen.getByText(/^\d{2}:\d{2}\s+UTC([+-]\d+(?::\d{2})?)?$/)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: /热力图层|Heatmap/ }))
     fireEvent.click(screen.getByRole('menuitemradio', { name: /^电力$|^Power$/ }))
     expect(screen.getByRole('region', { name: /热力图层 · 电力|Heatmap · Power/ })).toBeTruthy()

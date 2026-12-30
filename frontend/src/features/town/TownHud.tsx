@@ -26,7 +26,14 @@ import {
   UserIcon,
 } from '../../icons'
 import { useExtrasCopy } from './extras'
-import type { CityMetrics, HeatmapLayer, SimSpeed, WorldClockState } from './sim'
+import {
+  createRealtimeWorldClock,
+  getLocalTimeZoneInfo,
+  type CityMetrics,
+  type HeatmapLayer,
+  type SimSpeed,
+  type WorldClockState,
+} from './sim'
 import type { TownState } from './types'
 import { useVisitingCopy } from './visiting'
 
@@ -35,8 +42,9 @@ const HEATMAP_LAYERS: readonly HeatmapLayer[] = ['none', 'power', 'water', 'liva
 
 export function formatSimClockTime(hour: number): string {
   const safe = Number.isFinite(hour) ? (((hour % 24) + 24) % 24) : 8.4
-  const hh = Math.floor(safe)
-  const mm = Math.floor((safe - hh) * 60)
+  const totalMinutes = Math.floor(safe * 60 + 1e-3) % (24 * 60)
+  const hh = Math.floor(totalMinutes / 60)
+  const mm = totalMinutes % 60
   return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`
 }
 
@@ -336,11 +344,24 @@ export function TownSimDock({
     return () => window.removeEventListener('pointerdown', onPointerDown)
   }, [layerOpen])
 
-  const day = simClock?.day ?? 1
-  const timeText = formatSimClockTime(simClock?.hour ?? 8.4)
-  const isNightPhase = simClock?.phase === 'dusk' || simClock?.phase === 'night'
-  const paused = Boolean(simClock?.paused)
-  const activeSpeed: SimSpeed = simClock?.speed ?? 1
+  const effectiveClock = simClock ?? createRealtimeWorldClock(new Date())
+  const isRealtime = Boolean(effectiveClock.realtime)
+  const day = effectiveClock.day
+  const timeText = formatSimClockTime(effectiveClock.hour)
+  const isNightPhase = effectiveClock.phase === 'dusk' || effectiveClock.phase === 'night'
+  const paused = Boolean(effectiveClock.paused)
+  const activeSpeed: SimSpeed = effectiveClock.speed
+  const tzInfo = getLocalTimeZoneInfo(
+    effectiveClock.lastRealMs > 0 ? new Date(effectiveClock.lastRealMs) : new Date(),
+  )
+  const clockLabel = isRealtime
+    ? t('town.sim.clockRealtime', { time: timeText, tz: tzInfo.offsetLabel })
+    : t('town.sim.clockDayTime', { day, time: timeText })
+  const clockTitle = isRealtime
+    ? (tzInfo.ianaTimeZone
+        ? t('town.sim.clockRealtimeTitle', { timeZone: tzInfo.ianaTimeZone, offset: tzInfo.offsetLabel })
+        : t('town.sim.clockRealtimeTitleFallback', { offset: tzInfo.offsetLabel }))
+    : t('town.sim.clockPreviewTitle', { speed: activeSpeed })
 
   const population = simMetrics?.population ?? 0
   const livability = simMetrics?.livability ?? 50
@@ -350,10 +371,10 @@ export function TownSimDock({
 
   return (
     <div className="town-sim-dock" role="region" aria-label={t('town.sim.speedControl')}>
-      <span className="town-sim-clock" aria-live="off">
+      <span className="town-sim-clock" aria-live="off" title={clockTitle}>
         {isNightPhase ? <MoonIcon size={13} /> : <SunIcon size={13} />}
         <ClockIcon size={13} />
-        <strong>{t('town.sim.clockDayTime', { day, time: timeText })}</strong>
+        <strong>{clockLabel}</strong>
       </span>
 
       <div className="town-segmented" role="group" aria-label={t('town.sim.speedControl')}>
@@ -375,6 +396,7 @@ export function TownSimDock({
               type="button"
               className={`town-seg-btn${isActive ? ' active' : ''}`}
               aria-pressed={isActive}
+              title={spd === 1 ? t('town.sim.speed1xTitle') : undefined}
               onClick={() => onSetSimSpeed?.(spd)}
             >
               {t(key)}

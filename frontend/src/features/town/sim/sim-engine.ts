@@ -23,6 +23,7 @@ import {
   createWorldClock,
   pauseWorldClock,
   setClockSpeed,
+  syncClockTimeOfDay,
 } from './world-clock'
 
 export interface TickSummaryPayload {
@@ -135,8 +136,11 @@ export class TownSimEngine {
     return this.buildSummary()
   }
 
-  setSpeed(speed: SimSpeed, nowMs?: number): TickSummaryPayload {
+  setSpeed(speed: SimSpeed, nowMs?: number, timeOfDay?: number): TickSummaryPayload {
     this.clock = setClockSpeed(this.clock, speed, nowMs)
+    if (timeOfDay !== undefined && Number.isFinite(timeOfDay)) {
+      this.clock = syncClockTimeOfDay(this.clock, timeOfDay, nowMs)
+    }
     return this.buildSummary()
   }
 
@@ -229,7 +233,7 @@ export class TownSimEngine {
       case 'syncState':
         return this.syncState(cmd.state, cmd.nowMs)
       case 'setSpeed':
-        return this.setSpeed(cmd.speed, cmd.nowMs)
+        return this.setSpeed(cmd.speed, cmd.nowMs, cmd.timeOfDay)
       case 'setFocusChunk':
         return this.setFocusChunk(cmd.cx, cmd.cz)
       case 'pause':

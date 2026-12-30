@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { STARTER_CHUNK_X, STARTER_CHUNK_Z, type TownState } from '../types'
 import {
   extractWorldSnapshot,
@@ -12,6 +12,7 @@ import {
   type SimSpeed,
   type WorldClockState,
 } from './sim-protocol'
+import { createRealtimeWorldClock, createWorldClock, getLocalRealHour } from './world-clock'
 
 export interface TrafficFrameSnapshot {
   timestampMs: number
@@ -76,7 +77,10 @@ export function useTownSimulation(options: UseTownSimulationOptions): TownSimula
   } = options
 
   const [ready, setReady] = useState(false)
-  const [clock, setClock] = useState<WorldClockState | null>(null)
+  const [workerClock, setWorkerClock] = useState<WorldClockState | null>(null)
+  const [realtimeMode, setRealtimeMode] = useState(initialSpeed === 1)
+  const [realtimeClock, setRealtimeClock] = useState<WorldClockState>(() => createRealtimeWorldClock(new Date()))
+  const [localPaused, setLocalPaused] = useState(false)
   const [metrics, setMetrics] = useState<CityMetrics | null>(null)
   const [macroStats, setMacroStats] = useState<MacroTrafficStats | null>(null)
   const [stateHash, setStateHash] = useState<string | null>(null)
@@ -91,6 +95,10 @@ export function useTownSimulation(options: UseTownSimulationOptions): TownSimula
 
   const manualPausedRef = useRef(false)
   const pausedByVisibilityRef = useRef(false)
+  const realtimeModeRef = useRef(realtimeMode)
+  realtimeModeRef.current = realtimeMode
+  const workerClockRef = useRef<WorldClockState | null>(workerClock)
+  workerClockRef.current = workerClock
   const initialStateRef = useRef(state)
   initialStateRef.current = state
   const createWorkerRef = useRef(createWorker)
@@ -99,6 +107,29 @@ export function useTownSimulation(options: UseTownSimulationOptions): TownSimula
   const post = useCallback((cmd: SimCommand) => {
     workerRef.current?.postMessage(cmd)
   }, [])
+
+  // Keep 1× real-time clock aligned with the browser's local time (1 Hz while visible).
+  useEffect(() => {
+    if (!enabled || !realtimeMode || localPaused) return
+    const syncNow = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      setRealtimeClock(createRealtimeWorldClock(new Date(), { day: workerClockRef.current?.day ?? 1, paused: false }))
+    }
+    syncNow()
+    const timer = window.setInterval(syncNow, 1000)
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') syncNow()
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibility)
+    }
+    return () => {
+      window.clearInterval(timer)
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibility)
+      }
+    }
+  }, [enabled, realtimeMode, localPaused])
 
   useEffect(() => {
     if (!enabled) return
@@ -119,11 +150,13 @@ export function useTownSimulation(options: UseTownSimulationOptions): TownSimula
       switch (msg.type) {
         case 'ready':
           setReady(true)
-          setClock(msg.clock)
+          workerClockRef.current = msg.clock
+          setWorkerClock(msg.clock)
           setError(null)
           break
         case 'tickSummary':
-          setClock(msg.clock)
+          workerClockRef.current = msg.clock
+          setWorkerClock(msg.clock)
           setMetrics(msg.metrics)
           setMacroStats(msg.macroStats)
           setStateHash(msg.stateHash)
@@ -194,8 +227,9 @@ export function useTownSimulation(options: UseTownSimulationOptions): TownSimula
       worker.terminate()
       workerRef.current = null
       trafficFrameRef.current = null
+      workerClockRef.current = null
       setReady(false)
-      setClock(null)
+      setWorkerClock(null)
       setMetrics(null)
       setMacroStats(null)
       setOfflineCatchup(null)
@@ -216,7 +250,44 @@ export function useTownSimulation(options: UseTownSimulationOptions): TownSimula
 
   const setSpeed = useCallback(
     (speed: SimSpeed) => {
-      post({ type: 'setSpeed', speed, nowMs: Date.now() })
+      const now = new Date()
+      const nowMs = now.getTime()
+      manualPausedRef.current = false
+      pausedByVisibilityRef.current = false
+      setLocalPaused(false)
+
+      if (speed === 1) {
+        const localTod = getLocalRealHour(now) / 24
+        realtimeModeRef.current = true
+        setRealtimeMode(true)
+        setRealtimeClock(createRealtimeWorldClock(now, { day: workerClockRef.current?.day ?? 1, paused: false }))
+        post({ type: 'setSpeed', speed: 1, nowMs, timeOfDay: localTod })
+        return
+      }
+
+      const wasRealtime = realtimeModeRef.current
+      realtimeModeRef.current = false
+      setRealtimeMode(false)
+
+      if (wasRealtime) {
+        const localTod = getLocalRealHour(now) / 24
+        const seeded: WorldClockState = {
+          ...createWorldClock({
+            nowMs,
+            day: workerClockRef.current?.day ?? 1,
+            timeOfDay: localTod,
+            speed,
+            paused: false,
+          }),
+          realtime: false,
+        }
+        workerClockRef.current = seeded
+        setWorkerClock(seeded)
+        post({ type: 'setSpeed', speed, nowMs, timeOfDay: localTod })
+      } else {
+        setWorkerClock((prev) => (prev ? { ...prev, speed, paused: false, realtime: false } : prev))
+        post({ type: 'setSpeed', speed, nowMs })
+      }
     },
     [post],
   )
@@ -231,13 +302,19 @@ export function useTownSimulation(options: UseTownSimulationOptions): TownSimula
   const pause = useCallback(() => {
     manualPausedRef.current = true
     pausedByVisibilityRef.current = false
+    setLocalPaused(true)
     post({ type: 'pause', nowMs: Date.now() })
   }, [post])
 
   const resume = useCallback(() => {
+    const now = new Date()
     manualPausedRef.current = false
     pausedByVisibilityRef.current = false
-    post({ type: 'resume', nowMs: Date.now(), catchUp: false })
+    setLocalPaused(false)
+    if (realtimeModeRef.current) {
+      setRealtimeClock(createRealtimeWorldClock(now, { day: workerClockRef.current?.day ?? 1, paused: false }))
+    }
+    post({ type: 'resume', nowMs: now.getTime(), catchUp: false })
   }, [post])
 
   const requestHeatmap = useCallback(
@@ -249,6 +326,31 @@ export function useTownSimulation(options: UseTownSimulationOptions): TownSimula
     },
     [post],
   )
+
+  const clock = useMemo<WorldClockState | null>(() => {
+    if (!enabled) return null
+    if (realtimeMode) {
+      return {
+        ...realtimeClock,
+        day: workerClock?.day ?? realtimeClock.day,
+        paused: localPaused,
+        speed: 1,
+        realtime: true,
+      }
+    }
+    if (workerClock) {
+      return {
+        ...workerClock,
+        paused: localPaused || workerClock.paused,
+        realtime: false,
+      }
+    }
+    return {
+      ...realtimeClock,
+      paused: localPaused,
+      realtime: false,
+    }
+  }, [enabled, localPaused, realtimeClock, realtimeMode, workerClock])
 
   return {
     ready,

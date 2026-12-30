@@ -852,7 +852,7 @@ export default function TownWorkspace() {
     if (simulation.clock) {
       sceneRef.current?.setWorldHour?.(simulation.clock.hour)
     }
-  }, [simulation.clock])
+  }, [simulation.clock, loading])
 
   useEffect(() => {
     if (simulation.metrics) {
