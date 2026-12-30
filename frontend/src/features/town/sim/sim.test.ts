@@ -28,7 +28,10 @@ import {
   REAL_MS_PER_GAME_DAY,
   advanceWorldClock,
   catchUpWorldClockOffline,
+  createRealtimeWorldClock,
   createWorldClock,
+  formatUtcOffsetLabel,
+  getLocalRealHour,
   pauseWorldClock,
 } from './world-clock'
 
@@ -498,5 +501,78 @@ describe('Roami City Phase 4: useTownSimulation Hook Lifecycle', () => {
     // Unmount must terminate Worker cleanly
     unmount()
     expect(terminate).toHaveBeenCalledTimes(1)
+  })
+
+  it('defaults to local real-time at 1x, switches to fast-forward at 2x/4x, and resyncs on 1x', () => {
+    expect(formatUtcOffsetLabel(480)).toBe('UTC+8')
+    expect(formatUtcOffsetLabel(-300)).toBe('UTC-5')
+    expect(formatUtcOffsetLabel(330)).toBe('UTC+5:30')
+    expect(formatUtcOffsetLabel(-210)).toBe('UTC-3:30')
+    expect(formatUtcOffsetLabel(0)).toBe('UTC')
+
+    const sample = new Date(2026, 11, 30, 22, 15, 30)
+    const sampleHour = getLocalRealHour(sample)
+    expect(sampleHour).toBeCloseTo(22.258333, 4)
+    const rtClock = createRealtimeWorldClock(sample)
+    expect(rtClock.realtime).toBe(true)
+    expect(rtClock.phase).toBe('night')
+    expect(rtClock.speed).toBe(1)
+
+    const engine = new TownSimEngine({ seed: 20261226, nowMs: Date.now() })
+    const posted: SimCommand[] = []
+    class MockWorker {
+      onmessage: ((e: MessageEvent<SimEvent>) => void) | null = null
+      onerror: ((e: ErrorEvent) => void) | null = null
+      postMessage(cmd: SimCommand) {
+        posted.push(cmd)
+        if (cmd.type === 'init') {
+          this.onmessage?.({ data: { type: 'ready', clock: engine.getClock() } } as MessageEvent<SimEvent>)
+          return
+        }
+        const summary = engine.applyCommand(cmd)
+        if (summary) {
+          this.onmessage?.({ data: { type: 'tickSummary', ...summary } } as MessageEvent<SimEvent>)
+        }
+      }
+      terminate() {}
+    }
+
+    const preview = buildPreviewState()
+    const { result, unmount } = renderHook(() =>
+      useTownSimulation({
+        state: preview,
+        createWorker: () => new MockWorker() as unknown as Worker,
+      }),
+    )
+
+    // Default 1x is synced to local real-time
+    expect(result.current.clock?.realtime).toBe(true)
+    expect(result.current.clock?.speed).toBe(1)
+    expect(Math.abs((result.current.clock?.hour ?? 0) - getLocalRealHour(new Date()))).toBeLessThan(0.05)
+
+    // Switch to 2x fast-forward preview
+    act(() => {
+      result.current.setSpeed(2)
+    })
+    expect(result.current.clock?.realtime).toBe(false)
+    expect(result.current.clock?.speed).toBe(2)
+
+    // Switch to 4x fast-forward preview
+    act(() => {
+      result.current.setSpeed(4)
+    })
+    expect(result.current.clock?.realtime).toBe(false)
+    expect(result.current.clock?.speed).toBe(4)
+
+    // Return to 1x -> immediately realigns with local real-time
+    act(() => {
+      result.current.setSpeed(1)
+    })
+    expect(result.current.clock?.realtime).toBe(true)
+    expect(result.current.clock?.speed).toBe(1)
+    expect(Math.abs((result.current.clock?.hour ?? 0) - getLocalRealHour(new Date()))).toBeLessThan(0.05)
+    expect(posted.some((c) => c.type === 'setSpeed' && c.speed === 1 && c.timeOfDay !== undefined)).toBe(true)
+
+    unmount()
   })
 })

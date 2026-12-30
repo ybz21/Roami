@@ -283,4 +283,32 @@ describe('TownHud Phase 4 simulation bar', () => {
     fireEvent.click(screen.getByRole('menuitemradio', { name: /交通|Traffic/ }))
     expect(onSelectHeatmap).toHaveBeenCalledWith('traffic')
   })
+
+  it('displays local real-time with timezone offset and full IANA tooltip when in realtime mode', () => {
+    const sampleDate = new Date(2026, 11, 30, 11, 29, 0)
+    const realtimeClock: WorldClockState = {
+      day: 1,
+      timeOfDay: (11 + 29 / 60) / 24,
+      hour: Number((11 + 29 / 60).toFixed(6)),
+      phase: 'day',
+      sunElevation: 0.95,
+      daylight: 1,
+      totalGameMinutes: 689,
+      speed: 1,
+      paused: false,
+      lastRealMs: sampleDate.getTime(),
+      realtime: true,
+    }
+
+    render(
+      <I18nProvider>
+        <TownSimDock simClock={realtimeClock} />
+      </I18nProvider>,
+    )
+
+    const clockText = screen.getByText(/^11:29\s+UTC([+-]\d+(?::\d{2})?)?$/)
+    expect(clockText).toBeTruthy()
+    const clockPill = clockText.closest('.town-sim-clock')
+    expect(clockPill?.getAttribute('title')).toMatch(/UTC/)
+  })
 })

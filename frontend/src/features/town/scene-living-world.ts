@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { townAssetUrl } from './api'
 import { tileToWorldCenterGlobal } from './chunk-streamer'
+import { getLocalRealHour } from './sim/world-clock'
 import type { BuildingInstance, RoadCell } from './types'
 
 const MAX_CITIZENS = 90
@@ -172,7 +173,7 @@ export class LivingWorldController {
   private citizens: CitizenAgent[] = []
   private vehicles: VehicleAgent[] = []
   private population = 0
-  private worldHour = 10.5
+  private worldHour = getLocalRealHour()
   private lightTimer = 0
   private disposed = false
 
@@ -426,7 +427,7 @@ export class LivingWorldController {
         targetX: target.x,
         targetZ: target.z,
         heading: Math.atan2(target.x - startX, target.z - startZ),
-        speed: 0.72 + this.rand() * 0.48,
+        speed: 0.30 + this.rand() * 0.18,
         stridePhase: this.rand() * Math.PI * 2,
         phase,
         timer: 1 + this.rand() * 6,
@@ -496,15 +497,15 @@ export class LivingWorldController {
       this.vehicleGroup.add(mesh)
 
       const maxSpeed = modelId.includes('onibus') || modelId.includes('caminhao')
-        ? 1.7 + rand() * 0.4
-        : 2.3 + rand() * 0.9
+        ? 0.75 + rand() * 0.30
+        : 0.95 + rand() * 0.50
 
       this.vehicles.push({
         nodeIdx: start.idx,
         nextIdx,
         prevIdx: -1,
         progress: rand(),
-        speed: maxSpeed * 0.7,
+        speed: maxSpeed * 0.65,
         maxSpeed,
         heading,
         wx,
@@ -639,8 +640,8 @@ export class LivingWorldController {
       const stepDist = Math.min(dist, c.speed * dt)
       c.x += (dx / dist) * stepDist
       c.z += (dz / dist) * stepDist
-      c.heading = lerpAngle(c.heading, Math.atan2(dx, dz), dt * 9)
-      c.stridePhase += dt * c.speed * 10
+      c.heading = lerpAngle(c.heading, Math.atan2(dx, dz), dt * 5.5)
+      c.stridePhase += dt * c.speed * 7.5
     }
 
     this.flushCitizenMatrices()
@@ -664,8 +665,8 @@ export class LivingWorldController {
         continue
       }
 
-      const walkBob = Math.abs(Math.sin(c.stridePhase)) * 0.032
-      const legSwing = Math.sin(c.stridePhase) * 0.45
+      const walkBob = Math.abs(Math.sin(c.stridePhase)) * 0.022
+      const legSwing = Math.sin(c.stridePhase) * 0.36
       const cosH = Math.cos(c.heading)
       const sinH = Math.sin(c.heading)
 
@@ -706,8 +707,8 @@ export class LivingWorldController {
     if (!this.vehicles.length || this.roadNodes.length < 2) return
     const isNight = this.worldHour >= 20.0 || this.worldHour < 5.5
     const isLateNight = this.worldHour >= 22.0 || this.worldHour < 5.5
-    // Alternating 7-second traffic signal phase for 4-way intersections (true = N-S green, false = E-W green).
-    const nsGreen = Math.floor(this.lightTimer / 7) % 2 === 0
+    // Alternating 10-second traffic signal phase for 4-way intersections (true = N-S green, false = E-W green).
+    const nsGreen = Math.floor(this.lightTimer / 10) % 2 === 0
 
     for (let i = 0; i < this.vehicles.length; i++) {
       const v = this.vehicles[i]
@@ -754,9 +755,9 @@ export class LivingWorldController {
       }
 
       const targetSpeed = blocked ? 0 : v.maxSpeed
-      const accel = blocked ? 8.0 : 3.2
+      const accel = blocked ? 4.2 : 1.7
       v.speed += (targetSpeed - v.speed) * Math.min(1, dt * accel)
-      if (v.speed < 0.02 && blocked) v.speed = 0
+      if (v.speed < 0.015 && blocked) v.speed = 0
 
       const segLen = Math.hypot(toNode.wx - fromNode.wx, toNode.wz - fromNode.wz) || 1
       v.progress += (v.speed * dt) / segLen
@@ -786,7 +787,7 @@ export class LivingWorldController {
       const rightZ = v.dirX
       v.wx = a.wx + dx * v.progress + rightX * LANE_OFFSET
       v.wz = a.wz + dz * v.progress + rightZ * LANE_OFFSET
-      v.heading = lerpAngle(v.heading, Math.atan2(v.dirX, v.dirZ), dt * 10)
+      v.heading = lerpAngle(v.heading, Math.atan2(v.dirX, v.dirZ), dt * 6.5)
 
       v.mesh.position.set(v.wx, ROAD_SURFACE_Y, v.wz)
       v.mesh.rotation.y = v.heading

@@ -60,6 +60,8 @@ export interface WorldClockState {
   speed: SimSpeed
   paused: boolean
   lastRealMs: number
+  /** True when synced 1:1 with the user's local wall-clock time. */
+  realtime?: boolean
 }
 
 export interface OfflineCatchupReport {
@@ -173,6 +175,8 @@ export type SimCommand =
       type: 'setSpeed'
       speed: SimSpeed
       nowMs?: number
+      /** Optional normalized timeOfDay [0, 1) to anchor the simulation clock. */
+      timeOfDay?: number
     }
   | {
       type: 'setFocusChunk'

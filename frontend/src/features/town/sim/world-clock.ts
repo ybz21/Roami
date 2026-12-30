@@ -11,6 +11,70 @@ export const MAX_OFFLINE_CATCHUP_MS = 48 * 60 * 60 * 1000 // 172_800_000 ms
 /** Default starting time of day: 08:24 AM (bright morning). */
 export const DEFAULT_START_TIME_OF_DAY = 0.35
 
+export interface LocalTimeZoneInfo {
+  /** Short UTC offset label such as "UTC+8", "UTC-5", "UTC+5:30", or "UTC". */
+  offsetLabel: string
+  /** Full IANA timezone identifier if available, e.g. "Asia/Shanghai". */
+  ianaTimeZone: string
+  /** Local timezone offset in minutes east of UTC (e.g. +480 for UTC+8). */
+  offsetMinutes: number
+}
+
+/** Returns the browser's current local time as a fractional 24h hour in [0, 24). */
+export function getLocalRealHour(date: Date = new Date()): number {
+  return date.getHours() + date.getMinutes() / 60 + date.getSeconds() / 3600
+}
+
+/** Formats minutes east of UTC into a concise standard offset label (e.g. "UTC+8", "UTC-5", "UTC+5:30", "UTC"). */
+export function formatUtcOffsetLabel(offsetMinutesEast: number): string {
+  const safe = Number.isFinite(offsetMinutesEast) ? Math.round(offsetMinutesEast) : 0
+  if (safe === 0) return 'UTC'
+  const sign = safe > 0 ? '+' : '-'
+  const abs = Math.abs(safe)
+  const hh = Math.floor(abs / 60)
+  const mm = abs % 60
+  return mm === 0 ? `UTC${sign}${hh}` : `UTC${sign}${hh}:${String(mm).padStart(2, '0')}`
+}
+
+/** Reads the user's current local timezone offset label and full IANA timezone name. */
+export function getLocalTimeZoneInfo(date: Date = new Date()): LocalTimeZoneInfo {
+  const rawOffset = -date.getTimezoneOffset()
+  const offsetMinutes = rawOffset === 0 ? 0 : rawOffset
+  let ianaTimeZone = ''
+  try {
+    ianaTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || ''
+  } catch {
+    ianaTimeZone = ''
+  }
+  return {
+    offsetLabel: formatUtcOffsetLabel(offsetMinutes),
+    ianaTimeZone,
+    offsetMinutes,
+  }
+}
+
+/** Creates a WorldClockState aligned 1:1 with the user's real local wall-clock time. */
+export function createRealtimeWorldClock(
+  date: Date = new Date(),
+  opts: { day?: number; paused?: boolean } = {},
+): WorldClockState {
+  const exactHour = getLocalRealHour(date)
+  const timeOfDay = exactHour / 24
+  const base = createWorldClock({
+    nowMs: date.getTime(),
+    day: opts.day ?? 1,
+    timeOfDay,
+    speed: 1,
+    paused: opts.paused ?? false,
+  })
+  return {
+    ...base,
+    // Keep sub-second precision so wall-clock HH:MM never truncates down by one minute.
+    hour: Number(exactHour.toFixed(6)),
+    realtime: true,
+  }
+}
+
 export function deriveDayPhase(timeOfDay: number): DayPhase {
   const hour = (((timeOfDay % 1) + 1) % 1) * 24
   if (hour >= 5.5 && hour < 7.5) return 'dawn'
@@ -103,6 +167,24 @@ export function setClockSpeed(clock: WorldClockState, speed: SimSpeed, nowMs?: n
   return {
     ...clock,
     speed,
+    lastRealMs: nowMs ?? clock.lastRealMs,
+  }
+}
+
+/** Re-anchors a simulation clock to a specific normalized time of day in [0, 1) while preserving its day counter. */
+export function syncClockTimeOfDay(clock: WorldClockState, timeOfDay: number, nowMs?: number): WorldClockState {
+  const normalized = ((timeOfDay % 1) + 1) % 1
+  const hour = Number((normalized * 24).toFixed(4))
+  const { sunElevation, daylight } = deriveSunMetrics(normalized)
+  const totalGameMinutes = (clock.day - 1) * GAME_MINUTES_PER_DAY + normalized * GAME_MINUTES_PER_DAY
+  return {
+    ...clock,
+    timeOfDay: Number(normalized.toFixed(6)),
+    hour,
+    phase: deriveDayPhase(normalized),
+    sunElevation,
+    daylight,
+    totalGameMinutes: Number(totalGameMinutes.toFixed(3)),
     lastRealMs: nowMs ?? clock.lastRealMs,
   }
 }
