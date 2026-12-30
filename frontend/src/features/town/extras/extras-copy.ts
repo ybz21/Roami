@@ -48,7 +48,7 @@ export interface TownExtrasCopy {
 }
 
 const ZH_COPY: TownExtrasCopy = {
-  codexHeading: '207 模型图鉴',
+  codexHeading: '208 模型图鉴',
   codexClose: '关闭图鉴',
   codexSummary: (collected, total, pct) => `已收集 ${collected} / ${total}（${pct}%）`,
   codexTierSummary: (tier2, tier3) => `二阶 ${tier2} · 三阶 ${tier3}`,
@@ -115,7 +115,7 @@ const ZH_COPY: TownExtrasCopy = {
 }
 
 const EN_COPY: TownExtrasCopy = {
-  codexHeading: '207 Model Codex',
+  codexHeading: '208 Model Codex',
   codexClose: 'Close Codex',
   codexSummary: (collected, total, pct) => `${collected} / ${total} collected (${pct}%)`,
   codexTierSummary: (tier2, tier3) => `Tier 2: ${tier2} · Tier 3: ${tier3}`,

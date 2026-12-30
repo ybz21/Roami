@@ -25,6 +25,7 @@ vi.mock('../../session-overview', () => ({
 
 const mockDispose = vi.fn()
 const mockSetHighlightProduction = vi.fn()
+const mockSetCityLevel = vi.fn()
 const mockFlyToDistrict = vi.fn()
 const mockSetWorldHour = vi.fn()
 vi.mock('./town-scene', () => ({
@@ -37,6 +38,7 @@ vi.mock('./town-scene', () => ({
     setChunks: vi.fn(),
     setRoads: vi.fn(),
     setPlacements: vi.fn(),
+    setCityLevel: mockSetCityLevel,
     setSelectedBuilding: vi.fn(),
     setPickBuildings: vi.fn(),
     setHighlightProduction: mockSetHighlightProduction,
@@ -75,6 +77,7 @@ describe('TownRoute desktop gate and workspace', () => {
     mockPhone = false
     mockDispose.mockClear()
     mockSetHighlightProduction.mockClear()
+    mockSetCityLevel.mockClear()
     mockSetWorldHour.mockClear()
     vi.mocked(TownSceneController).mockClear()
   })
@@ -111,8 +114,9 @@ describe('TownRoute desktop gate and workspace', () => {
       expect(TownSceneController).toHaveBeenCalledTimes(1)
     })
 
-    // Full 207-item catalog tab is rendered in preview fallback mode.
-    expect(screen.getByRole('tab', { name: /207/ })).toBeTruthy()
+    // Full 208-item catalog tab is rendered in preview fallback mode.
+    expect(screen.getByRole('tab', { name: /208/ })).toBeTruthy()
+    expect(mockSetCityLevel).toHaveBeenCalledWith(4)
 
     fireEvent.click(screen.getByRole('button', { name: /更多|More/ }))
     const highlightBtn = screen.getByRole('menuitemcheckbox', { name: /高亮生产楼|Highlight Production/ })

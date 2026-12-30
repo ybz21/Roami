@@ -63,8 +63,14 @@ export function isDistrictUnlocked(x: number, z: number, unlockedDistricts: stri
   return unlockedDistricts.includes(`chunk_${cx}_${cz}`)
 }
 
+const MODEL_NAME_EN_OVERRIDES: Record<string, string> = {
+  'transporte/skyport_hub': 'Skyport Transit Hub',
+}
+
 export function formatModelName(item: CatalogItem, locale: string): string {
   if (locale.toLowerCase().startsWith('zh')) return item.nameZh
+  const override = MODEL_NAME_EN_OVERRIDES[item.modelId]
+  if (override) return override
   const slug = item.modelId.split('/').pop() || item.modelId
   return slug
     .split('_')
@@ -87,8 +93,10 @@ export function filterCatalogItems(
     if (opts.scope === 'unlocked' && !isItemUnlocked(item, opts.cityLevel)) return false
     if (opts.scope === 'prod' && !item.prod) return false
     if (!q) return true
+    const enName = MODEL_NAME_EN_OVERRIDES[item.modelId]
     return (
       item.nameZh.toLowerCase().includes(q)
+      || (enName ? enName.toLowerCase().includes(q) : false)
       || item.modelId.toLowerCase().includes(q)
       || item.category.toLowerCase().includes(q)
       || item.categoryZh.toLowerCase().includes(q)

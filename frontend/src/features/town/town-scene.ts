@@ -14,6 +14,11 @@ import {
 } from './chunk-streamer'
 import { computeRoadAutoTiles, ROAD_MASK_E, ROAD_MASK_N, ROAD_MASK_S, ROAD_MASK_W } from './road-autotile'
 import { applyAtmosphereHour, createAtmosphereRig, type AtmosphereRig } from './scene-atmosphere'
+import {
+  AirTransitController,
+  buildProceduralBuildingModel,
+  isProceduralBuildingModel,
+} from './scene-air-transit'
 import { LivingWorldController } from './scene-living-world'
 import { buildSculptedTerrainGroup } from './scene-terrain'
 import { getLocalRealHour } from './sim/world-clock'
@@ -141,6 +146,7 @@ export class TownSceneController {
   private cloudGroup = new THREE.Group()
   private cloudItems: Array<{ mesh: THREE.Group; speed: number; baseY: number; phase: number }> = []
   private livingWorld = new LivingWorldController()
+  private airTransit = new AirTransitController()
   private roads: RoadCell[] = []
   private animStartMs = performance.now()
   private lastFrameMs = performance.now()
@@ -272,6 +278,7 @@ export class TownSceneController {
       this.roadGroup,
       this.buildingGroup,
       this.livingWorld.group,
+      this.airTransit.group,
       this.overlayGroup,
     )
 
@@ -374,7 +381,15 @@ export class TownSceneController {
     this.worldHour = ((hour % 24) + 24) % 24
     applyAtmosphereHour(this.atmosphere, this.scene, this.worldHour)
     this.livingWorld.setWorldHour(this.worldHour)
+    this.airTransit.setWorldHour(this.worldHour)
+    this.syncSkyportNightLighting()
     this.shadowDirty = true
+  }
+
+  /** Unlocks and scales the low-altitude eVTOL air transit network based on current city level. */
+  public setCityLevel(level: number) {
+    if (!Number.isFinite(level)) return
+    this.airTransit.setCityLevel(level)
   }
 
   /** Scales active visible low-poly citizens to the current simulated city population. */
@@ -457,6 +472,7 @@ export class TownSceneController {
     this.shoreFoam = refs.shoreFoam
 
     this.rebuildOuterRingSkirt(focusCx, focusCz)
+    this.syncAirTransitHubs()
   }
 
   private rebuildOuterRingSkirt(focusCx: number, focusCz: number) {
@@ -641,6 +657,7 @@ export class TownSceneController {
     this.applyHighlightProduction()
     this.updateSelectionVisual()
     this.livingWorld.syncWorld(this.roads, this.placements)
+    this.syncAirTransitHubs()
     this.shadowDirty = true
   }
 
@@ -798,6 +815,7 @@ export class TownSceneController {
     this.clearGroup(this.overlayGroup)
     this.clearGroup(this.cloudGroup)
     this.livingWorld.dispose()
+    this.airTransit.dispose()
     this.cloudItems = []
     this.forestCrowns = []
     this.shoreFoam = null
@@ -828,6 +846,33 @@ export class TownSceneController {
     const group = new THREE.Group()
     group.userData.buildingId = b.id
     group.userData.isProd = isProd
+
+    if (isProceduralBuildingModel(b.modelId)) {
+      const procedural = buildProceduralBuildingModel(b.modelId)
+      if (procedural) {
+        procedural.traverse((obj) => {
+          const mesh = obj as THREE.Mesh
+          if (mesh.isMesh) {
+            mesh.castShadow = true
+            mesh.receiveShadow = true
+            mesh.userData.buildingId = b.id
+            this.originalMaterials.set(mesh, mesh.material)
+          }
+        })
+        group.add(procedural)
+        this.applySkyportNightLightingToGroup(group)
+        if (isProd) {
+          const ring = new THREE.Mesh(this.prodRingGeo, this.prodRingMat)
+          ring.position.y = 0.06
+          ring.scale.setScalar(Math.max(b.w, b.h))
+          ring.visible = this.highlightProduction
+          ring.name = 'prod-ring'
+          group.add(ring)
+        }
+        this.positionBuildingGroup(group, b)
+        return group
+      }
+    }
 
     const color = CATEGORY_COLORS[item?.category || ''] ?? 0x7d8590
     const height = isProd ? 2.4 : item?.water ? 0.55 : item && item.w * item.h >= 4 ? 2.0 : 1.15 + Math.min(0.8, (b.tier - 1) * 0.35)
@@ -875,6 +920,7 @@ export class TownSceneController {
   }
 
   private async tryUpgradeWithGlb(b: BuildingInstance, group: THREE.Group, item: CatalogItem | undefined, isProd: boolean) {
+    if (isProceduralBuildingModel(b.modelId)) return
     const template = await this.loadGlbTemplate(b.modelId)
     if (!template || this.disposed) return
     const current = this.buildingNodes.get(b.id)
@@ -918,7 +964,57 @@ export class TownSceneController {
       ring.name = 'prod-ring'
       group.add(ring)
     }
+    group.userData.glbLoaded = true
     this.applyHighlightProduction()
+    this.syncAirTransitHubs()
+  }
+
+  private syncAirTransitHubs() {
+    this.airTransit.syncHubs(
+      this.placements,
+      (gx, gz) => {
+        const cell = this.terrainMap.get(`${gx},${gz}`)
+        return cell ? (cell.terrain === 'water' ? -0.46 : cell.elevation) : 0
+      },
+      (buildingId) => {
+        const entry = this.buildingNodes.get(buildingId)
+        if (!entry || !entry.group.userData.glbLoaded) return null
+        entry.group.updateMatrixWorld(true)
+        const box = new THREE.Box3().setFromObject(entry.group)
+        return Number.isFinite(box.max.y) ? box.max.y : null
+      },
+    )
+  }
+
+  private syncSkyportNightLighting() {
+    for (const entry of this.buildingNodes.values()) {
+      if (isProceduralBuildingModel(entry.modelId)) {
+        this.applySkyportNightLightingToGroup(entry.group)
+      }
+    }
+  }
+
+  private applySkyportNightLightingToGroup(group: THREE.Group) {
+    const isNight = this.worldHour >= 19.0 || this.worldHour < 6.0
+    const isTwilight = !isNight && (this.worldHour >= 17.5 || this.worldHour < 7.0)
+    const warmIntensity = isNight ? 1.25 : isTwilight ? 0.88 : 0.42
+    const padIntensity = isNight ? 1.25 : isTwilight ? 1.0 : 0.82
+    const beaconIntensity = isNight ? 1.35 : 0.72
+
+    group.traverse((obj) => {
+      const mesh = obj as THREE.Mesh
+      if (!mesh.isMesh) return
+      const orig = this.originalMaterials.get(mesh)
+      const mat = (Array.isArray(orig) ? orig[0] : orig) ?? (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material)
+      if (!(mat instanceof THREE.MeshStandardMaterial)) return
+      if (mesh.userData.skyportNightGlow === 'warm') {
+        mat.emissiveIntensity = warmIntensity
+      } else if (mesh.userData.skyportPadRing) {
+        mat.emissiveIntensity = padIntensity
+      } else if (mesh.userData.skyportBeacon) {
+        mat.emissiveIntensity = beaconIntensity
+      }
+    })
   }
 
   private loadGlbTemplate(modelId: string): Promise<THREE.Object3D | null> {
@@ -1142,10 +1238,11 @@ export class TownSceneController {
       entry.group.rotation.x = Math.cos(t * 1.15 + phase) * 0.025
     }
 
-    // 5. Living citizens (24h work/stroll/sleep schedule) and real 3D road traffic.
+    // 5. Living citizens (24h work/stroll/sleep schedule), road traffic, and low-altitude eVTOL shuttles.
     const dtSec = Math.min(0.08, Math.max(0.001, (nowMs - this.lastFrameMs) * 0.001))
     this.lastFrameMs = nowMs
     this.livingWorld.step(dtSec)
+    this.airTransit.step(dtSec)
   }
 
   private startLoop() {

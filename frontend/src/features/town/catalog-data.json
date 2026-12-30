@@ -1,7 +1,7 @@
 {
   "version": "2.0",
   "upstream": "kayquer/kit-cidade-lowpoly (CC0 1.0)",
-  "totalModels": 207,
+  "totalModels": 208,
   "totalCategories": 18,
   "items": [
     {
@@ -4034,6 +4034,35 @@
       "water": false,
       "tris": 488,
       "kb": 31
+    },
+    {
+      "modelId": "transporte/skyport_hub",
+      "category": "transporte",
+      "categoryZh": "交通枢纽",
+      "nameZh": "低空起降枢纽站",
+      "footprint": "2×2",
+      "w": 2,
+      "h": 2,
+      "terrain": "grass / forest",
+      "unlockLv": 6,
+      "credits": 420,
+      "compute": 80,
+      "reputation": 40,
+      "xp": 160,
+      "tier2": {
+        "credits": 630,
+        "compute": 20
+      },
+      "tier3": {
+        "credits": 1260,
+        "compute": 50
+      },
+      "effect": "低空航线枢纽 · 人口 +30",
+      "mvp": false,
+      "prod": false,
+      "water": false,
+      "tris": 640,
+      "kb": 0
     },
     {
       "modelId": "residencial/predio_apartamentos",

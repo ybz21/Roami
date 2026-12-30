@@ -96,14 +96,14 @@ describe('Phase 6 Town Extras', () => {
     vi.restoreAllMocks()
   })
 
-  describe('207-model Codex progress & 18-category tracking', () => {
-    it('computes 0% progress on empty state and tracks all 18 categories across 207 models', () => {
+  describe('208-model Codex progress & 18-category tracking', () => {
+    it('computes 0% progress on empty state and tracks all 18 categories across 208 models', () => {
       const progress = computeCodexProgress(FALLBACK_CATALOG.items, {
         placements: [],
         inventory: [],
       })
 
-      expect(progress.totalModels).toBe(207)
+      expect(progress.totalModels).toBe(208)
       expect(progress.collectedModels).toBe(0)
       expect(progress.completionPct).toBe(0)
       expect(progress.categories).toHaveLength(18)
@@ -145,7 +145,7 @@ describe('Phase 6 Town Extras', () => {
       expect(riverCat.total).toBe(6)
     })
 
-    it('reaches 100% when all 207 models are owned and preserves hot-plugged extension categories', () => {
+    it('reaches 100% when all 208 models are owned and preserves hot-plugged extension categories', () => {
       const extensionItem: CatalogItem = {
         ...FALLBACK_CATALOG.items[0],
         modelId: 'landmarks/christ_redeemer',
@@ -157,8 +157,8 @@ describe('Phase 6 Town Extras', () => {
       const placements = extendedCatalog.map((item, idx) => makePlacement(item.modelId, 1, `b-${idx}`))
 
       const progress = computeCodexProgress(extendedCatalog, { placements, inventory: [] })
-      expect(progress.totalModels).toBe(208)
-      expect(progress.collectedModels).toBe(208)
+      expect(progress.totalModels).toBe(209)
+      expect(progress.collectedModels).toBe(209)
       expect(progress.completionPct).toBe(100)
       expect(progress.categories).toHaveLength(19)
       expect(progress.categories[18].category).toBe('landmarks')
@@ -187,8 +187,8 @@ describe('Phase 6 Town Extras', () => {
       )
 
       expect(screen.getByRole('dialog')).toBeTruthy()
-      // Preview state owns 5 unique models (4 placed + 1 stashed) across 207 total.
-      expect(screen.getByText(/5 \/ 207/)).toBeTruthy()
+      // Preview state owns 5 unique models (4 placed + 1 stashed) across 208 total.
+      expect(screen.getByText(/5 \/ 208/)).toBeTruthy()
 
       // Clear Sky starter set is unlocked by buildPreviewState; Autumn and Rainy remain locked.
       const clearCard = document.querySelector('[data-filter-id="clear"]')!

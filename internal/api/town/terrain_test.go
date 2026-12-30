@@ -193,8 +193,15 @@ func TestCatalogIntegrityAndFormulas(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DefaultCatalog: %v", err)
 	}
-	if len(cat.Items) != 207 {
-		t.Fatalf("catalog items = %d, want 207", len(cat.Items))
+	if len(cat.Items) != 208 {
+		t.Fatalf("catalog items = %d, want 208", len(cat.Items))
+	}
+	skyport, ok := cat.ByID("transporte/skyport_hub")
+	if !ok {
+		t.Fatalf("expected transporte/skyport_hub in catalog")
+	}
+	if skyport.Category != "transporte" || skyport.W != 2 || skyport.H != 2 || skyport.UnlockLv != 6 || skyport.Credits != 420 || skyport.Compute != 80 || skyport.Reputation != 40 || skyport.XP != 160 {
+		t.Fatalf("unexpected skyport catalog entry: %+v", skyport)
 	}
 	cats := map[string]bool{}
 	for _, it := range cat.Items {

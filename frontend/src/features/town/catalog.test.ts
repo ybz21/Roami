@@ -7,6 +7,7 @@ import {
   demolishRefund,
   FALLBACK_CATALOG,
   filterCatalogItems,
+  formatModelName,
   indexCatalog,
   isItemUnlocked,
   rotatedFootprint,
@@ -14,13 +15,33 @@ import {
 } from './catalog'
 
 describe('town catalog and placement rules', () => {
-  it('loads all 207 items across 18 categories', () => {
-    expect(FALLBACK_CATALOG.items).toHaveLength(207)
+  it('loads all 208 items across 18 categories including Skyport Transit Hub', () => {
+    expect(FALLBACK_CATALOG.items).toHaveLength(208)
     const cats = new Set(FALLBACK_CATALOG.items.map((item) => item.category))
     expect(cats.size).toBe(18)
     for (const cat of CATEGORY_ORDER) {
       expect(cats.has(cat)).toBe(true)
     }
+
+    const skyport = indexCatalog(FALLBACK_CATALOG.items).get('transporte/skyport_hub')
+    expect(skyport).toBeDefined()
+    expect(skyport).toMatchObject({
+      modelId: 'transporte/skyport_hub',
+      category: 'transporte',
+      nameZh: '低空起降枢纽站',
+      w: 2,
+      h: 2,
+      terrain: 'grass / forest',
+      unlockLv: 6,
+      credits: 420,
+      compute: 80,
+      reputation: 40,
+      xp: 160,
+    })
+    expect(formatModelName(skyport!, 'zh-CN')).toBe('低空起降枢纽站')
+    expect(formatModelName(skyport!, 'en-US')).toBe('Skyport Transit Hub')
+    expect(isItemUnlocked(skyport!, 5)).toBe(false)
+    expect(isItemUnlocked(skyport!, 6)).toBe(true)
   })
 
   it('filters catalog by category, query, unlock level, and production flag', () => {

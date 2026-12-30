@@ -117,7 +117,7 @@ export function collectOwnedModelStats(
 }
 
 /**
- * Computes full 18-category / 207-model codex completion plus themed permanent filter unlocks.
+ * Computes full 18-category / 208-model codex completion plus themed permanent filter unlocks.
  * Preserves hot-plugged catalog extension categories beyond CATEGORY_ORDER.
  */
 export function computeCodexProgress(

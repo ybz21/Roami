@@ -837,6 +837,7 @@ export default function TownWorkspace() {
     if (!effectiveState || !sceneRef.current) return
     sceneRef.current.setRoads(effectiveState.roads)
     sceneRef.current.setPlacements(effectiveState.placements)
+    sceneRef.current.setCityLevel?.(effectiveState.cityLevel)
   }, [effectiveState, loading])
 
   useEffect(() => {
