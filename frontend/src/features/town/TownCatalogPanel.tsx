@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useI18n } from '../../i18n'
 import {
   BoxIcon,
@@ -10,7 +10,63 @@ import {
   TrashIcon,
 } from '../../icons'
 import { CATEGORY_ORDER, filterCatalogItems, formatModelName, isItemUnlocked } from './catalog'
+import { getCachedModelThumbnail, subscribeModelThumbnail } from './model-thumbnails'
 import type { CatalogItem, RoadKind, StashedBuilding, TownToolMode } from './types'
+
+function TownModelThumb({ modelId }: { modelId: string }) {
+  const hostRef = useRef<HTMLSpanElement | null>(null)
+  const [src, setSrc] = useState<string | null>(() => getCachedModelThumbnail(modelId))
+
+  useEffect(() => {
+    const cached = getCachedModelThumbnail(modelId)
+    if (cached) {
+      setSrc(cached)
+      return
+    }
+    setSrc(null)
+
+    let unsub: (() => void) | null = null
+    const start = () => {
+      if (unsub) return
+      unsub = subscribeModelThumbnail(modelId, (url) => {
+        if (url) setSrc(url)
+      })
+    }
+
+    const el = hostRef.current
+    if (typeof IntersectionObserver === 'undefined' || !el) {
+      start()
+      return () => {
+        unsub?.()
+      }
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          start()
+          observer.disconnect()
+        }
+      },
+      { rootMargin: '120px' },
+    )
+    observer.observe(el)
+    return () => {
+      observer.disconnect()
+      unsub?.()
+    }
+  }, [modelId])
+
+  return (
+    <span ref={hostRef} className="town-item-thumb" aria-hidden="true">
+      {src ? (
+        <img src={src} alt="" className="town-item-thumb-img" />
+      ) : (
+        <CityIcon size={18} />
+      )}
+    </span>
+  )
+}
 
 export type SidebarTab = 'catalog' | 'inventory' | 'roads'
 
@@ -148,29 +204,32 @@ export default function TownCatalogPanel({
                     disabled={!unlocked}
                     onClick={() => onSelectCatalogItem(item)}
                   >
-                    <div className="town-item-head">
-                      <span className="town-item-name">{formatModelName(item, locale)}</span>
-                      <span className="town-item-badges">
-                        {item.prod && <span className="town-tag prod">{t('town.prodTag')}</span>}
-                        {!unlocked && (
-                          <span className="town-tag locked">{t('town.unlockAt', { level: item.unlockLv })}</span>
-                        )}
-                      </span>
-                    </div>
-                    <div className="town-item-meta">
-                      <span>{t('town.footprint', { w: item.w, h: item.h })}</span>
-                      <span className="town-item-cost">
-                        <span>
-                          <CoinIcon size={12} />
-                          {item.credits}
+                    <TownModelThumb modelId={item.modelId} />
+                    <div className="town-item-body">
+                      <div className="town-item-head">
+                        <span className="town-item-name">{formatModelName(item, locale)}</span>
+                        <span className="town-item-badges">
+                          {item.prod && <span className="town-tag prod">{t('town.prodTag')}</span>}
+                          {!unlocked && (
+                            <span className="town-tag locked">{t('town.unlockAt', { level: item.unlockLv })}</span>
+                          )}
                         </span>
-                        {item.compute > 0 && (
+                      </div>
+                      <div className="town-item-meta">
+                        <span>{t('town.footprint', { w: item.w, h: item.h })}</span>
+                        <span className="town-item-cost">
                           <span>
-                            <CpuIcon size={12} />
-                            {item.compute}
+                            <CoinIcon size={12} />
+                            {item.credits}
                           </span>
-                        )}
-                      </span>
+                          {item.compute > 0 && (
+                            <span>
+                              <CpuIcon size={12} />
+                              {item.compute}
+                            </span>
+                          )}
+                        </span>
+                      </div>
                     </div>
                   </button>
                 )
@@ -196,15 +255,18 @@ export default function TownCatalogPanel({
                   disabled={previewMode}
                   onClick={() => onSelectInventoryItem(stash)}
                 >
-                  <div className="town-item-head">
-                    <span className="town-item-name">
-                      {stash.label || (item ? formatModelName(item, locale) : stash.modelId)}
-                    </span>
-                    <span className="town-tag">{t('town.inventoryTier', { tier: stash.tier })}</span>
-                  </div>
-                  <div className="town-item-meta">
-                    <span>{t('town.inspectorInvested', { credits: stash.investedCredits })}</span>
-                    <span className="town-tag prod">{t('town.inventoryPlace')}</span>
+                  <TownModelThumb modelId={stash.modelId} />
+                  <div className="town-item-body">
+                    <div className="town-item-head">
+                      <span className="town-item-name">
+                        {stash.label || (item ? formatModelName(item, locale) : stash.modelId)}
+                      </span>
+                      <span className="town-tag">{t('town.inventoryTier', { tier: stash.tier })}</span>
+                    </div>
+                    <div className="town-item-meta">
+                      <span>{t('town.inspectorInvested', { credits: stash.investedCredits })}</span>
+                      <span className="town-tag prod">{t('town.inventoryPlace')}</span>
+                    </div>
                   </div>
                 </button>
               )

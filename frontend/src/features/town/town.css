@@ -800,8 +800,9 @@
 
 .town-item-card {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  flex-direction: row;
+  align-items: center;
+  gap: var(--sp-2);
   width: 100%;
   padding: var(--sp-2);
   border-radius: var(--r-xs);
@@ -811,6 +812,35 @@
   text-align: left;
   font: inherit;
   cursor: pointer;
+}
+
+.town-item-thumb {
+  width: 48px;
+  height: 48px;
+  flex: 0 0 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-base);
+  color: var(--text-dim);
+  overflow: hidden;
+}
+
+.town-item-thumb-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.town-item-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
 }
 
 .town-item-card.selected {
