@@ -1,7 +1,5 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
-import { townAssetUrl } from './api'
 import { rotatedFootprint } from './catalog'
 import {
   chunkWorldCenter,
@@ -12,11 +10,15 @@ import {
   worldToChunkCoord,
   worldToTileGlobal,
 } from './chunk-streamer'
+import {
+  TownModelLoader,
+  disposeMaterialTextures,
+  instantiateSharedPrototype,
+} from './model-loader'
 import { computeRoadAutoTiles, ROAD_MASK_E, ROAD_MASK_N, ROAD_MASK_S, ROAD_MASK_W } from './road-autotile'
 import { applyAtmosphereHour, createAtmosphereRig, type AtmosphereRig } from './scene-atmosphere'
 import {
   AirTransitController,
-  buildProceduralBuildingModel,
   isProceduralBuildingModel,
 } from './scene-air-transit'
 import { LivingWorldController, type CitizenSelection } from './scene-living-world'
@@ -49,6 +51,13 @@ export interface GhostPreviewSpec {
   h: number
   rot: RotationQuarter
   valid: boolean
+}
+
+export interface TownRenderStats {
+  drawCalls: number
+  triangles: number
+  geometries: number
+  textures: number
 }
 
 export interface TownSceneCallbacks {
@@ -109,34 +118,6 @@ export function worldToTile(wx: number, wz: number, _chunk?: TerrainChunk): { gx
   return worldToTileGlobal(wx, wz)
 }
 
-function disposeObject3D(root: THREE.Object3D, protectedMaterials?: Set<THREE.Material>, protectedGeometries?: Set<THREE.BufferGeometry>) {
-  root.traverse((obj) => {
-    const mesh = obj as THREE.Mesh
-    if (mesh.geometry && !protectedGeometries?.has(mesh.geometry)) {
-      mesh.geometry.dispose()
-    }
-    if (mesh.material) {
-      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
-      for (const m of mats) {
-        if (!protectedMaterials?.has(m)) {
-          disposeMaterialTextures(m)
-          m.dispose()
-        }
-      }
-    }
-  })
-}
-
-function disposeMaterialTextures(mat: THREE.Material) {
-  const m = mat as unknown as Record<string, unknown>
-  for (const key of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'emissiveMap']) {
-    const tex = m[key]
-    if (tex && typeof (tex as THREE.Texture).dispose === 'function') {
-      ;(tex as THREE.Texture).dispose()
-    }
-  }
-}
-
 export class TownSceneController {
   private container: HTMLElement
   private callbacks: TownSceneCallbacks
@@ -160,7 +141,7 @@ export class TownSceneController {
   private shadowDirty = true
   private interacting = false
   private worldHour = getLocalRealHour()
-  private loader = new GLTFLoader()
+  private modelLoader: TownModelLoader
 
   private terrainGroup = new THREE.Group()
   private outerSkirtGroup = new THREE.Group()
@@ -179,8 +160,7 @@ export class TownSceneController {
   private placements: BuildingInstance[] = []
   private placementsInitialized = false
   private buildingNodes = new Map<string, { group: THREE.Group; isProd: boolean; modelId: string; tier: number }>()
-  private glbCache = new Map<string, THREE.Object3D | null>()
-  private glbPending = new Map<string, Promise<THREE.Object3D | null>>()
+  private tileToBuildingId = new Map<string, string>()
 
   // Shared translucent material for production-building highlight mode (never mutates original materials).
   private dimmedMaterial: THREE.MeshStandardMaterial
@@ -189,6 +169,9 @@ export class TownSceneController {
   private selectionGeo: THREE.EdgesGeometry
   private selectionMat: THREE.LineBasicMaterial
   private selectionBox: THREE.LineSegments | null = null
+  private hoverMat: THREE.LineBasicMaterial
+  private hoverBox: THREE.LineSegments
+  private hoveredBuildingId: string | null = null
   private citizenSelectionRingGeo: THREE.RingGeometry
   private citizenSelectionRingMat: THREE.MeshBasicMaterial
   private citizenSelectionRing: THREE.Mesh
@@ -273,8 +256,13 @@ export class TownSceneController {
     })
 
     this.atmosphere = createAtmosphereRig()
-    for (const g of this.atmosphere.geometries) this.protectedGeometries.add(g)
-    for (const m of this.atmosphere.materials) this.protectedMaterials.add(m)
+    this.modelLoader = new TownModelLoader({
+      onPrototypeLoaded: (proto) => {
+        if (proto.nightGlowEligible) {
+          this.atmosphere.registerNightGlowMaterials(proto.sharedMaterials)
+        }
+      },
+    })
 
     this.initAmbientLife()
 
@@ -326,6 +314,11 @@ export class TownSceneController {
     tmpSelBox.dispose()
     this.selectionMat = new THREE.LineBasicMaterial({ color: 0x58a6ff })
 
+    this.hoverMat = new THREE.LineBasicMaterial({ color: 0x79c0ff, transparent: true, opacity: 0.72 })
+    this.hoverBox = new THREE.LineSegments(this.selectionGeo, this.hoverMat)
+    this.hoverBox.visible = false
+    this.overlayGroup.add(this.hoverBox)
+
     this.citizenSelectionRingGeo = new THREE.RingGeometry(0.24, 0.34, 20)
     this.citizenSelectionRingGeo.rotateX(-Math.PI / 2)
     this.citizenSelectionRingMat = new THREE.MeshBasicMaterial({ color: 0x58a6ff, side: THREE.DoubleSide })
@@ -340,7 +333,7 @@ export class TownSceneController {
     this.ghostMesh.visible = false
     this.overlayGroup.add(this.ghostMesh)
 
-    for (const m of [this.dimmedMaterial, this.prodRingMat, this.selectionMat, this.citizenSelectionRingMat, this.ghostValidMat, this.ghostInvalidMat, pickMat]) {
+    for (const m of [this.dimmedMaterial, this.prodRingMat, this.selectionMat, this.hoverMat, this.citizenSelectionRingMat, this.ghostValidMat, this.ghostInvalidMat, pickMat]) {
       this.protectedMaterials.add(m)
     }
     for (const g of [this.prodRingGeo, this.selectionGeo, this.citizenSelectionRingGeo, ghostGeo, pickGeo]) {
@@ -694,17 +687,24 @@ export class TownSceneController {
   public setPlacements(placements: BuildingInstance[]) {
     this.placements = placements
     const nextIds = new Set(placements.map((p) => p.id))
+    this.tileToBuildingId.clear()
 
     for (const [id, entry] of this.buildingNodes.entries()) {
       if (!nextIds.has(id)) {
         this.gameFeel.cancelBuildingEffect(id)
         this.buildingGroup.remove(entry.group)
-        disposeObject3D(entry.group, this.protectedMaterials, this.protectedGeometries)
+        this.modelLoader.disposeInstance(entry.group, this.protectedGeometries, this.protectedMaterials)
         this.buildingNodes.delete(id)
       }
     }
 
     for (const b of placements) {
+      const { w, h } = rotatedFootprint(b.w, b.h, b.rot)
+      for (let dz = 0; dz < h; dz++) {
+        for (let dx = 0; dx < w; dx++) {
+          this.tileToBuildingId.set(`${b.x + dx},${b.z + dz}`, b.id)
+        }
+      }
       const item = this.catalogMap.get(b.modelId)
       const isProd = Boolean(item?.prod)
       const existing = this.buildingNodes.get(b.id)
@@ -713,7 +713,7 @@ export class TownSceneController {
         if (existing) {
           this.gameFeel.cancelBuildingEffect(b.id)
           this.buildingGroup.remove(existing.group)
-          disposeObject3D(existing.group, this.protectedMaterials, this.protectedGeometries)
+          this.modelLoader.disposeInstance(existing.group, this.protectedGeometries, this.protectedMaterials)
         }
         const group = this.createBuildingGroup(b, item, isProd)
         this.buildingGroup.add(group)
@@ -735,6 +735,7 @@ export class TownSceneController {
 
     this.applyHighlightProduction()
     this.updateSelectionVisual()
+    this.updateHoverVisual()
     this.livingWorld.syncWorld(this.roads, this.placements)
     this.syncAirTransitHubs()
     this.shadowDirty = true
@@ -743,10 +744,15 @@ export class TownSceneController {
   public setSelectedBuilding(buildingId: string | null) {
     this.selectedBuildingId = buildingId
     this.updateSelectionVisual()
+    this.updateHoverVisual()
   }
 
   public setPickBuildings(enabled: boolean) {
     this.pickBuildings = enabled
+    if (!enabled) {
+      this.hoveredBuildingId = null
+      this.hoverBox.visible = false
+    }
   }
 
   public setHighlightProduction(enabled: boolean) {
@@ -870,12 +876,17 @@ export class TownSceneController {
     }
   }
 
-  public getMemoryStats(): { geometries: number; textures: number; drawCalls: number } {
+  public getRenderStats(): TownRenderStats {
     return {
+      drawCalls: this.renderer.info.render.calls,
+      triangles: this.renderer.info.render.triangles,
       geometries: this.renderer.info.memory.geometries,
       textures: this.renderer.info.memory.textures,
-      drawCalls: this.renderer.info.render.calls,
     }
+  }
+
+  public getMemoryStats(): TownRenderStats {
+    return this.getRenderStats()
   }
 
   public dispose() {
@@ -907,16 +918,15 @@ export class TownSceneController {
     this.forestCrowns = []
     this.shoreFoam = null
     this.buildingNodes.clear()
+    this.tileToBuildingId.clear()
 
-    for (const cached of this.glbCache.values()) {
-      if (cached) disposeObject3D(cached)
-    }
-    this.glbCache.clear()
-    this.glbPending.clear()
+    this.atmosphere.dispose()
+    this.modelLoader.dispose()
 
+    const disposedTexs = new Set<THREE.Texture>()
     for (const geo of this.protectedGeometries) geo.dispose()
     for (const mat of this.protectedMaterials) {
-      disposeMaterialTextures(mat)
+      disposeMaterialTextures(mat, disposedTexs)
       mat.dispose()
     }
     this.protectedGeometries.clear()
@@ -935,18 +945,8 @@ export class TownSceneController {
     group.userData.isProd = isProd
 
     if (isProceduralBuildingModel(b.modelId)) {
-      const procedural = buildProceduralBuildingModel(b.modelId)
+      const procedural = this.modelLoader.instantiateProcedural(b.modelId, b.id, this.originalMaterials)
       if (procedural) {
-        const disableCastShadow = Boolean(procedural.userData.disableCastShadow)
-        procedural.traverse((obj) => {
-          const mesh = obj as THREE.Mesh
-          if (mesh.isMesh) {
-            mesh.castShadow = !(disableCastShadow || mesh.userData.disableCastShadow)
-            mesh.receiveShadow = true
-            mesh.userData.buildingId = b.id
-            this.originalMaterials.set(mesh, mesh.material)
-          }
-        })
         group.add(procedural)
         this.applySkyportNightLightingToGroup(group)
         if (isProd) {
@@ -964,24 +964,15 @@ export class TownSceneController {
 
     const color = CATEGORY_COLORS[item?.category || ''] ?? 0x7d8590
     const height = isProd ? 2.4 : item?.water ? 0.55 : item && item.w * item.h >= 4 ? 2.0 : 1.15 + Math.min(0.8, (b.tier - 1) * 0.35)
-    const bodyGeo = new THREE.BoxGeometry(b.w * TILE_UNIT * 0.78, height, b.h * TILE_UNIT * 0.78)
-    const bodyMat = new THREE.MeshStandardMaterial({ color, roughness: 0.72, metalness: 0.08 })
-    const body = new THREE.Mesh(bodyGeo, bodyMat)
-    body.position.y = height / 2
-    body.castShadow = true
-    body.receiveShadow = true
-    body.userData.buildingId = b.id
-    this.originalMaterials.set(body, bodyMat)
-    group.add(body)
-
-    const roofGeo = new THREE.BoxGeometry(b.w * TILE_UNIT * 0.84, 0.16, b.h * TILE_UNIT * 0.84)
-    const roofMat = new THREE.MeshStandardMaterial({ color: 0xe6edf3, roughness: 0.65, metalness: 0.05 })
-    const roof = new THREE.Mesh(roofGeo, roofMat)
-    roof.position.y = height + 0.08
-    roof.castShadow = true
-    roof.userData.buildingId = b.id
-    this.originalMaterials.set(roof, roofMat)
-    group.add(roof)
+    const placeholder = this.modelLoader.createPlaceholderBuilding(
+      b.w * TILE_UNIT * 0.78,
+      height,
+      b.h * TILE_UNIT * 0.78,
+      color,
+      b.id,
+      this.originalMaterials,
+    )
+    group.add(placeholder)
 
     if (isProd) {
       const ring = new THREE.Mesh(this.prodRingGeo, this.prodRingMat)
@@ -1009,39 +1000,19 @@ export class TownSceneController {
 
   private async tryUpgradeWithGlb(b: BuildingInstance, group: THREE.Group, item: CatalogItem | undefined, isProd: boolean) {
     if (isProceduralBuildingModel(b.modelId)) return
-    const template = await this.loadGlbTemplate(b.modelId)
-    if (!template || this.disposed) return
+    const proto = await this.modelLoader.loadGlbPrototype(b.modelId)
+    if (!proto || this.disposed) return
     const current = this.buildingNodes.get(b.id)
     if (!current || current.group !== group) return
 
     const toRemove = group.children.filter((c) => c.name !== 'prod-ring')
     for (const child of toRemove) {
       group.remove(child)
-      disposeObject3D(child, this.protectedMaterials, this.protectedGeometries)
+      this.modelLoader.disposeInstance(child, this.protectedGeometries, this.protectedMaterials)
     }
 
-    const clone = template.clone(true)
-    const box = new THREE.Box3().setFromObject(clone)
-    const size = new THREE.Vector3()
-    box.getSize(size)
     const targetSpan = Math.max(b.w, b.h) * TILE_UNIT * 0.88
-    const maxXZ = Math.max(size.x, size.z, 0.01)
-    const scale = targetSpan / maxXZ
-    clone.scale.setScalar(scale)
-    box.setFromObject(clone)
-    const center = new THREE.Vector3()
-    box.getCenter(center)
-    clone.position.set(-center.x, -box.min.y, -center.z)
-
-    clone.traverse((obj) => {
-      const mesh = obj as THREE.Mesh
-      if (mesh.isMesh) {
-        mesh.castShadow = true
-        mesh.receiveShadow = true
-        mesh.userData.buildingId = b.id
-        this.originalMaterials.set(mesh, mesh.material)
-      }
-    })
+    const clone = instantiateSharedPrototype(proto, targetSpan, b.id, this.originalMaterials)
     group.add(clone)
 
     if (isProd && !group.getObjectByName('prod-ring')) {
@@ -1083,14 +1054,13 @@ export class TownSceneController {
   }
 
   private applySkyportNightLightingToGroup(group: THREE.Group) {
-    const isNight = this.worldHour >= 19.0 || this.worldHour < 6.0
-    const isTwilight = !isNight && (this.worldHour >= 17.5 || this.worldHour < 7.0)
-    const warmIntensity = isNight ? 1.25 : isTwilight ? 0.88 : 0.42
-    const padIntensity = isNight ? 1.25 : isTwilight ? 1.0 : 0.82
-    const beaconIntensity = isNight ? 1.35 : 0.72
-    const rackIntensity = isNight ? 1.65 : isTwilight ? 1.15 : 0.78
-    const coolingIntensity = isNight ? 1.5 : isTwilight ? 1.08 : 0.68
-    const antennaIntensity = isNight ? 1.45 : isTwilight ? 1.02 : 0.7
+    const g = this.atmosphere.nightGlow
+    const warmIntensity = THREE.MathUtils.lerp(0.42, 1.25, g)
+    const padIntensity = THREE.MathUtils.lerp(0.82, 1.25, g)
+    const beaconIntensity = THREE.MathUtils.lerp(0.72, 1.35, g)
+    const rackIntensity = THREE.MathUtils.lerp(0.78, 1.65, g)
+    const coolingIntensity = THREE.MathUtils.lerp(0.68, 1.5, g)
+    const antennaIntensity = THREE.MathUtils.lerp(0.7, 1.45, g)
 
     group.traverse((obj) => {
       const mesh = obj as THREE.Mesh
@@ -1112,50 +1082,6 @@ export class TownSceneController {
         mat.emissiveIntensity = antennaIntensity
       }
     })
-  }
-
-  private loadGlbTemplate(modelId: string): Promise<THREE.Object3D | null> {
-    if (this.glbCache.has(modelId)) return Promise.resolve(this.glbCache.get(modelId) || null)
-    const existing = this.glbPending.get(modelId)
-    if (existing) return existing
-
-    const url = townAssetUrl(modelId)
-    const promise = new Promise<THREE.Object3D | null>((resolve) => {
-      this.loader.load(
-        url,
-        (gltf) => {
-          this.glbPending.delete(modelId)
-          if (this.disposed) {
-            disposeObject3D(gltf.scene)
-            resolve(null)
-            return
-          }
-          // Protect shared GLB geometries and materials so demolishing one instance never destroys cached GPU assets.
-          gltf.scene.traverse((obj) => {
-            const mesh = obj as THREE.Mesh
-            if (!mesh.isMesh) return
-            if (mesh.geometry) this.protectedGeometries.add(mesh.geometry)
-            if (Array.isArray(mesh.material)) {
-              for (const mat of mesh.material) this.protectedMaterials.add(mat)
-            } else if (mesh.material) {
-              this.protectedMaterials.add(mesh.material)
-            }
-          })
-          this.glbCache.set(modelId, gltf.scene)
-          resolve(gltf.scene)
-        },
-        undefined,
-        () => {
-          this.glbPending.delete(modelId)
-          if (!this.disposed) {
-            this.glbCache.set(modelId, null)
-          }
-          resolve(null)
-        },
-      )
-    })
-    this.glbPending.set(modelId, promise)
-    return promise
   }
 
   /** Swaps non-production meshes to a dedicated translucent material without mutating shared original materials. */
@@ -1200,6 +1126,28 @@ export class TownSceneController {
     this.overlayGroup.add(box)
   }
 
+  private updateHoverVisual() {
+    if (!this.pickBuildings || !this.hoveredBuildingId || this.hoveredBuildingId === this.selectedBuildingId) {
+      this.hoverBox.visible = false
+      return
+    }
+    const b = this.placements.find((p) => p.id === this.hoveredBuildingId)
+    if (!b) {
+      this.hoverBox.visible = false
+      return
+    }
+    const { w, h } = rotatedFootprint(b.w, b.h, b.rot)
+    const start = tileToWorldCenterGlobal(b.x, b.z)
+    const cx = start.x + ((w - 1) * TILE_UNIT) / 2
+    const cz = start.z + ((h - 1) * TILE_UNIT) / 2
+    const cell = this.terrainMap.get(`${b.x},${b.z}`)
+    const elev = cell ? cell.elevation : 0
+
+    this.hoverBox.scale.set(w * TILE_UNIT * 1.02, 2.5, h * TILE_UNIT * 1.02)
+    this.hoverBox.position.set(cx, elev + 1.25, cz)
+    this.hoverBox.visible = true
+  }
+
   private updatePointer(e: PointerEvent) {
     const rect = this.renderer.domElement.getBoundingClientRect()
     this.pointer.x = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1
@@ -1211,12 +1159,24 @@ export class TownSceneController {
     this.raycaster.setFromCamera(this.pointer, this.camera)
     const hits = this.raycaster.intersectObject(this.groundPickPlane, false)
     if (!hits.length) {
+      this.hoveredBuildingId = null
+      this.hoverBox.visible = false
       this.callbacks.onHoverTile(null, null)
       return
     }
     const tile = worldToTileGlobal(hits[0].point.x, hits[0].point.z)
-    if (tile) this.callbacks.onHoverTile(tile.gx, tile.gz)
-    else this.callbacks.onHoverTile(null, null)
+    if (tile) {
+      const nextHovered = this.pickBuildings ? (this.tileToBuildingId.get(`${tile.gx},${tile.gz}`) ?? null) : null
+      if (nextHovered !== this.hoveredBuildingId) {
+        this.hoveredBuildingId = nextHovered
+        this.updateHoverVisual()
+      }
+      this.callbacks.onHoverTile(tile.gx, tile.gz)
+    } else {
+      this.hoveredBuildingId = null
+      this.hoverBox.visible = false
+      this.callbacks.onHoverTile(null, null)
+    }
   }
 
   /** Bidirectional raycast: pick visible citizens or buildings in inspect mode, otherwise ground tile. */
@@ -1295,7 +1255,7 @@ export class TownSceneController {
   private stepAmbientAnimation(nowMs: number, dtSec: number) {
     if (this.reducedMotion) return
     const t = (nowMs - this.animStartMs) * 0.001
-    this.atmosphere.oceanUniforms.uTime.value = t
+    this.atmosphere.stepOceanShimmer(t)
 
     // 1. Rhythmic shoreline surf foam pulsing gently along golden beaches.
     if (this.shoreFoam) {
@@ -1382,7 +1342,7 @@ export class TownSceneController {
     while (group.children.length > 0) {
       const child = group.children[0]
       group.remove(child)
-      disposeObject3D(child, this.protectedMaterials, this.protectedGeometries)
+      this.modelLoader.disposeInstance(child, this.protectedGeometries, this.protectedMaterials)
     }
   }
 }
