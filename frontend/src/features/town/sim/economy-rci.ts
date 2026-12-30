@@ -1,8 +1,27 @@
-import type { CityMetrics, SimAlert, SimBuildingInput, SimWorldSnapshot } from './sim-protocol'
+import type {
+  CityMetrics,
+  SimAlert,
+  SimBuildingInput,
+  SimWorldSnapshot,
+  UtilityStatus,
+  UtilitySupplyDemand,
+} from './sim-protocol'
 import type { UtilityNetworkResult } from './utility-net'
 
 export const MIN_PROSPERITY_MULTIPLIER = 0.5
 export const MAX_PROSPERITY_MULTIPLIER = 1.5
+
+export function buildUtilitySupplyDemand(supply: number, demand: number): UtilitySupplyDemand {
+  const safeSupply = Math.max(0, Math.round(supply))
+  const safeDemand = Math.max(0, Math.round(demand))
+  if (safeDemand === 0) {
+    return { supply: safeSupply, demand: 0, ratio: 1, status: 'ok' }
+  }
+  const rawRatio = safeSupply / safeDemand
+  const ratio = Number(rawRatio.toFixed(3))
+  const status: UtilityStatus = safeSupply >= safeDemand ? 'ok' : rawRatio >= 0.7 ? 'tight' : 'shortage'
+  return { supply: safeSupply, demand: safeDemand, ratio, status }
+}
 
 /** Population contributions by residential (and hotel) modelId. */
 const POPULATION_BY_MODEL: Record<string, number> = {
@@ -226,8 +245,15 @@ export function computeCityEconomy(params: {
     powerDemand: utility.powerDemand,
     waterSupply: utility.waterSupply,
     waterDemand: utility.waterDemand,
+    computeSupply: utility.computeSupply,
+    computeDemand: utility.computeDemand,
     wasteCapacity: utility.wasteCapacity,
     wasteDemand: utility.wasteDemand,
+    utilities: {
+      power: buildUtilitySupplyDemand(utility.powerSupply, utility.powerDemand),
+      water: buildUtilitySupplyDemand(utility.waterSupply, utility.waterDemand),
+      computeGrid: buildUtilitySupplyDemand(utility.computeSupply, utility.computeDemand),
+    },
     livability: utility.avgLivability,
     congestion,
     roadCoverage: Number(utility.roadConnectedRatio.toFixed(3)),

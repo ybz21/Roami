@@ -4,7 +4,6 @@ import {
   BoxIcon,
   CityIcon,
   CoinIcon,
-  CpuIcon,
   RoadIcon,
   SearchIcon,
   TrashIcon,
@@ -239,12 +238,6 @@ export default function TownCatalogPanel({
                             <CoinIcon size={12} />
                             <span>{item.credits}</span>
                           </span>
-                          {item.compute > 0 && (
-                            <span className="town-item-cost-compute">
-                              <CpuIcon size={12} />
-                              <span>{item.compute}</span>
-                            </span>
-                          )}
                         </span>
                       </div>
                     </button>

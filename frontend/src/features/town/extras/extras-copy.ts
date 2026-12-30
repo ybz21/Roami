@@ -164,7 +164,7 @@ const EN_COPY: TownExtrasCopy = {
   blueprintReject: 'Reject',
   blueprintApproving: 'Approving...',
   blueprintRejecting: 'Rejecting...',
-  blueprintInsufficientBalance: 'Insufficient credits or compute to approve',
+  blueprintInsufficientBalance: 'Insufficient funds to approve',
   blueprintConflictError: 'Blueprint expired, balance changed, or tiles are occupied. Refresh and retry.',
   blueprintLockedError: 'Blocked: blueprint touches a locked building or lacks permission.',
   blueprintActionFailed: 'Blueprint action failed. Try again.',

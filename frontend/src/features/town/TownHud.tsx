@@ -4,12 +4,14 @@ import { BackLink } from '../../components/BackButton'
 import { useI18n } from '../../i18n'
 import {
   AppsIcon,
+  BoltIcon,
   CalendarIcon,
   CheckIcon,
   CityIcon,
   ClockIcon,
   CoinIcon,
   CpuIcon,
+  DropletIcon,
   GlobeIcon,
   ImageIcon,
   LinkIcon,
@@ -155,15 +157,6 @@ export default function TownHud({
               </span>
               <span className="town-resource-chip-label">{t('town.credits')}</span>
               <strong>{state.balance.credits}</strong>
-            </span>
-          </Tooltip>
-          <Tooltip title={t('town.computeHint')} placement="bottom">
-            <span className="town-resource-chip compute">
-              <span className="town-resource-icon" aria-hidden="true">
-                <CpuIcon size={14} />
-              </span>
-              <span className="town-resource-chip-label">{t('town.compute')}</span>
-              <strong>{state.balance.compute}</strong>
             </span>
           </Tooltip>
           <Tooltip title={t('town.reputationHint')} placement="bottom">
@@ -380,6 +373,45 @@ export function TownSimDock({
   const livabilityTone = livability >= 70 ? 'ok' : livability < 50 ? 'warn' : ''
   const prosperityTone = prosperity >= 1.1 ? 'ok' : prosperity < 0.9 ? 'warn' : ''
 
+  const utilityEntries = [
+    {
+      key: 'power' as const,
+      icon: <BoltIcon size={12} />,
+      data: simMetrics?.utilities?.power ?? {
+        supply: simMetrics?.powerSupply ?? 0,
+        demand: simMetrics?.powerDemand ?? 0,
+        ratio: 1,
+        status: 'ok' as const,
+      },
+      name: t('town.sim.utility.power'),
+      remedy: t('town.sim.utility.remedy.power'),
+    },
+    {
+      key: 'water' as const,
+      icon: <DropletIcon size={12} />,
+      data: simMetrics?.utilities?.water ?? {
+        supply: simMetrics?.waterSupply ?? 0,
+        demand: simMetrics?.waterDemand ?? 0,
+        ratio: 1,
+        status: 'ok' as const,
+      },
+      name: t('town.sim.utility.water'),
+      remedy: t('town.sim.utility.remedy.water'),
+    },
+    {
+      key: 'computeGrid' as const,
+      icon: <CpuIcon size={12} />,
+      data: simMetrics?.utilities?.computeGrid ?? {
+        supply: simMetrics?.computeSupply ?? 0,
+        demand: simMetrics?.computeDemand ?? 0,
+        ratio: 1,
+        status: 'ok' as const,
+      },
+      name: t('town.sim.utility.computeGrid'),
+      remedy: t('town.sim.utility.remedy.computeGrid'),
+    },
+  ]
+
   return (
     <div className="town-sim-dock" role="region" aria-label={t('town.sim.speedControl')}>
       <span className="town-sim-clock" aria-live="off" title={clockTitle}>
@@ -416,6 +448,45 @@ export function TownSimDock({
             >
               {t(key)}
             </button>
+          )
+        })}
+      </div>
+
+      <span className="town-sim-divider" aria-hidden="true" />
+
+      <div className="town-sim-utilities" role="group" aria-label={t('town.sim.utility.groupLabel')}>
+        {utilityEntries.map((entry) => {
+          const statusLabel = t(`town.sim.utility.status.${entry.data.status}` as 'town.sim.utility.status.ok')
+          const pct = Math.min(99, Math.max(0, Math.round(entry.data.ratio * 100)))
+          const tip =
+            entry.data.status === 'ok'
+              ? t('town.sim.utility.tipOk', {
+                  name: entry.name,
+                  status: statusLabel,
+                  supply: entry.data.supply,
+                  demand: entry.data.demand,
+                  remedy: entry.remedy,
+                })
+              : t('town.sim.utility.tipLow', {
+                  name: entry.name,
+                  status: statusLabel,
+                  pct,
+                  supply: entry.data.supply,
+                  demand: entry.data.demand,
+                  remedy: entry.remedy,
+                })
+          return (
+            <Tooltip key={entry.key} title={tip} placement="top">
+              <span
+                className={`town-sim-utility ${entry.data.status}`}
+                data-utility={entry.key}
+                data-status={entry.data.status}
+                aria-label={tip}
+              >
+                {entry.icon}
+                <span className="town-sim-utility-dot" aria-hidden="true" />
+              </span>
+            </Tooltip>
           )
         })}
       </div>

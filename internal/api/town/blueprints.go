@@ -176,13 +176,9 @@ func (s *Store) ApproveBlueprint(id string, version *int64) (TownState, TownBlue
 	if next.Balance.Credits < creditsCost {
 		return TownState{}, TownBlueprint{}, BlueprintAuditEntry{}, apiErr(http.StatusConflict, "INSUFFICIENT_CREDITS", fmt.Sprintf("blueprint requires %d credits, have %d", creditsCost, next.Balance.Credits))
 	}
-	if next.Balance.Compute < computeCost {
-		return TownState{}, TownBlueprint{}, BlueprintAuditEntry{}, apiErr(http.StatusConflict, "INSUFFICIENT_COMPUTE", fmt.Sprintf("blueprint requires %d compute, have %d", computeCost, next.Balance.Compute))
-	}
 
 	beforeVer := pf.State.Version
 	next.Balance.Credits -= creditsCost
-	next.Balance.Compute -= computeCost
 	next.CityXP += totalXP
 	next.CityLevel = LevelForXP(next.CityXP)
 
@@ -454,7 +450,6 @@ func simulateBlueprintOps(
 		markOccupied(occupied, inst)
 		stationary = append(stationary, inst)
 		totalCredits += item.Credits
-		totalCompute += item.Compute
 		totalXP += item.XP
 	}
 

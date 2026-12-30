@@ -118,6 +118,18 @@ describe('TownRoute desktop gate and workspace', () => {
     expect(screen.getByRole('tab', { name: /208/ })).toBeTruthy()
     expect(mockSetCityLevel).toHaveBeenCalledWith(4)
 
+    // Plan A wallet: only 2 topbar chips (Funds + Reputation), zero wallet Compute chip or catalog compute price.
+    expect(document.querySelectorAll('.town-topbar-center .town-resource-chip')).toHaveLength(2)
+    expect(document.querySelector('.town-resource-chip.credits')).toBeTruthy()
+    expect(document.querySelector('.town-resource-chip.reputation')).toBeTruthy()
+    expect(document.querySelector('.town-resource-chip.compute')).toBeNull()
+    expect(document.querySelector('.town-item-cost-compute')).toBeNull()
+
+    // Plan A utilities: 3 compact SVG status micro-badges in TownSimDock (power, water, computeGrid).
+    expect(document.querySelector('[data-utility="power"]')).toBeTruthy()
+    expect(document.querySelector('[data-utility="water"]')).toBeTruthy()
+    expect(document.querySelector('[data-utility="computeGrid"]')).toBeTruthy()
+
     fireEvent.click(screen.getByRole('button', { name: /更多|More/ }))
     const highlightBtn = screen.getByRole('menuitemcheckbox', { name: /高亮生产楼|Highlight Production/ })
     fireEvent.click(highlightBtn)

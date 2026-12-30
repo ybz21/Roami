@@ -290,5 +290,7 @@ export const UnlockIcon = ({ size = 15 }: P) => line(<><rect x="5" y="11" width=
 export const BoxIcon = ({ size = 15 }: P) => line(<><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" /><path d="m3.3 7 8.7 5 8.7-5M12 22V12" /></>, size)
 export const CoinIcon = ({ size = 15 }: P) => line(<><circle cx="12" cy="12" r="9" /><path d="M14.5 9.5a2.5 2.5 0 0 0-5 0c0 2 5 2 5 4.5a2.5 2.5 0 0 1-5 0" /><path d="M12 6v1.5M12 16.5V18" /></>, size)
 export const CpuIcon = ({ size = 15 }: P) => line(<><rect x="6" y="6" width="12" height="12" rx="2" /><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4" /></>, size)
+export const BoltIcon = ({ size = 15 }: P) => line(<path d="M13 2 4.5 13.5H12l-1 8.5 8.5-11.5H12Z" />, size)
+export const DropletIcon = ({ size = 15 }: P) => line(<path d="M12 3.2S6 10 6 14.5a6 6 0 0 0 12 0C18 10 12 3.2 12 3.2Z" />, size)
 export const SparkIcon = ({ size = 15 }: P) => line(<path d="m12 3 2.2 6.2L20.5 12l-6.3 2.8L12 21l-2.2-6.2L3.5 12l6.3-2.8Z" />, size)
 export const RoadIcon = ({ size = 15 }: P) => line(<><path d="M6 20 9 4M18 20 15 4M12 7v2M12 12v2M12 17v2" /></>, size)

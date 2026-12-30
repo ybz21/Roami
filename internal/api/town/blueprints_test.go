@@ -765,10 +765,11 @@ func TestTier123UpgradeAndDemolishRefund50Percent(t *testing.T) {
 	}
 
 	// 2. End-to-end Tier 1 -> 2 -> 3 upgrade & demolish 50% refund of accumulated investedCredits.
+	// Upgrades charge credits only and must succeed with 0 wallet compute.
 	now := time.Date(2026, 12, 29, 16, 0, 0, 0, time.Local)
 	src := &fakeActivitySource{
 		aiCounts: map[string]int{
-			now.Format("2006-01-02"): 15, // +90 compute (covers Tier2 20 + Tier3 50 = 70)
+			now.Format("2006-01-02"): 15, // +90 credits from AI dialogues
 		},
 	}
 	r, store, _ := setupTestRouter(t, src)
@@ -778,8 +779,8 @@ func TestTier123UpgradeAndDemolishRefund50Percent(t *testing.T) {
 		t.Fatalf("settle = %d", ws.Code)
 	}
 	st, _ := store.Snapshot()
-	if st.Balance.Credits != 300 || st.Balance.Compute != 90 {
-		t.Fatalf("initial balance = %+v, want {300 90 0}", st.Balance)
+	if st.Balance.Credits != 390 || st.Balance.Compute != 0 {
+		t.Fatalf("initial balance = %+v, want {390 0 0}", st.Balance)
 	}
 
 	// Buy Tier 1 casa_simples (base = 30 credits).
@@ -808,7 +809,7 @@ func TestTier123UpgradeAndDemolishRefund50Percent(t *testing.T) {
 		t.Fatalf("skip tier 1->3 = %d, want 400", wSkip.Code)
 	}
 
-	// Upgrade Tier 1 -> 2 (costs 45 credits + 20 compute; investedCredits = 30 + 45 = 75).
+	// Upgrade Tier 1 -> 2 (costs 45 credits, 0 wallet compute; investedCredits = 30 + 45 = 75).
 	wT2 := doJSON(t, r, http.MethodPatch, "/api/town/placements/"+bld.ID, map[string]any{
 		"version": st.Version,
 		"tier":    2,
@@ -818,11 +819,11 @@ func TestTier123UpgradeAndDemolishRefund50Percent(t *testing.T) {
 	}
 	st, _ = store.Snapshot()
 	bld = st.Placements[len(st.Placements)-1]
-	if bld.Tier != 2 || bld.InvestedCredits != 75 || st.Balance.Credits != 225 || st.Balance.Compute != 70 {
+	if bld.Tier != 2 || bld.InvestedCredits != 75 || st.Balance.Credits != 315 || st.Balance.Compute != 0 {
 		t.Fatalf("after tier2: bld=%+v balance=%+v", bld, st.Balance)
 	}
 
-	// Upgrade Tier 2 -> 3 (costs 90 credits + 50 compute; investedCredits = 75 + 90 = 165).
+	// Upgrade Tier 2 -> 3 (costs 90 credits, 0 wallet compute; investedCredits = 75 + 90 = 165).
 	wT3 := doJSON(t, r, http.MethodPatch, "/api/town/placements/"+bld.ID, map[string]any{
 		"version": st.Version,
 		"tier":    3,
@@ -832,7 +833,7 @@ func TestTier123UpgradeAndDemolishRefund50Percent(t *testing.T) {
 	}
 	st, _ = store.Snapshot()
 	bld = st.Placements[len(st.Placements)-1]
-	if bld.Tier != 3 || bld.InvestedCredits != 165 || st.Balance.Credits != 135 || st.Balance.Compute != 20 {
+	if bld.Tier != 3 || bld.InvestedCredits != 165 || st.Balance.Credits != 225 || st.Balance.Compute != 0 {
 		t.Fatalf("after tier3: bld=%+v balance=%+v", bld, st.Balance)
 	}
 
@@ -947,5 +948,106 @@ func TestServeAssetVariantsAndSilent404Degradation(t *testing.T) {
 	wUp404 := doJSON(t, r, http.MethodGet, "/api/town/assets/variants/motion/residencial/absent.glb", nil)
 	if wUp404.Code != http.StatusNotFound {
 		t.Fatalf("upstream 404 status = %d, want 404", wUp404.Code)
+	}
+}
+
+func TestBuyAndApproveBlueprintWithLegacyComputeCatalogItemChargesCreditsOnly(t *testing.T) {
+	now := time.Date(2026, 12, 29, 17, 0, 0, 0, time.Local)
+	src := &fakeActivitySource{
+		commits: []CommitFact{
+			{OID: "c1", At: now.Unix()},
+			{OID: "c2", At: now.Unix()},
+			{OID: "c3", At: now.Unix()},
+			{OID: "c4", At: now.Unix()},
+			{OID: "c5", At: now.Unix()},
+		},
+	}
+	r, store, _ := setupTestRouter(t, src)
+	store.now = func() time.Time { return now }
+
+	if ws := doJSON(t, r, http.MethodPost, "/api/town/settle", nil); ws.Code != http.StatusOK {
+		t.Fatalf("settle = %d", ws.Code)
+	}
+	st, _ := store.Snapshot()
+	// Reach Lv.2 (120 XP) so comercial/posto_recarga (70 credits, legacy compute=10, unlockLv=2) is unlocked.
+	for i := 0; i < 6; i++ {
+		tx, tz := findFreeStarterTile(t, st, store.World())
+		wb := doJSON(t, r, http.MethodPost, "/api/town/buy", map[string]any{
+			"operationId": "op-lv2-" + string(rune('0'+i)),
+			"version":     st.Version,
+			"modelId":     "comercial/loja_simples",
+			"x":           tx,
+			"z":           tz,
+		})
+		if wb.Code != http.StatusOK {
+			t.Fatalf("buy shop #%d = %d: %s", i, wb.Code, wb.Body.String())
+		}
+		st, _ = store.Snapshot()
+	}
+	// Top up credits via AI dialogues (still 0 wallet compute).
+	src.aiCounts = map[string]int{now.Format("2006-01-02"): 20} // +120 credits
+	if ws2 := doJSON(t, r, http.MethodPost, "/api/town/settle", nil); ws2.Code != http.StatusOK {
+		t.Fatalf("settle #2 = %d", ws2.Code)
+	}
+	st, _ = store.Snapshot()
+	if st.Balance.Compute != 0 {
+		t.Fatalf("expected 0 wallet compute, got %d", st.Balance.Compute)
+	}
+
+	// 1. Direct Buy of comercial/posto_recarga (catalog compute=10) must succeed with 0 wallet compute.
+	x1, z1 := findFreeStarterTile(t, st, store.World())
+	creditsBefore := st.Balance.Credits
+	wb := doJSON(t, r, http.MethodPost, "/api/town/buy", map[string]any{
+		"operationId": "op-buy-legacy-compute",
+		"version":     st.Version,
+		"modelId":     "comercial/posto_recarga",
+		"x":           x1,
+		"z":           z1,
+	})
+	if wb.Code != http.StatusOK {
+		t.Fatalf("buy legacy-compute item with 0 compute failed = %d: %s", wb.Code, wb.Body.String())
+	}
+	st, _ = store.Snapshot()
+	if st.Balance.Credits != creditsBefore-70 || st.Balance.Compute != 0 {
+		t.Fatalf("after buy balance = %+v, want credits=%d compute=0", st.Balance, creditsBefore-70)
+	}
+
+	// 2. Blueprint containing comercial/posto_recarga estimates 0 compute and approves with 0 wallet compute.
+	x2, z2 := findFreeStarterTile(t, st, store.World())
+	wSub := doJSON(t, r, http.MethodPost, "/api/town/blueprints", map[string]any{
+		"summary": "Build EV charger station",
+		"ops": []map[string]any{
+			{"kind": "buy", "modelId": "comercial/posto_recarga", "x": x2, "z": z2},
+		},
+	})
+	if wSub.Code != http.StatusCreated {
+		t.Fatalf("submit bp = %d: %s", wSub.Code, wSub.Body.String())
+	}
+	var subResp struct {
+		Data struct {
+			State     TownState     `json:"state"`
+			Blueprint TownBlueprint `json:"blueprint"`
+		} `json:"data"`
+	}
+	_ = json.Unmarshal(wSub.Body.Bytes(), &subResp)
+	if subResp.Data.Blueprint.EstimatedCredits != 70 || subResp.Data.Blueprint.EstimatedCompute != 0 {
+		t.Fatalf("blueprint estimate = %+v, want credits=70 compute=0", subResp.Data.Blueprint)
+	}
+	creditsBeforeApp := subResp.Data.State.Balance.Credits
+	wApp := doJSON(t, r, http.MethodPost, "/api/town/blueprints/"+subResp.Data.Blueprint.ID+"/approve", map[string]any{
+		"version": subResp.Data.State.Version,
+	})
+	if wApp.Code != http.StatusOK {
+		t.Fatalf("approve bp with 0 compute = %d: %s", wApp.Code, wApp.Body.String())
+	}
+	var appResp struct {
+		Data struct {
+			State TownState           `json:"state"`
+			Audit BlueprintAuditEntry `json:"audit"`
+		} `json:"data"`
+	}
+	_ = json.Unmarshal(wApp.Body.Bytes(), &appResp)
+	if appResp.Data.State.Balance.Credits != creditsBeforeApp-70 || appResp.Data.State.Balance.Compute != 0 || appResp.Data.Audit.ComputeSpent != 0 {
+		t.Fatalf("approve result = state:%+v audit:%+v", appResp.Data.State.Balance, appResp.Data.Audit)
 	}
 }

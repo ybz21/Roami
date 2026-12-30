@@ -5,6 +5,7 @@ import {
   LockIcon,
   MoveIcon,
   RotateCwIcon,
+  SparkIcon,
   TrashIcon,
   UnlockIcon,
 } from '../../icons'
@@ -31,6 +32,7 @@ export interface TownInspectorProps {
   onRotate: () => void
   onStash: () => void
   onToggleLock: () => void
+  onUpgrade?: () => void
   onDemolish: () => void
   onBindBuilding?: (
     buildingId: string,
@@ -54,6 +56,7 @@ export default function TownInspector({
   onRotate,
   onStash,
   onToggleLock,
+  onUpgrade,
   onDemolish,
   onBindBuilding,
   onNavigate,
@@ -63,6 +66,15 @@ export default function TownInspector({
   const { w, h } = rotatedFootprint(building.w, building.h, building.rot)
   const refund = demolishRefund(building.investedCredits)
   const displayName = building.label || (item ? formatModelName(item, locale) : building.modelId)
+  const nextTier = building.tier < 3 ? building.tier + 1 : null
+  const upgradeCredits =
+    nextTier === 2 && item
+      ? (item.tier2?.credits ?? Math.round(item.credits * 1.5))
+      : nextTier === 3 && item
+        ? (item.tier3?.credits ?? item.credits * 3)
+        : null
+  const canAffordUpgrade =
+    upgradeCredits !== null && state ? state.balance.credits >= upgradeCredits : true
 
   return (
     <div className="town-inspector-bar" role="region" aria-label={displayName}>
@@ -70,6 +82,7 @@ export default function TownInspector({
         <div className="town-inspector-meta">
           <div className="town-inspector-name">
             <span>{displayName}</span>
+            {building.tier > 1 && <span className="town-tag">{t('town.inspectorTier', { tier: building.tier })}</span>}
             {item?.prod && <span className="town-tag prod">{t('town.prodTag')}</span>}
             {building.locked && <span className="town-tag locked">{t('town.inspectorLocked')}</span>}
           </div>
@@ -79,6 +92,18 @@ export default function TownInspector({
         </div>
 
         <div className="town-inspector-actions">
+          {nextTier !== null && upgradeCredits !== null && onUpgrade && (
+            <button
+              type="button"
+              className="town-btn ok"
+              disabled={busy || previewMode || building.locked || !canAffordUpgrade}
+              onClick={onUpgrade}
+            >
+              <SparkIcon size={14} />
+              <span>{t('town.actionUpgrade', { tier: nextTier, credits: upgradeCredits })}</span>
+            </button>
+          )}
+
           <button
             type="button"
             className="town-btn"

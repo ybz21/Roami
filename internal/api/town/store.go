@@ -358,9 +358,6 @@ func (s *Store) Buy(req BuyRequest) (TownState, BuildingInstance, error) {
 	if pf.State.Balance.Credits < item.Credits {
 		return TownState{}, BuildingInstance{}, apiErr(http.StatusBadRequest, "INSUFFICIENT_CREDITS", "not enough credits")
 	}
-	if pf.State.Balance.Compute < item.Compute {
-		return TownState{}, BuildingInstance{}, apiErr(http.StatusBadRequest, "INSUFFICIENT_COMPUTE", "not enough compute")
-	}
 
 	rot := normalizeRot(req.Rot)
 	unlocked := unlockedSet(pf.State.UnlockedDistricts)
@@ -389,7 +386,6 @@ func (s *Store) Buy(req BuyRequest) (TownState, BuildingInstance, error) {
 	}
 
 	pf.State.Balance.Credits -= item.Credits
-	pf.State.Balance.Compute -= item.Compute
 	pf.State.CityXP += item.XP
 	pf.State.CityLevel = LevelForXP(pf.State.CityXP)
 	pf.State.Placements = append(pf.State.Placements, inst)
@@ -480,11 +476,7 @@ func (s *Store) PatchPlacement(id string, req PatchPlacementRequest) (TownState,
 		if pf.State.Balance.Credits < cost.Credits {
 			return TownState{}, BuildingInstance{}, apiErr(http.StatusBadRequest, "INSUFFICIENT_CREDITS", "not enough credits to upgrade")
 		}
-		if pf.State.Balance.Compute < cost.Compute {
-			return TownState{}, BuildingInstance{}, apiErr(http.StatusBadRequest, "INSUFFICIENT_COMPUTE", "not enough compute to upgrade")
-		}
 		pf.State.Balance.Credits -= cost.Credits
-		pf.State.Balance.Compute -= cost.Compute
 		b.Tier = targetTier
 		b.InvestedCredits += cost.Credits
 		bonusXP := int(math.Round(float64(item.XP) * 0.25))

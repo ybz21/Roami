@@ -12,8 +12,10 @@ const (
 	CreditsPerCommit        = 12
 	DailyCommitCreditCap    = 240
 	CreditsPerTodoClear     = 30
-	ComputePerDialogue      = 6
-	DailyComputeCap         = 120
+	CreditsPerDialogue      = 6
+	DailyDialogueCreditCap  = 120
+	ComputePerDialogue      = CreditsPerDialogue
+	DailyComputeCap         = DailyDialogueCreditCap
 	ReputationPerMergedPR   = 15
 	CreditsPerMergedPR      = 40
 	ReputationPerReviewedPR = 4
@@ -22,15 +24,16 @@ const (
 	SettledDaysRetention    = 60
 )
 
-// DayQuota tracks settled credits/compute and deduplication keys for one local calendar day.
+// DayQuota tracks settled credits/reputation and deduplication keys for one local calendar day.
 type DayQuota struct {
-	CommitCredits  int      `json:"commitCredits"`
-	SettledCommits []string `json:"settledCommits,omitempty"`
-	TodoCleared    bool     `json:"todoCleared,omitempty"`
-	DialogueCount  int      `json:"dialogueCount,omitempty"`
-	ComputeEarned  int      `json:"computeEarned"`
-	PRCredits      int      `json:"prCredits,omitempty"`
-	SettledPRs     []string `json:"settledPrs,omitempty"`
+	CommitCredits   int      `json:"commitCredits"`
+	SettledCommits  []string `json:"settledCommits,omitempty"`
+	TodoCleared     bool     `json:"todoCleared,omitempty"`
+	DialogueCount   int      `json:"dialogueCount,omitempty"`
+	DialogueCredits int      `json:"dialogueCredits,omitempty"`
+	ComputeEarned   int      `json:"computeEarned"`
+	PRCredits       int      `json:"prCredits,omitempty"`
+	SettledPRs      []string `json:"settledPrs,omitempty"`
 }
 
 // SettleEvent describes one newly settled reward for frontend floating-text replay.
@@ -161,7 +164,8 @@ func SettleState(ctx context.Context, state *TownState, src ActivitySource, now 
 			}
 		}
 
-		// 3. AI dialogue compute: incremental per day from max(baselineDay, cutoffDay) to today, capped at 120/day.
+		// 3. AI dialogue credits: incremental per day from max(baselineDay, cutoffDay) to today, capped at 120/day.
+		// Legacy ComputeEarned is included in the daily cap check so migrating saves cannot double-dip.
 		startDay := state.BaselineDay
 		if cutoffDay > startDay {
 			startDay = cutoffDay
@@ -182,18 +186,18 @@ func SettleState(ctx context.Context, state *TownState, src ActivitySource, now 
 						delta := count - q.DialogueCount
 						q.DialogueCount = count
 						changed = true
-						remaining := DailyComputeCap - q.ComputeEarned
+						remaining := DailyDialogueCreditCap - (q.DialogueCredits + q.ComputeEarned)
 						if remaining > 0 {
-							grant := delta * ComputePerDialogue
+							grant := delta * CreditsPerDialogue
 							if grant > remaining {
 								grant = remaining
 							}
-							q.ComputeEarned += grant
-							res.ComputeAdded += grant
+							q.DialogueCredits += grant
+							res.CreditsAdded += grant
 							res.Events = append(res.Events, SettleEvent{
 								Kind:    "ai_dialogue",
 								Day:     day,
-								Compute: grant,
+								Credits: grant,
 								Count:   delta,
 							})
 						}
