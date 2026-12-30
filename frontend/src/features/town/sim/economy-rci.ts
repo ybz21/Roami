@@ -34,6 +34,7 @@ const POPULATION_BY_MODEL: Record<string, number> = {
   'residencial/casa_alto_padrao': 100,
   'residencial/predio_alto': 52,
   'comercial/hotel': 24,
+  'transporte/skyport_hub': 30,
 }
 
 /** Job contributions by commercial / industrial / agro / public / transport modelId. */
@@ -71,6 +72,7 @@ const JOBS_BY_MODEL: Record<string, number> = {
   'agro/silos_graos': 22,
   'agro/pedreira': 40,
   'transporte/rodoviaria': 16,
+  'transporte/skyport_hub': 24,
   'transporte/estacao_trem': 24,
   'transporte/aeroporto': 60,
 }
@@ -78,6 +80,7 @@ const JOBS_BY_MODEL: Record<string, number> = {
 /** Transit hubs reduce city-wide congestion. */
 const CONGESTION_RELIEF_BY_MODEL: Record<string, number> = {
   'transporte/rodoviaria': 0.08,
+  'transporte/skyport_hub': 0.14,
   'transporte/estacao_trem': 0.15,
   'transporte/aeroporto': 0.1,
 }

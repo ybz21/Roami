@@ -381,6 +381,7 @@ export default function TownVisitView({
     if (!readonlyState || !sceneRef.current) return
     sceneRef.current.setRoads(readonlyState.roads)
     sceneRef.current.setPlacements(readonlyState.placements)
+    sceneRef.current.setCityLevel?.(readonlyState.cityLevel)
   }, [hasSnapshot, readonlyState])
 
   useEffect(() => {

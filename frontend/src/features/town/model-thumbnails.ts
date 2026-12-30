@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { townAssetUrl } from './api'
+import { buildProceduralBuildingModel, isProceduralBuildingModel } from './scene-air-transit'
 
 const THUMB_SIZE = 120
 const MAX_CONCURRENT_FETCH = 4
@@ -147,6 +148,24 @@ function pumpQueue() {
         notifyWaiters(id, null)
       }
       return
+    }
+
+    if (isProceduralBuildingModel(modelId)) {
+      try {
+        const procedural = buildProceduralBuildingModel(modelId)
+        if (procedural) {
+          const dataUrl = renderModelToDataUrl(st, procedural)
+          thumbCache.set(modelId, dataUrl)
+          notifyWaiters(modelId, dataUrl)
+        } else {
+          failedSet.add(modelId)
+          notifyWaiters(modelId, null)
+        }
+      } catch {
+        failedSet.add(modelId)
+        notifyWaiters(modelId, null)
+      }
+      continue
     }
 
     activeFetches++

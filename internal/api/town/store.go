@@ -272,7 +272,7 @@ func (s *Store) World() *WorldTerrain {
 	return s.world
 }
 
-// Catalog returns the embedded 207-model catalog.
+// Catalog returns the embedded 208-model catalog.
 func (s *Store) Catalog() *Catalog {
 	return s.catalog
 }

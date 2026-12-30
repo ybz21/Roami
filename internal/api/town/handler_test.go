@@ -92,7 +92,7 @@ func TestGetStateIsPureReadOnlyAndCatalogTerrainEndpoints(t *testing.T) {
 	if err := json.Unmarshal(wc.Body.Bytes(), &catResp); err != nil {
 		t.Fatalf("decode catalog: %v", err)
 	}
-	if len(catResp.Data.Items) != 207 || catResp.Data.TotalCategories != 18 {
+	if len(catResp.Data.Items) != 208 || catResp.Data.TotalCategories != 18 {
 		t.Fatalf("catalog counts = %d/%d", len(catResp.Data.Items), catResp.Data.TotalCategories)
 	}
 

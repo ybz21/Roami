@@ -748,7 +748,7 @@ func TestBlueprintCombinedMoveStashBuyAtomicApproveAndUndo(t *testing.T) {
 }
 
 func TestTier123UpgradeAndDemolishRefund50Percent(t *testing.T) {
-	// 1. Verify all 207 catalog models enforce Tier 2 = round(1.5x)+20 compute and Tier 3 = 3x+50 compute.
+	// 1. Verify all 208 catalog models enforce Tier 2 = round(1.5x)+20 compute and Tier 3 = 3x+50 compute.
 	cat, err := DefaultCatalog()
 	if err != nil {
 		t.Fatalf("DefaultCatalog: %v", err)
