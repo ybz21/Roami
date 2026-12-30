@@ -116,19 +116,19 @@ func TestBuyIdempotencyConflictPatchStashInventoryLayoutRoadsDistrictUndo(t *tes
 	src := &fakeActivitySource{
 		commits: []CommitFact{{OID: "abc123", At: now.Unix()}},
 		aiCounts: map[string]int{
-			now.Format("2006-01-02"): 10, // +60 compute for upgrades
+			now.Format("2006-01-02"): 10, // +60 credits from AI dialogues
 		},
 	}
 	r, store, dataDir := setupTestRouter(t, src)
 	store.now = func() time.Time { return now }
 
-	// 1. Settle first to get +12 credits and +60 compute.
+	// 1. Settle first to get +12 commit credits + 60 AI dialogue credits = +72 credits (0 compute).
 	ws := doJSON(t, r, http.MethodPost, "/api/town/settle", nil)
 	if ws.Code != http.StatusOK {
 		t.Fatalf("POST /settle = %d: %s", ws.Code, ws.Body.String())
 	}
 	st, _ := store.Snapshot()
-	if st.Balance.Credits != 312 || st.Balance.Compute != 60 {
+	if st.Balance.Credits != 372 || st.Balance.Compute != 0 {
 		t.Fatalf("balance after settle = %+v", st.Balance)
 	}
 
@@ -154,8 +154,8 @@ func TestBuyIdempotencyConflictPatchStashInventoryLayoutRoadsDistrictUndo(t *tes
 	}
 	_ = json.Unmarshal(wb.Body.Bytes(), &buyResp)
 	b1 := buyResp.Data.Placement
-	if buyResp.Data.State.Balance.Credits != 282 {
-		t.Fatalf("credits after buy = %d, want 282", buyResp.Data.State.Balance.Credits)
+	if buyResp.Data.State.Balance.Credits != 342 {
+		t.Fatalf("credits after buy = %d, want 342", buyResp.Data.State.Balance.Credits)
 	}
 
 	// 3. Replaying same operationId must be idempotent (no double charge).
@@ -171,7 +171,7 @@ func TestBuyIdempotencyConflictPatchStashInventoryLayoutRoadsDistrictUndo(t *tes
 	}
 	starterCount := len(StarterPlacements(store.World(), store.Catalog(), now.Unix()))
 	st, _ = store.Snapshot()
-	if len(st.Placements) != starterCount+1 || st.Balance.Credits != 282 {
+	if len(st.Placements) != starterCount+1 || st.Balance.Credits != 342 {
 		t.Fatalf("replay mutated state: placements=%d credits=%d", len(st.Placements), st.Balance.Credits)
 	}
 
@@ -200,9 +200,9 @@ func TestBuyIdempotencyConflictPatchStashInventoryLayoutRoadsDistrictUndo(t *tes
 	if len(st.Placements) != starterCount {
 		t.Fatalf("undo did not remove placement")
 	}
-	// Starter 300 + 2 commits (24) = 324; the 30-credit buy was refunded while both commits stayed settled!
-	if st.Balance.Credits != 324 {
-		t.Fatalf("credits after undo = %d, want 324", st.Balance.Credits)
+	// Starter 300 + 2 commits (24) + 10 dialogues (60) = 384; the 30-credit buy was refunded while settled income stayed!
+	if st.Balance.Credits != 384 {
+		t.Fatalf("credits after undo = %d, want 384", st.Balance.Credits)
 	}
 	if len(st.SettledDays[now.Format("2006-01-02")].SettledCommits) != 2 {
 		t.Fatalf("undo rolled back settledDays: %+v", st.SettledDays)
@@ -223,7 +223,7 @@ func TestBuyIdempotencyConflictPatchStashInventoryLayoutRoadsDistrictUndo(t *tes
 	st, _ = store.Snapshot()
 	b1 = st.Placements[len(st.Placements)-1]
 
-	// Upgrade to Tier 2 (costs 45 credits + 20 compute) and lock.
+	// Upgrade to Tier 2 (costs 45 credits only; succeeds even with 0 wallet compute) and lock.
 	wp := doJSON(t, r, http.MethodPatch, "/api/town/placements/"+b1.ID, map[string]any{
 		"version": st.Version,
 		"tier":    2,

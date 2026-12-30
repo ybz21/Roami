@@ -82,7 +82,7 @@ func TestLedgerBaselineBlocksHistoricalCommitsAndCapsDailyIncome(t *testing.T) {
 			today: {cleared: true, count: 0}, // Empty todo list must NOT award credits.
 		},
 		aiCounts: map[string]int{
-			today: 30, // 30 * 6 = 180, must cap at 120 compute.
+			today: 30, // 30 * 6 = 180, must cap at 120 credits.
 		},
 	}
 
@@ -93,14 +93,25 @@ func TestLedgerBaselineBlocksHistoricalCommitsAndCapsDailyIncome(t *testing.T) {
 	if res.BaselineDay != today {
 		t.Fatalf("baselineDay = %s, want %s", res.BaselineDay, today)
 	}
-	if res.CreditsAdded != DailyCommitCreditCap {
-		t.Fatalf("creditsAdded = %d, want %d (daily cap, no historical, no empty todo)", res.CreditsAdded, DailyCommitCreditCap)
+	wantCredits := DailyCommitCreditCap + DailyDialogueCreditCap
+	if res.CreditsAdded != wantCredits {
+		t.Fatalf("creditsAdded = %d, want %d (daily commit + dialogue caps, no historical, no empty todo)", res.CreditsAdded, wantCredits)
 	}
-	if res.ComputeAdded != DailyComputeCap {
-		t.Fatalf("computeAdded = %d, want %d", res.ComputeAdded, DailyComputeCap)
+	if res.ComputeAdded != 0 {
+		t.Fatalf("computeAdded = %d, want 0 (AI dialogues settle into credits)", res.ComputeAdded)
 	}
-	if res.Balance.Credits != StarterCredits+DailyCommitCreditCap {
-		t.Fatalf("credits = %d, want %d", res.Balance.Credits, StarterCredits+DailyCommitCreditCap)
+	if res.Balance.Credits != StarterCredits+wantCredits || res.Balance.Compute != 0 {
+		t.Fatalf("balance = %+v, want credits=%d compute=0", res.Balance, StarterCredits+wantCredits)
+	}
+	var dialogueEv *SettleEvent
+	for i := range res.Events {
+		if res.Events[i].Kind == "ai_dialogue" {
+			dialogueEv = &res.Events[i]
+			break
+		}
+	}
+	if dialogueEv == nil || dialogueEv.Credits != DailyDialogueCreditCap || dialogueEv.Compute != 0 {
+		t.Fatalf("ai_dialogue event = %+v, want credits=%d compute=0", dialogueEv, DailyDialogueCreditCap)
 	}
 
 	// Re-settling the exact same data must be strictly idempotent (0 added).
@@ -254,5 +265,38 @@ func TestLedgerFiltersMergeCommitsAndSettlesPRReputationWithBaselineAndCap(t *te
 	}
 	if stAfterUndo.Balance.Reputation != stAfterBuy.Balance.Reputation+ReputationPerReviewedPR {
 		t.Fatalf("Undo rolled back reputation: got %d, want %d", stAfterUndo.Balance.Reputation, stAfterBuy.Balance.Reputation+ReputationPerReviewedPR)
+	}
+}
+
+func TestLedgerLegacyComputeEarnedRespectsDialogueDailyCap(t *testing.T) {
+	now := time.Date(2026, 12, 29, 16, 0, 0, 0, time.Local)
+	today := now.Format("2006-01-02")
+
+	// Simulate an existing save that already earned 90 legacy computeEarned from 15 dialogues today.
+	state := TownState{
+		BaselineDay: today,
+		Balance:     TownBalance{Credits: StarterCredits, Compute: 90},
+		SettledDays: map[string]DayQuota{
+			today: {
+				DialogueCount: 15,
+				ComputeEarned: 90,
+			},
+		},
+	}
+	src := &fakeActivitySource{
+		aiCounts: map[string]int{
+			today: 25, // +10 dialogues * 6 = 60, but only 30 remains before the 120 daily cap.
+		},
+	}
+
+	res, changed := SettleState(context.Background(), &state, src, now)
+	if !changed {
+		t.Fatalf("expected state change")
+	}
+	if res.CreditsAdded != 30 || res.ComputeAdded != 0 {
+		t.Fatalf("got creditsAdded=%d computeAdded=%d, want 30/0", res.CreditsAdded, res.ComputeAdded)
+	}
+	if state.Balance.Credits != StarterCredits+30 || state.Balance.Compute != 90 {
+		t.Fatalf("unexpected balance after migration settle: %+v", state.Balance)
 	}
 }

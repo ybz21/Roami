@@ -5,6 +5,7 @@ import { FALLBACK_CATALOG, buildPreviewState } from '../catalog'
 import {
   MAX_PROSPERITY_MULTIPLIER,
   MIN_PROSPERITY_MULTIPLIER,
+  buildUtilitySupplyDemand,
   computeCityEconomy,
 } from './economy-rci'
 import { TownSimEngine } from './sim-engine'
@@ -291,6 +292,84 @@ describe('Roami City Phase 4: Full-Category Infrastructure BFS & Positive-Gain E
     expect(thrivingMetrics.roadCoverage).toBe(1)
     expect(thrivingMetrics.rotorSpeedFactor).toBe(1.25)
     expect(thrivingMetrics.alerts.filter((a) => a.severity === 'hint')).toHaveLength(0)
+  })
+
+  it('computes 3-utility supply/demand/ratio/status (power, water, urban computeGrid) accurately', () => {
+    // Threshold checks: ok (>=100% or 0 demand), tight (70%-99%), shortage (<70%)
+    expect(buildUtilitySupplyDemand(0, 0)).toEqual({ supply: 0, demand: 0, ratio: 1, status: 'ok' })
+    expect(buildUtilitySupplyDemand(100, 100)).toEqual({ supply: 100, demand: 100, ratio: 1, status: 'ok' })
+    expect(buildUtilitySupplyDemand(99, 100)).toEqual({ supply: 99, demand: 100, ratio: 0.99, status: 'tight' })
+    expect(buildUtilitySupplyDemand(70, 100)).toEqual({ supply: 70, demand: 100, ratio: 0.7, status: 'tight' })
+    expect(buildUtilitySupplyDemand(69, 100)).toEqual({ supply: 69, demand: 100, ratio: 0.69, status: 'shortage' })
+
+    // CBD offices + bank + skyport hub + park without tech/utility supply -> shortages across all 3 grids
+    const demandSnap = makeSnapshot({
+      roads: makeCrossRoads(48, 48),
+      placements: [
+        makeBuilding('cbd1', 'comercial/escritorio', 50, 54, 1, 1), // compute demand 28
+        makeBuilding('cbd2', 'comercial/banco', 51, 54, 1, 1), // compute demand 18
+        makeBuilding('sky1', 'transporte/skyport_hub', 52, 53, 2, 2), // compute demand 35
+        makeBuilding('pk1', 'parques/ecoparque', 50, 56, 3, 3), // park water demand 18
+      ],
+    })
+    const shortageMetrics = computeCityEconomy({
+      snapshot: demandSnap,
+      utility: computeUtilityNetwork(demandSnap),
+      rawCongestion: 0,
+    })
+    expect(shortageMetrics.utilities.power.status).toBe('shortage')
+    expect(shortageMetrics.utilities.water.demand).toBeGreaterThanOrEqual(18)
+    expect(shortageMetrics.utilities.water.status).toBe('shortage')
+    expect(shortageMetrics.computeDemand).toBe(81)
+    expect(shortageMetrics.computeSupply).toBe(0)
+    expect(shortageMetrics.utilities.computeGrid).toEqual({
+      supply: 0,
+      demand: 81,
+      ratio: 0,
+      status: 'shortage',
+    })
+    expect(shortageMetrics.alerts.some((a) => a.code === 'compute_deficit')).toBe(true)
+
+    // Adding solar plant (40 compute + 220 power) + water plant + tech center (80 compute) restores all 3 grids
+    const suppliedSnap = makeSnapshot({
+      roads: makeCrossRoads(48, 48),
+      placements: [
+        ...demandSnap.placements,
+        makeBuilding('sol1', 'energia/usina_solar', 56, 49, 3, 3), // 220 power, 40 compute
+        makeBuilding('wat1', 'agua/eta', 56, 53, 2, 2), // 120 water
+        makeBuilding('tech1', 'publicos/centro_tecnologia', 54, 54, 1, 1), // 80 compute
+      ],
+    })
+    const okMetrics = computeCityEconomy({
+      snapshot: suppliedSnap,
+      utility: computeUtilityNetwork(suppliedSnap),
+      rawCongestion: 0,
+    })
+    expect(okMetrics.utilities.power.status).toBe('ok')
+    expect(okMetrics.utilities.water.status).toBe('ok')
+    expect(okMetrics.computeSupply).toBe(120)
+    expect(okMetrics.computeDemand).toBe(81)
+    expect(okMetrics.utilities.computeGrid.status).toBe('ok')
+    expect(okMetrics.utilities.computeGrid.ratio).toBeGreaterThan(1)
+    expect(okMetrics.alerts.some((a) => a.code === 'compute_deficit')).toBe(false)
+
+    // Tight compute grid (70%-99%): 1 tower (35) + 1 solar (40) = 75 supply vs 81 demand (~92.6%)
+    const tightSnap = makeSnapshot({
+      roads: makeCrossRoads(48, 48),
+      placements: [
+        ...demandSnap.placements,
+        makeBuilding('sol1', 'energia/usina_solar', 56, 49, 3, 3), // 40 compute
+        makeBuilding('cell1', 'energia/torre_celular', 54, 54, 1, 1), // 35 compute -> 75 / 81 = 0.926
+      ],
+    })
+    const tightMetrics = computeCityEconomy({
+      snapshot: tightSnap,
+      utility: computeUtilityNetwork(tightSnap),
+      rawCongestion: 0,
+    })
+    expect(tightMetrics.utilities.computeGrid.status).toBe('tight')
+    expect(tightMetrics.utilities.computeGrid.ratio).toBeGreaterThanOrEqual(0.7)
+    expect(tightMetrics.utilities.computeGrid.ratio).toBeLessThan(1)
   })
 })
 

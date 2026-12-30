@@ -568,6 +568,54 @@
   color: var(--warn);
 }
 
+.town-sim-utilities {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.town-sim-utility {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: 26px;
+  padding: 0 var(--sp-2);
+  border-radius: var(--r-pill);
+  border: 1px solid var(--town-glass-border-subtle);
+  background: var(--town-glass-surface);
+  color: var(--text-bright);
+  cursor: default;
+  flex-shrink: 0;
+}
+
+.town-sim-utility-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: var(--r-pill);
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.town-sim-utility.ok {
+  border-color: var(--ok-border);
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.town-sim-utility.tight {
+  border-color: var(--warn-border);
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.town-sim-utility.shortage {
+  border-color: var(--danger-border);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
 .town-segmented {
   display: inline-flex;
   align-items: center;

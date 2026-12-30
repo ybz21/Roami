@@ -8,7 +8,6 @@ import {
   ClockIcon,
   CloseIcon,
   CoinIcon,
-  CpuIcon,
   MoveIcon,
   PlusIcon,
   RoadIcon,
@@ -332,8 +331,7 @@ export default function TownBlueprintPanel({
             const countdown = formatBlueprintCountdown(bp.expiresAt, effectiveNowMs)
             const isExpired = countdown.expired || bp.status === 'expired'
             const lacksCredits = bp.budget.credits > balance.credits
-            const lacksCompute = bp.budget.compute > balance.compute
-            const affordable = !lacksCredits && !lacksCompute
+            const affordable = !lacksCredits
             const versionDrifted = bp.baseVersion !== stateVersion
             const isPreviewing = previewingBlueprintId === bp.id
             const isApproving = pendingAction?.id === bp.id && pendingAction.kind === 'approve'
@@ -366,11 +364,6 @@ export default function TownBlueprintPanel({
                       <CoinIcon size={12} />
                       <span>{bp.budget.credits}</span>
                       <span>{t('town.credits')}</span>
-                    </span>
-                    <span className={`town-extras-badge${lacksCompute ? ' danger' : ''}`}>
-                      <CpuIcon size={12} />
-                      <span>{bp.budget.compute}</span>
-                      <span>{t('town.compute')}</span>
                     </span>
                   </div>
                 </div>

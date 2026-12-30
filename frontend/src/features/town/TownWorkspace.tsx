@@ -427,17 +427,14 @@ export default function TownWorkspace() {
             if (remainingCredits > 0) {
               summaryParts.push(tRef.current('town.settleCreditsUnit', { credits: remainingCredits }))
             }
-            if (settled.deltaCompute > 0) {
-              summaryParts.push(tRef.current('town.settleCompute', { compute: settled.deltaCompute }))
-            }
             if (remainingReputation > 0) {
               summaryParts.push(tRef.current('town.settleReputationUnit', { reputation: remainingReputation }))
             }
 
             if (summaryParts.length > 0) {
-              if (remainingCredits > 0 && settled.deltaCompute === 0 && remainingReputation === 0 && prEvents.length === 0) {
+              if (remainingCredits > 0 && remainingReputation === 0 && prEvents.length === 0) {
                 message.success(tRef.current('town.settleToast', { credits: remainingCredits }))
-              } else if (remainingReputation > 0 && remainingCredits === 0 && settled.deltaCompute === 0 && prEvents.length === 0) {
+              } else if (remainingReputation > 0 && remainingCredits === 0 && prEvents.length === 0) {
                 message.success(tRef.current('town.settleReputation', { reputation: remainingReputation }))
               } else {
                 message.success(tRef.current('town.settleFullToast', { summary: summaryParts.join(' · ') }))
@@ -549,7 +546,7 @@ export default function TownWorkspace() {
       if (mode.kind === 'place') {
         const item = catalogMap.get(mode.modelId)
         if (!item) return
-        if (baseState.balance.credits < item.credits || baseState.balance.compute < item.compute) {
+        if (baseState.balance.credits < item.credits) {
           message.warning(t('town.errInsufficientFunds'))
           return
         }
@@ -1185,6 +1182,36 @@ export default function TownWorkspace() {
     }
   }
 
+  const handleUpgradeSelected = async () => {
+    if (!state || !selectedBuilding || previewMode || busy || layoutMode || selectedBuilding.locked) return
+    if (selectedBuilding.tier >= 3) return
+    const item = catalogMap.get(selectedBuilding.modelId)
+    if (!item) return
+    const nextTier = selectedBuilding.tier + 1
+    const costCredits =
+      nextTier === 2
+        ? (item.tier2?.credits ?? Math.round(item.credits * 1.5))
+        : (item.tier3?.credits ?? item.credits * 3)
+    if (state.balance.credits < costCredits) {
+      message.warning(t('town.errInsufficientFunds'))
+      return
+    }
+    const name = selectedBuilding.label || formatModelName(item, locale)
+    setBusy(true)
+    try {
+      const next = await updatePlacement(selectedBuilding.id, {
+        version: state.version,
+        tier: nextTier,
+      })
+      setState(next)
+      message.success(t('town.okUpgraded', { name, tier: nextTier }))
+    } catch (err) {
+      handleApiError(err)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const handleDemolishSelected = async () => {
     if (!state || !selectedBuilding || previewMode || busy || layoutMode) return
     const item = catalogMap.get(selectedBuilding.modelId)
@@ -1534,6 +1561,7 @@ export default function TownWorkspace() {
           onRotate={() => void handleRotateSelected()}
           onStash={() => void handleStashSelected()}
           onToggleLock={() => void handleToggleLockSelected()}
+          onUpgrade={layoutMode ? undefined : () => void handleUpgradeSelected()}
           onDemolish={() => void handleDemolishSelected()}
           onBindBuilding={handleBindBuilding}
           onNavigate={navigateWithCameraSave}

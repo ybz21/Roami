@@ -77,12 +77,30 @@ export type SimAlertCode =
   | 'power_coverage_gap'
   | 'water_deficit'
   | 'water_coverage_gap'
+  | 'compute_deficit'
   | 'waste_deficit'
   | 'low_livability'
   | 'traffic_congestion'
   | 'unconnected_buildings'
   | 'jobs_shortage'
   | 'housing_shortage'
+
+export type UtilityStatus = 'ok' | 'tight' | 'shortage'
+
+export interface UtilitySupplyDemand {
+  supply: number
+  demand: number
+  /** Supply / demand ratio (1 when demand === 0). */
+  ratio: number
+  /** ok (>=100% or zero demand), tight (70%-99%), shortage (<70%). */
+  status: UtilityStatus
+}
+
+export interface CityUtilitiesMetrics {
+  power: UtilitySupplyDemand
+  water: UtilitySupplyDemand
+  computeGrid: UtilitySupplyDemand
+}
 
 export interface SimAlert {
   code: SimAlertCode
@@ -99,8 +117,12 @@ export interface CityMetrics {
   powerDemand: number
   waterSupply: number
   waterDemand: number
+  computeSupply: number
+  computeDemand: number
   wasteCapacity: number
   wasteDemand: number
+  /** Real-time city infrastructure supply/demand balances (power / water / urban compute grid). */
+  utilities: CityUtilitiesMetrics
   /** 0..100 overall livability index. */
   livability: number
   /** 0..1 normalized road congestion (0 = free flow, 1 = heavy). */
@@ -117,6 +139,8 @@ export interface CityMetrics {
   rotorSpeedFactor: number
   alerts: SimAlert[]
 }
+
+export type SimMetrics = CityMetrics
 
 export interface CoverageGrids {
   size: number
