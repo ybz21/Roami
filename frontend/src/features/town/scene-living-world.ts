@@ -4,8 +4,8 @@ import { townAssetUrl } from './api'
 import { tileToWorldCenterGlobal } from './chunk-streamer'
 import type { BuildingInstance, RoadCell } from './types'
 
-const MAX_CITIZENS = 180
-const MAX_VEHICLES = 44
+const MAX_CITIZENS = 90
+const MAX_VEHICLES = 24
 const ROAD_SURFACE_Y = 0.085
 const SIDEWALK_Y = 0.075
 const LANE_OFFSET = 0.21
@@ -102,13 +102,11 @@ function createFallbackVehicleMesh(colorHex: number): THREE.Group {
     new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.45, metalness: 0.15 }),
   )
   body.position.y = 0.1
-  body.castShadow = true
   const cabin = new THREE.Mesh(
     new THREE.BoxGeometry(0.26, 0.12, 0.3),
     new THREE.MeshStandardMaterial({ color: 0xdbeafe, roughness: 0.25, metalness: 0.1 }),
   )
   cabin.position.set(0, 0.22, -0.03)
-  cabin.castShadow = true
   g.add(body, cabin)
   return g
 }
@@ -119,7 +117,7 @@ function normalizeVehicleTemplate(raw: THREE.Object3D, modelId: string): THREE.G
   clone.traverse((obj) => {
     const mesh = obj as THREE.Mesh
     if (mesh.isMesh) {
-      mesh.castShadow = true
+      mesh.castShadow = false
       mesh.receiveShadow = false
     }
   })
@@ -390,8 +388,6 @@ export class LivingWorldController {
     this.leftLegInst = new THREE.InstancedMesh(legGeo, legMat, count)
     this.rightLegInst = new THREE.InstancedMesh(legGeo, legMat, count)
 
-    this.headInst.castShadow = true
-    this.torsoInst.castShadow = true
     this.headInst.name = 'citizen-heads'
     this.torsoInst.name = 'citizen-torsos'
     this.leftLegInst.name = 'citizen-left-legs'
@@ -745,6 +741,7 @@ export class LivingWorldController {
           if (sameDir < 0.65) continue
           const rx = other.wx - v.wx
           const rz = other.wz - v.wz
+          if (rx * rx + rz * rz > 1.9) continue
           const forward = rx * v.dirX + rz * v.dirZ
           if (forward > 0.05 && forward < 1.35) {
             const lateral = Math.abs(rx * -v.dirZ + rz * v.dirX)

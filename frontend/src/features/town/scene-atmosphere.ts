@@ -122,7 +122,7 @@ export function createAtmosphereRig(): AtmosphereRig {
   const sunLight = new THREE.DirectionalLight(DAY_PALETTE.sunColor, DAY_PALETTE.sunIntensity)
   sunLight.position.set(28, 42, 22)
   sunLight.castShadow = true
-  sunLight.shadow.mapSize.set(2048, 2048)
+  sunLight.shadow.mapSize.set(1024, 1024)
   sunLight.shadow.camera.near = 4
   sunLight.shadow.camera.far = 130
   sunLight.shadow.camera.left = -38

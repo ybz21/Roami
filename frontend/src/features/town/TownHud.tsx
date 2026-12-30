@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Tooltip } from 'antd'
 import { BackLink } from '../../components/BackButton'
 import { useI18n } from '../../i18n'
 import {
@@ -135,21 +136,27 @@ export default function TownHud({
         </div>
 
         <div className="town-topbar-center" aria-label={t('town.title')}>
-          <span className="town-resource-chip credits" title={t('town.credits')}>
-            <CoinIcon size={14} />
-            <span className="town-resource-chip-label">{t('town.credits')}</span>
-            <strong>{state.balance.credits}</strong>
-          </span>
-          <span className="town-resource-chip compute" title={t('town.compute')}>
-            <CpuIcon size={14} />
-            <span className="town-resource-chip-label">{t('town.compute')}</span>
-            <strong>{state.balance.compute}</strong>
-          </span>
-          <span className="town-resource-chip reputation" title={t('town.reputation')}>
-            <StarIcon size={14} />
-            <span className="town-resource-chip-label">{t('town.reputation')}</span>
-            <strong>{state.balance.reputation}</strong>
-          </span>
+          <Tooltip title={t('town.creditsHint')} placement="bottom">
+            <span className="town-resource-chip credits">
+              <CoinIcon size={14} />
+              <span className="town-resource-chip-label">{t('town.credits')}</span>
+              <strong>{state.balance.credits}</strong>
+            </span>
+          </Tooltip>
+          <Tooltip title={t('town.computeHint')} placement="bottom">
+            <span className="town-resource-chip compute">
+              <CpuIcon size={14} />
+              <span className="town-resource-chip-label">{t('town.compute')}</span>
+              <strong>{state.balance.compute}</strong>
+            </span>
+          </Tooltip>
+          <Tooltip title={t('town.reputationHint')} placement="bottom">
+            <span className="town-resource-chip reputation">
+              <StarIcon size={14} />
+              <span className="town-resource-chip-label">{t('town.reputation')}</span>
+              <strong>{state.balance.reputation}</strong>
+            </span>
+          </Tooltip>
         </div>
 
         <div className="town-topbar-right">
