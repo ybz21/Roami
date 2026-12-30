@@ -21,6 +21,7 @@ var helpGroups = map[string]string{
 	"chrome": "操作浏览器标签页与页面", "chrome record": "录制浏览器画面",
 	"plugin": "管理插件", "connector": "跨源查询、同步与汇总连接器数据（飞书/钉钉/邮箱等）", "cron": "管理全局定时任务", "skill": "查看与安装内置 Skill 到各家 Agent",
 	"okr": "读写项目 OKR 目标与数据看板指标", "okr metric": "读取与记录 OKR 数据看板指标",
+	"world": "操作 Roami World 3D 城市（查看状态、地图、建筑目录、建造、铺路与蓝图提案）",
 }
 
 func GroupPage(name string) Page {

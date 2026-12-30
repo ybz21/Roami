@@ -86,6 +86,11 @@ for d in "${TARGETS[@]}"; do
         mkdir -p "${d}/okr-dashboard"
         cp "${SRC}/okr-dashboard/SKILL.md" "${d}/okr-dashboard/SKILL.md"
     fi
+    # roami-world-mayor skill：单文件（Roami World 3D 城市 AI 市长审美规划）
+    if [[ -f "${SRC}/roami-world-mayor/SKILL.md" ]]; then
+        mkdir -p "${d}/roami-world-mayor"
+        cp "${SRC}/roami-world-mayor/SKILL.md" "${d}/roami-world-mayor/SKILL.md"
+    fi
     # dev-roles skill（SKILL.md + 各角色子文档合并；供 swarm leader 拆班子）
     if [[ -s "$tmp_dr" ]]; then
         mkdir -p "${d}/dev-roles"
@@ -98,6 +103,6 @@ for d in "${TARGETS[@]}"; do
         cp "${SRC}/dev/babysit-pr/wait-codex-review.sh" "${d}/babysit-pr/wait-codex-review.sh"
         chmod +x "${d}/babysit-pr/wait-codex-review.sh"
     fi
-    echo "✔ skills 已同步到 ${d} (roami, swarm, okr-dashboard, dev-roles, babysit-pr)"
+    echo "✔ skills 已同步到 ${d} (roami, swarm, okr-dashboard, roami-world-mayor, dev-roles, babysit-pr)"
 done
 rm -f "$tmp_dr"

@@ -27,6 +27,7 @@ import (
 	"github.com/ybz21/Roami/internal/cli/speech"
 	"github.com/ybz21/Roami/internal/cli/swarm"
 	"github.com/ybz21/Roami/internal/cli/webapi"
+	worldcli "github.com/ybz21/Roami/internal/cli/world"
 	runtime "github.com/ybz21/Roami/internal/runtime"
 )
 
@@ -136,6 +137,8 @@ func (d Dispatcher) Run(args []string) (handled bool, code int) {
 				return true, swarm.RunCLI(append([]string{"help"}, rest[1:]...))
 			case "okr":
 				return true, okrcli.Run(append([]string{"help"}, rest[1:]...))
+			case "world":
+				return true, worldcli.Run(append([]string{"help"}, rest[1:]...))
 			case "connector":
 				return true, connectorcli.Run(append([]string{"help"}, rest[1:]...))
 			case "doctor":
@@ -170,6 +173,8 @@ func (d Dispatcher) Run(args []string) (handled bool, code int) {
 		return true, swarm.RunCLI(rest)
 	case "okr":
 		return true, okrcli.Run(rest)
+	case "world":
+		return true, worldcli.Run(rest)
 	case "connector":
 		return true, connectorcli.Run(rest)
 	case "doctor":
