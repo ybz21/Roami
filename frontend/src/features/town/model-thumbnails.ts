@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { townAssetUrl } from './api'
 
 const THUMB_SIZE = 120
+const MAX_CONCURRENT_FETCH = 4
 
 const thumbCache = new Map<string, string>()
 const failedSet = new Set<string>()
@@ -10,7 +11,7 @@ const waiters = new Map<string, Set<(url: string | null) => void>>()
 const queue: string[] = []
 const queuedSet = new Set<string>()
 
-let pumping = false
+let activeFetches = 0
 let rendererBroken = false
 
 interface OffscreenStudio {
@@ -128,56 +129,51 @@ function notifyWaiters(modelId: string, url: string | null) {
 }
 
 function pumpQueue() {
-  if (pumping) return
-  const modelId = queue.shift()
-  if (!modelId) return
-  queuedSet.delete(modelId)
+  while (activeFetches < MAX_CONCURRENT_FETCH && queue.length > 0) {
+    const modelId = queue.shift()!
+    queuedSet.delete(modelId)
 
-  if (thumbCache.has(modelId)) {
-    notifyWaiters(modelId, thumbCache.get(modelId) || null)
-    pumpQueue()
-    return
-  }
-
-  const st = getStudio()
-  if (!st) {
-    notifyWaiters(modelId, null)
-    while (queue.length > 0) {
-      const id = queue.shift()!
-      queuedSet.delete(id)
-      notifyWaiters(id, null)
+    if (thumbCache.has(modelId)) {
+      notifyWaiters(modelId, thumbCache.get(modelId) || null)
+      continue
     }
-    return
-  }
 
-  pumping = true
-  const url = townAssetUrl(modelId)
-  st.loader.load(
-    url,
-    (gltf) => {
-      try {
-        const dataUrl = renderModelToDataUrl(st, gltf.scene)
-        thumbCache.set(modelId, dataUrl)
-        notifyWaiters(modelId, dataUrl)
-      } catch {
+    const st = getStudio()
+    if (!st) {
+      notifyWaiters(modelId, null)
+      while (queue.length > 0) {
+        const id = queue.shift()!
+        queuedSet.delete(id)
+        notifyWaiters(id, null)
+      }
+      return
+    }
+
+    activeFetches++
+    const url = townAssetUrl(modelId)
+    st.loader.load(
+      url,
+      (gltf) => {
+        try {
+          const dataUrl = renderModelToDataUrl(st, gltf.scene)
+          thumbCache.set(modelId, dataUrl)
+          notifyWaiters(modelId, dataUrl)
+        } catch {
+          failedSet.add(modelId)
+          notifyWaiters(modelId, null)
+        }
+        activeFetches--
+        if (queue.length > 0) setTimeout(pumpQueue, 0)
+      },
+      undefined,
+      () => {
         failedSet.add(modelId)
         notifyWaiters(modelId, null)
-      }
-      pumping = false
-      if (queue.length > 0) {
-        requestAnimationFrame(pumpQueue)
-      }
-    },
-    undefined,
-    () => {
-      failedSet.add(modelId)
-      notifyWaiters(modelId, null)
-      pumping = false
-      if (queue.length > 0) {
-        requestAnimationFrame(pumpQueue)
-      }
-    },
-  )
+        activeFetches--
+        if (queue.length > 0) setTimeout(pumpQueue, 0)
+      },
+    )
+  }
 }
 
 export function getCachedModelThumbnail(modelId: string): string | null {
@@ -212,7 +208,7 @@ export function subscribeModelThumbnail(
   if (!queuedSet.has(modelId)) {
     queuedSet.add(modelId)
     queue.push(modelId)
-    requestAnimationFrame(pumpQueue)
+    setTimeout(pumpQueue, 0)
   }
 
   return () => {
