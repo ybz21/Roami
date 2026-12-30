@@ -28,6 +28,7 @@
 - [207 款全量建筑与价格目录（catalog.html）](./catalog.html)（数据真源：[catalog.json](./catalog.json)）：18 大类 207 款完整 Lv.1–Lv.20 等级解锁、信用点/算力/声望定价、Tier 2/3 升阶价与地形占地筛选。
 - [技术架构方案（tech.html）](./tech.html)：Go 权威地形与白名单矩阵、顶点色合批与真实渲染预算、Web Worker 仿真协议、`/api/town/*` 幂等/并发/蓝图安全契约。
 - [视觉概念原型（prototype.html）](./prototype.html)：*注：本原型为 24×24 视觉与交互概念稿（已修复共享材质与多格占位 bug），不代表最终 `128×128` Chunk 流式性能架构与数值；开发与验收以 `product.html` / `tech.html` 为准。*
+- [资源短缺 3D 可视化原型（shortage-prototype.html）](./shortage-prototype.html)：专项演示电力、算力、供水与道路断连 4 类短缺的 3D 视觉语言、轻度（70–99%）vs 重度（<70%）克制分层、昼夜切换熄灯对比、按需热力覆盖图层与点击告警一键补救闭环（含离线 2.5D 等轴降级）。
 - [设计 Review 归档（review.md）](./review.md)：本轮独立评审发现的 9 项 P0 与完整核查记录。
 
 ## 分阶段实施文档（6 个可独立交付 Phase）

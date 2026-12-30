@@ -1,0 +1,2721 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Roami World — 资源短缺 3D 可视化交互原型</title>
+  <style>
+    :root {
+      --bg-base: #0d1117;
+      --bg-container: rgba(22, 27, 34, 0.90);
+      --bg-solid: #161b22;
+      --bg-elevated: rgba(28, 33, 41, 0.94);
+      --border: rgba(240, 246, 252, 0.14);
+      --border-subtle: rgba(240, 246, 252, 0.08);
+      --text-bright: #e6edf3;
+      --text-secondary: #b1bac4;
+      --text-dim: #8b949e;
+
+      --accent: #58a6ff;
+      --accent-solid: #1f6feb;
+      --accent-soft: rgba(88, 166, 255, 0.15);
+      --accent-border: rgba(88, 166, 255, 0.42);
+
+      --ok: #3fb950;
+      --ok-solid: #238636;
+      --ok-soft: rgba(63, 185, 80, 0.15);
+      --ok-border: rgba(63, 185, 80, 0.42);
+
+      --warn: #d29922;
+      --warn-bright: #e3b341;
+      --warn-soft: rgba(210, 153, 34, 0.18);
+      --warn-border: rgba(227, 179, 65, 0.48);
+
+      --danger: #f85149;
+      --danger-soft: rgba(248, 81, 73, 0.18);
+      --danger-border: rgba(248, 81, 73, 0.52);
+
+      --compute: #a371f7;
+      --compute-hot: #ff7b47;
+      --water: #38bdf8;
+      --road: #f59e0b;
+
+      --r-xs: 6px;
+      --r-sm: 10px;
+      --r-card: 14px;
+      --r-pill: 999px;
+
+      --sp-1: 4px;
+      --sp-2: 8px;
+      --sp-3: 12px;
+      --sp-4: 16px;
+      --sp-5: 20px;
+
+      --fs-micro: 11px;
+      --fs-meta: 12px;
+      --fs-sm: 13px;
+      --fs-body: 14px;
+      --fs-lg: 16px;
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      background: var(--bg-base); color: var(--text-bright);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-size: var(--fs-sm);
+      -webkit-font-smoothing: antialiased;
+      user-select: none;
+    }
+
+    button {
+      font: inherit; color: inherit; background: none; border: none;
+      cursor: pointer; padding: 0; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    }
+    button:disabled { opacity: 0.42; cursor: not-allowed; }
+    button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+    #viewport {
+      position: fixed; inset: 0; width: 100%; height: 100%;
+      background: var(--bg-base);
+    }
+    #scene3d, #scene2d {
+      position: absolute; inset: 0; width: 100%; height: 100%; display: block;
+    }
+    #scene2d { display: none; }
+    #overlayLayer {
+      position: fixed; inset: 0; pointer-events: none; z-index: 6; overflow: hidden;
+    }
+
+    .glass {
+      pointer-events: auto;
+      background: var(--bg-container);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid var(--border);
+      border-radius: var(--r-card);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.36);
+    }
+
+    .icon {
+      width: 15px; height: 15px; flex-shrink: 0;
+      stroke: currentColor; stroke-width: 1.8; fill: none;
+      stroke-linecap: round; stroke-linejoin: round;
+    }
+    .icon-sm { width: 13px; height: 13px; }
+    .icon-lg { width: 18px; height: 18px; }
+
+    /* Top Bar Layout */
+    .hud-top {
+      position: fixed; top: 12px; left: 14px; right: 14px;
+      display: flex; flex-direction: column; gap: 8px;
+      pointer-events: none; z-index: 12;
+    }
+    .hud-top-row {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 10px; flex-wrap: wrap;
+    }
+    .brand-group {
+      display: flex; align-items: center; gap: 10px; padding: 7px 12px;
+    }
+    .brand-mark {
+      width: 24px; height: 24px; border-radius: var(--r-xs);
+      background: linear-gradient(135deg, rgba(88,166,255,0.28), rgba(63,185,80,0.22));
+      border: 1px solid var(--accent-border);
+      display: grid; place-items: center; color: var(--accent);
+    }
+    .brand-title { font-size: var(--fs-body); font-weight: 600; letter-spacing: -0.01em; }
+    .brand-sub {
+      font-size: var(--fs-micro); color: var(--text-dim);
+      padding-left: 10px; border-left: 1px solid var(--border);
+      white-space: nowrap;
+    }
+
+    /* Resource Capsules */
+    .res-bar {
+      display: flex; align-items: center; gap: 6px; padding: 5px 8px; flex-wrap: wrap;
+    }
+    .res-pill {
+      height: 30px; padding: 0 10px; border-radius: var(--r-pill);
+      border: 1px solid var(--border-subtle);
+      background: rgba(255, 255, 255, 0.03);
+      font-size: var(--fs-meta); color: var(--text-secondary);
+      transition: border-color 0.18s, background 0.18s, color 0.18s, transform 0.14s;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .res-pill:hover { border-color: var(--border); background: rgba(255,255,255,0.07); color: var(--text-bright); }
+    .res-pill strong { color: var(--text-bright); font-weight: 600; }
+    .res-pill .res-ratio { font-size: var(--fs-micro); opacity: 0.85; }
+    .res-pill.status-ok .icon { color: var(--ok); }
+    .res-pill.status-mild {
+      background: var(--warn-soft); border-color: var(--warn-border); color: var(--warn-bright);
+    }
+    .res-pill.status-mild strong { color: #f2cc60; }
+    .res-pill.status-severe {
+      background: var(--danger-soft); border-color: var(--danger-border); color: #ff8e88;
+      animation: pillPulse 1.8s ease-in-out infinite;
+    }
+    .res-pill.status-severe strong { color: #ffd0cd; }
+    .res-pill.status-compute-severe {
+      background: linear-gradient(90deg, rgba(163,113,247,0.22), rgba(255,123,71,0.24));
+      border-color: rgba(255,123,71,0.58); color: #ffb599;
+      animation: pillPulse 1.6s ease-in-out infinite;
+    }
+    .res-pill.status-compute-severe strong { color: #ffe0d2; }
+    .res-pill.status-water-severe {
+      background: rgba(56, 189, 248, 0.18);
+      border-color: rgba(56, 189, 248, 0.56); color: #7dd3fc;
+      animation: pillPulse 1.9s ease-in-out infinite;
+    }
+    .res-pill.status-water-severe strong { color: #e0f2fe; }
+    .res-pill.status-road-severe {
+      background: rgba(245, 158, 11, 0.20);
+      border-color: rgba(245, 158, 11, 0.55); color: #fcd34d;
+      animation: pillPulse 1.8s ease-in-out infinite;
+    }
+    .res-pill.status-road-severe strong { color: #fef3c7; }
+    .res-pill.is-static { cursor: default; }
+    .res-pill.is-static:hover { background: rgba(255,255,255,0.03); border-color: var(--border-subtle); }
+
+    @keyframes pillPulse {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(248, 81, 73, 0); }
+      50% { box-shadow: 0 0 0 4px rgba(248, 81, 73, 0.14); }
+    }
+
+    /* Preset & Control Strip */
+    .control-strip {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 8px; flex-wrap: wrap;
+    }
+    .preset-bar, .mode-bar {
+      display: flex; align-items: center; gap: 4px; padding: 5px 7px; flex-wrap: wrap;
+    }
+    .seg-label {
+      font-size: var(--fs-micro); color: var(--text-dim); padding: 0 6px 0 4px;
+      white-space: nowrap;
+    }
+    .seg-btn {
+      height: 28px; padding: 0 10px; border-radius: var(--r-xs);
+      font-size: var(--fs-meta); color: var(--text-secondary);
+      border: 1px solid transparent;
+      transition: background 0.15s, color 0.15s, border-color 0.15s;
+      white-space: nowrap;
+    }
+    .seg-btn:hover { background: rgba(255,255,255,0.06); color: var(--text-bright); }
+    .seg-btn.active {
+      background: var(--accent-soft); color: var(--accent);
+      border-color: var(--accent-border); font-weight: 600;
+    }
+    .seg-btn.active.tone-ok { background: var(--ok-soft); color: var(--ok); border-color: var(--ok-border); }
+    .seg-btn.active.tone-warn { background: var(--warn-soft); color: var(--warn-bright); border-color: var(--warn-border); }
+    .seg-btn.active.tone-danger { background: var(--danger-soft); color: #ff8e88; border-color: var(--danger-border); }
+    .seg-btn.active.tone-compute {
+      background: rgba(163, 113, 247, 0.2); color: #d2a8ff; border-color: rgba(163, 113, 247, 0.5);
+    }
+    .seg-btn.active.tone-water {
+      background: rgba(56, 189, 248, 0.18); color: #7dd3fc; border-color: rgba(56, 189, 248, 0.48);
+    }
+    .seg-divider { width: 1px; height: 18px; background: var(--border); margin: 0 3px; }
+
+    /* Bottom Controls & Mild/Severe Banner */
+    .hud-bottom {
+      position: fixed; bottom: 14px; left: 14px; right: 14px;
+      display: flex; align-items: flex-end; justify-content: space-between;
+      gap: 10px; pointer-events: none; z-index: 12; flex-wrap: wrap;
+    }
+    .bottom-left {
+      display: flex; flex-direction: column; align-items: flex-start; gap: 8px;
+      max-width: 560px; pointer-events: none;
+    }
+    .dock-group {
+      display: flex; align-items: center; gap: 4px; padding: 5px 8px; flex-wrap: wrap;
+    }
+
+    /* Single-line clickable alert strip (especially key for Mild Shortage restraint!) */
+    .alert-strip {
+      pointer-events: auto;
+      display: none; align-items: center; gap: 10px;
+      padding: 8px 12px; border-radius: var(--r-pill);
+      background: var(--bg-elevated); backdrop-filter: blur(14px);
+      border: 1px solid var(--warn-border);
+      box-shadow: 0 8px 24px rgba(0,0,0,0.4);
+      font-size: var(--fs-meta); color: var(--text-bright);
+      transition: border-color 0.15s, transform 0.15s;
+      text-align: left; max-width: 100%;
+    }
+    .alert-strip.visible { display: inline-flex; }
+    .alert-strip:hover { transform: translateY(-1px); border-color: var(--warn-bright); }
+    .alert-strip.is-severe { border-color: var(--danger-border); }
+    .alert-strip.is-severe:hover { border-color: var(--danger); }
+    .alert-dot {
+      width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0;
+      background: var(--warn-bright);
+    }
+    .alert-strip.is-severe .alert-dot { background: var(--danger); animation: dotBlink 1.3s infinite; }
+    @keyframes dotBlink { 0%,100% { opacity: 1; } 50% { opacity: 0.35; } }
+    .alert-strip-cta {
+      color: var(--accent); font-weight: 600; white-space: nowrap;
+      padding-left: 8px; border-left: 1px solid var(--border);
+    }
+
+    /* Telemetry + Legend */
+    .bottom-right {
+      display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
+      pointer-events: none;
+    }
+    .telemetry-pill {
+      padding: 6px 10px; border-radius: var(--r-pill);
+      font-size: var(--fs-micro); color: var(--text-dim);
+      display: inline-flex; align-items: center; gap: 8px;
+      font-variant-numeric: tabular-nums;
+    }
+    .telemetry-pill .dot-live {
+      width: 6px; height: 6px; border-radius: 50%; background: var(--ok);
+    }
+
+    /* Remediation Suggestion Card (Bottom-right above dock, compact & non-blocking) */
+    .remedy-card {
+      width: 348px; max-width: calc(100vw - 28px);
+      padding: 14px 16px;
+      display: none; flex-direction: column; gap: 11px;
+      border-color: var(--border);
+      animation: cardSlideIn 0.2s ease-out;
+    }
+    .remedy-card.open { display: flex; }
+    @keyframes cardSlideIn {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .remedy-head {
+      display: flex; align-items: flex-start; justify-content: space-between; gap: 10px;
+    }
+    .remedy-badge {
+      display: inline-flex; align-items: center; gap: 5px;
+      font-size: var(--fs-micro); font-weight: 600;
+      padding: 2px 8px; border-radius: var(--r-pill);
+      margin-bottom: 4px;
+    }
+    .remedy-badge.power { background: var(--danger-soft); color: #ff8e88; border: 1px solid var(--danger-border); }
+    .remedy-badge.compute { background: rgba(163,113,247,0.2); color: #d2a8ff; border: 1px solid rgba(163,113,247,0.45); }
+    .remedy-badge.water { background: rgba(56,189,248,0.18); color: #7dd3fc; border: 1px solid rgba(56,189,248,0.45); }
+    .remedy-badge.road { background: rgba(245,158,11,0.18); color: #fcd34d; border: 1px solid rgba(245,158,11,0.45); }
+    .remedy-badge.mild { background: var(--warn-soft); color: var(--warn-bright); border: 1px solid var(--warn-border); }
+
+    .remedy-title { font-size: var(--fs-lg); font-weight: 600; margin: 0; color: var(--text-bright); }
+    .remedy-close {
+      width: 26px; height: 26px; border-radius: var(--r-xs);
+      color: var(--text-dim); border: 1px solid transparent; flex-shrink: 0;
+    }
+    .remedy-close:hover { color: var(--text-bright); border-color: var(--border); background: rgba(255,255,255,0.06); }
+
+    .remedy-metrics {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 8px;
+    }
+    .metric-box {
+      padding: 8px 10px; border-radius: var(--r-sm);
+      background: rgba(255, 255, 255, 0.035);
+      border: 1px solid var(--border-subtle);
+    }
+    .metric-box span { display: block; font-size: var(--fs-micro); color: var(--text-dim); }
+    .metric-box strong {
+      display: block; margin-top: 2px; font-size: var(--fs-body); font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }
+    .remedy-desc {
+      margin: 0; font-size: var(--fs-meta); color: var(--text-secondary); line-height: 1.5;
+    }
+    .remedy-actions {
+      display: flex; flex-direction: column; gap: 7px;
+    }
+    .btn-primary-fix {
+      width: 100%; min-height: 38px; padding: 8px 12px;
+      border-radius: var(--r-sm);
+      background: var(--accent-solid); color: #ffffff;
+      border: 1px solid rgba(121, 192, 255, 0.45);
+      font-size: var(--fs-sm); font-weight: 600;
+      justify-content: space-between;
+      transition: filter 0.15s, transform 0.12s;
+    }
+    .btn-primary-fix:hover { filter: brightness(1.12); transform: translateY(-1px); }
+    .btn-primary-fix.ok-tone { background: var(--ok-solid); border-color: rgba(86, 211, 100, 0.45); }
+    .btn-primary-fix .fix-gain {
+      font-size: var(--fs-micro); font-weight: 600;
+      padding: 2px 7px; border-radius: var(--r-pill);
+      background: rgba(255, 255, 255, 0.18);
+    }
+    .remedy-sub-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      font-size: var(--fs-micro); color: var(--text-dim);
+    }
+    .btn-link-subtle {
+      font-size: var(--fs-micro); color: var(--accent); padding: 2px 4px;
+      white-space: nowrap; flex-shrink: 0;
+    }
+    .btn-link-subtle:hover { text-decoration: underline; }
+
+    /* 3D Projected Rooftop Alert Bubbles & Efficiency Tags */
+    .alert-bubble {
+      position: absolute;
+      transform: translate(-50%, -100%);
+      pointer-events: auto;
+      display: flex; flex-direction: column; align-items: center;
+      cursor: pointer;
+      transition: opacity 0.22s ease, transform 0.18s ease;
+      z-index: 8;
+    }
+    .alert-bubble-body {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 6px 10px; border-radius: var(--r-pill);
+      background: rgba(15, 19, 26, 0.92);
+      border: 1.5px solid var(--danger);
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55), 0 0 18px rgba(248, 81, 73, 0.35);
+      color: var(--text-bright);
+      font-size: var(--fs-micro); font-weight: 600;
+      white-space: nowrap;
+      animation: bubbleFloat 2.4s ease-in-out infinite;
+    }
+    .alert-bubble:hover .alert-bubble-body {
+      transform: scale(1.06);
+      filter: brightness(1.1);
+    }
+    .alert-bubble.selected .alert-bubble-body {
+      box-shadow: 0 0 0 3px rgba(88, 166, 255, 0.45), 0 8px 22px rgba(0,0,0,0.6);
+    }
+    .alert-bubble-stem {
+      width: 2px; height: 11px;
+      background: linear-gradient(180deg, var(--danger), rgba(248,81,73,0));
+    }
+    .alert-bubble-icon {
+      width: 20px; height: 20px; border-radius: 50%;
+      display: grid; place-items: center; flex-shrink: 0;
+    }
+
+    /* 4 Differentiated Bubble Themes */
+    .alert-bubble.type-power .alert-bubble-body {
+      border-color: #f85149;
+      box-shadow: 0 6px 18px rgba(0,0,0,0.58), 0 0 20px rgba(248, 81, 73, 0.48);
+    }
+    .alert-bubble.type-power .alert-bubble-icon {
+      background: rgba(248, 81, 73, 0.22); color: #ff9b42;
+    }
+    .alert-bubble.type-power .alert-bubble-stem {
+      background: linear-gradient(180deg, #f85149, transparent);
+    }
+
+    .alert-bubble.type-compute .alert-bubble-body {
+      border-color: #ff7b47;
+      background: linear-gradient(135deg, rgba(25, 20, 42, 0.94), rgba(44, 21, 18, 0.94));
+      box-shadow: 0 6px 18px rgba(0,0,0,0.58), 0 0 22px rgba(163, 113, 247, 0.44);
+      animation: bubbleFloatCompute 2.1s ease-in-out infinite;
+    }
+    .alert-bubble.type-compute .alert-bubble-icon {
+      background: linear-gradient(135deg, rgba(163,113,247,0.34), rgba(255,123,71,0.34));
+      color: #ffb088;
+    }
+    .alert-bubble.type-compute .alert-bubble-stem {
+      background: linear-gradient(180deg, #a371f7, transparent);
+    }
+
+    .alert-bubble.type-water .alert-bubble-body {
+      border-color: #38bdf8;
+      background: rgba(11, 25, 38, 0.92);
+      box-shadow: 0 6px 18px rgba(0,0,0,0.55), 0 0 20px rgba(56, 189, 248, 0.42);
+    }
+    .alert-bubble.type-water .alert-bubble-icon {
+      background: rgba(56, 189, 248, 0.22); color: #7dd3fc;
+    }
+    .alert-bubble.type-water .alert-bubble-stem {
+      background: linear-gradient(180deg, #38bdf8, transparent);
+    }
+
+    .alert-bubble.type-road .alert-bubble-body {
+      border-color: #f59e0b;
+      background: rgba(31, 24, 12, 0.93);
+      box-shadow: 0 6px 18px rgba(0,0,0,0.55), 0 0 20px rgba(245, 158, 11, 0.40);
+    }
+    .alert-bubble.type-road .alert-bubble-icon {
+      background: rgba(245, 158, 11, 0.22); color: #fcd34d;
+    }
+    .alert-bubble.type-road .alert-bubble-stem {
+      background: linear-gradient(180deg, #f59e0b, transparent);
+    }
+
+    .bubble-sub {
+      font-size: 10px; font-weight: 500; opacity: 0.85;
+      padding-left: 5px; border-left: 1px solid rgba(255,255,255,0.18);
+      font-variant-numeric: tabular-nums;
+    }
+
+    @keyframes bubbleFloat {
+      0%, 100% { transform: translateY(0px); }
+      50% { transform: translateY(-6px); }
+    }
+    @keyframes bubbleFloatCompute {
+      0%, 100% { transform: translateY(0px); border-color: #a371f7; }
+      50% { transform: translateY(-5px); border-color: #ff7b47; }
+    }
+
+    /* Subtle efficiency tag on CBD towers during compute overload (mild or severe) */
+    .eff-tag {
+      position: absolute; transform: translate(-50%, -100%);
+      pointer-events: auto; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 3px 8px; border-radius: var(--r-pill);
+      background: rgba(15, 20, 28, 0.86);
+      border: 1px solid rgba(163, 113, 247, 0.45);
+      font-size: 11px; font-weight: 600; color: #e6edf3;
+      white-space: nowrap; font-variant-numeric: tabular-nums;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.42);
+    }
+    .eff-tag .eff-old { color: var(--text-dim); text-decoration: line-through; font-weight: 400; }
+    .eff-tag .eff-arrow { color: var(--text-dim); }
+    .eff-tag .eff-now { color: #ff8e66; }
+    .eff-tag.is-mild { border-color: var(--warn-border); }
+    .eff-tag.is-mild .eff-now { color: var(--warn-bright); }
+
+    /* Toast */
+    .toast {
+      position: fixed; bottom: 68px; left: 50%;
+      transform: translateX(-50%) translateY(10px);
+      background: var(--bg-elevated); border: 1px solid var(--ok-border);
+      color: var(--text-bright); padding: 8px 14px; border-radius: var(--r-pill);
+      font-size: var(--fs-meta); display: inline-flex; align-items: center; gap: 7px;
+      opacity: 0; pointer-events: none; transition: opacity 0.2s, transform 0.2s;
+      z-index: 20; box-shadow: 0 10px 28px rgba(0,0,0,0.45);
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    /* Heatmap Legend (only shown when heatmap != off) */
+    .heatmap-legend {
+      display: none; align-items: center; gap: 10px;
+      padding: 6px 12px; border-radius: var(--r-pill);
+      font-size: var(--fs-micro); color: var(--text-secondary);
+    }
+    .heatmap-legend.visible { display: inline-flex; }
+    .legend-swatch {
+      width: 10px; height: 10px; border-radius: 3px; display: inline-block; margin-right: 4px; vertical-align: -1px;
+    }
+
+    @media (max-width: 900px) {
+      .brand-sub { display: none; }
+      .remedy-card { width: 300px; }
+    }
+  </style>
+</head>
+<body>
+  <div id="viewport">
+    <canvas id="scene3d"></canvas>
+    <canvas id="scene2d"></canvas>
+  </div>
+  <div id="overlayLayer"></div>
+
+  <!-- Top HUD -->
+  <header class="hud-top">
+    <div class="hud-top-row">
+      <div class="glass brand-group">
+        <div class="brand-mark" aria-hidden="true">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M3 20h18M5 20V8l7-4 7 4v12M9 20v-5h6v5M9 11h.01M15 11h.01"/></svg>
+        </div>
+        <span class="brand-title">Roami World · 资源短缺可视化原型</span>
+        <span class="brand-sub" id="statusSummary">低模滨海街区 · 正常运行</span>
+      </div>
+
+      <div class="glass res-bar" aria-label="城市资源状态">
+        <button type="button" class="res-pill status-ok" id="pillPower" data-res="power" title="点击聚焦电力系统">
+          <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg>
+          <span>电力</span>
+          <strong id="valPower">115/95</strong>
+          <span class="res-ratio" id="pctPower">121%</span>
+        </button>
+        <button type="button" class="res-pill status-ok" id="pillCompute" data-res="compute" title="点击聚焦算力系统">
+          <svg class="icon icon-sm" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg>
+          <span>算力</span>
+          <strong id="valCompute">100/80</strong>
+          <span class="res-ratio" id="pctCompute">125%</span>
+        </button>
+        <button type="button" class="res-pill status-ok" id="pillWater" data-res="water" title="点击聚焦供水系统">
+          <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M12 2.7l5.5 6.8a7 7 0 1 1-11 0L12 2.7z"/></svg>
+          <span>供水</span>
+          <strong id="valWater">105/85</strong>
+          <span class="res-ratio" id="pctWater">124%</span>
+        </button>
+        <button type="button" class="res-pill status-ok" id="pillRoad" data-res="road" title="点击查看道路连通">
+          <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M6 20L9 4M18 20L15 4M12 7v3M12 14v3"/></svg>
+          <span>路网</span>
+          <strong id="valRoad">全连通</strong>
+        </button>
+        <span class="res-pill is-static" id="pillLivability">
+          <svg class="icon icon-sm" style="color:var(--ok)" viewBox="0 0 24 24"><path d="M12 20s-7-4.5-9-9a5 5 0 0 1 9-3 5 5 0 0 1 9 3c-2 4.5-9 9-9 9z"/></svg>
+          <span>宜居</span>
+          <strong id="valLivability">94%</strong>
+        </span>
+      </div>
+    </div>
+
+    <div class="control-strip">
+      <div class="glass preset-bar" role="group" aria-label="短缺场景预设">
+        <span class="seg-label">场景预设</span>
+        <button type="button" class="seg-btn active tone-ok" data-preset="normal">正常运行</button>
+        <button type="button" class="seg-btn" data-preset="power">电力短缺</button>
+        <button type="button" class="seg-btn" data-preset="compute">算力过载</button>
+        <button type="button" class="seg-btn" data-preset="water">供水不足</button>
+        <button type="button" class="seg-btn" data-preset="road">道路断连</button>
+        <button type="button" class="seg-btn" data-preset="crisis">综合危机</button>
+        <span class="seg-divider"></span>
+        <button type="button" class="seg-btn" id="btnResetPreset" title="重置当前场景并清除已建补救设施" style="display:none;">
+          <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5"/></svg>
+          重置预设
+        </button>
+      </div>
+
+      <div class="glass mode-bar" role="group" aria-label="短缺级别与昼夜切换">
+        <span class="seg-label">分级</span>
+        <button type="button" class="seg-btn" data-severity="mild" id="sevMild">轻度 70-99%</button>
+        <button type="button" class="seg-btn active tone-danger" data-severity="severe" id="sevSevere">重度 &lt;70%</button>
+        <span class="seg-divider"></span>
+        <span class="seg-label">昼夜</span>
+        <button type="button" class="seg-btn" data-time="day" id="timeDay">
+          <svg class="icon icon-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+          白天
+        </button>
+        <button type="button" class="seg-btn active" data-time="night" id="timeNight">
+          <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+          黑夜
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Bottom HUD -->
+  <footer class="hud-bottom">
+    <div class="bottom-left">
+      <button type="button" class="alert-strip" id="alertStrip">
+        <span class="alert-dot"></span>
+        <span id="alertStripText">轻度电力偏紧 · 供电满足率 82%，3D 场景保持零气泡克制显示</span>
+        <span class="alert-strip-cta">查看补救</span>
+      </button>
+
+      <div class="glass dock-group" role="group" aria-label="热力覆盖图层">
+        <span class="seg-label">热力图层</span>
+        <button type="button" class="seg-btn active" data-heat="off">关闭</button>
+        <button type="button" class="seg-btn" data-heat="power">电力</button>
+        <button type="button" class="seg-btn" data-heat="compute">算力</button>
+        <button type="button" class="seg-btn" data-heat="water">供水</button>
+        <span class="seg-divider"></span>
+        <button type="button" class="seg-btn" id="btnResetCamera" title="恢复全景视角">
+          <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4"/></svg>
+          全景
+        </button>
+      </div>
+    </div>
+
+    <div class="bottom-right">
+      <!-- One-Click Remediation Card -->
+      <section class="glass remedy-card" id="remedyCard" aria-label="一键补救建议卡">
+        <div class="remedy-head">
+          <div>
+            <span class="remedy-badge power" id="remedyBadge">电力短缺 · 重度</span>
+            <h3 class="remedy-title" id="remedyTitle">西岸街区停电告警</h3>
+          </div>
+          <button type="button" class="remedy-close" id="remedyClose" aria-label="关闭建议卡">
+            <svg class="icon" viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+
+        <div class="remedy-metrics">
+          <div class="metric-box">
+            <span id="remedyMetric1Label">当前供需</span>
+            <strong id="remedyMetric1Val">52 / 95 MW (55%)</strong>
+          </div>
+          <div class="metric-box">
+            <span id="remedyMetric2Label">影响状态</span>
+            <strong id="remedyMetric2Val">6 栋建筑熄灯</strong>
+          </div>
+        </div>
+
+        <p class="remedy-desc" id="remedyDesc">
+          供电率低于 70%，受影响住宅与写字楼夜间熄灯并降速运行。在东北能源预留地块新建太阳能电站即可立刻恢复满载供电。
+        </p>
+
+        <div class="remedy-actions">
+          <button type="button" class="btn-primary-fix ok-tone" id="remedyFixBtn">
+            <span id="remedyFixLabel">建一座太阳能电站</span>
+            <span class="fix-gain" id="remedyFixGain">+45 电力</span>
+          </button>
+          <div class="remedy-sub-row">
+            <span id="remedyCostText">花费 60 信用点 · 实时落盘 3D 场景</span>
+            <button type="button" class="btn-link-subtle" id="remedyHeatToggle">开启对应热力图</button>
+          </div>
+        </div>
+      </section>
+
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
+        <div class="glass heatmap-legend" id="heatmapLegend">
+          <span><i class="legend-swatch" id="legendSw1" style="background:#3fb950"></i><em style="font-style:normal" id="legendTx1">覆盖充足</em></span>
+          <span><i class="legend-swatch" id="legendSw2" style="background:#f85149"></i><em style="font-style:normal" id="legendTx2">短缺热区</em></span>
+        </div>
+        <div class="glass telemetry-pill">
+          <span class="dot-live"></span>
+          <span id="engineBadge">30 FPS · WebGL</span>
+          <span>·</span>
+          <span>左键旋转 / 右键平移 / 滚轮缩放</span>
+        </div>
+      </div>
+    </div>
+  </footer>
+
+  <div class="toast" id="toast" role="status" aria-live="polite">
+    <svg class="icon icon-sm" style="color:var(--ok)" viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5"/></svg>
+    <span id="toastText">已建成太阳能电站，电力恢复正常</span>
+  </div>
+
+  <script type="module">
+    // =========================================================================
+    // 1. SVG ICON TEMPLATES (Strictly zero emoji anywhere in UI or overlays)
+    // =========================================================================
+    const SVG_ICONS = {
+      power: '<svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg>',
+      compute: '<svg class="icon icon-sm" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg>',
+      water: '<svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M12 2.7l5.5 6.8a7 7 0 1 1-11 0L12 2.7z"/><path d="M4 20L20 4"/></svg>',
+      road: '<svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M6 20L9 4M18 20L15 4"/><path d="M4 12h16" stroke-dasharray="3 3"/></svg>',
+    };
+
+    // =========================================================================
+    // 2. WORLD DATA & SIMULATION STATE
+    // =========================================================================
+    const GRID_W = 16;
+    const GRID_H = 14;
+    const TILE = 2.0;
+    const ORIGIN_X = -((GRID_W - 1) * TILE) / 2;
+    const ORIGIN_Z = -((GRID_H - 1) * TILE) / 2;
+
+    // Terrain map (16 cols x 14 rows):
+    // G = green grass, R = paved road, B = breakable east spur road,
+    // S = sandy beach, W = coastal bay water, P = wooden pier
+    const TERRAIN_ROWS = [
+      'GGGGGGGRGGGGGGGG', // 0
+      'GGGGGGGRGGGGGGGG', // 1
+      'GGGGGGGRGGGGGGGG', // 2
+      'GGGGGGGRGGGGGGGG', // 3
+      'RRRRRRRRRRRBBGGG', // 4 (East spur cols 11,12 are breakable 'B')
+      'GGGGGGGRGGGGGGGG', // 5
+      'GGGGGGGRGGGGGGGS', // 6
+      'GGGGGGGRGGGGGGSW', // 7
+      'GGGGGGGRGGGGSSWW', // 8
+      'SSGGGGGRGGGSSWWW', // 9
+      'WWSSSSSRSSSSWWWW', // 10
+      'WWWWWWWPWWWWWWWW', // 11 (Pier extends into bay)
+      'WWWWWWWPWWWWWWWW', // 12
+      'WWWWWWWWWWWWWWWW', // 13
+    ];
+
+    function getTerrainAt(gx, gz) {
+      if (gx < 0 || gx >= GRID_W || gz < 0 || gz >= GRID_H) return 'W';
+      return TERRAIN_ROWS[gz][gx];
+    }
+
+    function gridToWorld(gx, gz) {
+      return { x: ORIGIN_X + gx * TILE, z: ORIGIN_Z + gz * TILE };
+    }
+
+    // Core buildings in the coastal neighborhood
+    const BUILDINGS = [
+      // Residential & Hospital (West / Southwest)
+      { id: 'res-a', name: '海湾公寓 A', kind: 'residential', gx: 2, gz: 2, w: 1.5, d: 1.5, h: 3.1, color: 0xe6d5c3, roof: 0xc2594a, floors: 4, affectedBy: ['power', 'water'] },
+      { id: 'res-b', name: '蓝岸住宅 B', kind: 'residential', gx: 4, gz: 2, w: 1.45, d: 1.45, h: 2.5, color: 0xdce4ed, roof: 0x3f7cac, floors: 3, affectedBy: ['power', 'water'] },
+      { id: 'res-c', name: '晴风花园洋房', kind: 'residential', gx: 2, gz: 6, w: 1.5, d: 1.4, h: 2.1, color: 0xf0e1ce, roof: 0xc96a4b, floors: 2, affectedBy: ['power', 'water'] },
+      { id: 'res-d', name: '滨海社区医院', kind: 'hospital', gx: 4, gz: 6, w: 1.75, d: 1.5, h: 2.9, color: 0xeaf2f8, roof: 0x38bdf8, floors: 3, affectedBy: ['power', 'water'] },
+      { id: 'res-e', name: '南湾临海小筑', kind: 'residential', gx: 3, gz: 8, w: 1.4, d: 1.35, h: 1.9, color: 0xe9dbc8, roof: 0xb85d4c, floors: 2, affectedBy: ['water'] },
+
+      // CBD Offices & AI Production Towers (Central)
+      { id: 'cbd-1', name: 'AI 研发总部', kind: 'cbd', gx: 9, gz: 2, w: 1.65, d: 1.65, h: 5.8, color: 0x384d6b, roof: 0x58a6ff, floors: 7, affectedBy: ['power', 'compute'] },
+      { id: 'cbd-2', name: '代码锻造中心', kind: 'cbd', gx: 9, gz: 6, w: 1.6, d: 1.55, h: 4.9, color: 0x3c526e, roof: 0x3fb950, floors: 6, affectedBy: ['power', 'compute'] },
+      { id: 'cbd-3', name: '云算写字楼', kind: 'cbd', gx: 6, gz: 6, w: 1.5, d: 1.5, h: 4.2, color: 0x455a75, roof: 0xa371f7, floors: 5, affectedBy: ['power', 'compute'] },
+
+      // Utility Infrastructure (North-East & North-West)
+      { id: 'util-power', name: '主发电站', kind: 'power_plant', gx: 11, gz: 1, w: 1.85, d: 1.6, h: 2.2, color: 0x5b6472, roof: 0xd29922, floors: 2, affectedBy: [] },
+      { id: 'util-water', name: '滨海供水塔', kind: 'water_tower', gx: 5, gz: 1, w: 1.2, d: 1.2, h: 3.4, color: 0x4c7fa3, roof: 0x38bdf8, floors: 1, affectedBy: [] },
+      { id: 'util-compute', name: '边缘算力站', kind: 'compute_hub', gx: 11, gz: 6, w: 1.55, d: 1.45, h: 2.5, color: 0x3d385c, roof: 0xa371f7, floors: 2, affectedBy: [] },
+
+      // East Cove Isolated Buildings (connected via breakable road tiles at 11,4 and 12,4)
+      { id: 'east-1', name: '东岸海景宅', kind: 'isolated', gx: 14, gz: 3, w: 1.5, d: 1.45, h: 2.4, color: 0xeee0cc, roof: 0xd97742, floors: 3, affectedBy: ['road', 'power'] },
+      { id: 'east-2', name: '灯塔工作室', kind: 'isolated', gx: 14, gz: 5, w: 1.45, d: 1.45, h: 3.2, color: 0xe6edf3, roof: 0xe3b341, floors: 3, affectedBy: ['road'] },
+    ];
+
+    // Trees placement (gx, gz, scale, nearWaterArea)
+    const TREES = [
+      { gx: 1, gz: 1, s: 1.0, resZone: true },
+      { gx: 1, gz: 3, s: 0.9, resZone: true },
+      { gx: 3, gz: 1, s: 1.1, resZone: true },
+      { gx: 3, gz: 3, s: 0.85, resZone: true },
+      { gx: 1, gz: 5, s: 1.0, resZone: true },
+      { gx: 1, gz: 7, s: 0.95, resZone: true },
+      { gx: 5, gz: 5, s: 0.85, resZone: true },
+      { gx: 5, gz: 8, s: 1.0, resZone: true },
+      { gx: 8, gz: 1, s: 0.9, resZone: false },
+      { gx: 8, gz: 8, s: 1.05, resZone: false },
+      { gx: 10, gz: 8, s: 0.9, resZone: false },
+      { gx: 13, gz: 2, s: 0.95, resZone: false },
+      { gx: 15, gz: 2, s: 0.85, resZone: false },
+    ];
+
+    // Preset definitions: base supply & demand before user remediations
+    const PRESETS = {
+      normal: {
+        label: '正常运行',
+        mild:   { power: [115, 95], compute: [100, 80], water: [105, 85], roadBroken: false },
+        severe: { power: [115, 95], compute: [100, 80], water: [105, 85], roadBroken: false },
+      },
+      power: {
+        label: '电力短缺',
+        mild:   { power: [78, 95],  compute: [100, 80], water: [105, 85], roadBroken: false },
+        severe: { power: [52, 95],  compute: [100, 80], water: [105, 85], roadBroken: false },
+      },
+      compute: {
+        label: '算力过载',
+        mild:   { power: [115, 95], compute: [66, 80],  water: [105, 85], roadBroken: false },
+        severe: { power: [115, 95], compute: [36, 80],  water: [105, 85], roadBroken: false },
+      },
+      water: {
+        label: '供水不足',
+        mild:   { power: [115, 95], compute: [100, 80], water: [69, 85],  roadBroken: false },
+        severe: { power: [115, 95], compute: [100, 80], water: [44, 85],  roadBroken: false },
+      },
+      road: {
+        label: '道路断连',
+        mild:   { power: [115, 95], compute: [100, 80], water: [105, 85], roadBroken: true },
+        severe: { power: [115, 95], compute: [100, 80], water: [105, 85], roadBroken: true },
+      },
+      crisis: {
+        label: '综合危机',
+        mild:   { power: [76, 95],  compute: [65, 80],  water: [68, 85],  roadBroken: true },
+        severe: { power: [50, 95],  compute: [36, 80],  water: [46, 85],  roadBroken: true },
+      },
+    };
+
+    // Remediation blueprints (one-click fixes built live in 3D!)
+    const REMEDIATIONS = {
+      power: {
+        id: 'fix-solar',
+        name: '太阳能电站',
+        btnLabel: '建一座太阳能电站',
+        gainLabel: '+45 电力',
+        costText: '花费 60 信用点 · 落点东北能源地块，立即恢复满载供电',
+        gainValue: 45,
+        gx: 13, gz: 1,
+        focusGx: 4, focusGz: 4,
+        title: '西岸与 CBD 电力不足',
+        descSevere: '供电满足率低于 70%，受影响住宅与写字楼夜间熄灯、设备停机。点击下方按钮立刻部署太阳能电站，解除停电告警。',
+        descMild: '供电率处于 70%–99% 轻度偏紧区间，3D 场景不刷屏气泡。建议提前扩容太阳能电站以防夜间高峰跳闸。',
+      },
+      compute: {
+        id: 'fix-compute',
+        name: '算力数据中心',
+        btnLabel: '部署算力数据中心',
+        gainLabel: '+50 算力',
+        costText: '花费 85 信用点 · 落点东侧科技地块，产出效率立即恢复 100%',
+        gainValue: 50,
+        gx: 10, gz: 7,
+        focusGx: 9, focusGz: 4,
+        title: 'CBD 算力过载降速',
+        descSevere: 'AI 算力供需严重失衡，CBD 写字楼与生产中心出现青紫→橙红芯片脉冲告警，产出效率降至 45%。部署算力中心可瞬间满速恢复。',
+        descMild: '算力负载偏高（70%–99%），写字楼产出轻微降档。提前部署算力数据中心可消除瓶颈。',
+      },
+      water: {
+        id: 'fix-water',
+        name: '海水淡化水塔',
+        btnLabel: '新建海水淡化水塔',
+        gainLabel: '+45 供水',
+        costText: '花费 55 信用点 · 落点西岸海湾边，绿地与宜居度立即回升',
+        gainValue: 45,
+        gx: 1, gz: 8,
+        focusGx: 3, focusGz: 5,
+        title: '住宅区与医院供水不足',
+        descSevere: '供水满足率低于 70%，住宅与医院楼顶出现断水告警，周边绿地开始枯黄、城市宜居度明显下降。新建淡化水塔即可恢复水压。',
+        descMild: '供水处于轻度偏紧（70%–99%），周边草坪微失水，3D 视图保持整洁零气泡。可按需提前增建水塔。',
+      },
+      road: {
+        id: 'fix-road',
+        name: '东岸连接支路',
+        btnLabel: '铺设东岸连接支路',
+        gainLabel: '恢复 100% 连通',
+        costText: '花费 20 信用点 · 修复东侧断路缺口，2 栋海景建筑立即接入路网',
+        gainValue: 1,
+        gx: 11.5, gz: 4,
+        focusGx: 13, focusGz: 4,
+        title: '东岸海湾建筑道路断连',
+        descSevere: '东岸海景宅与灯塔工作室通往主干道的支路中断，人员通勤与能源调度受阻。点击一键铺路即可实时贯通。',
+        descMild: '东岸支路存在断连缺口，建议一键铺设连接道路恢复完整路网。',
+      },
+    };
+
+    const state = {
+      preset: 'power',      // Default start on power shortage + night for immediate visual impact? Wait: let's start on 'normal' or 'power'? Let's start on 'power' + 'night' OR 'normal'? User can switch with 1 click! Actually starting on 'power' + 'night' shows the hero showcase immediately upon opening! Let's check user request: "顶部场景预设一键切换：正常运行 / 电力短缺 / ... 昼夜切换". Starting on 'power' + 'night' + 'severe' immediately wows the viewer on open AND lets them click "正常运行" or "一键补救" right away.
+      severity: 'severe',
+      timeOfDay: 'night',
+      heatmap: 'off',       // 'off' | 'power' | 'compute' | 'water'
+      builtFixes: {
+        power: false,
+        compute: false,
+        water: false,
+        road: false,
+      },
+      selectedRes: null,
+      selectedBuildingId: null,
+      activeEngine: 'initializing',
+      fpsValue: 30,
+    };
+
+    // Computed simulation metrics
+    function computeMetrics() {
+      const cfg = PRESETS[state.preset][state.severity];
+      const powerSupply = cfg.power[0] + (state.builtFixes.power ? REMEDIATIONS.power.gainValue : 0);
+      const powerDemand = cfg.power[1];
+      const powerRatio = powerSupply / powerDemand;
+
+      const computeSupply = cfg.compute[0] + (state.builtFixes.compute ? REMEDIATIONS.compute.gainValue : 0);
+      const computeDemand = cfg.compute[1];
+      const computeRatio = computeSupply / computeDemand;
+
+      const waterSupply = cfg.water[0] + (state.builtFixes.water ? REMEDIATIONS.water.gainValue : 0);
+      const waterDemand = cfg.water[1];
+      const waterRatio = waterSupply / waterDemand;
+
+      const roadBroken = cfg.roadBroken && !state.builtFixes.road;
+
+      const classify = (ratio) => ratio >= 1 ? 'ok' : (ratio >= 0.7 ? 'mild' : 'severe');
+      const powerStatus = classify(powerRatio);
+      const computeStatus = classify(computeRatio);
+      const waterStatus = classify(waterRatio);
+      // Road disconnect in mild mode stays mild banner; in severe mode shows rooftop bubbles
+      const roadStatus = !roadBroken ? 'ok' : (state.severity === 'mild' && state.preset === 'road' ? 'mild' : 'severe');
+
+      // CBD output efficiency
+      let cbdEfficiency = 100;
+      if (computeStatus === 'severe') cbdEfficiency = Math.max(40, Math.round(computeRatio * 100));
+      else if (computeStatus === 'mild') cbdEfficiency = Math.round(computeRatio * 100);
+      if (powerStatus === 'severe') cbdEfficiency = Math.min(cbdEfficiency, 55);
+
+      // Livability calculation
+      let livability = 94;
+      if (waterStatus === 'severe') livability -= 30;
+      else if (waterStatus === 'mild') livability -= 9;
+      if (powerStatus === 'severe') livability -= 16;
+      else if (powerStatus === 'mild') livability -= 5;
+      if (roadBroken) livability -= 7;
+      livability = Math.max(38, Math.min(98, livability));
+
+      const issues = [];
+      if (powerStatus !== 'ok') issues.push({ res: 'power', status: powerStatus, ratio: powerRatio, supply: powerSupply, demand: powerDemand });
+      if (computeStatus !== 'ok') issues.push({ res: 'compute', status: computeStatus, ratio: computeRatio, supply: computeSupply, demand: computeDemand });
+      if (waterStatus !== 'ok') issues.push({ res: 'water', status: waterStatus, ratio: waterRatio, supply: waterSupply, demand: waterDemand });
+      if (roadStatus !== 'ok') issues.push({ res: 'road', status: roadStatus, ratio: 0, supply: 0, demand: 1 });
+
+      return {
+        power: { supply: powerSupply, demand: powerDemand, ratio: powerRatio, pct: Math.round(powerRatio * 100), status: powerStatus },
+        compute: { supply: computeSupply, demand: computeDemand, ratio: computeRatio, pct: Math.round(computeRatio * 100), status: computeStatus },
+        water: { supply: waterSupply, demand: waterDemand, ratio: waterRatio, pct: Math.round(waterRatio * 100), status: waterStatus },
+        road: { broken: roadBroken, status: roadStatus },
+        cbdEfficiency,
+        livability,
+        issues,
+      };
+    }
+
+    // =========================================================================
+    // 3. CAMERA CONTROLLER STATE (Shared between WebGL 3D & 2.5D Fallback)
+    // =========================================================================
+    const cameraRig = {
+      yaw: -0.68,
+      pitch: 0.60,
+      distance: 32.5,
+      targetX: 0.2,
+      targetZ: 0.4,
+      goalYaw: -0.68,
+      goalPitch: 0.60,
+      goalDistance: 32.5,
+      goalTargetX: 0.2,
+      goalTargetZ: 0.4,
+      dragging: false,
+      dragButton: 0,
+      lastX: 0,
+      lastY: 0,
+    };
+
+    function focusWorld(wx, wz, distance = 19, yaw = -0.62, pitch = 0.56) {
+      cameraRig.goalTargetX = wx;
+      cameraRig.goalTargetZ = wz;
+      cameraRig.goalDistance = distance;
+      cameraRig.goalYaw = yaw;
+      cameraRig.goalPitch = pitch;
+    }
+
+    function resetCamera() {
+      cameraRig.goalTargetX = 0.2;
+      cameraRig.goalTargetZ = 0.4;
+      cameraRig.goalDistance = 32.5;
+      cameraRig.goalYaw = -0.68;
+      cameraRig.goalPitch = 0.60;
+    }
+
+    // =========================================================================
+    // 4. DYNAMIC THREE.JS LOADER WITH TIMEOUT + GRACEFUL 2.5D FALLBACK
+    // =========================================================================
+    async function loadThreeWithTimeout(url, timeoutMs = 3500) {
+      return Promise.race([
+        import(url),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), timeoutMs)),
+      ]);
+    }
+
+    async function acquireThree() {
+      const candidates = [
+        '../../../frontend/node_modules/three/build/three.module.js',
+        'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js',
+        'https://unpkg.com/three@0.170.0/build/three.module.js',
+      ];
+      for (const url of candidates) {
+        try {
+          const mod = await loadThreeWithTimeout(url, 3200);
+          if (mod && mod.WebGLRenderer && mod.Scene) return mod;
+        } catch (_) {
+          // Try next candidate quietly
+        }
+      }
+      return null;
+    }
+
+    // =========================================================================
+    // 5. THREE.JS 3D SCENE ENGINE
+    // =========================================================================
+    class ThreeWorldEngine {
+      constructor(THREE, canvas) {
+        this.THREE = THREE;
+        this.canvas = canvas;
+        this.renderer = new THREE.WebGLRenderer({
+          canvas,
+          antialias: true,
+          powerPreference: 'low-power',
+        });
+        this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+        this.renderer.setSize(window.innerWidth, window.innerHeight);
+        this.renderer.shadowMap.enabled = true;
+        this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        this.renderer.toneMappingExposure = 1.08;
+
+        this.scene = new THREE.Scene();
+        this.scene.background = new THREE.Color(0x0b1220);
+        this.scene.fog = new THREE.FogExp2(0x0b1220, 0.0115);
+
+        this.camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.5, 160);
+
+        this.grassMeshes = [];
+        this.resGrassMeshes = [];
+        this.treeCrowns = [];
+        this.buildingVisuals = new Map();
+        this.streetLights = [];
+        this.brokenRoadGroup = null;
+        this.repairedRoadGroup = null;
+        this.remedyGroups = {};
+        this.remedyAnim = { power: 0, compute: 0, water: 0, road: 0 };
+        this.pulseWaves = [];
+        this.heatMeshes = [];
+        this.shortageGroundRings = [];
+        this.computeHalos = [];
+        this.boatGroup = null;
+        this.oceanMesh = null;
+        this.raycaster = new THREE.Raycaster();
+        this.clickTargets = [];
+
+        this.setupLights();
+        this.buildWorld();
+        this.buildHeatmapLayer();
+        this.buildRemediationMeshes();
+        this.applyEnvironment(1.0); // instant initial mood
+      }
+
+      setupLights() {
+        const { THREE } = this;
+        this.hemi = new THREE.HemisphereLight(0x6b93d6, 0x162032, 0.55);
+        this.scene.add(this.hemi);
+
+        this.sun = new THREE.DirectionalLight(0xc2d8ff, 0.85);
+        this.sun.position.set(22, 32, 16);
+        this.sun.castShadow = true;
+        this.sun.shadow.mapSize.set(1024, 1024);
+        this.sun.shadow.camera.left = -24;
+        this.sun.shadow.camera.right = 24;
+        this.sun.shadow.camera.top = 24;
+        this.sun.shadow.camera.bottom = -24;
+        this.sun.shadow.bias = -0.0005;
+        this.scene.add(this.sun);
+
+        this.rim = new THREE.DirectionalLight(0x38bdf8, 0.32);
+        this.rim.position.set(-18, 12, -16);
+        this.scene.add(this.rim);
+      }
+
+      buildWorld() {
+        const { THREE } = this;
+
+        // Deep ocean plane extending far beyond peninsula
+        const oceanGeo = new THREE.PlaneGeometry(140, 140, 28, 28);
+        oceanGeo.rotateX(-Math.PI / 2);
+        this.oceanMat = new THREE.MeshStandardMaterial({
+          color: 0x0f3b5c,
+          roughness: 0.28,
+          metalness: 0.18,
+          flatShading: true,
+        });
+        this.oceanMesh = new THREE.Mesh(oceanGeo, this.oceanMat);
+        this.oceanMesh.position.y = -0.34;
+        this.oceanMesh.receiveShadow = true;
+        this.scene.add(this.oceanMesh);
+
+        // Save base ocean vertices for gentle wave animation
+        this.oceanBaseY = Float32Array.from(oceanGeo.attributes.position.array);
+
+        // Land tile geometries
+        const landGeo = new THREE.BoxGeometry(TILE * 0.995, 0.56, TILE * 0.995);
+        const roadGeo = new THREE.BoxGeometry(TILE * 0.995, 0.58, TILE * 0.995);
+        const sandGeo = new THREE.BoxGeometry(TILE * 0.995, 0.36, TILE * 0.995);
+        const dashGeo = new THREE.PlaneGeometry(0.42, 0.09);
+        dashGeo.rotateX(-Math.PI / 2);
+
+        const roadMat = new THREE.MeshStandardMaterial({ color: 0x2b3340, roughness: 0.88, metalness: 0.05 });
+        const sandMat = new THREE.MeshStandardMaterial({ color: 0xd9c398, roughness: 0.92, metalness: 0.02 });
+        const dashMat = new THREE.MeshBasicMaterial({ color: 0xc9d1d9, transparent: true, opacity: 0.65 });
+        const pierMat = new THREE.MeshStandardMaterial({ color: 0x8b6240, roughness: 0.85 });
+
+        this.brokenRoadGroup = new THREE.Group();
+        this.repairedRoadGroup = new THREE.Group();
+        this.scene.add(this.brokenRoadGroup);
+        this.scene.add(this.repairedRoadGroup);
+
+        for (let gz = 0; gz < GRID_H; gz++) {
+          for (let gx = 0; gx < GRID_W; gx++) {
+            const t = getTerrainAt(gx, gz);
+            const { x, z } = gridToWorld(gx, gz);
+
+            if (t === 'W') continue;
+
+            if (t === 'P') {
+              // Wooden pier
+              const deck = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.14, TILE), pierMat);
+              deck.position.set(x, 0.06, z);
+              deck.castShadow = true;
+              deck.receiveShadow = true;
+              this.scene.add(deck);
+              for (const dx of [-0.6, 0.6]) {
+                const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.9, 6), pierMat);
+                post.position.set(x + dx, -0.22, z);
+                this.scene.add(post);
+              }
+              continue;
+            }
+
+            if (t === 'S') {
+              const mesh = new THREE.Mesh(sandGeo, sandMat);
+              mesh.position.set(x, -0.14, z);
+              mesh.receiveShadow = true;
+              this.scene.add(mesh);
+              continue;
+            }
+
+            if (t === 'R') {
+              const mesh = new THREE.Mesh(roadGeo, roadMat);
+              mesh.position.set(x, -0.02, z);
+              mesh.receiveShadow = true;
+              this.scene.add(mesh);
+
+              // Lane markings
+              const dash = new THREE.Mesh(dashGeo, dashMat);
+              if (gz === 4 && gx !== 7) {
+                dash.position.set(x, 0.285, z);
+              } else if (gx === 7 && gz !== 4) {
+                dash.rotation.y = Math.PI / 2;
+                dash.position.set(x, 0.285, z);
+              } else {
+                dash.visible = false;
+              }
+              this.scene.add(dash);
+              continue;
+            }
+
+            if (t === 'B') {
+              // Breakable east spur road: holds both broken hazard version & repaired road version
+              const dirtMat = new THREE.MeshStandardMaterial({ color: 0x5c5346, roughness: 0.96 });
+              const dirt = new THREE.Mesh(new THREE.BoxGeometry(TILE * 0.99, 0.46, TILE * 0.99), dirtMat);
+              dirt.position.set(x, -0.08, z);
+              dirt.receiveShadow = true;
+              this.brokenRoadGroup.add(dirt);
+
+              // Red-amber roadblock barricades
+              const barMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xd97706, emissiveIntensity: 0.45, roughness: 0.5 });
+              const bar = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.42, 1.35), barMat);
+              bar.position.set(x, 0.34, z);
+              bar.castShadow = true;
+              this.brokenRoadGroup.add(bar);
+
+              // Glowing dashed break ring
+              const ringGeo = new THREE.RingGeometry(0.62, 0.78, 24);
+              ringGeo.rotateX(-Math.PI / 2);
+              const ringMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.55, side: THREE.DoubleSide });
+              const ring = new THREE.Mesh(ringGeo, ringMat);
+              ring.position.set(x, 0.18, z);
+              ring.userData = { pulsePhase: gx };
+              this.brokenRoadGroup.add(ring);
+
+              // Repaired version
+              const repMesh = new THREE.Mesh(roadGeo, roadMat);
+              repMesh.position.set(x, -0.02, z);
+              repMesh.receiveShadow = true;
+              this.repairedRoadGroup.add(repMesh);
+              const repDash = new THREE.Mesh(dashGeo, dashMat);
+              repDash.position.set(x, 0.285, z);
+              this.repairedRoadGroup.add(repDash);
+              continue;
+            }
+
+            // Grass tile (residential zone has separate material reference for water-shortage yellowing!)
+            const isResZone = gx <= 6 && gz <= 9;
+            const gMat = new THREE.MeshStandardMaterial({
+              color: isResZone ? 0x3f7a4c : 0x3a6f47,
+              roughness: 0.92,
+              metalness: 0.02,
+            });
+            const gMesh = new THREE.Mesh(landGeo, gMat);
+            gMesh.position.set(x, -0.03, z);
+            gMesh.receiveShadow = true;
+            this.scene.add(gMesh);
+            this.grassMeshes.push(gMesh);
+            if (isResZone) this.resGrassMeshes.push(gMesh);
+          }
+        }
+
+        // Subtle reserved pads for remediation buildings
+        this.buildReservedPad(REMEDIATIONS.power.gx, REMEDIATIONS.power.gz, 0xd29922);
+        this.buildReservedPad(REMEDIATIONS.compute.gx, REMEDIATIONS.compute.gz, 0xa371f7);
+        this.buildReservedPad(REMEDIATIONS.water.gx, REMEDIATIONS.water.gz, 0x38bdf8);
+
+        // Streetlights along main cross avenue
+        const lampCoords = [
+          [2, 3.35], [5, 3.35], [9, 3.35], [6.35, 1.5], [6.35, 6.5], [6.35, 9.2],
+        ];
+        for (const [lx, lz] of lampCoords) {
+          this.createStreetLight(lx, lz);
+        }
+
+        // Trees
+        for (const tr of TREES) {
+          this.createLowPolyTree(tr);
+        }
+
+        // Moored coastal sailboat near pier
+        this.createSailboat(9.1, 11.4);
+
+        // Core buildings
+        for (const b of BUILDINGS) {
+          this.createBuilding(b);
+        }
+      }
+
+      buildReservedPad(gx, gz, accentHex) {
+        const { THREE } = this;
+        const { x, z } = gridToWorld(gx, gz);
+        const frame = new THREE.Mesh(
+          new THREE.RingGeometry(0.72, 0.84, 4),
+          new THREE.MeshBasicMaterial({ color: accentHex, transparent: true, opacity: 0.28, side: THREE.DoubleSide })
+        );
+        frame.rotation.x = -Math.PI / 2;
+        frame.rotation.z = Math.PI / 4;
+        frame.position.set(x, 0.265, z);
+        this.scene.add(frame);
+      }
+
+      createStreetLight(gx, gz) {
+        const { THREE } = this;
+        const { x, z } = gridToWorld(gx, gz);
+        const group = new THREE.Group();
+        const pole = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.035, 0.045, 1.25, 6),
+          new THREE.MeshStandardMaterial({ color: 0x6e7681, metalness: 0.4, roughness: 0.5 })
+        );
+        pole.position.y = 0.62;
+        group.add(pole);
+
+        const bulbMat = new THREE.MeshStandardMaterial({
+          color: 0xffefc2,
+          emissive: 0xffcf70,
+          emissiveIntensity: 1.5,
+          roughness: 0.2,
+        });
+        const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), bulbMat);
+        bulb.position.y = 1.28;
+        group.add(bulb);
+
+        // Soft ground pool of light
+        const poolMat = new THREE.MeshBasicMaterial({
+          color: 0xffcf70,
+          transparent: true,
+          opacity: 0.22,
+          depthWrite: false,
+        });
+        const pool = new THREE.Mesh(new THREE.CircleGeometry(0.95, 16), poolMat);
+        pool.rotation.x = -Math.PI / 2;
+        pool.position.y = 0.04;
+        group.add(pool);
+
+        group.position.set(x, 0.25, z);
+        this.scene.add(group);
+        this.streetLights.push({ bulbMat, poolMat });
+      }
+
+      createLowPolyTree(tr) {
+        const { THREE } = this;
+        const { x, z } = gridToWorld(tr.gx, tr.gz);
+        const g = new THREE.Group();
+        const trunk = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.08 * tr.s, 0.12 * tr.s, 0.55 * tr.s, 6),
+          new THREE.MeshStandardMaterial({ color: 0x6e4e35, roughness: 0.9 })
+        );
+        trunk.position.y = 0.27 * tr.s;
+        trunk.castShadow = true;
+        g.add(trunk);
+
+        const crownMat = new THREE.MeshStandardMaterial({
+          color: tr.resZone ? 0x3b8c52 : 0x2f7a4b,
+          roughness: 0.85,
+          flatShading: true,
+        });
+        const crown = new THREE.Mesh(new THREE.ConeGeometry(0.48 * tr.s, 1.25 * tr.s, 6), crownMat);
+        crown.position.y = 0.98 * tr.s;
+        crown.castShadow = true;
+        g.add(crown);
+
+        g.position.set(x, 0.25, z);
+        this.scene.add(g);
+        this.treeCrowns.push({ mat: crownMat, resZone: tr.resZone });
+      }
+
+      createSailboat(gx, gz) {
+        const { THREE } = this;
+        const { x, z } = gridToWorld(gx, gz);
+        const g = new THREE.Group();
+        const hull = new THREE.Mesh(
+          new THREE.BoxGeometry(0.65, 0.22, 1.35),
+          new THREE.MeshStandardMaterial({ color: 0xe6edf3, roughness: 0.5 })
+        );
+        hull.position.y = 0.06;
+        g.add(hull);
+        const mast = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.025, 0.025, 1.3, 6),
+          new THREE.MeshStandardMaterial({ color: 0x8b949e })
+        );
+        mast.position.y = 0.72;
+        g.add(mast);
+        const sail = new THREE.Mesh(
+          new THREE.ConeGeometry(0.45, 1.05, 3),
+          new THREE.MeshStandardMaterial({ color: 0x58a6ff, roughness: 0.6, flatShading: true })
+        );
+        sail.position.set(0.12, 0.78, 0);
+        sail.rotation.y = Math.PI / 4;
+        g.add(sail);
+        g.position.set(x, -0.22, z);
+        g.rotation.y = 0.55;
+        this.scene.add(g);
+        this.boatGroup = g;
+      }
+
+      createBuilding(b) {
+        const { THREE } = this;
+        const { x, z } = gridToWorld(b.gx, b.gz);
+        const group = new THREE.Group();
+        group.position.set(x, 0.25, z);
+
+        const bodyMat = new THREE.MeshStandardMaterial({
+          color: b.color,
+          roughness: b.kind === 'cbd' ? 0.36 : 0.78,
+          metalness: b.kind === 'cbd' ? 0.35 : 0.08,
+        });
+
+        let windowMat = null;
+        let topHeight = b.h + 0.5;
+
+        if (b.kind === 'water_tower') {
+          // Stilts + cylindrical blue water tank
+          const legMat = new THREE.MeshStandardMaterial({ color: 0x6e7681, metalness: 0.45, roughness: 0.5 });
+          for (const [dx, dz] of [[-0.4, -0.4], [0.4, -0.4], [-0.4, 0.4], [0.4, 0.4]]) {
+            const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 2.0, 6), legMat);
+            leg.position.set(dx, 1.0, dz);
+            leg.castShadow = true;
+            group.add(leg);
+          }
+          const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.75, 1.15, 12), bodyMat);
+          tank.position.y = 2.45;
+          tank.castShadow = true;
+          group.add(tank);
+          const cap = new THREE.Mesh(
+            new THREE.ConeGeometry(0.82, 0.52, 12),
+            new THREE.MeshStandardMaterial({ color: b.roof, roughness: 0.5, flatShading: true })
+          );
+          cap.position.y = 3.28;
+          group.add(cap);
+          topHeight = 3.85;
+        } else if (b.kind === 'power_plant') {
+          // Main generator hall + twin smokestacks + amber status bar
+          const hall = new THREE.Mesh(new THREE.BoxGeometry(b.w, 1.5, b.d), bodyMat);
+          hall.position.y = 0.75;
+          hall.castShadow = true;
+          hall.receiveShadow = true;
+          group.add(hall);
+          const stackMat = new THREE.MeshStandardMaterial({ color: 0x8b949e, roughness: 0.6 });
+          for (const dx of [-0.42, 0.42]) {
+            const stack = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.24, 2.4, 10), stackMat);
+            stack.position.set(dx, 1.45, -0.25);
+            stack.castShadow = true;
+            group.add(stack);
+          }
+          windowMat = new THREE.MeshStandardMaterial({
+            color: 0xffd166, emissive: 0xf59e0b, emissiveIntensity: 0.9, roughness: 0.3,
+          });
+          const strip = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.04, 0.22, b.d + 0.04), windowMat);
+          strip.position.y = 1.15;
+          group.add(strip);
+          topHeight = 3.1;
+        } else if (b.kind === 'compute_hub') {
+          const base = new THREE.Mesh(new THREE.BoxGeometry(b.w, b.h, b.d), bodyMat);
+          base.position.y = b.h / 2;
+          base.castShadow = true;
+          group.add(base);
+          windowMat = new THREE.MeshStandardMaterial({
+            color: 0x8be9fd, emissive: 0x58a6ff, emissiveIntensity: 1.25, roughness: 0.2,
+          });
+          for (let i = 0; i < 3; i++) {
+            const bar = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.04, 0.14, b.d + 0.04), windowMat);
+            bar.position.y = 0.65 + i * 0.62;
+            group.add(bar);
+          }
+          const dish = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.45, 0.12, 0.38, 10),
+            new THREE.MeshStandardMaterial({ color: 0xc9d1d9, metalness: 0.5, roughness: 0.3 })
+          );
+          dish.position.y = b.h + 0.28;
+          group.add(dish);
+          topHeight = b.h + 0.95;
+        } else {
+          // Residential / Hospital / CBD / Isolated
+          const body = new THREE.Mesh(new THREE.BoxGeometry(b.w, b.h, b.d), bodyMat);
+          body.position.y = b.h / 2;
+          body.castShadow = true;
+          body.receiveShadow = true;
+          body.userData = { buildingId: b.id };
+          this.clickTargets.push(body);
+          group.add(body);
+
+          // Roof styling
+          if (b.kind === 'residential' || b.kind === 'isolated') {
+            const roof = new THREE.Mesh(
+              new THREE.ConeGeometry(Math.max(b.w, b.d) * 0.78, 0.85, 4),
+              new THREE.MeshStandardMaterial({ color: b.roof, roughness: 0.72, flatShading: true })
+            );
+            roof.rotation.y = Math.PI / 4;
+            roof.position.y = b.h + 0.42;
+            roof.castShadow = true;
+            group.add(roof);
+            topHeight = b.h + 1.15;
+          } else if (b.kind === 'hospital') {
+            const parapet = new THREE.Mesh(
+              new THREE.BoxGeometry(b.w + 0.08, 0.18, b.d + 0.08),
+              new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.4 })
+            );
+            parapet.position.y = b.h + 0.09;
+            group.add(parapet);
+            // Rooftop medical cross
+            const crossMat = new THREE.MeshStandardMaterial({ color: 0xf85149, emissive: 0xf85149, emissiveIntensity: 0.5 });
+            const c1 = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.08, 0.22), crossMat);
+            const c2 = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.08, 0.7), crossMat);
+            c1.position.y = b.h + 0.22;
+            c2.position.y = b.h + 0.22;
+            group.add(c1, c2);
+            topHeight = b.h + 0.75;
+          } else if (b.kind === 'cbd') {
+            // Sleek stepped crown + glowing rooftop rim
+            const crown = new THREE.Mesh(
+              new THREE.BoxGeometry(b.w * 0.74, 0.52, b.d * 0.74),
+              new THREE.MeshStandardMaterial({ color: 0x263447, metalness: 0.45, roughness: 0.35 })
+            );
+            crown.position.y = b.h + 0.26;
+            group.add(crown);
+            const spire = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.03, 0.05, 0.9, 6),
+              new THREE.MeshStandardMaterial({ color: 0x9fb3c8, metalness: 0.6 })
+            );
+            spire.position.y = b.h + 0.85;
+            group.add(spire);
+            topHeight = b.h + 1.45;
+          }
+
+          // Illuminated window bands (these dim dramatically during power outage!)
+          const isWarm = b.kind === 'residential' || b.kind === 'isolated';
+          windowMat = new THREE.MeshStandardMaterial({
+            color: isWarm ? 0xffe4a0 : (b.kind === 'hospital' ? 0xd8f3ff : 0x8ecaff),
+            emissive: isWarm ? 0xffbe55 : (b.kind === 'hospital' ? 0x7dd3fc : 0x58a6ff),
+            emissiveIntensity: 1.15,
+            roughness: 0.22,
+            metalness: 0.2,
+          });
+
+          const step = (b.h - 0.55) / Math.max(1, b.floors);
+          for (let f = 0; f < b.floors; f++) {
+            const wy = 0.55 + f * step;
+            const winBand = new THREE.Mesh(
+              new THREE.BoxGeometry(b.w + 0.035, Math.min(0.28, step * 0.48), b.d + 0.035),
+              windowMat
+            );
+            winBand.position.y = wy;
+            group.add(winBand);
+          }
+
+          // CBD slowdown halo ring (visible during Compute Overload!)
+          if (b.kind === 'cbd') {
+            const haloGeo = new THREE.TorusGeometry(Math.max(b.w, b.d) * 0.82, 0.065, 8, 32);
+            haloGeo.rotateX(Math.PI / 2);
+            const haloMat = new THREE.MeshBasicMaterial({
+              color: 0xa371f7,
+              transparent: true,
+              opacity: 0,
+            });
+            const halo = new THREE.Mesh(haloGeo, haloMat);
+            halo.position.y = b.h * 0.55;
+            group.add(halo);
+
+            const baseRingGeo = new THREE.RingGeometry(1.1, 1.38, 28);
+            baseRingGeo.rotateX(-Math.PI / 2);
+            const baseRingMat = new THREE.MeshBasicMaterial({
+              color: 0xff7b47,
+              transparent: true,
+              opacity: 0,
+              side: THREE.DoubleSide,
+              depthWrite: false,
+            });
+            const baseRing = new THREE.Mesh(baseRingGeo, baseRingMat);
+            baseRing.position.y = 0.05;
+            group.add(baseRing);
+
+            this.computeHalos.push({ halo, haloMat, baseRing, baseRingMat, baseY: b.h * 0.55, phase: b.gx * 0.7 });
+          }
+        }
+
+        // Ground shortage glow disc under affected buildings (soft pulsing power/water heat zone)
+        let groundRingMat = null;
+        if (b.affectedBy.length > 0) {
+          const disc = new THREE.Mesh(
+            new THREE.CircleGeometry(1.55, 24),
+            new THREE.MeshBasicMaterial({
+              color: 0xf85149,
+              transparent: true,
+              opacity: 0,
+              depthWrite: false,
+            })
+          );
+          disc.rotation.x = -Math.PI / 2;
+          disc.position.y = 0.035;
+          group.add(disc);
+          groundRingMat = disc.material;
+          this.shortageGroundRings.push({ b, mesh: disc, mat: groundRingMat, phase: b.gx * 0.5 + b.gz * 0.4 });
+        }
+
+        this.scene.add(group);
+        this.buildingVisuals.set(b.id, {
+          def: b,
+          group,
+          bodyMat,
+          baseBodyColor: new THREE.Color(b.color),
+          windowMat,
+          baseWinColor: windowMat ? windowMat.color.clone() : null,
+          baseEmissive: windowMat ? windowMat.emissive.clone() : null,
+          worldPos: new THREE.Vector3(x, 0.25 + topHeight, z),
+          groundRingMat,
+        });
+      }
+
+      buildHeatmapLayer() {
+        const { THREE } = this;
+        const planeGeo = new THREE.PlaneGeometry(TILE * 0.96, TILE * 0.96);
+        planeGeo.rotateX(-Math.PI / 2);
+
+        for (let gz = 0; gz < GRID_H; gz++) {
+          for (let gx = 0; gx < GRID_W; gx++) {
+            const t = getTerrainAt(gx, gz);
+            if (t === 'W' || t === 'P') continue;
+            const { x, z } = gridToWorld(gx, gz);
+            const mat = new THREE.MeshBasicMaterial({
+              color: 0x3fb950,
+              transparent: true,
+              opacity: 0,
+              depthWrite: false,
+            });
+            const mesh = new THREE.Mesh(planeGeo, mat);
+            mesh.position.set(x, 0.295, z);
+            mesh.visible = false;
+            this.scene.add(mesh);
+            this.heatMeshes.push({ gx, gz, mesh, mat });
+          }
+        }
+      }
+
+      buildRemediationMeshes() {
+        const { THREE } = this;
+
+        // 1) Solar Power Plant (+45 Power)
+        {
+          const { x, z } = gridToWorld(REMEDIATIONS.power.gx, REMEDIATIONS.power.gz);
+          const g = new THREE.Group();
+          const pad = new THREE.Mesh(
+            new THREE.BoxGeometry(1.85, 0.14, 1.85),
+            new THREE.MeshStandardMaterial({ color: 0x30363d, roughness: 0.8 })
+          );
+          pad.position.y = 0.07;
+          g.add(pad);
+          const panelMat = new THREE.MeshStandardMaterial({
+            color: 0x1d4ed8, emissive: 0x38bdf8, emissiveIntensity: 0.45, roughness: 0.18, metalness: 0.6,
+          });
+          for (const rz of [-0.45, 0.35]) {
+            const panel = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.06, 0.58), panelMat);
+            panel.position.set(0, 0.46, rz);
+            panel.rotation.x = 0.38;
+            panel.castShadow = true;
+            g.add(panel);
+          }
+          const battery = new THREE.Mesh(
+            new THREE.BoxGeometry(0.42, 0.52, 0.42),
+            new THREE.MeshStandardMaterial({ color: 0x3fb950, emissive: 0x3fb950, emissiveIntensity: 0.5 })
+          );
+          battery.position.set(0.62, 0.35, -0.62);
+          g.add(battery);
+          g.position.set(x, 0.25, z);
+          g.visible = false;
+          this.scene.add(g);
+          this.remedyGroups.power = g;
+        }
+
+        // 2) Compute Data Center (+50 Compute)
+        {
+          const { x, z } = gridToWorld(REMEDIATIONS.compute.gx, REMEDIATIONS.compute.gz);
+          const g = new THREE.Group();
+          const body = new THREE.Mesh(
+            new THREE.BoxGeometry(1.65, 3.2, 1.65),
+            new THREE.MeshStandardMaterial({ color: 0x262a42, metalness: 0.45, roughness: 0.3 })
+          );
+          body.position.y = 1.6;
+          body.castShadow = true;
+          g.add(body);
+          const glowMat = new THREE.MeshStandardMaterial({
+            color: 0x7dd3fc, emissive: 0x58a6ff, emissiveIntensity: 1.4, roughness: 0.2,
+          });
+          for (let i = 0; i < 4; i++) {
+            const band = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.14, 1.7), glowMat);
+            band.position.y = 0.6 + i * 0.65;
+            g.add(band);
+          }
+          const crownRing = new THREE.Mesh(
+            new THREE.TorusGeometry(0.62, 0.06, 8, 24),
+            new THREE.MeshBasicMaterial({ color: 0x3fb950 })
+          );
+          crownRing.rotation.x = Math.PI / 2;
+          crownRing.position.y = 3.35;
+          g.add(crownRing);
+          g.position.set(x, 0.25, z);
+          g.visible = false;
+          this.scene.add(g);
+          this.remedyGroups.compute = g;
+        }
+
+        // 3) Desalination Water Tower (+45 Water)
+        {
+          const { x, z } = gridToWorld(REMEDIATIONS.water.gx, REMEDIATIONS.water.gz);
+          const g = new THREE.Group();
+          const base = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.75, 0.85, 0.8, 12),
+            new THREE.MeshStandardMaterial({ color: 0xd0d7de, roughness: 0.6 })
+          );
+          base.position.y = 0.4;
+          g.add(base);
+          const dome = new THREE.Mesh(
+            new THREE.SphereGeometry(0.78, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.6),
+            new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.55, roughness: 0.25 })
+          );
+          dome.position.y = 0.78;
+          dome.castShadow = true;
+          g.add(dome);
+          g.position.set(x, 0.25, z);
+          g.visible = false;
+          this.scene.add(g);
+          this.remedyGroups.water = g;
+        }
+      }
+
+      spawnConfirmationWave(gx, gz, colorHex) {
+        const { THREE } = this;
+        const { x, z } = gridToWorld(gx, gz);
+        const mesh = new THREE.Mesh(
+          new THREE.RingGeometry(0.5, 0.9, 32),
+          new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false })
+        );
+        mesh.rotation.x = -Math.PI / 2;
+        mesh.position.set(x, 0.34, z);
+        this.scene.add(mesh);
+        this.pulseWaves.push({ mesh, age: 0 });
+      }
+
+      applyEnvironment(lerpRate) {
+        const { THREE } = this;
+        const isNight = state.timeOfDay === 'night';
+        const targetBg = new THREE.Color(isNight ? 0x0b1526 : 0xa8d4f0);
+        this.scene.background.lerp(targetBg, lerpRate);
+        this.scene.fog.color.lerp(targetBg, lerpRate);
+        this.scene.fog.density += ((isNight ? 0.0082 : 0.0052) - this.scene.fog.density) * lerpRate;
+
+        const targetOcean = new THREE.Color(isNight ? 0x164a72 : 0x2482b8);
+        this.oceanMat.color.lerp(targetOcean, lerpRate);
+
+        this.hemi.intensity += ((isNight ? 0.66 : 1.18) - this.hemi.intensity) * lerpRate;
+        this.sun.intensity += ((isNight ? 0.82 : 1.65) - this.sun.intensity) * lerpRate;
+        this.sun.color.lerp(new THREE.Color(isNight ? 0x9bc4f8 : 0xfff4de), lerpRate);
+        this.rim.intensity += ((isNight ? 0.55 : 0.20) - this.rim.intensity) * lerpRate;
+      }
+
+      update(dt, elapsed, metrics) {
+        const { THREE } = this;
+        const lerpRate = Math.min(1, dt * 6);
+        const isNight = state.timeOfDay === 'night';
+
+        // Smooth camera interpolation
+        cameraRig.yaw += (cameraRig.goalYaw - cameraRig.yaw) * Math.min(1, dt * 7);
+        cameraRig.pitch += (cameraRig.goalPitch - cameraRig.pitch) * Math.min(1, dt * 7);
+        cameraRig.distance += (cameraRig.goalDistance - cameraRig.distance) * Math.min(1, dt * 7);
+        cameraRig.targetX += (cameraRig.goalTargetX - cameraRig.targetX) * Math.min(1, dt * 7);
+        cameraRig.targetZ += (cameraRig.goalTargetZ - cameraRig.targetZ) * Math.min(1, dt * 7);
+
+        const cx = cameraRig.targetX + Math.sin(cameraRig.yaw) * Math.cos(cameraRig.pitch) * cameraRig.distance;
+        const cy = Math.sin(cameraRig.pitch) * cameraRig.distance;
+        const cz = cameraRig.targetZ + Math.cos(cameraRig.yaw) * Math.cos(cameraRig.pitch) * cameraRig.distance;
+        this.camera.position.set(cx, cy, cz);
+        this.camera.lookAt(cameraRig.targetX, 0.9, cameraRig.targetZ);
+
+        // Day/night environment lerp
+        this.applyEnvironment(lerpRate);
+
+        // Gentle ocean waves & sailboat bob
+        const pos = this.oceanMesh.geometry.attributes.position;
+        for (let i = 0; i < pos.count; i++) {
+          const bx = this.oceanBaseY[i * 3];
+          const bz = this.oceanBaseY[i * 3 + 2];
+          pos.setY(i, Math.sin(bx * 0.16 + elapsed * 1.1) * 0.08 + Math.cos(bz * 0.18 + elapsed * 0.9) * 0.06);
+        }
+        pos.needsUpdate = true;
+        if (this.boatGroup) {
+          this.boatGroup.position.y = -0.22 + Math.sin(elapsed * 1.8) * 0.04;
+          this.boatGroup.rotation.z = Math.sin(elapsed * 1.3) * 0.04;
+        }
+
+        // Road disconnect state
+        this.brokenRoadGroup.visible = metrics.road.broken;
+        this.repairedRoadGroup.visible = !metrics.road.broken;
+
+        // Water shortage: grass & trees in residential district visibly dry out / yellow
+        const grassTarget = metrics.water.status === 'severe'
+          ? new THREE.Color(0x8a7d3e)
+          : (metrics.water.status === 'mild' ? new THREE.Color(0x637a45) : new THREE.Color(0x3f7a4c));
+        for (const gm of this.resGrassMeshes) {
+          gm.material.color.lerp(grassTarget, lerpRate);
+        }
+        const treeTarget = metrics.water.status === 'severe'
+          ? new THREE.Color(0x96853c)
+          : (metrics.water.status === 'mild' ? new THREE.Color(0x638547) : new THREE.Color(0x3b8c52));
+        for (const tc of this.treeCrowns) {
+          if (tc.resZone) tc.mat.color.lerp(treeTarget, lerpRate);
+        }
+
+        // Streetlights: warm at night, dimmed out during severe power outage
+        const lampOn = isNight && metrics.power.status !== 'severe';
+        const lampDim = isNight && metrics.power.status === 'severe';
+        for (const sl of this.streetLights) {
+          const targetEm = lampOn ? 1.5 : (lampDim ? 0.06 : 0.02);
+          sl.bulbMat.emissiveIntensity += (targetEm - sl.bulbMat.emissiveIntensity) * lerpRate;
+          const targetPool = lampOn ? 0.24 : 0.0;
+          sl.poolMat.opacity += (targetPool - sl.poolMat.opacity) * lerpRate;
+        }
+
+        // Building window lighting (Blackout effect during power outage!)
+        const darkWindowColor = new THREE.Color(0x3a475c);
+        const darkEmissive = new THREE.Color(0x0c1118);
+        const darkBodyTint = new THREE.Color(0x263142);
+
+        for (const vis of this.buildingVisuals.values()) {
+          const b = vis.def;
+          const isPowerOutSevere = metrics.power.status === 'severe' && b.affectedBy.includes('power');
+          const isPowerOutMild = metrics.power.status === 'mild' && b.affectedBy.includes('power');
+
+          if (vis.windowMat) {
+            if (isPowerOutSevere) {
+              vis.windowMat.color.lerp(darkWindowColor, lerpRate);
+              vis.windowMat.emissive.lerp(darkEmissive, lerpRate);
+              vis.windowMat.emissiveIntensity += (0.04 - vis.windowMat.emissiveIntensity) * lerpRate;
+            } else {
+              vis.windowMat.color.lerp(vis.baseWinColor, lerpRate);
+              vis.windowMat.emissive.lerp(vis.baseEmissive, lerpRate);
+              const baseInt = isNight ? (isPowerOutMild ? 0.65 : 1.35) : (isPowerOutMild ? 0.14 : 0.28);
+              vis.windowMat.emissiveIntensity += (baseInt - vis.windowMat.emissiveIntensity) * lerpRate;
+            }
+          }
+
+          // Slightly darken affected building facade during severe outage so blackout pops without losing 3D silhouette
+          const targetFacade = isPowerOutSevere
+            ? vis.baseBodyColor.clone().lerp(darkBodyTint, isNight ? 0.34 : 0.26)
+            : vis.baseBodyColor;
+          vis.bodyMat.color.lerp(targetFacade, lerpRate);
+        }
+
+        // Ground shortage glow discs (soft pulsing power/water shortage hot zones)
+        for (const item of this.shortageGroundRings) {
+          const b = item.b;
+          const showPower = metrics.power.status === 'severe' && b.affectedBy.includes('power');
+          const showWater = !showPower && metrics.water.status === 'severe' && b.affectedBy.includes('water');
+          const showRoad = !showPower && !showWater && metrics.road.status === 'severe' && b.affectedBy.includes('road');
+
+          if (showPower || showWater || showRoad) {
+            const pulse = 0.5 + 0.5 * Math.sin(elapsed * 2.8 + item.phase);
+            item.mat.color.setHex(showPower ? 0xf85149 : (showWater ? 0x38bdf8 : 0xf59e0b));
+            item.mat.opacity = (isNight ? 0.20 : 0.16) + pulse * 0.16;
+            const s = 0.94 + pulse * 0.14;
+            item.mesh.scale.set(s, s, 1);
+          } else {
+            item.mat.opacity += (0 - item.mat.opacity) * lerpRate;
+          }
+        }
+
+        // Compute overload slowdown halos on CBD towers (cyan-violet -> orange-red pulse)
+        const computeSevere = metrics.compute.status === 'severe';
+        const computeMild = metrics.compute.status === 'mild';
+        const colViolet = new THREE.Color(0xa371f7);
+        const colOrange = new THREE.Color(0xff7b47);
+        for (const ch of this.computeHalos) {
+          if (computeSevere || computeMild) {
+            const pulse = 0.5 + 0.5 * Math.sin(elapsed * 3.1 + ch.phase);
+            ch.haloMat.color.copy(colViolet).lerp(colOrange, pulse);
+            ch.haloMat.opacity = computeSevere ? (0.48 + pulse * 0.42) : 0.24;
+            ch.halo.position.y = ch.baseY + Math.sin(elapsed * 1.9 + ch.phase) * 0.45;
+            const hs = 0.98 + pulse * 0.12;
+            ch.halo.scale.set(hs, hs, 1);
+            ch.baseRingMat.color.copy(colViolet).lerp(colOrange, pulse);
+            ch.baseRingMat.opacity = computeSevere ? (0.25 + pulse * 0.25) : 0.0;
+          } else {
+            ch.haloMat.opacity += (0 - ch.haloMat.opacity) * lerpRate;
+            ch.baseRingMat.opacity += (0 - ch.baseRingMat.opacity) * lerpRate;
+          }
+        }
+
+        // Remediation buildings spring drop-in animation
+        for (const key of ['power', 'compute', 'water']) {
+          const g = this.remedyGroups[key];
+          if (!g) continue;
+          const built = state.builtFixes[key];
+          g.visible = built;
+          if (built) {
+            this.remedyAnim[key] = Math.min(1, this.remedyAnim[key] + dt * 3.4);
+            const t = this.remedyAnim[key];
+            const ease = 1 - Math.pow(1 - t, 3);
+            g.scale.set(ease, ease, ease);
+            g.position.y = 0.25 + (1 - ease) * 2.8;
+          } else {
+            this.remedyAnim[key] = 0;
+          }
+        }
+
+        // Confirmation pulse waves
+        for (let i = this.pulseWaves.length - 1; i >= 0; i--) {
+          const pw = this.pulseWaves[i];
+          pw.age += dt;
+          const s = 1 + pw.age * 5.8;
+          pw.mesh.scale.set(s, s, 1);
+          pw.mesh.material.opacity = Math.max(0, 0.85 * (1 - pw.age / 1.1));
+          if (pw.age >= 1.1) {
+            this.scene.remove(pw.mesh);
+            pw.mesh.geometry.dispose();
+            pw.mesh.material.dispose();
+            this.pulseWaves.splice(i, 1);
+          }
+        }
+
+        // Heatmap overlay update
+        this.updateHeatmap(elapsed, metrics);
+
+        this.renderer.render(this.scene, this.camera);
+      }
+
+      updateHeatmap(elapsed, metrics) {
+        const mode = state.heatmap;
+        const pulse = 0.5 + 0.5 * Math.sin(elapsed * 2.6);
+        for (const cell of this.heatMeshes) {
+          if (mode === 'off') {
+            cell.mesh.visible = false;
+            continue;
+          }
+          cell.mesh.visible = true;
+          const { gx, gz } = cell;
+          let colorHex = 0x3fb950;
+          let alpha = 0.16;
+
+          if (mode === 'power') {
+            const distMain = Math.hypot(gx - 11, gz - 1);
+            const distSolar = state.builtFixes.power ? Math.hypot(gx - REMEDIATIONS.power.gx, gz - REMEDIATIONS.power.gz) : 99;
+            const covered = distMain < 4.5 || distSolar < 6.5 || metrics.power.status === 'ok';
+            if (covered) {
+              colorHex = 0x3fb950;
+              alpha = 0.18;
+            } else if (metrics.power.status === 'severe') {
+              colorHex = 0xf85149;
+              alpha = 0.28 + pulse * 0.18;
+            } else {
+              colorHex = 0xd29922;
+              alpha = 0.24 + pulse * 0.1;
+            }
+          } else if (mode === 'compute') {
+            const inCbd = gx >= 5 && gx <= 12 && gz >= 1 && gz <= 8;
+            if (!inCbd) {
+              colorHex = 0x30363d;
+              alpha = 0.08;
+            } else if (metrics.compute.status === 'ok') {
+              colorHex = 0x58a6ff;
+              alpha = 0.24;
+            } else if (metrics.compute.status === 'severe') {
+              colorHex = pulse > 0.5 ? 0xff7b47 : 0xa371f7;
+              alpha = 0.34 + pulse * 0.18;
+            } else {
+              colorHex = 0xd29922;
+              alpha = 0.26 + pulse * 0.1;
+            }
+          } else if (mode === 'water') {
+            const distTower = Math.hypot(gx - 5, gz - 1);
+            const distDesal = state.builtFixes.water ? Math.hypot(gx - REMEDIATIONS.water.gx, gz - REMEDIATIONS.water.gz) : 99;
+            const inRes = gx <= 6 && gz <= 9;
+            if (metrics.water.status === 'ok' || distTower < 3.4 || distDesal < 5.8) {
+              colorHex = 0x38bdf8;
+              alpha = 0.20;
+            } else if (inRes && metrics.water.status === 'severe') {
+              colorHex = 0xf59e0b;
+              alpha = 0.30 + pulse * 0.16;
+            } else if (inRes) {
+              colorHex = 0xd29922;
+              alpha = 0.22;
+            } else {
+              colorHex = 0x38bdf8;
+              alpha = 0.10;
+            }
+          }
+          cell.mat.color.setHex(colorHex);
+          cell.mat.opacity = alpha;
+        }
+      }
+
+      projectBuildingTop(buildingId) {
+        const vis = this.buildingVisuals.get(buildingId);
+        if (!vis) return null;
+        const p = vis.worldPos.clone().project(this.camera);
+        if (p.z > 1) return null;
+        return {
+          x: (p.x * 0.5 + 0.5) * window.innerWidth,
+          y: (-p.y * 0.5 + 0.5) * window.innerHeight,
+        };
+      }
+
+      pickBuildingAt(clientX, clientY) {
+        const rect = this.canvas.getBoundingClientRect();
+        const ndc = {
+          x: ((clientX - rect.left) / rect.width) * 2 - 1,
+          y: -((clientY - rect.top) / rect.height) * 2 + 1,
+        };
+        this.raycaster.setFromCamera(ndc, this.camera);
+        const hits = this.raycaster.intersectObjects(this.clickTargets, false);
+        if (hits.length > 0) return hits[0].object.userData.buildingId;
+        return null;
+      }
+
+      resize() {
+        this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+        this.renderer.setSize(window.innerWidth, window.innerHeight);
+        this.camera.aspect = window.innerWidth / window.innerHeight;
+        this.camera.updateProjectionMatrix();
+      }
+    }
+
+    // =========================================================================
+    // 6. GRACEFUL CANVAS 2.5D ISOMETRIC FALLBACK ENGINE (Guaranteed zero blank!)
+    // =========================================================================
+    class IsoFallbackEngine {
+      constructor(canvas) {
+        this.canvas = canvas;
+        this.ctx = canvas.getContext('2d');
+        this.projectedTops = new Map();
+        this.resize();
+      }
+
+      resize() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+        this.w = window.innerWidth;
+        this.h = window.innerHeight;
+        this.canvas.width = Math.floor(this.w * dpr);
+        this.canvas.height = Math.floor(this.h * dpr);
+        this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      worldToIso(wx, wy, wz) {
+        const scale = 680 / Math.max(14, cameraRig.distance);
+        const cosY = Math.cos(cameraRig.yaw);
+        const sinY = Math.sin(cameraRig.yaw);
+        const dx = wx - cameraRig.targetX;
+        const dz = wz - cameraRig.targetZ;
+        const rx = dx * cosY - dz * sinY;
+        const rz = dx * sinY + dz * cosY;
+        const sx = this.w * 0.5 + rx * scale;
+        const sy = this.h * 0.54 + rz * scale * Math.sin(cameraRig.pitch) - wy * scale * Math.cos(cameraRig.pitch);
+        return { x: sx, y: sy, depth: rz };
+      }
+
+      spawnConfirmationWave() { /* handled cleanly in next frames */ }
+
+      update(dt, elapsed, metrics) {
+        const ctx = this.ctx;
+        const isNight = state.timeOfDay === 'night';
+        cameraRig.yaw += (cameraRig.goalYaw - cameraRig.yaw) * Math.min(1, dt * 7);
+        cameraRig.pitch += (cameraRig.goalPitch - cameraRig.pitch) * Math.min(1, dt * 7);
+        cameraRig.distance += (cameraRig.goalDistance - cameraRig.distance) * Math.min(1, dt * 7);
+        cameraRig.targetX += (cameraRig.goalTargetX - cameraRig.targetX) * Math.min(1, dt * 7);
+        cameraRig.targetZ += (cameraRig.goalTargetZ - cameraRig.targetZ) * Math.min(1, dt * 7);
+
+        ctx.fillStyle = isNight ? '#09101d' : '#8dc4e6';
+        ctx.fillRect(0, 0, this.w, this.h);
+
+        // Draw tiles sorted by depth
+        const tiles = [];
+        for (let gz = 0; gz < GRID_H; gz++) {
+          for (let gx = 0; gx < GRID_W; gx++) {
+            const { x, z } = gridToWorld(gx, gz);
+            const p = this.worldToIso(x, 0, z);
+            tiles.push({ gx, gz, x, z, t: getTerrainAt(gx, gz), depth: p.depth });
+          }
+        }
+        tiles.sort((a, b) => a.depth - b.depth);
+
+        for (const tile of tiles) {
+          const half = TILE * 0.49;
+          const corners = [
+            this.worldToIso(tile.x - half, 0, tile.z - half),
+            this.worldToIso(tile.x + half, 0, tile.z - half),
+            this.worldToIso(tile.x + half, 0, tile.z + half),
+            this.worldToIso(tile.x - half, 0, tile.z + half),
+          ];
+          ctx.beginPath();
+          ctx.moveTo(corners[0].x, corners[0].y);
+          for (let i = 1; i < 4; i++) ctx.lineTo(corners[i].x, corners[i].y);
+          ctx.closePath();
+
+          if (tile.t === 'W') ctx.fillStyle = isNight ? '#0e3454' : '#2482b8';
+          else if (tile.t === 'S') ctx.fillStyle = isNight ? '#6e634c' : '#d9c398';
+          else if (tile.t === 'P') ctx.fillStyle = '#8b6240';
+          else if (tile.t === 'R' || (tile.t === 'B' && !metrics.road.broken)) ctx.fillStyle = '#2d3645';
+          else if (tile.t === 'B') ctx.fillStyle = '#6b4d2b';
+          else {
+            const isRes = tile.gx <= 6 && tile.gz <= 9;
+            if (isRes && metrics.water.status === 'severe') ctx.fillStyle = isNight ? '#4d4726' : '#8a7d3e';
+            else ctx.fillStyle = isNight ? '#21452d' : '#3f7a4c';
+          }
+          ctx.fill();
+        }
+
+        // Draw buildings sorted by depth
+        const items = BUILDINGS.map((b) => {
+          const { x, z } = gridToWorld(b.gx, b.gz);
+          return { b, x, z, depth: this.worldToIso(x, 0, z).depth };
+        });
+        items.sort((a, b) => a.depth - b.depth);
+
+        for (const it of items) {
+          const { b, x, z } = it;
+          const hw = b.w * 0.5;
+          const hd = b.d * 0.5;
+          const base = [
+            this.worldToIso(x - hw, 0, z - hd),
+            this.worldToIso(x + hw, 0, z - hd),
+            this.worldToIso(x + hw, 0, z + hd),
+            this.worldToIso(x - hw, 0, z + hd),
+          ];
+          const top = [
+            this.worldToIso(x - hw, b.h, z - hd),
+            this.worldToIso(x + hw, b.h, z - hd),
+            this.worldToIso(x + hw, b.h, z + hd),
+            this.worldToIso(x - hw, b.h, z + hd),
+          ];
+          const isOut = metrics.power.status === 'severe' && b.affectedBy.includes('power');
+          const fillHex = isOut ? '#222834' : ('#' + b.color.toString(16).padStart(6, '0'));
+
+          ctx.fillStyle = fillHex;
+          ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+          ctx.lineWidth = 1;
+          for (let i = 0; i < 4; i++) {
+            const ni = (i + 1) % 4;
+            ctx.beginPath();
+            ctx.moveTo(base[i].x, base[i].y);
+            ctx.lineTo(base[ni].x, base[ni].y);
+            ctx.lineTo(top[ni].x, top[ni].y);
+            ctx.lineTo(top[i].x, top[i].y);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+          }
+          ctx.beginPath();
+          ctx.moveTo(top[0].x, top[0].y);
+          for (let i = 1; i < 4; i++) ctx.lineTo(top[i].x, top[i].y);
+          ctx.closePath();
+          ctx.fillStyle = '#' + b.roof.toString(16).padStart(6, '0');
+          ctx.fill();
+
+          const topPt = this.worldToIso(x, b.h + 1.0, z);
+          this.projectedTops.set(b.id, { x: topPt.x, y: topPt.y });
+        }
+      }
+
+      projectBuildingTop(id) {
+        return this.projectedTops.get(id) || null;
+      }
+
+      pickBuildingAt() { return null; }
+    }
+
+    // =========================================================================
+    // 7. DOM OVERLAY MANAGER (Rooftop SVG Alert Bubbles + Efficiency Tags)
+    // =========================================================================
+    const overlayLayer = document.getElementById('overlayLayer');
+    const bubbleEls = new Map();
+    const effTagEls = new Map();
+
+    // Which representative buildings display rooftop bubbles in SEVERE mode (restraint: crisp, never cluttered)
+    const BUBBLE_TARGETS = {
+      power:   ['res-a', 'res-d', 'cbd-1'],
+      compute: ['cbd-1', 'cbd-2', 'cbd-3'],
+      water:   ['res-b', 'res-d', 'res-e'],
+      road:    ['east-1', 'east-2'],
+    };
+
+    function syncOverlayElements(metrics) {
+      const wantedBubbles = new Map(); // key: buildingId -> { res, label, sub }
+
+      // Strictly enforce Visual Restraint Hierarchy:
+      // Normal -> 0 bubbles; Mild (70%-99%) -> 0 bubbles (only top pill + bottom strip); Severe (<70%) -> rooftop SVG bubbles!
+      if (metrics.power.status === 'severe') {
+        for (const id of BUBBLE_TARGETS.power) {
+          wantedBubbles.set(id, { res: 'power', label: '停电', sub: `${metrics.power.pct}%` });
+        }
+      }
+      if (metrics.compute.status === 'severe') {
+        for (const id of BUBBLE_TARGETS.compute) {
+          if (!wantedBubbles.has(id)) {
+            wantedBubbles.set(id, { res: 'compute', label: '算力过载', sub: `100%→${metrics.cbdEfficiency}%` });
+          } else if (state.preset === 'crisis' && id === 'cbd-1') {
+            wantedBubbles.set(id, { res: 'compute', label: '算力过载', sub: `100%→${metrics.cbdEfficiency}%` });
+          }
+        }
+      }
+      if (metrics.water.status === 'severe') {
+        for (const id of BUBBLE_TARGETS.water) {
+          if (!wantedBubbles.has(id)) {
+            wantedBubbles.set(id, { res: 'water', label: '供水不足', sub: `${metrics.water.pct}%` });
+          }
+        }
+      }
+      if (metrics.road.status === 'severe') {
+        for (const id of BUBBLE_TARGETS.road) {
+          wantedBubbles.set(id, { res: 'road', label: '道路断连', sub: '孤岛' });
+        }
+      }
+
+      // Remove stale bubbles
+      for (const [id, el] of bubbleEls.entries()) {
+        if (!wantedBubbles.has(id)) {
+          el.remove();
+          bubbleEls.delete(id);
+        }
+      }
+
+      // Create/update active bubbles
+      for (const [id, info] of wantedBubbles.entries()) {
+        let el = bubbleEls.get(id);
+        if (!el) {
+          el = document.createElement('button');
+          el.type = 'button';
+          el.className = 'alert-bubble';
+          el.dataset.buildingId = id;
+          el.addEventListener('click', (e) => {
+            e.stopPropagation();
+            openRemediationFor(el.dataset.res, id);
+          });
+          overlayLayer.appendChild(el);
+          bubbleEls.set(id, el);
+        }
+        el.dataset.res = info.res;
+        el.className = `alert-bubble type-${info.res}${state.selectedBuildingId === id ? ' selected' : ''}`;
+        el.setAttribute('aria-label', `${info.label}，点击查看一键补救`);
+        el.innerHTML = `
+          <span class="alert-bubble-body">
+            <span class="alert-bubble-icon">${SVG_ICONS[info.res]}</span>
+            <span>${info.label}</span>
+            <span class="bubble-sub">${info.sub}</span>
+          </span>
+          <span class="alert-bubble-stem"></span>
+        `;
+      }
+
+      // Mild compute efficiency tags (subtle, single CBD badge when mild compute overload is active)
+      const showMildEff = metrics.compute.status === 'mild';
+      const mildIds = showMildEff ? ['cbd-1'] : [];
+      for (const [id, el] of effTagEls.entries()) {
+        if (!mildIds.includes(id)) {
+          el.remove();
+          effTagEls.delete(id);
+        }
+      }
+      for (const id of mildIds) {
+        let el = effTagEls.get(id);
+        if (!el) {
+          el = document.createElement('button');
+          el.type = 'button';
+          el.className = 'eff-tag is-mild';
+          el.addEventListener('click', (e) => {
+            e.stopPropagation();
+            openRemediationFor('compute', id);
+          });
+          overlayLayer.appendChild(el);
+          effTagEls.set(id, el);
+        }
+        el.innerHTML = `${SVG_ICONS.compute}<span>产出</span><span class="eff-old">100%</span><span class="eff-arrow">→</span><span class="eff-now">${metrics.cbdEfficiency}%</span>`;
+      }
+    }
+
+    function updateOverlayPositions(engine) {
+      if (!engine) return;
+      for (const [id, el] of bubbleEls.entries()) {
+        const pt = engine.projectBuildingTop(id);
+        if (!pt || pt.x < -60 || pt.x > window.innerWidth + 60 || pt.y < 60 || pt.y > window.innerHeight - 40) {
+          el.style.opacity = '0';
+          el.style.pointerEvents = 'none';
+        } else {
+          el.style.opacity = '1';
+          el.style.pointerEvents = 'auto';
+          el.style.left = `${pt.x.toFixed(1)}px`;
+          el.style.top = `${(pt.y - 8).toFixed(1)}px`;
+        }
+      }
+      for (const [id, el] of effTagEls.entries()) {
+        const pt = engine.projectBuildingTop(id);
+        if (!pt) {
+          el.style.opacity = '0';
+        } else {
+          el.style.opacity = '1';
+          el.style.left = `${pt.x.toFixed(1)}px`;
+          el.style.top = `${(pt.y - 6).toFixed(1)}px`;
+        }
+      }
+    }
+
+    // =========================================================================
+    // 8. HUD & REMEDIATION CARD CONTROLLER
+    // =========================================================================
+    const ui = {
+      statusSummary: document.getElementById('statusSummary'),
+      pillPower: document.getElementById('pillPower'),
+      pillCompute: document.getElementById('pillCompute'),
+      pillWater: document.getElementById('pillWater'),
+      pillRoad: document.getElementById('pillRoad'),
+      valPower: document.getElementById('valPower'),
+      pctPower: document.getElementById('pctPower'),
+      valCompute: document.getElementById('valCompute'),
+      pctCompute: document.getElementById('pctCompute'),
+      valWater: document.getElementById('valWater'),
+      pctWater: document.getElementById('pctWater'),
+      valRoad: document.getElementById('valRoad'),
+      valLivability: document.getElementById('valLivability'),
+      alertStrip: document.getElementById('alertStrip'),
+      alertStripText: document.getElementById('alertStripText'),
+      remedyCard: document.getElementById('remedyCard'),
+      remedyBadge: document.getElementById('remedyBadge'),
+      remedyTitle: document.getElementById('remedyTitle'),
+      remedyMetric1Label: document.getElementById('remedyMetric1Label'),
+      remedyMetric1Val: document.getElementById('remedyMetric1Val'),
+      remedyMetric2Label: document.getElementById('remedyMetric2Label'),
+      remedyMetric2Val: document.getElementById('remedyMetric2Val'),
+      remedyDesc: document.getElementById('remedyDesc'),
+      remedyFixBtn: document.getElementById('remedyFixBtn'),
+      remedyFixLabel: document.getElementById('remedyFixLabel'),
+      remedyFixGain: document.getElementById('remedyFixGain'),
+      remedyCostText: document.getElementById('remedyCostText'),
+      remedyHeatToggle: document.getElementById('remedyHeatToggle'),
+      btnResetPreset: document.getElementById('btnResetPreset'),
+      heatmapLegend: document.getElementById('heatmapLegend'),
+      legendSw1: document.getElementById('legendSw1'),
+      legendTx1: document.getElementById('legendTx1'),
+      legendSw2: document.getElementById('legendSw2'),
+      legendTx2: document.getElementById('legendTx2'),
+      engineBadge: document.getElementById('engineBadge'),
+      toast: document.getElementById('toast'),
+      toastText: document.getElementById('toastText'),
+    };
+
+    let toastTimer = null;
+    function showToast(msg) {
+      ui.toastText.textContent = msg;
+      ui.toast.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => ui.toast.classList.remove('show'), 2800);
+    }
+
+    function setPillClass(el, status, severeClass) {
+      el.classList.remove('status-ok', 'status-mild', 'status-severe', 'status-compute-severe', 'status-water-severe', 'status-road-severe');
+      if (status === 'ok') el.classList.add('status-ok');
+      else if (status === 'mild') el.classList.add('status-mild');
+      else el.classList.add(severeClass);
+    }
+
+    function renderHUD() {
+      const m = computeMetrics();
+
+      // Update resource capsules
+      ui.valPower.textContent = `${m.power.supply}/${m.power.demand}`;
+      ui.pctPower.textContent = `${m.power.pct}%`;
+      setPillClass(ui.pillPower, m.power.status, 'status-severe');
+
+      ui.valCompute.textContent = `${m.compute.supply}/${m.compute.demand}`;
+      ui.pctCompute.textContent = `${m.compute.pct}%`;
+      setPillClass(ui.pillCompute, m.compute.status, 'status-compute-severe');
+
+      ui.valWater.textContent = `${m.water.supply}/${m.water.demand}`;
+      ui.pctWater.textContent = `${m.water.pct}%`;
+      setPillClass(ui.pillWater, m.water.status, 'status-water-severe');
+
+      ui.valRoad.textContent = m.road.broken ? '2 栋断连' : '全连通';
+      setPillClass(ui.pillRoad, m.road.status, 'status-road-severe');
+
+      ui.valLivability.textContent = `${m.livability}%`;
+
+      // Status summary
+      const anyBuilt = Object.values(state.builtFixes).some(Boolean);
+      ui.btnResetPreset.style.display = anyBuilt ? 'inline-flex' : 'none';
+
+      if (m.issues.length === 0) {
+        ui.statusSummary.textContent = `低模滨海街区 · 资源充足 (${state.timeOfDay === 'night' ? '夜间' : '日间'})`;
+      } else {
+        const sevLabel = m.issues.some((i) => i.status === 'severe') ? '重度短缺 (<70%)' : '轻度偏紧 (70-99%)';
+        ui.statusSummary.textContent = `${PRESETS[state.preset].label} · ${sevLabel}`;
+      }
+
+      // Single-line bottom alert strip (Always visible for mild shortage, and summary for severe)
+      if (m.issues.length === 0) {
+        ui.alertStrip.classList.remove('visible', 'is-severe');
+      } else {
+        const first = m.issues[0];
+        const isSev = m.issues.some((i) => i.status === 'severe');
+        ui.alertStrip.classList.add('visible');
+        ui.alertStrip.classList.toggle('is-severe', isSev);
+        if (!isSev) {
+          const names = { power: '电力', compute: '算力', water: '供水', road: '路网' };
+          const pctStr = first.res === 'road' ? '2 栋待连通' : `满足率 ${Math.round(first.ratio * 100)}%`;
+          ui.alertStripText.textContent = `轻度${names[first.res]}偏紧 · ${pctStr}（3D 画面零气泡克制显示）`;
+        } else {
+          const names = m.issues.map((i) => ({ power: '电力', compute: '算力', water: '供水', road: '路网' }[i.res])).join(' / ');
+          ui.alertStripText.textContent = `重度短缺告警：${names} · 点击楼顶气泡或此处定位补救`;
+        }
+      }
+
+      // Update preset buttons active states
+      document.querySelectorAll('[data-preset]').forEach((btn) => {
+        const active = btn.dataset.preset === state.preset;
+        btn.classList.toggle('active', active);
+        btn.classList.remove('tone-ok', 'tone-danger', 'tone-compute', 'tone-water', 'tone-warn');
+        if (active) {
+          if (state.preset === 'normal') btn.classList.add('tone-ok');
+          else if (state.preset === 'compute') btn.classList.add('tone-compute');
+          else if (state.preset === 'water') btn.classList.add('tone-water');
+          else if (state.preset === 'road') btn.classList.add('tone-warn');
+          else btn.classList.add('tone-danger');
+        }
+      });
+
+      // Severity toggle buttons
+      const sevDisabled = state.preset === 'normal';
+      document.getElementById('sevMild').disabled = sevDisabled;
+      document.getElementById('sevSevere').disabled = sevDisabled;
+      document.getElementById('sevMild').classList.toggle('active', !sevDisabled && state.severity === 'mild');
+      document.getElementById('sevMild').classList.toggle('tone-warn', !sevDisabled && state.severity === 'mild');
+      document.getElementById('sevSevere').classList.toggle('active', !sevDisabled && state.severity === 'severe');
+      document.getElementById('sevSevere').classList.toggle('tone-danger', !sevDisabled && state.severity === 'severe');
+
+      // Day/Night toggle
+      document.getElementById('timeDay').classList.toggle('active', state.timeOfDay === 'day');
+      document.getElementById('timeNight').classList.toggle('active', state.timeOfDay === 'night');
+
+      // Heatmap buttons & legend
+      document.querySelectorAll('[data-heat]').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.heat === state.heatmap);
+      });
+      if (state.heatmap === 'off') {
+        ui.heatmapLegend.classList.remove('visible');
+      } else {
+        ui.heatmapLegend.classList.add('visible');
+        if (state.heatmap === 'power') {
+          ui.legendSw1.style.background = '#3fb950'; ui.legendTx1.textContent = '供电覆盖区';
+          ui.legendSw2.style.background = '#f85149'; ui.legendTx2.textContent = '缺电停电热区';
+        } else if (state.heatmap === 'compute') {
+          ui.legendSw1.style.background = '#58a6ff'; ui.legendTx1.textContent = '算力充裕区';
+          ui.legendSw2.style.background = '#ff7b47'; ui.legendTx2.textContent = 'CBD 算力过载';
+        } else if (state.heatmap === 'water') {
+          ui.legendSw1.style.background = '#38bdf8'; ui.legendTx1.textContent = '供水达标区';
+          ui.legendSw2.style.background = '#f59e0b'; ui.legendTx2.textContent = '缺水枯黄热区';
+        }
+      }
+
+      // Sync remediation card if open
+      if (state.selectedRes) {
+        renderRemediationCard(state.selectedRes, m);
+      }
+
+      syncOverlayElements(m);
+    }
+
+    function renderRemediationCard(res, m) {
+      const rem = REMEDIATIONS[res];
+      if (!rem) return;
+      const status = m[res].status;
+      if (status === 'ok') {
+        // Already resolved! Close card cleanly
+        state.selectedRes = null;
+        state.selectedBuildingId = null;
+        ui.remedyCard.classList.remove('open');
+        ui.toast.classList.remove('show');
+        return;
+      }
+
+      ui.remedyCard.classList.add('open');
+      const isMild = status === 'mild';
+      const badgeLabels = {
+        power: isMild ? '电力偏紧 · 轻度' : '电力短缺 · 重度',
+        compute: isMild ? '算力偏紧 · 轻度' : '算力过载 · 重度',
+        water: isMild ? '供水偏紧 · 轻度' : '供水不足 · 重度',
+        road: '道路断连 · 孤岛告警',
+      };
+      ui.remedyBadge.className = `remedy-badge ${isMild ? 'mild' : res}`;
+      ui.remedyBadge.textContent = badgeLabels[res];
+      ui.remedyTitle.textContent = rem.title;
+
+      if (res === 'power') {
+        ui.remedyMetric1Label.textContent = '电力供需';
+        ui.remedyMetric1Val.textContent = `${m.power.supply} / ${m.power.demand} MW (${m.power.pct}%)`;
+        ui.remedyMetric2Label.textContent = '受影响状态';
+        ui.remedyMetric2Val.textContent = isMild ? '轻度降压 · 零气泡' : '夜间熄灯 · 产能 55%';
+      } else if (res === 'compute') {
+        ui.remedyMetric1Label.textContent = 'AI 算力供需';
+        ui.remedyMetric1Val.textContent = `${m.compute.supply} / ${m.compute.demand} TFLOPS (${m.compute.pct}%)`;
+        ui.remedyMetric2Label.textContent = 'CBD 产出效率';
+        ui.remedyMetric2Val.textContent = `100% → ${m.cbdEfficiency}%`;
+      } else if (res === 'water') {
+        ui.remedyMetric1Label.textContent = '供水压力';
+        ui.remedyMetric1Val.textContent = `${m.water.supply} / ${m.water.demand} m³ (${m.water.pct}%)`;
+        ui.remedyMetric2Label.textContent = '宜居度与绿地';
+        ui.remedyMetric2Val.textContent = isMild ? `宜居 ${m.livability}% · 轻微失水` : `宜居 ${m.livability}% · 草坪枯黄`;
+      } else {
+        ui.remedyMetric1Label.textContent = '孤立建筑';
+        ui.remedyMetric1Val.textContent = '东岸海景宅 / 灯塔工作室';
+        ui.remedyMetric2Label.textContent = '断连缺口';
+        ui.remedyMetric2Val.textContent = '东岸支路 2 格未铺设';
+      }
+
+      ui.remedyDesc.textContent = isMild ? rem.descMild : rem.descSevere;
+      ui.remedyFixLabel.textContent = rem.btnLabel;
+      ui.remedyFixGain.textContent = rem.gainLabel;
+      ui.remedyCostText.textContent = rem.costText;
+
+      if (res === 'road') {
+        ui.remedyHeatToggle.style.display = 'none';
+      } else {
+        ui.remedyHeatToggle.style.display = 'inline-flex';
+        ui.remedyHeatToggle.textContent = state.heatmap === res ? '关闭热力覆盖' : '开启对应热力图';
+      }
+    }
+
+    function openRemediationFor(res, buildingId = null) {
+      const m = computeMetrics();
+      state.selectedBuildingId = buildingId;
+
+      // Focus camera smoothly onto the target building or shortage zone
+      if (buildingId) {
+        const b = BUILDINGS.find((x) => x.id === buildingId);
+        if (b) {
+          const { x, z } = gridToWorld(b.gx, b.gz);
+          const dist = b.kind === 'cbd' ? 26.5 : 22.5;
+          focusWorld(x, z + 0.8, dist, -0.58, 0.56);
+        }
+      } else if (REMEDIATIONS[res]) {
+        const rem = REMEDIATIONS[res];
+        const { x, z } = gridToWorld(rem.focusGx, rem.focusGz);
+        focusWorld(x, z + 0.5, 24.5, -0.62, 0.58);
+      }
+
+      if (m[res] && m[res].status !== 'ok') {
+        state.selectedRes = res;
+        renderRemediationCard(res, m);
+      } else {
+        state.selectedRes = null;
+        ui.remedyCard.classList.remove('open');
+        const names = { power: '电力', compute: '算力', water: '供水', road: '路网' };
+        showToast(`${names[res] || '当前区域'}运行充足，无需补救`);
+      }
+      syncOverlayElements(m);
+    }
+
+    function executeRemediation(engine) {
+      const res = state.selectedRes;
+      if (!res || !REMEDIATIONS[res]) return;
+      const rem = REMEDIATIONS[res];
+      state.builtFixes[res] = true;
+
+      // Fly camera slightly to showcase the newly constructed facility & restored neighborhood
+      const { x, z } = gridToWorld(rem.gx, rem.gz);
+      focusWorld(x * 0.55, z * 0.55, 25, -0.66, 0.58);
+      if (engine) {
+        engine.spawnConfirmationWave(rem.gx, rem.gz, 0x3fb950);
+      }
+
+      const toastMsgs = {
+        power: '太阳能电站已建成 (+45 电力)，建筑灯光重新亮起',
+        compute: '算力数据中心已部署 (+50 算力)，CBD 产出恢复 100%',
+        water: '海水淡化水塔已投运 (+45 供水)，绿地与宜居度回升',
+        road: '东岸连接支路已铺通，孤立建筑恢复连通',
+      };
+      showToast(toastMsgs[res]);
+      renderHUD();
+    }
+
+    // =========================================================================
+    // 9. EVENT WIRING & INTERACTIVE CONTROLS
+    // =========================================================================
+    let activeEngineInstance = null;
+
+    document.querySelectorAll('[data-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.preset = btn.dataset.preset;
+        state.builtFixes = { power: false, compute: false, water: false, road: false };
+        state.selectedRes = null;
+        state.selectedBuildingId = null;
+        ui.remedyCard.classList.remove('open');
+        ui.toast.classList.remove('show');
+
+        // Smart default framing per preset for best storytelling
+        if (state.preset === 'road') {
+          const { x, z } = gridToWorld(12.5, 4);
+          focusWorld(x, z, 21, -0.45, 0.58);
+        } else if (state.preset === 'compute') {
+          const { x, z } = gridToWorld(8.5, 4.5);
+          focusWorld(x, z, 23, -0.65, 0.56);
+        } else if (state.preset === 'water') {
+          const { x, z } = gridToWorld(3.5, 5);
+          focusWorld(x, z, 23, -0.72, 0.58);
+        } else {
+          resetCamera();
+        }
+        renderHUD();
+      });
+    });
+
+    document.getElementById('btnResetPreset').addEventListener('click', () => {
+      state.builtFixes = { power: false, compute: false, water: false, road: false };
+      state.selectedRes = null;
+      state.selectedBuildingId = null;
+      ui.remedyCard.classList.remove('open');
+      renderHUD();
+      showToast('已重置当前场景，可重新演练一键补救');
+    });
+
+    document.querySelectorAll('[data-severity]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (btn.disabled) return;
+        state.severity = btn.dataset.severity;
+        state.builtFixes = { power: false, compute: false, water: false, road: false };
+        renderHUD();
+      });
+    });
+
+    document.querySelectorAll('[data-time]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.timeOfDay = btn.dataset.time;
+        renderHUD();
+      });
+    });
+
+    document.querySelectorAll('[data-heat]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.heatmap = btn.dataset.heat;
+        renderHUD();
+      });
+    });
+
+    document.getElementById('btnResetCamera').addEventListener('click', () => {
+      resetCamera();
+    });
+
+    document.querySelectorAll('[data-res]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        openRemediationFor(btn.dataset.res);
+      });
+    });
+
+    ui.alertStrip.addEventListener('click', () => {
+      const m = computeMetrics();
+      if (m.issues.length > 0) {
+        openRemediationFor(m.issues[0].res);
+      }
+    });
+
+    document.getElementById('remedyClose').addEventListener('click', () => {
+      state.selectedRes = null;
+      state.selectedBuildingId = null;
+      ui.remedyCard.classList.remove('open');
+      syncOverlayElements(computeMetrics());
+    });
+
+    ui.remedyFixBtn.addEventListener('click', () => {
+      executeRemediation(activeEngineInstance);
+    });
+
+    ui.remedyHeatToggle.addEventListener('click', () => {
+      if (!state.selectedRes || state.selectedRes === 'road') return;
+      state.heatmap = state.heatmap === state.selectedRes ? 'off' : state.selectedRes;
+      renderHUD();
+    });
+
+    // Pointer orbit / pan / zoom / click-building on viewport
+    const viewportEl = document.getElementById('viewport');
+    let pointerDownPos = { x: 0, y: 0 };
+
+    viewportEl.addEventListener('contextmenu', (e) => e.preventDefault());
+    viewportEl.addEventListener('pointerdown', (e) => {
+      cameraRig.dragging = true;
+      cameraRig.dragButton = e.button;
+      cameraRig.lastX = e.clientX;
+      cameraRig.lastY = e.clientY;
+      pointerDownPos = { x: e.clientX, y: e.clientY };
+    });
+    window.addEventListener('pointermove', (e) => {
+      if (!cameraRig.dragging) return;
+      const dx = e.clientX - cameraRig.lastX;
+      const dy = e.clientY - cameraRig.lastY;
+      cameraRig.lastX = e.clientX;
+      cameraRig.lastY = e.clientY;
+
+      if (cameraRig.dragButton === 2 || e.shiftKey) {
+        const panSpeed = cameraRig.distance * 0.0016;
+        const cosY = Math.cos(cameraRig.yaw);
+        const sinY = Math.sin(cameraRig.yaw);
+        cameraRig.goalTargetX = Math.max(-14, Math.min(14, cameraRig.goalTargetX - (dx * cosY + dy * sinY) * panSpeed));
+        cameraRig.goalTargetZ = Math.max(-12, Math.min(12, cameraRig.goalTargetZ - (-dx * sinY + dy * cosY) * panSpeed));
+      } else {
+        cameraRig.goalYaw -= dx * 0.006;
+        cameraRig.goalPitch = Math.max(0.28, Math.min(1.22, cameraRig.goalPitch + dy * 0.005));
+      }
+    });
+    window.addEventListener('pointerup', (e) => {
+      if (!cameraRig.dragging) return;
+      cameraRig.dragging = false;
+      const moved = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
+      if (moved < 5 && activeEngineInstance) {
+        const hitId = activeEngineInstance.pickBuildingAt(e.clientX, e.clientY);
+        if (hitId) {
+          const b = BUILDINGS.find((x) => x.id === hitId);
+          const m = computeMetrics();
+          const activeIssue = b && b.affectedBy.find((r) => m[r] && m[r].status !== 'ok');
+          if (activeIssue) {
+            openRemediationFor(activeIssue, hitId);
+          } else if (b) {
+            const { x, z } = gridToWorld(b.gx, b.gz);
+            focusWorld(x, z, 20);
+            showToast(`${b.name} · 当前供电/算力/供水正常`);
+          }
+        }
+      }
+    });
+    viewportEl.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      cameraRig.goalDistance = Math.max(13, Math.min(48, cameraRig.goalDistance + e.deltaY * 0.02));
+    }, { passive: false });
+
+    // =========================================================================
+    // 10. BOOTSTRAP & 30 FPS CAPPED LOW-CPU RENDER LOOP
+    // =========================================================================
+    async function boot() {
+      const canvas3d = document.getElementById('scene3d');
+      const canvas2d = document.getElementById('scene2d');
+
+      const THREE = await acquireThree();
+      let engine = null;
+      if (THREE) {
+        try {
+          engine = new ThreeWorldEngine(THREE, canvas3d);
+          state.activeEngine = 'WebGL 3D';
+        } catch (_) {
+          engine = null;
+        }
+      }
+
+      if (!engine) {
+        canvas3d.style.display = 'none';
+        canvas2d.style.display = 'block';
+        engine = new IsoFallbackEngine(canvas2d);
+        state.activeEngine = '2.5D 等轴降级';
+      }
+
+      activeEngineInstance = engine;
+      ui.engineBadge.textContent = `30 FPS · ${state.activeEngine}`;
+      window.addEventListener('resize', () => engine.resize());
+
+      renderHUD();
+
+      // Strictly capped at 30 FPS to minimize CPU/GPU load, pauses when tab hidden
+      const MIN_FRAME_MS = 1000 / 30;
+      let lastFrameTime = performance.now();
+      let elapsed = 0;
+
+      function tick(now) {
+        requestAnimationFrame(tick);
+        if (document.hidden) {
+          lastFrameTime = now;
+          return;
+        }
+        const deltaMs = now - lastFrameTime;
+        if (deltaMs < MIN_FRAME_MS - 1) return;
+        const dt = Math.min(0.1, deltaMs / 1000);
+        lastFrameTime = now;
+        elapsed += dt;
+
+        const m = computeMetrics();
+        engine.update(dt, elapsed, m);
+        updateOverlayPositions(engine);
+      }
+
+      requestAnimationFrame(tick);
+    }
+
+    boot();
+  </script>
+</body>
+</html>
