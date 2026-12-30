@@ -908,12 +908,20 @@ export default function TownWorkspace() {
       audioRef.current?.setLocalHour(simulation.clock.hour)
       const clockDate = simulation.clock.lastRealMs > 0 ? new Date(simulation.clock.lastRealMs) : new Date()
       sceneRef.current?.setCalendarKind?.(classifyLocalCalendarDay(clockDate))
+      sceneRef.current?.setDayOfWeek?.(clockDate.getDay())
     }
   }, [simulation.clock, loading])
 
   useEffect(() => {
     if (simulation.metrics) {
       sceneRef.current?.setPopulation?.(simulation.metrics.population)
+      sceneRef.current?.setCitySignals?.({
+        powerRatio: simulation.metrics.utilities.power.ratio,
+        computeRatio: simulation.metrics.utilities.computeGrid.ratio,
+        commsRatio: simulation.metrics.utilities.comms.ratio,
+        waterRatio: simulation.metrics.utilities.water.ratio,
+        livability: simulation.metrics.livability,
+      })
     }
   }, [simulation.metrics])
 

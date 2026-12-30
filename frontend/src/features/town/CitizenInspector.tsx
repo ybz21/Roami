@@ -10,8 +10,10 @@ import {
   CopyIcon,
   Disclosure,
   HomeIcon,
+  InfoIcon,
   TargetIcon,
   UserIcon,
+  WarnIcon,
 } from '../../icons'
 import { formatModelName } from './catalog'
 import {
@@ -96,11 +98,19 @@ export default function CitizenInspector({
   const [jsonOpen, setJsonOpen] = useState(false)
   const [copied, setCopied] = useState(false)
 
-  const { profile, trip, indoors } = selection
+  const { profile, trip, indoors, intent, thoughtKey, cityReactive } = selection
   const displayName = formatCitizenName(profile, locale)
   const roleLabel = t(`town.citizen.role.${profile.role}` as 'town.citizen.role.engineer')
   const calendarLabel = t(`town.calendar.${trip.calendarKind}` as 'town.calendar.weekday')
   const actionLabel = t(getActionLabelKey(trip.action, indoors) as 'town.citizen.action.stroll')
+  const activeIntent = intent ?? trip.intent
+  const activeThoughtKey = thoughtKey ?? trip.thoughtKey
+  const intentLabel = activeIntent
+    ? t(`town.citizen.intent.${activeIntent}` as 'town.citizen.intent.work')
+    : null
+  const thoughtText = activeThoughtKey
+    ? t(activeThoughtKey as 'town.citizen.thought.workFocus')
+    : null
 
   const destName = resolveBuildingDisplayName(
     trip.destBuildingId,
@@ -188,6 +198,17 @@ export default function CitizenInspector({
           <ArrowRight size={12} />
           <span>({trip.toX}, {trip.toZ})</span>
         </span>
+        {thoughtText && (
+          <div className={`town-citizen-thought${cityReactive ? ' is-reactive' : ''}`}>
+            {cityReactive ? <WarnIcon size={12} /> : <InfoIcon size={12} />}
+            {intentLabel && (
+              <span className={`town-citizen-intent-pill${cityReactive ? ' is-reactive' : ''}`}>
+                {intentLabel}
+              </span>
+            )}
+            <span className="town-citizen-thought-text">{thoughtText}</span>
+          </div>
+        )}
       </div>
 
       <div className="town-citizen-places">

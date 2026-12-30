@@ -2265,6 +2265,50 @@
   font-variant-numeric: tabular-nums;
 }
 
+.town-citizen-thought {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+  padding-top: var(--sp-1);
+  border-top: 1px solid var(--town-glass-border-subtle);
+  font-size: var(--fs-meta);
+  color: var(--text-dim);
+}
+
+.town-citizen-thought svg {
+  flex-shrink: 0;
+  color: var(--accent);
+}
+
+.town-citizen-thought.is-reactive svg {
+  color: var(--warn);
+}
+
+.town-citizen-intent-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px var(--sp-2);
+  border-radius: var(--r-pill);
+  border: 1px solid var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: var(--fs-micro);
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.town-citizen-intent-pill.is-reactive {
+  border-color: var(--warn-border);
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.town-citizen-thought-text {
+  color: var(--text-bright);
+  min-width: 0;
+}
+
 .town-citizen-places {
   display: flex;
   flex-direction: column;

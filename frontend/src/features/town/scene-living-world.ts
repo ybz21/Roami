@@ -5,6 +5,7 @@ import { tileToWorldCenterGlobal, worldToTileGlobal } from './chunk-streamer'
 import {
   buildCitizenProfile,
   classifyLocalCalendarDay,
+  computeNearbyAvailability,
   createTripSnapshot,
   findActiveRoutineSlot,
   isIndoorAction,
@@ -15,6 +16,17 @@ import {
   type ResolvedRoutineDestination,
   type TilePoint,
 } from './citizen-routine-dsl'
+import {
+  CITIZEN_THOUGHT_COPY,
+  DEFAULT_CITY_SIGNALS,
+  UTILITY_SHORTAGE_THRESHOLD,
+  normalizeCitySignals,
+  type CitizenThoughtKey,
+  type CitizenUtilityIntent,
+  type CitySignals,
+  type LocalizedThought,
+  type NearbyAvailability,
+} from './sim/citizen-utility-ai'
 import { getLocalRealHour } from './sim/world-clock'
 import type { BuildingInstance, RoadCell } from './types'
 
@@ -359,6 +371,11 @@ export interface CitizenSelection {
   trip: CitizenTripSnapshot
   worldPos: { x: number; y: number; z: number }
   indoors: boolean
+  intent: CitizenUtilityIntent
+  thoughtKey: CitizenThoughtKey
+  thought: LocalizedThought
+  intentScore: number
+  cityReactive: boolean
 }
 
 export interface CitizenRayHit {
@@ -370,6 +387,12 @@ interface CitizenAgent {
   profile: CitizenProfileJSON
   trip: CitizenTripSnapshot
   slotKey: string
+  signalVersion: number
+  intent: CitizenUtilityIntent
+  thoughtKey: CitizenThoughtKey
+  thought: LocalizedThought
+  intentScore: number
+  cityReactive: boolean
   drawCounter: number
   sideSign: 1 | -1
   x: number
@@ -499,6 +522,15 @@ export class LivingWorldController {
   private population = 0
   private worldHour = getLocalRealHour()
   private calendarKind: CalendarDayKind = classifyLocalCalendarDay()
+  private dayOfWeek = new Date().getDay()
+  private citySignals: CitySignals = { ...DEFAULT_CITY_SIGNALS }
+  private citySignalVersion = 0
+  private nearbyAvailability: NearbyAvailability = {
+    waterfront: false,
+    cafe: false,
+    plaza: false,
+    backupHub: false,
+  }
   private routineEvalAccum = 0
   private lightTimer = 0
   private disposed = false
@@ -583,6 +615,44 @@ export class LivingWorldController {
     return this.calendarKind
   }
 
+  public setDayOfWeek(dayOfWeek: number) {
+    if (!Number.isFinite(dayOfWeek)) return
+    const next = ((Math.trunc(dayOfWeek) % 7) + 7) % 7
+    if (this.dayOfWeek === next) return
+    this.dayOfWeek = next
+    this.routineEvalAccum = ROUTINE_EVAL_INTERVAL_SEC
+  }
+
+  /** Feeds live city utility supply/demand ratios and livability into citizen Utility AI without UI coupling. */
+  public setCitySignals(signals: Partial<CitySignals>) {
+    const prev = this.citySignals
+    const next = normalizeCitySignals({ ...prev, ...signals })
+
+    const crossedThreshold = (a: number, b: number) =>
+      (a < UTILITY_SHORTAGE_THRESHOLD) !== (b < UTILITY_SHORTAGE_THRESHOLD)
+
+    const significantShift =
+      crossedThreshold(prev.powerRatio, next.powerRatio)
+      || crossedThreshold(prev.computeRatio, next.computeRatio)
+      || crossedThreshold(prev.commsRatio, next.commsRatio)
+      || crossedThreshold(prev.waterRatio, next.waterRatio)
+      || Math.abs(prev.powerRatio - next.powerRatio) >= 0.08
+      || Math.abs(prev.computeRatio - next.computeRatio) >= 0.08
+      || Math.abs(prev.commsRatio - next.commsRatio) >= 0.08
+      || Math.abs(prev.waterRatio - next.waterRatio) >= 0.08
+      || Math.abs(prev.livability - next.livability) >= 10
+
+    this.citySignals = next
+    if (significantShift) {
+      this.citySignalVersion += 1
+      this.routineEvalAccum = ROUTINE_EVAL_INTERVAL_SEC
+    }
+  }
+
+  public getCitySignals(): CitySignals {
+    return { ...this.citySignals }
+  }
+
   public getRoadPathCacheSize(): number {
     return this.roadPathfinder.getCacheSize()
   }
@@ -596,6 +666,7 @@ export class LivingWorldController {
 
   public syncWorld(roads: RoadCell[], placements: BuildingInstance[]) {
     this.placements = placements
+    this.nearbyAvailability = computeNearbyAvailability(placements)
     this.buildRoadGraph(roads)
     this.rebuildVehicles()
     this.rebuildCitizens()
@@ -651,6 +722,12 @@ export class LivingWorldController {
       startedAtHour: this.worldHour,
     })
     agent.slotKey = `${this.calendarKind}:${resolved.slotIndex}`
+    agent.signalVersion = this.citySignalVersion
+    agent.intent = resolved.intent ?? 'plaza_gather'
+    agent.thoughtKey = resolved.thoughtKey ?? 'town.citizen.thought.plazaGather'
+    agent.thought = resolved.thought ?? CITIZEN_THOUGHT_COPY[agent.thoughtKey]
+    agent.intentScore = resolved.intentScore ?? 0.5
+    agent.cityReactive = Boolean(resolved.cityReactive)
     // Compute A* road-network path once on trip transition (zero per-frame pathfinding cost).
     const planned = this.roadPathfinder.planSidewalkRoute(agent.x, agent.z, destWorld, agent.sideSign)
     agent.waypoints = planned.waypoints
@@ -738,6 +815,9 @@ export class LivingWorldController {
         sidewalkFallbackTiles: this.roadTilePoints,
         originTile: { x: profile.home.x, z: profile.home.z },
         drawSeed: 0,
+        citySignals: this.citySignals,
+        nearbyAvailability: this.nearbyAvailability,
+        dayOfWeek: this.dayOfWeek,
       })
 
       const destWorld = this.tileToDoorWorld(resolved.x, resolved.z, Boolean(resolved.buildingId))
@@ -788,10 +868,17 @@ export class LivingWorldController {
         startedAtHour: this.worldHour,
       })
 
+      const resolvedThoughtKey: CitizenThoughtKey = resolved.thoughtKey ?? 'town.citizen.thought.plazaGather'
       this.citizens.push({
         profile,
         trip,
         slotKey: `${this.calendarKind}:${resolved.slotIndex}`,
+        signalVersion: this.citySignalVersion,
+        intent: resolved.intent ?? 'plaza_gather',
+        thoughtKey: resolvedThoughtKey,
+        thought: resolved.thought ?? CITIZEN_THOUGHT_COPY[resolvedThoughtKey],
+        intentScore: resolved.intentScore ?? 0.5,
+        cityReactive: Boolean(resolved.cityReactive),
         drawCounter: 0,
         sideSign,
         x: startX,
@@ -913,13 +1000,14 @@ export class LivingWorldController {
     for (let i = 0; i < this.citizens.length; i++) {
       const c = this.citizens[i]
 
-      // 1. Low-frequency (every 2s) routine slot evaluation against CitizenProfileJSON.
+      // 1. Low-frequency (every 2s) routine + Utility AI evaluation against CitizenProfileJSON & live city signals.
       if (evaluateRoutine) {
         const { slotIndex } = findActiveRoutineSlot(c.profile, this.calendarKind, this.worldHour)
         const nextSlotKey = `${this.calendarKind}:${slotIndex}`
         const slotChanged = nextSlotKey !== c.slotKey
+        const signalChanged = c.signalVersion !== this.citySignalVersion
 
-        if (slotChanged) {
+        if (slotChanged || signalChanged) {
           c.drawCounter += 1
           const originTile = this.currentTileFor(c.x, c.z, { x: c.profile.home.x, z: c.profile.home.z })
           const resolved = rollRoutineDestination({
@@ -930,9 +1018,16 @@ export class LivingWorldController {
             sidewalkFallbackTiles: this.roadTilePoints,
             originTile,
             drawSeed: c.drawCounter,
+            citySignals: this.citySignals,
+            nearbyAvailability: this.nearbyAvailability,
+            currentIntent: c.intent,
+            dayOfWeek: this.dayOfWeek,
           })
-          this.assignTripFromResolved(c, resolved, originTile)
-          c.dwellTimer = 4 + this.rand() * 8
+          c.signalVersion = this.citySignalVersion
+          if (slotChanged || resolved.intent !== c.intent || Boolean(resolved.cityReactive) !== c.cityReactive) {
+            this.assignTripFromResolved(c, resolved, originTile)
+            c.dwellTimer = 4 + this.rand() * 8
+          }
         }
       }
 
@@ -954,6 +1049,10 @@ export class LivingWorldController {
             sidewalkFallbackTiles: this.roadTilePoints,
             originTile,
             drawSeed: c.drawCounter,
+            citySignals: this.citySignals,
+            nearbyAvailability: this.nearbyAvailability,
+            currentIntent: c.intent,
+            dayOfWeek: this.dayOfWeek,
           })
           this.assignTripFromResolved(c, resolved, originTile)
           c.dwellTimer = 4 + this.rand() * 7
@@ -977,6 +1076,10 @@ export class LivingWorldController {
             sidewalkFallbackTiles: this.roadTilePoints,
             originTile,
             drawSeed: c.drawCounter,
+            citySignals: this.citySignals,
+            nearbyAvailability: this.nearbyAvailability,
+            currentIntent: c.intent,
+            dayOfWeek: this.dayOfWeek,
           })
           this.assignTripFromResolved(c, resolved, originTile)
           c.dwellTimer = 3 + this.rand() * 6
@@ -1022,6 +1125,11 @@ export class LivingWorldController {
       trip: { ...c.trip },
       worldPos: { x: c.x, y: SIDEWALK_Y + 0.24, z: c.z },
       indoors: c.indoors,
+      intent: c.intent,
+      thoughtKey: c.thoughtKey,
+      thought: c.thought,
+      intentScore: c.intentScore,
+      cityReactive: c.cityReactive,
     }
   }
 
