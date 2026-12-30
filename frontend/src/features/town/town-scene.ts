@@ -4,10 +4,8 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { townAssetUrl } from './api'
 import { rotatedFootprint } from './catalog'
 import {
-  BIOME_SKIRT_COLORS,
   chunkWorldCenter,
   getDistrictBiome,
-  getDistrictStatus,
   getOuterRingCoords,
   getWorldBounds,
   tileToWorldCenterGlobal,
@@ -19,7 +17,6 @@ import { applyAtmosphereHour, createAtmosphereRig, type AtmosphereRig } from './
 import { buildSculptedTerrainGroup } from './scene-terrain'
 import {
   CHUNK_SIZE,
-  CHUNKS_PER_AXIS,
   STARTER_CHUNK_X,
   STARTER_CHUNK_Z,
   TILE_UNIT,
@@ -150,7 +147,6 @@ export class TownSceneController {
 
   private terrainGroup = new THREE.Group()
   private outerSkirtGroup = new THREE.Group()
-  private districtBorderGroup = new THREE.Group()
   private roadGroup = new THREE.Group()
   private buildingGroup = new THREE.Group()
   private overlayGroup = new THREE.Group()
@@ -258,12 +254,10 @@ export class TownSceneController {
     this.scene.add(
       this.outerSkirtGroup,
       this.terrainGroup,
-      this.districtBorderGroup,
       this.roadGroup,
       this.buildingGroup,
       this.overlayGroup,
     )
-    this.districtBorderGroup.visible = false
 
     // Full 128x128 ground picking plane centered on world bounds.
     const bounds = getWorldBounds()
@@ -439,12 +433,10 @@ export class TownSceneController {
     this.shoreFoam = refs.shoreFoam
 
     this.rebuildOuterRingSkirt(focusCx, focusCz)
-    this.rebuildDistrictBorders()
   }
 
   private rebuildOuterRingSkirt(focusCx: number, focusCz: number) {
     this.clearGroup(this.outerSkirtGroup)
-    const bounds = getWorldBounds()
     const chunkSpan = CHUNK_SIZE * TILE_UNIT
 
     // 1. Vast continuous green mainland horizon extending North, West, and East (strictly inland behind the
@@ -465,22 +457,7 @@ export class TownSceneController {
     mainlandMesh.name = 'mainland-green-horizon'
     this.outerSkirtGroup.add(mainlandMesh)
 
-    // 2. Subtle outer playable city boundary line around the 128x128 metropolis.
-    const y = 0.14
-    const borderVerts = [
-      bounds.minX, y, bounds.minZ, bounds.maxX, y, bounds.minZ,
-      bounds.maxX, y, bounds.minZ, bounds.maxX, y, bounds.maxZ,
-      bounds.maxX, y, bounds.maxZ, bounds.minX, y, bounds.maxZ,
-      bounds.minX, y, bounds.maxZ, bounds.minX, y, bounds.minZ,
-    ]
-    const borderGeo = new THREE.BufferGeometry()
-    borderGeo.setAttribute('position', new THREE.Float32BufferAttribute(borderVerts, 3))
-    const borderMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.32 })
-    const borderLines = new THREE.LineSegments(borderGeo, borderMat)
-    borderLines.name = 'city-world-boundary'
-    this.outerSkirtGroup.add(borderLines)
-
-    // 3. Soft distant mountain silhouettes along the far northern outer chunks (cz <= 1).
+    // 2. Soft distant mountain silhouettes along the far northern outer chunks (cz <= 1).
     const outer = getOuterRingCoords(focusCx, focusCz).filter((coord) => getDistrictBiome(coord.cx, coord.cz) === 'mountain')
     if (outer.length > 0) {
       const mGeo = new THREE.ConeGeometry(chunkSpan * 0.52, 5.2, 6)
@@ -499,54 +476,6 @@ export class TownSceneController {
       mInst.instanceMatrix.needsUpdate = true
       this.outerSkirtGroup.add(mInst)
     }
-  }
-
-  private rebuildDistrictBorders() {
-    this.clearGroup(this.districtBorderGroup)
-    const chunkSpan = CHUNK_SIZE * TILE_UNIT
-    const half = chunkSpan / 2 - 0.15
-    const y = 0.22
-
-    const unlockedVerts: number[] = []
-    const purchasableVerts: number[] = []
-    const lockedVerts: number[] = []
-
-    const pushRect = (arr: number[], cx: number, cz: number) => {
-      const c = chunkWorldCenter(cx, cz)
-      const x0 = c.x - half
-      const x1 = c.x + half
-      const z0 = c.z - half
-      const z1 = c.z + half
-      arr.push(
-        x0, y, z0, x1, y, z0,
-        x1, y, z0, x1, y, z1,
-        x1, y, z1, x0, y, z1,
-        x0, y, z1, x0, y, z0,
-      )
-    }
-
-    for (let cz = 0; cz < CHUNKS_PER_AXIS; cz++) {
-      for (let cx = 0; cx < CHUNKS_PER_AXIS; cx++) {
-        const status = getDistrictStatus(cx, cz, this.unlockedDistricts)
-        if (status === 'unlocked') pushRect(unlockedVerts, cx, cz)
-        else if (status === 'purchasable') pushRect(purchasableVerts, cx, cz)
-        else pushRect(lockedVerts, cx, cz)
-      }
-    }
-
-    const addLines = (verts: number[], color: number, opacity: number, name: string) => {
-      if (!verts.length) return
-      const geo = new THREE.BufferGeometry()
-      geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3))
-      const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity })
-      const lines = new THREE.LineSegments(geo, mat)
-      lines.name = name
-      this.districtBorderGroup.add(lines)
-    }
-
-    addLines(unlockedVerts, 0x3fb950, 0.85, 'district-borders-unlocked')
-    addLines(purchasableVerts, 0xd29922, 0.8, 'district-borders-purchasable')
-    addLines(lockedVerts, 0x6e7681, 0.28, 'district-borders-locked')
   }
 
   /** Batched InstancedMesh road rendering with 4-neighbor autotile lane markings and bridge rails. */
@@ -898,7 +827,6 @@ export class TownSceneController {
 
     this.clearGroup(this.outerSkirtGroup)
     this.clearGroup(this.terrainGroup)
-    this.clearGroup(this.districtBorderGroup)
     this.clearGroup(this.roadGroup)
     this.clearGroup(this.buildingGroup)
     this.clearGroup(this.overlayGroup)
@@ -1202,7 +1130,6 @@ export class TownSceneController {
 
   private syncCameraTelemetry() {
     const vp = this.getViewportBounds()
-    this.districtBorderGroup.visible = vp.zoomTier === 'district'
     const focusKey = `${vp.focusCx}_${vp.focusCz}_${vp.zoomTier}`
     if (focusKey !== this.lastReportedFocus || vp.zoomTier !== this.lastZoomTier) {
       this.lastReportedFocus = focusKey
