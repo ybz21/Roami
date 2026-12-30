@@ -125,4 +125,18 @@ describe('写到 <html> 上的钩子', () => {
     expect(root.dataset.size).toBe('large')
     expect(root.dataset.density).toBe('compact')
   })
+
+  it('缺少 matchMedia 时仍能安全初始化', async () => {
+    const win = (globalThis as any).window
+    const original = win.matchMedia
+    delete win.matchMedia
+    try {
+      vi.resetModules()
+      const mod = await import('./layout')
+      expect(mod.getLayout().size).toBe('compact')
+      expect(root.dataset.size).toBe('compact')
+    } finally {
+      win.matchMedia = original
+    }
+  })
 })
