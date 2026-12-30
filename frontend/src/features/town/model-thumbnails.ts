@@ -151,7 +151,7 @@ function pumpQueue() {
   }
 
   pumping = true
-  const url = townAssetUrl(`models/${modelId}.glb`)
+  const url = townAssetUrl(modelId)
   st.loader.load(
     url,
     (gltf) => {
