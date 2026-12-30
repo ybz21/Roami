@@ -226,12 +226,15 @@ describe('TownHud Phase 4 simulation bar', () => {
       waterDemand: 70,
       computeSupply: 90,
       computeDemand: 60,
+      commsSupply: 55,
+      commsDemand: 40,
       wasteCapacity: 80,
       wasteDemand: 40,
       utilities: {
         power: { supply: 120, demand: 80, ratio: 1.5, status: 'ok' },
-        water: { supply: 100, demand: 70, ratio: 1.429, status: 'ok' },
         computeGrid: { supply: 90, demand: 60, ratio: 1.5, status: 'ok' },
+        comms: { supply: 55, demand: 40, ratio: 1.375, status: 'ok' },
+        water: { supply: 100, demand: 70, ratio: 1.429, status: 'ok' },
       },
       livability: 84,
       congestion: 0.18,
@@ -242,8 +245,6 @@ describe('TownHud Phase 4 simulation bar', () => {
       rotorSpeedFactor: 1.1,
       alerts: [],
     }
-    const onSetSimSpeed = vi.fn()
-    const onToggleSimPause = vi.fn()
     const onSelectHeatmap = vi.fn()
 
     render(
@@ -268,23 +269,28 @@ describe('TownHud Phase 4 simulation bar', () => {
           simClock={clock}
           simMetrics={metrics}
           heatmapLayer="power"
-          onSetSimSpeed={onSetSimSpeed}
-          onToggleSimPause={onToggleSimPause}
           onSelectHeatmap={onSelectHeatmap}
         />
       </I18nProvider>,
     )
 
-    expect(screen.getByText('Day 3 · 14:30')).toBeTruthy()
+    expect(screen.getByText(/^14:30\s+UTC([+-]\d+(?::\d{2})?)?$/)).toBeTruthy()
     expect(screen.getByText('128')).toBeTruthy()
     expect(screen.getByText('84%')).toBeTruthy()
     expect(screen.getByText('1.35×')).toBeTruthy()
 
-    fireEvent.click(screen.getByRole('button', { name: '4×' }))
-    expect(onSetSimSpeed).toHaveBeenCalledWith(4)
+    const pair = document.querySelector('.town-utility-pair')
+    expect(pair).toBeTruthy()
+    expect(pair?.querySelector('[data-utility="power"]')?.getAttribute('data-status')).toBe('ok')
+    expect(pair?.querySelector('[data-utility="computeGrid"]')?.getAttribute('data-status')).toBe('ok')
+    expect(document.querySelector('[data-utility="comms"]')?.getAttribute('data-status')).toBe('ok')
+    expect(document.querySelector('[data-utility="water"]')?.getAttribute('data-status')).toBe('ok')
 
-    fireEvent.click(screen.getByRole('button', { name: /暂停|Pause/ }))
-    expect(onToggleSimPause).toHaveBeenCalledTimes(1)
+    // Real-time dock exposes no manual pause or speed-multiplier controls.
+    expect(screen.queryByRole('button', { name: '1×' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '2×' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '4×' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /暂停|Pause/ })).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: /电力|Power/ }))
     fireEvent.click(screen.getByRole('menuitemradio', { name: /交通|Traffic/ }))

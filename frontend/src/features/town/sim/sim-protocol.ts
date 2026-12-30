@@ -78,6 +78,7 @@ export type SimAlertCode =
   | 'water_deficit'
   | 'water_coverage_gap'
   | 'compute_deficit'
+  | 'comms_deficit'
   | 'waste_deficit'
   | 'low_livability'
   | 'traffic_congestion'
@@ -98,8 +99,9 @@ export interface UtilitySupplyDemand {
 
 export interface CityUtilitiesMetrics {
   power: UtilitySupplyDemand
-  water: UtilitySupplyDemand
   computeGrid: UtilitySupplyDemand
+  comms: UtilitySupplyDemand
+  water: UtilitySupplyDemand
 }
 
 export interface SimAlert {
@@ -119,9 +121,11 @@ export interface CityMetrics {
   waterDemand: number
   computeSupply: number
   computeDemand: number
+  commsSupply: number
+  commsDemand: number
   wasteCapacity: number
   wasteDemand: number
-  /** Real-time city infrastructure supply/demand balances (power / water / urban compute grid). */
+  /** Real-time city infrastructure supply/demand balances (power / compute / comms / water). */
   utilities: CityUtilitiesMetrics
   /** 0..100 overall livability index. */
   livability: number

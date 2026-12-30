@@ -890,10 +890,11 @@ export class TownSceneController {
     if (isProceduralBuildingModel(b.modelId)) {
       const procedural = buildProceduralBuildingModel(b.modelId)
       if (procedural) {
+        const disableCastShadow = Boolean(procedural.userData.disableCastShadow)
         procedural.traverse((obj) => {
           const mesh = obj as THREE.Mesh
           if (mesh.isMesh) {
-            mesh.castShadow = true
+            mesh.castShadow = !(disableCastShadow || mesh.userData.disableCastShadow)
             mesh.receiveShadow = true
             mesh.userData.buildingId = b.id
             this.originalMaterials.set(mesh, mesh.material)
@@ -1040,6 +1041,9 @@ export class TownSceneController {
     const warmIntensity = isNight ? 1.25 : isTwilight ? 0.88 : 0.42
     const padIntensity = isNight ? 1.25 : isTwilight ? 1.0 : 0.82
     const beaconIntensity = isNight ? 1.35 : 0.72
+    const rackIntensity = isNight ? 1.65 : isTwilight ? 1.15 : 0.78
+    const coolingIntensity = isNight ? 1.5 : isTwilight ? 1.08 : 0.68
+    const antennaIntensity = isNight ? 1.45 : isTwilight ? 1.02 : 0.7
 
     group.traverse((obj) => {
       const mesh = obj as THREE.Mesh
@@ -1053,6 +1057,12 @@ export class TownSceneController {
         mat.emissiveIntensity = padIntensity
       } else if (mesh.userData.skyportBeacon) {
         mat.emissiveIntensity = beaconIntensity
+      } else if (mesh.userData.computeNightGlow === 'rack') {
+        mat.emissiveIntensity = rackIntensity
+      } else if (mesh.userData.computeNightGlow === 'cooling') {
+        mat.emissiveIntensity = coolingIntensity
+      } else if (mesh.userData.computeNightGlow === 'antenna') {
+        mat.emissiveIntensity = antennaIntensity
       }
     })
   }

@@ -41,7 +41,7 @@ type CatalogItem struct {
 	KB         float64  `json:"kb"`
 }
 
-// Catalog holds all 18 categories and 208 models embedded from catalog.json.
+// Catalog holds all 18 categories and 209 models embedded from catalog.json.
 type Catalog struct {
 	Version         string        `json:"version"`
 	Upstream        string        `json:"upstream"`
@@ -58,7 +58,7 @@ var (
 	catalogErr  error
 )
 
-// DefaultCatalog returns the embedded 208-model catalog singleton.
+// DefaultCatalog returns the embedded 209-model catalog singleton.
 func DefaultCatalog() (*Catalog, error) {
 	catalogOnce.Do(func() {
 		var cat Catalog

@@ -574,6 +574,36 @@
   gap: var(--sp-1);
 }
 
+.town-utility-pair {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--town-glass-border-subtle);
+  background: var(--town-glass-surface);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.town-utility-pair.ok {
+  border-color: var(--ok-border);
+}
+
+.town-utility-pair.tight {
+  border-color: var(--warn-border);
+}
+
+.town-utility-pair.shortage {
+  border-color: var(--danger-border);
+}
+
+.town-utility-pair-sep {
+  width: 1px;
+  height: 14px;
+  background: var(--town-glass-border-subtle);
+  flex-shrink: 0;
+}
+
 .town-sim-utility {
   position: relative;
   display: inline-flex;
@@ -588,6 +618,12 @@
   color: var(--text-bright);
   cursor: default;
   flex-shrink: 0;
+}
+
+.town-sim-utility-paired {
+  height: 100%;
+  border: 0;
+  border-radius: 0;
 }
 
 .town-sim-utility-dot {
@@ -614,6 +650,10 @@
   border-color: var(--danger-border);
   background: var(--danger-soft);
   color: var(--danger);
+}
+
+:where(html[data-pointer="fine"]) .town-sim-utility:hover {
+  filter: brightness(1.08);
 }
 
 .town-segmented {

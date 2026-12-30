@@ -265,6 +265,7 @@ export class TownSimEngine {
       `pw=${this.metrics.powerSupply}/${this.metrics.powerDemand}`,
       `wt=${this.metrics.waterSupply}/${this.metrics.waterDemand}`,
       `cgGrid=${this.metrics.computeSupply}/${this.metrics.computeDemand}`,
+      `cm=${this.metrics.commsSupply}/${this.metrics.commsDemand}`,
       `ws=${this.metrics.wasteCapacity}/${this.metrics.wasteDemand}`,
       `liv=${this.metrics.livability}`,
       `cg=${this.metrics.congestion.toFixed(3)}`,
