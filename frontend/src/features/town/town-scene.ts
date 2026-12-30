@@ -14,6 +14,7 @@ import {
 } from './chunk-streamer'
 import { computeRoadAutoTiles, ROAD_MASK_E, ROAD_MASK_N, ROAD_MASK_S, ROAD_MASK_W } from './road-autotile'
 import { applyAtmosphereHour, createAtmosphereRig, type AtmosphereRig } from './scene-atmosphere'
+import { LivingWorldController } from './scene-living-world'
 import { buildSculptedTerrainGroup } from './scene-terrain'
 import {
   CHUNK_SIZE,
@@ -138,11 +139,11 @@ export class TownSceneController {
   private shoreFoam: THREE.InstancedMesh | null = null
   private cloudGroup = new THREE.Group()
   private cloudItems: Array<{ mesh: THREE.Group; speed: number; baseY: number; phase: number }> = []
-  private carInst: THREE.InstancedMesh | null = null
-  private carSpecs: Array<{ ax: number; az: number; bx: number; bz: number; speed: number; phase: number }> = []
+  private livingWorld = new LivingWorldController()
+  private roads: RoadCell[] = []
   private animStartMs = performance.now()
+  private lastFrameMs = performance.now()
   private worldHour = 9.5
-  private animDummy = new THREE.Object3D()
   private loader = new GLTFLoader()
 
   private terrainGroup = new THREE.Group()
@@ -256,6 +257,7 @@ export class TownSceneController {
       this.terrainGroup,
       this.roadGroup,
       this.buildingGroup,
+      this.livingWorld.group,
       this.overlayGroup,
     )
 
@@ -352,11 +354,18 @@ export class TownSceneController {
     applyAtmosphereHour(this.atmosphere, this.scene, this.worldHour)
   }
 
-  /** Syncs sun angle, sky/fog warmth, and ocean shimmer to the 24-hour world simulation clock. */
+  /** Syncs sun angle, sky/fog warmth, ocean shimmer, and citizen/traffic schedule to the 24h world clock. */
   public setWorldHour(hour: number) {
     if (!Number.isFinite(hour)) return
     this.worldHour = ((hour % 24) + 24) % 24
     applyAtmosphereHour(this.atmosphere, this.scene, this.worldHour)
+    this.livingWorld.setWorldHour(this.worldHour)
+  }
+
+  /** Scales active visible low-poly citizens to the current simulated city population. */
+  public setPopulation(population: number) {
+    if (!Number.isFinite(population)) return
+    this.livingWorld.setPopulation(population)
   }
 
   private initAmbientLife() {
@@ -580,68 +589,8 @@ export class TownSceneController {
       this.roadGroup.add(railInst)
     }
 
-    this.rebuildRoadCars(roads)
-  }
-
-  private rebuildRoadCars(roads: RoadCell[]) {
-    this.carInst = null
-    this.carSpecs = []
-    const asphalt = roads.filter((r) => r.kind === 'asphalt' || r.kind === 'bridge')
-    if (asphalt.length < 3) return
-
-    // Group straight horizontal (same z) and vertical (same x) road corridors for smooth gliding traffic.
-    const byZ = new Map<number, number[]>()
-    const byX = new Map<number, number[]>()
-    for (const r of asphalt) {
-      const xs = byZ.get(r.z) || []
-      xs.push(r.x)
-      byZ.set(r.z, xs)
-      const zs = byX.get(r.x) || []
-      zs.push(r.z)
-      byX.set(r.x, zs)
-    }
-
-    const corridors: Array<{ ax: number; az: number; bx: number; bz: number }> = []
-    for (const [z, xs] of byZ.entries()) {
-      if (xs.length < 4) continue
-      xs.sort((a, b) => a - b)
-      const a = tileToWorldCenterGlobal(xs[0], z)
-      const b = tileToWorldCenterGlobal(xs[xs.length - 1], z)
-      corridors.push({ ax: a.x, az: a.z + 0.34, bx: b.x, bz: b.z + 0.34 })
-      corridors.push({ ax: b.x, az: b.z - 0.34, bx: a.x, bz: a.z - 0.34 })
-    }
-    for (const [x, zs] of byX.entries()) {
-      if (zs.length < 4) continue
-      zs.sort((a, b) => a - b)
-      const a = tileToWorldCenterGlobal(x, zs[0])
-      const b = tileToWorldCenterGlobal(x, zs[zs.length - 1])
-      corridors.push({ ax: a.x - 0.34, az: a.z, bx: b.x - 0.34, bz: b.z })
-      corridors.push({ ax: b.x + 0.34, az: b.z, bx: a.x + 0.34, bz: a.z })
-    }
-    if (!corridors.length) return
-
-    const maxCars = Math.min(12, corridors.length * 2)
-    const carGeo = new THREE.BoxGeometry(0.42, 0.24, 0.72)
-    const carMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.45, metalness: 0.15 })
-    const inst = new THREE.InstancedMesh(carGeo, carMat, maxCars)
-    inst.castShadow = true
-    inst.name = 'road-ambient-cars'
-
-    const palette = [0xe85d5d, 0x4da3ff, 0xf2c94c, 0xf5f7fa, 0x5ec985, 0xff9f5a]
-    const col = new THREE.Color()
-    for (let i = 0; i < maxCars; i++) {
-      const c = corridors[i % corridors.length]
-      this.carSpecs.push({
-        ...c,
-        speed: 0.08 + (i % 4) * 0.025,
-        phase: (i * 0.37) % 1,
-      })
-      col.setHex(palette[i % palette.length])
-      inst.setColorAt(i, col)
-    }
-    if (inst.instanceColor) inst.instanceColor.needsUpdate = true
-    this.carInst = inst
-    this.roadGroup.add(inst)
+    this.roads = roads
+    this.livingWorld.syncWorld(this.roads, this.placements)
   }
 
   public setPlacements(placements: BuildingInstance[]) {
@@ -676,6 +625,7 @@ export class TownSceneController {
 
     this.applyHighlightProduction()
     this.updateSelectionVisual()
+    this.livingWorld.syncWorld(this.roads, this.placements)
   }
 
   public setSelectedBuilding(buildingId: string | null) {
@@ -831,8 +781,8 @@ export class TownSceneController {
     this.clearGroup(this.buildingGroup)
     this.clearGroup(this.overlayGroup)
     this.clearGroup(this.cloudGroup)
+    this.livingWorld.dispose()
     this.cloudItems = []
-    this.carInst = null
     this.forestCrowns = []
     this.shoreFoam = null
     this.buildingNodes.clear()
@@ -1176,23 +1126,10 @@ export class TownSceneController {
       entry.group.rotation.x = Math.cos(t * 1.15 + phase) * 0.025
     }
 
-    // 5. Gliding colorful cars along asphalt streets.
-    if (this.carInst && this.carSpecs.length > 0) {
-      const d = this.animDummy
-      for (let i = 0; i < this.carSpecs.length; i++) {
-        const c = this.carSpecs[i]
-        const u = (t * c.speed + c.phase) % 1
-        const x = c.ax + (c.bx - c.ax) * u
-        const z = c.az + (c.bz - c.az) * u
-        const yaw = Math.atan2(c.bx - c.ax, c.bz - c.az)
-        d.position.set(x, 0.22, z)
-        d.rotation.set(0, yaw, 0)
-        d.scale.set(1, 1, 1)
-        d.updateMatrix()
-        this.carInst.setMatrixAt(i, d.matrix)
-      }
-      this.carInst.instanceMatrix.needsUpdate = true
-    }
+    // 5. Living citizens (24h work/stroll/sleep schedule) and real 3D road traffic.
+    const dtSec = Math.min(0.08, Math.max(0.001, (nowMs - this.lastFrameMs) * 0.001))
+    this.lastFrameMs = nowMs
+    this.livingWorld.step(dtSec)
   }
 
   private startLoop() {

@@ -854,6 +854,12 @@ export default function TownWorkspace() {
     }
   }, [simulation.clock])
 
+  useEffect(() => {
+    if (simulation.metrics) {
+      sceneRef.current?.setPopulation?.(simulation.metrics.population)
+    }
+  }, [simulation.metrics])
+
   // Sync placement footprint ghost preview.
   useEffect(() => {
     const scene = sceneRef.current
