@@ -75,6 +75,7 @@ it('renders sandboxed iframe without allow-same-origin and syncs host context', 
   const iframe = screen.getByTitle('Demo View') as HTMLIFrameElement
   expect(iframe.getAttribute('sandbox')).toBe('allow-scripts allow-forms')
   expect(iframe.getAttribute('sandbox')).not.toContain('allow-same-origin')
+  expect(iframe.getAttribute('allow')).toBe('microphone')
   expect(iframe.getAttribute('src')).toBe('/api/plugins/acme.demo/ui/dist/index.html')
 
   const postMessage = vi.fn()

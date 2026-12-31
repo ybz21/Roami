@@ -4,10 +4,14 @@ import (
 	"bytes"
 	"context"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/url"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -62,6 +66,9 @@ type SendReceipt struct {
 	ChatName          string `json:"chat_name,omitempty"`
 	Text              string `json:"text"`
 	MessageID         string `json:"message_id,omitempty"`
+	MediaMessageID    string `json:"media_message_id,omitempty"`
+	MediaKind         string `json:"media_kind,omitempty"`
+	MediaName         string `json:"media_name,omitempty"`
 	ConfirmID         string `json:"confirm_id,omitempty"`
 	DeliveredAt       string `json:"delivered_at,omitempty"`
 	Transport         string `json:"transport,omitempty"`
@@ -70,6 +77,18 @@ type SendReceipt struct {
 	AgentSessionID    string `json:"agent_session_id,omitempty"`
 	AgentSessionLabel string `json:"agent_session_label,omitempty"`
 }
+
+const maxUploadMediaBytes = 15 * 1024 * 1024 // 15 MiB
+
+// sendMedia holds an optional image, file, or audio attachment for outbound sends.
+type sendMedia struct {
+	Kind  string // image | file | audio
+	Value string // local file path, remote URL, or Feishu key (img_xxx / file_xxx)
+	Name  string // display name
+	Data  []byte // optional decoded bytes from Webview base64 upload
+}
+
+func (m sendMedia) empty() bool { return m.Kind == "" }
 
 type agentAttribution struct {
 	ViaAgent     string
@@ -853,14 +872,189 @@ func inWhitelist(whitelist []string, targets ...string) bool {
 	return false
 }
 
+func sanitizeMediaName(raw, fallback string) string {
+	cleaned := strings.ReplaceAll(strings.TrimSpace(raw), "\\", "/")
+	if cleaned != "" {
+		cleaned = path.Base(cleaned)
+	}
+	var b strings.Builder
+	n := 0
+	for _, r := range cleaned {
+		if r < 0x20 || r == 0x7f || r == '/' || r == '\\' {
+			continue
+		}
+		if n >= 128 {
+			break
+		}
+		b.WriteRune(r)
+		n++
+	}
+	out := strings.TrimSpace(b.String())
+	if out == "" || out == "." || out == ".." {
+		return fallback
+	}
+	return out
+}
+
+func defaultMediaName(kind string) string {
+	switch kind {
+	case "image":
+		return "image.png"
+	case "audio":
+		return "voice.webm"
+	default:
+		return "file.bin"
+	}
+}
+
+func deriveMediaDisplayName(kind, value, explicitName string) string {
+	if explicitName != "" {
+		return sanitizeMediaName(explicitName, defaultMediaName(kind))
+	}
+	if isRemoteMediaURL(value) {
+		if u, err := url.Parse(value); err == nil && u.Path != "" {
+			if base := path.Base(u.Path); base != "" && base != "/" && base != "." {
+				return sanitizeMediaName(base, defaultMediaName(kind))
+			}
+		}
+		return sanitizeMediaName(value, defaultMediaName(kind))
+	}
+	return sanitizeMediaName(value, defaultMediaName(kind))
+}
+
+func decodeMediaBase64(raw string) ([]byte, error) {
+	s := strings.TrimSpace(raw)
+	if idx := strings.Index(s, ";base64,"); idx >= 0 && strings.HasPrefix(strings.ToLower(s), "data:") {
+		s = s[idx+len(";base64,"):]
+	}
+	s = strings.Map(func(r rune) rune {
+		if r == '\r' || r == '\n' || r == ' ' || r == '\t' {
+			return -1
+		}
+		return r
+	}, s)
+	if s == "" {
+		return nil, fmt.Errorf("media_data_base64 is empty")
+	}
+	maxEncoded := ((maxUploadMediaBytes+2)/3)*4 + 4
+	if len(s) > maxEncoded {
+		return nil, fmt.Errorf("media payload exceeds %dMB limit", maxUploadMediaBytes/(1024*1024))
+	}
+	data, err := base64.StdEncoding.DecodeString(s)
+	if err != nil {
+		data, err = base64.RawStdEncoding.DecodeString(s)
+		if err != nil {
+			return nil, fmt.Errorf("invalid media_data_base64: %w", err)
+		}
+	}
+	if len(data) == 0 {
+		return nil, fmt.Errorf("media payload is empty")
+	}
+	if len(data) > maxUploadMediaBytes {
+		return nil, fmt.Errorf("media payload exceeds %dMB limit", maxUploadMediaBytes/(1024*1024))
+	}
+	return data, nil
+}
+
+func parseSendMedia(args map[string]string) (sendMedia, error) {
+	image := strings.TrimSpace(args["image"])
+	file := strings.TrimSpace(args["file"])
+	audio := strings.TrimSpace(args["audio"])
+	mediaKind := strings.ToLower(strings.TrimSpace(args["media_kind"]))
+	mediaName := strings.TrimSpace(args["media_name"])
+	mediaB64 := strings.TrimSpace(args["media_data_base64"])
+
+	directCount := 0
+	var directKind, directVal string
+	if image != "" {
+		directCount++
+		directKind, directVal = "image", image
+	}
+	if file != "" {
+		directCount++
+		directKind, directVal = "file", file
+	}
+	if audio != "" {
+		directCount++
+		directKind, directVal = "audio", audio
+	}
+	if directCount > 1 {
+		return sendMedia{}, fmt.Errorf("specify at most one of image, file, or audio")
+	}
+	if mediaB64 != "" && directCount > 0 {
+		return sendMedia{}, fmt.Errorf("cannot combine media_data_base64 with image/file/audio")
+	}
+
+	if mediaB64 != "" {
+		switch mediaKind {
+		case "image", "file", "audio":
+		default:
+			return sendMedia{}, fmt.Errorf("media_kind must be image, file, or audio")
+		}
+		data, err := decodeMediaBase64(mediaB64)
+		if err != nil {
+			return sendMedia{}, err
+		}
+		return sendMedia{
+			Kind: mediaKind,
+			Name: sanitizeMediaName(mediaName, defaultMediaName(mediaKind)),
+			Data: data,
+		}, nil
+	}
+
+	if directCount == 1 {
+		return sendMedia{
+			Kind:  directKind,
+			Value: directVal,
+			Name:  deriveMediaDisplayName(directKind, directVal, mediaName),
+		}, nil
+	}
+
+	if mediaKind != "" {
+		return sendMedia{}, fmt.Errorf("media_data_base64 or image/file/audio is required when media_kind is set")
+	}
+	return sendMedia{}, nil
+}
+
+func formatMediaMessageText(kind, name string) string {
+	switch kind {
+	case "image":
+		n := strings.NewReplacer("[", "(", "]", ")").Replace(sanitizeMediaName(name, "image"))
+		return fmt.Sprintf("[Image: %s]", n)
+	case "file":
+		n := strings.NewReplacer(`"`, "'", "<", "", ">", "").Replace(sanitizeMediaName(name, "file"))
+		return fmt.Sprintf(`<file name="%s"/>`, n)
+	case "audio":
+		n := strings.NewReplacer("[", "(", "]", ")").Replace(sanitizeMediaName(name, "voice"))
+		return fmt.Sprintf("[Audio: %s]", n)
+	default:
+		return ""
+	}
+}
+
+func deriveSubIdemKey(base, suffix string) string {
+	if base == "" {
+		return randomHexID("idem")
+	}
+	maxBase := 50 - 1 - len(suffix)
+	if maxBase > 0 && len(base) > maxBase {
+		base = base[:maxBase]
+	}
+	return base + "_" + suffix
+}
+
 // sendAsUser executes an Agent-callable outbound send with mandatory host-side
 // policy gating and idempotency-key deduplication. It never accepts a bypass flag.
 func sendAsUser(ctx *sdk.Ctx, args map[string]string) (any, error) {
 	chatID := strings.TrimSpace(args["chat_id"])
 	text := strings.TrimSpace(args["text"])
 	idemKey := strings.TrimSpace(args["idempotency_key"])
-	if chatID == "" || text == "" {
-		return nil, fmt.Errorf("chat_id and text are required")
+	media, err := parseSendMedia(args)
+	if err != nil {
+		return nil, err
+	}
+	if chatID == "" || (text == "" && media.empty()) {
+		return nil, fmt.Errorf("chat_id and at least one of text or media (image/file/audio) are required")
 	}
 	if idemKey == "" {
 		idemKey = randomHexID("idem")
@@ -897,7 +1091,7 @@ func sendAsUser(ctx *sdk.Ctx, args map[string]string) (any, error) {
 	}
 	chatType := inferChatType(ctx, acc.ID, chatID, strings.TrimSpace(args["chat_type"]))
 	if inWhitelist(acc.RequireConfirm, chatID, chatName) {
-		return stagePendingSend(ctx, acc, chatID, chatName, text, idemKey, attr)
+		return stagePendingSend(ctx, acc, chatID, chatName, text, media, idemKey, attr)
 	}
 	policy := normalizePolicy(acc.SendPolicy)
 	switch policy {
@@ -911,20 +1105,22 @@ func sendAsUser(ctx *sdk.Ctx, args map[string]string) (any, error) {
 			ChatID:            chatID,
 			ChatName:          chatName,
 			Text:              text,
+			MediaKind:         media.Kind,
+			MediaName:         media.Name,
 			SendOrigin:        SendOriginAgent,
 			ViaAgent:          attr.ViaAgent,
 			AgentSessionID:    attr.SessionID,
 			AgentSessionLabel: attr.SessionLabel,
 		}, nil
 	case SendPolicyConfirm:
-		return stagePendingSend(ctx, acc, chatID, chatName, text, idemKey, attr)
+		return stagePendingSend(ctx, acc, chatID, chatName, text, media, idemKey, attr)
 	case SendPolicyWhitelist:
 		if !inWhitelist(acc.Whitelist, chatID, chatName) {
-			return stagePendingSend(ctx, acc, chatID, chatName, text, idemKey, attr)
+			return stagePendingSend(ctx, acc, chatID, chatName, text, media, idemKey, attr)
 		}
 	}
 
-	return executeSendAsUser(ctx, acc, chatID, chatName, chatType, text, idemKey, SendOriginAgent, attr)
+	return executeSendAsUser(ctx, acc, chatID, chatName, chatType, text, media, idemKey, SendOriginAgent, attr)
 }
 
 // requireWebActor blocks CLI/bash invocations from accessing user-only
@@ -945,8 +1141,12 @@ func uiSend(ctx *sdk.Ctx, args map[string]string) (any, error) {
 	chatID := strings.TrimSpace(args["chat_id"])
 	text := strings.TrimSpace(args["text"])
 	idemKey := strings.TrimSpace(args["idempotency_key"])
-	if chatID == "" || text == "" {
-		return nil, fmt.Errorf("chat_id and text are required")
+	media, err := parseSendMedia(args)
+	if err != nil {
+		return nil, err
+	}
+	if chatID == "" || (text == "" && media.empty()) {
+		return nil, fmt.Errorf("chat_id and at least one of text or media (image/file/audio) are required")
 	}
 	if idemKey == "" {
 		idemKey = randomHexID("idem")
@@ -964,7 +1164,7 @@ func uiSend(ctx *sdk.Ctx, args map[string]string) (any, error) {
 	}
 	chatName := strings.TrimSpace(args["chat_name"])
 	chatType := inferChatType(ctx, acc.ID, chatID, strings.TrimSpace(args["chat_type"]))
-	return executeSendAsUser(ctx, acc, chatID, chatName, chatType, text, idemKey, SendOriginHumanUI, agentAttribution{})
+	return executeSendAsUser(ctx, acc, chatID, chatName, chatType, text, media, idemKey, SendOriginHumanUI, agentAttribution{})
 }
 
 func inferChatType(ctx *sdk.Ctx, accountID, chatID, explicit string) string {
@@ -997,69 +1197,7 @@ func inferChatName(ctx *sdk.Ctx, accountID, chatID string) string {
 	return ""
 }
 
-func executeSendAsUser(ctx *sdk.Ctx, acc ConnectorAccount, chatID, chatName, chatType, text, idemKey, sendOrigin string, attr agentAttribution) (SendReceipt, error) {
-	sends, err := loadJSONMap[SendReceipt](ctx, storageSendsKey)
-	if err != nil {
-		return SendReceipt{}, err
-	}
-	dedupKey := acc.ID + ":" + idemKey
-	if existing, ok := sends[dedupKey]; ok {
-		return existing, nil
-	}
-
-	sendOrigin = normalizeSendOriginValue(sendOrigin)
-	viaAgent := strings.TrimSpace(attr.ViaAgent)
-	sessID := strings.TrimSpace(attr.SessionID)
-	sessLabel := strings.TrimSpace(attr.SessionLabel)
-	if sendOrigin == "" {
-		if viaAgent != "" || sessID != "" || sessLabel != "" {
-			sendOrigin = SendOriginAgent
-		} else {
-			sendOrigin = SendOriginHumanUI
-		}
-	}
-	switch sendOrigin {
-	case SendOriginAgent, SendOriginAgentApproved:
-		if viaAgent == "" {
-			viaAgent = "agent"
-		}
-	case SendOriginHuman, SendOriginHumanUI:
-		viaAgent = ""
-		sessID = ""
-		sessLabel = ""
-	}
-
-	msgID, transport, err := deliverViaPlatformCLI(ctx, acc, chatID, chatName, chatType, text, idemKey)
-	if err != nil {
-		return SendReceipt{}, err
-	}
-	now := time.Now()
-	receipt := SendReceipt{
-		Status:            "delivered",
-		IdempotencyKey:    idemKey,
-		AccountID:         acc.ID,
-		AccountName:       acc.Name,
-		Platform:          acc.Platform,
-		ChatID:            chatID,
-		ChatName:          chatName,
-		Text:              text,
-		MessageID:         msgID,
-		DeliveredAt:       now.Format(time.RFC3339),
-		Transport:         transport,
-		SendOrigin:        sendOrigin,
-		ViaAgent:          viaAgent,
-		AgentSessionID:    sessID,
-		AgentSessionLabel: sessLabel,
-	}
-	sends[dedupKey] = receipt
-	pruneSendReceipts(sends)
-	if err := saveJSONMap(ctx, storageSendsKey, sends); err != nil {
-		// Delivery already happened; never fail the call, but keep the evidence in logs.
-		ctx.Logf("persist send receipt %s failed (origin may degrade to human on next sync): %v", msgID, err)
-	}
-
-	// Record into local message history so the workspace reflects it immediately.
-	// Upsert by (account_id, message_id) so a concurrent sync never causes duplicates or drops origin metadata.
+func upsertOutboundMessage(ctx *sdk.Ctx, acc ConnectorAccount, msgID, chatID, chatName, chatType, text, sendOrigin, viaAgent, sessID, sessLabel string, createdAtMs int64) {
 	msgs, _ := loadMessages(ctx)
 	updated := false
 	for i := range msgs {
@@ -1096,11 +1234,144 @@ func executeSendAsUser(ctx *sdk.Ctx, acc ConnectorAccount, chatID, chatName, cha
 			ViaAgent:          viaAgent,
 			AgentSessionID:    sessID,
 			AgentSessionLabel: sessLabel,
-			CreatedAtMs:       now.UnixMilli(),
+			CreatedAtMs:       createdAtMs,
 		})
 	}
 	if err := saveMessages(ctx, msgs); err != nil {
 		ctx.Logf("persist outbound message %s failed: %v", msgID, err)
+	}
+}
+
+func executeSendAsUser(ctx *sdk.Ctx, acc ConnectorAccount, chatID, chatName, chatType, text string, media sendMedia, idemKey, sendOrigin string, attr agentAttribution) (SendReceipt, error) {
+	sends, err := loadJSONMap[SendReceipt](ctx, storageSendsKey)
+	if err != nil {
+		return SendReceipt{}, err
+	}
+	dedupKey := acc.ID + ":" + idemKey
+	if existing, ok := sends[dedupKey]; ok {
+		return existing, nil
+	}
+
+	sendOrigin = normalizeSendOriginValue(sendOrigin)
+	viaAgent := strings.TrimSpace(attr.ViaAgent)
+	sessID := strings.TrimSpace(attr.SessionID)
+	sessLabel := strings.TrimSpace(attr.SessionLabel)
+	if sendOrigin == "" {
+		if viaAgent != "" || sessID != "" || sessLabel != "" {
+			sendOrigin = SendOriginAgent
+		} else {
+			sendOrigin = SendOriginHumanUI
+		}
+	}
+	switch sendOrigin {
+	case SendOriginAgent, SendOriginAgentApproved:
+		if viaAgent == "" {
+			viaAgent = "agent"
+		}
+	case SendOriginHuman, SendOriginHumanUI:
+		viaAgent = ""
+		sessID = ""
+		sessLabel = ""
+	}
+
+	var (
+		mediaMsgID string
+		textMsgID  string
+		transport  string
+	)
+	now := time.Now()
+
+	// lark-cli allows only one content flag per invocation; send media first, then text.
+	if !media.empty() {
+		mediaIdem := idemKey
+		if text != "" {
+			mediaIdem = deriveSubIdemKey(idemKey, "m")
+		}
+		var err error
+		mediaMsgID, transport, err = deliverViaPlatformCLI(ctx, acc, chatID, chatName, chatType, "", media, mediaIdem)
+		if err != nil {
+			return SendReceipt{}, err
+		}
+		mediaText := formatMediaMessageText(media.Kind, media.Name)
+		upsertOutboundMessage(ctx, acc, mediaMsgID, chatID, chatName, chatType, mediaText, sendOrigin, viaAgent, sessID, sessLabel, now.UnixMilli())
+		if text != "" {
+			sends[dedupKey+":m"] = SendReceipt{
+				Status:            "delivered",
+				IdempotencyKey:    mediaIdem,
+				AccountID:         acc.ID,
+				AccountName:       acc.Name,
+				Platform:          acc.Platform,
+				ChatID:            chatID,
+				ChatName:          chatName,
+				Text:              mediaText,
+				MessageID:         mediaMsgID,
+				MediaMessageID:    mediaMsgID,
+				MediaKind:         media.Kind,
+				MediaName:         media.Name,
+				DeliveredAt:       now.Format(time.RFC3339),
+				Transport:         transport,
+				SendOrigin:        sendOrigin,
+				ViaAgent:          viaAgent,
+				AgentSessionID:    sessID,
+				AgentSessionLabel: sessLabel,
+			}
+			pruneSendReceipts(sends)
+			_ = saveJSONMap(ctx, storageSendsKey, sends)
+		}
+	}
+
+	if text != "" {
+		textIdem := idemKey
+		if !media.empty() {
+			textIdem = deriveSubIdemKey(idemKey, "t")
+		}
+		var err error
+		textMsgID, transport, err = deliverViaPlatformCLI(ctx, acc, chatID, chatName, chatType, text, sendMedia{}, textIdem)
+		if err != nil {
+			if mediaMsgID != "" {
+				return SendReceipt{}, fmt.Errorf("media delivered (%s) but text send failed: %w", mediaMsgID, err)
+			}
+			return SendReceipt{}, err
+		}
+		tsMs := now.UnixMilli()
+		if mediaMsgID != "" {
+			tsMs++
+		}
+		upsertOutboundMessage(ctx, acc, textMsgID, chatID, chatName, chatType, text, sendOrigin, viaAgent, sessID, sessLabel, tsMs)
+	}
+
+	primaryMsgID := textMsgID
+	receiptText := text
+	if primaryMsgID == "" {
+		primaryMsgID = mediaMsgID
+		receiptText = formatMediaMessageText(media.Kind, media.Name)
+	}
+
+	receipt := SendReceipt{
+		Status:            "delivered",
+		IdempotencyKey:    idemKey,
+		AccountID:         acc.ID,
+		AccountName:       acc.Name,
+		Platform:          acc.Platform,
+		ChatID:            chatID,
+		ChatName:          chatName,
+		Text:              receiptText,
+		MessageID:         primaryMsgID,
+		MediaMessageID:    mediaMsgID,
+		MediaKind:         media.Kind,
+		MediaName:         media.Name,
+		DeliveredAt:       now.Format(time.RFC3339),
+		Transport:         transport,
+		SendOrigin:        sendOrigin,
+		ViaAgent:          viaAgent,
+		AgentSessionID:    sessID,
+		AgentSessionLabel: sessLabel,
+	}
+	sends[dedupKey] = receipt
+	pruneSendReceipts(sends)
+	if err := saveJSONMap(ctx, storageSendsKey, sends); err != nil {
+		// Delivery already happened; never fail the call, but keep the evidence in logs.
+		ctx.Logf("persist send receipt %s failed (origin may degrade to human on next sync): %v", primaryMsgID, err)
 	}
 	return receipt, nil
 }
@@ -1109,11 +1380,15 @@ func executeSendAsUser(ctx *sdk.Ctx, acc ConnectorAccount, chatID, chatName, cha
 // secret user-only ConfirmToken that is NEVER returned to the Agent.
 type PendingSendRecord struct {
 	SendReceipt
+	MediaPath    string `json:"media_path,omitempty"`
 	ConfirmToken string `json:"confirm_token"`
 	CreatedAt    string `json:"created_at"`
 }
 
-func stagePendingSend(ctx *sdk.Ctx, acc ConnectorAccount, chatID, chatName, text, idemKey string, attr agentAttribution) (SendReceipt, error) {
+func stagePendingSend(ctx *sdk.Ctx, acc ConnectorAccount, chatID, chatName, text string, media sendMedia, idemKey string, attr agentAttribution) (SendReceipt, error) {
+	if len(media.Data) > 0 {
+		return SendReceipt{}, fmt.Errorf("pending confirmation does not support inline base64 media; pass a local file path instead")
+	}
 	pending, err := loadJSONMap[PendingSendRecord](ctx, storagePendingKey)
 	if err != nil {
 		return SendReceipt{}, err
@@ -1130,6 +1405,8 @@ func stagePendingSend(ctx *sdk.Ctx, acc ConnectorAccount, chatID, chatName, text
 		ChatID:            chatID,
 		ChatName:          chatName,
 		Text:              text,
+		MediaKind:         media.Kind,
+		MediaName:         media.Name,
 		ConfirmID:         confirmID,
 		SendOrigin:        SendOriginAgent,
 		ViaAgent:          viaAgent,
@@ -1138,6 +1415,7 @@ func stagePendingSend(ctx *sdk.Ctx, acc ConnectorAccount, chatID, chatName, text
 	}
 	pending[confirmID] = PendingSendRecord{
 		SendReceipt:  receipt,
+		MediaPath:    media.Value,
 		ConfirmToken: confirmToken,
 		CreatedAt:    time.Now().Format(time.RFC3339),
 	}
@@ -1208,9 +1486,20 @@ func confirmSend(ctx *sdk.Ctx, args map[string]string) (any, error) {
 		return nil, fmt.Errorf("invalid confirm_token for %s", confirmID)
 	}
 
+	media := sendMedia{
+		Kind:  item.MediaKind,
+		Value: item.MediaPath,
+		Name:  item.MediaName,
+	}
 	text := item.Text
-	if override := strings.TrimSpace(args["text"]); override != "" {
-		text = override
+	if override, hasText := args["text"]; hasText {
+		trimmed := strings.TrimSpace(override)
+		if trimmed != "" || !media.empty() {
+			text = trimmed
+		}
+	}
+	if text == "" && media.empty() {
+		return nil, fmt.Errorf("text or media is required")
 	}
 	accounts, err := loadAccounts(ctx)
 	if err != nil {
@@ -1227,7 +1516,7 @@ func confirmSend(ctx *sdk.Ctx, args map[string]string) (any, error) {
 		SessionID:    sanitizeAgentField(item.AgentSessionID),
 		SessionLabel: sanitizeAgentField(item.AgentSessionLabel),
 	}
-	receipt, err := executeSendAsUser(ctx, acc, item.ChatID, item.ChatName, chatType, text, item.IdempotencyKey, SendOriginAgentApproved, attr)
+	receipt, err := executeSendAsUser(ctx, acc, item.ChatID, item.ChatName, chatType, text, media, item.IdempotencyKey, SendOriginAgentApproved, attr)
 	if err != nil {
 		return nil, err
 	}
@@ -1236,21 +1525,249 @@ func confirmSend(ctx *sdk.Ctx, args map[string]string) (any, error) {
 	return receipt, nil
 }
 
+func isRemoteMediaURL(v string) bool {
+	low := strings.ToLower(strings.TrimSpace(v))
+	return strings.HasPrefix(low, "http://") || strings.HasPrefix(low, "https://")
+}
+
+func isFeishuMediaKey(v string) bool {
+	v = strings.TrimSpace(v)
+	if v == "" || strings.ContainsAny(v, `/\`) {
+		return false
+	}
+	if !strings.HasPrefix(v, "img_") && !strings.HasPrefix(v, "file_") {
+		return false
+	}
+	// If an actual file with this name exists in cwd, treat it as a local path.
+	if st, err := os.Stat(v); err == nil && !st.IsDir() {
+		return false
+	}
+	return true
+}
+
+func sanitizeMediaExt(name, value, kind string) string {
+	ext := strings.ToLower(filepath.Ext(strings.TrimSpace(name)))
+	if ext == "" {
+		ext = strings.ToLower(filepath.Ext(strings.TrimSpace(value)))
+	}
+	var b strings.Builder
+	if strings.HasPrefix(ext, ".") && len(ext) <= 12 {
+		b.WriteByte('.')
+		for _, r := range ext[1:] {
+			if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+				b.WriteRune(r)
+			}
+		}
+	}
+	if b.Len() > 1 {
+		return b.String()
+	}
+	switch kind {
+	case "image":
+		return ".png"
+	case "audio":
+		return ".webm"
+	default:
+		return ".bin"
+	}
+}
+
+func expandHomePath(p string) string {
+	if strings.HasPrefix(p, "~/") {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			return filepath.Join(home, p[2:])
+		}
+	}
+	return p
+}
+
+func copyFile(src, dst string, maxBytes int64) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+	n, err := io.Copy(out, io.LimitReader(in, maxBytes+1))
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return fmt.Errorf("media file is empty: %s", src)
+	}
+	if n > maxBytes {
+		return fmt.Errorf("media file exceeds %dMB limit", maxBytes/(1024*1024))
+	}
+	return out.Close()
+}
+
+func findFFmpegBinary() string {
+	if envBin := strings.TrimSpace(os.Getenv("ROAMI_FFMPEG")); envBin != "" {
+		if st, err := os.Stat(envBin); err == nil && !st.IsDir() {
+			return envBin
+		}
+	}
+	if p, err := exec.LookPath("ffmpeg"); err == nil {
+		return p
+	}
+	var candidates []string
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		candidates = append(candidates, filepath.Join(home, ".local", "bin", "ffmpeg"))
+	}
+	candidates = append(candidates, "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg")
+	for _, c := range candidates {
+		if st, err := os.Stat(c); err == nil && !st.IsDir() {
+			return c
+		}
+	}
+	return ""
+}
+
+type stagedMedia struct {
+	Arg     string
+	WorkDir string
+	Cleanup func()
+}
+
+// stageMediaForCLI stages local files and Webview base64 uploads into
+// <workDir>/uploads/<rand><safeExt> so lark-cli / dws receives a safe
+// cwd-relative path (no absolute paths or ".."). Non-Opus audio is transcoded
+// to .opus via ffmpeg before delivery.
+func stageMediaForCLI(acc ConnectorAccount, media sendMedia) (stagedMedia, error) {
+	if len(media.Data) == 0 && (isRemoteMediaURL(media.Value) || isFeishuMediaKey(media.Value)) {
+		return stagedMedia{
+			Arg:     media.Value,
+			WorkDir: acc.CLIHome,
+			Cleanup: func() {},
+		}, nil
+	}
+
+	workDir := strings.TrimSpace(acc.CLIHome)
+	ownsWorkDir := false
+	if workDir == "" {
+		tmp, err := os.MkdirTemp("", "roami-im-stage-*")
+		if err != nil {
+			return stagedMedia{}, fmt.Errorf("create media staging dir: %w", err)
+		}
+		workDir = tmp
+		ownsWorkDir = true
+	} else if err := os.MkdirAll(workDir, 0o700); err != nil {
+		return stagedMedia{}, fmt.Errorf("prepare cli home dir: %w", err)
+	}
+
+	var stagedFiles []string
+	cleanup := func() {
+		for _, f := range stagedFiles {
+			_ = os.Remove(f)
+		}
+		if ownsWorkDir {
+			_ = os.RemoveAll(workDir)
+		}
+	}
+
+	uploadsDir := filepath.Join(workDir, "uploads")
+	if err := os.MkdirAll(uploadsDir, 0o700); err != nil {
+		cleanup()
+		return stagedMedia{}, fmt.Errorf("prepare uploads dir: %w", err)
+	}
+
+	safeExt := sanitizeMediaExt(media.Name, media.Value, media.Kind)
+	stagedName := randomHexID("up") + safeExt
+	stagedAbs := filepath.Join(uploadsDir, stagedName)
+
+	if len(media.Data) > 0 {
+		if err := os.WriteFile(stagedAbs, media.Data, 0o600); err != nil {
+			cleanup()
+			return stagedMedia{}, fmt.Errorf("write staged media: %w", err)
+		}
+	} else {
+		srcPath := expandHomePath(strings.TrimSpace(media.Value))
+		st, err := os.Stat(srcPath)
+		if err != nil {
+			cleanup()
+			return stagedMedia{}, fmt.Errorf("media file not accessible: %w", err)
+		}
+		if st.IsDir() {
+			cleanup()
+			return stagedMedia{}, fmt.Errorf("media path is a directory: %s", srcPath)
+		}
+		if err := copyFile(srcPath, stagedAbs, maxUploadMediaBytes); err != nil {
+			cleanup()
+			return stagedMedia{}, err
+		}
+	}
+	stagedFiles = append(stagedFiles, stagedAbs)
+
+	if media.Kind == "audio" && safeExt != ".opus" && safeExt != ".ogg" {
+		ffmpegBin := findFFmpegBinary()
+		if ffmpegBin == "" {
+			cleanup()
+			return stagedMedia{}, fmt.Errorf("音频格式 %s 需要 ffmpeg 转码为 .opus，但未在 PATH 或 ~/.local/bin/ffmpeg 找到 ffmpeg", safeExt)
+		}
+		opusName := randomHexID("up") + ".opus"
+		opusAbs := filepath.Join(uploadsDir, opusName)
+		tctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(tctx, ffmpegBin, "-y", "-i", stagedAbs, "-c:a", "libopus", "-b:a", "32k", opusAbs)
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		if err := cmd.Run(); err != nil {
+			cleanup()
+			msg := strings.TrimSpace(stderr.String())
+			if msg == "" {
+				msg = err.Error()
+			}
+			return stagedMedia{}, fmt.Errorf("ffmpeg audio transcode failed: %s", msg)
+		}
+		stagedFiles = append(stagedFiles, opusAbs)
+		_ = os.Remove(stagedAbs)
+		stagedName = opusName
+	}
+
+	return stagedMedia{
+		Arg:     "uploads/" + stagedName,
+		WorkDir: workDir,
+		Cleanup: cleanup,
+	}, nil
+}
+
 // deliverViaPlatformCLI invokes official lark-cli / dws or native SMTP transport.
-func deliverViaPlatformCLI(ctx *sdk.Ctx, acc ConnectorAccount, chatID, chatName, chatType, text, idemKey string) (string, string, error) {
+func deliverViaPlatformCLI(ctx *sdk.Ctx, acc ConnectorAccount, chatID, chatName, chatType, text string, media sendMedia, idemKey string) (string, string, error) {
 	if acc.Platform == "email" {
+		if !media.empty() {
+			return "", "", fmt.Errorf("email connector does not support media attachments yet")
+		}
 		return deliverEmailSMTP(ctx, acc, chatID, chatName, text, idemKey)
 	}
-	bin, cliArgs, err := resolvePlatformCLICommand(acc, chatID, chatType, text, idemKey)
+
+	workDir := acc.CLIHome
+	mediaArg := ""
+	timeout := 30 * time.Second
+	if !media.empty() {
+		staged, err := stageMediaForCLI(acc, media)
+		if err != nil {
+			return "", "", err
+		}
+		defer staged.Cleanup()
+		mediaArg = staged.Arg
+		workDir = staged.WorkDir
+		timeout = 90 * time.Second
+	}
+
+	bin, cliArgs, err := resolvePlatformCLICommand(acc, chatID, chatType, text, media, mediaArg, idemKey)
 	if err != nil {
 		return "", "", err
 	}
-	cctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	cctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(cctx, bin, cliArgs...)
 	cmd.Env = sanitizedCLIEnv(acc)
-	if acc.CLIHome != "" {
-		cmd.Dir = acc.CLIHome
+	if workDir != "" {
+		cmd.Dir = workDir
 	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -1273,7 +1790,7 @@ func deliverViaPlatformCLI(ctx *sdk.Ctx, acc ConnectorAccount, chatID, chatName,
 	return msgID, filepath.Base(bin), nil
 }
 
-func resolvePlatformCLICommand(acc ConnectorAccount, chatID, chatType, text, idemKey string) (string, []string, error) {
+func resolvePlatformCLICommand(acc ConnectorAccount, chatID, chatType, text string, media sendMedia, mediaArg, idemKey string) (string, []string, error) {
 	switch acc.Platform {
 	case "feishu":
 		bin := findPlatformBinary("lark-cli", os.Getenv("ROAMI_LARK_CLI"))
@@ -1287,7 +1804,20 @@ func resolvePlatformCLICommand(acc ConnectorAccount, chatID, chatType, text, ide
 		if strings.HasPrefix(chatID, "ou_") {
 			targetFlag = "--user-id"
 		}
-		args := []string{"im", "+messages-send", "--as", "user", targetFlag, chatID, "--text", text, "--idempotency-key", idemKey, "--format", "json"}
+		args := []string{"im", "+messages-send", "--as", "user", targetFlag, chatID}
+		switch media.Kind {
+		case "image":
+			args = append(args, "--image", mediaArg)
+		case "file":
+			args = append(args, "--file", mediaArg)
+		case "audio":
+			args = append(args, "--audio", mediaArg)
+		case "":
+			args = append(args, "--text", text)
+		default:
+			return "", nil, fmt.Errorf("unsupported media kind %q", media.Kind)
+		}
+		args = append(args, "--idempotency-key", idemKey, "--format", "json")
 		if acc.Profile != "" {
 			args = append([]string{"--profile", acc.Profile}, args...)
 		}
@@ -1301,7 +1831,17 @@ func resolvePlatformCLICommand(acc ConnectorAccount, chatID, chatType, text, ide
 		if chatType == "p2p" {
 			targetFlag = "--user"
 		}
-		return bin, []string{"chat", "+messages-send", "--as", "user", targetFlag, chatID, "--text", text, "--idempotency-key", idemKey, "--yes", "--format", "json"}, nil
+		args := []string{"chat", "+messages-send", "--as", "user", targetFlag, chatID}
+		switch media.Kind {
+		case "image", "file", "audio":
+			args = append(args, "--file", mediaArg)
+		case "":
+			args = append(args, "--text", text)
+		default:
+			return "", nil, fmt.Errorf("unsupported media kind %q", media.Kind)
+		}
+		args = append(args, "--idempotency-key", idemKey, "--yes", "--format", "json")
+		return bin, args, nil
 	default:
 		return "", nil, fmt.Errorf("platform %q CLI send transport not yet wired", acc.Platform)
 	}

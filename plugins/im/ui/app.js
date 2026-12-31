@@ -72,6 +72,11 @@
     user: '<svg class="im-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.6"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/></svg>',
     bot: '<svg class="im-ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="8" width="16" height="11" rx="3"/><path d="M12 4.5V8"/><circle cx="12" cy="3.4" r="1.2"/><path d="M9 13h.01"/><path d="M15 13h.01"/></svg>',
     arrow: '<svg class="im-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="m13 5 7 7-7 7"/></svg>',
+    image: '<svg class="im-ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>',
+    file: '<svg class="im-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>',
+    audio: '<svg class="im-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>',
+    close: '<svg class="im-ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>',
+    stop: '<svg class="im-ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>',
   }
 
   function agentKindOf(rawAgent) {
@@ -205,6 +210,8 @@
     missingSendScope: null,
     drawerTab: 'rules',
     ruleView: 'visual',
+    pendingAttachment: null,
+    sending: false,
     policyDraft: {
       accountId: '',
       sendPolicy: 'confirm',
@@ -414,42 +421,94 @@
     if (state.mainView === 'approvals') renderApprovalsView()
   }
 
+  function formatMediaLocalText(kind, name) {
+    const clean = String(name || '').trim()
+    if (kind === 'image') return `[Image: ${clean || 'image'}]`
+    if (kind === 'file') return `<file name="${clean.replace(/["<>]/g, '') || 'file'}"/>`
+    if (kind === 'audio') return `[Audio: ${clean || 'voice'}]`
+    return ''
+  }
+
+  function mediaKindLabel(kind) {
+    return { image: '图片', file: '文件', audio: '语音' }[kind] || '附件'
+  }
+
+  function mediaKindIconHTML(kind) {
+    if (kind === 'image') return UI_ICONS.image
+    if (kind === 'audio') return UI_ICONS.audio
+    return UI_ICONS.file
+  }
+
   function optimisticallyAppendSentMessage(item, textToSend, rec) {
     const nowMs = Date.now()
     const chatKey = `${item.account_id}:${item.chat_id}`
-    const msgId = rec?.message_id || `opt-${nowMs}`
-    const optimisticMsg = {
-      id: msgId,
-      message_id: msgId,
-      account_id: item.account_id,
-      platform: item.platform,
-      chat_id: item.chat_id,
-      chat_name: item.chat_name || item.chat_id,
-      direction: 'outbound',
-      sender_name: '我',
-      text: textToSend,
-      created_at_ms: nowMs,
-      send_origin: rec?.send_origin || 'agent_approved',
-      via_agent: rec?.via_agent || item.via_agent || 'agent',
-      agent_session_id: rec?.agent_session_id || item.agent_session_id || '',
-      agent_session_label: rec?.agent_session_label || item.agent_session_label || '',
-    }
-    if (Array.isArray(state.messagesByChat[chatKey])) {
-      const exists = state.messagesByChat[chatKey].some((m) => {
-        const existingId = m.message_id || m.id
-        return existingId && existingId === msgId
+    const origin = rec?.send_origin || 'agent_approved'
+    const viaAgent = origin === 'human_ui' || origin === 'human' ? '' : (rec?.via_agent || item.via_agent || 'agent')
+    const sessId = origin === 'human_ui' || origin === 'human' ? '' : (rec?.agent_session_id || item.agent_session_id || '')
+    const sessLabel = origin === 'human_ui' || origin === 'human' ? '' : (rec?.agent_session_label || item.agent_session_label || '')
+    const mediaKind = rec?.media_kind || item.media_kind || ''
+    const mediaName = rec?.media_name || item.media_name || ''
+
+    const toAppend = []
+    if (mediaKind) {
+      const mId = rec?.media_message_id || (!textToSend ? rec?.message_id : '') || `opt-m-${nowMs}`
+      toAppend.push({
+        id: mId,
+        message_id: mId,
+        account_id: item.account_id,
+        platform: item.platform,
+        chat_id: item.chat_id,
+        chat_name: item.chat_name || item.chat_id,
+        direction: 'outbound',
+        sender_name: '我',
+        text: formatMediaLocalText(mediaKind, mediaName),
+        created_at_ms: nowMs,
+        send_origin: origin,
+        via_agent: viaAgent,
+        agent_session_id: sessId,
+        agent_session_label: sessLabel,
       })
-      if (!exists) {
-        state.messagesByChat[chatKey] = [...state.messagesByChat[chatKey], optimisticMsg]
+    }
+    if (textToSend) {
+      const tId = rec?.message_id || `opt-${nowMs + 1}`
+      toAppend.push({
+        id: tId,
+        message_id: tId,
+        account_id: item.account_id,
+        platform: item.platform,
+        chat_id: item.chat_id,
+        chat_name: item.chat_name || item.chat_id,
+        direction: 'outbound',
+        sender_name: '我',
+        text: textToSend,
+        created_at_ms: toAppend.length ? nowMs + 1 : nowMs,
+        send_origin: origin,
+        via_agent: viaAgent,
+        agent_session_id: sessId,
+        agent_session_label: sessLabel,
+      })
+    }
+    if (!toAppend.length) return
+
+    if (Array.isArray(state.messagesByChat[chatKey])) {
+      const next = [...state.messagesByChat[chatKey]]
+      for (const msg of toAppend) {
+        const exists = next.some((m) => {
+          const existingId = m.message_id || m.id
+          return existingId && existingId === msg.message_id
+        })
+        if (!exists) next.push(msg)
       }
+      state.messagesByChat[chatKey] = next
       if (state.selectedChatKey === chatKey) {
-        state.messages = state.messagesByChat[chatKey]
+        state.messages = next
         renderMessages()
       }
     }
+    const lastMsg = toAppend[toAppend.length - 1]
     const updateChatLast = (list) => list.map((c) => (
       c.account_id === item.account_id && c.chat_id === item.chat_id
-        ? { ...c, last_message: optimisticMsg }
+        ? { ...c, last_message: lastMsg }
         : c
     ))
     state.allChats = updateChatLast(state.allChats)
@@ -531,10 +590,32 @@
         ${timeLabel ? `<time class="im-approval-time">${esc(timeLabel)}</time>` : ''}
       `
 
+      const hasMedia = !!item.media_kind
+      let mediaBox = null
+      if (hasMedia) {
+        mediaBox = document.createElement('div')
+        mediaBox.className = 'im-approval-attach'
+        const displayName = item.media_name || item.media_path || mediaKindLabel(item.media_kind)
+        const showPath = item.media_path && item.media_path !== displayName
+        mediaBox.innerHTML = `
+          <span class="im-approval-attach-ic">${mediaKindIconHTML(item.media_kind)}</span>
+          <div class="im-approval-attach-info">
+            <div class="im-approval-attach-r1">
+              <span class="im-pill accent">${esc(mediaKindLabel(item.media_kind))}</span>
+              <strong class="im-approval-attach-name">${esc(displayName)}</strong>
+            </div>
+            ${showPath ? `<div class="im-approval-attach-path">${esc(item.media_path)}</div>` : ''}
+          </div>
+        `
+      }
+
       const textarea = document.createElement('textarea')
       textarea.className = 'im-approval-text'
-      textarea.rows = 3
+      textarea.rows = hasMedia && !item.text ? 2 : 3
       textarea.setAttribute('aria-label', '待发送消息内容')
+      if (hasMedia) {
+        textarea.placeholder = '可选：附带文字说明（留空则仅发送附件）'
+      }
       textarea.value = Object.prototype.hasOwnProperty.call(state.approvalDrafts, item.confirm_id)
         ? state.approvalDrafts[item.confirm_id]
         : (item.text || '')
@@ -599,7 +680,7 @@
       okBtn.onclick = async () => {
         if (state.approvalsInFlight.has(item.confirm_id)) return
         const textToSend = textarea.value.trim()
-        if (!textToSend) {
+        if (!textToSend && !hasMedia) {
           void toast('warning', '发送内容不能为空')
           textarea.focus()
           return
@@ -617,7 +698,7 @@
               confirm_token: item.confirm_token,
               text: textToSend,
             },
-            { timeoutMs: 35000 },
+            { timeoutMs: hasMedia ? 90000 : 35000 },
           )
           if (state.missingSendScope && state.missingSendScope.accountId === item.account_id) {
             clearScopePoll()
@@ -653,6 +734,7 @@
       actions.appendChild(rightOps)
 
       card.appendChild(head)
+      if (mediaBox) card.appendChild(mediaBox)
       card.appendChild(textarea)
       card.appendChild(actions)
       listEl.appendChild(card)
@@ -723,7 +805,7 @@
     'svg', 'math', 'form', 'input', 'textarea', 'select', 'button',
     'meta', 'link', 'base', 'title', 'head',
   ])
-  const INLINE_TOKEN_RE = /!\[([^\]]*)\]\(([^)\s]+)\)|\[([^\]]+)\]\(([^)\s]+)\)|\[(Image|File):\s*([^\]]+)\]|(https?:\/\/[^\s<>"'`]+)/gi
+  const INLINE_TOKEN_RE = /!\[([^\]]*)\]\(([^)\s]+)\)|\[([^\]]+)\]\(([^)\s]+)\)|\[(Image|File|Audio):\s*([^\]]+)\]|(https?:\/\/[^\s<>"'`]+)/gi
 
   function parseCardMarkup(text) {
     const raw = String(text || '').trim()
@@ -824,7 +906,21 @@
 
   function createImageChip(alt) {
     const label = String(alt || '').trim()
-    return createMediaChip(label ? `图片 · ${label}` : '图片消息')
+    const clean = label && !/^img_/i.test(label) ? label : ''
+    return createMediaChip(clean ? `图片 · ${clean}` : '图片消息')
+  }
+
+  function createAudioChip(detail) {
+    const label = String(detail || '').trim()
+    const chip = document.createElement('span')
+    chip.className = 'im-media-chip im-audio-chip'
+    chip.innerHTML = UI_ICONS.audio
+    const text = document.createElement('span')
+    const showDetail = label && !/^(voice|audio|file_)/i.test(label)
+    text.textContent = showDetail ? `语音消息 · ${label}` : '语音消息'
+    if (label) chip.title = label
+    chip.appendChild(text)
+    return chip
   }
 
   function appendRichTextTokens(target, text, inPre, inLink) {
@@ -854,7 +950,9 @@
         const kind = match[5].toLowerCase()
         const detail = (match[6] || '').trim()
         if (kind === 'image') {
-          target.appendChild(createImageChip(''))
+          target.appendChild(createImageChip(detail))
+        } else if (kind === 'audio') {
+          target.appendChild(createAudioChip(detail))
         } else {
           target.appendChild(createMediaChip(detail ? `文件 · ${detail}` : '文件附件'))
         }
@@ -987,6 +1085,7 @@
           .replace(/\[([^\]]+)\]\((?:https?:\/\/|mailto:)[^)\s]+\)/gi, '$1')
           .replace(/\[Image:\s*[^\]]+\]/gi, '[图片]')
           .replace(/\[File:\s*([^\]]+)\]/gi, (_, name) => `[文件] ${name.trim()}`)
+          .replace(/\[Audio:\s*[^\]]+\]/gi, '[语音]')
         if (text) out.push(text)
         continue
       }
@@ -1047,6 +1146,7 @@
     if (fileName) return `[文件] ${fileName}`
     if (/^\[Image:\s*[^\]]+\]$/i.test(raw)) return '[图片]'
     if (/^\[File:\s*[^\]]+\]$/i.test(raw)) return '[文件]'
+    if (/^\[Audio:\s*[^\]]+\]$/i.test(raw)) return '[语音]'
     const plain = stripRichToPlainText(raw)
     return plain || '暂无消息'
   }
@@ -1523,6 +1623,9 @@
 
   async function selectChat(chat, forceReload = false) {
     const key = `${chat.account_id}:${chat.chat_id}`
+    if (key !== state.selectedChatKey) {
+      stopVoiceRecording(true)
+    }
     state.selectedChatKey = key
     updateThreadChrome(chat)
     renderConvList()
@@ -1651,20 +1754,303 @@
   document.getElementById('convSearch').addEventListener('input', renderConvList)
   document.getElementById('mobileBackBtn').addEventListener('click', () => document.getElementById('inboxSplit').classList.remove('show-thread'))
 
-  async function handleSend() {
-    const input = document.getElementById('composerInput')
-    const text = input.value.trim()
-    if (!text || !state.selectedChatKey) return
-    const [accountId, chatId] = state.selectedChatKey.split(':')
+  const MAX_MEDIA_BYTES = 15 * 1024 * 1024
+  let mediaRecorder = null
+  let recordStream = null
+  let recordChunks = []
+  let recordInterval = null
+  let recordStartMs = 0
+
+  function formatFileSize(bytes) {
+    if (!Number.isFinite(bytes) || bytes <= 0) return ''
+    if (bytes < 1024) return `${bytes} B`
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB`
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  }
+
+  function formatDuration(sec) {
+    const total = Math.max(0, Math.floor(sec || 0))
+    const mm = String(Math.floor(total / 60)).padStart(2, '0')
+    const ss = String(total % 60).padStart(2, '0')
+    return `${mm}:${ss}`
+  }
+
+  function readBlobAsBase64(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => {
+        const res = String(reader.result || '')
+        const idx = res.indexOf(';base64,')
+        resolve(idx >= 0 ? res.slice(idx + 8) : res)
+      }
+      reader.onerror = () => reject(new Error('读取文件失败'))
+      reader.readAsDataURL(blob)
+    })
+  }
+
+  function clearPendingAttachment() {
+    if (state.pendingAttachment?.previewUrl) {
+      try { URL.revokeObjectURL(state.pendingAttachment.previewUrl) } catch {}
+    }
+    state.pendingAttachment = null
+    renderAttachPreview()
+  }
+
+  function renderAttachPreview() {
+    const bar = document.getElementById('attachPreviewBar')
+    if (!bar) return
+    const att = state.pendingAttachment
+    if (!att) {
+      bar.hidden = true
+      bar.innerHTML = ''
+      return
+    }
+    bar.hidden = false
+    bar.innerHTML = ''
+
+    const item = document.createElement('div')
+    item.className = 'im-attach-chip' + (att.kind === 'image' ? ' is-image' : '')
+
+    if (att.kind === 'image' && att.previewUrl) {
+      const thumb = document.createElement('img')
+      thumb.className = 'im-attach-thumb'
+      thumb.src = att.previewUrl
+      thumb.alt = att.name
+      item.appendChild(thumb)
+    } else {
+      const ic = document.createElement('span')
+      ic.className = 'im-attach-ic'
+      ic.innerHTML = mediaKindIconHTML(att.kind)
+      item.appendChild(ic)
+    }
+
+    const meta = document.createElement('div')
+    meta.className = 'im-attach-meta'
+    const nameEl = document.createElement('span')
+    nameEl.className = 'im-attach-name'
+    nameEl.textContent = att.name
+    const subParts = [mediaKindLabel(att.kind)]
+    if (att.durationSec) subParts.push(formatDuration(att.durationSec))
+    if (att.size) subParts.push(formatFileSize(att.size))
+    const subEl = document.createElement('span')
+    subEl.className = 'im-attach-sub'
+    subEl.textContent = subParts.join(' · ')
+    meta.appendChild(nameEl)
+    meta.appendChild(subEl)
+    item.appendChild(meta)
+
+    const rm = document.createElement('button')
+    rm.type = 'button'
+    rm.className = 'im-icon-btn im-attach-remove'
+    rm.setAttribute('aria-label', '移除附件')
+    rm.title = '移除附件'
+    rm.innerHTML = UI_ICONS.close
+    rm.onclick = clearPendingAttachment
+    item.appendChild(rm)
+
+    bar.appendChild(item)
+  }
+
+  async function stageSelectedBlob(kind, blob, explicitName, durationSec = 0) {
+    if (!blob) return
+    if (blob.size <= 0) {
+      await toast('warning', '所选文件内容为空')
+      return
+    }
+    if (blob.size > MAX_MEDIA_BYTES) {
+      await toast('error', '附件大小超过 15MB 上限，请压缩后再发')
+      return
+    }
     try {
-      const receipt = await runCmd('im-bridge.ui-send', { account_id: accountId, chat_id: chatId, text })
+      const dataBase64 = await readBlobAsBase64(blob)
+      const fallbackName = kind === 'image' ? 'image.png' : (kind === 'audio' ? 'voice.webm' : 'file.bin')
+      const name = String(explicitName || blob.name || fallbackName).trim() || fallbackName
+      clearPendingAttachment()
+      const previewUrl = kind === 'image' ? URL.createObjectURL(blob) : ''
+      state.pendingAttachment = { kind, name, size: blob.size, dataBase64, previewUrl, durationSec }
+      renderAttachPreview()
+    } catch (err) {
+      await toast('error', String(err?.message || err || '读取附件失败'))
+    }
+  }
+
+  function setRecordingUI(active) {
+    const btn = document.getElementById('recordAudioBtn')
+    const timer = document.getElementById('recordTimer')
+    const timerText = document.getElementById('recordTimerText')
+    if (btn) {
+      btn.classList.toggle('recording', active)
+      btn.setAttribute('aria-label', active ? '停止录音' : '录制语音')
+      btn.title = active ? '点击停止录音' : '录制或选择语音'
+      btn.innerHTML = active
+        ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>'
+        : '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>'
+    }
+    if (timer) timer.hidden = !active
+    if (timerText && !active) timerText.textContent = '00:00'
+  }
+
+  function cleanupRecorderTracks() {
+    if (recordInterval) {
+      clearInterval(recordInterval)
+      recordInterval = null
+    }
+    if (recordStream) {
+      recordStream.getTracks().forEach((t) => { try { t.stop() } catch {} })
+      recordStream = null
+    }
+    mediaRecorder = null
+    setRecordingUI(false)
+  }
+
+  function stopVoiceRecording(discard = false) {
+    if (!mediaRecorder || mediaRecorder.state === 'inactive') {
+      cleanupRecorderTracks()
+      return
+    }
+    if (discard) {
+      mediaRecorder.onstop = null
+      try { mediaRecorder.stop() } catch {}
+      cleanupRecorderTracks()
+      return
+    }
+    try { mediaRecorder.stop() } catch { cleanupRecorderTracks() }
+  }
+
+  async function toggleVoiceRecording() {
+    if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+      stopVoiceRecording(false)
+      return
+    }
+    const audioInput = document.getElementById('audioFileInput')
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      if (audioInput) audioInput.click()
+      return
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      const preferred = ['audio/ogg;codecs=opus', 'audio/webm;codecs=opus', 'audio/webm', 'audio/mp4']
+      const mimeType = preferred.find((m) => typeof MediaRecorder.isTypeSupported === 'function' && MediaRecorder.isTypeSupported(m)) || ''
+      const rec = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream)
+      recordStream = stream
+      mediaRecorder = rec
+      recordChunks = []
+      recordStartMs = Date.now()
+
+      rec.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) recordChunks.push(ev.data)
+      }
+      rec.onerror = () => {
+        cleanupRecorderTracks()
+        void toast('error', '录音中断，请重试或选择音频文件')
+      }
+      rec.onstop = () => {
+        const elapsedSec = Math.max(1, Math.round((Date.now() - recordStartMs) / 1000))
+        const finalType = rec.mimeType || mimeType || 'audio/webm'
+        const chunks = recordChunks
+        recordChunks = []
+        cleanupRecorderTracks()
+        if (!chunks.length) return
+        const blob = new Blob(chunks, { type: finalType })
+        const ext = finalType.includes('ogg') ? 'ogg' : (finalType.includes('mp4') ? 'm4a' : 'webm')
+        const d = new Date()
+        const pad = (n) => String(n).padStart(2, '0')
+        const fname = `voice-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}.${ext}`
+        void stageSelectedBlob('audio', blob, fname, elapsedSec)
+      }
+
+      rec.start(250)
+      setRecordingUI(true)
+      const timerText = document.getElementById('recordTimerText')
+      if (timerText) timerText.textContent = '00:00'
+      recordInterval = setInterval(() => {
+        const sec = Math.floor((Date.now() - recordStartMs) / 1000)
+        if (timerText) timerText.textContent = formatDuration(sec)
+        if (sec >= 120) stopVoiceRecording(false)
+      }, 250)
+    } catch {
+      cleanupRecorderTracks()
+      await toast('info', '未获取到麦克风权限，已切换为选择音频文件')
+      if (audioInput) audioInput.click()
+    }
+  }
+
+  document.getElementById('pickImageBtn')?.addEventListener('click', () => {
+    const input = document.getElementById('imageFileInput')
+    if (input) { input.value = ''; input.click() }
+  })
+  document.getElementById('pickFileBtn')?.addEventListener('click', () => {
+    const input = document.getElementById('genericFileInput')
+    if (input) { input.value = ''; input.click() }
+  })
+  document.getElementById('recordAudioBtn')?.addEventListener('click', () => void toggleVoiceRecording())
+
+  document.getElementById('imageFileInput')?.addEventListener('change', (e) => {
+    const f = e.target.files?.[0]
+    if (f) void stageSelectedBlob('image', f, f.name)
+    e.target.value = ''
+  })
+  document.getElementById('genericFileInput')?.addEventListener('change', (e) => {
+    const f = e.target.files?.[0]
+    if (f) void stageSelectedBlob('file', f, f.name)
+    e.target.value = ''
+  })
+  document.getElementById('audioFileInput')?.addEventListener('change', (e) => {
+    const f = e.target.files?.[0]
+    if (f) void stageSelectedBlob('audio', f, f.name)
+    e.target.value = ''
+  })
+
+  async function handleSend() {
+    if (state.sending || !state.selectedChatKey) return
+    if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+      await toast('warning', '请先点击停止录音后再发送')
+      return
+    }
+    const input = document.getElementById('composerInput')
+    const sendBtn = document.getElementById('sendBtn')
+    const text = input.value.trim()
+    const att = state.pendingAttachment
+    if (!text && !att) return
+
+    const [accountId, chatId] = state.selectedChatKey.split(':')
+    const activeChat = getSelectedChat()
+    const args = { account_id: accountId, chat_id: chatId }
+    if (activeChat?.name) args.chat_name = activeChat.name
+    if (text) args.text = text
+    if (att) {
+      args.media_kind = att.kind
+      args.media_name = att.name
+      args.media_data_base64 = att.dataBase64
+    }
+
+    state.sending = true
+    if (sendBtn) {
+      sendBtn.disabled = true
+      sendBtn.textContent = att ? '上传发送中…' : '发送中…'
+    }
+    try {
+      const receipt = await runCmd('im-bridge.ui-send', args, { timeoutMs: att ? 90000 : 30000 })
       input.value = ''
       input.style.height = 'auto'
+      clearPendingAttachment()
       if (state.missingSendScope && state.missingSendScope.accountId === accountId) {
         clearScopePoll()
         state.missingSendScope = null
         renderPendingBanner()
       }
+      optimisticallyAppendSentMessage(
+        {
+          account_id: accountId,
+          chat_id: chatId,
+          chat_name: activeChat?.name || chatId,
+          platform: activeChat?.platform || receipt?.platform || 'feishu',
+          media_kind: att?.kind || '',
+          media_name: att?.name || '',
+        },
+        text,
+        receipt,
+      )
       await toast('success', receipt?.message_id ? `已发送 (${receipt.message_id})` : '已发送')
       state.messagesByChat = {}
       await bootstrap(false)
@@ -1674,12 +2060,29 @@
       } else {
         await toast('error', String(e.message || e))
       }
+    } finally {
+      state.sending = false
+      if (sendBtn) {
+        sendBtn.disabled = false
+        sendBtn.textContent = '发送'
+      }
     }
   }
   document.getElementById('sendBtn').addEventListener('click', () => void handleSend())
   const composerEl = document.getElementById('composerInput')
   composerEl.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void handleSend() }
+  })
+  composerEl.addEventListener('paste', (e) => {
+    const items = Array.from(e.clipboardData?.items || [])
+    const imgItem = items.find((it) => it.kind === 'file' && String(it.type || '').startsWith('image/'))
+    if (!imgItem) return
+    const file = imgItem.getAsFile()
+    if (!file) return
+    e.preventDefault()
+    const ext = (file.type.split('/')[1] || 'png').replace(/[^a-z0-9]/gi, '') || 'png'
+    const name = file.name && file.name !== 'image.png' ? file.name : `pasted-${Date.now()}.${ext}`
+    void stageSelectedBlob('image', file, name)
   })
   composerEl.addEventListener('input', () => {
     composerEl.style.height = 'auto'

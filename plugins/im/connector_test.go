@@ -1,9 +1,11 @@
 package im
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -1318,5 +1320,375 @@ printf '{"message_id":"%s"}\n' "$ID"
 	qRes := qAny.(sdk.ConnectorQueryResponse)
 	if qRes.Count != 1 || qRes.Items[0].RawExt["agentSessionId"] != "2026-1229-1840-9abc" || qRes.Items[0].RawExt["agentSessionLabel"] != "自动Review跟进" {
 		t.Fatalf("connectorQuery missing session rawExt: %+v", qRes)
+	}
+}
+
+func TestResolvePlatformCLICommandMediaFlags(t *testing.T) {
+	fakeLark := filepath.Join(t.TempDir(), "lark-cli")
+	if err := os.WriteFile(fakeLark, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatalf("write fake lark-cli: %v", err)
+	}
+	t.Setenv("ROAMI_LARK_CLI", fakeLark)
+
+	fakeDws := filepath.Join(t.TempDir(), "dws")
+	if err := os.WriteFile(fakeDws, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatalf("write fake dws: %v", err)
+	}
+	t.Setenv("ROAMI_DWS_CLI", fakeDws)
+
+	feishuAcc := ConnectorAccount{Platform: "feishu", Profile: "work"}
+	cases := []struct {
+		name     string
+		chatID   string
+		media    sendMedia
+		mediaArg string
+		wantFlag string
+		wantVal  string
+	}{
+		{"image", "oc_123", sendMedia{Kind: "image"}, "uploads/up_1.png", "--image", "uploads/up_1.png"},
+		{"file", "oc_123", sendMedia{Kind: "file"}, "uploads/up_2.pdf", "--file", "uploads/up_2.pdf"},
+		{"audio", "ou_456", sendMedia{Kind: "audio"}, "uploads/up_3.opus", "--audio", "uploads/up_3.opus"},
+	}
+	for _, tc := range cases {
+		t.Run("feishu_"+tc.name, func(t *testing.T) {
+			bin, args, err := resolvePlatformCLICommand(feishuAcc, tc.chatID, "p2p", "", tc.media, tc.mediaArg, "idem_1")
+			if err != nil {
+				t.Fatalf("resolvePlatformCLICommand: %v", err)
+			}
+			if bin != fakeLark {
+				t.Fatalf("bin = %q, want %q", bin, fakeLark)
+			}
+			joined := strings.Join(args, " ")
+			if !strings.Contains(joined, "--profile work") {
+				t.Fatalf("expected --profile work in %q", joined)
+			}
+			if !strings.Contains(joined, tc.wantFlag+" "+tc.wantVal) {
+				t.Fatalf("expected %s %s in %q", tc.wantFlag, tc.wantVal, joined)
+			}
+			if strings.Contains(joined, "--text") {
+				t.Fatalf("media command must not contain --text: %q", joined)
+			}
+		})
+	}
+
+	dtAcc := ConnectorAccount{Platform: "dingtalk"}
+	bin, args, err := resolvePlatformCLICommand(dtAcc, "cid_1", "group", "", sendMedia{Kind: "file"}, "uploads/doc.pdf", "idem_dt")
+	if err != nil || bin != fakeDws {
+		t.Fatalf("dingtalk resolve failed: bin=%q err=%v", bin, err)
+	}
+	if !strings.Contains(strings.Join(args, " "), "--file uploads/doc.pdf") {
+		t.Fatalf("expected --file uploads/doc.pdf in dingtalk args: %v", args)
+	}
+}
+
+func TestMediaStagingRelativePathTranscodeAndCleanup(t *testing.T) {
+	ctx := newTestCtx(t)
+	ctx.Actor = "web:ui"
+
+	tmp := t.TempDir()
+	logFile := filepath.Join(tmp, "lark.log")
+	ffmpegLog := filepath.Join(tmp, "ffmpeg.log")
+
+	// Fake lark-cli that enforces lark-cli rules: rejects absolute paths or "..",
+	// checks that staged local relative paths exist inside cwd, and logs invocations.
+	fakeLark := filepath.Join(tmp, "lark-cli")
+	larkScript := `#!/bin/sh
+LOG="` + logFile + `"
+PREV=""
+ID="om_media"
+for arg in "$@"; do
+  if [ "$PREV" = "--idempotency-key" ]; then
+    ID="om_${arg}"
+  fi
+  if [ "$PREV" = "--image" ] || [ "$PREV" = "--file" ] || [ "$PREV" = "--audio" ]; then
+    case "$arg" in
+      /*|*..*)
+        echo "absolute or parent path rejected: $arg" >&2
+        exit 2
+        ;;
+      uploads/*)
+        if [ ! -f "$arg" ]; then
+          echo "staged file missing in cwd ($(pwd)): $arg" >&2
+          exit 3
+        fi
+        ;;
+    esac
+  fi
+  PREV="$arg"
+done
+printf 'PWD=%s ARGS=%s\n' "$(pwd)" "$*" >> "$LOG"
+printf '{"message_id":"%s"}\n' "$ID"
+`
+	if err := os.WriteFile(fakeLark, []byte(larkScript), 0o755); err != nil {
+		t.Fatalf("write fake lark-cli: %v", err)
+	}
+	t.Setenv("ROAMI_LARK_CLI", fakeLark)
+
+	// Fake ffmpeg that records args and creates the output .opus file.
+	fakeFFmpeg := filepath.Join(tmp, "ffmpeg")
+	ffmpegScript := `#!/bin/sh
+printf '%s\n' "$*" >> "` + ffmpegLog + `"
+OUT=""
+for arg in "$@"; do
+  OUT="$arg"
+done
+printf 'OggS_fake_opus' > "$OUT"
+`
+	if err := os.WriteFile(fakeFFmpeg, []byte(ffmpegScript), 0o755); err != nil {
+		t.Fatalf("write fake ffmpeg: %v", err)
+	}
+	t.Setenv("ROAMI_FFMPEG", fakeFFmpeg)
+
+	cliHome := filepath.Join(tmp, "cli_home")
+	accWithHomeAny, err := accountsSave(ctx, map[string]string{
+		"id":          "acc_home",
+		"platform":    "feishu",
+		"name":        "飞书·有Home",
+		"cli_home":    cliHome,
+		"send_policy": "whitelist",
+		"whitelist":   "oc_media",
+		"connected":   "true",
+	})
+	if err != nil {
+		t.Fatalf("accountsSave with home: %v", err)
+	}
+	accWithHome := accWithHomeAny.(ConnectorAccount)
+
+	accNoHomeAny, err := accountsSave(ctx, map[string]string{
+		"id":          "acc_nohome",
+		"platform":    "feishu",
+		"name":        "飞书·无Home",
+		"send_policy": "whitelist",
+		"whitelist":   "oc_media",
+		"connected":   "true",
+	})
+	if err != nil {
+		t.Fatalf("accountsSave without home: %v", err)
+	}
+	accNoHome := accNoHomeAny.(ConnectorAccount)
+
+	// 1. Local absolute image path with CLIHome set -> staged under <CLIHome>/uploads/<rand>.png and cleaned up.
+	srcImg := filepath.Join(tmp, "diagram.png")
+	if err := os.WriteFile(srcImg, []byte("\x89PNG\r\n\x1a\nfake"), 0o600); err != nil {
+		t.Fatalf("write srcImg: %v", err)
+	}
+	recImgAny, err := sendAsUser(ctx, map[string]string{
+		"account_id":      accWithHome.ID,
+		"chat_id":         "oc_media",
+		"image":           srcImg,
+		"idempotency_key": "k_img_local",
+	})
+	if err != nil {
+		t.Fatalf("sendAsUser local image: %v", err)
+	}
+	recImg := recImgAny.(SendReceipt)
+	if recImg.Status != "delivered" || recImg.MediaKind != "image" || recImg.MediaName != "diagram.png" || recImg.Text != "[Image: diagram.png]" {
+		t.Fatalf("unexpected local image receipt: %+v", recImg)
+	}
+	if entries, err := os.ReadDir(filepath.Join(cliHome, "uploads")); err != nil || len(entries) != 0 {
+		t.Fatalf("expected uploads dir cleaned up after send, entries=%v err=%v", entries, err)
+	}
+
+	// 2. Webview base64 audio (.webm) with NO CLIHome -> dedicated temp staging dir, ffmpeg transcode to .opus, cleaned up.
+	rawAudioB64 := "data:audio/webm;base64," + base64.StdEncoding.EncodeToString([]byte("fake-webm-audio-bytes"))
+	recAudioAny, err := uiSend(ctx, map[string]string{
+		"account_id":        accNoHome.ID,
+		"chat_id":           "oc_media",
+		"media_kind":        "audio",
+		"media_name":        "voice-note.webm",
+		"media_data_base64": rawAudioB64,
+		"idempotency_key":   "k_audio_ui",
+	})
+	if err != nil {
+		t.Fatalf("uiSend audio: %v", err)
+	}
+	recAudio := recAudioAny.(SendReceipt)
+	if recAudio.Status != "delivered" || recAudio.MediaKind != "audio" || recAudio.SendOrigin != SendOriginHumanUI || recAudio.Text != "[Audio: voice-note.webm]" {
+		t.Fatalf("unexpected audio receipt: %+v", recAudio)
+	}
+	ffBytes, err := os.ReadFile(ffmpegLog)
+	if err != nil {
+		t.Fatalf("expected ffmpeg to be called for .webm audio: %v", err)
+	}
+	if !strings.Contains(string(ffBytes), "-c:a libopus -b:a 32k") || !strings.Contains(string(ffBytes), ".opus") {
+		t.Fatalf("unexpected ffmpeg args: %s", string(ffBytes))
+	}
+	larkLogBytes, err := os.ReadFile(logFile)
+	if err != nil {
+		t.Fatalf("read lark log: %v", err)
+	}
+	logLines := strings.Split(strings.TrimSpace(string(larkLogBytes)), "\n")
+	if len(logLines) != 2 || !strings.Contains(logLines[1], "--audio uploads/") || !strings.Contains(logLines[1], ".opus") {
+		t.Fatalf("expected --audio uploads/*.opus in lark log, got:\n%s", string(larkLogBytes))
+	}
+	// Temp staging dir used by accNoHome must be cleaned up.
+	pwdField := strings.TrimPrefix(strings.SplitN(logLines[1], " ", 2)[0], "PWD=")
+	if _, err := os.Stat(pwdField); !os.IsNotExist(err) {
+		t.Fatalf("expected temporary staging dir %q to be removed, stat err=%v", pwdField, err)
+	}
+
+	// 3. Native .opus audio skips ffmpeg.
+	opusSrc := filepath.Join(tmp, "already.opus")
+	if err := os.WriteFile(opusSrc, []byte("OggS_direct"), 0o600); err != nil {
+		t.Fatalf("write opusSrc: %v", err)
+	}
+	if _, err := sendAsUser(ctx, map[string]string{
+		"account_id":      accWithHome.ID,
+		"chat_id":         "oc_media",
+		"audio":           opusSrc,
+		"idempotency_key": "k_opus_direct",
+	}); err != nil {
+		t.Fatalf("sendAsUser .opus: %v", err)
+	}
+	ffBytesAfter, _ := os.ReadFile(ffmpegLog)
+	if len(strings.Split(strings.TrimSpace(string(ffBytesAfter)), "\n")) != 1 {
+		t.Fatalf("expected .opus to skip ffmpeg, ffmpeg log:\n%s", string(ffBytesAfter))
+	}
+
+	// 4. Feishu key & URL pass through directly without staging.
+	if _, err := sendAsUser(ctx, map[string]string{
+		"account_id":      accWithHome.ID,
+		"chat_id":         "oc_media",
+		"image":           "img_v3_key_123",
+		"idempotency_key": "k_img_key",
+	}); err != nil {
+		t.Fatalf("sendAsUser image key: %v", err)
+	}
+	larkLogBytes, _ = os.ReadFile(logFile)
+	if !strings.Contains(string(larkLogBytes), "--image img_v3_key_123") {
+		t.Fatalf("expected direct image key in lark log:\n%s", string(larkLogBytes))
+	}
+
+	// 5. Validation errors: empty text+media, multiple media flags, oversized base64.
+	if _, err := sendAsUser(ctx, map[string]string{"account_id": accWithHome.ID, "chat_id": "oc_media"}); err == nil {
+		t.Fatalf("expected error when both text and media are empty")
+	}
+	if _, err := sendAsUser(ctx, map[string]string{"account_id": accWithHome.ID, "chat_id": "oc_media", "image": srcImg, "file": srcImg}); err == nil {
+		t.Fatalf("expected error when multiple media flags are provided")
+	}
+	oversized := strings.Repeat("A", ((maxUploadMediaBytes+2)/3)*4+64)
+	if _, err := uiSend(ctx, map[string]string{
+		"account_id":        accWithHome.ID,
+		"chat_id":           "oc_media",
+		"media_kind":        "file",
+		"media_name":        "huge.bin",
+		"media_data_base64": oversized,
+	}); err == nil {
+		t.Fatalf("expected error for >15MB base64 payload")
+	}
+}
+
+func TestMediaCombinedTextAndPendingApproval(t *testing.T) {
+	ctx := newTestCtx(t)
+	ctx.Actor = "web:ui"
+
+	tmp := t.TempDir()
+	logFile := filepath.Join(tmp, "lark_combo.log")
+	fakeLark := filepath.Join(tmp, "lark-cli")
+	script := `#!/bin/sh
+PREV=""
+ID="om_x"
+for arg in "$@"; do
+  if [ "$PREV" = "--idempotency-key" ]; then
+    ID="om_${arg}"
+  fi
+  PREV="$arg"
+done
+printf '%s\n' "$*" >> "` + logFile + `"
+printf '{"message_id":"%s"}\n' "$ID"
+`
+	if err := os.WriteFile(fakeLark, []byte(script), 0o755); err != nil {
+		t.Fatalf("write fake lark-cli: %v", err)
+	}
+	t.Setenv("ROAMI_LARK_CLI", fakeLark)
+
+	accAny, err := accountsSave(ctx, map[string]string{
+		"id":          "acc_combo",
+		"platform":    "feishu",
+		"name":        "飞书审批号",
+		"send_policy": "confirm",
+		"connected":   "true",
+	})
+	if err != nil {
+		t.Fatalf("accountsSave: %v", err)
+	}
+	acc := accAny.(ConnectorAccount)
+
+	// 1. Webview uiSend with both image (base64) + text sends media first, then text, and stores 2 local messages.
+	imgB64 := base64.StdEncoding.EncodeToString([]byte("\x89PNG\r\n\x1a\nmock"))
+	recAny, err := uiSend(ctx, map[string]string{
+		"account_id":        acc.ID,
+		"chat_id":           "oc_combo",
+		"chat_name":         "产品群",
+		"text":              "请看最新截图",
+		"media_kind":        "image",
+		"media_name":        "ui-shot.png",
+		"media_data_base64": imgB64,
+		"idempotency_key":   "combo_1",
+	})
+	if err != nil {
+		t.Fatalf("uiSend combo: %v", err)
+	}
+	rec := recAny.(SendReceipt)
+	if rec.Status != "delivered" || rec.MessageID != "om_combo_1_t" || rec.MediaMessageID != "om_combo_1_m" || rec.MediaKind != "image" {
+		t.Fatalf("unexpected combo receipt: %+v", rec)
+	}
+	mlAny, err := messageList(ctx, map[string]string{"account_id": acc.ID, "chat_id": "oc_combo"})
+	if err != nil {
+		t.Fatalf("messageList: %v", err)
+	}
+	msgs := mlAny.(map[string]any)["items"].([]ConnectorMessage)
+	if len(msgs) != 2 || msgs[0].Text != "[Image: ui-shot.png]" || msgs[1].Text != "请看最新截图" {
+		t.Fatalf("expected [image, text] messages in order, got %+v", msgs)
+	}
+
+	// 2. Agent connectorAct with local file on confirm-policy account stages PendingSendRecord with MediaKind/MediaPath/MediaName.
+	docPath := filepath.Join(tmp, "report.pdf")
+	if err := os.WriteFile(docPath, []byte("%PDF-1.4 fake"), 0o600); err != nil {
+		t.Fatalf("write docPath: %v", err)
+	}
+	stagedAny, err := connectorAct(ctx, map[string]string{
+		"account_id":      acc.ID,
+		"thread_id":       "oc_approve",
+		"chat_name":       "张总",
+		"text":            "这是本周周报",
+		"file":            docPath,
+		"via_agent":       "codex",
+		"idempotency_key": "cfm_file_1",
+	})
+	if err != nil {
+		t.Fatalf("connectorAct file: %v", err)
+	}
+	staged := stagedAny.(SendReceipt)
+	if staged.Status != "pending_confirmation" || staged.MediaKind != "file" || staged.MediaName != "report.pdf" {
+		t.Fatalf("unexpected staged receipt: %+v", staged)
+	}
+
+	plistAny, err := pendingList(ctx, nil)
+	if err != nil {
+		t.Fatalf("pendingList: %v", err)
+	}
+	pitems := plistAny.(map[string]any)["items"].([]PendingSendRecord)
+	if len(pitems) != 1 || pitems[0].MediaKind != "file" || pitems[0].MediaPath != docPath || pitems[0].MediaName != "report.pdf" {
+		t.Fatalf("pending record missing media metadata: %+v", pitems)
+	}
+
+	// Confirming sends the real file + text and preserves agent_approved/codex.
+	cfmAny, err := confirmSend(ctx, map[string]string{
+		"confirm_id":    pitems[0].ConfirmID,
+		"confirm_token": pitems[0].ConfirmToken,
+		"text":          "已审核，附上本周周报",
+	})
+	if err != nil {
+		t.Fatalf("confirmSend with media: %v", err)
+	}
+	cfm := cfmAny.(SendReceipt)
+	if cfm.Status != "delivered" || cfm.SendOrigin != SendOriginAgentApproved || cfm.ViaAgent != "codex" || cfm.MediaKind != "file" || cfm.MediaMessageID != "om_cfm_file_1_m" {
+		t.Fatalf("unexpected confirmSend media receipt: %+v", cfm)
+	}
+	apMsgsAny, _ := messageList(ctx, map[string]string{"account_id": acc.ID, "chat_id": "oc_approve"})
+	apMsgs := apMsgsAny.(map[string]any)["items"].([]ConnectorMessage)
+	if len(apMsgs) != 2 || apMsgs[0].Text != `<file name="report.pdf"/>` || apMsgs[1].Text != "已审核，附上本周周报" || apMsgs[0].SendOrigin != SendOriginAgentApproved {
+		t.Fatalf("expected approved [file, text] messages, got %+v", apMsgs)
 	}
 }
