@@ -53,10 +53,8 @@ func (a *SearchHandler) projectRoots(extraDir string) []projRoot {
 func projectOf(roots []projRoot, path string) (key, name string) {
 	best := ""
 	for _, r := range roots {
-		if r.dir == path || strings.HasPrefix(path, r.dir+string(filepath.Separator)) {
-			if len(r.dir) > len(best) {
-				best, key, name = r.dir, r.key, r.name
-			}
+		if pathWithin(path, r.dir) && len(r.dir) > len(best) {
+			best, key, name = r.dir, r.key, r.name
 		}
 	}
 	return key, name

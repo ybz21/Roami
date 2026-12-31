@@ -64,7 +64,7 @@ func activeRoot(roots []projRoot, dir string) string {
 	dir = filepath.Clean(dir)
 	best := ""
 	for _, r := range roots {
-		if (dir == r.dir || strings.HasPrefix(dir, r.dir+string(filepath.Separator))) && len(r.dir) > len(best) {
+		if pathWithin(dir, r.dir) && len(r.dir) > len(best) {
 			best = r.dir
 		}
 	}
