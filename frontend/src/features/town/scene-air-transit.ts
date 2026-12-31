@@ -122,9 +122,9 @@ export function isProceduralBuildingModel(modelId: string): boolean {
  * (e.g. transporte/skyport_hub, energia/compute_center),
  * reusable across both the live 3D scene and the offscreen thumbnail renderer with zero GLB fetches.
  */
-export function buildProceduralBuildingModel(modelId: string): THREE.Group | null {
+export function buildProceduralBuildingModel(modelId: string, tier = 1): THREE.Group | null {
   if (modelId === SKYPORT_MODEL_ID) return buildSkyportHubModel()
-  if (modelId === COMPUTE_CENTER_MODEL_ID) return buildComputeCenterModel()
+  if (modelId === COMPUTE_CENTER_MODEL_ID) return buildComputeCenterModel(tier)
   return null
 }
 

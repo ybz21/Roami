@@ -200,11 +200,11 @@ func TestCatalogIntegrityAndFormulas(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected energia/compute_center in catalog")
 	}
-	if computeCenter.Category != "energia" || computeCenter.W != 2 || computeCenter.H != 2 || computeCenter.UnlockLv != 2 || computeCenter.Credits != 90 || computeCenter.Compute != 0 || computeCenter.Reputation != 0 || computeCenter.XP != 120 {
+	if computeCenter.Category != "energia" || computeCenter.W != 2 || computeCenter.H != 2 || computeCenter.UnlockLv != 1 || computeCenter.Credits != 80 || computeCenter.Compute != 0 || computeCenter.Reputation != 0 || computeCenter.XP != 120 {
 		t.Fatalf("unexpected compute_center catalog entry: %+v", computeCenter)
 	}
 	substation, ok := cat.ByID("energia/subestacao")
-	if !ok || substation.UnlockLv != 1 || substation.Credits != 45 {
+	if !ok || substation.UnlockLv != 1 || substation.Credits != 45 || substation.NameZh != "社区发电站" {
 		t.Fatalf("unexpected subestacao catalog entry: %+v (ok=%v)", substation, ok)
 	}
 	well, ok := cat.ByID("agua/poco_artesiano")

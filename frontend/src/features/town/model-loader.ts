@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { townAssetUrl } from './api'
 import { buildProceduralBuildingModel, isProceduralBuildingModel } from './scene-air-transit'
+import { COMPUTE_CENTER_MODEL_ID } from './scene-compute-center'
 import { TILE_UNIT } from './types'
 
 export interface CachedModelPrototype {
@@ -288,20 +289,22 @@ export class TownModelLoader {
     return this.prototypes.get(modelId)
   }
 
-  public getProceduralPrototype(modelId: string): CachedModelPrototype | null {
+  public getProceduralPrototype(modelId: string, tier = 1): CachedModelPrototype | null {
     if (this.disposed || !isProceduralBuildingModel(modelId)) return null
-    if (this.proceduralPrototypes.has(modelId)) {
-      return this.proceduralPrototypes.get(modelId) ?? null
+    const clampedTier = !Number.isFinite(tier) || tier <= 1 ? 1 : tier === 2 ? 2 : 3
+    const cacheKey = modelId === COMPUTE_CENTER_MODEL_ID ? `${modelId}@t${clampedTier}` : modelId
+    if (this.proceduralPrototypes.has(cacheKey)) {
+      return this.proceduralPrototypes.get(cacheKey) ?? null
     }
-    const built = buildProceduralBuildingModel(modelId)
+    const built = buildProceduralBuildingModel(modelId, clampedTier)
     if (!built) {
-      this.proceduralPrototypes.set(modelId, null)
+      this.proceduralPrototypes.set(cacheKey, null)
       return null
     }
-    const proto = buildPrototypeFromRoot(modelId, built)
+    const proto = buildPrototypeFromRoot(cacheKey, built)
     proto.scene.userData.disableCastShadow = Boolean(built.userData.disableCastShadow)
     this.trackPrototypeResources(proto)
-    this.proceduralPrototypes.set(modelId, proto)
+    this.proceduralPrototypes.set(cacheKey, proto)
     return proto
   }
 
@@ -310,8 +313,9 @@ export class TownModelLoader {
     modelId: string,
     buildingId: string,
     originalMaterials: WeakMap<THREE.Mesh, THREE.Material | THREE.Material[]>,
+    tier = 1,
   ): THREE.Group | null {
-    const proto = this.getProceduralPrototype(modelId)
+    const proto = this.getProceduralPrototype(modelId, tier)
     if (!proto) return null
     const clone = proto.scene.clone(true)
     const disableCastShadow = Boolean(proto.scene.userData.disableCastShadow)

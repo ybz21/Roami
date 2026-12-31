@@ -15,7 +15,7 @@ import type {
   ReadonlyProjectSummary,
   ReadonlySwarmSummary,
 } from './api'
-import { demolishRefund, formatModelName, rotatedFootprint } from './catalog'
+import { demolishRefund, formatModelName, getEvolutionStageLabel, rotatedFootprint } from './catalog'
 import { BuildingEntityProjection } from './EntityProjectionPanel'
 import type { BuildingInstance, CatalogItem, TownState } from './types'
 
@@ -65,8 +65,15 @@ export default function TownInspector({
   const { t, locale } = useI18n()
   const { w, h } = rotatedFootprint(building.w, building.h, building.rot)
   const refund = demolishRefund(building.investedCredits)
-  const displayName = building.label || (item ? formatModelName(item, locale) : building.modelId)
+  const isZh = locale.toLowerCase().startsWith('zh')
+  const currentEvolution = getEvolutionStageLabel(building.modelId, building.tier || 1)
+  const displayName =
+    building.label
+    || (currentEvolution ? (isZh ? currentEvolution.zh : currentEvolution.en) : null)
+    || (item ? formatModelName(item, locale) : building.modelId)
   const nextTier = building.tier < 3 ? building.tier + 1 : null
+  const nextEvolution = nextTier !== null ? getEvolutionStageLabel(building.modelId, nextTier) : null
+  const nextStageName = nextEvolution ? (isZh ? nextEvolution.zh : nextEvolution.en) : null
   const upgradeCredits =
     nextTier === 2 && item
       ? (item.tier2?.credits ?? Math.round(item.credits * 1.5))
@@ -75,6 +82,12 @@ export default function TownInspector({
         : null
   const canAffordUpgrade =
     upgradeCredits !== null && state ? state.balance.credits >= upgradeCredits : true
+  const upgradeLabel =
+    nextTier !== null && upgradeCredits !== null
+      ? nextStageName
+        ? t('town.actionUpgradeEvolve', { tier: nextTier, stage: nextStageName, credits: upgradeCredits })
+        : t('town.actionUpgrade', { tier: nextTier, credits: upgradeCredits })
+      : ''
 
   return (
     <div className="town-inspector-bar" role="region" aria-label={displayName}>
@@ -100,7 +113,7 @@ export default function TownInspector({
               onClick={onUpgrade}
             >
               <SparkIcon size={14} />
-              <span>{t('town.actionUpgrade', { tier: nextTier, credits: upgradeCredits })}</span>
+              <span>{upgradeLabel}</span>
             </button>
           )}
 

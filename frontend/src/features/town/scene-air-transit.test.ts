@@ -13,7 +13,7 @@ import {
   MAX_AIR_TRANSIT_SHUTTLES,
   SKYPORT_MODEL_ID,
 } from './scene-air-transit'
-import { buildComputeCenterModel, COMPUTE_CENTER_MODEL_ID } from './scene-compute-center'
+import { buildComputeCenterModel, COMPUTE_CENTER_MODEL_ID, createComputeCenterGroup } from './scene-compute-center'
 import type { BuildingInstance } from './types'
 
 function makeBuilding(id: string, modelId: string, x: number, z: number, w = 2, h = 2): BuildingInstance {
@@ -115,6 +115,33 @@ describe('low-altitude air transit engine and procedural Skyport hub', () => {
     expect(size.x).toBeLessThanOrEqual(4.0)
     expect(size.z).toBeLessThanOrEqual(4.0)
     expect(size.y).toBeGreaterThan(2.4)
+
+    // Tier 1 -> Tier 2 -> Tier 3 visual evolution grows taller and adds meshes while staying within 2x2 footprint.
+    const t1 = createComputeCenterGroup(1)
+    const t2 = createComputeCenterGroup(2)
+    const t3 = createComputeCenterGroup(3)
+    const measure = (grp: THREE.Group) => {
+      let count = 0
+      grp.traverse((o) => {
+        const m = o as THREE.Mesh
+        if (m.isMesh) {
+          count++
+          expect(m.castShadow).toBe(false)
+        }
+      })
+      const sz = new THREE.Vector3()
+      new THREE.Box3().setFromObject(grp).getSize(sz)
+      return { count, sz }
+    }
+    const m1 = measure(t1)
+    const m2 = measure(t2)
+    const m3 = measure(t3)
+    expect(m2.count).toBeGreaterThan(m1.count)
+    expect(m3.count).toBeGreaterThan(m2.count)
+    expect(m2.sz.y).toBeGreaterThan(m1.sz.y)
+    expect(m3.sz.y).toBeGreaterThan(m2.sz.y)
+    expect(m3.sz.x).toBeLessThanOrEqual(4.0)
+    expect(m3.sz.z).toBeLessThanOrEqual(4.0)
   })
 
   it('discovers primary skyport hubs plus existing metropolis secondary vertiport nodes', () => {
