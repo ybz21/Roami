@@ -1,9 +1,12 @@
 import * as THREE from 'three'
 import { describe, expect, it, vi } from 'vitest'
 import {
+  KIT_UNIFORM_SCALE,
   TownModelLoader,
+  computePrototypePlacementY,
   getModelScaleBounds,
   instantiateSharedPrototype,
+  isFlushGroundTileModel,
   isNightGlowEligible,
 } from './model-loader'
 import {
@@ -305,41 +308,92 @@ describe('TownModelLoader shared geometry/material cloning and safe disposal', (
     expect(roofMatSpy).toHaveBeenCalledTimes(1)
   })
 
-  it('caps street prop horizontal span and height via getModelScaleBounds while preserving building height', () => {
-    expect(getModelScaleBounds('mobiliario/hidrante', 1.76)).toEqual({ maxSpan: 0.24, maxHeight: 0.28 })
-    expect(getModelScaleBounds('mobiliario/bebedouro', 1.76)).toEqual({ maxSpan: 0.24, maxHeight: 0.28 })
-    expect(getModelScaleBounds('mobiliario/orelhao', 1.76)).toEqual({ maxSpan: 0.38, maxHeight: 0.44 })
-    expect(getModelScaleBounds('mobiliario/banco_praca', 1.76)).toEqual({ maxSpan: 0.38, maxHeight: 0.44 })
-    expect(getModelScaleBounds('mobiliario/ponto_onibus', 1.76)).toEqual({ maxSpan: 0.5, maxHeight: 0.52 })
-    expect(getModelScaleBounds('mobiliario/poste_luz', 1.76)).toEqual({ maxSpan: 0.26, maxHeight: 0.72 })
-    expect(getModelScaleBounds('residencial/casa_simples', 1.76)).toEqual({
-      maxSpan: 1.76,
+  it('applies unified physical kit scale (KIT_UNIFORM_SCALE = 0.5 tiles/GLB unit) without stretching small models', () => {
+    expect(KIT_UNIFORM_SCALE).toBe(0.5)
+
+    // In tile space (tileUnit=1), maxScale is 0.5; in Roami World space (TILE_UNIT=2), maxScale is 1.0.
+    expect(getModelScaleBounds('ruas/calcada', 1.0, 1)).toEqual({
+      maxSpan: 1.0,
       maxHeight: Number.POSITIVE_INFINITY,
+      maxScale: 0.5,
+    })
+    expect(getModelScaleBounds('ruas/calcada', 2.0, 2)).toEqual({
+      maxSpan: 2.0,
+      maxHeight: Number.POSITIVE_INFINITY,
+      maxScale: 1.0,
+    })
+    expect(getModelScaleBounds('residencial/casa_simples', 2.0, 2)).toEqual({
+      maxSpan: 1.92,
+      maxHeight: Number.POSITIVE_INFINITY,
+      maxScale: 1.0,
     })
 
-    // A tall narrow hydrant (0.2 wide x 1.0 tall) must be clamped by maxHeight=0.28, not stretched to 1.76 width!
     const loader = new TownModelLoader()
-    const hydrantGeo = new THREE.BoxGeometry(0.2, 1.0, 0.2)
-    const hydrantMat = new THREE.MeshStandardMaterial({ name: 'RedPaint' })
-    const hydrantRoot = new THREE.Group()
-    hydrantRoot.add(new THREE.Mesh(hydrantGeo, hydrantMat))
-    const hydrantProto = loader.registerPrototype('mobiliario/hidrante', hydrantRoot)
-
     const origMap = new WeakMap<THREE.Mesh, THREE.Material | THREE.Material[]>()
-    const hydrantClone = instantiateSharedPrototype(hydrantProto, 1.76, 'prop-1', origMap)
-    const finalHeight = hydrantProto.size.y * hydrantClone.scale.y
-    const finalSpan = Math.max(hydrantProto.size.x, hydrantProto.size.z) * hydrantClone.scale.x
-    expect(finalHeight).toBeLessThanOrEqual(0.28 + 1e-6)
-    expect(finalSpan).toBeLessThanOrEqual(0.24 + 1e-6)
+    const makeBoxProto = (modelId: string, w: number, h: number, d: number, minY = 0, matName = 'Mat') => {
+      const geo = new THREE.BoxGeometry(w, h, d)
+      const mat = new THREE.MeshStandardMaterial({ name: matName })
+      const mesh = new THREE.Mesh(geo, mat)
+      mesh.position.y = minY + h / 2
+      const root = new THREE.Group()
+      root.add(mesh)
+      return loader.registerPrototype(modelId, root)
+    }
 
-    // A tall slender streetlight (0.3 wide x 4.0 tall) must be clamped to maxHeight=0.72.
-    const poleGeo = new THREE.BoxGeometry(0.3, 4.0, 0.3)
-    const poleMat = new THREE.MeshStandardMaterial({ name: 'Lamp_Bulb' })
-    const poleRoot = new THREE.Group()
-    poleRoot.add(new THREE.Mesh(poleGeo, poleMat))
-    const poleProto = loader.registerPrototype('mobiliario/poste_luz', poleRoot)
-    const poleClone = instantiateSharedPrototype(poleProto, 1.76, 'prop-2', origMap)
-    expect(poleProto.size.y * poleClone.scale.y).toBeCloseTo(0.72, 5)
+    // Verify true relative physical proportions in tile space (tileUnit=1 -> scale=0.5):
+    // 1. Hydrant (raw 0.24w x 0.32h) renders at ~0.12w x 0.16h tiles, way shorter than a house (~0.90h).
+    const hydrantProto = makeBoxProto('mobiliario/hidrante', 0.24, 0.32, 0.24)
+    const houseProto = makeBoxProto('residencial/casa_simples_a', 1.8, 1.8, 1.8)
+    const hydrantClone = instantiateSharedPrototype(hydrantProto, 1.0, 'prop-1', origMap, { tileUnit: 1 })
+    const houseClone = instantiateSharedPrototype(houseProto, 1.0, 'house-1', origMap, { tileUnit: 1 })
+    expect(hydrantProto.size.y * hydrantClone.scale.y).toBeCloseTo(0.16, 4)
+    expect(hydrantProto.size.y * hydrantClone.scale.y).toBeLessThan(houseProto.size.y * houseClone.scale.y * 0.25)
+
+    // 2. Vehicles keep true size ordering: bicicleta (~0.18h) < carro (~0.19h) < onibus (~0.33h).
+    const bikeProto = makeBoxProto('veiculos/bicicleta', 0.16, 0.36, 0.62)
+    const carProto = makeBoxProto('veiculos/carro', 0.48, 0.38, 0.92)
+    const busProto = makeBoxProto('veiculos/onibus', 0.56, 0.66, 1.83)
+    const bikeClone = instantiateSharedPrototype(bikeProto, 1.0, 'v-bike', origMap, { tileUnit: 1 })
+    const carClone = instantiateSharedPrototype(carProto, 1.0, 'v-car', origMap, { tileUnit: 1 })
+    const busClone = instantiateSharedPrototype(busProto, 1.0, 'v-bus', origMap, { tileUnit: 1 })
+    const bikeH = bikeProto.size.y * bikeClone.scale.y
+    const carH = carProto.size.y * carClone.scale.y
+    const busH = busProto.size.y * busClone.scale.y
+    expect(bikeH).toBeCloseTo(0.18, 4)
+    expect(carH).toBeCloseTo(0.19, 4)
+    expect(busH).toBeCloseTo(0.33, 4)
+    expect(bikeH).toBeLessThan(busH)
+
+    // 3. Pools preserve size progression: piscina_pequena (0.50w) < piscina_media (0.75w) < piscina_grande (~0.96w).
+    const poolSmall = makeBoxProto('lazer/piscina_pequena', 1.0, 0.2, 1.0)
+    const poolMed = makeBoxProto('lazer/piscina_media', 1.5, 0.2, 1.5)
+    const poolLarge = makeBoxProto('lazer/piscina_grande', 2.0, 0.2, 2.0)
+    const psW = poolSmall.size.x * instantiateSharedPrototype(poolSmall, 1.0, 'ps', origMap, { tileUnit: 1 }).scale.x
+    const pmW = poolMed.size.x * instantiateSharedPrototype(poolMed, 1.0, 'pm', origMap, { tileUnit: 1 }).scale.x
+    const plW = poolLarge.size.x * instantiateSharedPrototype(poolLarge, 1.0, 'pl', origMap, { tileUnit: 1 }).scale.x
+    expect(psW).toBeCloseTo(0.5, 4)
+    expect(pmW).toBeCloseTo(0.75, 4)
+    expect(psW).toBeLessThan(pmW)
+    expect(pmW).toBeLessThan(plW)
+
+    // 4. Wildlife stays tiny (garca heron raw 0.38w x 0.66h -> 0.19w x 0.33h tiles, NOT stretched to ~0.86w).
+    const heronProto = makeBoxProto('beira_rio/garca', 0.38, 0.66, 0.38)
+    const heronClone = instantiateSharedPrototype(heronProto, 1.0, 'heron-1', origMap, { tileUnit: 1 })
+    expect(heronProto.size.x * heronClone.scale.x).toBeCloseTo(0.19, 4)
+    expect(heronProto.size.y * heronClone.scale.y).toBeCloseTo(0.33, 4)
+
+    // 5. Oversized outlier (industrial/canteiro_obras_grande, raw 4.50 on 2x2) clamps cleanly inside its 2x2 lot.
+    const siteProto = makeBoxProto('industrial/canteiro_obras_grande', 4.5, 1.4, 4.5)
+    const siteTileClone = instantiateSharedPrototype(siteProto, 2.0, 'site-1', origMap, { tileUnit: 1 })
+    expect(siteTileClone.scale.x).toBeCloseTo(1.92 / 4.5, 5)
+    expect(siteProto.size.x * siteTileClone.scale.x).toBeCloseTo(1.92, 4)
+
+    const siteWorldClone = instantiateSharedPrototype(siteProto, 4.0, 'site-2', origMap)
+    expect(siteWorldClone.scale.x).toBeCloseTo(3.84 / 4.5, 5)
+    expect(siteProto.size.x * siteWorldClone.scale.x).toBeCloseTo(3.84, 4)
+
+    // 6. Night glow flag still detects lamp materials on street poles.
+    const poleProto = makeBoxProto('mobiliario/poste_luz', 0.64, 1.72, 0.64, 0, 'Lamp_Bulb')
     expect(poleProto.nightGlowEligible).toBe(true)
 
     loader.dispose()
@@ -357,5 +411,64 @@ describe('TownModelLoader shared geometry/material cloning and safe disposal', (
     wallMat.dispose()
     roofMat.dispose()
     windowMat.dispose()
+  })
+
+  it('sinks underground dirt skirts on ground/sidewalk GLBs and snaps flush ground tiles to full seamless span', () => {
+    // Models authored with Y=0 walking surface and negative dirt skirt stay flush at +0.004 instead of lifting.
+    expect(computePrototypePlacementY('ruas/calcada', -0.3, 0.073, 0.5)).toBe(0.004)
+    expect(computePrototypePlacementY('terreno/grama', -0.3, 0.0, 0.5)).toBe(0.004)
+
+    // Standard buildings & props rest their minY cleanly on groundY (never returning -0).
+    const houseY = computePrototypePlacementY('residencial/casa_simples_a', 0.0, 1.8, 0.43)
+    expect(Object.is(houseY, 0)).toBe(true)
+    expect(computePrototypePlacementY('mobiliario/hidrante', 0.02, 0.8, 0.3)).toBeCloseTo(-0.006, 6)
+
+    // Flush ground tile classification.
+    expect(isFlushGroundTileModel('ruas/calcada')).toBe(true)
+    expect(isFlushGroundTileModel('ruas/praca')).toBe(true)
+    expect(isFlushGroundTileModel('terreno/grama')).toBe(true)
+    expect(isFlushGroundTileModel('residencial/casa_simples_a')).toBe(false)
+    expect(isFlushGroundTileModel('mobiliario/hidrante')).toBe(false)
+
+    // End-to-end instantiation of raw 2.00 x 2.00 ruas/calcada with minY=-0.300, maxY=+0.073:
+    // - In tile space (tileUnit=1): renders at 1.00 x 1.00 seamless span with posY=0.004.
+    // - In world space (TILE_UNIT=2): renders at 2.00 x 2.00 seamless span with posY=0.004.
+    const loader = new TownModelLoader()
+    const slabGeo = new THREE.BoxGeometry(2.0, 0.373, 2.0)
+    const slabMat = new THREE.MeshStandardMaterial({ name: 'StoneSlab' })
+    const slabMesh = new THREE.Mesh(slabGeo, slabMat)
+    slabMesh.position.y = (-0.3 + 0.073) / 2
+    const slabRoot = new THREE.Group()
+    slabRoot.add(slabMesh)
+
+    const slabProto = loader.registerPrototype('ruas/calcada', slabRoot)
+    expect(slabProto.minY).toBeCloseTo(-0.3, 5)
+    expect(slabProto.maxY).toBeCloseTo(0.073, 5)
+
+    const origMap = new WeakMap<THREE.Mesh, THREE.Material | THREE.Material[]>()
+    const slabTileClone = instantiateSharedPrototype(slabProto, 1.0, 'sidewalk-tile', origMap, { tileUnit: 1 })
+    expect(slabTileClone.scale.x).toBeCloseTo(0.5, 5)
+    expect(slabProto.size.x * slabTileClone.scale.x).toBeCloseTo(1.0, 5)
+    expect(slabTileClone.position.y).toBe(0.004)
+
+    const slabWorldClone = instantiateSharedPrototype(slabProto, 2.0, 'sidewalk-world', origMap)
+    expect(slabWorldClone.scale.x).toBeCloseTo(1.0, 5)
+    expect(slabProto.size.x * slabWorldClone.scale.x).toBeCloseTo(2.0, 5)
+    expect(slabWorldClone.position.y).toBe(0.004)
+
+    // Normal building resting at Y=0..1.8 keeps true physical scale and rests on groundY.
+    const houseGeo = new THREE.BoxGeometry(1.8, 1.8, 1.8)
+    const houseMat = new THREE.MeshStandardMaterial({ name: 'PlasterWall' })
+    const houseMesh = new THREE.Mesh(houseGeo, houseMat)
+    houseMesh.position.y = 0.9
+    const houseRoot = new THREE.Group()
+    houseRoot.add(houseMesh)
+
+    const houseProto = loader.registerPrototype('residencial/casa_simples_a', houseRoot)
+    const houseClone = instantiateSharedPrototype(houseProto, 2.0, 'house-1', origMap)
+    expect(houseProto.size.x * houseClone.scale.x).toBeCloseTo(1.8, 5)
+    expect(houseClone.position.y).toBeCloseTo(0, 5)
+
+    loader.dispose()
   })
 })

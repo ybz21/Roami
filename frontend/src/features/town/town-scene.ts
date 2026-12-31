@@ -1096,8 +1096,8 @@ export class TownSceneController {
       this.modelLoader.disposeInstance(child, this.protectedGeometries, this.protectedMaterials)
     }
 
-    const targetSpan = Math.max(b.w, b.h) * TILE_UNIT * 0.88
-    const clone = instantiateSharedPrototype(proto, targetSpan, b.id, this.originalMaterials)
+    const footprintSpan = Math.max(b.w, b.h) * TILE_UNIT
+    const clone = instantiateSharedPrototype(proto, footprintSpan, b.id, this.originalMaterials)
     group.add(clone)
 
     if (isProd && !group.getObjectByName('prod-ring')) {

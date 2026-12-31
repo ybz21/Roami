@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { townAssetUrl } from './api'
 import { buildProceduralBuildingModel, isProceduralBuildingModel } from './scene-air-transit'
+import { TILE_UNIT } from './types'
 
 export interface CachedModelPrototype {
   modelId: string
@@ -9,6 +10,7 @@ export interface CachedModelPrototype {
   size: THREE.Vector3
   center: THREE.Vector3
   minY: number
+  maxY: number
   sharedGeometries: ReadonlySet<THREE.BufferGeometry>
   sharedMaterials: ReadonlySet<THREE.Material>
   nightGlowEligible: boolean
@@ -35,64 +37,55 @@ const TEXTURE_SLOTS = [
 
 export const WINDOW_HINT_RE = /window|janela|vidro|glass|lamp|light|luz|farol|neon|screen|tela|glow|emissiv/i
 
-const MICRO_STREET_PROPS = new Set([
-  'hidrante',
-  'lixeira',
-  'lixeira_seletiva',
-  'bebedouro',
-  'barril_chuva',
-  'vaso_planta',
-  'placa_pare',
-  'placa_educativa',
-])
+/**
+ * All 207 GLB models in `kit-cidade-lowpoly` share one unified physical world scale:
+ * 2.0 GLB units = 1.0 grid tile (`KIT_UNIFORM_SCALE = 0.5` tiles per GLB unit).
+ */
+export const KIT_UNIFORM_SCALE = 0.5
 
-const MEDIUM_STREET_PROPS = new Set([
-  'banco_praca',
-  'orelhao',
-  'bicicletario',
-  'cerca_madeira',
-  'cisterna',
-])
+export const BUILDING_LOT_FILL_RATIO = 0.96
 
-const LARGE_STREET_PROPS = new Set([
-  'ponto_onibus',
-  'quiosque',
-  'parquinho',
-])
-
-const TALL_POLE_PROPS = new Set([
-  'poste_luz',
-  'poste_solar',
-  'poste_energia',
-  'semaforo',
-  'semaforo_pedestre',
-])
+export function isFlushGroundTileModel(modelId: string): boolean {
+  return modelId.startsWith('ruas/') || modelId.startsWith('terreno/')
+}
 
 /**
- * Returns dual horizontal/vertical world-unit scale caps so street furniture props
- * stay realistically proportioned next to citizens and houses instead of inflating to full tile width.
+ * Computes prototype Y offset relative to terrain groundY.
+ * Models authored with their walking/ground surface at Y=0 and an underground dirt/foundation skirt
+ * below Y=0 keep Y=0 flush with terrain (+4mm anti-z-fighting offset) so the skirt stays buried.
+ */
+export function computePrototypePlacementY(
+  _modelId: string,
+  minY: number,
+  maxY: number,
+  scale: number,
+): number {
+  if (minY < -0.05 && maxY >= -0.001) {
+    return 0.004
+  }
+  const y = -minY * scale
+  return y === 0 ? 0 : y
+}
+
+/**
+ * Returns lot horizontal span cap and unified physical scale cap (`KIT_UNIFORM_SCALE * tileUnit`).
+ * Models render at their true authored physical scale instead of stretching to fill the lot,
+ * clamping down only when a raw GLB overflows its footprint (`1.0` span for flush ground tiles,
+ * `0.96` for buildings/props).
  */
 export function getModelScaleBounds(
   modelId: string,
   footprintSpan: number,
-): { maxSpan: number; maxHeight: number } {
-  if (!modelId.startsWith('mobiliario/')) {
-    return { maxSpan: footprintSpan, maxHeight: Number.POSITIVE_INFINITY }
+  tileUnit: number = TILE_UNIT,
+): { maxSpan: number; maxHeight: number; maxScale: number } {
+  const maxSpan = isFlushGroundTileModel(modelId)
+    ? footprintSpan
+    : footprintSpan * BUILDING_LOT_FILL_RATIO
+  return {
+    maxSpan,
+    maxHeight: Number.POSITIVE_INFINITY,
+    maxScale: KIT_UNIFORM_SCALE * tileUnit,
   }
-  const slug = modelId.slice('mobiliario/'.length)
-  if (MICRO_STREET_PROPS.has(slug)) {
-    return { maxSpan: 0.24, maxHeight: 0.28 }
-  }
-  if (MEDIUM_STREET_PROPS.has(slug)) {
-    return { maxSpan: 0.38, maxHeight: 0.44 }
-  }
-  if (LARGE_STREET_PROPS.has(slug)) {
-    return { maxSpan: 0.5, maxHeight: 0.52 }
-  }
-  if (TALL_POLE_PROPS.has(slug)) {
-    return { maxSpan: 0.26, maxHeight: 0.72 }
-  }
-  return { maxSpan: 0.38, maxHeight: 0.44 }
 }
 
 export function isWindowGlowMaterial(mat: THREE.Material): boolean {
@@ -201,6 +194,7 @@ function buildPrototypeFromRoot(modelId: string, loadedRoot: THREE.Object3D): Ca
     size,
     center,
     minY: box.isEmpty() ? 0 : box.min.y,
+    maxY: box.isEmpty() ? 1 : box.max.y,
     sharedGeometries,
     sharedMaterials,
     nightGlowEligible: isNightGlowEligible(modelId, sharedMaterials),
@@ -213,18 +207,22 @@ function buildPrototypeFromRoot(modelId: string, loadedRoot: THREE.Object3D): Ca
  */
 export function instantiateSharedPrototype(
   proto: CachedModelPrototype,
-  targetSpan: number,
+  footprintSpan: number,
   buildingId: string,
   originalMaterials: WeakMap<THREE.Mesh, THREE.Material | THREE.Material[]>,
-  options?: { castShadow?: boolean },
+  options?: { castShadow?: boolean; tileUnit?: number },
 ): THREE.Group {
   const clone = proto.scene.clone(true)
   const maxXZ = Math.max(proto.size.x, proto.size.z, 0.01)
   const maxY = Math.max(proto.size.y, 0.01)
-  const bounds = getModelScaleBounds(proto.modelId, targetSpan)
-  const scale = Math.min(bounds.maxSpan / maxXZ, bounds.maxHeight / maxY)
+  const bounds = getModelScaleBounds(proto.modelId, footprintSpan, options?.tileUnit ?? TILE_UNIT)
+  const scale = Math.min(bounds.maxScale, bounds.maxSpan / maxXZ, bounds.maxHeight / maxY)
   clone.scale.setScalar(scale)
-  clone.position.set(-proto.center.x * scale, -proto.minY * scale, -proto.center.z * scale)
+  clone.position.set(
+    -proto.center.x * scale,
+    computePrototypePlacementY(proto.modelId, proto.minY, proto.maxY, scale),
+    -proto.center.z * scale,
+  )
 
   const defaultCastShadow = options?.castShadow ?? true
   clone.traverse((obj) => {
