@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
+  KIT_UNIFORM_SCALE,
+  computePrototypePlacementY,
+  getModelScaleBounds,
+  isFlushGroundTileModel,
+} from './model-loader'
+import {
   buildPreviewState,
   buildPreviewTerrainChunk,
   buildTerrainMap,
@@ -208,6 +214,30 @@ describe('town catalog and placement rules', () => {
     expect(validatePlacement({ item: house, x: 52, z: 52, rot: 0, terrainMap, state: stateWithProps })).toEqual({
       valid: false,
       reason: 'occupied',
+    })
+  })
+
+  it('enforces unified physical kit scale and underground dirt-skirt sinking across ground tiles and props', () => {
+    expect(KIT_UNIFORM_SCALE).toBe(0.5)
+    expect(isFlushGroundTileModel('ruas/calcada')).toBe(true)
+    expect(isFlushGroundTileModel('terreno/grama')).toBe(true)
+    expect(isFlushGroundTileModel('residencial/casa_simples_a')).toBe(false)
+
+    expect(computePrototypePlacementY('ruas/calcada', -0.3, 0.073, 0.5)).toBe(0.004)
+    expect(computePrototypePlacementY('terreno/grama', -0.3, 0.0, 0.5)).toBe(0.004)
+    expect(computePrototypePlacementY('residencial/casa_simples_a', 0.0, 1.8, 0.43)).toBe(0)
+    expect(computePrototypePlacementY('mobiliario/hidrante', 0.02, 0.8, 0.3)).toBeCloseTo(-0.006, 6)
+
+    // Seamless full span for flush tiles vs 0.96 lot clamp for buildings/props.
+    expect(getModelScaleBounds('ruas/calcada', 1.0, 1)).toEqual({
+      maxSpan: 1.0,
+      maxHeight: Number.POSITIVE_INFINITY,
+      maxScale: 0.5,
+    })
+    expect(getModelScaleBounds('industrial/canteiro_obras_grande', 2.0, 1)).toEqual({
+      maxSpan: 1.92,
+      maxHeight: Number.POSITIVE_INFINITY,
+      maxScale: 0.5,
     })
   })
 })
