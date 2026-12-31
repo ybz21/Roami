@@ -33,6 +33,7 @@ import {
   demolishRefund,
   FALLBACK_CATALOG,
   formatModelName,
+  getEvolutionStageLabel,
   indexCatalog,
   isPropModel,
   rotatedFootprint,
@@ -1263,7 +1264,11 @@ export default function TownWorkspace() {
       message.warning(t('town.errInsufficientFunds'))
       return
     }
-    const name = selectedBuilding.label || formatModelName(item, locale)
+    const nextEvolution = getEvolutionStageLabel(selectedBuilding.modelId, nextTier)
+    const isZh = locale.toLowerCase().startsWith('zh')
+    const name =
+      selectedBuilding.label
+      || (nextEvolution ? (isZh ? nextEvolution.zh : nextEvolution.en) : formatModelName(item, locale))
     setBusy(true)
     try {
       const next = await updatePlacement(selectedBuilding.id, {

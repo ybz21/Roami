@@ -2172,7 +2172,7 @@
         "credits": 150,
         "compute": 50
       },
-      "effect": "通信 +120 · 边缘算力 +60 · 生产大楼",
+      "effect": "通信 +160（升阶 380/800）· 边缘算力 +60（升阶 140/260）· 生产大楼",
       "mvp": true,
       "prod": true,
       "water": false,
@@ -2259,7 +2259,7 @@
         "credits": 120,
         "compute": 50
       },
-      "effect": "供水 +150 · 基础供水与水质监测",
+      "effect": "供水 +140（升阶 320/700）· 可原地进化为水塔/净水站",
       "mvp": false,
       "prod": false,
       "water": false,
@@ -3058,20 +3058,20 @@
       "w": 2,
       "h": 2,
       "terrain": "grass / forest",
-      "unlockLv": 2,
-      "credits": 90,
+      "unlockLv": 1,
+      "credits": 80,
       "compute": 0,
       "reputation": 0,
       "xp": 120,
       "tier2": {
-        "credits": 135,
+        "credits": 120,
         "compute": 20
       },
       "tier3": {
-        "credits": 270,
+        "credits": 240,
         "compute": 50
       },
-      "effect": "城市算力 +240 · 通信 +40 · 耗电 18",
+      "effect": "城市算力 +200（升阶 500/1100）· 通信 +40 · 耗电 18",
       "mvp": false,
       "prod": false,
       "water": false,
@@ -3285,7 +3285,7 @@
       "modelId": "energia/subestacao",
       "category": "energia",
       "categoryZh": "能源与电信",
-      "nameZh": "高压变电站",
+      "nameZh": "社区发电站",
       "footprint": "2×2",
       "w": 2,
       "h": 2,
@@ -3303,7 +3303,7 @@
         "credits": 135,
         "compute": 50
       },
-      "effect": "电力 +200 · 扩展供电半径 +8 格",
+      "effect": "电力 +180（升阶 450/950）· 可原地进化为燃气/风力电站",
       "mvp": false,
       "prod": false,
       "water": false,

@@ -96,8 +96,72 @@ export function isDistrictUnlocked(x: number, z: number, unlockedDistricts: stri
 }
 
 const MODEL_NAME_EN_OVERRIDES: Record<string, string> = {
+  'energia/subestacao': 'Community Power Station',
   'energia/compute_center': 'AI Compute Center',
   'transporte/skyport_hub': 'Skyport Transit Hub',
+}
+
+export interface EvolutionStageLabel {
+  zh: string
+  en: string
+}
+
+interface UtilityEvolutionLine {
+  models?: readonly [string, string, string]
+  labels: readonly [EvolutionStageLabel, EvolutionStageLabel, EvolutionStageLabel]
+}
+
+const UTILITY_EVOLUTION_LINES: Record<string, UtilityEvolutionLine> = {
+  'energia/subestacao': {
+    models: ['energia/subestacao', 'energia/estacao_gas', 'energia/parque_eolico'],
+    labels: [
+      { zh: '社区发电站', en: 'Community Power Station' },
+      { zh: '清洁燃气电站', en: 'Clean Gas Power Plant' },
+      { zh: '山脊风力清洁电站', en: 'Clean Wind Power Farm' },
+    ],
+  },
+  'agua/poco_artesiano': {
+    models: ['agua/poco_artesiano', 'agua/caixa_dagua', 'agua/estacao_filtragem'],
+    labels: [
+      { zh: '深层自流井', en: 'Artesian Well' },
+      { zh: '高架圆柱水塔', en: 'Elevated Water Tower' },
+      { zh: '现代净水过滤站', en: 'Water Filtration Plant' },
+    ],
+  },
+  'energia/compute_center': {
+    labels: [
+      { zh: '社区算力节点', en: 'Community Compute Node' },
+      { zh: 'AI 超算中心', en: 'AI Supercompute Center' },
+      { zh: '未来量子算力枢纽', en: 'Quantum Compute Hub' },
+    ],
+  },
+  'energia/torre_celular': {
+    labels: [
+      { zh: '街区通信塔', en: 'Neighborhood Cell Tower' },
+      { zh: '6G 边缘通信塔', en: '6G Edge Comms Tower' },
+      { zh: '全域低空光联枢纽', en: 'Global Aerial Optical Hub' },
+    ],
+  },
+}
+
+function clampTierIndex(tier: number): 0 | 1 | 2 {
+  if (!Number.isFinite(tier) || tier <= 1) return 0
+  if (tier === 2) return 1
+  return 2
+}
+
+/** Resolves the 3D render modelId for an evolving utility at Tier 1..3 (same footprint in-place). */
+export function resolveEvolutionModelId(baseModelId: string, tier: number): string {
+  const line = UTILITY_EVOLUTION_LINES[baseModelId]
+  if (!line?.models) return baseModelId
+  return line.models[clampTierIndex(tier)]
+}
+
+/** Returns the localized evolution stage name for an evolving utility at Tier 1..3, or null for non-evolving buildings. */
+export function getEvolutionStageLabel(baseModelId: string, tier: number): EvolutionStageLabel | null {
+  const line = UTILITY_EVOLUTION_LINES[baseModelId]
+  if (!line) return null
+  return line.labels[clampTierIndex(tier)]
 }
 
 export function formatModelName(item: CatalogItem, locale: string): string {

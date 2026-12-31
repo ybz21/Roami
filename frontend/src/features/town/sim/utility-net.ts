@@ -8,16 +8,20 @@ import {
 
 export interface InfrastructureSpec {
   powerSupply?: number
+  powerSupplyByTier?: readonly [number, number, number]
   powerDemand?: number
   powerRadius?: number
   powerRelay?: boolean
   powerRadiusBoost?: number
   waterSupply?: number
+  waterSupplyByTier?: readonly [number, number, number]
   waterRadius?: number
   waterRelay?: boolean
   waterEfficiencyBonus?: number
   computeSupply?: number
+  computeSupplyByTier?: readonly [number, number, number]
   commsSupply?: number
+  commsSupplyByTier?: readonly [number, number, number]
   wasteCapacity?: number
   livabilityBoost?: number
   livabilityRadius?: number
@@ -39,10 +43,29 @@ export interface InfrastructureSpec {
  */
 export const INFRASTRUCTURE_SPECS: Record<string, InfrastructureSpec> = {
   // === Energia (15) ===
-  'energia/torre_celular': { powerSupply: 5, powerRadius: 10, powerRelay: true, commsSupply: 120, computeSupply: 60 },
-  'energia/compute_center': { computeSupply: 240, commsSupply: 40, powerDemand: 18 },
+  'energia/torre_celular': {
+    powerSupply: 5,
+    powerRadius: 10,
+    powerRelay: true,
+    commsSupply: 160,
+    commsSupplyByTier: [160, 380, 800],
+    computeSupply: 60,
+    computeSupplyByTier: [60, 140, 260],
+  },
+  'energia/compute_center': {
+    computeSupply: 200,
+    computeSupplyByTier: [200, 500, 1100],
+    commsSupply: 40,
+    powerDemand: 18,
+  },
   'energia/torre_transmissao': { powerSupply: 0, powerRadius: 12, powerRelay: true },
-  'energia/subestacao': { powerSupply: 200, powerRadius: 18, powerRelay: true, powerRadiusBoost: 8 },
+  'energia/subestacao': {
+    powerSupply: 180,
+    powerSupplyByTier: [180, 450, 950],
+    powerRadius: 18,
+    powerRelay: true,
+    powerRadiusBoost: 8,
+  },
   'energia/termeletrica': { powerSupply: 90, powerRadius: 20, pollution: 14, pollutionRadius: 8 },
   'energia/usina_carvao': { powerSupply: 90, powerRadius: 20, pollution: 20, pollutionRadius: 10 },
   'energia/biodigestor': { powerSupply: 90, powerRadius: 18, pollution: 4, pollutionRadius: 5 },
@@ -94,7 +117,7 @@ export const INFRASTRUCTURE_SPECS: Record<string, InfrastructureSpec> = {
   // === Agua (18) ===
   'agua/bomba_agua': { waterSupply: 35, waterRadius: 12 },
   'agua/caixa_dagua': { waterSupply: 40, waterRadius: 14 },
-  'agua/poco_artesiano': { waterSupply: 150, waterRadius: 16 },
+  'agua/poco_artesiano': { waterSupply: 140, waterSupplyByTier: [140, 320, 700], waterRadius: 16 },
   'agua/estacao_elevatoria': { waterSupply: 45, waterRadius: 16, waterRelay: true },
   'agua/estacao_filtragem': { waterSupply: 50, waterRadius: 14, livabilityBoost: 1, livabilityRadius: 8 },
   'agua/estacao_monitoramento': { waterSupply: 25, waterRadius: 12, livabilityBoost: 2, livabilityRadius: 8 },
@@ -222,6 +245,35 @@ const DZ = [0, 0, 1, -1]
 
 function tierScale(tier: number): number {
   return 1 + Math.max(0, (tier || 1) - 1) * 0.25
+}
+
+function pickTieredSupply(
+  base: number | undefined,
+  byTier: readonly [number, number, number] | undefined,
+  tier: number,
+  scale: number,
+): number {
+  if (byTier) {
+    const idx = !Number.isFinite(tier) || tier <= 1 ? 0 : tier === 2 ? 1 : 2
+    return byTier[idx]
+  }
+  return base ? Math.round(base * scale) : 0
+}
+
+export function getTieredInfrastructureSupply(modelId: string, tier: number): {
+  power: number
+  water: number
+  compute: number
+  comms: number
+} {
+  const spec = getInfrastructureSpec(modelId)
+  const scale = tierScale(tier)
+  return {
+    power: pickTieredSupply(spec.powerSupply, spec.powerSupplyByTier, tier, scale),
+    water: pickTieredSupply(spec.waterSupply, spec.waterSupplyByTier, tier, scale),
+    compute: pickTieredSupply(spec.computeSupply, spec.computeSupplyByTier, tier, scale),
+    comms: pickTieredSupply(spec.commsSupply, spec.commsSupplyByTier, tier, scale),
+  }
 }
 
 export function getInfrastructureSpec(modelId: string): InfrastructureSpec {
@@ -575,17 +627,21 @@ export function computeUtilityNetwork(snapshot: SimWorldSnapshot): UtilityNetwor
     const centerX = b.x + (fp.w - 1) * 0.5
     const centerZ = b.z + (fp.h - 1) * 0.5
 
-    if (spec.powerSupply) rawPowerSupply += Math.round(spec.powerSupply * scale)
-    if (spec.waterSupply) rawWaterSupply += Math.round(spec.waterSupply * scale)
-    if (spec.computeSupply) {
-      const scaledCompute = Math.round(spec.computeSupply * scale)
+    const powerOut = pickTieredSupply(spec.powerSupply, spec.powerSupplyByTier, b.tier, scale)
+    const waterOut = pickTieredSupply(spec.waterSupply, spec.waterSupplyByTier, b.tier, scale)
+    const computeOut = pickTieredSupply(spec.computeSupply, spec.computeSupplyByTier, b.tier, scale)
+    const commsOut = pickTieredSupply(spec.commsSupply, spec.commsSupplyByTier, b.tier, scale)
+
+    if (powerOut > 0) rawPowerSupply += powerOut
+    if (waterOut > 0) rawWaterSupply += waterOut
+    if (computeOut > 0) {
       if (b.modelId === 'energia/compute_center') {
-        rawComputeCenterSupply += scaledCompute
+        rawComputeCenterSupply += computeOut
       } else {
-        rawOtherComputeSupply += scaledCompute
+        rawOtherComputeSupply += computeOut
       }
     }
-    if (spec.commsSupply) rawCommsSupply += Math.round(spec.commsSupply * scale)
+    if (commsOut > 0) rawCommsSupply += commsOut
     if (spec.wasteCapacity) wasteCapacity += Math.round(spec.wasteCapacity * scale)
     if (spec.waterEfficiencyBonus) waterEfficiencyBonus = Math.min(0.4, waterEfficiencyBonus + spec.waterEfficiencyBonus)
     if (spec.civicEfficiencyBonus) civicEfficiencyBonus = Math.min(0.25, civicEfficiencyBonus + spec.civicEfficiencyBonus)

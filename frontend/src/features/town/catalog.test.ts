@@ -15,10 +15,12 @@ import {
   FALLBACK_CATALOG,
   filterCatalogItems,
   formatModelName,
+  getEvolutionStageLabel,
   getPropSlotOffset,
   indexCatalog,
   isItemUnlocked,
   isPropModel,
+  resolveEvolutionModelId,
   rotatedFootprint,
   validatePlacement,
 } from './catalog'
@@ -43,20 +45,21 @@ describe('town catalog and placement rules', () => {
       w: 2,
       h: 2,
       terrain: 'grass / forest',
-      unlockLv: 2,
-      credits: 90,
+      unlockLv: 1,
+      credits: 80,
       compute: 0,
       reputation: 0,
       xp: 120,
-      effect: '城市算力 +240 · 通信 +40 · 耗电 18',
+      effect: '城市算力 +200（升阶 500/1100）· 通信 +40 · 耗电 18',
     })
     expect(formatModelName(computeCenter!, 'zh-CN')).toBe('AI 算力中心')
     expect(formatModelName(computeCenter!, 'en-US')).toBe('AI Compute Center')
-    expect(isItemUnlocked(computeCenter!, 1)).toBe(false)
-    expect(isItemUnlocked(computeCenter!, 2)).toBe(true)
+    expect(isItemUnlocked(computeCenter!, 1)).toBe(true)
 
     const substation = map.get('energia/subestacao')
-    expect(substation).toMatchObject({ unlockLv: 1, credits: 45 })
+    expect(substation).toMatchObject({ nameZh: '社区发电站', unlockLv: 1, credits: 45 })
+    expect(formatModelName(substation!, 'zh-CN')).toBe('社区发电站')
+    expect(formatModelName(substation!, 'en-US')).toBe('Community Power Station')
     expect(isItemUnlocked(substation!, 1)).toBe(true)
 
     const well = map.get('agua/poco_artesiano')
@@ -239,5 +242,42 @@ describe('town catalog and placement rules', () => {
       maxHeight: Number.POSITIVE_INFINITY,
       maxScale: 0.5,
     })
+  })
+
+  it('resolves Tier 1->2->3 in-place evolution modelIds and stage labels for all 4 core utilities', () => {
+    // Power evolution line (2x2 footprint preserved across all tiers)
+    expect(resolveEvolutionModelId('energia/subestacao', 0)).toBe('energia/subestacao')
+    expect(resolveEvolutionModelId('energia/subestacao', 1)).toBe('energia/subestacao')
+    expect(resolveEvolutionModelId('energia/subestacao', 2)).toBe('energia/estacao_gas')
+    expect(resolveEvolutionModelId('energia/subestacao', 3)).toBe('energia/parque_eolico')
+    expect(resolveEvolutionModelId('energia/subestacao', 5)).toBe('energia/parque_eolico')
+    expect(getEvolutionStageLabel('energia/subestacao', 1)).toEqual({ zh: '社区发电站', en: 'Community Power Station' })
+    expect(getEvolutionStageLabel('energia/subestacao', 2)).toEqual({ zh: '清洁燃气电站', en: 'Clean Gas Power Plant' })
+    expect(getEvolutionStageLabel('energia/subestacao', 3)).toEqual({ zh: '山脊风力清洁电站', en: 'Clean Wind Power Farm' })
+
+    // Water evolution line (1x1 footprint preserved across all tiers)
+    expect(resolveEvolutionModelId('agua/poco_artesiano', 1)).toBe('agua/poco_artesiano')
+    expect(resolveEvolutionModelId('agua/poco_artesiano', 2)).toBe('agua/caixa_dagua')
+    expect(resolveEvolutionModelId('agua/poco_artesiano', 3)).toBe('agua/estacao_filtragem')
+    expect(getEvolutionStageLabel('agua/poco_artesiano', 1)).toEqual({ zh: '深层自流井', en: 'Artesian Well' })
+    expect(getEvolutionStageLabel('agua/poco_artesiano', 2)).toEqual({ zh: '高架圆柱水塔', en: 'Elevated Water Tower' })
+    expect(getEvolutionStageLabel('agua/poco_artesiano', 3)).toEqual({ zh: '现代净水过滤站', en: 'Water Filtration Plant' })
+
+    // Procedural Compute & Comms evolution lines keep base modelId while providing stage labels
+    expect(resolveEvolutionModelId('energia/compute_center', 2)).toBe('energia/compute_center')
+    expect(resolveEvolutionModelId('energia/compute_center', 3)).toBe('energia/compute_center')
+    expect(getEvolutionStageLabel('energia/compute_center', 1)?.zh).toBe('社区算力节点')
+    expect(getEvolutionStageLabel('energia/compute_center', 2)?.zh).toBe('AI 超算中心')
+    expect(getEvolutionStageLabel('energia/compute_center', 3)?.zh).toBe('未来量子算力枢纽')
+
+    expect(resolveEvolutionModelId('energia/torre_celular', 2)).toBe('energia/torre_celular')
+    expect(resolveEvolutionModelId('energia/torre_celular', 3)).toBe('energia/torre_celular')
+    expect(getEvolutionStageLabel('energia/torre_celular', 1)?.zh).toBe('街区通信塔')
+    expect(getEvolutionStageLabel('energia/torre_celular', 2)?.zh).toBe('6G 边缘通信塔')
+    expect(getEvolutionStageLabel('energia/torre_celular', 3)?.zh).toBe('全域低空光联枢纽')
+
+    // Non-evolving buildings return unchanged modelId and null label
+    expect(resolveEvolutionModelId('residencial/casa_simples', 3)).toBe('residencial/casa_simples')
+    expect(getEvolutionStageLabel('residencial/casa_simples', 2)).toBeNull()
   })
 })

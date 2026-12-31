@@ -1,6 +1,12 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
-import { computePropSlotFromLocal, getPropSlotOffset, isPropModel, rotatedFootprint } from './catalog'
+import {
+  computePropSlotFromLocal,
+  getPropSlotOffset,
+  isPropModel,
+  resolveEvolutionModelId,
+  rotatedFootprint,
+} from './catalog'
 import {
   WORLD_ANCHOR_TILE_X,
   WORLD_ANCHOR_TILE_Z,
@@ -24,6 +30,7 @@ import {
   AirTransitController,
   isProceduralBuildingModel,
 } from './scene-air-transit'
+import { COMPUTE_CENTER_MODEL_ID } from './scene-compute-center'
 import { LivingWorldController, type CitizenSelection } from './scene-living-world'
 import { SceneGameFeel } from './scene-game-feel'
 import type { CalendarDayKind } from './citizen-routine-dsl'
@@ -116,6 +123,7 @@ const CATEGORY_COLORS: Record<string, number> = {
 }
 
 const DISTRICT_ZOOM_THRESHOLD = 32
+const COMMS_TOWER_MODEL_ID = 'energia/torre_celular'
 
 export function tileToWorldCenter(gx: number, gz: number, _chunk?: TerrainChunk): { x: number; z: number } {
   return tileToWorldCenterGlobal(gx, gz)
@@ -179,7 +187,10 @@ export class TownSceneController {
   private catalogMap = new Map<string, CatalogItem>()
   private placements: BuildingInstance[] = []
   private placementsInitialized = false
-  private buildingNodes = new Map<string, { group: THREE.Group; isProd: boolean; modelId: string; tier: number }>()
+  private buildingNodes = new Map<
+    string,
+    { group: THREE.Group; isProd: boolean; modelId: string; renderModelId: string; tier: number }
+  >()
   private tileToBuildingId = new Map<string, string>()
   private propSlotToBuildingId = new Map<string, string>()
   private roadTileSet = new Set<string>()
@@ -188,6 +199,11 @@ export class TownSceneController {
   private dimmedMaterial: THREE.MeshStandardMaterial
   private prodRingGeo: THREE.RingGeometry
   private prodRingMat: THREE.MeshBasicMaterial
+  private commsTier2RingGeo: THREE.TorusGeometry
+  private commsTier3RingGeo: THREE.TorusGeometry
+  private commsTipOrbGeo: THREE.SphereGeometry
+  private commsTier2Mat: THREE.MeshStandardMaterial
+  private commsTier3Mat: THREE.MeshStandardMaterial
   private selectionGeo: THREE.EdgesGeometry
   private selectionMat: THREE.LineBasicMaterial
   private selectionBox: THREE.LineSegments | null = null
@@ -334,6 +350,26 @@ export class TownSceneController {
     this.prodRingGeo.rotateX(-Math.PI / 2)
     this.prodRingMat = new THREE.MeshBasicMaterial({ color: 0x3fb950, side: THREE.DoubleSide })
 
+    this.commsTier2RingGeo = new THREE.TorusGeometry(0.42, 0.032, 8, 24)
+    this.commsTier2RingGeo.rotateX(Math.PI / 2)
+    this.commsTier3RingGeo = new THREE.TorusGeometry(0.54, 0.038, 8, 28)
+    this.commsTier3RingGeo.rotateX(Math.PI / 2)
+    this.commsTipOrbGeo = new THREE.SphereGeometry(0.085, 10, 8)
+    this.commsTier2Mat = new THREE.MeshStandardMaterial({
+      color: 0x62f4ff,
+      emissive: 0x14d4ff,
+      emissiveIntensity: 1.05,
+      roughness: 0.18,
+      metalness: 0.12,
+    })
+    this.commsTier3Mat = new THREE.MeshStandardMaterial({
+      color: 0xffe08a,
+      emissive: 0xffb838,
+      emissiveIntensity: 1.15,
+      roughness: 0.18,
+      metalness: 0.28,
+    })
+
     const tmpSelBox = new THREE.BoxGeometry(1, 1, 1)
     this.selectionGeo = new THREE.EdgesGeometry(tmpSelBox)
     tmpSelBox.dispose()
@@ -358,10 +394,30 @@ export class TownSceneController {
     this.ghostMesh.visible = false
     this.overlayGroup.add(this.ghostMesh)
 
-    for (const m of [this.dimmedMaterial, this.prodRingMat, this.selectionMat, this.hoverMat, this.citizenSelectionRingMat, this.ghostValidMat, this.ghostInvalidMat, pickMat]) {
+    for (const m of [
+      this.dimmedMaterial,
+      this.prodRingMat,
+      this.commsTier2Mat,
+      this.commsTier3Mat,
+      this.selectionMat,
+      this.hoverMat,
+      this.citizenSelectionRingMat,
+      this.ghostValidMat,
+      this.ghostInvalidMat,
+      pickMat,
+    ]) {
       this.protectedMaterials.add(m)
     }
-    for (const g of [this.prodRingGeo, this.selectionGeo, this.citizenSelectionRingGeo, ghostGeo, pickGeo]) {
+    for (const g of [
+      this.prodRingGeo,
+      this.commsTier2RingGeo,
+      this.commsTier3RingGeo,
+      this.commsTipOrbGeo,
+      this.selectionGeo,
+      this.citizenSelectionRingGeo,
+      ghostGeo,
+      pickGeo,
+    ]) {
       this.protectedGeometries.add(g)
     }
 
@@ -762,25 +818,40 @@ export class TownSceneController {
       }
       const item = this.catalogMap.get(b.modelId)
       const isProd = Boolean(item?.prod)
+      const effectiveTier = b.tier || 1
+      const renderModelId = resolveEvolutionModelId(b.modelId, effectiveTier)
       const existing = this.buildingNodes.get(b.id)
-      if (!existing || existing.modelId !== b.modelId) {
+      const needsModelSwap =
+        !existing
+        || existing.modelId !== b.modelId
+        || existing.renderModelId !== renderModelId
+        || (b.modelId === COMPUTE_CENTER_MODEL_ID && existing.tier !== effectiveTier)
+
+      if (needsModelSwap) {
         const isNewPlacement = this.placementsInitialized && !existing
+        const isTierUpgrade = this.placementsInitialized && Boolean(existing) && effectiveTier > existing.tier
         if (existing) {
           this.gameFeel.cancelBuildingEffect(b.id)
           this.buildingGroup.remove(existing.group)
           this.modelLoader.disposeInstance(existing.group, this.protectedGeometries, this.protectedMaterials)
         }
-        const group = this.createBuildingGroup(b, item, isProd)
+        const group = this.createBuildingGroup(b, renderModelId, item, isProd)
         this.buildingGroup.add(group)
-        this.buildingNodes.set(b.id, { group, isProd, modelId: b.modelId, tier: b.tier })
+        this.buildingNodes.set(b.id, { group, isProd, modelId: b.modelId, renderModelId, tier: effectiveTier })
         if (isNewPlacement) {
           this.gameFeel.triggerPlacementPop(b.id, group, prop ? 0.45 : Math.max(b.w, b.h) * TILE_UNIT)
+        } else if (isTierUpgrade) {
+          this.gameFeel.triggerUpgradePulse(b.id, group, prop ? 0.45 : Math.max(b.w, b.h) * TILE_UNIT)
         }
-        void this.tryUpgradeWithGlb(b, group, item, isProd)
+        void this.tryUpgradeWithGlb(b, renderModelId, group, item, isProd)
       } else {
-        const upgraded = this.placementsInitialized && b.tier > existing.tier
-        existing.tier = b.tier
+        const upgraded = this.placementsInitialized && effectiveTier > existing.tier
+        const tierChanged = existing.tier !== effectiveTier
+        existing.tier = effectiveTier
         this.positionBuildingGroup(existing.group, b)
+        if (tierChanged && b.modelId === COMMS_TOWER_MODEL_ID) {
+          this.syncCommsTierBeacon(existing.group, b.modelId, effectiveTier, b.id)
+        }
         if (upgraded) {
           this.gameFeel.triggerUpgradePulse(b.id, existing.group, prop ? 0.45 : Math.max(b.w, b.h) * TILE_UNIT)
         }
@@ -1008,13 +1079,72 @@ export class TownSceneController {
     }
   }
 
-  private createBuildingGroup(b: BuildingInstance, item: CatalogItem | undefined, isProd: boolean): THREE.Group {
+  private syncCommsTierBeacon(group: THREE.Group, modelId: string, tier: number, buildingId: string) {
+    const existingBeacon = group.getObjectByName('comms-tier-beacon')
+    if (existingBeacon) {
+      group.remove(existingBeacon)
+    }
+    if (modelId !== COMMS_TOWER_MODEL_ID || tier < 2) return
+
+    const beacon = new THREE.Group()
+    beacon.name = 'comms-tier-beacon'
+    beacon.userData.buildingId = buildingId
+
+    const lowerRing = new THREE.Mesh(this.commsTier2RingGeo, this.commsTier2Mat)
+    lowerRing.position.y = 2.05
+    lowerRing.castShadow = false
+    lowerRing.receiveShadow = false
+    lowerRing.userData.buildingId = buildingId
+    this.originalMaterials.set(lowerRing, this.commsTier2Mat)
+    beacon.add(lowerRing)
+
+    if (tier >= 3) {
+      const upperHalo = new THREE.Mesh(this.commsTier3RingGeo, this.commsTier3Mat)
+      upperHalo.position.y = 2.38
+      upperHalo.rotation.z = 0.24
+      upperHalo.castShadow = false
+      upperHalo.receiveShadow = false
+      upperHalo.userData.buildingId = buildingId
+      this.originalMaterials.set(upperHalo, this.commsTier3Mat)
+      beacon.add(upperHalo)
+
+      const crownOrb = new THREE.Mesh(this.commsTipOrbGeo, this.commsTier3Mat)
+      crownOrb.position.y = 2.66
+      crownOrb.castShadow = false
+      crownOrb.receiveShadow = false
+      crownOrb.userData.buildingId = buildingId
+      this.originalMaterials.set(crownOrb, this.commsTier3Mat)
+      beacon.add(crownOrb)
+    } else {
+      const crownOrb = new THREE.Mesh(this.commsTipOrbGeo, this.commsTier2Mat)
+      crownOrb.position.y = 2.42
+      crownOrb.castShadow = false
+      crownOrb.receiveShadow = false
+      crownOrb.userData.buildingId = buildingId
+      this.originalMaterials.set(crownOrb, this.commsTier2Mat)
+      beacon.add(crownOrb)
+    }
+
+    group.add(beacon)
+  }
+
+  private createBuildingGroup(
+    b: BuildingInstance,
+    renderModelId: string,
+    item: CatalogItem | undefined,
+    isProd: boolean,
+  ): THREE.Group {
     const group = new THREE.Group()
     group.userData.buildingId = b.id
     group.userData.isProd = isProd
 
-    if (isProceduralBuildingModel(b.modelId)) {
-      const procedural = this.modelLoader.instantiateProcedural(b.modelId, b.id, this.originalMaterials)
+    if (isProceduralBuildingModel(renderModelId)) {
+      const procedural = this.modelLoader.instantiateProcedural(
+        renderModelId,
+        b.id,
+        this.originalMaterials,
+        b.tier || 1,
+      )
       if (procedural) {
         group.add(procedural)
         this.applySkyportNightLightingToGroup(group)
@@ -1061,6 +1191,7 @@ export class TownSceneController {
       group.add(ring)
     }
 
+    this.syncCommsTierBeacon(group, b.modelId, b.tier || 1, b.id)
     this.positionBuildingGroup(group, b)
     return group
   }
@@ -1083,14 +1214,20 @@ export class TownSceneController {
     group.rotation.y = -(b.rot * Math.PI) / 2
   }
 
-  private async tryUpgradeWithGlb(b: BuildingInstance, group: THREE.Group, item: CatalogItem | undefined, isProd: boolean) {
-    if (isProceduralBuildingModel(b.modelId)) return
-    const proto = await this.modelLoader.loadGlbPrototype(b.modelId)
+  private async tryUpgradeWithGlb(
+    b: BuildingInstance,
+    renderModelId: string,
+    group: THREE.Group,
+    item: CatalogItem | undefined,
+    isProd: boolean,
+  ) {
+    if (isProceduralBuildingModel(renderModelId)) return
+    const proto = await this.modelLoader.loadGlbPrototype(renderModelId)
     if (!proto || this.disposed) return
     const current = this.buildingNodes.get(b.id)
     if (!current || current.group !== group) return
 
-    const toRemove = group.children.filter((c) => c.name !== 'prod-ring')
+    const toRemove = group.children.filter((c) => c.name !== 'prod-ring' && c.name !== 'comms-tier-beacon')
     for (const child of toRemove) {
       group.remove(child)
       this.modelLoader.disposeInstance(child, this.protectedGeometries, this.protectedMaterials)
@@ -1384,8 +1521,16 @@ export class TownSceneController {
       if (c.mesh.position.z > 100) c.mesh.position.z = -100
     }
 
-    // 4. Gently bobbing boats & waterfront vessels riding the coastal waves (never above sea level -0.46).
+    // 4. Gently bobbing boats & waterfront vessels riding the coastal waves (never above sea level -0.46),
+    // plus subtle rotation on upgraded comms tower beacon rings.
     for (const [id, entry] of this.buildingNodes.entries()) {
+      if (entry.modelId === COMMS_TOWER_MODEL_ID && entry.tier >= 2) {
+        const beacon = entry.group.getObjectByName('comms-tier-beacon')
+        if (beacon) {
+          beacon.rotation.y = t * (entry.tier >= 3 ? 1.1 : 0.65)
+        }
+        continue
+      }
       if (!entry.modelId.startsWith('beira_rio/barco') && !entry.modelId.startsWith('beira_rio/navio')) continue
       const phase = id.charCodeAt(id.length - 1) * 0.7
       entry.group.position.y = -0.46 + Math.sin(t * 1.85 + phase) * 0.035

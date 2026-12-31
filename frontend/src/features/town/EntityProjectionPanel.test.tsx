@@ -197,6 +197,97 @@ describe('BuildingEntityProjection & TownInspector', () => {
     fireEvent.click(screen.getByRole('button', { name: /^解绑$|^Unbind$/ }))
     expect(onBindBuilding).toHaveBeenCalledWith('b-prod-1', '', '')
   })
+
+  it('previews next evolution stage on the TownInspector upgrade button across Tier 1 -> 2 -> 3', () => {
+    const powerItem = FALLBACK_CATALOG.items.find((it) => it.modelId === 'energia/subestacao')!
+    const state: TownState = {
+      ...buildPreviewState(),
+      balance: { credits: 500, compute: 60, reputation: 15 },
+    }
+    const onUpgrade = vi.fn()
+
+    const powerT1: BuildingInstance = {
+      id: 'b-power-1',
+      x: 52,
+      z: 52,
+      w: 2,
+      h: 2,
+      modelId: 'energia/subestacao',
+      tier: 1,
+      rot: 0,
+      investedCredits: 45,
+      builtAt: 1700000000,
+    }
+
+    const { rerender } = render(
+      <I18nProvider>
+        <TownInspector
+          building={powerT1}
+          item={powerItem}
+          state={state}
+          busy={false}
+          previewMode={false}
+          onRelocate={vi.fn()}
+          onRotate={vi.fn()}
+          onStash={vi.fn()}
+          onToggleLock={vi.fn()}
+          onUpgrade={onUpgrade}
+          onDemolish={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </I18nProvider>,
+    )
+
+    const upgradeT2Btn = screen.getByRole('button', { name: /升级 T2 · 清洁燃气电站|Upgrade T2 · Clean Gas Power Plant/ })
+    fireEvent.click(upgradeT2Btn)
+    expect(onUpgrade).toHaveBeenCalledTimes(1)
+
+    rerender(
+      <I18nProvider>
+        <TownInspector
+          building={{ ...powerT1, tier: 2, investedCredits: 113 }}
+          item={powerItem}
+          state={state}
+          busy={false}
+          previewMode={false}
+          onRelocate={vi.fn()}
+          onRotate={vi.fn()}
+          onStash={vi.fn()}
+          onToggleLock={vi.fn()}
+          onUpgrade={onUpgrade}
+          onDemolish={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </I18nProvider>,
+    )
+
+    expect(screen.getByText(/^(清洁燃气电站|Clean Gas Power Plant)$/)).toBeTruthy()
+    expect(
+      screen.getByRole('button', { name: /升级 T3 · 山脊风力清洁电站|Upgrade T3 · Clean Wind Power Farm/ }),
+    ).toBeTruthy()
+
+    rerender(
+      <I18nProvider>
+        <TownInspector
+          building={{ ...powerT1, tier: 3, investedCredits: 248 }}
+          item={powerItem}
+          state={state}
+          busy={false}
+          previewMode={false}
+          onRelocate={vi.fn()}
+          onRotate={vi.fn()}
+          onStash={vi.fn()}
+          onToggleLock={vi.fn()}
+          onUpgrade={onUpgrade}
+          onDemolish={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </I18nProvider>,
+    )
+
+    expect(screen.getByText(/^(山脊风力清洁电站|Clean Wind Power Farm)$/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /升级 T|Upgrade T/ })).toBeNull()
+  })
 })
 
 describe('TownHud Phase 4 simulation bar', () => {
