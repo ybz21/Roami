@@ -78,6 +78,7 @@ func (s *Store) SubmitBlueprint(req SubmitBlueprintRequest) (TownState, TownBlue
 			X:          op.X,
 			Z:          op.Z,
 			Rot:        normalizeRot(op.Rot),
+			Slot:       cloneIntPtr(op.Slot),
 			Label:      SanitizeTelemetryText(op.Label),
 		}
 	}
@@ -391,7 +392,7 @@ func simulateBlueprintOps(
 
 	unlocked := unlockedSet(next.UnlockedDistricts)
 	roads := roadMap(next.Roads)
-	occupied := occupancyMap(stationary)
+	pidx := NewPlacementIndex(stationary)
 
 	for i := range moving {
 		b := moving[i]
@@ -401,12 +402,17 @@ func simulateBlueprintOps(
 			return TownState{}, 0, 0, 0, apiErr(http.StatusConflict, "UNKNOWN_MODEL", "model missing from catalog: "+b.ModelID)
 		}
 		rot := normalizeRot(mv.Rot)
-		if err := ValidatePlacement(world, item, mv.X, mv.Z, rot, unlocked, roads, occupied, ""); err != nil {
+		requestedSlot := mv.Slot
+		if requestedSlot == nil && IsPropModel(b.ModelID) && mv.X == b.X && mv.Z == b.Z {
+			requestedSlot = intPtr(EffectivePropSlot(b.Slot))
+		}
+		resolvedSlot, err := ValidatePlacementWithSlots(world, item, mv.X, mv.Z, rot, requestedSlot, unlocked, roads, pidx, "")
+		if err != nil {
 			return TownState{}, 0, 0, 0, mapBlueprintPlacementErr(err, isApprove)
 		}
 		ew, eh := EffectiveFootprint(item.W, item.H, rot)
-		b.X, b.Z, b.Rot, b.W, b.H = mv.X, mv.Z, rot, ew, eh
-		markOccupied(occupied, b)
+		b.X, b.Z, b.Rot, b.W, b.H, b.Slot = mv.X, mv.Z, rot, ew, eh, resolvedSlot
+		pidx.Add(b)
 		stationary = append(stationary, b)
 	}
 
@@ -429,7 +435,8 @@ func simulateBlueprintOps(
 			return TownState{}, 0, 0, 0, apiErr(http.StatusForbidden, "LEVEL_LOCKED", fmt.Sprintf("model %s requires city level %d", item.ModelID, item.UnlockLv))
 		}
 		rot := normalizeRot(op.Rot)
-		if err := ValidatePlacement(world, item, op.X, op.Z, rot, unlocked, roads, occupied, ""); err != nil {
+		resolvedSlot, err := ValidatePlacementWithSlots(world, item, op.X, op.Z, rot, op.Slot, unlocked, roads, pidx, "")
+		if err != nil {
 			return TownState{}, 0, 0, 0, mapBlueprintPlacementErr(err, isApprove)
 		}
 		ew, eh := EffectiveFootprint(item.W, item.H, rot)
@@ -442,12 +449,13 @@ func simulateBlueprintOps(
 			ModelID:         item.ModelID,
 			Tier:            1,
 			Rot:             rot,
+			Slot:            resolvedSlot,
 			Locked:          false,
 			InvestedCredits: item.Credits,
 			Label:           SanitizeTelemetryText(op.Label),
 			BuiltAt:         nowUnix,
 		}
-		markOccupied(occupied, inst)
+		pidx.Add(inst)
 		stationary = append(stationary, inst)
 		totalCredits += item.Credits
 		totalXP += item.XP

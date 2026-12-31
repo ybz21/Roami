@@ -90,6 +90,7 @@ type PublicPlacement struct {
 	ModelID string `json:"modelId"`
 	Tier    int    `json:"tier"`
 	Rot     int    `json:"rot"`
+	Slot    *int   `json:"slot,omitempty"`
 }
 
 // PublicCitySnapshot is the strictly sanitized, read-only city projection sent over the visiting tunnel.
@@ -174,6 +175,7 @@ func ExportPublicSnapshot(st TownState, cityName, handle string) PublicCitySnaps
 			ModelID: b.ModelID,
 			Tier:    b.Tier,
 			Rot:     normalizeRot(b.Rot),
+			Slot:    cloneIntPtr(b.Slot),
 		}
 	}
 	sort.Slice(placements, func(i, j int) bool {
@@ -271,7 +273,7 @@ func ComputePublicDelta(prev, next PublicCitySnapshot, version int64) PublicCity
 		old, existed := prevPlacements[p.ID]
 		if !existed {
 			delta.AddedPlacements = append(delta.AddedPlacements, p)
-		} else if old != p {
+		} else if !publicPlacementEqual(old, p) {
 			delta.UpdatedPlacements = append(delta.UpdatedPlacements, p)
 		}
 	}
@@ -552,6 +554,20 @@ func equalStringSlices(a, b []string) bool {
 		}
 	}
 	return true
+}
+
+func publicPlacementEqual(a, b PublicPlacement) bool {
+	if a.ID != b.ID || a.X != b.X || a.Z != b.Z || a.W != b.W || a.H != b.H ||
+		a.ModelID != b.ModelID || a.Tier != b.Tier || a.Rot != b.Rot {
+		return false
+	}
+	if a.Slot == nil && b.Slot == nil {
+		return true
+	}
+	if a.Slot == nil || b.Slot == nil {
+		return false
+	}
+	return *a.Slot == *b.Slot
 }
 
 func newPublicCityID() string {

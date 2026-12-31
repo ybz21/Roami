@@ -46,6 +46,7 @@ type BuildingInstance struct {
 	ModelID         string `json:"modelId"`
 	Tier            int    `json:"tier"`
 	Rot             int    `json:"rot"`
+	Slot            *int   `json:"slot,omitempty"`
 	Locked          bool   `json:"locked"`
 	InvestedCredits int    `json:"investedCredits"`
 	Label           string `json:"label,omitempty"`
@@ -71,6 +72,7 @@ type BlueprintOp struct {
 	X          int    `json:"x,omitempty"`
 	Z          int    `json:"z,omitempty"`
 	Rot        int    `json:"rot,omitempty"`
+	Slot       *int   `json:"slot,omitempty"`
 	Label      string `json:"label,omitempty"`
 }
 
@@ -176,6 +178,7 @@ type BuyRequest struct {
 	X           int    `json:"x"`
 	Z           int    `json:"z"`
 	Rot         int    `json:"rot"`
+	Slot        *int   `json:"slot,omitempty"`
 	Label       string `json:"label,omitempty"`
 }
 
@@ -185,6 +188,7 @@ type PatchPlacementRequest struct {
 	X       *int    `json:"x,omitempty"`
 	Z       *int    `json:"z,omitempty"`
 	Rot     *int    `json:"rot,omitempty"`
+	Slot    *int    `json:"slot,omitempty"`
 	Locked  *bool   `json:"locked,omitempty"`
 	Tier    *int    `json:"tier,omitempty"`
 	Label   *string `json:"label,omitempty"`
@@ -196,22 +200,25 @@ type PlaceInventoryRequest struct {
 	X       int    `json:"x"`
 	Z       int    `json:"z"`
 	Rot     int    `json:"rot"`
+	Slot    *int   `json:"slot,omitempty"`
 }
 
 // LayoutMoveOp moves/rotates an existing placed building in layout/apply.
 type LayoutMoveOp struct {
-	ID  string `json:"id"`
-	X   int    `json:"x"`
-	Z   int    `json:"z"`
-	Rot int    `json:"rot"`
+	ID   string `json:"id"`
+	X    int    `json:"x"`
+	Z    int    `json:"z"`
+	Rot  int    `json:"rot"`
+	Slot *int   `json:"slot,omitempty"`
 }
 
 // LayoutPlaceOp places a stashed inventory building in layout/apply.
 type LayoutPlaceOp struct {
-	ID  string `json:"id"`
-	X   int    `json:"x"`
-	Z   int    `json:"z"`
-	Rot int    `json:"rot"`
+	ID   string `json:"id"`
+	X    int    `json:"x"`
+	Z    int    `json:"z"`
+	Rot  int    `json:"rot"`
+	Slot *int   `json:"slot,omitempty"`
 }
 
 // LayoutApplyRequest is the payload for POST /api/town/layout/apply.
@@ -362,8 +369,9 @@ func (s *Store) Buy(req BuyRequest) (TownState, BuildingInstance, error) {
 	rot := normalizeRot(req.Rot)
 	unlocked := unlockedSet(pf.State.UnlockedDistricts)
 	roads := roadMap(pf.State.Roads)
-	occupied := occupancyMap(pf.State.Placements)
-	if err := ValidatePlacement(s.world, item, req.X, req.Z, rot, unlocked, roads, occupied, ""); err != nil {
+	idx := NewPlacementIndex(pf.State.Placements)
+	resolvedSlot, err := ValidatePlacementWithSlots(s.world, item, req.X, req.Z, rot, req.Slot, unlocked, roads, idx, "")
+	if err != nil {
 		return TownState{}, BuildingInstance{}, mapTerrainErr(err)
 	}
 
@@ -379,6 +387,7 @@ func (s *Store) Buy(req BuyRequest) (TownState, BuildingInstance, error) {
 		ModelID:         item.ModelID,
 		Tier:            1,
 		Rot:             rot,
+		Slot:            resolvedSlot,
 		Locked:          false,
 		InvestedCredits: item.Credits,
 		Label:           strings.TrimSpace(req.Label),
@@ -430,7 +439,7 @@ func (s *Store) PatchPlacement(id string, req PatchPlacementRequest) (TownState,
 	}
 
 	b := pf.State.Placements[idx]
-	mutatingGeomOrTier := req.X != nil || req.Z != nil || req.Rot != nil || req.Tier != nil
+	mutatingGeomOrTier := req.X != nil || req.Z != nil || req.Rot != nil || req.Slot != nil || req.Tier != nil
 	if b.Locked && mutatingGeomOrTier {
 		// Allow unlocking in a separate call; block structural edits while locked.
 		if req.Locked == nil || *req.Locked {
@@ -453,15 +462,21 @@ func (s *Store) PatchPlacement(id string, req PatchPlacementRequest) (TownState,
 	if req.Rot != nil {
 		nextRot = normalizeRot(*req.Rot)
 	}
-	if nextX != b.X || nextZ != b.Z || nextRot != b.Rot {
+	slotChanged := req.Slot != nil && (b.Slot == nil || *req.Slot != *b.Slot)
+	if nextX != b.X || nextZ != b.Z || nextRot != b.Rot || slotChanged || (req.Slot != nil && !IsPropModel(b.ModelID)) {
 		unlocked := unlockedSet(pf.State.UnlockedDistricts)
 		roads := roadMap(pf.State.Roads)
-		occupied := occupancyMap(pf.State.Placements)
-		if err := ValidatePlacement(s.world, item, nextX, nextZ, nextRot, unlocked, roads, occupied, b.ID); err != nil {
+		pidx := NewPlacementIndex(pf.State.Placements)
+		requestedSlot := req.Slot
+		if requestedSlot == nil && IsPropModel(b.ModelID) && nextX == b.X && nextZ == b.Z {
+			requestedSlot = intPtr(EffectivePropSlot(b.Slot))
+		}
+		resolvedSlot, err := ValidatePlacementWithSlots(s.world, item, nextX, nextZ, nextRot, requestedSlot, unlocked, roads, pidx, b.ID)
+		if err != nil {
 			return TownState{}, BuildingInstance{}, mapTerrainErr(err)
 		}
 		ew, eh := EffectiveFootprint(item.W, item.H, nextRot)
-		b.X, b.Z, b.Rot, b.W, b.H = nextX, nextZ, nextRot, ew, eh
+		b.X, b.Z, b.Rot, b.W, b.H, b.Slot = nextX, nextZ, nextRot, ew, eh, resolvedSlot
 	}
 
 	if req.Tier != nil {
@@ -642,8 +657,9 @@ func (s *Store) PlaceInventory(id string, req PlaceInventoryRequest) (TownState,
 	rot := normalizeRot(req.Rot)
 	unlocked := unlockedSet(pf.State.UnlockedDistricts)
 	roads := roadMap(pf.State.Roads)
-	occupied := occupancyMap(pf.State.Placements)
-	if err := ValidatePlacement(s.world, item, req.X, req.Z, rot, unlocked, roads, occupied, ""); err != nil {
+	pidx := NewPlacementIndex(pf.State.Placements)
+	resolvedSlot, err := ValidatePlacementWithSlots(s.world, item, req.X, req.Z, rot, req.Slot, unlocked, roads, pidx, "")
+	if err != nil {
 		return TownState{}, BuildingInstance{}, mapTerrainErr(err)
 	}
 
@@ -657,6 +673,7 @@ func (s *Store) PlaceInventory(id string, req PlaceInventoryRequest) (TownState,
 		ModelID:         st.ModelID,
 		Tier:            st.Tier,
 		Rot:             rot,
+		Slot:            resolvedSlot,
 		Locked:          false,
 		InvestedCredits: st.InvestedCredits,
 		Label:           st.Label,
@@ -752,7 +769,7 @@ func (s *Store) ApplyLayout(req LayoutApplyRequest) (TownState, error) {
 
 	unlocked := unlockedSet(next.UnlockedDistricts)
 	roads := roadMap(next.Roads)
-	occupied := occupancyMap(stationary)
+	pidx := NewPlacementIndex(stationary)
 
 	for i := range moving {
 		b := moving[i]
@@ -762,12 +779,17 @@ func (s *Store) ApplyLayout(req LayoutApplyRequest) (TownState, error) {
 			return TownState{}, apiErr(http.StatusInternalServerError, "UNKNOWN_MODEL", "model missing: "+b.ModelID)
 		}
 		rot := normalizeRot(mv.Rot)
-		if err := ValidatePlacement(s.world, item, mv.X, mv.Z, rot, unlocked, roads, occupied, ""); err != nil {
+		requestedSlot := mv.Slot
+		if requestedSlot == nil && IsPropModel(b.ModelID) && mv.X == b.X && mv.Z == b.Z {
+			requestedSlot = intPtr(EffectivePropSlot(b.Slot))
+		}
+		resolvedSlot, err := ValidatePlacementWithSlots(s.world, item, mv.X, mv.Z, rot, requestedSlot, unlocked, roads, pidx, "")
+		if err != nil {
 			return TownState{}, mapTerrainErr(err)
 		}
 		ew, eh := EffectiveFootprint(item.W, item.H, rot)
-		b.X, b.Z, b.Rot, b.W, b.H = mv.X, mv.Z, rot, ew, eh
-		markOccupied(occupied, b)
+		b.X, b.Z, b.Rot, b.W, b.H, b.Slot = mv.X, mv.Z, rot, ew, eh, resolvedSlot
+		pidx.Add(b)
 		stationary = append(stationary, b)
 	}
 
@@ -783,7 +805,8 @@ func (s *Store) ApplyLayout(req LayoutApplyRequest) (TownState, error) {
 			return TownState{}, apiErr(http.StatusInternalServerError, "UNKNOWN_MODEL", "model missing: "+st.ModelID)
 		}
 		rot := normalizeRot(pl.Rot)
-		if err := ValidatePlacement(s.world, item, pl.X, pl.Z, rot, unlocked, roads, occupied, ""); err != nil {
+		resolvedSlot, err := ValidatePlacementWithSlots(s.world, item, pl.X, pl.Z, rot, pl.Slot, unlocked, roads, pidx, "")
+		if err != nil {
 			return TownState{}, mapTerrainErr(err)
 		}
 		ew, eh := EffectiveFootprint(item.W, item.H, rot)
@@ -796,12 +819,13 @@ func (s *Store) ApplyLayout(req LayoutApplyRequest) (TownState, error) {
 			ModelID:         st.ModelID,
 			Tier:            st.Tier,
 			Rot:             rot,
+			Slot:            resolvedSlot,
 			Locked:          false,
 			InvestedCredits: st.InvestedCredits,
 			Label:           st.Label,
 			BuiltAt:         st.BuiltAt,
 		}
-		markOccupied(occupied, placed)
+		pidx.Add(placed)
 		stationary = append(stationary, placed)
 		next.Inventory = append(next.Inventory[:idx], next.Inventory[idx+1:]...)
 	}
@@ -847,7 +871,7 @@ func (s *Store) UpdateRoads(req RoadsRequest) (TownState, int, error) {
 	}
 
 	unlocked := unlockedSet(pf.State.UnlockedDistricts)
-	occupied := occupancyMap(pf.State.Placements)
+	occupied := nonPropOccupancyMap(pf.State.Placements)
 	roads := roadMap(pf.State.Roads)
 
 	totalCost := 0
@@ -975,7 +999,7 @@ func (s *Store) Undo(version *int64) (TownState, error) {
 	pf.State.CityXP = snap.CityXP
 	pf.State.UnlockedDistricts = append([]string{}, snap.UnlockedDistricts...)
 	pf.State.Roads = append([]RoadCell{}, snap.Roads...)
-	pf.State.Placements = append([]BuildingInstance{}, snap.Placements...)
+	pf.State.Placements = clonePlacements(snap.Placements)
 	pf.State.Inventory = append([]StashedBuilding{}, snap.Inventory...)
 	if snap.BuildingBindings != nil {
 		pf.State.BuildingBindings = make(map[string]string, len(snap.BuildingBindings))
@@ -1129,10 +1153,19 @@ func captureUndoSnapshot(st TownState) UndoSnapshot {
 		CityXP:            st.CityXP,
 		UnlockedDistricts: append([]string{}, st.UnlockedDistricts...),
 		Roads:             append([]RoadCell{}, st.Roads...),
-		Placements:        append([]BuildingInstance{}, st.Placements...),
+		Placements:        clonePlacements(st.Placements),
 		Inventory:         append([]StashedBuilding{}, st.Inventory...),
 		BuildingBindings:  bindings,
 	}
+}
+
+func clonePlacements(list []BuildingInstance) []BuildingInstance {
+	out := make([]BuildingInstance, len(list))
+	for i, b := range list {
+		b.Slot = cloneIntPtr(b.Slot)
+		out[i] = b
+	}
+	return out
 }
 
 func exportState(pf persistedFile) TownState {
@@ -1145,12 +1178,16 @@ func cloneState(st TownState) TownState {
 	out := st
 	out.UnlockedDistricts = append([]string{}, st.UnlockedDistricts...)
 	out.Roads = append([]RoadCell{}, st.Roads...)
-	out.Placements = append([]BuildingInstance{}, st.Placements...)
+	out.Placements = clonePlacements(st.Placements)
 	out.Inventory = append([]StashedBuilding{}, st.Inventory...)
 	out.PendingBlueprints = make([]TownBlueprint, len(st.PendingBlueprints))
 	for i, bp := range st.PendingBlueprints {
 		bpCopy := bp
-		bpCopy.Ops = append([]BlueprintOp{}, bp.Ops...)
+		bpCopy.Ops = make([]BlueprintOp, len(bp.Ops))
+		for j, op := range bp.Ops {
+			op.Slot = cloneIntPtr(op.Slot)
+			bpCopy.Ops[j] = op
+		}
 		out.PendingBlueprints[i] = bpCopy
 	}
 	out.SettledDays = make(map[string]DayQuota, len(st.SettledDays))
@@ -1217,6 +1254,17 @@ func roadsSlice(m map[[2]int]RoadCell) []RoadCell {
 func occupancyMap(placements []BuildingInstance) map[[2]int]string {
 	m := make(map[[2]int]string, len(placements)*2)
 	for _, b := range placements {
+		markOccupied(m, b)
+	}
+	return m
+}
+
+func nonPropOccupancyMap(placements []BuildingInstance) map[[2]int]string {
+	m := make(map[[2]int]string, len(placements)*2)
+	for _, b := range placements {
+		if IsPropModel(b.ModelID) {
+			continue
+		}
 		markOccupied(m, b)
 	}
 	return m
@@ -1311,6 +1359,8 @@ func mapTerrainErr(err error) *APIError {
 		return apiErr(http.StatusConflict, ErrRoadOccupied.Error(), "tile is occupied by a road")
 	case errors.Is(err, ErrAdjacentRequired):
 		return apiErr(http.StatusBadRequest, ErrAdjacentRequired.Error(), "required water/land adjacency not satisfied")
+	case errors.Is(err, ErrInvalidSlot):
+		return apiErr(http.StatusBadRequest, ErrInvalidSlot.Error(), "slot must be 0..3 for street prop models")
 	default:
 		return apiErr(http.StatusBadRequest, "INVALID_PLACEMENT", err.Error())
 	}

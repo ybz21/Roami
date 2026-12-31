@@ -4,12 +4,15 @@ import {
   buildPreviewTerrainChunk,
   buildTerrainMap,
   CATEGORY_ORDER,
+  computePropSlotFromLocal,
   demolishRefund,
   FALLBACK_CATALOG,
   filterCatalogItems,
   formatModelName,
+  getPropSlotOffset,
   indexCatalog,
   isItemUnlocked,
+  isPropModel,
   rotatedFootprint,
   validatePlacement,
 } from './catalog'
@@ -150,5 +153,61 @@ describe('town catalog and placement rules', () => {
 
     // Hill whitelist item allowed on hill tile (48, 48).
     expect(validatePlacement({ item: wind, x: 48, z: 48, rot: 0, terrainMap, state })).toEqual({ valid: true })
+  })
+
+  it('computes 4-slot corner offsets and validates street prop overlays on roads and corners', () => {
+    expect(isPropModel('mobiliario/hidrante')).toBe(true)
+    expect(isPropModel('residencial/casa_simples')).toBe(false)
+
+    expect(getPropSlotOffset(0)).toEqual({ dx: -0.32, dz: -0.32 })
+    expect(getPropSlotOffset(1)).toEqual({ dx: 0.32, dz: -0.32 })
+    expect(getPropSlotOffset(2)).toEqual({ dx: -0.32, dz: 0.32 })
+    expect(getPropSlotOffset(3)).toEqual({ dx: 0.32, dz: 0.32 })
+
+    expect(computePropSlotFromLocal(0.2, 0.2)).toBe(0)
+    expect(computePropSlotFromLocal(0.8, 0.2)).toBe(1)
+    expect(computePropSlotFromLocal(0.2, 0.8)).toBe(2)
+    expect(computePropSlotFromLocal(0.8, 0.8)).toBe(3)
+
+    const chunk = buildPreviewTerrainChunk()
+    const terrainMap = buildTerrainMap(chunk)
+    const state = buildPreviewState()
+    const map = indexCatalog(FALLBACK_CATALOG.items)
+    const hydrant = map.get('mobiliario/hidrante')!
+    const house = map.get('residencial/casa_simples')!
+
+    // Allowed on a road tile (originX + 7 = 55, originZ + 7 = 55).
+    const road = state.roads[0]
+    expect(validatePlacement({ item: hydrant, x: road.x, z: road.z, rot: 0, slot: 0, terrainMap, state })).toEqual({
+      valid: true,
+    })
+
+    // Blocked inside solid building footprint (preview-hq-1 at 53, 53).
+    expect(validatePlacement({ item: hydrant, x: 53, z: 53, rot: 0, slot: 0, terrainMap, state })).toEqual({
+      valid: false,
+      reason: 'occupied',
+    })
+
+    // 4 props can coexist on slots 0..3 of the same road tile, duplicate slot fails, and house on prop tile fails.
+    const stateWithProps = {
+      ...state,
+      placements: [
+        ...state.placements,
+        { id: 'p0', x: road.x, z: road.z, w: 1, h: 1, modelId: 'mobiliario/hidrante', tier: 1, rot: 0 as const, slot: 0 as const, investedCredits: 5, builtAt: 0 },
+        { id: 'p1', x: road.x, z: road.z, w: 1, h: 1, modelId: 'mobiliario/poste_luz', tier: 1, rot: 0 as const, slot: 1 as const, investedCredits: 5, builtAt: 0 },
+        { id: 'p2', x: 52, z: 52, w: 1, h: 1, modelId: 'mobiliario/banco_praca', tier: 1, rot: 0 as const, slot: 2 as const, investedCredits: 5, builtAt: 0 },
+      ],
+    }
+    expect(validatePlacement({ item: hydrant, x: road.x, z: road.z, rot: 0, slot: 0, terrainMap, state: stateWithProps })).toEqual({
+      valid: false,
+      reason: 'occupied',
+    })
+    expect(validatePlacement({ item: hydrant, x: road.x, z: road.z, rot: 0, slot: 2, terrainMap, state: stateWithProps })).toEqual({
+      valid: true,
+    })
+    expect(validatePlacement({ item: house, x: 52, z: 52, rot: 0, terrainMap, state: stateWithProps })).toEqual({
+      valid: false,
+      reason: 'occupied',
+    })
   })
 })

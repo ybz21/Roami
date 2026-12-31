@@ -72,6 +72,7 @@ export default {
   'town.unlockAt': 'Unlocks Lv.{level}',
   'town.unlocked': 'Ready',
   'town.prodTag': 'Production',
+  'town.propTag': 'Prop',
   'town.footprint': '{w}×{h} tiles',
   'town.noMatches': 'No matching catalog items',
   'town.inventoryEmpty': 'Inventory is empty. Select a placed building to stash it here for free while keeping its tier and investment.',

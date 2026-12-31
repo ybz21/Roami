@@ -4,6 +4,7 @@ import {
   STARTER_DISTRICT_ID,
   WORLD_SIZE,
   type BuildingInstance,
+  type PropSlot,
   type RoadCell,
   type RoadKind,
   type RotationQuarter,
@@ -68,6 +69,7 @@ export interface PublicBuildingPlacement {
   modelId: string
   tier: number
   rot: RotationQuarter
+  slot?: PropSlot
 }
 
 export interface PublicWorldClock {
@@ -117,6 +119,7 @@ export interface CityDeltaEvent {
   x?: number
   z?: number
   rot?: RotationQuarter
+  slot?: PropSlot
   tier?: number
   roadsAdd?: RoadCell[]
   roadsRemove?: Array<{ x: number; z: number }>
@@ -250,6 +253,12 @@ export function sanitizePublicPlacement(raw: unknown): PublicBuildingPlacement |
   const rot = clampRotation(rec.rot)
 
   const out: PublicBuildingPlacement = { id, x, z, w, h, modelId, tier, rot }
+  if (rec.slot !== undefined && rec.slot !== null && Number.isFinite(Number(rec.slot))) {
+    const rawSlot = Math.floor(Number(rec.slot))
+    if (rawSlot >= 0 && rawSlot <= 3) {
+      out.slot = rawSlot as PropSlot
+    }
+  }
   return out
 }
 
@@ -512,6 +521,10 @@ export function normalizeCityDelta(raw: unknown): CityDeltaEvent | null {
     x: typeof rec.x === 'number' ? Math.floor(rec.x) : placement?.x,
     z: typeof rec.z === 'number' ? Math.floor(rec.z) : placement?.z,
     rot: rec.rot !== undefined ? clampRotation(rec.rot) : placement?.rot,
+    slot:
+      rec.slot !== undefined && rec.slot !== null && Number.isFinite(Number(rec.slot)) && Math.floor(Number(rec.slot)) >= 0 && Math.floor(Number(rec.slot)) <= 3
+        ? (Math.floor(Number(rec.slot)) as PropSlot)
+        : placement?.slot,
     tier: typeof rec.tier === 'number' ? Math.max(1, Math.min(3, Math.floor(rec.tier))) : placement?.tier,
     roadsAdd,
     roadsRemove,
@@ -626,6 +639,7 @@ export function applyCityDelta(snapshot: PublicCitySnapshot, delta: CityDeltaEve
             x: delta.x ?? delta.placement?.x ?? item.x,
             z: delta.z ?? delta.placement?.z ?? item.z,
             rot: delta.rot ?? delta.placement?.rot ?? item.rot,
+            slot: delta.slot ?? delta.placement?.slot ?? item.slot,
           }
         }),
       }
@@ -750,6 +764,7 @@ export function toReadonlyTownState(snapshot: PublicCitySnapshot): TownState {
     modelId: p.modelId,
     tier: p.tier,
     rot: p.rot,
+    ...(p.slot !== undefined ? { slot: p.slot } : {}),
     investedCredits: 0,
     builtAt: 0,
   }))

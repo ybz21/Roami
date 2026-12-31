@@ -377,3 +377,187 @@ func TestAssetsProxyWhitelistAndAntiTraversal(t *testing.T) {
 		}
 	}
 }
+
+func TestFourSlotPropOverlayPlacementRulesAndAutoSlot(t *testing.T) {
+	r, store, _ := setupTestRouter(t, nil)
+	// Raise city level so Lv.2 street furniture props are unlocked.
+	store.mu.Lock()
+	pf, err := store.loadLocked()
+	if err != nil {
+		store.mu.Unlock()
+		t.Fatalf("loadLocked: %v", err)
+	}
+	pf.State.CityLevel = 5
+	pf.State.CityXP = 2000
+	pf.State.Balance.Credits = 1000
+	if err := store.saveLocked(pf); err != nil {
+		store.mu.Unlock()
+		t.Fatalf("saveLocked: %v", err)
+	}
+	store.mu.Unlock()
+
+	st, err := store.Snapshot()
+	if err != nil {
+		t.Fatalf("snapshot: %v", err)
+	}
+	if len(st.Roads) == 0 {
+		t.Fatalf("expected starter roads")
+	}
+	roadTile := st.Roads[0]
+
+	// 1. Place 4 props onto slots 0..3 of the SAME road tile.
+	propModels := []string{
+		"mobiliario/hidrante",
+		"mobiliario/poste_luz",
+		"mobiliario/lixeira",
+		"mobiliario/banco_praca",
+	}
+	for slot, modelID := range propModels {
+		st, _ = store.Snapshot()
+		w := doJSON(t, r, http.MethodPost, "/api/town/buy", map[string]any{
+			"operationId": fmt.Sprintf("op-road-prop-%d", slot),
+			"version":     st.Version,
+			"modelId":     modelID,
+			"x":           roadTile.X,
+			"z":           roadTile.Z,
+			"rot":         slot,
+			"slot":        slot,
+		})
+		if w.Code != http.StatusOK {
+			t.Fatalf("buy road prop slot %d (%s) = %d: %s", slot, modelID, w.Code, w.Body.String())
+		}
+		var resp struct {
+			Data struct {
+				Placement BuildingInstance `json:"placement"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("decode buy resp: %v", err)
+		}
+		if resp.Data.Placement.Slot == nil || *resp.Data.Placement.Slot != slot {
+			t.Fatalf("placement slot = %v, want %d", resp.Data.Placement.Slot, slot)
+		}
+	}
+
+	// 2. Reject duplicate (x, z, slot) on the road tile.
+	st, _ = store.Snapshot()
+	wDup := doJSON(t, r, http.MethodPost, "/api/town/buy", map[string]any{
+		"operationId": "op-road-prop-dup",
+		"version":     st.Version,
+		"modelId":     "mobiliario/hidrante",
+		"x":           roadTile.X,
+		"z":           roadTile.Z,
+		"rot":         0,
+		"slot":        1,
+	})
+	if wDup.Code != http.StatusConflict {
+		t.Fatalf("duplicate prop slot status = %d, want 409: %s", wDup.Code, wDup.Body.String())
+	}
+
+	// 3. Reject 5th prop on a full 4-slot tile even when slot is omitted.
+	wFull := doJSON(t, r, http.MethodPost, "/api/town/buy", map[string]any{
+		"operationId": "op-road-prop-full",
+		"version":     st.Version,
+		"modelId":     "mobiliario/hidrante",
+		"x":           roadTile.X,
+		"z":           roadTile.Z,
+		"rot":         0,
+	})
+	if wFull.Code != http.StatusConflict {
+		t.Fatalf("5th prop on full tile status = %d, want 409: %s", wFull.Code, wFull.Body.String())
+	}
+
+	// 4. Auto-select first free slot 0..3 when slot is omitted on an empty grass tile.
+	emptyX, emptyZ := findFreeStarterTile(t, st, store.World())
+	for expectedSlot := 0; expectedSlot < 4; expectedSlot++ {
+		st, _ = store.Snapshot()
+		w := doJSON(t, r, http.MethodPost, "/api/town/buy", map[string]any{
+			"operationId": fmt.Sprintf("op-empty-auto-%d", expectedSlot),
+			"version":     st.Version,
+			"modelId":     "mobiliario/vaso_planta",
+			"x":           emptyX,
+			"z":           emptyZ,
+			"rot":         0,
+		})
+		if w.Code != http.StatusOK {
+			t.Fatalf("auto-slot buy #%d = %d: %s", expectedSlot, w.Code, w.Body.String())
+		}
+		var resp struct {
+			Data struct {
+				Placement BuildingInstance `json:"placement"`
+			} `json:"data"`
+		}
+		_ = json.Unmarshal(w.Body.Bytes(), &resp)
+		if resp.Data.Placement.Slot == nil || *resp.Data.Placement.Slot != expectedSlot {
+			t.Fatalf("auto-assigned slot = %v, want %d", resp.Data.Placement.Slot, expectedSlot)
+		}
+	}
+
+	// 5. Reject normal building on a tile occupied by props.
+	st, _ = store.Snapshot()
+	wHouseOnProps := doJSON(t, r, http.MethodPost, "/api/town/buy", map[string]any{
+		"operationId": "op-house-on-props",
+		"version":     st.Version,
+		"modelId":     "residencial/casa_simples",
+		"x":           emptyX,
+		"z":           emptyZ,
+		"rot":         0,
+	})
+	if wHouseOnProps.Code != http.StatusConflict {
+		t.Fatalf("house on prop tile status = %d, want 409: %s", wHouseOnProps.Code, wHouseOnProps.Body.String())
+	}
+
+	// 6. Reject prop inside a solid building footprint, but allow prop on a vegetacao/* tile.
+	var solidHouse, tree BuildingInstance
+	for _, b := range st.Placements {
+		if b.ID == "starter-house-1" {
+			solidHouse = b
+		}
+		if b.ID == "starter-tree-1" {
+			tree = b
+		}
+	}
+	if solidHouse.ID == "" || tree.ID == "" {
+		t.Fatalf("expected starter-house-1 and starter-tree-1 in starter placements")
+	}
+	wInHouse := doJSON(t, r, http.MethodPost, "/api/town/buy", map[string]any{
+		"operationId": "op-prop-in-house",
+		"version":     st.Version,
+		"modelId":     "mobiliario/hidrante",
+		"x":           solidHouse.X,
+		"z":           solidHouse.Z,
+		"rot":         0,
+		"slot":        0,
+	})
+	if wInHouse.Code != http.StatusConflict {
+		t.Fatalf("prop inside solid house status = %d, want 409: %s", wInHouse.Code, wInHouse.Body.String())
+	}
+
+	wOnTree := doJSON(t, r, http.MethodPost, "/api/town/buy", map[string]any{
+		"operationId": "op-prop-on-tree",
+		"version":     st.Version,
+		"modelId":     "mobiliario/banco_praca",
+		"x":           tree.X,
+		"z":           tree.Z,
+		"rot":         0,
+		"slot":        2,
+	})
+	if wOnTree.Code != http.StatusOK {
+		t.Fatalf("prop on vegetacao tile status = %d, want 200: %s", wOnTree.Code, wOnTree.Body.String())
+	}
+
+	// 7. Reject out-of-range slot.
+	st, _ = store.Snapshot()
+	wBadSlot := doJSON(t, r, http.MethodPost, "/api/town/buy", map[string]any{
+		"operationId": "op-bad-slot",
+		"version":     st.Version,
+		"modelId":     "mobiliario/hidrante",
+		"x":           roadTile.X,
+		"z":           roadTile.Z,
+		"rot":         0,
+		"slot":        4,
+	})
+	if wBadSlot.Code != http.StatusBadRequest {
+		t.Fatalf("invalid slot status = %d, want 400: %s", wBadSlot.Code, wBadSlot.Body.String())
+	}
+}

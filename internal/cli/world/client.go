@@ -35,6 +35,7 @@ type BuildingInstance struct {
 	ModelID         string `json:"modelId"`
 	Tier            int    `json:"tier"`
 	Rot             int    `json:"rot"`
+	Slot            *int   `json:"slot,omitempty"`
 	Locked          bool   `json:"locked"`
 	InvestedCredits int    `json:"investedCredits"`
 	Label           string `json:"label,omitempty"`
@@ -59,6 +60,7 @@ type BlueprintOp struct {
 	X          int    `json:"x,omitempty"`
 	Z          int    `json:"z,omitempty"`
 	Rot        int    `json:"rot,omitempty"`
+	Slot       *int   `json:"slot,omitempty"`
 	Label      string `json:"label,omitempty"`
 }
 
@@ -164,6 +166,7 @@ type BuyRequest struct {
 	X           int    `json:"x"`
 	Z           int    `json:"z"`
 	Rot         int    `json:"rot"`
+	Slot        *int   `json:"slot,omitempty"`
 	Label       string `json:"label,omitempty"`
 }
 

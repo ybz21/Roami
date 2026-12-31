@@ -527,3 +527,21 @@ func TestWorldAPIErrorPropagationAndHelp(t *testing.T) {
 		}
 	}
 }
+
+func TestWorldBuySlotFlag(t *testing.T) {
+	mock, srv := newMockTownServer(t)
+
+	code, _, stderr := runCLI(t, srv.URL, "", "buy", "mobiliario/hidrante", "--x", "55", "--z", "50", "--slot", "2")
+	if code != 0 {
+		t.Fatalf("buy with --slot 2 failed (%d): %s", code, stderr)
+	}
+	if mock.lastBuyReq == nil || mock.lastBuyReq.Slot == nil || *mock.lastBuyReq.Slot != 2 {
+		t.Fatalf("expected BuyRequest.Slot=2, got %+v", mock.lastBuyReq)
+	}
+
+	// Out-of-range slot rejected locally before hitting server.
+	code, _, _ = runCLI(t, srv.URL, "", "buy", "mobiliario/hidrante", "--x", "55", "--z", "50", "--slot", "4")
+	if code != 2 {
+		t.Fatalf("expected exit 2 for --slot 4, got %d", code)
+	}
+}

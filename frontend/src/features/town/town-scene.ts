@@ -1,7 +1,9 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
-import { rotatedFootprint } from './catalog'
+import { computePropSlotFromLocal, getPropSlotOffset, isPropModel, rotatedFootprint } from './catalog'
 import {
+  WORLD_ANCHOR_TILE_X,
+  WORLD_ANCHOR_TILE_Z,
   chunkWorldCenter,
   getDistrictBiome,
   getOuterRingCoords,
@@ -14,6 +16,7 @@ import {
   TownModelLoader,
   disposeMaterialTextures,
   instantiateSharedPrototype,
+  isWindowGlowMaterial,
 } from './model-loader'
 import { computeRoadAutoTiles, ROAD_MASK_E, ROAD_MASK_N, ROAD_MASK_S, ROAD_MASK_W } from './road-autotile'
 import { applyAtmosphereHour, createAtmosphereRig, type AtmosphereRig } from './scene-atmosphere'
@@ -37,6 +40,7 @@ import {
   type CameraSnapshot,
   type CameraViewportBounds,
   type CatalogItem,
+  type PropSlot,
   type RoadCell,
   type RoadKind,
   type RotationQuarter,
@@ -52,6 +56,8 @@ export interface GhostPreviewSpec {
   h: number
   rot: RotationQuarter
   valid: boolean
+  isProp?: boolean
+  slot?: PropSlot
 }
 
 export interface TownRenderStats {
@@ -65,8 +71,8 @@ export interface TownSceneCallbacks {
   onSelectBuilding: (buildingId: string | null) => void
   onSelectCitizen?: (citizen: CitizenSelection | null) => void
   onFollowCitizenChange?: (citizenId: string | null) => void
-  onClickTile: (gx: number, gz: number) => void
-  onHoverTile: (gx: number | null, gz: number | null) => void
+  onClickTile: (gx: number, gz: number, slot?: PropSlot) => void
+  onHoverTile: (gx: number | null, gz: number | null, slot?: PropSlot) => void
   onContextLost?: () => void
   onContextRestored?: () => void
   onFrame?: () => void
@@ -119,6 +125,19 @@ export function worldToTile(wx: number, wz: number, _chunk?: TerrainChunk): { gx
   return worldToTileGlobal(wx, wz)
 }
 
+function worldToTileAndSlot(wx: number, wz: number): { gx: number; gz: number; slot: PropSlot } | null {
+  const tx = wx / TILE_UNIT + WORLD_ANCHOR_TILE_X
+  const tz = wz / TILE_UNIT + WORLD_ANCHOR_TILE_Z
+  const gx = Math.floor(tx)
+  const gz = Math.floor(tz)
+  if (gx < 0 || gz < 0 || gx >= WORLD_SIZE || gz >= WORLD_SIZE) return null
+  return {
+    gx,
+    gz,
+    slot: computePropSlotFromLocal(tx - gx, tz - gz),
+  }
+}
+
 export class TownSceneController {
   private container: HTMLElement
   private callbacks: TownSceneCallbacks
@@ -162,6 +181,8 @@ export class TownSceneController {
   private placementsInitialized = false
   private buildingNodes = new Map<string, { group: THREE.Group; isProd: boolean; modelId: string; tier: number }>()
   private tileToBuildingId = new Map<string, string>()
+  private propSlotToBuildingId = new Map<string, string>()
+  private roadTileSet = new Set<string>()
 
   // Shared translucent material for production-building highlight mode (never mutates original materials).
   private dimmedMaterial: THREE.MeshStandardMaterial
@@ -260,7 +281,10 @@ export class TownSceneController {
     this.modelLoader = new TownModelLoader({
       onPrototypeLoaded: (proto) => {
         if (proto.nightGlowEligible) {
-          this.atmosphere.registerNightGlowMaterials(proto.sharedMaterials)
+          const glowMats = Array.from(proto.sharedMaterials).filter(isWindowGlowMaterial)
+          if (glowMats.length > 0) {
+            this.atmosphere.registerNightGlowMaterials(glowMats, 'window')
+          }
         }
       },
     })
@@ -591,7 +615,13 @@ export class TownSceneController {
   /** Batched InstancedMesh road rendering with 4-neighbor autotile lane markings and bridge rails. */
   public setRoads(roads: RoadCell[]) {
     this.clearGroup(this.roadGroup)
-    if (!roads.length) return
+    this.roads = roads
+    this.roadTileSet = new Set(roads.map((r) => `${r.x},${r.z}`))
+    if (!roads.length) {
+      this.repositionPropPlacements()
+      this.livingWorld.syncWorld(this.roads, this.placements)
+      return
+    }
 
     const autoTiles = computeRoadAutoTiles(roads)
     const buckets = new Map<RoadKind, typeof autoTiles>()
@@ -691,13 +721,23 @@ export class TownSceneController {
     }
 
     this.roads = roads
+    this.repositionPropPlacements()
     this.livingWorld.syncWorld(this.roads, this.placements)
+  }
+
+  private repositionPropPlacements() {
+    for (const b of this.placements) {
+      if (!isPropModel(b.modelId)) continue
+      const entry = this.buildingNodes.get(b.id)
+      if (entry) this.positionBuildingGroup(entry.group, b)
+    }
   }
 
   public setPlacements(placements: BuildingInstance[]) {
     this.placements = placements
     const nextIds = new Set(placements.map((p) => p.id))
     this.tileToBuildingId.clear()
+    this.propSlotToBuildingId.clear()
 
     for (const [id, entry] of this.buildingNodes.entries()) {
       if (!nextIds.has(id)) {
@@ -709,10 +749,15 @@ export class TownSceneController {
     }
 
     for (const b of placements) {
-      const { w, h } = rotatedFootprint(b.w, b.h, b.rot)
-      for (let dz = 0; dz < h; dz++) {
-        for (let dx = 0; dx < w; dx++) {
-          this.tileToBuildingId.set(`${b.x + dx},${b.z + dz}`, b.id)
+      const prop = isPropModel(b.modelId)
+      if (prop) {
+        this.propSlotToBuildingId.set(`${b.x},${b.z},${b.slot ?? 0}`, b.id)
+      } else {
+        const { w, h } = rotatedFootprint(b.w, b.h, b.rot)
+        for (let dz = 0; dz < h; dz++) {
+          for (let dx = 0; dx < w; dx++) {
+            this.tileToBuildingId.set(`${b.x + dx},${b.z + dz}`, b.id)
+          }
         }
       }
       const item = this.catalogMap.get(b.modelId)
@@ -729,7 +774,7 @@ export class TownSceneController {
         this.buildingGroup.add(group)
         this.buildingNodes.set(b.id, { group, isProd, modelId: b.modelId, tier: b.tier })
         if (isNewPlacement) {
-          this.gameFeel.triggerPlacementPop(b.id, group, Math.max(b.w, b.h) * TILE_UNIT)
+          this.gameFeel.triggerPlacementPop(b.id, group, prop ? 0.45 : Math.max(b.w, b.h) * TILE_UNIT)
         }
         void this.tryUpgradeWithGlb(b, group, item, isProd)
       } else {
@@ -737,7 +782,7 @@ export class TownSceneController {
         existing.tier = b.tier
         this.positionBuildingGroup(existing.group, b)
         if (upgraded) {
-          this.gameFeel.triggerUpgradePulse(b.id, existing.group, Math.max(b.w, b.h) * TILE_UNIT)
+          this.gameFeel.triggerUpgradePulse(b.id, existing.group, prop ? 0.45 : Math.max(b.w, b.h) * TILE_UNIT)
         }
       }
     }
@@ -776,12 +821,24 @@ export class TownSceneController {
       this.ghostMesh.visible = false
       return
     }
-    const { w, h } = rotatedFootprint(spec.w, spec.h, spec.rot)
     const start = tileToWorldCenterGlobal(spec.x, spec.z)
-    const cx = start.x + ((w - 1) * TILE_UNIT) / 2
-    const cz = start.z + ((h - 1) * TILE_UNIT) / 2
     const cell = this.terrainMap.get(`${spec.x},${spec.z}`)
     const elev = cell ? Math.max(0, cell.elevation) : 0
+
+    if (spec.isProp) {
+      const { dx, dz } = getPropSlotOffset(spec.slot ?? 0)
+      const onRoad = this.roadTileSet.has(`${spec.x},${spec.z}`)
+      const pad = 0.36 * TILE_UNIT
+      this.ghostMesh.visible = true
+      this.ghostMesh.material = spec.valid ? this.ghostValidMat : this.ghostInvalidMat
+      this.ghostMesh.scale.set(pad, 0.5, pad)
+      this.ghostMesh.position.set(start.x + dx * TILE_UNIT, elev + (onRoad ? 0.14 : 0.08), start.z + dz * TILE_UNIT)
+      return
+    }
+
+    const { w, h } = rotatedFootprint(spec.w, spec.h, spec.rot)
+    const cx = start.x + ((w - 1) * TILE_UNIT) / 2
+    const cz = start.z + ((h - 1) * TILE_UNIT) / 2
 
     this.ghostMesh.visible = true
     this.ghostMesh.material = spec.valid ? this.ghostValidMat : this.ghostInvalidMat
@@ -929,6 +986,8 @@ export class TownSceneController {
     this.shoreFoam = null
     this.buildingNodes.clear()
     this.tileToBuildingId.clear()
+    this.propSlotToBuildingId.clear()
+    this.roadTileSet.clear()
 
     this.atmosphere.dispose()
     this.modelLoader.dispose()
@@ -973,11 +1032,20 @@ export class TownSceneController {
     }
 
     const color = CATEGORY_COLORS[item?.category || ''] ?? 0x7d8590
-    const height = isProd ? 2.4 : item?.water ? 0.55 : item && item.w * item.h >= 4 ? 2.0 : 1.15 + Math.min(0.8, (b.tier - 1) * 0.35)
+    const isProp = isPropModel(b.modelId)
+    const height = isProp
+      ? 0.34
+      : isProd
+        ? 2.4
+        : item?.water
+          ? 0.55
+          : item && item.w * item.h >= 4
+            ? 2.0
+            : 1.15 + Math.min(0.8, (b.tier - 1) * 0.35)
     const placeholder = this.modelLoader.createPlaceholderBuilding(
-      b.w * TILE_UNIT * 0.78,
+      isProp ? 0.26 : b.w * TILE_UNIT * 0.78,
       height,
-      b.h * TILE_UNIT * 0.78,
+      isProp ? 0.26 : b.h * TILE_UNIT * 0.78,
       color,
       b.id,
       this.originalMaterials,
@@ -998,12 +1066,19 @@ export class TownSceneController {
   }
 
   private positionBuildingGroup(group: THREE.Group, b: BuildingInstance) {
-    const { w, h } = rotatedFootprint(b.w, b.h, b.rot)
     const start = tileToWorldCenterGlobal(b.x, b.z)
-    const cx = start.x + ((w - 1) * TILE_UNIT) / 2
-    const cz = start.z + ((h - 1) * TILE_UNIT) / 2
     const cell = this.terrainMap.get(`${b.x},${b.z}`)
     const elev = cell ? (cell.terrain === 'water' ? -0.46 : cell.elevation) : 0
+    if (isPropModel(b.modelId)) {
+      const { dx, dz } = getPropSlotOffset(b.slot ?? 0)
+      const onRoad = this.roadTileSet.has(`${b.x},${b.z}`)
+      group.position.set(start.x + dx * TILE_UNIT, elev + (onRoad ? 0.08 : 0), start.z + dz * TILE_UNIT)
+      group.rotation.y = -(b.rot * Math.PI) / 2
+      return
+    }
+    const { w, h } = rotatedFootprint(b.w, b.h, b.rot)
+    const cx = start.x + ((w - 1) * TILE_UNIT) / 2
+    const cz = start.z + ((h - 1) * TILE_UNIT) / 2
     group.position.set(cx, elev, cz)
     group.rotation.y = -(b.rot * Math.PI) / 2
   }
@@ -1122,16 +1197,23 @@ export class TownSceneController {
     if (!this.selectedBuildingId) return
     const b = this.placements.find((p) => p.id === this.selectedBuildingId)
     if (!b) return
-    const { w, h } = rotatedFootprint(b.w, b.h, b.rot)
     const start = tileToWorldCenterGlobal(b.x, b.z)
-    const cx = start.x + ((w - 1) * TILE_UNIT) / 2
-    const cz = start.z + ((h - 1) * TILE_UNIT) / 2
     const cell = this.terrainMap.get(`${b.x},${b.z}`)
     const elev = cell ? cell.elevation : 0
-
     const box = new THREE.LineSegments(this.selectionGeo, this.selectionMat)
-    box.scale.set(w * TILE_UNIT, 2.6, h * TILE_UNIT)
-    box.position.set(cx, elev + 1.3, cz)
+    if (isPropModel(b.modelId)) {
+      const { dx, dz } = getPropSlotOffset(b.slot ?? 0)
+      const onRoad = this.roadTileSet.has(`${b.x},${b.z}`)
+      const pad = 0.36 * TILE_UNIT
+      box.scale.set(pad, 0.9, pad)
+      box.position.set(start.x + dx * TILE_UNIT, elev + (onRoad ? 0.53 : 0.45), start.z + dz * TILE_UNIT)
+    } else {
+      const { w, h } = rotatedFootprint(b.w, b.h, b.rot)
+      const cx = start.x + ((w - 1) * TILE_UNIT) / 2
+      const cz = start.z + ((h - 1) * TILE_UNIT) / 2
+      box.scale.set(w * TILE_UNIT, 2.6, h * TILE_UNIT)
+      box.position.set(cx, elev + 1.3, cz)
+    }
     this.selectionBox = box
     this.overlayGroup.add(box)
   }
@@ -1146,15 +1228,22 @@ export class TownSceneController {
       this.hoverBox.visible = false
       return
     }
-    const { w, h } = rotatedFootprint(b.w, b.h, b.rot)
     const start = tileToWorldCenterGlobal(b.x, b.z)
-    const cx = start.x + ((w - 1) * TILE_UNIT) / 2
-    const cz = start.z + ((h - 1) * TILE_UNIT) / 2
     const cell = this.terrainMap.get(`${b.x},${b.z}`)
     const elev = cell ? cell.elevation : 0
-
-    this.hoverBox.scale.set(w * TILE_UNIT * 1.02, 2.5, h * TILE_UNIT * 1.02)
-    this.hoverBox.position.set(cx, elev + 1.25, cz)
+    if (isPropModel(b.modelId)) {
+      const { dx, dz } = getPropSlotOffset(b.slot ?? 0)
+      const onRoad = this.roadTileSet.has(`${b.x},${b.z}`)
+      const pad = 0.36 * TILE_UNIT
+      this.hoverBox.scale.set(pad, 0.85, pad)
+      this.hoverBox.position.set(start.x + dx * TILE_UNIT, elev + (onRoad ? 0.505 : 0.425), start.z + dz * TILE_UNIT)
+    } else {
+      const { w, h } = rotatedFootprint(b.w, b.h, b.rot)
+      const cx = start.x + ((w - 1) * TILE_UNIT) / 2
+      const cz = start.z + ((h - 1) * TILE_UNIT) / 2
+      this.hoverBox.scale.set(w * TILE_UNIT * 1.02, 2.5, h * TILE_UNIT * 1.02)
+      this.hoverBox.position.set(cx, elev + 1.25, cz)
+    }
     this.hoverBox.visible = true
   }
 
@@ -1174,14 +1263,18 @@ export class TownSceneController {
       this.callbacks.onHoverTile(null, null)
       return
     }
-    const tile = worldToTileGlobal(hits[0].point.x, hits[0].point.z)
-    if (tile) {
-      const nextHovered = this.pickBuildings ? (this.tileToBuildingId.get(`${tile.gx},${tile.gz}`) ?? null) : null
+    const hit = worldToTileAndSlot(hits[0].point.x, hits[0].point.z)
+    if (hit) {
+      const nextHovered = this.pickBuildings
+        ? (this.propSlotToBuildingId.get(`${hit.gx},${hit.gz},${hit.slot}`)
+          ?? this.tileToBuildingId.get(`${hit.gx},${hit.gz}`)
+          ?? null)
+        : null
       if (nextHovered !== this.hoveredBuildingId) {
         this.hoveredBuildingId = nextHovered
         this.updateHoverVisual()
       }
-      this.callbacks.onHoverTile(tile.gx, tile.gz)
+      this.callbacks.onHoverTile(hit.gx, hit.gz, hit.slot)
     } else {
       this.hoveredBuildingId = null
       this.hoverBox.visible = false
@@ -1215,10 +1308,10 @@ export class TownSceneController {
 
     const groundHits = this.raycaster.intersectObject(this.groundPickPlane, false)
     if (groundHits.length > 0) {
-      const tile = worldToTileGlobal(groundHits[0].point.x, groundHits[0].point.z)
-      if (tile) {
+      const hit = worldToTileAndSlot(groundHits[0].point.x, groundHits[0].point.z)
+      if (hit) {
         this.callbacks.onSelectCitizen?.(null)
-        this.callbacks.onClickTile(tile.gx, tile.gz)
+        this.callbacks.onClickTile(hit.gx, hit.gz, hit.slot)
         return
       }
     }

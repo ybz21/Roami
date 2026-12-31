@@ -34,6 +34,7 @@ import {
   FALLBACK_CATALOG,
   formatModelName,
   indexCatalog,
+  isPropModel,
   rotatedFootprint,
   validatePlacement,
 } from './catalog'
@@ -83,6 +84,7 @@ import {
   type CameraSnapshot,
   type CatalogItem,
   type FloatingCredit,
+  type PropSlot,
   type RoadKind,
   type RotationQuarter,
   type StashedBuilding,
@@ -214,7 +216,7 @@ export default function TownWorkspace() {
   const [selectedBuildingId, setSelectedBuildingId] = useState<string | null>(null)
   const [selectedCitizen, setSelectedCitizen] = useState<CitizenSelection | null>(null)
   const [followedCitizenId, setFollowedCitizenId] = useState<string | null>(null)
-  const [hoveredTile, setHoveredTile] = useState<{ x: number; z: number } | null>(null)
+  const [hoveredTile, setHoveredTile] = useState<{ x: number; z: number; slot?: PropSlot } | null>(null)
   const [toolMode, setToolMode] = useState<TownToolMode>({ kind: 'inspect' })
   const [busy, setBusy] = useState(false)
   const [floatingCredits, setFloatingCredits] = useState<FloatingCredit[]>([])
@@ -487,7 +489,7 @@ export default function TownWorkspace() {
   }, [syncChunksFromStreamer])
 
   const executeTileClick = useCallback(
-    async (gx: number, gz: number) => {
+    async (gx: number, gz: number, slot?: PropSlot) => {
       const baseState = stateRef.current
       const curState = effectiveStateRef.current
       const mode = toolModeRef.current
@@ -505,11 +507,13 @@ export default function TownWorkspace() {
           const building = curState.placements.find((p) => p.id === mode.buildingId)
           const item = building ? catalogMap.get(building.modelId) : undefined
           if (!building || !item) return
+          const propSlot = isPropModel(item.modelId) ? slot : undefined
           const check = validatePlacement({
             item,
             x: gx,
             z: gz,
             rot: mode.rot,
+            slot: propSlot,
             terrainMap,
             state: curState,
             ignoreBuildingId: building.id,
@@ -518,7 +522,7 @@ export default function TownWorkspace() {
             message.warning(t('town.errInvalidPlacement'))
             return
           }
-          setLayoutDraft((prev) => draftMoveBuilding(prev, baseState, building.id, gx, gz, mode.rot))
+          setLayoutDraft((prev) => draftMoveBuilding(prev, baseState, building.id, gx, gz, mode.rot, propSlot))
           setToolMode({ kind: 'inspect' })
           setSelectedBuildingId(building.id)
           audioRef.current?.playPlace()
@@ -529,12 +533,13 @@ export default function TownWorkspace() {
         if (mode.kind === 'placeInventory') {
           const item = catalogMap.get(mode.modelId)
           if (!item) return
-          const check = validatePlacement({ item, x: gx, z: gz, rot: mode.rot, terrainMap, state: curState })
+          const propSlot = isPropModel(item.modelId) ? slot : undefined
+          const check = validatePlacement({ item, x: gx, z: gz, rot: mode.rot, slot: propSlot, terrainMap, state: curState })
           if (!check.valid) {
             message.warning(t('town.errInvalidPlacement'))
             return
           }
-          setLayoutDraft((prev) => draftPlaceFromInventory(prev, baseState, mode.stashId, gx, gz, mode.rot))
+          setLayoutDraft((prev) => draftPlaceFromInventory(prev, baseState, mode.stashId, gx, gz, mode.rot, propSlot))
           setToolMode({ kind: 'inspect' })
           audioRef.current?.playPlace()
           message.success(t('town.layoutDraftPlaced', { name: formatModelName(item, locale) }))
@@ -580,7 +585,8 @@ export default function TownWorkspace() {
           message.warning(t('town.errInsufficientFunds'))
           return
         }
-        const check = validatePlacement({ item, x: gx, z: gz, rot: mode.rot, terrainMap, state: baseState })
+        const propSlot = isPropModel(item.modelId) ? slot : undefined
+        const check = validatePlacement({ item, x: gx, z: gz, rot: mode.rot, slot: propSlot, terrainMap, state: baseState })
         if (!check.valid) {
           message.warning(t('town.errInvalidPlacement'))
           return
@@ -594,6 +600,7 @@ export default function TownWorkspace() {
             x: gx,
             z: gz,
             rot: mode.rot,
+            ...(propSlot !== undefined ? { slot: propSlot } : {}),
           })
           setState(nextState)
           audioRef.current?.playPlace()
@@ -610,11 +617,13 @@ export default function TownWorkspace() {
         const building = baseState.placements.find((p) => p.id === mode.buildingId)
         const item = building ? catalogMap.get(building.modelId) : undefined
         if (!building || !item) return
+        const propSlot = isPropModel(item.modelId) ? slot : undefined
         const check = validatePlacement({
           item,
           x: gx,
           z: gz,
           rot: mode.rot,
+          slot: propSlot,
           terrainMap,
           state: baseState,
           ignoreBuildingId: building.id,
@@ -630,6 +639,7 @@ export default function TownWorkspace() {
             x: gx,
             z: gz,
             rot: mode.rot,
+            ...(propSlot !== undefined ? { slot: propSlot } : {}),
           })
           setState(nextState)
           setToolMode({ kind: 'inspect' })
@@ -647,7 +657,8 @@ export default function TownWorkspace() {
       if (mode.kind === 'placeInventory') {
         const item = catalogMap.get(mode.modelId)
         if (!item) return
-        const check = validatePlacement({ item, x: gx, z: gz, rot: mode.rot, terrainMap, state: baseState })
+        const propSlot = isPropModel(item.modelId) ? slot : undefined
+        const check = validatePlacement({ item, x: gx, z: gz, rot: mode.rot, slot: propSlot, terrainMap, state: baseState })
         if (!check.valid) {
           message.warning(t('town.errInvalidPlacement'))
           return
@@ -659,6 +670,7 @@ export default function TownWorkspace() {
             x: gx,
             z: gz,
             rot: mode.rot,
+            ...(propSlot !== undefined ? { slot: propSlot } : {}),
           })
           setState(nextState)
           setToolMode({ kind: 'inspect' })
@@ -701,11 +713,11 @@ export default function TownWorkspace() {
           onFollowCitizenChange: (citizenId) => {
             setFollowedCitizenId(citizenId)
           },
-          onClickTile: (gx, gz) => {
-            void executeTileClickRef.current(gx, gz)
+          onClickTile: (gx, gz, slot) => {
+            void executeTileClickRef.current(gx, gz, slot)
           },
-          onHoverTile: (gx, gz) => {
-            setHoveredTile(gx !== null && gz !== null ? { x: gx, z: gz } : null)
+          onHoverTile: (gx, gz, slot) => {
+            setHoveredTile(gx !== null && gz !== null ? { x: gx, z: gz, slot } : null)
           },
           onContextLost: () => setContextLost(true),
           onContextRestored: () => {
@@ -938,11 +950,14 @@ export default function TownWorkspace() {
         scene.setGhostPreview(null)
         return
       }
+      const isProp = isPropModel(item.modelId)
+      const propSlot = isProp ? (hoveredTile.slot ?? 0) : undefined
       const check = validatePlacement({
         item,
         x: hoveredTile.x,
         z: hoveredTile.z,
         rot: toolMode.rot,
+        slot: propSlot,
         terrainMap,
         state: effectiveState,
       })
@@ -953,6 +968,8 @@ export default function TownWorkspace() {
         h: item.h,
         rot: toolMode.rot,
         valid: check.valid,
+        isProp,
+        slot: propSlot,
       })
       return
     }
@@ -963,11 +980,14 @@ export default function TownWorkspace() {
         scene.setGhostPreview(null)
         return
       }
+      const isProp = isPropModel(item.modelId)
+      const propSlot = isProp ? (hoveredTile.slot ?? 0) : undefined
       const check = validatePlacement({
         item,
         x: hoveredTile.x,
         z: hoveredTile.z,
         rot: toolMode.rot,
+        slot: propSlot,
         terrainMap,
         state: effectiveState,
         ignoreBuildingId: b.id,
@@ -979,6 +999,8 @@ export default function TownWorkspace() {
         h: item.h,
         rot: toolMode.rot,
         valid: check.valid,
+        isProp,
+        slot: propSlot,
       })
       return
     }
@@ -1153,6 +1175,7 @@ export default function TownWorkspace() {
           x: selectedBuilding.x,
           z: selectedBuilding.z,
           rot: nextRot,
+          slot: selectedBuilding.slot,
           terrainMap,
           state: effectiveState,
           ignoreBuildingId: selectedBuilding.id,
@@ -1163,7 +1186,7 @@ export default function TownWorkspace() {
         }
       }
       setLayoutDraft((prev) =>
-        draftMoveBuilding(prev, state, selectedBuilding.id, selectedBuilding.x, selectedBuilding.z, nextRot),
+        draftMoveBuilding(prev, state, selectedBuilding.id, selectedBuilding.x, selectedBuilding.z, nextRot, selectedBuilding.slot),
       )
       message.success(t('town.layoutDraftRotated', { name }))
       return

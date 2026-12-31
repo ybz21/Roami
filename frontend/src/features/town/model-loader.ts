@@ -33,18 +33,71 @@ const TEXTURE_SLOTS = [
   'lightMap',
 ] as const
 
-const NON_GLOW_CATEGORY_PREFIXES = [
-  'terreno/',
-  'vegetacao/',
-  'ruas/',
-  'veiculos/',
-  'parques/',
-  'agro/',
-  'residuos/',
-  'mobiliario/',
-]
+export const WINDOW_HINT_RE = /window|janela|vidro|glass|lamp|light|luz|farol|neon|screen|tela|glow|emissiv/i
 
-const WINDOW_HINT_RE = /window|vidro|glass|luz|light|lamp|glow|neon|janela|emissiv/i
+const MICRO_STREET_PROPS = new Set([
+  'hidrante',
+  'lixeira',
+  'lixeira_seletiva',
+  'bebedouro',
+  'barril_chuva',
+  'vaso_planta',
+  'placa_pare',
+  'placa_educativa',
+])
+
+const MEDIUM_STREET_PROPS = new Set([
+  'banco_praca',
+  'orelhao',
+  'bicicletario',
+  'cerca_madeira',
+  'cisterna',
+])
+
+const LARGE_STREET_PROPS = new Set([
+  'ponto_onibus',
+  'quiosque',
+  'parquinho',
+])
+
+const TALL_POLE_PROPS = new Set([
+  'poste_luz',
+  'poste_solar',
+  'poste_energia',
+  'semaforo',
+  'semaforo_pedestre',
+])
+
+/**
+ * Returns dual horizontal/vertical world-unit scale caps so street furniture props
+ * stay realistically proportioned next to citizens and houses instead of inflating to full tile width.
+ */
+export function getModelScaleBounds(
+  modelId: string,
+  footprintSpan: number,
+): { maxSpan: number; maxHeight: number } {
+  if (!modelId.startsWith('mobiliario/')) {
+    return { maxSpan: footprintSpan, maxHeight: Number.POSITIVE_INFINITY }
+  }
+  const slug = modelId.slice('mobiliario/'.length)
+  if (MICRO_STREET_PROPS.has(slug)) {
+    return { maxSpan: 0.24, maxHeight: 0.28 }
+  }
+  if (MEDIUM_STREET_PROPS.has(slug)) {
+    return { maxSpan: 0.38, maxHeight: 0.44 }
+  }
+  if (LARGE_STREET_PROPS.has(slug)) {
+    return { maxSpan: 0.5, maxHeight: 0.52 }
+  }
+  if (TALL_POLE_PROPS.has(slug)) {
+    return { maxSpan: 0.26, maxHeight: 0.72 }
+  }
+  return { maxSpan: 0.38, maxHeight: 0.44 }
+}
+
+export function isWindowGlowMaterial(mat: THREE.Material): boolean {
+  return WINDOW_HINT_RE.test(mat.name || '')
+}
 
 function collectMaterialTextures(mat: THREE.Material, out: Set<THREE.Texture>) {
   const m = mat as unknown as Record<string, unknown>
@@ -97,11 +150,11 @@ export function disposeObject3DResources(
   })
 }
 
-function isNightGlowEligible(modelId: string, materials: ReadonlySet<THREE.Material>): boolean {
+export function isNightGlowEligible(_modelId: string, materials: ReadonlySet<THREE.Material>): boolean {
   for (const m of materials) {
-    if (WINDOW_HINT_RE.test(m.name || '')) return true
+    if (isWindowGlowMaterial(m)) return true
   }
-  return !NON_GLOW_CATEGORY_PREFIXES.some((prefix) => modelId.startsWith(prefix))
+  return false
 }
 
 function buildPrototypeFromRoot(modelId: string, loadedRoot: THREE.Object3D): CachedModelPrototype {
@@ -167,7 +220,9 @@ export function instantiateSharedPrototype(
 ): THREE.Group {
   const clone = proto.scene.clone(true)
   const maxXZ = Math.max(proto.size.x, proto.size.z, 0.01)
-  const scale = targetSpan / maxXZ
+  const maxY = Math.max(proto.size.y, 0.01)
+  const bounds = getModelScaleBounds(proto.modelId, targetSpan)
+  const scale = Math.min(bounds.maxSpan / maxXZ, bounds.maxHeight / maxY)
   clone.scale.setScalar(scale)
   clone.position.set(-proto.center.x * scale, -proto.minY * scale, -proto.center.z * scale)
 

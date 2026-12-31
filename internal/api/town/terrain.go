@@ -39,6 +39,12 @@ const (
 	RoadCostAsphalt = 5
 	RoadCostDirt    = 4
 	RoadCostBridge  = 20
+
+	PropSlotCount = 4
+	PropSlotNW    = 0
+	PropSlotNE    = 1
+	PropSlotSW    = 2
+	PropSlotSE    = 3
 )
 
 var (
@@ -50,7 +56,116 @@ var (
 	ErrRoadOccupied      = errors.New("ROAD_OCCUPIED")
 	ErrAdjacentRequired  = errors.New("ADJACENCY_REQUIRED")
 	ErrNonPlaceableModel = errors.New("NON_PLACEABLE_MODEL")
+	ErrInvalidSlot       = errors.New("INVALID_SLOT")
 )
+
+// IsPropModel reports whether modelID is a small street-furniture prop that snaps to tile corners (slots 0..3).
+func IsPropModel(modelID string) bool {
+	return strings.HasPrefix(modelID, "mobiliario/")
+}
+
+// IsPropOverlaySurface reports whether an existing non-prop placement allows corner props on the same tile.
+func IsPropOverlaySurface(modelID string) bool {
+	if modelID == "ruas/calcada" || modelID == "ruas/praca" {
+		return true
+	}
+	return strings.HasPrefix(modelID, "vegetacao/")
+}
+
+// EffectivePropSlot returns the canonical corner slot [0..3] for a prop, defaulting legacy nil slots to 0 (NW).
+func EffectivePropSlot(slot *int) int {
+	if slot == nil {
+		return PropSlotNW
+	}
+	return *slot
+}
+
+func intPtr(v int) *int {
+	return &v
+}
+
+func cloneIntPtr(p *int) *int {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
+// PlacementIndex separates normal building footprints from 4-slot corner prop overlays.
+type PlacementIndex struct {
+	buildings    map[[2]int]BuildingInstance
+	propSlots    map[[3]int]string
+	propsPerTile map[[2]int][]string
+}
+
+// NewPlacementIndex indexes placed buildings and corner props for collision and slot checks.
+func NewPlacementIndex(placements []BuildingInstance) *PlacementIndex {
+	idx := &PlacementIndex{
+		buildings:    make(map[[2]int]BuildingInstance, len(placements)*2),
+		propSlots:    make(map[[3]int]string),
+		propsPerTile: make(map[[2]int][]string),
+	}
+	for _, b := range placements {
+		idx.Add(b)
+	}
+	return idx
+}
+
+// Add inserts one placement into the occupancy index.
+func (idx *PlacementIndex) Add(b BuildingInstance) {
+	if idx == nil {
+		return
+	}
+	if IsPropModel(b.ModelID) {
+		slot := EffectivePropSlot(b.Slot)
+		idx.propSlots[[3]int{b.X, b.Z, slot}] = b.ID
+		key := [2]int{b.X, b.Z}
+		idx.propsPerTile[key] = append(idx.propsPerTile[key], b.ID)
+		return
+	}
+	w, h := b.W, b.H
+	if w <= 0 {
+		w = 1
+	}
+	if h <= 0 {
+		h = 1
+	}
+	for dz := 0; dz < h; dz++ {
+		for dx := 0; dx < w; dx++ {
+			idx.buildings[[2]int{b.X + dx, b.Z + dz}] = b
+		}
+	}
+}
+
+func (idx *PlacementIndex) hasOtherPropOnTile(x, z int, ignoreID string) bool {
+	if idx == nil {
+		return false
+	}
+	for _, id := range idx.propsPerTile[[2]int{x, z}] {
+		if id != "" && id != ignoreID {
+			return true
+		}
+	}
+	return false
+}
+
+func (idx *PlacementIndex) findFirstFreePropSlot(x, z int, ignoreID string) (int, bool) {
+	for s := 0; s < PropSlotCount; s++ {
+		owner := ""
+		if idx != nil {
+			owner = idx.propSlots[[3]int{x, z, s}]
+		}
+		if owner == "" || owner == ignoreID {
+			return s, true
+		}
+	}
+	return -1, false
+}
+
+func propTerrainAllowed(terrain string) bool {
+	return terrain == TerrainGrass || terrain == TerrainForest || terrain == TerrainSand || terrain == TerrainHill
+}
 
 // TerrainCell is a single authoritative tile in the 128x128 world.
 type TerrainCell struct {
@@ -474,6 +589,84 @@ func ValidatePlacement(
 	}
 
 	return nil
+}
+
+// ValidatePlacementWithSlots validates both normal buildings and 4-slot corner prop overlays.
+// For prop models, it returns the resolved slot pointer (explicit 0..3 or first free slot when omitted).
+func ValidatePlacementWithSlots(
+	world *WorldTerrain,
+	item CatalogItem,
+	x, z, rot int,
+	requestedSlot *int,
+	unlocked map[string]bool,
+	roadSet map[[2]int]RoadCell,
+	idx *PlacementIndex,
+	ignoreID string,
+) (*int, error) {
+	if IsPropModel(item.ModelID) {
+		if x < 0 || z < 0 || x >= world.Size || z >= world.Size {
+			return nil, ErrOutOfBounds
+		}
+		if !unlocked[DistrictID(x/ChunkSize, z/ChunkSize)] {
+			return nil, ErrDistrictLocked
+		}
+		cell, ok := world.At(x, z)
+		if !ok {
+			return nil, ErrOutOfBounds
+		}
+		if !propTerrainAllowed(cell.Terrain) {
+			return nil, ErrInvalidTerrain
+		}
+		if idx != nil {
+			if existing, hasBuilding := idx.buildings[[2]int{x, z}]; hasBuilding && existing.ID != "" && existing.ID != ignoreID {
+				if !IsPropOverlaySurface(existing.ModelID) {
+					return nil, ErrTileOccupied
+				}
+			}
+		}
+		if requestedSlot != nil {
+			slot := *requestedSlot
+			if slot < 0 || slot >= PropSlotCount {
+				return nil, ErrInvalidSlot
+			}
+			if idx != nil {
+				if owner := idx.propSlots[[3]int{x, z, slot}]; owner != "" && owner != ignoreID {
+					return nil, ErrTileOccupied
+				}
+			}
+			return intPtr(slot), nil
+		}
+		freeSlot, ok := idx.findFirstFreePropSlot(x, z, ignoreID)
+		if !ok {
+			return nil, ErrTileOccupied
+		}
+		return intPtr(freeSlot), nil
+	}
+
+	if requestedSlot != nil {
+		return nil, ErrInvalidSlot
+	}
+
+	// Build flat occupancy map covering both non-prop buildings and any tile containing props.
+	occ := make(map[[2]int]string)
+	if idx != nil {
+		for k, b := range idx.buildings {
+			if b.ID != "" && b.ID != ignoreID {
+				occ[k] = b.ID
+			}
+		}
+		for k := range idx.propsPerTile {
+			if idx.hasOtherPropOnTile(k[0], k[1], ignoreID) {
+				if _, exists := occ[k]; !exists {
+					occ[k] = idx.propsPerTile[k][0]
+				}
+			}
+		}
+	}
+	if err := ValidatePlacement(world, item, x, z, rot, unlocked, roadSet, occ, ignoreID); err != nil {
+		return nil, err
+	}
+	return nil, nil
 }
 
 func terrainAllowedForItem(item CatalogItem, terrain string) bool {
