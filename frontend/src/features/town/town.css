@@ -1225,6 +1225,12 @@
   color: var(--ok);
 }
 
+.town-tag.prop {
+  border-color: var(--accent-border);
+  background: color-mix(in srgb, var(--bg-elevated) 55%, var(--accent-soft));
+  color: var(--accent);
+}
+
 .town-tag.locked {
   border-color: var(--warn-border);
   background: color-mix(in srgb, var(--bg-elevated) 55%, var(--warn-soft));

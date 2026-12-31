@@ -8,6 +8,7 @@ import {
   type BuildingInstance,
   type CatalogData,
   type CatalogItem,
+  type PropSlot,
   type RoadCell,
   type RotationQuarter,
   type TerrainCell,
@@ -43,6 +44,37 @@ export function indexCatalog(items: CatalogItem[]): Map<string, CatalogItem> {
   const map = new Map<string, CatalogItem>()
   for (const item of items) map.set(item.modelId, item)
   return map
+}
+
+export function isPropModel(modelId: string): boolean {
+  return modelId.startsWith('mobiliario/')
+}
+
+export function isPropOverlaySurface(modelId: string): boolean {
+  return modelId === 'ruas/calcada' || modelId === 'ruas/praca' || modelId.startsWith('vegetacao/')
+}
+
+/** Returns normalized sub-tile corner offsets (0=NW, 1=NE, 2=SW, 3=SE) for 4-slot street props. */
+export function getPropSlotOffset(slot: number): { dx: number; dz: number } {
+  const s = ((Math.floor(slot) % 4) + 4) % 4
+  switch (s) {
+    case 0:
+      return { dx: -0.32, dz: -0.32 }
+    case 1:
+      return { dx: 0.32, dz: -0.32 }
+    case 2:
+      return { dx: -0.32, dz: 0.32 }
+    case 3:
+    default:
+      return { dx: 0.32, dz: 0.32 }
+  }
+}
+
+/** Maps a raycast hit point's fractional (localX, localZ) in [0, 1) inside a tile to corner slot 0..3. */
+export function computePropSlotFromLocal(localX: number, localZ: number): PropSlot {
+  const east = localX >= 0.5 ? 1 : 0
+  const south = localZ >= 0.5 ? 2 : 0
+  return (east + south) as PropSlot
 }
 
 export function rotatedFootprint(w: number, h: number, rot: RotationQuarter): { w: number; h: number } {
@@ -127,11 +159,56 @@ export function validatePlacement(params: {
   x: number
   z: number
   rot: RotationQuarter
+  slot?: PropSlot
   terrainMap: Map<string, TerrainCell>
   state: TownState
   ignoreBuildingId?: string
 }): PlacementValidation {
-  const { item, x, z, rot, terrainMap, state, ignoreBuildingId } = params
+  const { item, x, z, rot, slot, terrainMap, state, ignoreBuildingId } = params
+
+  if (isPropModel(item.modelId)) {
+    if (x < 0 || z < 0 || x >= WORLD_SIZE || z >= WORLD_SIZE) {
+      return { valid: false, reason: 'out_of_bounds' }
+    }
+    if (!isDistrictUnlocked(x, z, state.unlockedDistricts)) {
+      return { valid: false, reason: 'locked_district' }
+    }
+    const key = `${x},${z}`
+    const cell = terrainMap.get(key)
+    if (!cell) return { valid: false, reason: 'out_of_bounds' }
+    if (cell.terrain !== 'grass' && cell.terrain !== 'forest' && cell.terrain !== 'sand' && cell.terrain !== 'hill') {
+      return { valid: false, reason: 'terrain' }
+    }
+
+    const usedSlots = new Set<number>()
+    for (const b of state.placements) {
+      if (b.id === ignoreBuildingId) continue
+      if (isPropModel(b.modelId)) {
+        if (b.x === x && b.z === z) {
+          usedSlots.add(b.slot ?? 0)
+        }
+        continue
+      }
+      const size = rotatedFootprint(b.w, b.h, b.rot)
+      if (x >= b.x && x < b.x + size.w && z >= b.z && z < b.z + size.h) {
+        if (!isPropOverlaySurface(b.modelId)) {
+          return { valid: false, reason: 'occupied' }
+        }
+      }
+    }
+
+    if (slot !== undefined) {
+      if (slot < 0 || slot > 3 || usedSlots.has(slot)) {
+        return { valid: false, reason: 'occupied' }
+      }
+      return { valid: true }
+    }
+    if (usedSlots.size >= 4) {
+      return { valid: false, reason: 'occupied' }
+    }
+    return { valid: true }
+  }
+
   const { w, h } = rotatedFootprint(item.w, item.h, rot)
 
   const occupied = new Set<string>()

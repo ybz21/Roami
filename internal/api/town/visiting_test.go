@@ -509,3 +509,56 @@ func TestTunnelClientLifecycleDeltaPushAndZeroTrustReject(t *testing.T) {
 		t.Fatal("expected tunnel to be disconnected immediately after switching to off")
 	}
 }
+
+func TestPublicPlacementPreservesPropSlotAndDeltaComparison(t *testing.T) {
+	slotNE := 1
+	slotSE := 3
+	base := TownState{
+		SchemaVersion:     CurrentSchemaVersion,
+		Version:           2,
+		Seed:              DefaultSeed,
+		MapSize:           WorldSize,
+		ChunkSize:         ChunkSize,
+		CityLevel:         2,
+		UnlockedDistricts: []string{StarterDistrictID},
+		Placements: []BuildingInstance{
+			{ID: "bld-house", X: 52, Z: 52, W: 1, H: 1, ModelID: "residencial/casa_simples", Tier: 1, Rot: 0},
+			{ID: "bld-lamp", X: 55, Z: 55, W: 1, H: 1, ModelID: "mobiliario/poste_luz", Tier: 1, Rot: 2, Slot: &slotNE},
+		},
+	}
+
+	snap1 := ExportPublicSnapshot(base, "Harbor", "mayor")
+	if len(snap1.Placements) != 2 {
+		t.Fatalf("placements len = %d, want 2", len(snap1.Placements))
+	}
+	var housePub, lampPub PublicPlacement
+	for _, p := range snap1.Placements {
+		if p.ID == "bld-house" {
+			housePub = p
+		} else if p.ID == "bld-lamp" {
+			lampPub = p
+		}
+	}
+	if housePub.Slot != nil {
+		t.Fatalf("house slot = %v, want nil", housePub.Slot)
+	}
+	if lampPub.Slot == nil || *lampPub.Slot != slotNE {
+		t.Fatalf("lamp slot = %v, want %d", lampPub.Slot, slotNE)
+	}
+
+	// Identical snapshot exported separately (distinct *int pointers with same value) must report zero delta changes.
+	snapSame := ExportPublicSnapshot(base, "Harbor", "mayor")
+	deltaSame := ComputePublicDelta(snap1, snapSame, 2)
+	if deltaSame.HasChanges() {
+		t.Fatalf("expected no delta changes for identical prop slot value, got %+v", deltaSame)
+	}
+
+	// Changing the prop's corner slot must appear in UpdatedPlacements with the new slot preserved.
+	moved := cloneState(base)
+	moved.Placements[1].Slot = &slotSE
+	snap2 := ExportPublicSnapshot(moved, "Harbor", "mayor")
+	deltaMoved := ComputePublicDelta(snap1, snap2, 3)
+	if len(deltaMoved.UpdatedPlacements) != 1 || deltaMoved.UpdatedPlacements[0].Slot == nil || *deltaMoved.UpdatedPlacements[0].Slot != slotSE {
+		t.Fatalf("expected UpdatedPlacements with slot=%d, got %+v", slotSE, deltaMoved.UpdatedPlacements)
+	}
+}

@@ -219,9 +219,8 @@ const PALETTE_STOPS: readonly PaletteStop[] = [
   { hour: 24.0, id: 'night' },
 ]
 
-const WINDOW_MATERIAL_RE = /window|vidro|glass|luz|light|lamp|glow|neon|janela|emissiv/i
+const WINDOW_MATERIAL_RE = /window|janela|vidro|glass|lamp|light|luz|farol|neon|screen|tela|glow|emissiv/i
 const WARM_WINDOW_GLOW_COLOR = new THREE.Color(0xffbe6b)
-const WARM_BUILDING_GLOW_COLOR = new THREE.Color(0xffb25e)
 
 // Scratch colors reused across interpolation to avoid per-frame GC allocations.
 const scratchA = new THREE.Color()
@@ -574,11 +573,13 @@ export function createAtmosphereRig(): AtmosphereRig {
         if (!(m instanceof THREE.MeshStandardMaterial)) continue
         if (state.nightGlowBindings.has(m)) continue
         const isWindow = tier === 'window' || (tier === 'auto' && WINDOW_MATERIAL_RE.test(m.name || ''))
+        // Only glow explicit window/glass/lamp materials; leave opaque walls and roofs un-emissive under moonlight.
+        if (!isWindow) continue
         const binding: NightGlowBinding = {
           baseEmissive: m.emissive.clone(),
           baseEmissiveIntensity: m.emissiveIntensity,
-          targetEmissive: isWindow ? WARM_WINDOW_GLOW_COLOR : WARM_BUILDING_GLOW_COLOR,
-          peakAddedIntensity: isWindow ? 0.85 : 0.14,
+          targetEmissive: WARM_WINDOW_GLOW_COLOR,
+          peakAddedIntensity: 0.85,
         }
         state.nightGlowBindings.set(m, binding)
         applyBindingGlow(m, binding, rig.nightGlow)

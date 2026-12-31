@@ -173,7 +173,7 @@ func buyHelpPage() clihelp.Page {
 	return clihelp.Page{
 		Command: "roami world buy",
 		Summary: "在指定世界坐标建造建筑（自动读取最新版本号并生成幂等 opId）",
-		Usage:   []string{"roami world buy MODEL_ID --x X --z Z [--rot 0] [--label LABEL] [--op-id ID] [--server URL] [--json]"},
+		Usage:   []string{"roami world buy MODEL_ID --x X --z Z [--rot 0] [--slot 0..3] [--label LABEL] [--op-id ID] [--server URL] [--json]"},
 		Sections: []clihelp.Section{
 			{
 				Title: "参数",
@@ -182,6 +182,7 @@ func buyHelpPage() clihelp.Page {
 					{Name: "--x X", Description: "世界 X 坐标（必填，0..127）"},
 					{Name: "--z Z", Description: "世界 Z 坐标（必填，0..127）"},
 					{Name: "--rot N", Description: "朝向 0..3（每步顺时针 90°，默认 0）"},
+					{Name: "--slot N", Description: "街道点缀物（mobiliario/*）角位 0..3（0=西北, 1=东北, 2=西南, 3=东南；缺省自动分配首个空闲角位）"},
 					{Name: "--label TEXT", Description: "建筑自定义名称标签"},
 					{Name: "--op-id ID", Description: "自定义幂等操作 ID（缺省自动生成）"},
 					{Name: "--server URL", Description: "Roami 服务地址"},

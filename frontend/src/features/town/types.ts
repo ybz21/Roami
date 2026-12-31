@@ -16,6 +16,8 @@ export type TerrainKind = 'grass' | 'forest' | 'water' | 'sand' | 'hill' | 'ramp
 
 export type RotationQuarter = 0 | 1 | 2 | 3
 
+export type PropSlot = 0 | 1 | 2 | 3
+
 export type RoadKind = 'asphalt' | 'dirt' | 'bridge'
 
 export interface TownBalance {
@@ -54,6 +56,7 @@ export interface BuildingInstance {
   modelId: string
   tier: number
   rot: RotationQuarter
+  slot?: PropSlot
   locked?: boolean
   investedCredits: number
   label?: string
@@ -104,6 +107,7 @@ export interface TownState {
       x?: number
       z?: number
       rot?: number
+      slot?: PropSlot
       label?: string
     }>
   }>
@@ -191,6 +195,7 @@ export interface BuyBuildingRequest {
   x: number
   z: number
   rot: RotationQuarter
+  slot?: PropSlot
   label?: string
 }
 
@@ -199,6 +204,7 @@ export interface UpdatePlacementRequest {
   x?: number
   z?: number
   rot?: RotationQuarter
+  slot?: PropSlot
   locked?: boolean
   tier?: number
   label?: string
@@ -209,6 +215,7 @@ export interface PlaceFromInventoryRequest {
   x: number
   z: number
   rot: RotationQuarter
+  slot?: PropSlot
 }
 
 export interface UpdateRoadsRequest {
@@ -227,6 +234,7 @@ export interface LayoutMoveOp {
   x: number
   z: number
   rot: RotationQuarter
+  slot?: PropSlot
 }
 
 export interface LayoutPlaceOp {
@@ -234,6 +242,7 @@ export interface LayoutPlaceOp {
   x: number
   z: number
   rot: RotationQuarter
+  slot?: PropSlot
 }
 
 export interface LayoutApplyRequest {

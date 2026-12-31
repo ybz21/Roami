@@ -72,6 +72,7 @@ export default {
   'town.unlockAt': 'Lv.{level} 解锁',
   'town.unlocked': '可建造',
   'town.prodTag': '生产楼',
+  'town.propTag': '点缀',
   'town.footprint': '占地 {w}×{h}',
   'town.noMatches': '没有符合条件的建筑单元',
   'town.inventoryEmpty': '收纳箱为空。选中已建建筑后可免费暂存至此，保留升阶与投入记录。',

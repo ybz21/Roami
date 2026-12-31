@@ -384,6 +384,7 @@ func runBuy(args []string, out, stderr io.Writer) int {
 	x := fs.Int("x", 0, "")
 	z := fs.Int("z", 0, "")
 	rot := fs.Int("rot", 0, "")
+	slot := fs.Int("slot", 0, "")
 	label := fs.String("label", "", "")
 	opID := fs.String("op-id", "", "")
 	server := fs.String("server", "", "")
@@ -412,6 +413,15 @@ func runBuy(args []string, out, stderr io.Writer) int {
 		writeError(out, stderr, *asJSON, "CLI_INVALID_ARGS", fmt.Errorf("坐标 (%d,%d) 超出世界范围 [0, %d]", *x, *z, worldSize-1))
 		return 2
 	}
+	var slotPtr *int
+	if provided["slot"] {
+		if *slot < 0 || *slot > 3 {
+			writeError(out, stderr, *asJSON, "CLI_INVALID_ARGS", fmt.Errorf("--slot 必须为 0..3（0=西北, 1=东北, 2=西南, 3=东南），实际为 %d", *slot))
+			return 2
+		}
+		v := *slot
+		slotPtr = &v
+	}
 
 	client, err := connectAPI(*server)
 	if err != nil {
@@ -434,6 +444,7 @@ func runBuy(args []string, out, stderr io.Writer) int {
 		X:           *x,
 		Z:           *z,
 		Rot:         normalizeRot(*rot),
+		Slot:        slotPtr,
 		Label:       strings.TrimSpace(*label),
 	})
 	if err != nil {

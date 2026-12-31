@@ -8,7 +8,7 @@ import {
   SearchIcon,
   TrashIcon,
 } from '../../icons'
-import { CATEGORY_ORDER, filterCatalogItems, formatModelName, isItemUnlocked } from './catalog'
+import { CATEGORY_ORDER, filterCatalogItems, formatModelName, isItemUnlocked, isPropModel } from './catalog'
 import { getCachedModelThumbnail, subscribeModelThumbnail } from './model-thumbnails'
 import type { CatalogItem, RoadKind, StashedBuilding, TownToolMode } from './types'
 
@@ -231,6 +231,11 @@ export default function TownCatalogPanel({
                         {item.prod && (
                           <span className="town-card-corner town-card-corner-tl town-tag prod">
                             {t('town.prodTag')}
+                          </span>
+                        )}
+                        {!item.prod && isPropModel(item.modelId) && (
+                          <span className="town-card-corner town-card-corner-tl town-tag prop">
+                            {t('town.propTag')}
                           </span>
                         )}
                         {!unlocked ? (

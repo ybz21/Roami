@@ -2,7 +2,9 @@ import * as THREE from 'three'
 import { describe, expect, it, vi } from 'vitest'
 import {
   TownModelLoader,
+  getModelScaleBounds,
   instantiateSharedPrototype,
+  isNightGlowEligible,
 } from './model-loader'
 import {
   ATMOSPHERE_PALETTES,
@@ -189,11 +191,11 @@ describe('scene-atmosphere 24h lighting & coastal visuals', () => {
     expect(wallMat.emissiveIntensity).toBeCloseTo(0, 5)
     expect(rig.oceanUniforms.uShimmerStrength.value).toBeGreaterThan(0.8)
 
-    // Night: shared window material glows brightly; architectural wall gets subtle warm bounce.
+    // Night: shared window material glows brightly; opaque architectural walls stay un-emissive under moonlight.
     applyAtmosphereHour(rig, scene, 22.0)
     expect(windowMat.emissiveIntensity).toBeGreaterThan(0.75)
-    expect(wallMat.emissiveIntensity).toBeGreaterThan(0.08)
-    expect(wallMat.emissiveIntensity).toBeLessThan(0.25)
+    expect(wallMat.emissiveIntensity).toBeCloseTo(0, 5)
+    expect(wallMat.emissive.getHex()).toBe(0x000000)
     expect(windowMat.emissive.r).toBeGreaterThan(windowMat.emissive.b)
 
     // Back to midday: restores original base emissive exactly.
@@ -301,5 +303,59 @@ describe('TownModelLoader shared geometry/material cloning and safe disposal', (
     expect(geoSpy).toHaveBeenCalledTimes(1)
     expect(bodyMatSpy).toHaveBeenCalledTimes(1)
     expect(roofMatSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('caps street prop horizontal span and height via getModelScaleBounds while preserving building height', () => {
+    expect(getModelScaleBounds('mobiliario/hidrante', 1.76)).toEqual({ maxSpan: 0.24, maxHeight: 0.28 })
+    expect(getModelScaleBounds('mobiliario/bebedouro', 1.76)).toEqual({ maxSpan: 0.24, maxHeight: 0.28 })
+    expect(getModelScaleBounds('mobiliario/orelhao', 1.76)).toEqual({ maxSpan: 0.38, maxHeight: 0.44 })
+    expect(getModelScaleBounds('mobiliario/banco_praca', 1.76)).toEqual({ maxSpan: 0.38, maxHeight: 0.44 })
+    expect(getModelScaleBounds('mobiliario/ponto_onibus', 1.76)).toEqual({ maxSpan: 0.5, maxHeight: 0.52 })
+    expect(getModelScaleBounds('mobiliario/poste_luz', 1.76)).toEqual({ maxSpan: 0.26, maxHeight: 0.72 })
+    expect(getModelScaleBounds('residencial/casa_simples', 1.76)).toEqual({
+      maxSpan: 1.76,
+      maxHeight: Number.POSITIVE_INFINITY,
+    })
+
+    // A tall narrow hydrant (0.2 wide x 1.0 tall) must be clamped by maxHeight=0.28, not stretched to 1.76 width!
+    const loader = new TownModelLoader()
+    const hydrantGeo = new THREE.BoxGeometry(0.2, 1.0, 0.2)
+    const hydrantMat = new THREE.MeshStandardMaterial({ name: 'RedPaint' })
+    const hydrantRoot = new THREE.Group()
+    hydrantRoot.add(new THREE.Mesh(hydrantGeo, hydrantMat))
+    const hydrantProto = loader.registerPrototype('mobiliario/hidrante', hydrantRoot)
+
+    const origMap = new WeakMap<THREE.Mesh, THREE.Material | THREE.Material[]>()
+    const hydrantClone = instantiateSharedPrototype(hydrantProto, 1.76, 'prop-1', origMap)
+    const finalHeight = hydrantProto.size.y * hydrantClone.scale.y
+    const finalSpan = Math.max(hydrantProto.size.x, hydrantProto.size.z) * hydrantClone.scale.x
+    expect(finalHeight).toBeLessThanOrEqual(0.28 + 1e-6)
+    expect(finalSpan).toBeLessThanOrEqual(0.24 + 1e-6)
+
+    // A tall slender streetlight (0.3 wide x 4.0 tall) must be clamped to maxHeight=0.72.
+    const poleGeo = new THREE.BoxGeometry(0.3, 4.0, 0.3)
+    const poleMat = new THREE.MeshStandardMaterial({ name: 'Lamp_Bulb' })
+    const poleRoot = new THREE.Group()
+    poleRoot.add(new THREE.Mesh(poleGeo, poleMat))
+    const poleProto = loader.registerPrototype('mobiliario/poste_luz', poleRoot)
+    const poleClone = instantiateSharedPrototype(poleProto, 1.76, 'prop-2', origMap)
+    expect(poleProto.size.y * poleClone.scale.y).toBeCloseTo(0.72, 5)
+    expect(poleProto.nightGlowEligible).toBe(true)
+
+    loader.dispose()
+  })
+
+  it('marks nightGlowEligible true only when a model has explicit window/glass/lamp materials', () => {
+    const wallMat = new THREE.MeshStandardMaterial({ name: 'BrickWall' })
+    const roofMat = new THREE.MeshStandardMaterial({ name: 'ClayRoof' })
+    const windowMat = new THREE.MeshStandardMaterial({ name: 'Janela_Vidro' })
+
+    expect(isNightGlowEligible('residencial/casa_simples', new Set([wallMat, roofMat]))).toBe(false)
+    expect(isNightGlowEligible('residencial/casa_simples', new Set([wallMat, windowMat]))).toBe(true)
+    expect(isNightGlowEligible('mobiliario/poste_luz', new Set([wallMat]))).toBe(false)
+
+    wallMat.dispose()
+    roofMat.dispose()
+    windowMat.dispose()
   })
 })

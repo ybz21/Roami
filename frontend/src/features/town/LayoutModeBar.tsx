@@ -5,6 +5,7 @@ import type {
   BuildingInstance,
   CatalogItem,
   LayoutApplyRequest,
+  PropSlot,
   RotationQuarter,
   StashedBuilding,
   TownState,
@@ -14,6 +15,7 @@ export interface LayoutDraftPosition {
   x: number
   z: number
   rot: RotationQuarter
+  slot?: PropSlot
 }
 
 export interface LayoutDraft {
@@ -54,6 +56,7 @@ export function draftMoveBuilding(
   x: number,
   z: number,
   rot: RotationQuarter,
+  slot?: PropSlot,
 ): LayoutDraft {
   const isFromInventory = baseState.inventory.some((s) => s.id === buildingId)
   if (isFromInventory) {
@@ -61,17 +64,17 @@ export function draftMoveBuilding(
       ...draft,
       places: {
         ...draft.places,
-        [buildingId]: { x, z, rot },
+        [buildingId]: slot !== undefined ? { x, z, rot, slot } : { x, z, rot },
       },
     }
   }
   const orig = baseState.placements.find((p) => p.id === buildingId)
   const nextStashes = draft.stashes.filter((id) => id !== buildingId)
   const nextMoves = { ...draft.moves }
-  if (orig && orig.x === x && orig.z === z && orig.rot === rot) {
+  if (orig && orig.x === x && orig.z === z && orig.rot === rot && orig.slot === slot) {
     delete nextMoves[buildingId]
   } else {
-    nextMoves[buildingId] = { x, z, rot }
+    nextMoves[buildingId] = slot !== undefined ? { x, z, rot, slot } : { x, z, rot }
   }
   return {
     ...draft,
@@ -113,16 +116,17 @@ export function draftPlaceFromInventory(
   x: number,
   z: number,
   rot: RotationQuarter,
+  slot?: PropSlot,
 ): LayoutDraft {
   // If this building was originally placed on the map and stashed during this draft, convert to a clean move.
   if (draft.stashes.includes(stashId)) {
-    return draftMoveBuilding(draft, baseState, stashId, x, z, rot)
+    return draftMoveBuilding(draft, baseState, stashId, x, z, rot, slot)
   }
   return {
     ...draft,
     places: {
       ...draft.places,
-      [stashId]: { x, z, rot },
+      [stashId]: slot !== undefined ? { x, z, rot, slot } : { x, z, rot },
     },
   }
 }
@@ -161,6 +165,7 @@ export function applyLayoutDraftToState(
         x: mv.x,
         z: mv.z,
         rot: mv.rot,
+        ...(mv.slot !== undefined ? { slot: mv.slot } : {}),
         w: size.w,
         h: size.h,
       })
@@ -185,6 +190,7 @@ export function applyLayoutDraftToState(
         modelId: st.modelId,
         tier: st.tier,
         rot: pl.rot,
+        ...(pl.slot !== undefined ? { slot: pl.slot } : {}),
         locked: false,
         investedCredits: st.investedCredits,
         label: st.label,
@@ -212,12 +218,14 @@ export function buildLayoutApplyRequest(
     x: pos.x,
     z: pos.z,
     rot: pos.rot,
+    ...(pos.slot !== undefined ? { slot: pos.slot } : {}),
   }))
   const places = Object.entries(draft.places).map(([id, pos]) => ({
     id,
     x: pos.x,
     z: pos.z,
     rot: pos.rot,
+    ...(pos.slot !== undefined ? { slot: pos.slot } : {}),
   }))
   return {
     operationId,
