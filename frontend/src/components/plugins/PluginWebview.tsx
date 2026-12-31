@@ -233,6 +233,7 @@ export default function PluginWebview({
         title={title}
         src={src}
         sandbox="allow-scripts allow-forms"
+        allow="microphone"
         referrerPolicy="no-referrer"
         style={!fillViewport && frameHeight ? { height: frameHeight } : undefined}
         onLoad={() => postToPlugin({ source: 'roami-host', type: 'host:init', context: contextRef.current })}
