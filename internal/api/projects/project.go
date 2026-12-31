@@ -225,14 +225,21 @@ func (a *Handler) readProjects(ctx context.Context, sessionProject string, gener
 	loose := []projectSession{}
 	claimed := map[string]bool{} // session → 已归入某项目
 
-	// 两阶段归属：先 git 项目按 annotation（primary repo，最精确），
-	// 再非 git 项目按 pane cwd 目录前缀认领剩余会话（08：项目不与 git 绑定）。
-	type pending struct {
-		key string
-		e   project.Entry
-		p   *projectSummary
+	// 两阶段归属：
+	// 1. Git 项目先按 annotation.Primary.Repo 精确认领（保住位于仓库目录外的 linked worktree）；
+	// 2. 仍未归属的会话按 home 目录在「全部已注册项目（Git 与非 Git）」中做最长前缀匹配，
+	//    避免父目录非 Git 项目（如 /codes）抢占子目录 Git 项目（如 /codes/ttmux）下已删 worktree 的会话。
+	type pendingProject struct {
+		key            string
+		e              project.Entry
+		p              projectSummary
+		top            []projectSession
+		nonGit         bool
+		roamWts        int
+		inventoryKnown bool
+		ownershipKnown bool
 	}
-	var nonGit []pending
+	var candidates []pendingProject
 
 	sessMemOf := make(map[string]*sessions.MemoryState, len(roster))
 	for _, s := range roster {
@@ -367,7 +374,7 @@ preload:
 			p.Name = filepath.Base(e.Dir)
 		}
 		if we, ok := pre.err.(*worktree.Err); ok && we.Code == "NOT_GIT_REPO" && pre.repo.CommonDir == "" {
-			nonGit = append(nonGit, pending{key: key, e: e, p: &p}) // 非 git 项目：目录 + 会话
+			candidates = append(candidates, pendingProject{key: key, e: e, p: p, nonGit: true}) // 非 git 项目：目录 + 会话
 			continue
 		}
 		inventoryKnown := pre.err == nil
@@ -417,9 +424,13 @@ preload:
 			}
 		}
 		var top []projectSession
+		cleanDir := filepath.Clean(e.Dir)
 		for _, s := range roster {
+			if claimed[s.Name] {
+				continue
+			}
 			an := ann[s.Name]
-			if an == nil || an.Primary == nil || an.Primary.Repo != e.Dir {
+			if an == nil || an.Primary == nil || filepath.Clean(an.Primary.Repo) != cleanDir {
 				continue
 			}
 			p.Git = true
@@ -432,57 +443,68 @@ preload:
 				a.Sessions.PersistSessionProject(s.Name, key)
 			}
 		}
-		if p.Sessions > 0 {
-			apply(func() { a.Projects.NoteSessions(key) })
-		}
-		// 退场 (b) 只收敛「发现」通道：不存在任何 roam worktree（clean 也算存在）
-		// ∧ **从来没有过会话** ∧ 未置顶。用户显式创建（origin=user）的是一等对象，
-		// 永不自动退场。
-		//
-		// 判的是「有没有过」而不是「此刻有没有」：终端会话随机器重启清零，按当下会话数
-		// 收敛的话，重启后第一次刷新就把全部发现型项目删干净——项目是台账，不该由
-		// 运行时的生死决定存亡。干过活的项目留着（此刻空着只是没开会话）。
-		if membershipKnown && ownershipKnown && e.Origin != "user" && roamWts == 0 && p.Sessions == 0 && e.LastSessionAt == 0 && !e.Pinned {
-			apply(func() { a.Projects.Remove(key) })
-			continue
-		}
-		p.Archived = e.ArchivedAt != 0
-		if (membershipKnown && ownershipKnown) || (inventoryKnown && roamWts > 0) || p.Sessions > 0 || e.Pinned {
-			apply(func() { p.Archived = a.noteArchived(key, e, roamWts, p.Sessions) })
-		}
-		finish(&p, top)
+		candidates = append(candidates, pendingProject{
+			key:            key,
+			e:              e,
+			p:              p,
+			top:            top,
+			roamWts:        roamWts,
+			inventoryKnown: inventoryKnown,
+			ownershipKnown: ownershipKnown,
+		})
 	}
 
-	// 非 git 项目：按会话 home 目录前缀认领未归属会话。同一会话归**最深(最长前缀)**
-	// 的非 git 项目——嵌套目录(父/子都是非 git 项目，如 /codes 与 /codes/tmp)不能按
-	// map 迭代序抢占，否则父项目先跑就把子目录会话抢走，计数在父/子间随机漂移
-	// （详情页各按自身 dir 认领无此去重，于是子项目外层 0、里层 1）。对齐 worktree
-	// joinSessions 的「最长前缀命中」口径。
-	if len(nonGit) > 0 {
-		tops := make([][]projectSession, len(nonGit))
+	// 兜底归属：仍未认领的会话在全部已注册项目（Git 与非 Git）间按 home 目录最长前缀归属。
+	// 对齐列表与详情（sessionProject）口径，确保父目录非 Git 项目不会抢占子目录 Git 项目下
+	// 已删除 worktree 的会话，且嵌套非 Git 目录仍按最深前缀命中。
+	if len(candidates) > 0 {
+		dirCandidates := make([]projectDirCandidate, len(candidates))
+		for i := range candidates {
+			dirCandidates[i] = projectDirCandidate{Key: candidates[i].key, Dir: candidates[i].e.Dir}
+		}
 		for _, s := range roster {
 			if claimed[s.Name] {
 				continue
 			}
-			best, bestLen := -1, -1
-			if an := ann[s.Name]; an != nil && !an.RepoUnavailable {
-				for i, ng := range nonGit {
-					if (an.Home == ng.e.Dir || strings.HasPrefix(an.Home, ng.e.Dir+string(filepath.Separator))) && len(ng.e.Dir) > bestLen {
-						best, bestLen = i, len(ng.e.Dir)
-					}
-				}
+			an := ann[s.Name]
+			if an == nil || an.RepoUnavailable || an.Home == "" {
+				continue
 			}
-			if best >= 0 {
-				ng := nonGit[best]
-				addSession(ng.p, &tops[best], s.Name, s.Label, sessions.ParseRosterInt(s.Attached) > 0, a.Sessions.SessionActivity(s), "", false, ann[s.Name] != nil && ann[s.Name].Dormant)
-				if s.ProjectID != ng.key {
-					a.Sessions.PersistSessionProject(s.Name, ng.key)
-				}
+			best := matchLongestProjectDir(dirCandidates, an.Home)
+			if best < 0 {
+				continue
+			}
+			target := &candidates[best]
+			addSession(&target.p, &target.top, s.Name, s.Label, sessions.ParseRosterInt(s.Attached) > 0, a.Sessions.SessionActivity(s), "", false, an.Dormant)
+			if s.ProjectID != target.key {
+				a.Sessions.PersistSessionProject(s.Name, target.key)
 			}
 		}
-		for i, ng := range nonGit {
-			finish(ng.p, tops[i])
+	}
+
+	for i := range candidates {
+		item := &candidates[i]
+		if !item.nonGit {
+			if item.p.Sessions > 0 {
+				apply(func() { a.Projects.NoteSessions(item.key) })
+			}
+			// 退场 (b) 只收敛「发现」通道：不存在任何 roam worktree（clean 也算存在）
+			// ∧ **从来没有过会话** ∧ 未置顶。用户显式创建（origin=user）的是一等对象，
+			// 永不自动退场。
+			//
+			// 判的是「有没有过」而不是「此刻有没有」：终端会话随机器重启清零，按当下会话数
+			// 收敛的话，重启后第一次刷新就把全部发现型项目删干净——项目是台账，不该由
+			// 运行时的生死决定存亡。干过活的项目留着（此刻空着只是没开会话）。
+			if membershipKnown && item.ownershipKnown && item.e.Origin != "user" && item.roamWts == 0 && item.p.Sessions == 0 && item.e.LastSessionAt == 0 && !item.e.Pinned {
+				apply(func() { a.Projects.Remove(item.key) })
+				continue
+			}
+			item.p.Archived = item.e.ArchivedAt != 0
+			if (membershipKnown && item.ownershipKnown) || (item.inventoryKnown && item.roamWts > 0) || item.p.Sessions > 0 || item.e.Pinned {
+				apply(func() { item.p.Archived = a.noteArchived(item.key, item.e, item.roamWts, item.p.Sessions) })
+			}
 		}
+		finish(&item.p, item.top)
 	}
 
 	for _, s := range roster {
